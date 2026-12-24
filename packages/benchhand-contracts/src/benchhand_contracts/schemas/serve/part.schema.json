@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/part.schema.json",
+  "title": "ServePart",
+  "description": "Provisional: the body of GET /api/parts/<PN>, from a saved version's tree (design-v8.8-m6 §M6.1). part is the part.toml as the version holds it, its parameters by the name the model reads; entities are the documents the save derived from it, the part and its parameters, inputs, hints, drawing and load cases, ordered by key. A part number the version doesn't hold is serve/error's 404. The object is closed",
+  "x-route": "GET /api/parts/<PN>",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "pn",
+    "part",
+    "entities"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version whose tree the part was read from",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "pn": {
+      "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+    },
+    "part": {
+      "$ref": "../project/part.schema.json"
+    },
+    "entities": {
+      "description": "The part's entity documents, ordered by key, at most 10,000",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "../store/entities.schema.json"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "0.2.0",
+      "pn": "LMP-0004",
+      "part": {
+        "title": "Lamp head housing",
+        "supply": "make",
+        "material": "petg",
+        "process": "fdm",
+        "mass_target_g": 60,
+        "model": "model.py",
+        "parameters": {
+          "wall": {
+            "value": 2,
+            "min": 1.6,
+            "max": 4
+          }
+        }
+      },
+      "entities": [
+        {
+          "schema": "benchhand.part/1",
+          "key": "LMP-0004",
+          "title": "Lamp head housing",
+          "supply": "make",
+          "material": "petg",
+          "process": "fdm",
+          "mass_target_g": 60,
+          "model": "model.py"
+        },
+        {
+          "schema": "benchhand.parameter/1",
+          "key": "LMP-0004/wall",
+          "value": 2,
+          "min": 1.6,
+          "max": 4
+        }
+      ]
+    }
+  ]
+}

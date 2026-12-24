@@ -1,0 +1,18 @@
+...@../../classes
+direction: right
+
+"serve_checks": {
+  class: document
+  label: "checks  «document»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "build_commit": "CommitId" { constraint: "req" }
+  "checks": "checks" { constraint: "req" }
+}
+"stub__store_checks": {
+  class: stub
+  label: "checks\n(store/checks)"
+  link: "../../store/checks/checks.svg"
+}
+
+"serve_checks"."checks" -> "stub__store_checks": "checks [1]" { class: association }

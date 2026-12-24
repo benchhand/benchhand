@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/shared.schema.json",
+  "title": "ServeShared",
+  "description": "Provisional: the definitions the serve read API's route bodies share. A definitions-only contract",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "examples": [
+    {
+      "build_commit": "5555555555555555555555555555555555555555",
+      "counts": {
+        "pass": 41,
+        "fail": 1,
+        "warn": 2,
+        "unknown": 3,
+        "not_applicable": 4
+      }
+    }
+  ],
+  "$defs": {
+    "ServeBuild": {
+      "description": "A version's kept build: the build commit <P>/builds/<V> names, whose parent is the version commit, and the counts of the build's checks.json (design-v8.7 §3 Build tree)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "build_commit",
+        "counts"
+      ],
+      "properties": {
+        "build_commit": {
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        },
+        "counts": {
+          "$ref": "#/$defs/ServeCheckCounts"
+        }
+      },
+      "examples": [
+        {
+          "build_commit": "5555555555555555555555555555555555555555",
+          "counts": {
+            "pass": 41,
+            "fail": 1,
+            "warn": 2,
+            "unknown": 3,
+            "not_applicable": 4
+          }
+        }
+      ]
+    },
+    "ServeCheckCounts": {
+      "description": "How many of a build's check results have each status. They count results, and no count is a verdict: a build whose results are all pass or unknown hasn't passed (constitution V)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pass",
+        "fail",
+        "warn",
+        "unknown",
+        "not_applicable"
+      ],
+      "properties": {
+        "pass": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "fail": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "warn": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "not_applicable": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "examples": [
+        {
+          "pass": 0,
+          "fail": 0,
+          "warn": 0,
+          "unknown": 0,
+          "not_applicable": 0
+        }
+      ]
+    }
+  }
+}

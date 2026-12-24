@@ -92,6 +92,7 @@ NOT_CODES: dict[str, str] = {
     "flow.migrate": "the name of a tool",
     "flow.advance": "the name of a tool",
     "flow.loop_back": "the name of a tool",
+    "flow.stage_changed": "the name of a serve event, the `type` of one `GET /api/events` message (contracts/serve/events.tsp)",
     **{
         name: "a limit's name in the limit registry, its key in benchhand.toml's flow table (flow/limits.py)"
         for name in (

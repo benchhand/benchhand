@@ -1,0 +1,31 @@
+...@../../classes
+direction: right
+
+"serve_flow": {
+  class: document
+  label: "flow  «document»"
+  shape: sql_table
+  "current": "FlowName" { constraint: "req" }
+  "stages": "FlowFileStage[1..256]" { constraint: "req" }
+  "transitions": "FlowFileTransition[0..1024]" { constraint: "req" }
+  "conditions": "GuideCondition[0..1024]" { constraint: "req" }
+}
+"stub__flow_guide__GuideCondition": {
+  class: stub
+  label: "GuideCondition\n(flow/guide)"
+  link: "../../flow/guide/guidepayload.svg"
+}
+"stub__project_flow__FlowFileStage": {
+  class: stub
+  label: "FlowFileStage\n(project/flow)"
+  link: "../../project/flow/flow.svg"
+}
+"stub__project_flow__FlowFileTransition": {
+  class: stub
+  label: "FlowFileTransition\n(project/flow)"
+  link: "../../project/flow/flow.svg"
+}
+
+"serve_flow"."stages" -> "stub__project_flow__FlowFileStage": "stages [1..256]" { class: association }
+"serve_flow"."transitions" -> "stub__project_flow__FlowFileTransition": "transitions [0..1024]" { class: association }
+"serve_flow"."conditions" -> "stub__flow_guide__GuideCondition": "conditions [0..1024]" { class: association }

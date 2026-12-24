@@ -1,0 +1,18 @@
+...@../../classes
+direction: right
+
+"serve_bom": {
+  class: document
+  label: "bom  «document»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "build_commit": "CommitId" { constraint: "req" }
+  "rows": "ReportBomRow[0..10000]" { constraint: "req" }
+}
+"stub__report_report__ReportBomRow": {
+  class: stub
+  label: "ReportBomRow\n(report/report)"
+  link: "../../report/report/report.svg"
+}
+
+"serve_bom"."rows" -> "stub__report_report__ReportBomRow": "rows [0..10000]" { class: association }

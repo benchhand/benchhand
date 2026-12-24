@@ -48,6 +48,7 @@ const AREAS = [
   { dir: "kernel", title: "Kernel", intro: "The `kernel` settings table of `benchhand.toml`: the limits of the build kernel interface." },
   { dir: "model", title: "Model", intro: "The payload of `model.diff`, the version diff result: one row per part in either version, with its shared, A-only and B-only volumes, the budget in force and whether the diff is complete." },
   { dir: "sdk", title: "SDK", intro: "The payload of `sdk.describe`: what the build kernel's SDK offers, for an agent writing a part script." },
+  { dir: "serve", title: "Serve", intro: "The read API of `benchhand serve`: the JSON bodies of its `/api/` routes, its live events and its error body, which the companion page reads." },
   { dir: "report", title: "Report", intro: "The build report, `report.json`: the outcome of every expected check, the bill of materials and the customer-furnished parts, which the HTML page and the PDF render." },
   { dir: "common", title: "Common", intro: "Shapes that every area uses, including the CEL expression types." },
 ];

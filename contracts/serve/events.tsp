@@ -1,0 +1,173 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The events of GET /api/events, a Server-Sent Events stream (design-v8.8-m6 §M6.1 Events; bead bhn-bn3w.9.31):
+// one model per event, each the JSON of one message's data. The ids are store/manifest's, jobs/job's and
+// project/flow's, never a copy.
+
+import "@typespec/json-schema";
+import "../common/finding.tsp";
+import "../jobs/job.tsp";
+import "../project/flow.tsp";
+import "../store/manifest.tsp";
+import "../store/pending-save.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/serve/events/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `serve/events.schema.json` (version `0.1.0`) is provisional and new (design-v8.8-m6 §M6.1 Events; bead `bhn-bn3w.9.31`). Its root, `ServeEvent`, is the `data` of one message of `GET /api/events`, a Server-Sent Events stream whose `event` is the data's `type` and whose `id` is the event's place in the stream: exactly one of `version.saved`, `build.queued`, `build.started`, `build.finished`, `build.attached`, `build.failed`, `release.composed`, `flow.stage_changed` and `resync`, each a closed object with `type` and its own fields. `resync` tells a client that reconnected with a `Last-Event-ID` the stream no longer holds to read every route again. The prototype's `gate.opened`, `gate.decided` and `record.changed` aren't events. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
+namespace Serve.Events;
+
+/** Provisional: the data of one message of GET /api/events, a Server-Sent Events stream (design-v8.8-m6 §M6.1 Events). Each message's event field is the data's type and its id field the event's place in the stream, so a client that reconnects with Last-Event-ID resumes after it; one whose id the stream no longer holds gets resync first. The stream's heartbeat is an SSE comment line, which carries no data. Exactly one event model matches */
+@summary("ServeEvent")
+@id("https://benchhand.dev/contracts/serve/events.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+@extension("x-route", "GET /api/events (text/event-stream)")
+@oneOf
+union ServeEvent {
+  VersionSavedEvent,
+  BuildQueuedEvent,
+  BuildStartedEvent,
+  BuildFinishedEvent,
+  BuildAttachedEvent,
+  BuildFailedEvent,
+  ReleaseComposedEvent,
+  FlowStageChangedEvent,
+  ResyncEvent,
+}
+
+/** A named save made a version: its tag points at its version commit */
+model VersionSavedEvent {
+  type: "version.saved";
+  version: Store.Manifest.ManifestSemver;
+  tag: Store.PendingSave.TagName;
+  version_commit: Store.Manifest.CommitId;
+}
+
+/** A build of a version was queued as a job */
+model BuildQueuedEvent {
+  type: "build.queued";
+  job: Jobs.Job.JobId;
+  version: Store.Manifest.ManifestSemver;
+}
+
+/** A queued build's job started */
+model BuildStartedEvent {
+  type: "build.started";
+  job: Jobs.Job.JobId;
+  version: Store.Manifest.ManifestSemver;
+}
+
+/** A build's job finished with its outputs; build.attached follows when the build is kept */
+model BuildFinishedEvent {
+  type: "build.finished";
+  job: Jobs.Job.JobId;
+  version: Store.Manifest.ManifestSemver;
+}
+
+/** A finished build was attached as the version's kept build, <P>/builds/<V> */
+model BuildAttachedEvent {
+  type: "build.attached";
+  version: Store.Manifest.ManifestSemver;
+  build_commit: Store.Manifest.CommitId;
+}
+
+/** A build's job failed, or its build lacked a planned output and was recorded as failed; reason says why */
+model BuildFailedEvent {
+  type: "build.failed";
+  job: Jobs.Job.JobId;
+  version: Store.Manifest.ManifestSemver;
+  reason: Common.Finding.FindingCode;
+}
+
+/** A release of a version was composed: its release tag exists */
+model ReleaseComposedEvent {
+  type: "release.composed";
+  version: Store.Manifest.ManifestSemver;
+
+  /** The release tag's name, release/ and the version's tag name, such as release/v0.2.0 */
+  @maxLength(520)
+  @pattern("^release/[^/\\u0000-\\u001f\\u007f]+$")
+  tag: string;
+}
+
+/** The project's current flow stage changed: from is the stage before, null when there was none */
+model FlowStageChangedEvent {
+  type: "flow.stage_changed";
+  from: global.Project.Flow.FlowName | null;
+  to: global.Project.Flow.FlowName;
+}
+
+/** The client reconnected with a Last-Event-ID the stream no longer holds, or the stream lost events: read every route again */
+model ResyncEvent {
+  type: "resync";
+}
+
+@@example(
+  ServeEvent,
+  #{
+    type: "version.saved",
+    version: "0.2.0",
+    tag: "v0.2.0",
+    version_commit: "4444444444444444444444444444444444444444",
+  }
+);
+@@example(
+  ServeEvent,
+  #{ type: "build.queued", job: "01KDG0A1B2C3D4E5F6G7H8J9K0", version: "0.2.0" }
+);
+@@example(
+  ServeEvent,
+  #{
+    type: "build.started",
+    job: "01KDG0A1B2C3D4E5F6G7H8J9K0",
+    version: "0.2.0",
+  }
+);
+@@example(
+  ServeEvent,
+  #{
+    type: "build.finished",
+    job: "01KDG0A1B2C3D4E5F6G7H8J9K0",
+    version: "0.2.0",
+  }
+);
+@@example(
+  ServeEvent,
+  #{
+    type: "build.attached",
+    version: "0.2.0",
+    build_commit: "5555555555555555555555555555555555555555",
+  }
+);
+@@example(
+  ServeEvent,
+  #{
+    type: "build.failed",
+    job: "01KDG0A1B2C3D4E5F6G7H8J9K0",
+    version: "0.2.0",
+    reason: "output.missing",
+  }
+);
+@@example(
+  ServeEvent,
+  #{ type: "release.composed", version: "0.2.0", tag: "release/v0.2.0" }
+);
+@@example(
+  ServeEvent,
+  #{ type: "flow.stage_changed", from: "concept", to: "develop" }
+);
+@@example(ServeEvent, #{ type: "resync" });

@@ -1,0 +1,24 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_files": {
+  class: aggregate
+  label: "files"
+  "serve_files": {
+    class: document
+    label: "files  «document»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
+    "files": "ServeFile[0..100000]" { constraint: "req" }
+  }
+  "serve_files__ServeFile": {
+    class: owned
+    label: "ServeFile  «type»"
+    shape: sql_table
+    "path": "ProjectPath" { constraint: "req" }
+    "size": "integer" { constraint: "req" }
+  }
+}
+
+"aggregate__serve_files"."serve_files"."files" -> "aggregate__serve_files"."serve_files__ServeFile": "files [0..100000]" { class: composition }

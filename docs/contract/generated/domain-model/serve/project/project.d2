@@ -1,0 +1,19 @@
+...@../../classes
+direction: right
+
+"serve_project": {
+  class: document
+  label: "project  «document»"
+  shape: sql_table
+  "project_id": "string" { constraint: "req" }
+  "root": "project_folder" { constraint: "req" }
+  "units": "const mm" { constraint: "req" }
+  "identity": "ReportIdentity" { constraint: "req" }
+}
+"stub__report_report__ReportIdentity": {
+  class: stub
+  label: "ReportIdentity\n(report/report)"
+  link: "../../report/report/report.svg"
+}
+
+"serve_project"."identity" -> "stub__report_report__ReportIdentity": "identity [1]" { class: association }

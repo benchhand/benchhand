@@ -31,6 +31,8 @@ CONSTRAINT_KEYWORDS = (
     "format",
     "not",
 )
+ROUTE_KEY = "x-route"
+"""The HTTP route whose body a contract's root is, such as `GET /api/versions`; the docs list it."""
 
 
 def write_docs(contracts: list[Contract], out_dir: Path) -> None:
@@ -48,7 +50,10 @@ def render_index(contracts: list[Contract]) -> str:
     lines += ["- [Version history](versions.md): each contract's version and its history page", ""]
     for contract in contracts:
         title = markdown_prose(contract.schema.get("title", contract.stem))
-        lines.append(f"- [{title}]({contract.stem}.md): `{contract.source}`, version {_version(contract)}")
+        route = f", route `{contract.schema[ROUTE_KEY]}`" if ROUTE_KEY in contract.schema else ""
+        lines.append(
+            f"- [{title}]({contract.stem}.md): `{contract.source}`, version {_version(contract)}{route}"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -57,7 +62,10 @@ def render_contract(contract: Contract) -> str:
     depth = contract.stem.count("/") + 3  # docs/contract/generated/<dirs>/
     lines = [f"# {markdown_prose(schema.get('title', contract.stem))}", ""]
     lines += [f"{GENERATED_NOTICE} Source: [`{contract.source}`]({'../' * depth}{contract.source}).", ""]
-    lines += [f"- `$id`: `{contract.schema_id}`", f"- Version: {_version(contract)}", ""]
+    lines += [f"- `$id`: `{contract.schema_id}`", f"- Version: {_version(contract)}"]
+    if ROUTE_KEY in contract.schema:
+        lines.append(f"- Route: `{contract.schema[ROUTE_KEY]}`")
+    lines.append("")
     if schema.get("description"):
         lines += [markdown_prose(schema["description"]), ""]
     root = {key: value for key, value in schema.items() if key not in ("$defs", "description", "title")}

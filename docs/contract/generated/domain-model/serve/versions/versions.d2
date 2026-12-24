@@ -1,0 +1,43 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_versions": {
+  class: aggregate
+  label: "versions"
+  "serve_versions": {
+    class: document
+    label: "versions  «document»"
+    shape: sql_table
+    "versions": "ServeVersion[0..10000]" { constraint: "req" }
+    "previous": "ManifestSemver or null" { constraint: "req" }
+  }
+  "serve_versions__ServeVersion": {
+    class: owned
+    label: "ServeVersion  «type»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "tag": "TagName" { constraint: "req" }
+    "version_commit": "ObjectId" { constraint: "req" }
+    "previous": "ManifestSemver or null" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+    "author": "ManifestAuthor = user|agent" { constraint: "req" }
+    "created_at": "UtcTimestamp" { constraint: "req" }
+    "bump": "ManifestBump"
+    "summary": "string" { constraint: "req" }
+    "build": "ServeBuild or null" { constraint: "req" }
+  }
+}
+"stub__serve_shared__ServeBuild": {
+  class: stub
+  label: "ServeBuild\n(serve/shared)"
+  link: "../shared/servebuild.svg"
+}
+"stub__store_manifest__ManifestBump": {
+  class: stub
+  label: "ManifestBump\n(store/manifest)"
+  link: "../../store/manifest/manifest.svg"
+}
+
+"aggregate__serve_versions"."serve_versions__ServeVersion"."bump" -> "stub__store_manifest__ManifestBump": "bump [0..1]" { class: association }
+"aggregate__serve_versions"."serve_versions__ServeVersion"."build" -> "stub__serve_shared__ServeBuild": "build [0..1]" { class: association }
+"aggregate__serve_versions"."serve_versions"."versions" -> "aggregate__serve_versions"."serve_versions__ServeVersion": "versions [0..10000]" { class: composition }
