@@ -1534,7 +1534,7 @@ def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> No
 
 
 CI_WORKFLOWS_PIN = (
-    "git+https://github.com/sjors-agentic/ci-workflows@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf"
+    "git+https://github.com/sjors-agentic/ci-workflows@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215"
 )
 
 
