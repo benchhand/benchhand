@@ -219,7 +219,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           node: "true"
-          mise-tools: d2 buf vale go golangci-lint
+          mise-tools: d2 buf vale go golangci-lint prek
       - run: uv sync --all-packages --locked
       - name: Prototype at release.toml's reference_commit (ADR-0015)
         run: |

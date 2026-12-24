@@ -22,6 +22,10 @@ def test_reuse_licenses_the_hypothesis_cache_files(tmp_path: Path) -> None:
         pytest.skip("task and uvx are not installed; `task reuse` needs both")
     shutil.copy(ROOT / "REUSE.toml", tmp_path / "REUSE.toml")
     shutil.copytree(ROOT / "LICENSES", tmp_path / "LICENSES")
+    # With `--dir`, Task reads .taskrc.yml from that directory: without it the remote hygiene include is untrusted
+    # and, with no prompt in CI, refused. The repository's remote cache serves the include, so a warm cache needs no
+    # network.
+    shutil.copy(ROOT / ".taskrc.yml", tmp_path / ".taskrc.yml")
     cache = tmp_path / ".hypothesis" / "unicode_data" / "15.0.0" / "charmap.json.gz"
     cache.parent.mkdir(parents=True)
     cache.write_bytes(b"cache")
@@ -32,6 +36,8 @@ def test_reuse_licenses_the_hypothesis_cache_files(tmp_path: Path) -> None:
             str(ROOT / "Taskfile.yml"),
             "--dir",
             str(tmp_path),
+            "--remote-cache-dir",
+            str(ROOT / ".task" / "remote"),
             "reuse",
             "--",
             "lint-file",
@@ -41,4 +47,4 @@ def test_reuse_licenses_the_hypothesis_cache_files(tmp_path: Path) -> None:
         check=False,
         capture_output=True,
     )
-    assert result.returncode == 0, result.stdout
+    assert result.returncode == 0, (result.stdout, result.stderr)

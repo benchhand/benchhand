@@ -6,7 +6,7 @@ What the repo runs to keep code, config and workflows clean, where each check ru
 
 - `mise.toml` pins every tool by exact version, and `mise.lock` holds the checksum of each release asset. `mise install` installs them. A tool is on `PATH` only after `mise activate` (or run it as `mise x -- <command>`). The tasks that call one check for it first and fail with that hint instead of "command not found". CI installs the same set with `MISE_LOCKED=1`, so an install fails if a checksum is missing.
 - The Python tools (pyright, vulture, import-linter, pytest-cov, pytest-xdist) are exact pins in the `dev` group of `pyproject.toml`, locked in `uv.lock`.
-- Every check is a task in `Taskfile.yml`. The git hooks in `.pre-commit-config.yaml` and the CI jobs call the same tasks, so they can't drift apart. `task hooks-install` installs the hooks. `task hooks` runs all of them on every file except five. That is what the hooks step of the CI `lint` job does. CI skips `reuse` (its own step, `task reuse`, in the `lint` job), `gitleaks` (it scans the staged diff, and a CI checkout stages nothing; the `lint` job scans the commits of a pull request or merge group, and the `secrets` workflow scans the history nightly), `contracts` and `contracts-drift` (`contracts-check` covers both) and `tests` (the `tests` jobs run the whole suite).
+- Every check is a task in `Taskfile.yml`. The git hooks in `.pre-commit-config.yaml` and the CI jobs call the same tasks, so they can't drift apart. `task hooks-install` installs the hooks. `task hooks` runs all of them on every file except six. That is what the hooks step of the CI `lint` job does. CI skips `reuse` (its own step, `task reuse`, in the `lint` job), `gitleaks` (it scans the staged diff, and a CI checkout stages nothing; the `lint` job scans the commits of a pull request or merge group, and the `secrets` workflow scans the history nightly), `contracts` and `contracts-drift` (`contracts-check` covers both), `tests` (the `tests` jobs run the whole suite) and `hygiene-deps` (the `hygiene` job is that check).
 - `task check` runs every check that works offline, the tests included, side by side. The section on layers below maps each check to where it runs.
 
 | Where | What runs | Time on a laptop (14 cores) |
@@ -36,7 +36,7 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 
 | Check | Task | pre-commit | pre-push | `task check` | CI |
 |---|---|---|---|---|---|
-| Generic file checks: merge conflicts, private keys, large files, YAML, TOML and JSON syntax, trailing whitespace, end of file | prek built-ins | Staged files | Large files, trailing whitespace and end of file, on the pushed files | | `lint` job, every file |
+| Generic file checks: merge conflicts, private keys, large files, YAML, TOML and JSON syntax, trailing whitespace, end of file | prek built-ins | Staged files | Large files, on the pushed files. The whitespace fixers carry `stages: [pre-commit]`, so a push never rewrites a file | | `lint` job, every file |
 | ruff lint and format | `lint` | A `.py` file or `pyproject.toml` | | Yes | `lint` job |
 | Go lint of `tools/celcheck/`: gofmt, go vet, gocyclo at 10 (golangci-lint) | `lint-go` (in `lint`) | A `.py` file or `pyproject.toml` (the `lint` hook) | | Yes | `lint` job |
 | Go tests and build of the CEL compile tool | `test-go`, `cel-tool` | | | `test-go` | `lint` job |
@@ -57,6 +57,7 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 | Python types | `typecheck-python` (in `typecheck`) | | A `.py` file, `pyproject.toml` or `uv.lock` | Yes | `lint` job, pre-push stage |
 | Dead code | `dead-code` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage; the shared vulture at 100% in the `hygiene` job |
 | Cognitive complexity | `complexity` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage; the shared complexipy, warn-only, in the `hygiene` job |
+| Shared hygiene checks (ci-workflows v3.7.0): complexity of the staged functions at 15, new or worse than `HEAD`; vulture at 100% in each package's `src`, new against `origin/main`. Both report only (`HYGIENE_ENFORCE: none`) | `hygiene:staged`, `hygiene:diff` (the shared Taskfile include) | A `.py` file (`hygiene-staged`) | Always (`hygiene-deps`); `task hooks` skips it | | `hygiene` job |
 | Import contracts | `import-lint` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage |
 | TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `lint` job |
 | Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `lint` job, in `contracts-check` |

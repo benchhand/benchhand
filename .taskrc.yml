@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Task reads this file before it loads Taskfile.yml. The shared hygiene
+# Taskfile (ci-workflows v3.7.0) is a remote include: `trusted-hosts` stops
+# Task asking before it runs the downloaded file, and `cache-expiry` runs it
+# from the cache (`.task/remote/`, ignored by git) until the pinned tag
+# changes. A first run with no cache needs the network; with a cache, offline works. With `--dir`, Task reads this
+# file from that directory, not the working one: a caller that passes `--dir` elsewhere copies it there.
+---
+remote:
+  trusted-hosts: [github.com]
+  cache-expiry: 720h

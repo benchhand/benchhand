@@ -1458,3 +1458,4 @@ tools/eval/tests/test_oracles_containment.py::test_a_child_past_its_deadline_is_
 tools/eval/tests/test_oracles_containment.py::test_a_fixture_whose_grandchild_passes_the_cap_is_killed_and_recorded_as_o2  # 1.1 s slowest case
 tools/eval/tests/test_oracles_containment.py::test_a_session_call_past_its_deadline_reaps_the_server  # 1.2 s slowest case
 tests/test_solver_calculix_host.py::test_the_host_starts_the_provider_from_its_shipped_manifest_and_lock_and_probe_answers  # 3.2 s warm, a cold cache installs from the index: builds three wheels with uv and the provider environment
+tests/test_hook_stages.py::test_the_push_hook_reports_an_unused_argument_that_another_package_names  # 8 s, runs the real ciwf-hygiene; the queue, nightly and RC run it
