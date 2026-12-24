@@ -20,6 +20,7 @@ from benchhand.cli.edge import Edge, Host, build_edge, parse_limit_options, read
 from benchhand.flags import file_provider
 from benchhand_core.middleware import BodyFactory
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
+from benchhand_core.providers.discovery import provider_roots
 from benchhand_core.tools import wiring
 from openfeature.provider import FeatureProvider
 
@@ -72,7 +73,9 @@ def make_edge(
     tmp_path: Path, user_config_dir: Path, edge_environ: Mapping[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> MakeEdge:
     """Build an edge as ``main()`` does, from ``argv`` of ``app`` in the current working directory. ``bodies``, when
-    given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060)."""
+    given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060). The
+    registered providers are this environment's, as ``Host.current()`` finds them (benchhand-kernel's two kernels),
+    unless ``provider_dir`` names a site-packages folder of the test's own."""
 
     def make(  # noqa: PLR0913 - the argv, then each part of the host a test may replace
         argv: Sequence[str] = (),
@@ -91,7 +94,7 @@ def make_edge(
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
             environ=edge_environ,
-            provider_dirs=() if provider_dir is None else (provider_dir,),
+            provider_dirs=provider_roots() if provider_dir is None else (provider_dir,),
         )
         if bodies is not None:
             monkeypatch.setattr(wiring, "BODIES", MappingProxyType(dict(bodies)))

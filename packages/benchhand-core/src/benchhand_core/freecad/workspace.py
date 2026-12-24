@@ -159,10 +159,10 @@ KERNEL_PINS = frozenset({"benchhand-contracts", "benchhand-kernel", "benchhand-p
 provider, the protocol and contracts it speaks, and the SDK the part models import (spec 016, FR-043)."""
 INSTALLED_PROVIDERS: Mapping[str, InstalledProvider] = MappingProxyType(
     {
-        name: InstalledProvider(
-            "benchhand-kernel", PurePosixPath("benchhand_kernel/manifests", f"{name}.toml"), KERNEL_PINS
+        f"kernel-{kernel}": InstalledProvider(
+            "benchhand-kernel", PurePosixPath("benchhand_kernel", kernel, "benchhand-provider.toml"), KERNEL_PINS
         )
-        for name in ("kernel-build123d", "kernel-cadquery")
+        for kernel in ("build123d", "cadquery")
     }
 )
 """Each ``uv`` provider, by name, whose lock's placeholder pins the release's wheelhouse fills on an installed

@@ -86,7 +86,21 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
         "provider.manifest.sheet_flatmat",
         "provider.manifest.solver_calculix",
         "provider.manifest.topopt_scikit",
+        "provider.manifest.kernel_build123d",
+        "provider.manifest.kernel_cadquery",
     ]
+    for kernel in ("kernel_build123d", "kernel_cadquery"):
+        check = manifests[f"provider.manifest.{kernel}"]
+        assert (check["status"], _facts(check)) == (
+            "pass",
+            {
+                "version": "0.0.0",
+                "source": "entry-point",
+                "kinds": "kernel",
+                "hooks": "kernel/build, kernel/export, kernel/inspect",
+                "needs": "none",
+            },
+        )
     for name in ("solver_calculix", "topopt_scikit"):
         assert (
             manifests[f"provider.manifest.{name}"]["status"],
@@ -119,7 +133,15 @@ def test_doctor_json_lists_the_environment_state_of_each_built_in_provider(repor
         "provider.environment.sheet_flatmat",
         "provider.environment.solver_calculix",
         "provider.environment.topopt_scikit",
+        "provider.environment.kernel_build123d",
+        "provider.environment.kernel_cadquery",
     ]
+    for kernel in ("kernel_build123d", "kernel_cadquery"):
+        check = environments[f"provider.environment.{kernel}"]
+        assert (check["status"], _facts(check)) == (
+            "unknown",
+            {"warm_up": "missing", "availability": "unavailable"},
+        )
     check = environments["provider.environment.freecad"]
     assert check["title"] == "freecad environment"
     assert check["status"] == "skip"

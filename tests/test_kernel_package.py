@@ -144,20 +144,41 @@ def test_the_wheel_of_benchhand_kernel_says_mpl_2_0_and_names_no_kernel(tmp_path
     assert "benchhand_kernel/__init__.py" in names
 
 
+IN_WHEEL = {
+    "manifests/kernel-cadquery.toml": "benchhand_kernel/cadquery/benchhand-provider.toml",
+    "manifests/locks/kernel-cadquery.txt": "benchhand_kernel/cadquery/locks/kernel-cadquery.txt",
+    "manifests/kernel-build123d.toml": "benchhand_kernel/build123d/benchhand-provider.toml",
+    "manifests/locks/kernel-build123d.txt": "benchhand_kernel/build123d/locks/kernel-build123d.txt",
+}
+"""Where the wheel ships each of ``SHIPPED``: each manifest where its entry point's module folder names it (spec 010's
+registered-provider route), with the lock it names beside it (bhn-qhi2r)."""
+
+
 def test_the_wheel_ships_both_manifests_with_the_lock_each_names_beside_it(tmp_path: Path) -> None:
     wheel = _build("wheel", tmp_path)
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
-        assert {f"benchhand_kernel/{name}" for name in SHIPPED} <= names
-        for name in SHIPPED:
-            assert archive.read(f"benchhand_kernel/{name}") == (KERNEL_ROOT / name).read_bytes(), name
-        for provider in ("kernel-cadquery", "kernel-build123d"):
+        assert set(IN_WHEEL) == set(SHIPPED)
+        assert set(IN_WHEEL.values()) <= names
+        for name, shipped_as in IN_WHEEL.items():
+            assert archive.read(shipped_as) == (KERNEL_ROOT / name).read_bytes(), name
+        for kernel in ("cadquery", "build123d"):
             manifest = tomllib.loads(
-                archive.read(f"benchhand_kernel/manifests/{provider}.toml").decode("utf-8")
+                archive.read(f"benchhand_kernel/{kernel}/benchhand-provider.toml").decode()
             )
             lock = manifest["environment"]["lock"]
-            shipped = archive.read(f"benchhand_kernel/manifests/{lock['path']}")
-            assert hashlib.sha256(shipped).hexdigest() == lock["sha256"], provider
+            shipped = archive.read(f"benchhand_kernel/{kernel}/{lock['path']}")
+            assert hashlib.sha256(shipped).hexdigest() == lock["sha256"], kernel
+        (entry_points,) = [name for name in names if name.endswith(".dist-info/entry_points.txt")]
+        assert archive.read(entry_points).decode().split() == [
+            "[benchhand.providers]",
+            "kernel-build123d",
+            "=",
+            "benchhand_kernel.build123d",
+            "kernel-cadquery",
+            "=",
+            "benchhand_kernel.cadquery",
+        ]
 
 
 def test_the_sdist_ships_both_manifests_and_their_locks(tmp_path: Path) -> None:

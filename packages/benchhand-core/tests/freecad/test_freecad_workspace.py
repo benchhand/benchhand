@@ -383,11 +383,11 @@ def test_each_installed_providers_entry_is_a_kernel_manifest_the_benchhand_kerne
     assert {
         name: (entry.distribution, str(entry.manifest)) for name, entry in INSTALLED_PROVIDERS.items()
     } == {
-        "kernel-build123d": ("benchhand-kernel", "benchhand_kernel/manifests/kernel-build123d.toml"),
-        "kernel-cadquery": ("benchhand-kernel", "benchhand_kernel/manifests/kernel-cadquery.toml"),
+        "kernel-build123d": ("benchhand-kernel", "benchhand_kernel/build123d/benchhand-provider.toml"),
+        "kernel-cadquery": ("benchhand-kernel", "benchhand_kernel/cadquery/benchhand-provider.toml"),
     }
     for name, entry in INSTALLED_PROVIDERS.items():
-        manifest = load_manifest(KERNEL_MANIFESTS / entry.manifest.name)
+        manifest = load_manifest(KERNEL_MANIFESTS / f"{name}.toml")
         lock = getattr(manifest.environment, "lock", None)
         assert lock is not None
         text = (KERNEL_MANIFESTS / lock.path).read_text(encoding="utf-8")
@@ -486,7 +486,7 @@ def test_only_the_manifest_the_installed_distribution_ships_has_its_lock_filled_
     """The host fills the placeholders of the manifest at the installed distribution's own path; a copy of the same
     manifest listed from anywhere else reaches the builder as it is."""
     digests = wheelhouse(tmp_path / "house")
-    installed = (tmp_path / "site-packages/benchhand_kernel/manifests/kernel-cadquery.toml").resolve()
+    installed = (tmp_path / "site-packages/benchhand_kernel/cadquery/benchhand-provider.toml").resolve()
     monkeypatch.setattr("benchhand_core.freecad.workspace.installed_manifest", lambda entry: installed)
     manifest = load_manifest(KERNEL_MANIFESTS / "kernel-cadquery.toml")
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache", wheelhouse=tmp_path / "house")

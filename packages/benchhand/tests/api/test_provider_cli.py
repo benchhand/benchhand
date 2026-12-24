@@ -24,6 +24,7 @@ import subprocess
 import sys
 import sysconfig
 from collections.abc import Iterator
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -1490,6 +1491,18 @@ def test_acceptance_a_mount_calls_stamp_lists_the_provider_with_its_code_digest_
         (None, "benchhand.toml"): sha256_of(where.project / "benchhand.toml"),
         ("user-config", "benchhand.toml"): sha256_of(where.user / "benchhand.toml"),
         ("user-config", "probe-prov/benchhand-provider.toml"): sha256_of(where.providers["probe-prov"]),
+        **{
+            ("provider", f"benchhand_kernel/{kernel}/benchhand-provider.toml"): sha256_of(
+                Path(
+                    str(
+                        metadata.distribution("benchhand-kernel").locate_file(
+                            f"benchhand_kernel/{kernel}/benchhand-provider.toml"
+                        )
+                    )
+                )
+            )
+            for kernel in ("build123d", "cadquery")
+        },  # this environment's registered providers, which discovery read too
     }
 
 
