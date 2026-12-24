@@ -140,7 +140,9 @@ that ``design/`` marks is an old-layout project, and the command serves it as be
 plans from ``design/product.yaml`` there alone (``env.steps.StorageSource``). Any other folder is a project when its
 ``benchhand.toml`` marks it, as ``benchhand mcp`` binds one (``resolve_server_project``; design-v8.7 §1), and the
 run's session is then a v8 one (``OneShotSession.on_v8``). The folder's project state is judged where a command
-writes it, by the v8 opener's ``inspect_project`` (``cel.compile.publish_project_bundle``). Every other one-shot
+writes it, by the v8 opener's ``inspect_project`` (``cel.compile.publish_project_bundle``): on a v8 session every
+hard refusal of the opener, ``project.old_layout`` and ``git.enclosing_repo`` among them, refuses the write, and
+only a folder no open has recorded yet writes under the folder lock. Every other one-shot
 command resolves its project by ``design/`` alone (``resolve_project``)."""
 CONFIG_REPORTERS = frozenset({("doctor",)})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by

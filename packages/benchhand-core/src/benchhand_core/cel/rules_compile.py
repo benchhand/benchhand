@@ -166,9 +166,10 @@ PACKAGED_RULES: Final = Path(__file__).resolve().parents[1] / "flow" / "data"
 packages whose lists get their bundles beside them (FR-043)."""
 
 
-def rules_compile_body(policy_folders: PolicyFolders | None = None) -> ToolBody:
+def rules_compile_body(policy_folders: PolicyFolders | None = None, *, old_layout: bool = False) -> ToolBody:
     """The body of ``rules.compile``, which may write beside a provider's lists only in a folder ``policy_folders``
-    gives for the call: with none, no provider's folder is authorized."""
+    gives for the call: with none, no provider's folder is authorized. ``old_layout`` says the run bound its
+    project on the old layout, by ``design/`` (``compile.publish_project_bundle``)."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -178,7 +179,7 @@ def rules_compile_body(policy_folders: PolicyFolders | None = None) -> ToolBody:
         def folders() -> Sequence[Path] | Finding:
             return () if policy_folders is None else policy_folders(call)
 
-        return run_rules_compile(arguments.root, call.context, call.report, folders)
+        return run_rules_compile(arguments.root, call.context, call.report, folders, old_layout=old_layout)
 
     return body
 
@@ -200,11 +201,18 @@ def provider_unstampable(subject: str, root: str | None) -> Finding:
 
 
 def run_rules_compile(
-    root: str, context: CallContext, report: ToolReport, policy_folders: _Folders = tuple
+    root: str,
+    context: CallContext,
+    report: ToolReport,
+    policy_folders: _Folders = tuple,
+    *,
+    old_layout: bool = False,
 ) -> Envelope:
     """Compile each rule list under ``root`` and give the envelope of the run. ``policy_folders`` gives the folders
     of the policy providers the host discovered for the call, asked once, first, before the root is resolved, so the
-    edge's classification of the call alone decides whether a discovery runs, and one that ran is reported."""
+    edge's classification of the call alone decides whether a discovery runs, and one that ran is reported. A
+    project's bundle is written only where the v8 opener admits it (``compile.publish_project_bundle``); with
+    ``old_layout``, for a project the run bound by ``design/``, the prototype's layout is admitted as well."""
     target = _target(root, context, policy_folders)
     if isinstance(target, Finding):
         return _envelope([], [target])
@@ -212,7 +220,7 @@ def run_rules_compile(
     refused = _tool_refused(target, context, report, profiles)
     if refused is not None:
         return _stopped((refused,))
-    run = _Run(target, report, profiles)
+    run = _Run(target, report, profiles, old_layout=old_layout)
     files, findings = _walk(target)
     run.findings.extend(findings)
     for file in sorted(files):
@@ -479,11 +487,12 @@ def _is_link(folder: Path, target: _Target, findings: list[Finding]) -> bool:
 @dataclass
 class _Run:
     """The state of one run: the compile of each list so far, its findings, each scope's profile as reported, and
-    the refusal that ended the run, if one did."""
+    the refusal that ended the run, if one did. ``old_layout`` says the run bound its project by ``design/``."""
 
     target: _Target
     report: ToolReport
     profiles: _Profiles
+    old_layout: bool = False
     entries: list[RuleListCompile] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     stopped: tuple[Finding, ...] | None = None
@@ -501,7 +510,10 @@ class _Run:
             return
         try:
             profile = self.profiles[source.scope]
-            self.entries.append(compile_rule_list(source, text, CompileReason.requested, profile))
+            compiled = compile_rule_list(
+                source, text, CompileReason.requested, profile, old_layout=self.old_layout
+            )
+            self.entries.append(compiled)
         except CompileRefused as refused:
             if refused.findings[0].code.startswith(CELCHECK_PREFIX):
                 self.stopped = refused.findings

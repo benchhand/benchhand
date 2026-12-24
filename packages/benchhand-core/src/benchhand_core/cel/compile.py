@@ -28,12 +28,17 @@ editor may touch, so the tool publishes it into its own working folder, never th
 at ``rules/<name>.celbundle.json`` by a one-path write (``project.onepath``) under the project's lock, only while the
 list still holds the bytes this compile read and the path the bundle it held when the compile began: otherwise the
 compile is ``write.conflict`` and nothing is replaced, so an older compile never overwrites a newer bundle
-(ADR-0026). The list is checked before the write and again inside it, once the path is classified and before
-anything moves. Each read of the bundle stops past ``MAX_ARTIFACT_BYTES``: a bundle past it is ``cel.limit.exceeded``
-and kept. The write's warnings, such as ``write.recovered``, are the compile's ``findings``. Benchhand's and a
-provider's bundles the tool publishes in place, below the list's root as the host resolved and checked it before the
-tool ran; the host checks that folder again once the tool is done, and reads the bundle back from it to check its
-``source_sha256`` against the hash of the bytes it fed.
+(ADR-0026). The write goes through main's store admission: a folder the v8 opener refuses, as the prototype's layout
+(``project.old_layout``) or a repository above it that no open adopted (``git.enclosing_repo``), refuses it with
+the opener's finding, and only a folder no open has recorded yet writes under the folder lock alone; a caller that
+bound the project by ``design/``, the old layout, says so (``old_layout``). The list is checked before the write
+and again inside it, once the path is classified and before anything moves. Each read of the bundle stops past
+``MAX_ARTIFACT_BYTES``: a bundle past it is ``cel.limit.exceeded`` and kept. The write's warnings, such as
+``write.recovered``, are the compile's ``findings``. Benchhand's and a provider's bundles the tool publishes in
+place, below the list's root as the host resolved and checked it before the tool ran, into the folder the host opened then and holds open: the tool inherits that descriptor (``--root-fd``) and
+never reopens the root by its path, so a root moved and left behind as a link to another tree meanwhile can't take
+the bundle there. The host checks that folder again once the tool is done, and reads the bundle back from it to
+check its ``source_sha256`` against the hash of the bytes it fed.
 The tool runs from a direct argument list, in a fresh working folder outside the list's root (a ``TMPDIR`` inside
 it gives way to a system temporary folder), with an environment of ``HOME`` and
 ``TMPDIR`` only. It has ``COMPILE_TIMEOUT_SECONDS`` and ``MAX_OUTPUT_BYTES``; a child past either is killed with its
@@ -80,7 +85,6 @@ from benchhand_core.project.admission import admit
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.onepath import OnePathWrite, conflict, sha256_of, write_one_path
 from benchhand_core.project.open import (
-    ENCLOSING_REPO,
     NOT_FOUND,
     NOT_OPENED,
     OLD_LAYOUT,
@@ -223,9 +227,10 @@ class _Ran:
     stdout: bytes = b""
 
 
-def _run(argv: list[str], stdin: bytes, work: Path) -> _Ran:
-    """Run ``argv`` directly, in ``work``, with the minimal environment and ``stdin`` as its input. Past the time
-    or the output bound the child's process group is killed. Raises ``OSError`` when it can't start."""
+def _run(argv: list[str], stdin: bytes, work: Path, inherited: tuple[int, ...] = ()) -> _Ran:
+    """Run ``argv`` directly, in ``work``, with the minimal environment and ``stdin`` as its input; the child
+    inherits the descriptors ``inherited`` and no other. Past the time or the output bound the child's process
+    group is killed. Raises ``OSError`` when it can't start."""
     environment = {"HOME": str(work), "TMPDIR": str(work)}
     with tempfile.TemporaryFile(dir=work) as feed:
         feed.write(stdin)
@@ -240,6 +245,7 @@ def _run(argv: list[str], stdin: bytes, work: Path) -> _Ran:
             env=environment,
             start_new_session=True,
             close_fds=True,
+            pass_fds=inherited,
         )
     try:
         return _wait(process, time.monotonic() + COMPILE_TIMEOUT_SECONDS)
@@ -302,15 +308,20 @@ def _kill(process: subprocess.Popen[bytes]) -> None:
 
 
 def compile_rule_list(
-    source: RuleListSource, text: bytes, reason: CompileReason, profile: ScopeProfile | None = None
+    source: RuleListSource,
+    text: bytes,
+    reason: CompileReason,
+    profile: ScopeProfile | None = None,
+    *,
+    old_layout: bool = False,
 ) -> RuleListCompile:
     """Compile ``source`` from ``text``, the list's bytes as the caller read them once, and return the compile it
     ran. ``profile`` is the scope's profile as the caller read it; without one the packaged profile is read here.
     The bundle of a project's list the tool writes into its working folder, and the host installs it by
-    ``publish_project_bundle``; any other the tool publishes at ``source.bundle_root``. Raises ``CompileRefused``
-    for no trusted
-    tool, a tool that isn't of record, a list that doesn't compile, a bound passed and a bundle that isn't the
-    list's."""
+    ``publish_project_bundle``, with ``old_layout`` as given: whether the caller bound the project on the old
+    layout, by ``design/``. Any other bundle the tool publishes at ``source.bundle_root``. Raises
+    ``CompileRefused`` for no trusted tool, a tool that isn't of record, a list that doesn't compile, a bound
+    passed, a bundle that isn't the list's and a project the opener refuses."""
     try:
         tool = find_celcheck(source.root)
     except CompileRefused as refused:
@@ -322,30 +333,12 @@ def compile_rule_list(
         work = Path(folder)
         profile = profile if profile is not None else _packaged_profile(source)
         _confirm_version(source, tool, work, profile)
-        manifest = _write_profile(source, profile, work)
+        run = _ToolRun(source, tool, _write_profile(source, profile, work), text, work)
         anchor = _destination(source)  # a redirected destination is refused before the tool runs
-        project = source.origin is Origin.project
-        start = _destination_start(source) if project else None
-        root = _output_folder(work) if project else anchor
-        argv = [
-            str(tool),
-            "compile",
-            "--scope", str(manifest),
-            "--kind", source.kind.value,
-            "--root", str(root),
-            "--file", source.file,
-            "--out", str(root / source.bundle_file),
-            *_project_path(source),
-            "-",
-        ]  # fmt: skip
-        _judge_run(source, _start(source, argv, text, work))
-        if project:
-            goal = _bundle_bytes(source, root, text)
-            fault_point(COMPILED_POINT)
-            published, findings = publish_project_bundle(source, text, start, goal)
+        if source.origin is Origin.project:
+            published, findings = _compile_project(run, old_layout=old_layout)
         else:
-            _still_at(source, anchor)
-            published, findings = hashlib.sha256(_bundle_bytes(source, anchor, text)).hexdigest(), ()
+            published, findings = _compile_in_place(run, anchor), ()
     fields = {
         "file": source.file,
         "reason": reason.value,
@@ -353,6 +346,79 @@ def compile_rule_list(
         "sha256": published,
     }
     return RuleListCompile.model_validate(fields | ({"findings": list(findings)} if findings else {}))
+
+
+@dataclass(frozen=True)
+class _ToolRun:
+    """One compile by the tool: the list's source and bytes, the tool, the manifest it reads and its working
+    folder."""
+
+    source: RuleListSource
+    tool: Path
+    manifest: Path
+    text: bytes
+    work: Path
+
+    def publish(self, root: Path, root_fd: int | None = None) -> None:
+        """Run the tool to publish the bundle below ``root``, and refuse a run that didn't exit 0. ``root_fd`` is a
+        descriptor of ``root``'s folder the host opened and checked: the tool inherits it and publishes into that
+        folder, never into one ``root``'s path leads to by then."""
+        source = self.source
+        held = () if root_fd is None else ("--root-fd", str(root_fd))
+        argv = [
+            str(self.tool),
+            "compile",
+            "--scope", str(self.manifest),
+            "--kind", source.kind.value,
+            "--root", str(root),
+            *held,
+            "--file", source.file,
+            "--out", str(root / source.bundle_file),
+            *_project_path(source),
+            "-",
+        ]  # fmt: skip
+        inherited = () if root_fd is None else (root_fd,)
+        _judge_run(source, _start(source, argv, self.text, self.work, inherited))
+
+
+def _compile_project(run: _ToolRun, *, old_layout: bool) -> tuple[str, tuple[Finding, ...]]:
+    """Compile a project's list into the tool's working folder, then install the bundle by
+    ``publish_project_bundle``."""
+    source, text = run.source, run.text
+    start = _destination_start(source)
+    root = _output_folder(run.work)
+    run.publish(root)
+    goal = _bundle_bytes(source, root, text)
+    fault_point(COMPILED_POINT)
+    return publish_project_bundle(source, text, start, goal, old_layout=old_layout)
+
+
+def _compile_in_place(run: _ToolRun, anchor: Path) -> str:
+    """Compile benchhand's or a provider's list, which the tool publishes into ``anchor``, the destination as it was
+    checked, through a descriptor of that folder the host opens and checks again first; then check the folder
+    again and read the bundle back from it. Returns the bundle's sha256."""
+    source = run.source
+    with _held_folder(source, anchor) as root_fd:
+        run.publish(anchor, root_fd)
+        _still_at(source, anchor, root_fd)
+        return hashlib.sha256(_bundle_bytes(source, anchor, run.text)).hexdigest()
+
+
+@contextlib.contextmanager
+def _held_folder(source: RuleListSource, anchor: Path) -> Iterator[int]:
+    """A descriptor of ``anchor``'s folder, opened with no link followed at its end and checked to be the folder
+    ``source``'s destination still resolves to, held until the compile is done. A folder that can't be opened, or
+    isn't that one, is ``cel.path.outside_root``."""
+    try:
+        root_fd = os.open(anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        message = "the bundle's destination can't be opened as a folder"
+        raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)]) from None
+    try:
+        _still_at(source, anchor, root_fd)
+        yield root_fd
+    finally:
+        os.close(root_fd)
 
 
 SYSTEM_TEMP: Final = ("/tmp", "/var/tmp")  # noqa: S108 - the system's own temporary folders, tried in this order
@@ -434,11 +500,16 @@ def _destination(source: RuleListSource) -> Path:
     return root
 
 
-def _still_at(source: RuleListSource, anchor: Path) -> None:
-    """Refuse a compile whose destination no longer resolves to ``anchor``, the folder checked before the tool ran
-    and the one it published into: a root moved during the compile, and left behind as a link to another tree, gets
-    no bundle entry, and the tree the link leads to is never read as the bundle's (FR-043)."""
-    if _destination(source) != anchor:
+def _still_at(source: RuleListSource, anchor: Path, root_fd: int) -> None:
+    """Refuse a compile whose destination no longer resolves to ``anchor``, the folder checked before the tool ran,
+    or whose folder there is no longer the one ``root_fd`` holds, the one the tool published into: a root moved
+    during the compile, and left behind as a link to another tree, gets no bundle entry, and the tree the link leads
+    to is never read as the bundle's (FR-043)."""
+    try:
+        same = _destination(source) == anchor and os.path.samestat(os.fstat(root_fd), os.stat(anchor))
+    except OSError:
+        same = False
+    if not same:
         message = "the bundle's destination no longer resolves to the folder it was checked as"
         raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)])
 
@@ -450,9 +521,11 @@ def _project_path(source: RuleListSource) -> list[str]:
     return ["--project-path", source.list_place.name]
 
 
-def _start(source: RuleListSource, argv: list[str], stdin: bytes, work: Path) -> _Ran:
+def _start(
+    source: RuleListSource, argv: list[str], stdin: bytes, work: Path, inherited: tuple[int, ...] = ()
+) -> _Ran:
     try:
-        return _run(argv, stdin, work)
+        return _run(argv, stdin, work, inherited)
     except OSError:
         raise _refusal(source, COMPILE_FAILED, "the compile tool didn't start") from None
 
@@ -606,7 +679,7 @@ def _destination_start(source: RuleListSource) -> str | None:
 
 
 def publish_project_bundle(
-    source: RuleListSource, text: bytes, start: str | None, goal: bytes
+    source: RuleListSource, text: bytes, start: str | None, goal: bytes, *, old_layout: bool = False
 ) -> tuple[str, tuple[Finding, ...]]:
     """Install ``goal`` as the bundle of the project's list ``source`` by a one-path write, and return its sha256
     with the write's warnings, such as ``write.recovered``.
@@ -618,10 +691,17 @@ def publish_project_bundle(
     checked before the write and again in it, after the path is classified and before anything moves. Each read
     of the bundle stops past ``MAX_ARTIFACT_BYTES``. Under the store lock it runs every mutator's admission first
     (:mod:`~benchhand_core.project.admission`): an interrupted write plan refuses it, and a named save a crash
-    interrupted is settled, its ``save.settled`` among the warnings."""
+    interrupted is settled, its ``save.settled`` among the warnings.
+
+    The project's folder is judged by the v8 opener's ``inspect_project`` first, and every refusal of it refuses
+    the write with its finding, ``project.old_layout`` and ``git.enclosing_repo`` among them, except a folder no
+    open has recorded yet (``UNOPENED``), whose write runs under the folder lock. With ``old_layout``, for a project
+    the caller bound on the old layout by ``design/``, ``project.old_layout``, the refusal of such a folder, is an
+    unopened folder's as well (``OLD_LAYOUT_UNOPENED``)."""
     path = f"{PROJECT_LISTS}/{source.bundle_file}"
     recheck = _source_check(source, text)
-    with _project_lock(source) as site:
+    unopened = OLD_LAYOUT_UNOPENED if old_layout else UNOPENED
+    with _project_lock(source, unopened) as site:
         settled = () if site is None else admit(site)
         if isinstance(settled, Finding):
             raise CompileRefused([settled])
@@ -652,26 +732,32 @@ def _list_sha256(source: RuleListSource) -> str | None:
         return None
 
 
-UNOPENED: Final = frozenset({NOT_FOUND, NOT_OPENED, ENCLOSING_REPO, OLD_LAYOUT})
-"""The inspections of a folder no open has recorded in this worktree, or that no open records, such as the
-prototype's layout, which an open refuses before it writes: its one-path writes run under the folder lock, which
-every open holds while it records a project. Any other refusal of the inspection refuses the publish."""
+UNOPENED: Final = frozenset({NOT_FOUND, NOT_OPENED})
+"""The inspections of a folder no open has recorded in this worktree yet: a v8 project's one-path writes there run
+under the folder lock, which every open holds while it records a project. Any other refusal of the inspection, a
+hard refusal of the opener such as ``project.old_layout`` or ``git.enclosing_repo``, refuses the publish with its
+finding, so a write never goes where an open would refuse to go (ADR-0026)."""
+OLD_LAYOUT_UNOPENED: Final = UNOPENED | {OLD_LAYOUT}
+"""``UNOPENED`` for a project bound on the old layout, by ``design/``, which the v8 opener never records: the
+prototype's layout, which it refuses before it looks any further, is such a folder's own, and its writes run under
+the folder lock as well. Any other refusal still refuses the publish."""
 
 
 @contextlib.contextmanager
-def _project_lock(source: RuleListSource) -> Iterator[PlanSite | None]:
+def _project_lock(source: RuleListSource, unopened: frozenset[str]) -> Iterator[PlanSite | None]:
     """Hold the lock a one-path write of ``source``'s project runs under: the store lock of the project an open
     recorded in this worktree, else the folder lock of a folder no open recorded, which every open holds too. The
     folder is inspected again under the folder lock, so an open that recorded it meanwhile has its store lock taken
     as well, in the order an open takes them. A lock held past its wait is ``storage.busy``. The caller holds
     neither lock. Yields the project's site under its store lock, for the mutator's admission, or None under the
-    folder lock alone, where no open recorded a project that could hold an intent or a pending save."""
+    folder lock alone, where no open recorded a project that could hold an intent or a pending save. An inspection
+    whose code isn't in ``unopened`` refuses the publish (``_inspected``)."""
     try:
         with contextlib.ExitStack() as held:
-            opened = _inspected(source)
+            opened = _inspected(source, unopened)
             if opened is None:
                 held.enter_context(hold_folder_lock(source.root))
-                opened = _inspected(source)
+                opened = _inspected(source, unopened)
             if opened is not None:
                 store = find_store(opened.folder)
                 if not isinstance(store, Store):
@@ -685,12 +771,13 @@ def _project_lock(source: RuleListSource) -> Iterator[PlanSite | None]:
         raise CompileRefused([busy.finding()]) from None
 
 
-def _inspected(source: RuleListSource) -> Opened | None:
-    """The project an open recorded in ``source``'s folder, or None when none did; another refusal of the
-    inspection, such as a pending recovery or a moved project, refuses the publish with its finding."""
+def _inspected(source: RuleListSource, unopened: frozenset[str]) -> Opened | None:
+    """The project an open recorded in ``source``'s folder, or None for an inspection whose code is in
+    ``unopened``; any other refusal of the inspection, such as a pending recovery, a moved project or the
+    prototype's layout on a v8 project, refuses the publish with its finding."""
     opened = inspect_project(source.root)
     if isinstance(opened, Opened):
         return opened
-    if opened.finding.code in UNOPENED:
+    if opened.finding.code in unopened:
         return None
     raise CompileRefused([opened.finding])

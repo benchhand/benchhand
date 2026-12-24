@@ -12,10 +12,12 @@ bundles in ``rules/`` being equal byte for byte, with no ``.celbundle.mac`` file
 from __future__ import annotations
 
 import errno
+import functools
 import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import textwrap
 from collections.abc import Callable
@@ -36,7 +38,14 @@ from benchhand_core.cel import compile as celcompile
 from benchhand_core.cel.bundle import Origin, RuleListSource, load_bundle
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.middleware.audit import AUDIT_PATH
-from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.open import (
+    ENCLOSING_REPO,
+    OLD_LAYOUT,
+    Opened,
+    Refused,
+    inspect_project,
+    open_project,
+)
 from benchhand_core.providers import builtin, discovery
 from benchhand_core.storage import atomic
 from typer.testing import CliRunner, Result
@@ -226,11 +235,11 @@ def test_project_list_matches_host_compile(
         "rules/sub/dispatch.celbundle.json",
     ]
     host = CelHost(SCOPES)
+    # the host's load of a project bound by design/, as the command bound it
+    compiler = functools.partial(celcompile.compile_rule_list, old_layout=True)
     for file in names:
         load_bundle(
-            host,
-            RuleListSource(Origin.project, RuleListKind.dispatch, file, loaded),
-            compiler=celcompile.compile_rule_list,
+            host, RuleListSource(Origin.project, RuleListKind.dispatch, file, loaded), compiler=compiler
         )
     written = bundles(ran)
     assert set(written) == {
@@ -923,6 +932,66 @@ def v8_project(folder: Path) -> Path:
     return folder
 
 
+def refused_and_untouched(
+    make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, project: Path, code: str
+) -> None:
+    """``project``'s folder, which the v8 opener refuses with ``code``, gets no bundle from a compile: the run is
+    refused with the opener's own finding, and no file of the project's folder changes, its repository's among
+    them, but the chain's audit log of the call."""
+    refused = inspect_project(project)
+    assert isinstance(refused, Refused), refused
+    assert refused.finding.code == code
+    audit = Path(AUDIT_PATH).as_posix()
+
+    def files() -> dict[str, bytes]:
+        return {name: data for name, data in tree(project).items() if not name.startswith(f"{audit}/")}
+
+    before = files()
+
+    result = run(
+        make_edge, monkeypatch, ["rules", "compile", "--json", "--project", str(project)], cwd=project
+    )
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (1, "error"), result.output
+    assert [finding["code"] for finding in envelope["findings"]] == [code]
+    assert envelope["payload"]["bundles"] == []
+    assert files() == before
+
+
+def test_a_v8_project_that_holds_the_prototypes_sealed_store_gets_no_bundle(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    """An opened v8 project with a good bundle, whose list then changes and which then holds ``.benchhand/sealed``
+    but no ``design/``, binds as a v8 project, and its compile is ``project.old_layout``, as the opener refuses it:
+    the prototype's layout lets no write past main's store admission, and the bundle stays as it was."""
+    project = v8_project(tmp_path / "project")
+    compiled = run(make_edge, monkeypatch, ["rules", "compile", "--project", str(project)], cwd=tmp_path)
+    assert compiled.exit_code == 0, compiled.output
+    assert set(bundles(project)) == {"rules/dispatch.celbundle.json"}
+    edited = project / "rules" / "dispatch.cel.toml"
+    edited.write_bytes(edited.read_bytes() + b"\n# edited after the compile\n")
+    (project / ".benchhand" / "sealed").mkdir(parents=True)
+
+    refused_and_untouched(make_edge, monkeypatch, project, OLD_LAYOUT)
+
+
+def test_a_v8_project_below_the_root_of_a_repository_it_isnt_opened_in_gets_no_bundle(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    """A v8 project whose ``benchhand.toml`` names its id, in a folder below the root of a repository no open of it
+    adopted, is ``git.enclosing_repo`` to the opener, and to its compile: the bundle it holds stays as it was."""
+    seed = v8_project(tmp_path / "seed")
+    repository = tmp_path / "repository"
+    subprocess.run(["git", "init", "-q", str(repository)], check=True)  # noqa: S603, S607 - a fixed git command
+    project = repository / "project"
+    listing(project / "rules", "dispatch.cel.toml")
+    (project / "rules" / "dispatch.celbundle.json").write_text("the bundle the project holds")
+    shutil.copy(seed / "benchhand.toml", project / "benchhand.toml")
+
+    refused_and_untouched(make_edge, monkeypatch, project, ENCLOSING_REPO)
+
+
 def at_destination(
     folder: Path, destination: Path, *, default: Path, publishing: Path, before: str = ""
 ) -> Path:
@@ -976,6 +1045,45 @@ def test_a_folder_swapped_for_a_link_as_the_bundle_is_published_leaves_the_outsi
     assert tree(sibling) == {"dispatch.celbundle.json": b"the sibling's own bundle"}
     envelope = envelope_of(result)
     assert (result.exit_code, envelope["status"]) == (1, "error")
+    assert envelope["payload"]["bundles"] == []
+
+
+def test_a_provider_root_swapped_for_a_link_as_the_tool_starts_leaves_the_outside_bundle(
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+) -> None:
+    """A provider's folder, the compile's root, moved away after the host checked it, just as the compile tool
+    starts, and left behind as a link to a sibling tree that holds a bundle at the list's path, takes nothing there:
+    the tool publishes into the folder the host checked and holds open, the sibling's bundle stays as it was, and
+    the compile, whose root now leads elsewhere, is refused with no bundle entry."""
+    provider = listed_policy(user_config_dir, user_config_dir / "acme")
+    listing(provider, "sub/dispatch.cel.toml")
+    sibling = tmp_path / "sibling"
+    (sibling / "sub").mkdir(parents=True)
+    (sibling / "sub" / "dispatch.celbundle.json").write_text("the sibling's own bundle")
+    moved = provider.with_name("acme.moved")
+    started = celcompile._start
+    swaps: list[Path] = []
+
+    def swapped_then_started(*args: Any) -> Any:
+        if not swaps:
+            provider.rename(moved)
+            provider.symlink_to(sibling)
+            swaps.append(provider)
+        return started(*args)
+
+    monkeypatch.setattr(celcompile, "_start", swapped_then_started)
+
+    result = run(make_edge, monkeypatch, ["rules", "compile", str(provider), "--json"], cwd=tmp_path)
+
+    assert swaps == [provider]  # the swap ran
+    assert tree(sibling) == {"sub/dispatch.celbundle.json": b"the sibling's own bundle"}
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (1, "error"), result.output
+    assert [finding["code"] for finding in envelope["findings"]] == ["cel.path.outside_root"]
     assert envelope["payload"]["bundles"] == []
 
 
