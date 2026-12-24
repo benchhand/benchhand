@@ -36,7 +36,7 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 
 | Check | Task | pre-commit | pre-push | `task check` | CI |
 |---|---|---|---|---|---|
-| Generic file checks: merge conflicts, private keys, large files, YAML, TOML and JSON syntax, trailing whitespace, end of file | prek built-ins | Staged files | Large files, trailing whitespace and end of file, on the pushed files | | `lint` job, every file |
+| Generic file checks: merge conflicts, private keys, large files, YAML, TOML and JSON syntax, trailing whitespace, end of file | prek built-ins | Staged files | Large files, on the pushed files. The whitespace fixers carry `stages: [pre-commit]`, so a push never rewrites a file | | `lint` job, every file |
 | ruff lint and format | `lint` | A `.py` file or `pyproject.toml` | | Yes | `lint` job |
 | Go lint of `tools/celcheck/`: gofmt, go vet, gocyclo at 10 (golangci-lint) | `lint-go` (in `lint`) | A `.py` file or `pyproject.toml` (the `lint` hook) | | Yes | `lint` job |
 | Go tests and build of the CEL compile tool | `test-go`, `cel-tool` | | | `test-go` | `lint` job |
@@ -57,6 +57,7 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 | Python types | `typecheck-python` (in `typecheck`) | | A `.py` file, `pyproject.toml` or `uv.lock` | Yes | `lint` job, pre-push stage |
 | Dead code | `dead-code` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage; the shared vulture at 100% in the `hygiene` job |
 | Cognitive complexity | `complexity` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage; the shared complexipy, warn-only, in the `hygiene` job |
+| Shared hygiene checks (ci-workflows v3.7.0): complexity of the staged functions at 15, new or worse than `HEAD`; vulture at 100% in each package's `src`, new against `origin/main`. Both report only (`HYGIENE_ENFORCE: none`) | `hygiene:staged`, `hygiene:diff` (the shared Taskfile include) | A `.py` file (`hygiene-staged`) | Always (`hygiene-deps`); `task hooks` skips it | | `hygiene` job |
 | Import contracts | `import-lint` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage |
 | TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `lint` job |
 | Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `lint` job, in `contracts-check` |

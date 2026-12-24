@@ -661,6 +661,11 @@ disposition = "retire"
 reason = "tools/storage_run --collect gate; object store dropped (M5.2 ports test_collect.py instead)"
 
 [[module]]
+path = "tests/test_hook_stages.py"
+disposition = "keep"
+reason = "git hook tooling: a push runs no fixer, and the hygiene hooks scan every package (bhn-wt9p3)"
+
+[[module]]
 path = "tests/test_taskfile_inline_values.py"
 disposition = "keep"
 reason = "Taskfile tooling: the CI-facing selections stay inline, whatever the environment sets (bhn-cj7tn)"

@@ -32,8 +32,11 @@ repos:
       # That includes the Spec Kit install under .specify/ (all but memory/, which this project writes) and the
       # metadata bd rewrites.
       - id: trailing-whitespace
+        # Explicit: the built-in declares its own stages, so `default_stages` alone left it rewriting files at pre-push.
+        stages: [pre-commit]
         exclude: &verbatim ^((.*/)?LICENSE$|LICENSES/|reference/|research/|ui/shared/contracts/|packages/benchhand-contracts/src/benchhand_contracts/(schemas|models|examples|tools|cel)/|docs/contract/generated/|tools/gen/contracts_gen/cel_expr/|tools/probe/runs/|tools/equiv/results/|\.pi/|\.specify/(?!memory/)|\.beads/metadata\.json$|packages/benchhand-core/tests/record/evidence/lamp_arm_[a-z_]*\.412b5d9\.json$|tests/fixtures/cel/jcs-vector/canonical\.json$|packages/benchhand/tests/data/main-help-[a-z-]+\.txt$|packages/benchhand-core/tests/record/real_record_fixtures/|packages/benchhand-core/tests/project/goldens/lamp-fdm/entities/|providers/kernel/tests/unit/fixtures/3mf-schema/|providers/kernel/tests/fixtures/mixed-kernel-ap242/|providers/kernel/tests/fixtures/bracket-sheet-cq/|providers/sheet-flatmat/tests/fixtures/|packages/benchhand-core/src/benchhand_core/viewer/viewer\.js$|providers/kernel/conformance/geometry/|uv\.lock$|mise\.lock$|pnpm-lock\.yaml$)
       - id: end-of-file-fixer
+        stages: [pre-commit]
         exclude: *verbatim
 
   # The REUSE project's own hook: `reuse lint` on the whole project. It installs its own copy of reuse, so
@@ -56,6 +59,7 @@ repos:
         entry: task spell
         language: system
         pass_filenames: false
+        stages: [pre-commit]
       - id: gitleaks
         name: gitleaks (staged changes)
         entry: task secrets
@@ -128,4 +132,29 @@ repos:
         pass_filenames: false
         # The sources, the generators (the TypeScript one is ui/shared/scripts/), their pins and the outputs.
         files: ^(contracts/|tools/gen/|ui/shared/|ui/pnpm-lock\.yaml$|pyproject\.toml$|uv\.lock$|packages/benchhand/src/benchhand/flags\.yaml$|packages/benchhand-contracts/src/|docs/contract/generated/|tools/celcheck/internal/contracts/|mise\.(toml|lock)$)
+        stages: [pre-push]
+
+  # The shared hygiene checks (ci-workflows v3.7.0, docs/hygiene.md) before a commit and a push: the same script CI's
+  # `hygiene` job runs, through the Taskfile include (`HYGIENE_ENFORCE: none`, so both only report). They need the
+  # network on the first run (`uv tool install`). `task hooks` leaves out `hygiene-deps`: CI's `hygiene` job is that check.
+  - repo: local
+    hooks:
+      - id: hygiene-staged
+        name: complexity of the staged functions (new or worse than HEAD)
+        entry: bash -c '[ -n "${CI:-}" ] && exit 0; exec task hygiene:staged'
+        language: system
+        pass_filenames: false
+        files: \.py$
+        stages: [pre-commit]
+      # Vulture at 100% confidence in each package's src, as CI's `hygiene` job runs it, against origin/main.
+      - id: hygiene-deps
+        name: dead code new against the default branch (vulture at 100%)
+        entry: >-
+          task hygiene:diff "HYGIENE_CHECKS=shear vulture" -- --vulture-whitelist .ciwf/vulture-whitelist.py
+          --vulture-paths "packages/benchhand-contracts/src packages/benchhand-core/src packages/benchhand-provider/src
+          packages/benchhand/src packages/benchhand-sdk/src providers/freecad/src providers/kernel/src
+          providers/sheet-flatmat/src providers/solver-calculix/src providers/topopt-scikit/src"
+        language: system
+        pass_filenames: false
+        always_run: true
         stages: [pre-push]

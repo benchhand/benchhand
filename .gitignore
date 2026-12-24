@@ -40,3 +40,6 @@ specs/**/spec-status.md
 
 # hypothesis's unicode and constants caches, which it writes even with `database=None` (`reuse lint` skips what git ignores)
 .hypothesis/
+
+# The remote Taskfile cache (.taskrc.yml)
+.task/
