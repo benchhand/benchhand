@@ -34,7 +34,14 @@ Anything else is ``build.evidence_missing``, which names what is missing, or ``b
 whose key the version commit no longer gives, and the build gets no credit. This is a
 build's own check: spec 004's kept-result read of any other kind still doesn't hash anything again (spec 004).
 :func:`credited_checks` is the same check, giving the ``checks.json`` results it read once it holds: the advisory
-flow engine's ``build`` facts (M3.8, :mod:`benchhand_core.tools.build_facts`)."""
+flow engine's ``build`` facts (M3.8, :mod:`benchhand_core.tools.build_facts`).
+
+:func:`copy_built_part` makes the same check of a build, by its job and version commit, with no kept payload: every
+rule above but the payload's part states, and the part asked must have a built or reused row. Then it copies that
+part's STEP and features document out of the job directory: the receipt's one row of each for the part, each file
+read once, with no link followed, within a cap the caller sets, into a new file, and held to the row's sha256 and
+size. A topology run reads a part's design space so (design-v8.7 §6 Topology optimisation; M3.21), and never from a
+path it was handed."""
 
 from __future__ import annotations
 
@@ -42,6 +49,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import stat
 import tomllib
 from collections.abc import Mapping, Sequence
@@ -70,7 +78,15 @@ from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.versions import read_manifest, tree_prefix
 from benchhand_core.record.finding import error
 
-__all__ = ["EVIDENCE_MISSING", "REUSE_UNBOUND", "build_evidence", "credited_checks"]
+__all__ = [
+    "EVIDENCE_MISSING",
+    "REUSE_UNBOUND",
+    "BuiltFile",
+    "BuiltPart",
+    "build_evidence",
+    "copy_built_part",
+    "credited_checks",
+]
 
 EVIDENCE_MISSING = "build.evidence_missing"
 REUSE_UNBOUND = "build.reuse_unbound"
@@ -89,6 +105,29 @@ _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 _ACTION = "Build the version again with model.build."
+_CHUNK = 1 << 20
+_JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+"""A job id, as ``jobs/job``'s ``JobId`` has it: one name of a folder, never a path."""
+_NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+@dataclass(frozen=True)
+class BuiltFile:
+    """A file of a build the core copied: the ``path`` of the copy, and the ``role``, ``sha256`` and ``size`` the
+    receipt names, which the copy's bytes have."""
+
+    path: Path
+    role: str
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class BuiltPart:
+    """A built part's ``step`` and ``features`` document, as :func:`copy_built_part` copied them."""
+
+    step: BuiltFile
+    features: BuiltFile
 
 
 class _Missing(Exception):
@@ -122,27 +161,73 @@ def credited_checks(
     """The check results of the ``checks.json`` of the build ``job_id``, as read once, when its job directory below
     ``root`` holds the whole build its kept result ``kept`` reports (the module's rules); else
     ``build.evidence_missing`` or ``build.reuse_unbound``, and no check of it counts."""
-    shown = f"{JOB_DIRS}/{JOB_DIR_PREFIX}{job_id}"
     try:
         payload = _payload(kept, job_id)
-        commit = _reported_commit(payload)
-        project_id = _project_id(root)
-        assert root is not None  # _project_id refuses no root
-        folder = _job_folder(root, job_id)
+        folder, (_, checks) = _verified_folder(root, (job_id, _reported_commit(payload)), payload)
+        os.close(folder)
+    except _Missing as missing:
+        return _missing_finding(job_id, missing)
+    return list(checks["checks"])
+
+
+def copy_built_part(
+    root: Path | None, build: tuple[str, str], pn: str, into: Path, caps: tuple[int, int]
+) -> BuiltPart | Finding:
+    """The STEP and the features document of the part ``pn`` of the build ``build``, its job id and version commit,
+    below the project folder ``root``, copied into the existing folder ``into`` as ``part.step`` and
+    ``features.json``, once the whole build holds (the module's rules). ``caps`` is the most bytes of the STEP and
+    of the features document copied. Else ``build.evidence_missing``, which says what is missing, such as a receipt
+    that lists no STEP or no features document of ``pn``, or ``build.reuse_unbound``."""
+    job_id, commit = build
+    try:
+        folder, (receipt, _) = _verified_folder(root, (job_id, commit), None)
         try:
-            receipt, checks = _check_folder(folder, (job_id, project_id, commit))
-            _check_rows(receipt, payload)
-            keyed = [row for row in receipt["parts"] if "key" in row]
-            if keyed:
-                _source_folder(folder)
+            if pn not in {row["pn"] for row in receipt["parts"]}:
+                raise _Missing(f"its receipt has no part row of {pn}, built or reused")
+            step, features = _part_rows(receipt["outputs"], pn)
+            return BuiltPart(
+                _copy_row(folder, step, into / "part.step", caps[0]),
+                _copy_row(folder, features, into / "features.json", caps[1]),
+            )
         finally:
             os.close(folder)
-        if keyed:
-            _check_parts(root, (root / shown / SOURCE_DIR, project_id), receipt, keyed)
     except _Missing as missing:
-        message = f"the build job {job_id} is credited with no build: {missing.why}"
-        return error(missing.code, shown, message[:4000], subject=job_id, action=_ACTION)
-    return list(checks["checks"])
+        return _missing_finding(job_id, missing)
+
+
+def _missing_finding(job_id: str, missing: _Missing) -> Finding:
+    named = _JOB_ID.fullmatch(job_id) is not None
+    shown = f"{JOB_DIRS}/{JOB_DIR_PREFIX}{job_id}" if named else JOB_DIRS
+    message = (
+        f"the build job {job_id if named else repr(job_id[:64])} is credited with no build: {missing.why}"
+    )
+    return error(missing.code, shown, message[:4000], subject=job_id if named else "job", action=_ACTION)
+
+
+def _verified_folder(
+    root: Path | None, build: tuple[str, str], payload: Mapping[str, Any] | None
+) -> tuple[int, tuple[dict[str, Any], dict[str, Any]]]:
+    """A descriptor of the job directory of the build ``build``, its job id and version commit, below ``root``, with
+    its receipt and checks document, once the whole build holds (the module's rules), its part rows held to the kept
+    ``payload``'s part states when there is one; the caller closes the descriptor."""
+    job_id, commit = build
+    project_id = _project_id(root)
+    assert root is not None  # _project_id refuses no root
+    folder = _job_folder(root, job_id)
+    try:
+        receipt, checks = _check_folder(folder, (job_id, project_id, commit))
+        if payload is not None:
+            _check_states(receipt["parts"], payload)
+        _check_rows(receipt)
+        keyed = [row for row in receipt["parts"] if "key" in row]
+        if keyed:
+            _source_folder(folder)
+            source = root / JOB_DIRS / f"{JOB_DIR_PREFIX}{job_id}" / SOURCE_DIR
+            _check_parts(root, (source, project_id), receipt, keyed)
+    except BaseException:
+        os.close(folder)
+        raise
+    return folder, (receipt, checks)
 
 
 def _payload(kept: Mapping[str, Any] | None, job_id: str) -> Mapping[str, Any]:
@@ -169,6 +254,8 @@ def _project_id(root: Path | None) -> str:
 def _job_folder(root: Path, job_id: str) -> int:
     """A descriptor of ``.benchhand/tmp/job-<job_id>/`` below ``root``, each folder opened with no link followed. A
     root gone since the project was inspected is missing evidence too."""
+    if not _JOB_ID.fullmatch(job_id):
+        raise _Missing("its job id isn't a job id, one folder name")
     try:
         fd = os.open(root, _ROOT)
     except OSError:
@@ -248,10 +335,12 @@ def _check_folder(folder: int, expected: tuple[str, str, str]) -> tuple[dict[str
     return receipt, document
 
 
-def _check_rows(receipt: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
-    """The receipt's part rows against the kept payload and its outputs (the module's rules)."""
+def _check_rows(receipt: Mapping[str, Any]) -> None:
+    """The receipt's part rows against its outputs (the module's rules)."""
     rows: Sequence[Mapping[str, Any]] = receipt["parts"]
-    _check_states(rows, payload)
+    pns = [row["pn"] for row in rows]
+    if len(set(pns)) != len(pns):
+        raise _Missing("its receipt lists a part twice")
     entries = _entries(rows)
     _check_producers(receipt["outputs"], entries)
     for row in entries.values():
@@ -260,9 +349,6 @@ def _check_rows(receipt: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
 
 def _check_states(rows: Sequence[Mapping[str, Any]], payload: Mapping[str, Any]) -> None:
     """One row for each part the payload reports built or reused, with that state as its source."""
-    pns = [row["pn"] for row in rows]
-    if len(set(pns)) != len(pns):
-        raise _Missing("its receipt lists a part twice")
     done = {
         row.get("pn"): row.get("state")
         for row in payload.get("parts") or ()
@@ -474,3 +560,78 @@ def _check_outputs(folder: int, rows: list[dict[str, Any]]) -> None:
         raise _Missing("its outputs can't be read again") from None
     if changed:
         raise _Missing(f"its output {changed[0]} changed while its outputs were read")
+
+
+def _part_rows(rows: list[dict[str, Any]], pn: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The receipt's one row of the STEP of ``pn`` and its one row of the features document, in its kernel's folder.
+    The STEP is a made part's published ``step/<pn>.step`` when the receipt lists one, else the one in its kernel's
+    folder: a reused made part lists both, the published one held to the kernel STEP its entry gave."""
+    mine = [row for row in rows if row["subject"] == pn]
+    published = [row for row in mine if row["role"] == f"{STEP_ROLE}/{pn}.step"]
+    steps = published or [row for row in mine if _in_kernel(row["role"], pn, "part.step")]
+    features = [row for row in mine if _in_kernel(row["role"], pn, "features.json")]
+    for found, what in ((steps, "STEP"), (features, "features document")):
+        if len(found) != 1:
+            raise _Missing(f"its receipt lists {len(found)} {what} rows of {pn}, not one")
+    return steps[0], features[0]
+
+
+def _in_kernel(role: str, pn: str, name: str) -> bool:
+    """Whether ``role`` is the file ``name`` of ``pn`` in a kernel's folder, ``kernel/<kernel>/parts/<pn>/<name>``."""
+    return role.startswith("kernel/") and role.endswith(f"/parts/{pn}/{name}") and role.count("/") == 4
+
+
+def _copy_row(folder: int, row: dict[str, Any], target: Path, cap: int) -> BuiltFile:
+    """Copy the output ``row`` names, below the open job directory ``folder``, to the new file ``target``: read once
+    with no link followed, at most ``cap`` bytes, and held to the row's sha256 and size."""
+    role, size = row["role"], row["size"]
+    if size > cap:
+        raise _Missing(f"its {role} holds {size} bytes, over the {cap} this reader takes")
+    try:
+        source = _open_role(folder, role)
+    except OSError:
+        raise _Missing(f"its output {role} is gone, a link or can't be opened") from None
+    try:
+        digest, copied = _copy_into(source, target, size)
+    except OSError as failure:
+        raise _Missing(f"its output {role} can't be copied: {failure.strerror}") from None
+    finally:
+        os.close(source)
+    if (digest, copied) != (row["sha256"], size):
+        raise _Missing(f"its output {role} isn't the file its receipt names")
+    return BuiltFile(target, role, digest, size)
+
+
+def _open_role(folder: int, role: str) -> int:
+    """A descriptor of the regular file at ``role`` below ``folder``, each part opened with no link followed."""
+    *folders, name = role.split("/")
+    fd = os.dup(folder)
+    try:
+        for each in folders:
+            child = os.open(each, _FOLDER, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        found = os.open(name, _FILE, dir_fd=fd)
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(os.fstat(found).st_mode):
+        os.close(found)
+        raise OSError(errno.EINVAL, "not a regular file")
+    return found
+
+
+def _copy_into(source: int, target: Path, size: int) -> tuple[str, int]:
+    """The sha256 and the count of the bytes read from ``source``, at most ``size`` plus one, each written to the new
+    file ``target``."""
+    digest, copied = hashlib.sha256(), 0
+    out = os.open(target, _NEW, 0o600)
+    try:
+        while copied <= size and (chunk := os.read(source, min(_CHUNK, size + 1 - copied))):
+            digest.update(chunk)
+            copied += len(chunk)
+            view = memoryview(chunk)
+            while view:
+                view = view[os.write(out, view) :]
+    finally:
+        os.close(out)
+    return digest.hexdigest(), copied

@@ -15,27 +15,27 @@ each step, the counts of the tests' JUnit report, the result with each reason it
 - ``lockSha256``: the sha256 of the shipped provider's ``requirements.lock`` bytes;
 - ``suiteRevision``: the same digest over ``SUITE_PATHS``, the suite this workflow runs.
 
-The tests write two JUnit reports, one for the root workspace's cases and one for ``solver/mesh`` with the bundle's
-gmsh, which runs in the solver provider's own uv project; ``--junit`` is given once for each, and the counts and
-cases are those of both.
+The tests write three JUnit reports, one for the root workspace's cases, one for ``solver/mesh`` with the bundle's
+gmsh, which runs in the solver provider's own uv project, and one for the topology run with that gmsh (M3.21);
+``--junit`` is given once for each, and the counts and cases are those of all three.
 
 A digest is the SHA-256 of the lines ``<sha256 of the file's bytes>  <repository-relative path>``, one for each file
 Git tracks under its paths, sorted by path, each ending in a newline: what ``git ls-files -z -- <paths> | sort -z |
 xargs -0 sha256sum | sha256sum`` prints under ``LC_ALL=C``. The paths stand in for ``tests/freecad_compat/inputs.toml``
 until the compatibility suite lands it (``bhn-marll``); the gate job that reads the records is ``bhn-i3l0f``.
 
-The result is ``pass`` only when the three steps, ``install``, ``tests`` and ``mesh``, are given and succeeded, the shipped lock
+The result is ``pass`` only when the four steps, ``install``, ``tests``, ``mesh`` and ``topopt``, are given and succeeded, the shipped lock
 matches its manifest's sha256, the platform is the leg's, the JUnit report holds no failure, error or skip (a skipped
 FreeCAD test is no evidence), and each case of ``REQUIRED_CASES`` is in it and passed: the version, lookup, import and
 template checks, the export and read-back through the host's hand-off, the same export through a stamped
 candidate's installed host, whose FreeCAD build takes benchhand's own pins from the downloaded wheel folder, the
-bundle's gmsh and ccx, and ``solver/mesh`` on the fea-beam with the bundle's gmsh. A green run of other tests is no
-evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner,
+bundle's gmsh and ccx, ``solver/mesh`` on the fea-beam with the bundle's gmsh, and the topology run on the cantilever
+with it. A green run of other tests is no evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner,
 added to the step summary; 2 for bad arguments.
 
 Usage: ``python tools/ci/freecad_evidence.py --version 1.1.4 --platform linux-x86_64 --junit freecad-tests.xml
---junit freecad-mesh-tests.xml --step install=success --step tests=success --step mesh=success --out
-evidence.json``.
+--junit freecad-mesh-tests.xml --junit freecad-topopt-tests.xml --step install=success --step tests=success --step
+mesh=success --step topopt=success --out evidence.json``.
 """
 
 from __future__ import annotations
@@ -66,12 +66,16 @@ RUNTIME_PATHS = (
     "providers/freecad",
     "providers/solver-calculix/src",
     "providers/solver-calculix/uv.lock",
+    "packages/benchhand-core/src/benchhand_core/topopt",
+    "providers/topopt-scikit/src",
+    "providers/topopt-scikit/uv.lock",
     "uv.lock",
     WORKFLOW,
 )
 """What the host runtime is, as research R10 lists it: the FreeCAD code with its version list, spec 010's launcher and
 environment builder, the provider SDK, the contracts and their sources, the limit registry, the provider with its
-lock, the solver provider that meshes with the bundle's gmsh, with its lock, the workspace lock and this workflow."""
+lock, the solver provider that meshes with the bundle's gmsh, with its lock, the core's topology run and the density
+provider with its lock, the workspace lock and this workflow."""
 SUITE_PATHS = (
     "providers/freecad/tests/test_base_cases_freecad.py",
     "providers/freecad/tests/test_document_export_freecad.py",
@@ -81,6 +85,8 @@ SUITE_PATHS = (
     "providers/solver-calculix/tests/test_mesh_gmsh.py",
     "providers/solver-calculix/tests/conftest.py",
     "providers/solver-calculix/tests/fixtures/fea-beam",
+    "providers/topopt-scikit/host_tests/test_topopt_run.py",
+    "providers/topopt-scikit/host_tests/support.py",
     "providers/freecad/tests/freecad_stand_in.py",
     "tests/_rc_wheels.py",
     "tools/ci/install_freecad.py",
@@ -88,11 +94,11 @@ SUITE_PATHS = (
     WORKFLOW,
 )
 """The suite the workflow runs: the base cases, the document export and read-back case, that export from an installed
-candidate, the gmsh and CalculiX of the bundle, ``solver/mesh`` with that gmsh on the fea-beam, and the steps around
-them."""
-REQUIRED_STEPS = ("install", "tests", "mesh")
-"""The steps a leg has to give, each ``success``: the pinned archive's install, the tests run on it, and
-``solver/mesh`` with its gmsh."""
+candidate, the gmsh and CalculiX of the bundle, ``solver/mesh`` with that gmsh on the fea-beam, the topology run on
+the cantilever with it, and the steps around them."""
+REQUIRED_STEPS = ("install", "tests", "mesh", "topopt")
+"""The steps a leg has to give, each ``success``: the pinned archive's install, the tests run on it, ``solver/mesh``
+with its gmsh, and the topology run with it."""
 BASE_CASES = "test_base_cases_freecad"
 EXPORT_CASES = "test_document_export_freecad"
 CANDIDATE_CASES = "test_release_freecad"
@@ -100,6 +106,7 @@ SOLVER_CASES = "test_solver_tools_freecad"
 SOLVER_HOST_CASES = "test_solver_calculix_host"
 SOLVER_TOOLS = ("ccx", "gmsh")
 MESH_CASES = "test_mesh_gmsh"
+TOPOPT_CASES = "test_topopt_run"
 REQUIRED_CASES = (
     (BASE_CASES, "test_the_list_pins_an_archive_of_the_candidate_for_this_platform"),
     (BASE_CASES, "test_the_lookup_reads_exactly_the_version_and_follows_its_status"),
@@ -138,11 +145,22 @@ REQUIRED_CASES = (
             "test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face",
         )
     ),
+    *(
+        (TOPOPT_CASES, case)
+        for case in (
+            "test_the_cantilever_converges_within_200_iterations_to_the_volume_target",
+            "test_the_final_compliance_is_below_that_of_a_uniform_density_of_0_4_on_the_same_mesh",
+            "test_the_record_names_the_mesh_digest_the_version_the_part_the_load_cases_and_the_keep_set",
+            "test_two_runs_give_the_same_units_groups_mesh_quality_density_bounds_and_achieved_fraction",
+            "test_the_field_is_one_vtu_with_one_value_for_each_element_and_no_step_stl_or_glb_is_written",
+            "test_a_run_stopped_before_it_converges_returns_its_field_with_topopt_not_converged",
+        )
+    ),
 )
 """The cases a pass needs, as (test module, test function, with its parameter): each in the JUnit reports and passed.
 Counts alone would let a base-only run, or any other green tests, qualify a leg without the host's export and
-read-back, without the bundle's gmsh and ccx started, by setup and through the real provider host, or without a mesh
-by that gmsh."""
+read-back, without the bundle's gmsh and ccx started, by setup and through the real provider host, without a mesh
+by that gmsh, or without the topology run on that mesh."""
 
 
 def digest(root: Path, paths: tuple[str, ...]) -> str:

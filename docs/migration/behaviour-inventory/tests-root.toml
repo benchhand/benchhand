@@ -711,6 +711,11 @@ bead = "M5.7a"
 reason = "tool descriptor and registry contracts stay; the tool/provenance cases go with the stamp"
 
 [[module]]
+path = "tests/test_topopt_record.py"
+disposition = "keep"
+reason = "new v8 test module: the record beside a topology field, its published example and the rule that joins converged with code (design-v8.7 §6 Topology optimisation, M3.21)"
+
+[[module]]
 path = "tests/test_tsp_install_guard.py"
 disposition = "keep"
 reason = "TypeSpec install guard; M1.3 relies on it"
