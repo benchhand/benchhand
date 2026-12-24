@@ -15,16 +15,17 @@ The lead integrates the variants. One `cad-concept-designer` drafts each variant
 ## Steps
 
 1. Read the approved use case, the mandatory requirements, the preferences, the open questions and the recorded selection. The variants propose geometry against that scope.
-2. Write two to four variants as distinct architecture or design proposals, one unit for each. Mark the unknown material and process dependencies in each option. Do not imply a capability or a final selection.
-3. When a unit returns its final report, merge it into the shared scene. A report that says background work is still running is partial: merge nothing from it, and wait for its final report.
-4. Check the scene after each edit, and fix every error before you show the viewer.
-5. Start one viewer for the complete scene directory, and give the user its URL. Each saved edit reloads the open viewer.
-6. Collect the user's feedback. Change the shared scene only after the user approves.
-7. When the user says "commit batch", check the scene again and save one screenshot for each live variant. Hand the batch to the flow for its commit.
-8. At the variant gate, show the unresolved process and material dependencies. If the gate asks you to check with the user, ask the user to select a variant. If the gate does not ask, select the variant yourself and give your reason in chat.
-9. Save the selected variant as the scene's `chosen` value, then export the handoff for layout and check it.
+2. Open an exploration with `record.write_exploration` and `create` as brainstorming starts, titled for the design question. Its rounds keep each set of concepts you and the user weigh.
+3. Write two to four variants as distinct architecture or design proposals, one unit for each. Mark the unknown material and process dependencies in each option. Do not imply a capability or a final selection. Record them as a round with `add_round`, one concept for each variant.
+4. When a unit returns its final report, merge it into the shared scene. A report that says background work is still running is partial: merge nothing from it, and wait for its final report.
+5. Check the scene after each edit, and fix every error before you show the viewer.
+6. Start one viewer for the complete scene directory, and give the user its URL. Each saved edit reloads the open viewer.
+7. Collect the user's feedback. Change the shared scene only after the user approves. Each time the set of concepts changes, by a merge, a drop or an added variant, add a round with `add_round`: give every concept the last round left open its fate, with the user's words as the reason of a drop or a merge. A refine that keeps the set updates the latest round with `update_round`.
+8. When the user says "commit batch", check the scene again and save one screenshot for each live variant, and import each as its concept's sketch in the latest round. Hand the batch to the flow for its commit.
+9. At the variant gate, show the unresolved process and material dependencies. If the gate asks you to check with the user, ask the user to select a variant. If the gate does not ask, select the variant yourself and give your reason in chat.
+10. Save the selected variant as the scene's `chosen` value, then export the handoff for layout and check it. Record the selection as the last round, which names its decision and marks the selected concept `chosen`.
    Then call `flow.advance` to move to the layout. Give your selection reason in chat, or the user's words when the user chose.
-10. When the gate has passed or the session ends, tell the user that the viewer URL is going away, and stop the viewer.
+11. When the gate has passed or the session ends, tell the user that the viewer URL is going away, and stop the viewer.
 
 The preview proves neither CAD validity nor manufacturability. Do not model fits, fasteners, fillets or tolerances here. That is the detail stage.
 
@@ -62,6 +63,7 @@ Report the scene path, the number of live and retired variants, whether the gate
 ## Tools
 
 - `record.write_decision`
+- `record.write_exploration`
 - `flow.advance`
 - `flow.loop_back`
 
