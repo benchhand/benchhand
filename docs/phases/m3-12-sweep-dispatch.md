@@ -1,0 +1,51 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# M3.12: the joint sweep in a build
+
+Bead bhn-ni4ib.13. Design-v8.7 §5 Build, §6 Motion sweeps, §9 (Not cached) and §14 (M3.12). It sends M3.11's `joint_sweep` from the build job and reads its reply with M3.12a's results (`docs/phases/m3-12a-sweep-results.md`).
+
+## Already on main
+
+- M3.12a (bhn-ni4ib.33): the expected set's `joint_sweep` pairs, `sweep_results`, the requirement rules for a `travel` limit and the report's `sweeps` section.
+- `travel` in the check registry, `deg` and `rad` as plane-angle units (M3.12a, What landed).
+- `travel` bound to `no_interference` is `requirement.check_mismatch`, and a `travel` limit in `mm` on a revolute joint is `requirement.unit_mismatch`: `packages/benchhand-core/tests/project/checks/test_save_checks.py::test_a_travel_bound_to_no_interference_is_a_check_mismatch` and `::test_a_travel_limit_in_millimetres_on_a_revolute_joint_is_a_unit_mismatch` (M3.12a).
+- A joint's `range` change is a patch (`project/suggest.py`, `semver.joint_changed`).
+
+## What landed
+
+- **The request** (`checks/sweep.py`, `sweep_input`). The scene's occurrences at nominal, every joint of the record (a fixed one too), and each `fit` or `contact` interface once for each pair of instance paths its ends name, an end naming an occurrence by its id or every occurrence of a part by its number, with the regions it states. The kernel suite's fixture requests are now this function's (`providers/kernel/tests/kernel/test_joint_sweep.py`).
+- **The dispatch** (`kernel/build_job.py`, `kernel/sweep_stage.py`). When the expected set has a `joint_sweep` side to run, a build whose assembly was built sends one `kernel/inspect` request to `kernel-build123d`, whatever kernels built the parts, since only its environment has python-fcl and pin. It goes in a new job folder `sweep/`. It poses the scene the assembly was built from, with the verified geometry the assembly was sent, reused or built. Its subjects are read by `sweep_results`, and the build's expected set is the one of a build that ran the check, so a side the reply leaves out is `check.not_run`. The sweep is made in every build and never cached.
+- **`sweep.not_run`** (new code). With no built assembly (a build of some parts, or a part or the assembly that failed), a cancel before it, a request past its contract, or a call with no usable reply (a missing provider, a refusal, a reply that breaks its contract), each moving side is `unknown` with `sweep.not_run`, and its message says why. The report of a failed call holds the provider's code. The build goes on and publishes its receipt, as for any other check result.
+- **Provenance.** A build job's provider requests record every provider the job used, each by its latest use. The host keeps one set of uses per call, so before this a second provider in one build, as a two-kernel lamp or the sweep's, dropped the first from the stamp (`chain.provenance.field_invalid`).
+
+## Acceptance
+
+| Acceptance | Test | On origin/main d17e9b5a |
+|---|---|---|
+| Every joint of `lamp-fdm` gets one result per side: `j-003/low` and `/high` from one sweep over the built scene, the fixed `j-007`, `j-008` and `j-009` `not_applicable` with `joint.fixed`; the request has all four joints, the six occurrences, the four fits by path and the assembly's geometry | `kernel/test_build_sweep.py::test_every_joint_of_lamp_fdm_gets_one_result_per_side_from_one_sweep_of_the_built_scene`; through the real provider host, `api/test_build_tools.py::test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_tools` | fails (no sweep sent); fails (`not_built`, then the stamp) |
+| A changed joint `range` is a patch (0.1.1), every part is reused from the part cache, and a new sweep is sent over the new range, its travel 30 and 60 deg | `kernel/test_build_reuse.py::test_a_changed_joint_range_is_a_patch_swept_again_over_the_new_range_with_every_part_reused` | fails (no sweep sent) |
+| A collision fails its side with the travel clear of it | `kernel/test_build_sweep.py::test_a_side_whose_sweep_collides_fails_with_the_travel_clear_of_it_and_the_other_side_still_passes` | fails |
+| A side the reply omits is `check.not_run`; a refused call, or a build of some parts, leaves each side `sweep.not_run` | `test_a_reply_that_leaves_a_side_out_gives_that_side_check_not_run`, `test_a_sweep_the_kernel_refuses_leaves_each_side_unknown_and_the_build_goes_on`, `test_a_build_of_some_parts_sends_no_sweep_and_each_side_is_unknown` | fail |
+| A flow that leaves `joint_sweep` out sends no sweep | `test_a_flow_that_leaves_joint_sweep_out_of_its_build_list_sends_no_sweep` | passes: a guard against the new dispatch |
+
+Test paths are under `packages/benchhand-core/tests/`. The fail-on-old runs copied the new test modules into a scratch worktree of origin/main; the only change there was a stand-in for the `KernelSweep` import, which main lacks. Each failure was an assertion, or a read of the first sweep where main sent none.
+
+## Verification
+
+`task kernel-test -- build123d providers/kernel/tests/kernel/test_joint_sweep.py` runs M3.11's fixture cases through the real kernel provider over the requests `sweep_input` builds from `hinge-sweep`, `hinge-sweep-clear`, `hinge-sweep-lug` and `slider-sweep` as `load_scene` and `load_project` read them. Result: 23 passed in 68 s, EXIT 0, with the results M3.11 recorded (hinge-sweep-clear passes 45 and 90 deg, hinge-sweep's high side fails at 60.015625 naming `stop-block`, the slider's high side fails at its end stop). The build's own tests above read the kernel's replies through the stand-in, and the host request's contract is checked in the first of them.
+
+## Departures from the design text
+
+- The sweep goes to `kernel-build123d` alone. A host without it reads each side `sweep.not_run`, never a pass.
+- A failed or refused sweep doesn't stop the build or withdraw its receipt. Its sides are `unknown`, which credits nothing.
+
+## Known gaps
+
+- **The requirement verdicts are M4.5's.** A requirement *measured, met*, `fail` against at least 75 deg, an `unknown` sweep leaving it `unknown` and a waiver making it *waived* all need `requirements_met`, which isn't on main: it is still a deferred check (`checks/expected.py`). The sweep results carry the travel M4.5 reads.
+- **No real lamp sweep.** The lamp's parts are CadQuery models, and the build123d environment the sweep runs in has no CadQuery, so no kernel-suite case sweeps the lamp. Its build tests use the in-process stand-in and the fixture provider.
+- A joint whose parent or child is a subassembly path is refused by the kernel (M3.19), so all its sides read `sweep.not_run`.
+- An interface end that names a part placed many times gives one fit per pair of its occurrences; a request past the contract's 10,000 fits reads `sweep.not_run`.
