@@ -60,6 +60,41 @@ def test_the_inventory_says_where_each_package_comes_from(tree: Path) -> None:
     assert sources["benchhand-celcheck"].why == "tools/celcheck/pyproject.toml doesn't exist"
 
 
+def test_the_celcheck_project_on_this_tree_is_build_only_never_released() -> None:
+    [celcheck] = [source for source in pypi.inventory(ROOT) if source.project == "benchhand-celcheck"]
+    assert celcheck.kind == pypi.BUILD_ONLY
+    assert celcheck.folder == Path("tools/celcheck")
+    assert "Phase 7" in celcheck.why
+
+
+@pytest.mark.parametrize(
+    ("marker", "why"),
+    [('"until Phase 7"', "until Phase 7"), ("true", "tool.benchhand.release.build-only is set")],
+)
+def test_a_build_only_project_is_never_released_and_a_complete_check_still_needs_it(
+    marker: str, why: str, tmp_path: Path, tree: Path
+) -> None:
+    pyproject = tree / "tools/celcheck/pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8") + f"\n[tool.benchhand.release]\nbuild-only = {marker}\n",
+        encoding="utf-8",
+    )
+    sources = {source.project: source for source in pypi.inventory(tree)}
+    assert sources["benchhand-celcheck"] == pypi.Source(
+        "benchhand-celcheck", pypi.BUILD_ONLY, Path("tools/celcheck"), OWN_VERSIONS["benchhand-celcheck"], why
+    )
+    put(tmp_path, release_files(VERSION, without="benchhand-celcheck"))
+    assert pypi.check_pypi(tmp_path / "dist", VERSION, tree) == []
+    assert pypi.check_pypi(tmp_path / "dist", VERSION, tree, complete=True) == [
+        f"benchhand-celcheck: expected one sdist and a wheel, found []: build-only on this tree, {why}"
+    ]
+    put(tmp_path, project_files("benchhand-celcheck", OWN_VERSIONS["benchhand-celcheck"]))
+    assert pypi.check_pypi(tmp_path / "dist", VERSION, tree) == [
+        f"benchhand_celcheck-1.0.0-py3-none-any.whl: benchhand-celcheck is build-only on this tree, never released: {why}",
+        f"benchhand_celcheck-1.0.0.tar.gz: benchhand-celcheck is build-only on this tree, never released: {why}",
+    ]
+
+
 def test_the_inventory_command_prints_each_project_its_kind_and_folder(
     tree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

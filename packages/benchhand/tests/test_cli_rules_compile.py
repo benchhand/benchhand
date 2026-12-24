@@ -487,6 +487,53 @@ def test_a_normal_provider_compiles_beside_an_unrelated_provider_whose_manifest_
     assert ("provider", "otherpolicy/benchhand-provider.toml") in inputs
 
 
+@pytest.mark.usefixtures("selected")
+@pytest.mark.parametrize("requested", ["normal", "sibling"])
+def test_the_body_authorizes_by_exactly_the_folders_whose_authority_the_edge_judged(
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    user_config_dir: Path,
+    requested: str,
+) -> None:
+    """The edge resolves each policy provider's folder once, judges the authority of those that hold the target,
+    and gives the body exactly those folders, as resolved: never the unrelated ``C:acme/`` one it didn't judge, so a
+    folder replaced by a link later can't authorize a write. A sibling folder under the packaged profiles, held by
+    no provider, gets no folder and is refused, its old bundle untouched."""
+    site = tmp_path / "site-packages"
+    unrelated = drive_like_provider(site, user_config_dir, monkeypatch)
+    normal = registered_policy(site, "otherpolicy", monkeypatch, name="other-policy")
+    listing(normal, "dispatch.cel.toml")
+    sibling = unrelated.parent / "sibling"
+    listing(sibling, "dispatch.cel.toml")
+    (sibling / "dispatch.celbundle.json").write_text("an old bundle")
+    before = tree(sibling)
+    given: list[tuple[Path, ...]] = []
+    body_folders = rules_compile._provider_folders
+
+    def recorded(folders: Any, context: Any, project: Path | None) -> list[Path]:
+        given.append(tuple(folders))
+        return body_folders(folders, context, project)
+
+    monkeypatch.setattr(rules_compile, "_provider_folders", recorded)
+    root = normal if requested == "normal" else sibling
+
+    args = ["rules", "compile", str(root), "--json"]
+    result = run(
+        make_edge, monkeypatch, args, cwd=tmp_path, provider=site, package_dir=site / "benchhand_core"
+    )
+
+    envelope = envelope_of(result)
+    if requested == "normal":
+        assert given == [(normal.resolve(),)]
+        assert envelope["status"] == "ok", result.output
+    else:
+        assert given == [()]
+        assert envelope["findings"][0]["code"] == "rules.compile.not_policy_provider"
+        assert envelope["payload"]["bundles"] == []
+        assert tree(sibling) == before
+
+
 def test_the_package_root_of_an_installed_wheel_is_benchhand_core_not_site_packages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

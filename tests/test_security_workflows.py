@@ -7,15 +7,17 @@
 from __future__ import annotations
 
 import fnmatch
+import importlib.util
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 import taskfile_support
 import yaml
-from release_gate.pypi import OWN, inventory
+from release_gate.pypi import BUILD_ONLY, OWN, inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -103,6 +105,51 @@ def test_the_package_check_blocks_in_ci_yml_alone_and_builds_every_project_the_r
     assert set(paths[1:]) == own
     # `task package:contents` reads the same directories, so a local run checks what CI checks.
     assert taskfile_support.taskfile()["vars"]["PACKAGE_CONTENTS_PATHS"].split() == paths
+
+
+def load_wheel_smoke(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """tools/celcheck/wheel_smoke.py, a script outside every package, as a module."""
+    spec = importlib.util.spec_from_file_location(
+        "wheel_smoke", ROOT / "tools" / "celcheck" / "wheel_smoke.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)  # its dataclasses look their module up there
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_build_only_celcheck_archives_are_checked_by_the_celcheck_wheel_job_with_the_releases_scanner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No tag build builds tools/celcheck (kind build-only, not own), so neither the package-contents job nor the
+    # release's check before PyPI reads its archives: the celcheck-wheel job, which has Go, checks the wheel and the
+    # sdist it builds with the scanner, at the commit and resolution date release.yml pins, in block mode.
+    [celcheck] = [source for source in inventory(ROOT) if source.project == "benchhand-celcheck"]
+    assert celcheck.kind == BUILD_ONLY
+    assert (
+        str(celcheck.folder)
+        not in call("ci.yml", "package-contents")["with"]["package-contents-paths"].split()
+    )
+
+    job = call("ci.yml", "celcheck-wheel")
+    assert [step["run"] for step in job["steps"] if "run" in step] == ["task celcheck-wheel"]
+    assert any(
+        "tools/celcheck/wheel_smoke.py" in command for command in taskfile_support.commands("celcheck-wheel")
+    )
+    smoke = load_wheel_smoke(monkeypatch)
+    assert smoke.SCANNER[-3:] == ("-m", "ciwf.package_contents", "dists")
+
+    release = next(
+        step for step in call("release.yml", "pypi")["steps"] if step.get("id") == "package-contents"
+    )
+    assert release["env"]["CIWF_MODE"] == "block"
+    assert f"ci-workflows@{smoke.SCANNER_REF}" in release["run"]
+    assert f'--exclude-newer "{smoke.SCANNER_RESOLUTION}"' in release["run"]
+    used = SHARED.match(call("ci.yml", "package-contents")["uses"])
+    assert used is not None
+    assert used["sha"] == smoke.SCANNER_REF
 
 
 def test_the_flake_report_reads_the_junit_artifacts_ci_uploads_outside_pull_requests() -> None:

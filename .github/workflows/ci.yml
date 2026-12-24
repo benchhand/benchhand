@@ -114,6 +114,8 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
       heavy: ${{ steps.plan.outputs.heavy }}
+      # The runners of `celcheck-wheel`: Linux on every event, and macOS too outside a pull request and the queue.
+      celcheck-os: ${{ steps.plan.outputs.celcheck-os }}
     steps:
       # A pull request's checkout is the merge of its head into the base, so the diff between the merge commit and its
       # first parent lists the files the pull request changes. Two commits are enough; no other event reads them. The
@@ -136,9 +138,6 @@ jobs:
           # The files whose change can break a wheel build: the root, package and provider pyproject.toml files, and the
           # SDK's hatch build hook. A path filter on the trigger would skip the required check, so the plan decides.
           PACKAGING: ^(pyproject\.toml|packages/[^/]+/pyproject\.toml|providers/[^/]+/pyproject\.toml|packages/[^/]+/hatch_build\.py)$
-          # The files whose change can break the benchhand-celcheck wheel or its install smoke: the tool's folder (its Go
-          # source, packaging, build hook and the smoke script), and spec 002's lookup and compile that the smoke runs.
-          CELCHECK_WHEEL: ^(tools/celcheck/.+|packages/benchhand-core/src/benchhand_core/cel/(compile|rules_compile)\.py)$
           EVENT: ${{ github.event_name }}
           HEAVY: ${{ steps.tier.outputs.heavy }}
           HEAVY_REASON: ${{ steps.tier.outputs.heavy-reason }}
@@ -157,20 +156,21 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             full=false
             wheels=false
-            celcheck_wheel=false
             # NUL-separated, so git doesn't quote a path with non-ASCII characters; `--no-renames` lists the old path of
             # a rename too, so renaming a build hook away from its configured name still plans `wheels`.
             git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
             if grep -zEq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
-            # The packaging files can break the wheels the smoke installs, so they plan it too.
-            if [ "$wheels" = true ] || grep -zEq "$CELCHECK_WHEEL" "$RUNNER_TEMP/changed.txt"; then celcheck_wheel=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
             mode="pr"
           else
             full=true
             wheels=true
-            celcheck_wheel=true
           fi
+          # `celcheck-wheel` runs on every event, on Linux; macOS joins it outside pull requests and the merge queue.
+          case "$EVENT" in
+            pull_request | merge_group) celcheck_os='["ubuntu-latest"]' ;;
+            *) celcheck_os='["ubuntu-latest","macos-latest"]' ;;
+          esac
           if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
           echo "heavy tier: $heavy ($HEAVY_REASON)"
           # Only release-candidate.yml runs this workflow on a push: a tag push, through workflow_call.
@@ -179,7 +179,7 @@ jobs:
             exit 1
           fi
           groups=$(seq -s, 1 "$SPLITS")
-          plan='{"lint":true,"hygiene":true,"package-contents":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"celcheck-wheel":'"$celcheck_wheel"',"provider-conformance":'"$heavy"'}'
+          plan='{"lint":true,"hygiene":true,"package-contents":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"celcheck-wheel":true,"provider-conformance":'"$heavy"'}'
           echo "$plan"
           {
             echo "plan=$plan"
@@ -187,6 +187,7 @@ jobs:
             echo "mode=$mode"
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
             echo "heavy=$heavy"
+            echo "celcheck-os=$celcheck_os"
           } >> "$GITHUB_OUTPUT"
 
   # The tests, side by side: the shards, with line coverage on a heavy-tier run and without it otherwise.
@@ -445,13 +446,15 @@ jobs:
         run: task test-wheel
 
   # The CEL compile tool's platform wheel (ADR-0020; spec 009, research R9; bead bhn-mol-rk7c.6): `task celcheck-wheel`
-  # builds `benchhand-celcheck` from tools/celcheck/ and installs it with benchhand in a fresh environment with no Go on
-  # PATH, runs `benchhand rules compile` on a synthetic policy provider and a host load of a sample project, and
-  # compares every bundle with the repository build's (tools/celcheck/wheel_smoke.py). It builds into a scratch folder,
-  # uploads nothing and publishes nothing: publishing the wheel, and the same test in the container image, stay with
-  # distribution (Phase 7). The targets are Linux, and macOS where the run isn't a pull request or a merge group: macOS
-  # moves to nightly and release runs only (macos.yml), so the nightly run, a dispatch and a release candidate's run
-  # cover it, and the queue covers Linux.
+  # builds `benchhand-celcheck`'s wheel and sdist from tools/celcheck/, checks what they ship with ci-workflows'
+  # package-contents scanner in block mode (the commit release.yml runs), installs the wheel with benchhand in a fresh
+  # environment with no Go on PATH, runs `benchhand rules compile` on a synthetic policy provider and a host load of a
+  # sample project, and compares every bundle with the repository build's (tools/celcheck/wheel_smoke.py). The project
+  # is build-only until Phase 7, so no tag build builds it and this job is the one that checks its archives. It builds
+  # into a scratch folder, uploads nothing and publishes nothing: publishing the wheel, and the same test in the
+  # container image, stay with distribution (Phase 7). Linux runs on every event, whatever a pull request changes;
+  # macOS, where the run isn't a pull request or a merge group (the plan's `celcheck-os`): macOS moves to nightly and
+  # release runs only (macos.yml), so the nightly run, a dispatch and a release candidate's run cover it.
   celcheck-wheel:
     name: celcheck-wheel (${{ matrix.os }})
     needs: changes
@@ -461,7 +464,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
+        os: ${{ fromJSON(needs.changes.outputs.celcheck-os) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

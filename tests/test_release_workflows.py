@@ -1079,8 +1079,12 @@ def built_tree(tmp_path: Path, without: str | None = None) -> Path:
     return tree
 
 
-def run_build(tree: Path, tmp_path: Path) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
-    build = next(s for s in steps(STABLE_JOBS["build"]) if "uv build --all-packages" in str(s.get("run", "")))
+def run_build(
+    tree: Path, tmp_path: Path, job: dict | None = None
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    """Runs the build step of `job` (the stable release's by default) on `tree` with the stand-in `uv`."""
+    chosen = STABLE_JOBS["build"] if job is None else job
+    build = next(s for s in steps(chosen) if "uv build --all-packages" in str(s.get("run", "")))
     bin_dir = tmp_path / "uv-bin"
     bin_dir.mkdir()
     (bin_dir / "uv").write_text(f"#!{sys.executable}\n{FAKE_UV}", encoding="utf-8")
@@ -1118,6 +1122,26 @@ def test_a_build_without_a_package_of_a_project_passes_and_never_builds_it(tmp_p
     done, calls = run_build(tree, tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "providers/topopt-scikit" not in [call[1] for call in calls]
+
+
+@pytest.mark.parametrize(
+    ("workflow_name", "job"),
+    [("release-candidate.yml", JOBS), ("release.yml", STABLE_JOBS)],
+    ids=["rc", "stable"],
+)
+def test_neither_tag_build_builds_the_build_only_celcheck_project(
+    workflow_name: str, job: dict, tmp_path: Path
+) -> None:
+    # The real tools/celcheck/pyproject.toml: CI builds the wheel, but it is build-only until Phase 7, so a candidate
+    # attaches no celcheck file and the stable release sends none to PyPI.
+    tree = built_tree(tmp_path)
+    shutil.copy(
+        ROOT / "tools" / "celcheck" / "pyproject.toml", tree / "tools" / "celcheck" / "pyproject.toml"
+    )
+    done, calls = run_build(tree, tmp_path, job["build"])
+    assert done.returncode == 0, f"{workflow_name}: {done.stdout}{done.stderr}"
+    assert "tools/celcheck" not in [call[1] for call in calls]
+    assert not sorted((tree / "dist").glob("benchhand_celcheck-*"))
 
 
 def test_the_build_refuses_a_package_with_no_benchhand_pypi_project_before_any_release(

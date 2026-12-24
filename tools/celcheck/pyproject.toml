@@ -9,8 +9,11 @@
 #
 # Its own uv project, outside the root workspace, at its own version: the version is the tool's `toolVersion`
 # (version.go), which the scope file pins as the checker of record, and `tools/celcheck/wheel_smoke.py` fails when
-# the two differ. CI's `celcheck-wheel` job builds the wheel on each supported target and installs it in a fresh
-# environment; it publishes nothing. Publishing, and the wheel matrix of a release, stay with distribution (Phase 7).
+# the two differ. CI's `celcheck-wheel` job builds the wheel and the sdist on each supported target, checks what they
+# ship with the package-contents scanner and installs the wheel in a fresh environment; it publishes nothing.
+# Publishing, and the wheel matrix of a release, stay with distribution (Phase 7): until then the project is
+# build-only (`[tool.benchhand.release]` below), so `release_gate pypi-inventory` gives it kind `build-only`, not
+# `own`, the tag builds never build it and the PyPI check refuses a file of it.
 [project]
 name = "benchhand-celcheck"
 version = "0.1.0"
@@ -32,6 +35,10 @@ dependencies = []
 [project.urls]
 Homepage = "https://github.com/benchhand/benchhand"
 Source = "https://github.com/benchhand/benchhand/tree/main/tools/celcheck"
+
+# Read by tools/release/release_gate/pypi.py (BUILD_ONLY_KEY). Phase 7 removes it with the wheel matrix.
+[tool.benchhand.release]
+build-only = "the wheel matrix of a release and its publication land with distribution (Phase 7)"
 
 [build-system]
 requires = ["hatchling>=1.27"]

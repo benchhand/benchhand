@@ -344,11 +344,13 @@ tasks:
               uv run --all-packages --locked python -m cel_smoke "$dir" "$@"
         silent: true
 
-  # The compile tool's platform wheel (ADR-0020; bead bhn-mol-rk7c.6): build `benchhand-celcheck` from tools/celcheck/,
-  # install it with benchhand in a fresh environment that has no Go on PATH, and run `benchhand rules compile` on a
-  # synthetic policy provider and a host load of a sample project, against the repository build's bundles
+  # The compile tool's platform wheel (ADR-0020; bead bhn-mol-rk7c.6): build `benchhand-celcheck`'s wheel and sdist
+  # from tools/celcheck/ with the pinned Go, check what they ship with ci-workflows' package-contents scanner at
+  # release.yml's pin (block mode; the project is build-only, so no other check reads them), install the wheel with
+  # benchhand in a fresh environment that has no Go on PATH, and run `benchhand rules compile` on a synthetic policy
+  # provider and a host load of a sample project, against the repository build's bundles
   # (tools/celcheck/wheel_smoke.py). It builds into a scratch folder and publishes nothing; CI's `celcheck-wheel` job
-  # runs it on each supported target.
+  # runs it on each supported target. The scanner's first run fetches it from GitHub.
   celcheck-wheel:
     desc: Build the benchhand-celcheck wheel and run the `rules compile` install smoke test from it.
     cmds:

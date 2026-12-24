@@ -35,7 +35,7 @@ GATED = (
     "fuzz",
 )
 # Planned only outside pull requests, or on a pull request that changes the files it depends on.
-FULL_ONLY = {"shards", "wheels", "celcheck-wheel"}
+FULL_ONLY = {"shards", "wheels"}
 # Planned only when the heavy tier runs (docs/tooling.md); every other gated job runs on every event.
 HEAVY_ONLY = {"provider-conformance"}
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
@@ -96,7 +96,6 @@ def run_plan_step(
         **os.environ,
         "SPLITS": step["env"]["SPLITS"],
         "PACKAGING": step["env"]["PACKAGING"],
-        "CELCHECK_WHEEL": step["env"]["CELCHECK_WHEEL"],
         "EVENT": event,
         "HEAVY": heavy,
         "HEAVY_REASON": "a test",
@@ -204,42 +203,45 @@ def test_every_other_event_plans_wheels_whatever_the_diff(tmp_path: Path, event:
 
 
 @pytest.mark.parametrize(
-    ("changed", "planned"),
+    "changed",
     [
-        (("tools/celcheck/main.go",), True),
-        (("tools/celcheck/pyproject.toml",), True),
-        (("tools/celcheck/wheel_smoke.py",), True),
-        (("packages/benchhand-core/src/benchhand_core/cel/compile.py",), True),
-        (("packages/benchhand-core/src/benchhand_core/cel/rules_compile.py",), True),
-        # The packaging files can break the wheels the smoke installs.
-        (("packages/benchhand-core/pyproject.toml",), True),
-        (("docs/a.md",), False),
-        (("tools/celcheck",), False),
-        (("tools/cel_smoke/cel_smoke/run.py",), False),
-        (("packages/benchhand-core/src/benchhand_core/cel/host.py",), False),
+        ("docs/a.md",),
+        ("packages/benchhand/src/benchhand/cli/edge.py",),
+        ("tools/celcheck/main.go",),
     ],
 )
-def test_a_pull_request_plans_the_celcheck_wheel_only_when_it_changes_what_the_wheel_smoke_runs(
-    tmp_path: Path, changed: tuple[str, ...], planned: bool
+def test_every_pull_request_plans_the_celcheck_wheel_on_linux_whatever_it_changes(
+    tmp_path: Path, changed: tuple[str, ...]
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
+    outputs = run_plan(tmp_path, "pull_request", changed=changed)
 
-    assert plan["celcheck-wheel"] is planned
-
-
-@pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
-def test_every_other_event_plans_the_celcheck_wheel_whatever_the_diff(tmp_path: Path, event: str) -> None:
-    assert json.loads(run_plan(tmp_path, event, changed=("docs/a.md",))["plan"])["celcheck-wheel"] is True
+    assert json.loads(outputs["plan"])["celcheck-wheel"] is True
+    assert json.loads(outputs["celcheck-os"]) == ["ubuntu-latest"]
 
 
-def test_the_celcheck_wheel_job_adds_macos_outside_pull_requests_and_the_queue_and_publishes_nothing() -> (
-    None
-):
+@pytest.mark.parametrize(
+    ("event", "runners"),
+    [
+        ("merge_group", ["ubuntu-latest"]),
+        ("schedule", ["ubuntu-latest", "macos-latest"]),
+        ("workflow_dispatch", ["ubuntu-latest", "macos-latest"]),
+        ("push", ["ubuntu-latest", "macos-latest"]),
+    ],
+)
+def test_every_other_event_plans_the_celcheck_wheel_on_linux_and_adds_macos_outside_the_queue(
+    tmp_path: Path, event: str, runners: list[str]
+) -> None:
+    outputs = run_plan(tmp_path, event, heavy="true", changed=("docs/a.md",))
+
+    assert json.loads(outputs["plan"])["celcheck-wheel"] is True
+    assert json.loads(outputs["celcheck-os"]) == runners
+
+
+def test_the_celcheck_wheel_job_runs_on_the_plans_runners_and_publishes_nothing() -> None:
     job = JOBS["celcheck-wheel"]
-    os_expression = job["strategy"]["matrix"]["os"]
 
-    assert "macos-latest" in os_expression
-    assert "github.event_name == 'pull_request' || github.event_name == 'merge_group'" in os_expression
+    assert job["strategy"]["matrix"]["os"] == "${{ fromJSON(needs.changes.outputs.celcheck-os) }}"
+    assert JOBS["changes"]["outputs"]["celcheck-os"] == "${{ steps.plan.outputs.celcheck-os }}"
     assert job["strategy"]["fail-fast"] is False
     assert job["runs-on"] == "${{ matrix.os }}"
     assert [step["run"] for step in job["steps"] if "run" in step] == ["task celcheck-wheel"]

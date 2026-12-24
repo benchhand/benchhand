@@ -215,12 +215,12 @@ The owner reserved these 11 projects on PyPI, each with the trusted publisher fo
 | `benchhand-provider` | `packages/benchhand-provider` | A workspace member, at the release version |
 | `benchhand-kernel` | `providers/kernel` | A workspace member, at the release version |
 | `benchhand-freecad` | `providers/freecad` | A workspace member, at the release version |
-| `benchhand-celcheck` | `tools/celcheck` | A uv project of its own, at its own version |
+| `benchhand-celcheck` | `tools/celcheck` | A uv project of its own, at its own version; build-only until Phase 7, so no release builds it |
 | `benchhand-flatmat` | `providers/sheet-flatmat` | A uv project of its own, at its own version |
 | `benchhand-solver-calculix` | `providers/solver-calculix` | A uv project of its own, at its own version |
 | `benchhand-topopt-scikit` | `providers/topopt-scikit` | A uv project of its own, at its own version |
 
-A folder outside the workspace has a package of its project when its `pyproject.toml` names that project and gives a static version. Keep the workflow's file name and the environment's name, because PyPI matches both. A file of any other project fails `check-pypi`, so nothing is uploaded at all rather than all but that file.
+A folder outside the workspace has a package of its project when its `pyproject.toml` names that project and gives a static version. A `pyproject.toml` that also sets `[tool.benchhand.release] build-only` is build-only: `pypi-inventory` gives it kind `build-only`, not `own`, so neither tag build builds it, `check-pypi` refuses a file of it, and the stable release's inventory check still names it as missing. Keep the workflow's file name and the environment's name, because PyPI matches both. A file of any other project fails `check-pypi`, so nothing is uploaded at all rather than all but that file.
 
 A project of its own keeps its version from one release to the next until its folder bumps it. An unchanged one builds the same bytes, so the PyPI check skips it. A change to its code without a version bump gives other bytes under a name PyPI already holds, which stops the upload before any file goes up.
 
@@ -230,7 +230,7 @@ A project of its own keeps its version from one release to the next until its fo
   - `benchhand-flatmat`: `providers/sheet-flatmat/pyproject.toml` still names `benchhand-sheet-flatmat`. The rename to `benchhand-flatmat` lands with #1080.
   - `benchhand-solver-calculix`: `providers/solver-calculix` lands with #1073.
   - `benchhand-topopt-scikit`: `providers/topopt-scikit` lands with #1043.
-  - `benchhand-celcheck`: `tools/celcheck/pyproject.toml` builds the wheel for the building host's platform with a hatch hook, and CI's `celcheck-wheel` job installs and runs it (`task celcheck-wheel`). The release's wheel matrix, one wheel per supported target, and its upload are not built yet.
+  - `benchhand-celcheck`: `tools/celcheck/pyproject.toml` builds the wheel for the building host's platform with a hatch hook, and CI's `celcheck-wheel` job checks what the wheel and the sdist ship, then installs and runs the wheel (`task celcheck-wheel`). The project is build-only until Phase 7 adds the release's wheel matrix, one wheel per supported target, and its upload.
 - GitHub has no conditional publish. The release job reads the draft's assets and then publishes it, in two requests. Someone with write access who edits the draft's assets in between gets a published, immutable release without them. The readback after publication then fails the job, so nothing goes to PyPI, and a rerun refuses that release. Nothing in the workflow enforces a single writer: the maintainers agree that nobody but `release.yml` writes to a stable draft.
 - A filename PyPI once held and then deleted can't be uploaded again, and the JSON API doesn't list it. The plan sends it, and the uploader fails on it.
 - The build's artifacts are kept for 30 days. A rerun after that has no files to compare, so it fails.
