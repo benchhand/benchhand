@@ -76,24 +76,33 @@ cut = "bhn-bn3w.7"
 
 [[candidate]]
 n = 8
-summary = ""
-acceptance = ""
-cut = "bhn-vbr7"
+summary = "docs/phases/phase-2.md"
+acceptance = "acceptance-rc6"
+# M2's candidate once more: rc.7's release run failed twice on one test's time limit under coverage (#1212 splits
+# it), and a tag can't move, so the owner chose (2026-12-24) to re-cut M2 as rc.8; every later candidate moved up one.
+owner_scenario = "gate-m2"
+cut = "bhn-bn3w.8"
 
 [[candidate]]
 n = 9
 summary = ""
 acceptance = ""
-cut = "bhn-fq6s"
+cut = "bhn-vbr7"
 
 [[candidate]]
 n = 10
 summary = ""
 acceptance = ""
-cut = "bhn-2hx1"
+cut = "bhn-fq6s"
 
 [[candidate]]
 n = 11
+summary = ""
+acceptance = ""
+cut = "bhn-2hx1"
+
+[[candidate]]
+n = 12
 summary = ""
 acceptance = ""
 cut = "bhn-bn3w.3"
