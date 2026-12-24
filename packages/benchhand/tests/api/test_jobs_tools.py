@@ -10,10 +10,11 @@ Each test runs ``benchhand mcp`` as its own process, as ``test_server_lifecycle.
 a lamp-fdm copy with a saved version no build has built, so the server's ``project.open`` starts a ``model.build``
 job through spec 004's job service, and that job's provider, ``lifecycle_provider.py``, enters a ``kernel/build``
 request it never answers. The server runs through ``jobs_launcher.py``, whose probes and gates give each step of a
-test an acknowledgment to wait for, so the order of the steps never rests on timing, and which changes no timer: the
-server keeps its shipped grace and the job service its shipped TERM to KILL grace. Envelopes are read as structured
-content; no test bounds how long anything takes, and the exit deadline's arithmetic is ``test_lifecycle.py``'s, on a
-clock it controls.
+test an acknowledgment to wait for, so the order of the steps never rests on timing. Where a real grace could decide
+an outcome, the launcher hands that timer to the test: the shutdown's clock stands still while the test holds the
+server at an acknowledgment, and a job's TERM to KILL grace ends when the test sends the supervisor its kill-now
+signal. Envelopes are read as structured content; no test bounds how long anything takes, and the exit deadline's
+arithmetic is ``test_lifecycle.py``'s, on a clock it controls.
 
 Over 1 s each: every test starts a server process and a provider. They run in the heavy tier
 (``tests/heavy-tests.txt``)."""
@@ -22,6 +23,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import signal
 import sys
 import time
 from collections.abc import Callable
@@ -104,7 +107,8 @@ def test_acceptance_a_new_client_fetches_the_status_and_result_by_id_after_a_dro
     helper are live and the journal says ``running``. The dropped call still ran, as its audit entry says, and
     left the job alone. The build then fails and the client goes away, and the server's cleanup ends the provider
     and its helper. A new client, a new server process on the project, fetches the job's status and result by its
-    id: the result is the kept file whose digest the journal holds, and its stamp is that call's own audit entry."""
+    id: the result is the kept file whose digest the journal holds, both as the first server left them, and no byte
+    of either changed by the new call; its stamp is that call's own audit entry."""
     world = _world(tmp_path, "release")
     gate, cancelled = tmp_path / "result-gate", tmp_path / "cancelled"
     server = _dropping(world, gate, cancelled)
@@ -127,6 +131,8 @@ def test_acceptance_a_new_client_fetches_the_status_and_result_by_id_after_a_dro
     _end(server, "eof")
     assert server.exited() == 0
     gone_at_the_exit = (_running(provider.pid), _running(provider.helper), _remaining(reaper))
+    kept_path = world.lamp / ".benchhand" / "logs" / "jobs" / f"{job_id}.result.json"
+    kept, digest = kept_path.read_bytes(), _row(world.lamp, job_id)["resultSha256"]
 
     again = Server(world, Options())
     status = again.call("jobs.status", arguments)
@@ -151,9 +157,8 @@ def test_acceptance_a_new_client_fetches_the_status_and_result_by_id_after_a_dro
         job_id,
         "failed",
     )
-    row = _row(world.lamp, job_id)
-    kept = (world.lamp / ".benchhand" / "logs" / "jobs" / f"{job_id}.result.json").read_bytes()
-    assert hashlib.sha256(kept).hexdigest() == row["resultSha256"]
+    assert hashlib.sha256(kept).hexdigest() == digest
+    assert (kept_path.read_bytes(), _row(world.lamp, job_id)["resultSha256"]) == (kept, digest)
     assert (result["status"], result["payload"]["job"]["jobId"], result["payload"]["job"]["status"]) == (
         "ok",
         job_id,
@@ -167,17 +172,20 @@ def test_acceptance_a_new_client_fetches_the_status_and_result_by_id_after_a_dro
 def test_acceptance_a_job_that_ignores_term_holds_the_job_thread_and_a_status_queued_behind_it_is_refused_at_sigterm(
     tmp_path: Path, reaper: set[int]
 ) -> None:
-    """FR-006, research R11, US4: ``jobs.cancel`` on a job whose command and its helper take TERM and go on; the
-    command's ``term`` file says the cancel is inside the TERM to KILL grace, and the launcher's gate holds the job
-    thread once the cancel returned. A ``jobs.status`` of the job is admitted and waits behind it: the server runs
-    one call at a time. On SIGTERM the job port's ``stop_intake`` returns, which the launcher acknowledges; only then
-    is the cancel released. The status reaches the closed job queue, so it is ``refused`` with
-    ``jobs.shutting_down``, the same call as its next action, and its operation never runs. The cancel answers
-    ``ok`` with the job ``cancelled``. The server exits 0 by its exit deadline, and the job's command and its helper,
-    its group, are gone before the fixture's teardown."""
-    folder, gate = tmp_path / "job", tmp_path / "cancel-gate"
-    folder.mkdir()
-    gate.mkdir()
+    """FR-006, research R11, US4: ``jobs.cancel`` on a job whose command and its helper take TERM and go on. The job
+    service's TERM to KILL grace is held open (``HELD_JOB_GRACE``), so both handlers run and write their ``term``
+    files with the command and its helper still alive inside the grace, the cancel still running. A ``jobs.status``
+    of the job is admitted and waits behind it: the server runs one call at a time. The test then ends the grace by
+    the supervisor's kill-now signal; the group's KILL ends the cancel's stop, and the launcher's gate holds the job
+    thread once the cancel returned. On SIGTERM the job port's ``stop_intake`` returns, which the launcher
+    acknowledges; the shutdown's clock stands still meanwhile (``LIFECYCLE_CLOCK``), so no grace runs out while the
+    test waits there. Only then is the cancel released. The status reaches the closed job queue, so it is
+    ``refused`` with ``jobs.shutting_down``, the same call as its next action, and its operation never runs. The
+    cancel answers ``ok`` with the job ``cancelled``. Once both replies came the clock runs on, the server exits 0,
+    and the job's command and its helper, its group, are gone before the fixture's teardown."""
+    folder, gate, clock = tmp_path / "job", tmp_path / "cancel-gate", tmp_path / "clock"
+    for each in (folder, gate, clock):
+        each.mkdir()
     admitted, ran, intake = tmp_path / "admitted", tmp_path / "ran", tmp_path / "intake"
     environ = (
         ("ADMITTED_MARK", str(admitted)),
@@ -186,27 +194,35 @@ def test_acceptance_a_job_that_ignores_term_holds_the_job_thread_and_a_status_qu
         ("CANCEL_GATE", str(gate)),
         ("SEED_TOOL", "flow.guide"),
         ("SEED_DIR", str(folder)),
+        ("HELD_JOB_GRACE", "1"),
+        ("LIFECYCLE_CLOCK", str(clock)),
     )
     server = Server(_world(tmp_path, "quiet"), Options(launcher=JOBS_LAUNCHER, environ=environ))
     started = server.call("flow.guide", {})
     job_id = started["job"]["jobId"]
     arguments = {"job_id": job_id}
     _until((folder / "ready").exists, "the job's command and helper never took their handlers")
-    command, helper = map(int, (folder / "ready").read_text().split())
+    command, helper, supervisor = map(int, (folder / "ready").read_text().split())
 
     cancel = server.ask("tools/call", {"name": "jobs.cancel", "arguments": arguments})
-    _until((folder / "term").exists, "the cancel never sent TERM to the job's group")
+    _until((folder / "term").exists, "the cancel never sent TERM to the job's command")
+    _until((folder / "helper-term").exists, "the cancel never sent TERM to the job's helper")
+    alive_after_term = (_running(command), _running(helper), (gate / "cancelled").exists())
     status = server.ask("tools/call", {"name": "jobs.status", "arguments": arguments})
     _until(lambda: "jobs.status" in _lines(admitted), "the status was never admitted behind the cancel")
+    os.kill(supervisor, signal.SIGUSR1)
+    _until((gate / "cancelled").exists, "the cancel never returned after the group's KILL")
     _end(server, "SIGTERM")
     _until(intake.exists, "the first end signal never closed the job queue")
     (gate / "release").write_text("")
 
     refused = server.reply(status, WATCHDOG_S)
     cancelled = server.reply(cancel, WATCHDOG_S)
+    (clock / "go").write_text("")
     assert server.exited() == 0
     left = _remaining(reaper)
 
+    assert alive_after_term == (True, True, False)
     assert refused is not None
     envelope = refused["result"]["structuredContent"]
     assert (envelope["status"], [finding["code"] for finding in envelope["findings"]]) == (
@@ -225,7 +241,4 @@ def test_acceptance_a_job_that_ignores_term_holds_the_job_thread_and_a_status_qu
         "cancelled",
     )
     assert (gate / "cancelled").read_text() == job_id
-    assert (
-        folder / "helper-term"
-    ).exists()  # the helper took its TERM and went on: the group's KILL ended it
     assert (left, _running(command), _running(helper)) == ([], False, False)

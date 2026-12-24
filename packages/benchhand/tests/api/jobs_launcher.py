@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """``lifecycle_launcher.py`` with probes and gates and a seeded job, for ``test_jobs_tools.py``. Each is set by an
-environment variable; none changes a timer, so the server runs with its shipped grace and the job service with its
-shipped TERM to KILL grace.
+environment variable. Only the last two touch a timer, and only to hand it to the test: without them the server runs
+with its shipped grace and the job service with its shipped TERM to KILL grace.
 
 - ``ADMITTED_MARK``: each call the server admits appends its tool name to that file, so the test knows a call is in
   flight, waiting for the one before it, before it sends the end signal.
@@ -21,13 +21,19 @@ shipped TERM to KILL grace.
 - ``SEED_TOOL`` and ``SEED_DIR``: that tool's body starts a job through the server's own job service (the process's
   ``JobServicePort``, as ``model.build`` does) whose command starts a helper in its own process group; both take
   SIGTERM, write ``term`` (the command) or ``helper-term`` in the folder ``SEED_DIR``, and go on. The command writes
-  ``ready`` with its pid and the helper's once both handlers are in place."""
+  ``ready`` with its pid, the helper's and its supervisor's once both handlers are in place.
+- ``HELD_JOB_GRACE``: the job service's TERM to KILL grace is ``HELD_GRACE_S``, longer than any wait of a test, so a
+  job's group gets its KILL only when the test sends its supervisor SIGUSR1, the supervisor's own kill-now signal:
+  the test, not a clock, ends the grace.
+- ``LIFECYCLE_CLOCK``: the shutdown's clock stands still from its first read, the first end signal, until the file
+  ``go`` appears in that folder, and runs on from there, so the grace and the exit deadline count only from then."""
 
 from __future__ import annotations
 
 import json
 import os
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -38,6 +44,7 @@ import benchhand.server.jobs_port as jobs_port
 import benchhand.server.lifecycle as lifecycle
 import benchhand.server.serve as serve
 import benchhand_contracts.models.envelope.envelope_schema as envelope_schema
+import benchhand_core.jobs.service as job_service
 import benchhand_core.tools.jobs_tools as jobs_tools
 import lifecycle_launcher
 from benchhand_core.envelope.builder import ResultParts, build
@@ -46,6 +53,8 @@ from benchhand_core.tools import wiring
 from mcp_types import CancelledNotificationParams
 
 POLL_S = 0.02
+HELD_GRACE_S = 600.0
+"""The job service's TERM to KILL grace with ``HELD_JOB_GRACE``: past every wait of a test."""
 
 
 def _append(path: Path, line: str) -> None:
@@ -135,6 +144,49 @@ def _acknowledge_the_cancels(mark: Path) -> None:
     serve.Server = Acknowledging  # type: ignore[misc]
 
 
+def _hold_the_job_grace(_flag: Path) -> None:
+    made = job_service.JobService.__init__
+
+    def held(self: job_service.JobService, project_root: Path, **keywords: Any) -> None:
+        made(self, project_root, **{**keywords, "grace_seconds": HELD_GRACE_S})
+
+    job_service.JobService.__init__ = held  # type: ignore[method-assign]
+
+
+class _HeldClock:
+    """A monotonic clock that stands still from its first read until the file ``go`` appears, then runs on from the
+    instant it stood at."""
+
+    def __init__(self, go: Path) -> None:
+        self._go = go
+        self._stood: float | None = None
+        self._lag: float | None = None
+        self._lock = threading.Lock()
+
+    def __call__(self) -> float:
+        now = time.monotonic()
+        with self._lock:
+            if self._lag is not None:
+                return now - self._lag
+            if self._stood is None:
+                self._stood = now
+            if self._go.exists():
+                self._lag = now - self._stood
+                return self._stood
+            return self._stood
+
+
+def _hold_the_lifecycle_clock(folder: Path) -> None:
+    clock = _HeldClock(folder / "go")
+    made = serve.Lifecycle
+
+    class Held(made):  # type: ignore[misc,valid-type]
+        def __init__(self, *arguments: Any, **keywords: Any) -> None:
+            super().__init__(*arguments, **keywords, clock=clock)
+
+    serve.Lifecycle = Held  # type: ignore[misc]
+
+
 STUBBORN = """
 import os, signal, subprocess, sys, time
 from pathlib import Path
@@ -156,7 +208,7 @@ signal.signal(signal.SIGTERM, terminated)
 helper = subprocess.Popen([sys.executable, "-c", HELPER, str(folder)])
 while not (folder / "helper-ready").exists():
     time.sleep(0.02)
-(folder / "ready.tmp").write_text(f"{os.getpid()} {helper.pid}")
+(folder / "ready.tmp").write_text(f"{os.getpid()} {helper.pid} {os.getppid()}")
 os.replace(folder / "ready.tmp", folder / "ready")
 time.sleep(600)
 """
@@ -193,6 +245,8 @@ def main() -> None:
         ("CANCEL_GATE", _gate_the_cancel),
         ("RESULT_GATE", _gate_the_result),
         ("CANCELLED_MARK", _acknowledge_the_cancels),
+        ("HELD_JOB_GRACE", _hold_the_job_grace),
+        ("LIFECYCLE_CLOCK", _hold_the_lifecycle_clock),
     )
     for name, probe in probes:
         if environ.get(name):

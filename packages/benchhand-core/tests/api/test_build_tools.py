@@ -522,20 +522,27 @@ class ReadClock:
 
 
 class ProviderClock:
-    """The clock of the provider host's timers, which the test moves, and the seconds each timer was armed for."""
+    """The clock of the provider host's timers, which the test moves, and the seconds of each timer once it is
+    installed, read from the clock and queued. The cancel grace's timer is gated: its ``schedule`` sets
+    ``installing`` and installs it only once ``install`` is set."""
 
     def __init__(self) -> None:
         self.now = 1000.0
         self.armed: list[float] = []
         self.made: list[Deadlines] = []
+        self.installing, self.install = threading.Event(), threading.Event()
 
     def deadlines(self, policy: DeadlinePolicy | None = None) -> Deadlines:
         clock = self
 
         class Armed(Deadlines):
             def schedule(self, seconds: float, action: Callable[[], None]) -> deadlines_module.Timer:
+                if seconds == CANCEL_GRACE_SECONDS:
+                    clock.installing.set()
+                    assert clock.install.wait(WAIT_SECONDS), "the test never let the cancel grace's timer in"
+                timer = super().schedule(seconds, action)
                 clock.armed.append(seconds)
-                return super().schedule(seconds, action)
+                return timer
 
         made = Armed(policy, clock=lambda: self.now)
         self.made.append(made)
@@ -562,7 +569,9 @@ def test_a_cancel_of_a_build_whose_provider_ignores_the_cancel_waits_for_the_gro
     ``jobs.cancel`` waits past the job service's grace, and past spec 004's 2 s one, while the request is still
     pending and the provider runs on; once the provider's cancel grace runs out the host kills its group, the build
     ends, and the cancel answers ``ok`` with the job ``cancelled``, with no provider process left. Both waits run
-    on clocks the test moves: the job work's stop and the provider host's timers."""
+    on clocks the test moves: the job work's stop and the provider host's timers. The test moves the provider's
+    clock only once the cancel grace's timer is installed: held before it is, the timer isn't yet credited as armed
+    (delta review, P0)."""
     work_clock, provider_clock = ReadClock(), ProviderClock()
     monkeypatch.setattr(thread_work, "monotonic", work_clock, raising=False)
     monkeypatch.setattr(residency, "Deadlines", provider_clock.deadlines)
@@ -578,6 +587,9 @@ def test_a_cancel_of_a_build_whose_provider_ignores_the_cancel_waits_for_the_gro
             target=lambda: answers.append(server.call("jobs.cancel", {"job_id": job_id})), daemon=True
         )
         cancel.start()
+        assert poll(lambda: provider_clock.installing.is_set() or answers, WAIT_SECONDS)
+        ahead_of_the_timer = CANCEL_GRACE_SECONDS in provider_clock.armed
+        provider_clock.install.set()
         assert poll(lambda: CANCEL_GRACE_SECONDS in provider_clock.armed or answers, WAIT_SECONDS)
         assert poll(lambda: work_clock.reads > reads or answers, WAIT_SECONDS)
         assert answers == [], answers  # the cancel waits for the build's request
@@ -589,9 +601,11 @@ def test_a_cancel_of_a_build_whose_provider_ignores_the_cancel_waits_for_the_gro
         cancel.join(WAIT_SECONDS)
         gone = poll(lambda: not _group_alive(inside["group"]), WAIT_SECONDS)
     finally:
+        provider_clock.install.set()
         provider_clock.advance(WAIT_SECONDS * 100)  # every host timer is due, so the close never waits on one
         server.close()
 
+    assert not ahead_of_the_timer  # the test can't move the clock before the timer reads it
     assert pending == (True, True)
     [cancelled] = answers
     assert (cancelled["status"], cancelled["payload"]["status"]) == ("ok", "cancelled"), cancelled
