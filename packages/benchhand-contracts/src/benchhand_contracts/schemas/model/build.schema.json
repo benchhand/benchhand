@@ -4,10 +4,17 @@
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
+  "required": [
+    "version"
+  ],
   "properties": {
+    "version": {
+      "description": "The saved version to build, such as 0.1.0",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
     "parts": {
       "description": "The parts to build, at least one and at most 5,000, each once; absent builds every part of the record",
       "type": "array",
@@ -28,8 +35,11 @@
     }
   },
   "examples": [
-    {},
     {
+      "version": "0.1.0"
+    },
+    {
+      "version": "0.2.1",
       "parts": [
         "LMP-0003",
         "LMP-0004"
@@ -45,6 +55,8 @@
       "additionalProperties": false,
       "required": [
         "job_id",
+        "version",
+        "version_commit",
         "parts",
         "assembly"
       ],
@@ -52,6 +64,14 @@
         "job_id": {
           "description": "The parent build job, which names the staged build's folder",
           "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "version": {
+          "description": "The saved version the build read",
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "version_commit": {
+          "description": "The version's commit, the build's identity: the commit the job materialised its source from",
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
         },
         "parts": {
           "description": "One row per requested part, at most 5,000",
@@ -70,6 +90,8 @@
       "examples": [
         {
           "job_id": "build-01JDQ4",
+          "version": "0.1.0",
+          "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
           "parts": [
             {
               "pn": "LMP-0001",
@@ -84,6 +106,8 @@
         },
         {
           "job_id": "build-01JDQ5",
+          "version": "0.1.1",
+          "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
           "parts": [
             {
               "pn": "LMP-0001",

@@ -21,9 +21,10 @@ from benchhand_core.tools.wiring.shared import built_factory
 
 
 def _project_open(inputs: RunInputs) -> ToolBody:
-    """The ``project.open`` body over the run's session, the ``session`` of the edge's inputs (spec 014, FR-027;
-    design-v8.7 §5 Open)."""
-    return built_factory(lambda: project_open_body(inputs.session))(inputs)
+    """The ``project.open`` body over the run's session, the ``session`` of the edge's inputs, and the runner of
+    the versions an open queues, its ``builds`` when it has one (spec 014, FR-027; design-v8.7 §5 Open)."""
+    builds = getattr(inputs, "builds", None)
+    return built_factory(lambda: project_open_body(inputs.session, builds))(inputs)
 
 
 _project_questions = built_factory(project_questions_body)

@@ -58,6 +58,7 @@ from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
 BUILD_JOBS = "https://benchhand.dev/contracts/kernel/build-jobs.schema.json"
 BUILD_CALL: dict[str, Any] = {
+    "version": "0.1.0",
     "parts": ["LMP-0003", "LMP-0004"],
     "kernel": "build123d",
     "idempotency_key": "build:2026-12-18:01",

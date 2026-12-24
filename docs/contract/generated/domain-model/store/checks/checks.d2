@@ -1,0 +1,18 @@
+...@../../classes
+direction: right
+
+"store_checks": {
+  class: document
+  label: "checks  «document»"
+  shape: sql_table
+  "format": "const benchhand.checks/1" { constraint: "req" }
+  "version_commit": "CommitId" { constraint: "req" }
+  "checks": "check-result[0..100000]" { constraint: "req" }
+}
+"stub__process_check_result": {
+  class: stub
+  label: "check-result\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
+}
+
+"store_checks"."checks" -> "stub__process_check_result": "checks [0..100000]" { class: association }

@@ -1330,9 +1330,9 @@ def test_the_model_build_descriptor_names_idempotency_key_and_its_input_declares
     entry = _registry_entries()["model.build"]
     assert entry["descriptor"]["idempotency_key"] == "idempotency_key"
     bundled = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
-    assert sorted(bundled["properties"]) == ["idempotency_key", "kernel", "parts"]
-    assert violations(BUILD, {"idempotency_key": "build:2026-12-18:01"}) == []
-    assert _paths(BUILD, {"idempotency_key": "has space"}) == [
+    assert sorted(bundled["properties"]) == ["idempotency_key", "kernel", "parts", "version"]
+    assert violations(BUILD, {"version": "0.1.0", "idempotency_key": "build:2026-12-18:01"}) == []
+    assert _paths(BUILD, {"version": "0.1.0", "idempotency_key": "has space"}) == [
         ("/idempotency_key", f"{CONTRACTS}jobs/job.schema.json#/$defs/IdempotencyKey/pattern")
     ]
 
@@ -1347,6 +1347,8 @@ def test_the_model_build_description_gives_the_any_stage_rule_and_no_write_guard
 def test_a_build_payload_with_failed_cancelled_and_not_run_rows_validates() -> None:
     payload = {
         "job_id": "build-01JDQ5",
+        "version": "0.1.0",
+        "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
         "parts": [
             {"pn": "LMP-0001", "state": "built"},
             {"pn": "LMP-0002", "state": "reused"},
@@ -1579,9 +1581,10 @@ def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
             _schema(f"{contract}.schema.json")["x-version"],
             _schema(f"{contract}.schema.json")["x-status"],
         ) == (
-            "0.2.0",
+            "0.3.0" if contract == "model/build" else "0.2.0",
             "provisional",
         )
+    assert "`model/build.schema.json` moves from 0.2.0 to 0.3.0" in doc
     assert "`model/diff.schema.json` 0.1.0 also holds `DiffInput`" in doc
     assert (
         "`model/diff.schema.json` 0.2.0 lets `model.diff` compare a staged build as well as a sealed version"

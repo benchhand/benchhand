@@ -47,9 +47,11 @@ from benchhand_core.tools.ports import (
     JobServiceShuttingDown,
     JobServiceUnavailable,
     NoJobService,
+    NoQueuedBuilds,
     OneShotSession,
     ProjectBinding,
     ProjectSession,
+    QueuedBuilds,
     ServerSession,
 )
 
@@ -81,6 +83,7 @@ __all__ = [
     "JsonObject",
     "NamedRoot",
     "NoJobService",
+    "NoQueuedBuilds",
     "OneShotSession",
     "ServerSession",
     "PlaceholderBody",
@@ -88,6 +91,7 @@ __all__ = [
     "ProjectBinding",
     "ProjectSession",
     "ProvenanceStep",
+    "QueuedBuilds",
     "ProviderHost",
     "RefusedArgument",
     "RegisteredProvider",

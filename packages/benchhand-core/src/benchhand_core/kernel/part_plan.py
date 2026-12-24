@@ -106,16 +106,18 @@ class _Asked:
     font: KernelFileRef | None
 
 
-def part_stages(
+def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, then three options by keyword
     source: Path,
     inputs: Mapping[str, StagedFile],
     out_dir: Path,
     *,
     parts: Collection[str] | None = None,
     workers: int = 1,
+    make_folders: bool = True,
 ) -> PartStages:
     """The stages of the parts with a model below ``source`` (all of them, or those of ``parts``), with ``inputs`` the staged
-    ``[build.inputs]`` files by name and the outputs below ``out_dir``."""
+    ``[build.inputs]`` files by name and the outputs below ``out_dir``, whose folders are made unless
+    ``make_folders`` is False: a build job makes them itself, with no link followed."""
     settings = load_project_settings(source)
     if settings.model is None:
         return PartStages({}, tuple(each for each in settings.findings if each.severity == Severity.error))
@@ -125,7 +127,7 @@ def part_stages(
     asked: list[_Asked] = []
     refused: list[Finding] = []
     for pn in _part_numbers(source, parts):
-        found = _ask(source, pn, default, staged, out_dir)
+        found = _ask(source, pn, default, staged, (out_dir, make_folders))
         if isinstance(found, _Asked):
             asked.append(found)
         elif found is not None:
@@ -161,7 +163,7 @@ def _part_numbers(source: Path, wanted: Collection[str] | None) -> list[str]:
 
 
 def _ask(
-    source: Path, pn: str, default: str, inputs: Mapping[str, StagedFile], out_dir: Path
+    source: Path, pn: str, default: str, inputs: Mapping[str, StagedFile], out: tuple[Path, bool]
 ) -> _Asked | list[Finding] | None:
     """The request of part ``pn``, the findings that refuse it, or None for a part with no model, such as one
     imported as STEP."""
@@ -186,7 +188,7 @@ def _ask(
         "pn": pn,
         "model": str(model),
         "kernel": kernel.value,
-        "outputs": _outputs(out_dir, pn, part.manufacture),
+        "outputs": _outputs(out, pn, part.manufacture),
         "expectedSolids": EXPECTED_SOLIDS,
         "parameters": _parameters(loaded.document.get("parameters") or {}),
         **({"inputs": {name: ref.model_dump(mode="json") for name, ref in refs.items()}} if refs else {}),
@@ -238,9 +240,11 @@ def _parameters(table: Mapping[str, Any]) -> dict[str, Any]:
     return {name: value["value"] if isinstance(value, dict) else value for name, value in table.items()}
 
 
-def _outputs(out_dir: Path, pn: str, manufacture: PartManufacture | None) -> dict[str, str]:
+def _outputs(out: tuple[Path, bool], pn: str, manufacture: PartManufacture | None) -> dict[str, str]:
+    out_dir, make = out
     folder = out_dir / PARTS_DIR / pn
-    folder.mkdir(parents=True, exist_ok=True)
+    if make:
+        folder.mkdir(parents=True, exist_ok=True)
     outputs = {
         "step": str(folder / "part.step"),
         "glb": str(folder / "part.glb"),

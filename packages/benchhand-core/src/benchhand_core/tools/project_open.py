@@ -18,6 +18,10 @@ A session that takes no binding after start, a run of one command, refuses anoth
 opened, as a bound session does. A refused open sets ``CallState.refused_folder``, so the call's audit entry and
 chain log go to the user state directory, never into the folder it refused.
 
+An open that succeeds hands the versions it queued (``Opened.queued``, design-v8.7 §5 Open step 5) to the run's
+``QueuedBuilds`` once the open returned, so after the project lock is released: the server starts a ``model.build``
+job of each. A run of one command dispatches nothing.
+
 STUB(bhn-5c5i7): ``read_only`` is the calling client's sandbox state, which the MCP server's client profiles give
 (spec 014, FR-029); ``benchhand mcp`` (M1.7) doesn't read them yet, so it is false."""
 
@@ -37,8 +41,10 @@ from benchhand_core.middleware import (
     BoundProject,
     CallState,
     Envelope,
+    NoQueuedBuilds,
     ProjectBinding,
     ProjectSession,
+    QueuedBuilds,
     ToolBody,
 )
 from benchhand_core.project.open import Opened, Refused, open_project
@@ -107,40 +113,61 @@ def _payload(binding: ProjectBinding | None, opened: Opened | None) -> Envelope:
     )
 
 
-def project_open_body(session: ProjectSession) -> ToolBody:
-    """The body of ``project.open`` over the session's project binding ``session``."""
+def _folder(
+    arguments: ProjectOpenInput, session: ProjectSession, binding: ProjectBinding | None
+) -> Path | Envelope:
+    """The folder the call opens: the one it names, or the one ``binding``, the session's, binds; or the envelope
+    of a call that opens none."""
+    if arguments.folder is None:
+        return _payload(None, None) if binding is None else binding.root
+    folder = Path(os.path.realpath(arguments.folder))
+    if binding is not None and folder != binding.root:
+        return _session_bound(_BOUND_MESSAGE)
+    if binding is None and not session.accepts(folder):
+        return _session_bound(_UNBOUND_MESSAGE)
+    return folder
+
+
+def project_open_body(session: ProjectSession, builds: QueuedBuilds | None = None) -> ToolBody:
+    """The body of ``project.open`` over the session's project binding ``session``, handing the versions an open
+    queued to ``builds``."""
+    runner = builds if builds is not None else NoQueuedBuilds()
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
         if not isinstance(arguments, ProjectOpenInput):
             raise TypeError("project.open runs only on its validated arguments")
-        binding = session.binding()
-        if arguments.folder is None:
-            if binding is None:
-                return _payload(None, None)
-            folder = binding.root
-        else:
-            folder = Path(os.path.realpath(arguments.folder))
-            if binding is not None and folder != binding.root:
-                return _session_bound(_BOUND_MESSAGE)
-            if binding is None and not session.accepts(folder):
-                return _session_bound(_UNBOUND_MESSAGE)
+        bound = session.binding()
+        folder = _folder(arguments, session, bound)
+        if isinstance(folder, Envelope):
+            return folder
         opened = open_project(
             folder, init=bool(arguments.init), adopt_repository=bool(arguments.adopt_repository)
         )
         if isinstance(opened, Refused):
             call.refused_folder = folder
             return _refused(opened)
-        project = BoundProject(opened.project_id, opened.worktree_id)
-        if binding is not None:
-            return _payload(_recorded(session, binding, project), opened)
-        try:
-            binding = session.bind(folder, project)
-        except BindRefused:
-            return _session_bound(_UNBOUND_MESSAGE)
+        binding = _bind(session, bound, folder, BoundProject(opened.project_id, opened.worktree_id))
+        if isinstance(binding, Envelope):
+            return binding
+        if opened.queued:
+            runner.dispatch(call.context, opened.folder, opened.queued)
         return _payload(binding, opened)
 
     return body
+
+
+def _bind(
+    session: ProjectSession, binding: ProjectBinding | None, folder: Path, project: BoundProject
+) -> ProjectBinding | Envelope:
+    """The session's binding once it records ``project``: a bound session's ``binding`` (:func:`_recorded`), or an
+    unbound session's new binding of ``folder``; or the envelope of a session that takes no binding."""
+    if binding is not None:
+        return _recorded(session, binding, project)
+    try:
+        return session.bind(folder, project)
+    except BindRefused:
+        return _session_bound(_UNBOUND_MESSAGE)
 
 
 def _recorded(session: ProjectSession, binding: ProjectBinding, project: BoundProject) -> ProjectBinding:

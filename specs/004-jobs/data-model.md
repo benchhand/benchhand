@@ -132,6 +132,7 @@ Source: `contracts/jobs/tools.tsp`. Each is a TypeSpec `const` typed by `Tool.De
 | `idempotency_key` | `idempotency_key` | absent | absent | absent |
 | `phase` | 4, when the first registered kind ships (lead decision LD2) | 3 | 3 | 3 |
 | `flag` | `jobs-start` | absent | absent | absent |
+| `v8_layout` | true | true | true | true |
 | input contract | `JobStartInput` | `JobStatusInput` | `JobResultInput` | `JobCancelInput` |
 | payload contract | `NoPayload` | `JobHandle` | `JobResult` | `JobHandle` |
 | `read_only` | false | true | true | false |
@@ -140,6 +141,8 @@ Source: `contracts/jobs/tools.tsp`. Each is a TypeSpec `const` typed by `Tool.De
 | `open_world` | false | false | false | false |
 
 `jobs.start` carries the flag `jobs-start`, off by default until Phase 4 registers the first job kind (spec 014, FR-035; bead `bhn-1i5p`). The other three tools carry no flag.
+
+Each of the four is `v8_layout`, so the server that binds a v8 project lists it (design-v8.7 §14 M3.7; bead `bhn-ni4ib.8`).
 
 History: the `flag` row of the `jobs.start` column read `absent`. Superseded by spec 014 FR-035 (bhn-1i5p).
 

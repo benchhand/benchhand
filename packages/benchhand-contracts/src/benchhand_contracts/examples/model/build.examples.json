@@ -4,8 +4,11 @@
     {
       "schema_id": "https://benchhand.dev/contracts/model/build.schema.json",
       "valid": [
-        {},
         {
+          "version": "0.1.0"
+        },
+        {
+          "version": "0.2.1",
           "parts": [
             "LMP-0003",
             "LMP-0004"
@@ -17,25 +20,46 @@
       "invalid": [
         {
           "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/version",
+          "instance": {}
+        },
+        {
+          "example": 0,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
+            "version": "0.1.0",
             "x-conformance-unknown": true
           }
         },
         {
           "example": 0,
           "mutation": "wrong-type",
-          "pointer": "",
-          "instance": [
-            "not-an-object"
-          ]
+          "pointer": "/version",
+          "instance": {
+            "version": 12345
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/version",
+          "instance": {
+            "parts": [
+              "LMP-0003",
+              "LMP-0004"
+            ],
+            "kernel": "build123d",
+            "idempotency_key": "build:2026-12-18:01"
+          }
         },
         {
           "example": 1,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
+            "version": "0.2.1",
             "parts": [
               "LMP-0003",
               "LMP-0004"
@@ -48,11 +72,13 @@
         {
           "example": 1,
           "mutation": "wrong-type",
-          "pointer": "/parts",
+          "pointer": "/version",
           "instance": {
-            "parts": {
-              "not": "an-array"
-            },
+            "version": 12345,
+            "parts": [
+              "LMP-0003",
+              "LMP-0004"
+            ],
             "kernel": "build123d",
             "idempotency_key": "build:2026-12-18:01"
           }
@@ -64,6 +90,8 @@
       "valid": [
         {
           "job_id": "build-01JDQ4",
+          "version": "0.1.0",
+          "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
           "parts": [
             {
               "pn": "LMP-0001",
@@ -78,6 +106,8 @@
         },
         {
           "job_id": "build-01JDQ5",
+          "version": "0.1.1",
+          "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
           "parts": [
             {
               "pn": "LMP-0001",
@@ -111,6 +141,8 @@
           "mutation": "remove-property",
           "pointer": "/job_id",
           "instance": {
+            "version": "0.1.0",
+            "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
             "parts": [
               {
                 "pn": "LMP-0001",
@@ -130,6 +162,8 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "job_id": "build-01JDQ4",
+            "version": "0.1.0",
+            "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
             "parts": [
               {
                 "pn": "LMP-0001",
@@ -150,6 +184,8 @@
           "pointer": "/job_id",
           "instance": {
             "job_id": 12345,
+            "version": "0.1.0",
+            "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
             "parts": [
               {
                 "pn": "LMP-0001",
@@ -168,6 +204,8 @@
           "mutation": "remove-property",
           "pointer": "/job_id",
           "instance": {
+            "version": "0.1.1",
+            "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
             "parts": [
               {
                 "pn": "LMP-0001",
@@ -201,6 +239,8 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "job_id": "build-01JDQ5",
+            "version": "0.1.1",
+            "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
             "parts": [
               {
                 "pn": "LMP-0001",
@@ -235,6 +275,8 @@
           "pointer": "/job_id",
           "instance": {
             "job_id": 12345,
+            "version": "0.1.1",
+            "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
             "parts": [
               {
                 "pn": "LMP-0001",

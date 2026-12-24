@@ -23,6 +23,7 @@ Relationships in diagram 1:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `version` | `ManifestSemver` | yes | The saved version to build, such as 0.1.0 |
 | `parts` | `pn[1..5000]` | no | The parts to build, at least one and at most 5,000, each once; absent builds every part of the record |
 | `kernel` | `KernelName = cadquery\|build123d` | no | The kernel every part's model.py must declare; absent takes each part's own (FR-008) |
 | `idempotency_key` | `IdempotencyKey` | no | The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064) |
@@ -34,6 +35,8 @@ The result of a build, the parent job's finalised payload, whether the call wait
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `job_id` | `JobId` | yes | The parent build job, which names the staged build's folder |
+| `version` | `ManifestSemver` | yes | The saved version the build read |
+| `version_commit` | `CommitId` | yes | The version's commit, the build's identity: the commit the job materialised its source from |
 | `parts` | `BuildPartRow[1..5000]` | yes | One row per requested part, at most 5,000 |
 | `assembly` | `BuildAssemblyState = built\|reused\|not_run` | yes | The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it |
 

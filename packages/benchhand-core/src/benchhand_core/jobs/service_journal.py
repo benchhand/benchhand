@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -39,6 +38,7 @@ from benchhand_core.jobs.specs import (
     _UnconfirmedStart,
 )
 from benchhand_core.jobs.work import JobWork, WorkLauncher
+from benchhand_core.project.ulid import new_ulid
 
 if TYPE_CHECKING:
     from benchhand_core.jobs.service import JobService
@@ -89,7 +89,8 @@ def _retried(self: JobService, job_id: str, start: JobStart) -> JobHandle | None
 
 def _new_job_id(self: JobService) -> str:
     while True:
-        job_id = uuid.uuid4().hex[:JOB_ID_LENGTH]
+        job_id = new_ulid()
+        assert len(job_id) == JOB_ID_LENGTH
         if job_id not in self._jobs:
             return job_id
 

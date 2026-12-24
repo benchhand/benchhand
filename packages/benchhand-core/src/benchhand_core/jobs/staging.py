@@ -15,7 +15,10 @@ this order, and the first rule that fits decides:
 3. an `owner.json` that can't be read as a regular file of its contract: `unverifiable`, kept;
 4. an owner of another host, or with no start identity: `unverifiable`, kept, since its process can't be seen here;
 5. an owner that still runs, by pid and start identity (`jobs/identity.py`): `running`, kept;
-6. otherwise its owner is gone: `stale`, removed.
+6. a folder that holds `receipt.json`, a regular file, whose owner is gone: `built`, kept. A build's receipt is
+   published last, so the folder holds a whole build, which a later status or result read checks and credits, and
+   which attach takes into a build tree (M4.3). Until then nothing removes it;
+7. otherwise its owner is gone: `stale`, removed.
 
 The removal is the one step of the job service that moves files, so it alone takes the project lock (the store
 lock of `storage.lock`), with the lock's 10 s bound, and only when a folder is stale or unknown. A lock held past
@@ -50,7 +53,7 @@ from benchhand_core.jobs.database import LockHold
 from benchhand_core.jobs.errors import LAUNCH_FAILED
 from benchhand_core.jobs.identity import Unsupported, process_runs
 from benchhand_core.jobs.journal import FINAL_STATUSES, JobJournal, JournalError, UnverifiableEntry
-from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, OWNER_FILE
+from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, OWNER_FILE, RECEIPT_FILE
 from benchhand_core.jobs.recovery import OwnerState, judge_owner, of_another_host
 from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.project.ulid import is_ulid
@@ -70,10 +73,12 @@ STAGING_ACTION = "delete the folder by hand once no server runs for the project"
 
 
 class StagingState(StrEnum):
-    """`running`: its owner still runs. `stale`: its owner is gone. `unknown`: no `owner.json` yet, judged again
-    under the project lock. `unverifiable`: it can't be judged."""
+    """`running`: its owner still runs. `stale`: its owner is gone. `built`: its owner is gone and it holds a
+    whole build, its receipt. `unknown`: no `owner.json` yet, judged again under the project lock. `unverifiable`:
+    it can't be judged."""
 
     running = "running"
+    built = "built"
     stale = "stale"
     unknown = "unknown"
     unverifiable = "unverifiable"
@@ -185,11 +190,24 @@ def _judged(tmp: int, name: str, *, locked: bool) -> tuple[StagingJudgement, os.
     try:
         identity = os.fstat(job)
         owner = _owner(job)
+        built = _holds_receipt(job)
     except (ValueError, OSError):
         return StagingJudgement(StagingState.unverifiable, UnjudgedReason.owner_unreadable), None
     finally:
         os.close(job)
-    return _judged_owner(owner, locked=locked), identity
+    judgement = _judged_owner(owner, locked=locked)
+    if judgement.state is StagingState.stale and owner is not None and built:
+        return StagingJudgement(StagingState.built), identity
+    return judgement, identity
+
+
+def _holds_receipt(job: int) -> bool:
+    """Whether the open job directory `job` holds `receipt.json` as a regular file, with no link followed."""
+    try:
+        info = os.stat(RECEIPT_FILE, dir_fd=job, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(info.st_mode)
 
 
 def _judged_owner(owner: dict[str, object] | None, *, locked: bool) -> StagingJudgement:

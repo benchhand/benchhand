@@ -1,0 +1,233 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""One kernel's ``parts`` stage of a build job: the request to its provider and the check of the reply (design-v8.7
+§5 Build; M3.7, bead bhn-ni4ib.8).
+
+:class:`HostPartsKernel` sends the stage to the kernel's provider through spec 010's provider host and gives back
+its validated output and the verified artifacts the host copied (:func:`parts_of`). :func:`stage_outcome` then
+accounts for each part asked, by the reply alone:
+
+- a part the reply lists more than once, or not at all, is ``kernel.reply_invalid``, whatever its rows say;
+- a part whose one row fails is failed with the row's error;
+- the parts whose one row passes have their outputs matched to the verified artifacts by
+  :func:`~benchhand_core.kernel.staging.match_outputs`, the rule the kernel tools' staging uses: each output the
+  request named, the STEP included, has exactly one artifact at exactly its destination under its role, and the
+  reply lists no other. A reply that breaks that rule fails every part that passed with
+  ``kernel.artifact_unmatched``, since no artifact of it can be told apart;
+- a passed part's STEP must hold bytes: the artifact contract allows an empty file, so an empty STEP is
+  ``kernel.reply_invalid``.
+
+So a part is built only from a STEP that is the provider's verified output at the destination this job planned for
+it. Nothing here writes into the job directory."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelBuildPartsInput,
+    KernelBuildPartsOutput,
+    KernelName,
+    KernelPartRequest,
+    KernelPartResult,
+    KernelPartStatus,
+)
+
+from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
+from benchhand_core.middleware.step import ToolReport
+from benchhand_core.providers import ProviderFailure, ProviderHost
+from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.calls import HookOutcome
+from benchhand_core.providers.findings import failure_finding
+from benchhand_core.record.finding import error
+
+__all__ = [
+    "REPLY_INVALID",
+    "STEP_ROLE",
+    "HostPartsKernel",
+    "KernelParts",
+    "PartsKernel",
+    "StageOutcome",
+    "parts_of",
+    "provider_of",
+    "stage_outcome",
+]
+
+REPLY_INVALID = "kernel.reply_invalid"
+STEP_ROLE = "step"
+_PARTS_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsOutput"
+_POLL_S = 0.25
+_ROLES = {
+    "step": STEP_ROLE,
+    "glb": "glb",
+    "manufactureStep": "manufacture-step",
+    "record": "part-build",
+    "features": "features",
+}
+"""The role of each output a ``parts`` request names, by its key in the request's ``outputs``: the roles the kernel
+provider lists its artifacts under (``benchhand_kernel.build``)."""
+
+
+@dataclass(frozen=True)
+class KernelParts:
+    """What one kernel's ``parts`` stage came to: the ``provider`` that answered, the validated ``output``, every
+    verified artifact of the reply, and the ``finding`` of a call that gave no usable output."""
+
+    provider: str
+    output: KernelBuildPartsOutput | None = None
+    artifacts: tuple[VerifiedArtifact, ...] = ()
+    finding: Finding | None = None
+
+
+class PartsKernel(Protocol):
+    """The way a build job reaches a kernel provider's ``kernel/build`` hook."""
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        """One ``kernel/build`` request of ``stage`` on the provider of ``kernel``, writing below ``out_dir``."""
+        ...
+
+
+def provider_of(kernel: KernelName) -> str:
+    """The kernel provider that builds on ``kernel``: ``kernel-build123d`` or ``kernel-cadquery``."""
+    return f"kernel-{kernel.value}"
+
+
+class HostPartsKernel:
+    """:class:`PartsKernel` over spec 010's provider host: the provider of the stage's kernel, its files opened
+    through the job's ``report``, one lease for the one request, and a wait that ends only with the reply or with
+    ``cancelled``, which cancels the request."""
+
+    def __init__(self, host: ProviderHost, report: ToolReport, cancelled: Callable[[], bool]) -> None:
+        self._host = host
+        self._report = report
+        self._cancelled = cancelled
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        name = provider_of(kernel)
+        try:
+            opened = self._host.open_inputs(self._report, [name])
+        except ProviderFailure as failure:
+            return _failed(name, failure)
+        lease = self._host.lease(name, report=self._report, inputs=opened)
+        if lease.failure is not None:
+            return _failed(name, lease.failure)
+        params = {
+            "projectRoot": str(self._host.project_root),
+            "outDir": str(out_dir),
+            "input": stage.model_dump(mode="json", by_alias=True, exclude_none=True),
+        }
+        with lease:
+            pending = lease.call("kernel/build", params)
+            outcome = self._wait(pending)
+        self._host.record_uses(self._report.context.call_id, pending.uses)
+        for use in pending.uses:
+            self._report.provider(use.name)
+        return parts_of(name, outcome)
+
+    def _wait(self, pending: Any) -> HookOutcome:
+        while True:
+            try:
+                return pending.result(_POLL_S)
+            except TimeoutError:
+                if self._cancelled():
+                    pending.cancel()
+                    return pending.result(None)
+
+
+def _failed(name: str, failure: ProviderFailure) -> KernelParts:
+    return KernelParts(name, finding=failure_finding(failure, name, "kernel", "build"))
+
+
+def parts_of(name: str, outcome: HookOutcome) -> KernelParts:
+    """The stage's result from the hook's ``outcome``: its output, checked against the generated JSON Schema before
+    the model reads it, and every verified artifact; or the finding of a failed call or of an output that breaks
+    its contract."""
+    if outcome.failure is not None:
+        return _failed(name, outcome.failure)
+    raw: Any = (outcome.result or {}).get("output")
+    if raw is None or violations(_PARTS_OUTPUT, raw):
+        message = f"the kernel/build reply of {name} has no parts output its contract accepts"
+        return KernelParts(name, finding=error(REPLY_INVALID, name, message, subject=name))
+    output = KernelBuildPartsOutput.model_validate(raw)
+    return KernelParts(name, output, tuple(outcome.artifacts))
+
+
+@dataclass
+class StageOutcome:
+    """What the reply of one stage says of each part asked: the verified STEP of each part built, and the error of
+    each part that failed, whose code and message its row takes."""
+
+    steps: dict[str, VerifiedArtifact] = field(default_factory=dict)
+    failed: dict[str, Finding] = field(default_factory=dict)
+
+
+def stage_outcome(out_dir: Path, stage: KernelBuildPartsInput, reply: KernelParts) -> StageOutcome:
+    """Each part of ``stage`` as ``reply``, whose output is present, accounts for it (the module's rules)."""
+    assert reply.output is not None  # the caller handles a reply with no output
+    outcome = StageOutcome()
+    rows = _rows(reply.output.parts)
+    passing: list[KernelPartRequest] = []
+    for part in stage.parts:
+        found = rows.get(part.pn, ())
+        if len(found) != 1:
+            why = "no row" if not found else f"{len(found)} rows"
+            message = f"the reply of {reply.provider} has {why} for {part.pn}"
+            outcome.failed[part.pn] = error(REPLY_INVALID, reply.provider, message, subject=part.pn)
+        elif found[0].status is not KernelPartStatus.pass_:
+            outcome.failed[part.pn] = _row_failure(found[0], reply.provider)
+        else:
+            passing.append(part)
+    _match(out_dir, passing, reply, outcome)
+    return outcome
+
+
+def _rows(results: Sequence[KernelPartResult]) -> dict[str, list[KernelPartResult]]:
+    counted = Counter(each.pn for each in results)
+    rows: dict[str, list[KernelPartResult]] = {pn: [] for pn in counted}
+    for each in results:
+        rows[each.pn].append(each)
+    return rows
+
+
+def _row_failure(row: KernelPartResult, provider: str) -> Finding:
+    found = row.error
+    if found is None:
+        return error(
+            REPLY_INVALID, provider, f"the reply of {provider} fails {row.pn} with no error", subject=row.pn
+        )
+    return error(found.code, provider, found.message, subject=row.pn)
+
+
+def _expected(part: KernelPartRequest) -> list[ExpectedOutput]:
+    """Each output the request of ``part`` names, by its role and its destination."""
+    named: Mapping[str, Any] = part.outputs.model_dump(by_alias=True, exclude_none=True)
+    return [ExpectedOutput(part.pn, _ROLES[key], str(path)) for key, path in named.items() if key in _ROLES]
+
+
+def _match(
+    out_dir: Path, passing: Sequence[KernelPartRequest], reply: KernelParts, outcome: StageOutcome
+) -> None:
+    """The STEP of each passing part, matched one for one with every artifact of the reply; every passing part
+    fails when the reply breaks the rule."""
+    expected = [output for part in passing for output in _expected(part)]
+    try:
+        matched = match_outputs(str(out_dir), expected, reply.artifacts)
+    except KernelStagingError as refused:
+        message = f"the reply of {reply.provider}: {refused.message}"
+        for part in passing:
+            outcome.failed[part.pn] = error(refused.code, reply.provider, message, subject=part.pn)
+        return
+    for part in passing:
+        step = matched.get(part.pn, {}).get(STEP_ROLE)
+        if step is None or step.size == 0 or not step.data:
+            message = f"the reply of {reply.provider} passes {part.pn} with no bytes at its STEP destination"
+            outcome.failed[part.pn] = error(REPLY_INVALID, reply.provider, message, subject=part.pn)
+        else:
+            outcome.steps[part.pn] = step
