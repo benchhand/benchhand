@@ -22,7 +22,7 @@ CODES: Mapping[str, str] = {
     "project.not_opened": "the folder's project isn't opened in this worktree yet",
     "project.old_layout": "the folder holds the prototype's layout, design/ or .benchhand/sealed/, which benchhand no longer opens, so nothing is written",
     "project.pending_recovery": "benchhand.toml is missing while this worktree's location ref names the folder: init is refused, and an open goes on only once a recovered write put the file back",
-    "project.pending_work": "an interrupted restore or named save of this worktree still names the folder the project was recorded in, or this worktree records the project nowhere, so the project isn't relocated or given a new id, and no ref changed; finish it in that folder first",
+    "project.pending_work": "an interrupted restore or named save of this worktree, or a decision write a kill left in the folder, still names the folder the project was recorded in, or this worktree records the project nowhere, so the project isn't relocated or given a new id, and no ref changed; finish it under the project's own id first",
     "project.session_bound": "the session keeps its project, so another folder isn't opened in it",
     "project.stale_open": "the folder an open project was opened in now holds another worktree or project, or moved in its worktree, such as after git worktree move and a new worktree at the old path, so a draft or a save wrote nothing; open the project again",
     "project.worktree_id_invalid": "the worktree's id file holds no worktree id",

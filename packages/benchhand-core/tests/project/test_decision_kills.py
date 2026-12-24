@@ -8,7 +8,9 @@ bead bhn-gp6tx.13) [INV-1, C-17].
 A child forks from the test, builds the server's chain, opens the project and runs one ``record.write_decision``
 with a pause point armed (:mod:`benchhand_core.project.pause`). The test acts at that point, then releases the
 child or stops it with ``SIGKILL``, which runs no cleanup. A retitle killed after each path of its plan is finished
-by ``--resume`` in one copy and by ``--abort`` in another (:func:`~benchhand_core.project.plan.replay`)."""
+by ``--resume`` in one copy and by ``--abort`` in another (:func:`~benchhand_core.project.plan.replay`). A killed
+create in a folder that moved is left to its own project, never given a new id with it, and a result ref whose B2
+failed is synced again before its plan goes."""
 
 from __future__ import annotations
 
@@ -29,13 +31,17 @@ from typing import Any
 import pytest
 from benchhand_contracts import Finding
 from benchhand_core.middleware import ServerSession
+from benchhand_core.project import refs as store_refs
 from benchhand_core.project.faults import fault_hook
-from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.onepath import pending_paths
+from benchhand_core.project.open import Opened, Refused, open_project
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
+from benchhand_core.project.plan_records import result_ref
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage import atomic
-from git_support import git, plain_git, snapshot
+from git_support import git, plain_git, repository, snapshot
+from git_support import refs as listed_refs
 
 from .decision_support import Inputs, Project, codes, server
 from .decision_support import open_project as open_through_chain
@@ -816,3 +822,155 @@ def test_a_decisions_folder_linked_away_after_the_install_opened_it_gets_nothing
     assert [(each["code"], each["path"]) for each in reply["findings"]] == [("write.path_outside", SHOULDER)]
     assert list(sibling.iterdir()) == []
     assert (project.folder / "decisions-aside" / "DR-003-pins-with-a-shoulder.md").is_file()
+
+
+# --- a killed create in a folder that moved before the next open [C-17, V7-15] ---------------------------------
+
+
+def _nested(run: tuple[Inputs, Any], root: Path) -> Project:
+    """A project at ``hw/bracket`` in a new repository at ``root``, opened through the chain."""
+    inputs, chain = run
+    folder = repository(root) / "hw" / "bracket"
+    folder.mkdir(parents=True)
+    inputs.session.current = ServerSession()
+    project = Project(chain, inputs.session, folder)
+    arguments = {"folder": str(folder), "init": True, "adopt_repository": True}
+    assert (opened := project.call("project.open", arguments))["status"] == "ok", opened
+    return project
+
+
+@pytest.mark.parametrize("back", [True, False], ids=["moved back", "relocated"])
+def test_new_id_on_a_moved_folder_with_a_killed_create_is_pending_work_and_the_create_keeps_its_first_reply(
+    run: tuple[Inputs, Any], tmp_path: Path, back: bool
+) -> None:
+    """A create of DR-004 is killed between its install and its result, and the folder moves. ``new_id`` there would
+    store the reply under the new id before ``benchhand.toml`` names it, so it is ``project.pending_work`` with the
+    plan and every ref left alone; the project, moved back or relocated under its own id, returns the first DR-004
+    to a retry and gives no DR-005."""
+    project = _nested(run, tmp_path / "repo")
+    op_id, installed = _killed_create(project)
+    moved = project.folder.parent / "moved"
+    plans = [path.relative_to(project.folder) for path in pending_paths(project.folder)]
+    os.rename(project.folder, moved)
+    config = (moved / "benchhand.toml").read_bytes()
+    before = listed_refs(tmp_path / "repo")
+
+    refused = open_project(moved, new_id=True, adopt_repository=True)
+
+    assert isinstance(refused, Refused) and refused.finding.code == "project.pending_work", refused
+    assert len(plans) == 1 and [path.relative_to(moved) for path in pending_paths(moved)] == plans
+    assert ((moved / "benchhand.toml").read_bytes(), listed_refs(tmp_path / "repo")) == (config, before)
+    if back:
+        os.rename(moved, project.folder)
+    else:
+        assert isinstance(relocated := open_project(moved, relocate=True), Opened), relocated
+    folder = project.folder if back else moved
+    inputs, chain = run
+    again = open_through_chain_again(inputs, chain, folder).write(op_id, title="Hinge pin")
+
+    assert again["status"] == "ok", again
+    payload = again["payload"]
+    assert (payload["decision"], payload["created"], payload["sha256"]) == ("DR-004", True, installed)
+    held = sorted(path.name for path in (folder / "decisions").iterdir())
+    assert [name for name in held if name.startswith(("DR-004", "DR-005"))] == ["DR-004-hinge-pin.md"]
+    assert pending_paths(folder) == []
+
+
+# --- a result whose B2 failed is synced again before its plan goes [C-17; ADR-0032, decision 23] ----------------
+
+
+def _result_file(folder: Path, op_id: str) -> Path:
+    """The loose file of ``op_id``'s result ref."""
+    site = site_at(folder)
+    return site.store.common_dir.joinpath(*result_ref(site, op_id).split("/"))
+
+
+def _fail_created_sync(monkeypatch: pytest.MonkeyPatch, loose: Path) -> None:
+    """The B2 that follows the create of the ref whose loose file is ``loose`` fails with ``EIO``."""
+    real = store_refs.sync_file
+
+    def failing(path: Path) -> None:
+        if path == loose:
+            raise OSError(errno.EIO, "injected")
+        real(path)
+
+    monkeypatch.setattr(store_refs, "sync_file", failing)
+
+
+def _fail_found_sync(monkeypatch: pytest.MonkeyPatch, loose: Path) -> list[Path]:
+    """The B2 a recovery runs again on the ref in place whose loose file is ``loose`` fails with ``EIO``; the
+    list it returns names each attempt."""
+    attempts: list[Path] = []
+    real = store_refs._sync_ref_file
+
+    def failing(fd: int, path: Path) -> None:
+        if path == loose:
+            attempts.append(path)
+            raise OSError(errno.EIO, "injected")
+        real(fd, path)
+
+    monkeypatch.setattr(store_refs, "_sync_ref_file", failing)
+    return attempts
+
+
+def _installed_with_failed_b2(project: Project, monkeypatch: pytest.MonkeyPatch) -> tuple[str, Path]:
+    """A create of DR-004 whose result's B2 fails: the call fails with its result ref and its plan in place."""
+    _three(project)
+    op_id = new_ulid()
+    loose = _result_file(project.folder, op_id)
+    with monkeypatch.context() as patched:
+        _fail_created_sync(patched, loose)
+        failed = project.write(op_id, title="Hinge pin")
+    assert failed["status"] == "error", failed
+    return op_id, loose
+
+
+def _undetermined_with_failed_b2(project: Project, monkeypatch: pytest.MonkeyPatch) -> tuple[str, Path]:
+    """A link install of DR-004 killed at its link and saved over by an editor, whose recovery's
+    ``UndeterminedReply`` fails its B2: the retry fails with that result ref and the plan in place."""
+    _no_rename(monkeypatch)
+    _three(project)
+    op_id = new_ulid()
+    child = Child(project.folder, {"op_id": op_id, "title": "Hinge pin"}, "goal.linked")
+    child.wait()
+    child.kill()
+    _save(project.folder)
+    loose = _result_file(project.folder, op_id)
+    with monkeypatch.context() as patched:
+        _fail_created_sync(patched, loose)
+        failed = project.write(op_id, title="Hinge pin")
+    assert failed["status"] == "error", failed
+    return op_id, loose
+
+
+@pytest.mark.parametrize(
+    "interrupted",
+    [_installed_with_failed_b2, _undetermined_with_failed_b2],
+    ids=["installed", "undetermined"],
+)
+def test_a_recovery_whose_result_ref_fails_its_b2_again_keeps_the_plan_and_never_returns_the_reply(
+    project: Project, monkeypatch: pytest.MonkeyPatch, interrupted: Any
+) -> None:
+    """The write's result ref is in place, but its B2 failed. A retry whose recovery finds the ref syncs it again
+    before the plan goes: a sync that fails again fails the retry with the plan kept, and once the sync runs, the
+    retry gives the write's outcome: the first DR-004, or ``decision.outcome_unknown``. No DR-005 appears."""
+    op_id, loose = interrupted(project, monkeypatch)
+    assert loose.is_file() and len(pending_paths(project.folder)) == 1
+
+    with monkeypatch.context() as patched:
+        attempts = _fail_found_sync(patched, loose)
+        retried = project.write(op_id, title="Hinge pin")
+
+    assert (retried["status"], attempts) == ("error", [loose]), retried
+    assert len(pending_paths(project.folder)) == 1
+    again = project.write(op_id, title="Hinge pin")
+    if interrupted is _installed_with_failed_b2:
+        assert again["status"] == "ok", again
+        installed = hashlib.sha256((project.folder / HINGE).read_bytes()).hexdigest()
+        assert (again["payload"]["decision"], again["payload"]["sha256"]) == ("DR-004", installed)
+    else:
+        assert again["status"] == "refused" and "decision.outcome_unknown" in codes(again), again
+    assert pending_paths(project.folder) == []
+    assert [name for name in project.decisions() if name.startswith(("DR-004", "DR-005"))] == [
+        "DR-004-hinge-pin.md"
+    ]

@@ -131,6 +131,7 @@ __all__ = [
     "Undetermined",
     "pending_path",
     "pending_paths",
+    "pending_reply",
     "recover_one_path_writes",
     "sha256_of",
     "write_one_path",
@@ -685,6 +686,20 @@ def pending_path(folder: Path, plan_id: str, layout: Layout = PROJECT) -> str | 
     except FileNotFoundError:
         return None
     return None if isinstance(plan, Finding) else plan.path
+
+
+def pending_reply(folder: Path, layout: Layout = PROJECT) -> bool:
+    """Whether a one-path write that a kill left in ``folder`` holds a caller's reply, a decision write's, that only a
+    recovery under its own project can store, or has a ``plan.json`` that can't be read to tell [C-17]."""
+    root = folder / layout.tmp
+    for name in _plan_folders(folder, layout):
+        try:
+            plan = read_record(root / name / PLAN_NAME, folder, (PLAN_FORMAT, PLAN_SCHEMA, OnePathPlan))
+        except FileNotFoundError:  # a kill came before it was written
+            continue
+        if isinstance(plan, Finding) or plan.reply is not None:
+            return True
+    return False
 
 
 def recover_one_path_writes(

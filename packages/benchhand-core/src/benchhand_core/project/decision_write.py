@@ -31,7 +31,8 @@ Every write runs under the project's store lock, in this order:
    install and the result leaves that ``plan.json``; the next open, or the next decision write in any session,
    runs :func:`decision_recovery` on it, which stores the reply the plan holds when the plan's own records show the
    install happened (:func:`~benchhand_core.project.onepath.recover_one_path_writes`), whatever an editor saved,
-   moved or removed at the path since, so a retry returns the first number and reply. A write refused, or killed
+   moved or removed at the path since, so a retry returns the first number and reply. A result already stored has
+   its B2 run again before the plan goes, and a failed sync keeps the plan. A write refused, or killed
    before its install, stores none. A write killed around the link of a link install, whose path was saved over or
    removed since, can't be told installed or not: the recovery stores an ``UndeterminedReply`` naming the files
    that keep its bytes, never the reply, so a retry of its ``op_id`` is ``decision.outcome_unknown`` and never runs
@@ -48,6 +49,7 @@ import datetime
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -93,11 +95,13 @@ from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import (
     PlanSite,
     read_result,
+    result_ref,
     result_too_large,
     utc_now,
     write_result,
 )
 from benchhand_core.project.read import TOML_CAP_BYTES, read_bytes, too_large_finding
+from benchhand_core.project.refs import sync_ref
 from benchhand_core.project.slots import PathOutsideError, path_outside
 from benchhand_core.record.finding import error
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
@@ -511,19 +515,42 @@ def decision_recovery(site: PlanSite) -> Completion:
     ``decision.outcome_unknown``, and never gives a create a second number. A plan with no reply is no decision
     write's."""
 
-    def installed(plan_id: str, plan: OnePathPlan) -> Finding | None:
-        if plan.reply is None or read_result(site, plan.op_id) is not None:
-            return None
-        pause("decision.recovering")
-        return store_reply(site, plan.op_id, plan_id, plan.reply)
+    return Completion(partial(_recover_installed, site), partial(_recover_undetermined, site))
 
-    def undetermined(plan_id: str, plan: OnePathPlan, kept: tuple[str, ...]) -> Finding | None:
-        if plan.reply is None or read_result(site, plan.op_id) is not None:
-            return None
-        reply = UndeterminedReply(
-            outcome="undetermined", decision=plan.reply.decision, path=plan.reply.path, kept=list(kept)
-        )
-        stored = write_result(site, _result(plan.op_id, plan_id, reply))
-        return stored if isinstance(stored, Finding) else None
 
-    return Completion(installed, undetermined)
+def _recover_installed(site: PlanSite, plan_id: str, plan: OnePathPlan) -> Finding | None:
+    """:func:`decision_recovery`'s step for a plan whose install happened: the reply its ``plan.json`` holds."""
+    if plan.reply is None:
+        return None
+    if (stored := _synced_result(site, plan.op_id)) is not False:
+        return None if stored is True else stored
+    pause("decision.recovering")
+    return store_reply(site, plan.op_id, plan_id, plan.reply)
+
+
+def _recover_undetermined(
+    site: PlanSite, plan_id: str, plan: OnePathPlan, kept: tuple[str, ...]
+) -> Finding | None:
+    """:func:`decision_recovery`'s step for a plan whose install can't be told: an ``UndeterminedReply``."""
+    if plan.reply is None:
+        return None
+    if (stored := _synced_result(site, plan.op_id)) is not False:
+        return None if stored is True else stored
+    reply = UndeterminedReply(
+        outcome="undetermined", decision=plan.reply.decision, path=plan.reply.path, kept=list(kept)
+    )
+    written = write_result(site, _result(plan.op_id, plan_id, reply))
+    return written if isinstance(written, Finding) else None
+
+
+def _synced_result(site: PlanSite, op_id: str) -> Finding | bool:
+    """Whether ``op_id``'s result is stored, its refusal when it can't be read. A stored one has its B2 run again
+    first, since the write that created it may have failed its own: a failed sync raises ``RefSyncError``, and the
+    plan stays for the next recovery, as a write plan's replay keeps its intent (ADR-0032, decision 23)."""
+    stored = read_result(site, op_id)
+    if isinstance(stored, Finding):
+        return stored
+    if stored is None:
+        return False
+    sync_ref(site.store, result_ref(site, op_id))
+    return True
