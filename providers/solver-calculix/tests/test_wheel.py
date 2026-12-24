@@ -19,6 +19,7 @@ SOURCE_FILES = {
     "benchhand_solver_calculix/__init__.py",
     "benchhand_solver_calculix/__main__.py",
     "benchhand_solver_calculix/catalogue.py",
+    "benchhand_solver_calculix/deck.py",
     "benchhand_solver_calculix/destinations.py",
     "benchhand_solver_calculix/faces.py",
     "benchhand_solver_calculix/inputs.py",
@@ -28,8 +29,11 @@ SOURCE_FILES = {
     "benchhand_solver_calculix/msh.py",
     "benchhand_solver_calculix/notice.py",
     "benchhand_solver_calculix/provider.py",
+    "benchhand_solver_calculix/results.py",
     "benchhand_solver_calculix/runs.py",
+    "benchhand_solver_calculix/solving.py",
     "benchhand_solver_calculix/watchdog.py",
+    "benchhand_solver_calculix/zone.py",
 }
 
 

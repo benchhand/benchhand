@@ -2623,6 +2623,52 @@ class SolverDensityOutput(ContractModel):
     """
 
 
+class SolverSolveForce(ContractModel):
+    """
+    A total force in N, in the part's frame, spread over one group's faces as a uniform traction
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    group: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+    force_n: Annotated[list[float], Field(alias="forceN", max_length=3, min_length=3)]
+    """
+    A vector [x, y, z]
+    """
+
+
+class SolverForceCheck(ContractModel):
+    """
+    A force against what ccx took of it, all in N: the force of the request, the deck's loads at its group's nodes that aren't held, from every force, and the sum of the forces ccx gives at those nodes
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    group: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+    applied_n: Annotated[list[float], Field(alias="appliedN", max_length=3, min_length=3)]
+    """
+    A vector [x, y, z]
+    """
+    expected_n: Annotated[list[float], Field(alias="expectedN", max_length=3, min_length=3)]
+    """
+    Equals `appliedN` when no node of the group is held or loaded by another group's force
+    """
+    resultant_n: Annotated[list[float], Field(alias="resultantN", max_length=3, min_length=3)]
+    """
+    A vector [x, y, z]
+    """
+
+
 class CollisionCheckParams(RootModel[HookParamsBase]):
     root: HookParamsBase
 
@@ -3440,6 +3486,107 @@ class SolverDensityCase(ContractModel):
     At least one group, or the case has no support (`topopt.no_support`)
     """
     loads: Annotated[list[SolverDensityLoad], Field(max_length=64, min_length=1)]
+
+
+class SolverSolveInput(ContractModel):
+    """
+    What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck
+    for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces
+    fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads
+    of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's
+    physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from
+    the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the
+    reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that
+    aren't of this deck: of another mesh, material, load, step or increment, with any result block of another
+    increment than the rest, cut short, or with a node twice.
+    It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that
+    names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the
+    mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of
+    the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't
+    those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a
+    loaded group whose every node is held.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    mesh: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    The core's copy of the mesh, a gmsh MSH 4.1 ASCII file of tetrahedra of one order
+    """
+    mesh_sha256: Annotated[str, Field(alias="meshSha256", pattern="^[0-9a-f]{64}$")]
+    """
+    The digest of that copy, which the group map's `meshSha256` must equal
+    """
+    group_map: Annotated[str, Field(alias="groupMap", min_length=2, pattern="^/")]
+    """
+    The core's copy of the group map
+    """
+    material: SolverElasticMaterial
+    held: Annotated[list[SolverGroupId], Field(max_length=64, min_length=1)]
+    """
+    The groups whose nodes are fixed in every direction. At least one, or the part is free to move
+    """
+    forces: Annotated[list[SolverSolveForce], Field(max_length=64, min_length=1)]
+    """
+    The forces of the load case, one per loaded group
+    """
+    exclude_mm: Annotated[float, Field(alias="excludeMm", gt=0.0)]
+    """
+    The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound
+    """
+
+
+class SolverSolveOutput(ContractModel):
+    """
+    What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.
+    The loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's
+    loads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be
+    zero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 %
+    of the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven
+    printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that
+    gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code
+    `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress
+    over the nodes outside the zone when any node lies outside it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    ccx_version: Annotated[str, Field(alias="ccxVersion", max_length=32, min_length=1)]
+    """
+    The CalculiX version that solved the deck
+    """
+    nodes: Annotated[int, Field(ge=1)]
+    """
+    The nodes of the mesh's volume elements, which the deck holds
+    """
+    code: Literal["fea.load_mismatch"] | None = None
+    """
+    Present only when the loads don't check
+    """
+    forces: Annotated[list[SolverForceCheck], Field(max_length=64, min_length=1)]
+    """
+    One check per force, in the request's order
+    """
+    reaction_n: Annotated[list[float], Field(alias="reactionN", max_length=3, min_length=3)]
+    """
+    The sum of the forces ccx gives at the held nodes in N, which balances the deck's loads at the nodes that aren't held when the solve kept its loads
+    """
+    max_displacement_mm: Annotated[float | None, Field(alias="maxDisplacementMm", ge=0.0)] = None
+    """
+    The largest displacement of any node in mm
+    """
+    max_von_mises_mpa: Annotated[float | None, Field(alias="maxVonMisesMpa", ge=0.0)] = None
+    """
+    The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes
+    """
+    nodes_outside_zone: Annotated[int, Field(alias="nodesOutsideZone", ge=0)]
+    """
+    The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)
+    """
 
 
 class InitializeResult(ContractModel):

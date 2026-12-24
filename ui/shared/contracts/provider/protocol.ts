@@ -542,6 +542,24 @@ export type SolverVec3 = [number, number, number];
  */
 export type SolverDensityCode = "topopt.not_converged" | "topopt.no_support" | "topopt.cases_unsupported";
 /**
+ * A vector [x, y, z]
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type SolverVec31 = [number, number, number];
+/**
+ * A vector [x, y, z]
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type SolverVec32 = [number, number, number];
+/**
+ * fea.load_mismatch: what ccx took of a force or the reaction is off, a force is too small for ccx's printed total to check, or a nonzero force moved nothing
+ */
+export type SolverSolveCode = "fea.load_mismatch";
+/**
  * Numeric code for each data.code.
  */
 export type ErrorCodes = {
@@ -4624,6 +4642,106 @@ export interface SolverDensityOutput {
    * The scikit-topt version that ran
    */
   libraryVersion: string;
+}
+/**
+ * What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck
+ * for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces
+ * fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads
+ * of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's
+ * physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from
+ * the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the
+ * reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that
+ * aren't of this deck: of another mesh, material, load, step or increment, with any result block of another
+ * increment than the rest, cut short, or with a node twice.
+ * It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that
+ * names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the
+ * mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of
+ * the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't
+ * those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a
+ * loaded group whose every node is held.
+ */
+export interface SolverSolveInput {
+  /**
+   * Absolute POSIX path.
+   */
+  mesh: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  meshSha256: string;
+  /**
+   * Absolute POSIX path.
+   */
+  groupMap: string;
+  material: SolverElasticMaterial;
+  /**
+   * The groups whose nodes are fixed in every direction. At least one, or the part is free to move
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  held: [SolverGroupId, ...SolverGroupId[]];
+  /**
+   * The forces of the load case, one per loaded group
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  forces: [SolverSolveForce, ...SolverSolveForce[]];
+  /**
+   * The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound
+   */
+  excludeMm: number;
+}
+/**
+ * A total force in N, in the part's frame, spread over one group's faces as a uniform traction
+ */
+export interface SolverSolveForce {
+  group: SolverGroupId;
+  forceN: SolverVec3;
+}
+/**
+ * A force against what ccx took of it, all in N: the force of the request, the deck's loads at its group's nodes that aren't held, from every force, and the sum of the forces ccx gives at those nodes
+ */
+export interface SolverForceCheck {
+  group: SolverGroupId;
+  appliedN: SolverVec3;
+  expectedN: SolverVec31;
+  resultantN: SolverVec3;
+}
+export interface SolverSolveOutput {
+  /**
+   * The CalculiX version that solved the deck
+   */
+  ccxVersion: string;
+  /**
+   * The nodes of the mesh's volume elements, which the deck holds
+   */
+  nodes: number;
+  /**
+   * Present only when the loads don't check
+   */
+  code?: "fea.load_mismatch";
+  /**
+   * One check per force, in the request's order
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  forces: [SolverForceCheck, ...SolverForceCheck[]];
+  reactionN: SolverVec32;
+  /**
+   * The largest displacement of any node in mm
+   */
+  maxDisplacementMm?: number;
+  /**
+   * The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes
+   */
+  maxVonMisesMpa?: number;
+  /**
+   * The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)
+   */
+  nodesOutsideZone: number;
 }
 export interface CliRunInput {
   command: CliCommandName;

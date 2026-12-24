@@ -14,8 +14,17 @@ What this provider does so far:
   there in an accepted version it is ``unknown`` with ``fea.solver_unverified``, and it says each version is
   self-reported. With a tool missing or refused it is ``unknown`` with ``fea.solver_missing`` or, for a version read
   that passed its bound, ``fea.timeout``.
-- Its ``solver/solve`` hook is ``unknown`` and never a number. With a tool missing the reason is
-  ``fea.solver_missing``. With both there, the deck and the results aren't built yet.
+- Its ``solver/solve`` hook solves one load case on a mesh that ``solver/mesh`` wrote, at one size, with ccx
+  (``solving``): one linear static step, the held groups fixed, each force a uniform traction over its group's faces,
+  the triangles of the mesh's physical surface of its id (``deck``), and the displacements, the von Mises stresses,
+  the reaction and each force's resultant read back from results tied to the deck (``results``), the stress outside
+  the zone round the held and loaded faces (``zone``). Its coverage is always ``unknown``: one solve at one size
+  judges nothing, and the convergence and the checks that read it are the core's (M3.17). A solve whose loads don't
+  check is ``fea.load_mismatch`` with neither value. Before ccx starts it refuses with ``invalid-params`` a mesh or
+  group map it can't read within its bound, a mesh whose digest isn't the input's, a group map of another mesh, with
+  a key or a group twice, or that disagrees with the mesh's faces, and a held or loaded group the map doesn't give
+  that role. ccx that fails, or whose results aren't the deck's, is ``fea.solver_failed``, and with ccx missing the
+  reason is ``fea.solver_missing``. It needs ccx alone.
 - Its ``solver/mesh`` hook meshes a STEP with gmsh at the requested size and order and marks each requested
   feature's faces, resolved through the part's ``features.json``, as a group (``meshing``, ``faces``). It returns
   the mesh and its group map as artifacts, and its counts and quality as ``SolverMeshOutput``. It is never ``pass``:
@@ -27,7 +36,7 @@ What this provider does so far:
   mesh it describes. It needs gmsh alone.
 
   The hook's ``fail`` is the request's, one layer below a check: it says that this mesh can't be made, and never that
-  a part fails a requirement. Whatever runs the analysis (M3.16, which no core code calls yet) maps it, as design-v8.7
+  a part fails a requirement. Whatever runs the analysis (M3.17, which no core code calls yet) maps it, as design-v8.7
   §6 Static analysis says, to an ``unknown`` ``fea.strength`` and ``fea.stiffness`` with the same code and no
   ``measured``, and to an analysis report with ``status: failed``; never to a failed check.
 
@@ -56,7 +65,8 @@ from benchhand_provider import (
 )
 
 from benchhand_solver_calculix import __version__
-from benchhand_solver_calculix.catalogue import GMSH
+from benchhand_solver_calculix.catalogue import CCX, GMSH, Tool
+from benchhand_solver_calculix.deck import DeckError
 from benchhand_solver_calculix.destinations import Folders, Place, entry, place
 from benchhand_solver_calculix.faces import read_features
 from benchhand_solver_calculix.inputs import InputError, read_step
@@ -64,11 +74,16 @@ from benchhand_solver_calculix.key import environment_key
 from benchhand_solver_calculix.locate import Found, Located, locate
 from benchhand_solver_calculix.meshing import Gmsh, Meshed, Refused, as_json, mesh
 from benchhand_solver_calculix.notice import NOTICE
+from benchhand_solver_calculix.solving import Ccx, Solved, prepare
+from benchhand_solver_calculix.solving import solve as solve_problem
 
 NAME = "solver-calculix"
 PROBE = "probe"
-NOT_BUILT = (
-    "the static solve isn't built in this provider yet: it has no deck or results, so no value is given"
+SOLVE_INPUT = "SolverSolveInput"
+SOLVE_OUTPUT = "SolverSolveOutput"
+SOLVED = (
+    "solver/solve read back one linear static solve at one mesh size; one solve judges nothing until a "
+    "convergence over refining meshes reads it"
 )
 MESH_INPUT = "SolverMeshInput"
 MESH_OUTPUT = "SolverMeshOutput"
@@ -131,24 +146,69 @@ def probe(params: CliRunParams, ctx: Context) -> HookResultBase:
     return _unknown(located.reason() if not located.ready else located.unverified(), output)
 
 
-@provider.hook("solver", "solve")
-def solve(params: HookParamsBase, ctx: Context) -> HookResultBase:
-    located = _located(os.environ, params.out_dir, ctx)
-    # STUB(bhn-ni4ib.17): the deck writer and the result parser are M3.16; meshing (M3.15) is `solver/mesh`. Until
-    # they are built the hook gives no value, and so no credit.
-    return _unknown(NOT_BUILT if located.ready else located.reason())
-
-
 def _invalid(message: str) -> ProtocolError:
     return ProtocolError("invalid-params", message)
 
 
-def _checked_input(params: HookParamsBase) -> dict[str, Any]:
+def _received(definition: str, params: HookParamsBase) -> dict[str, Any]:
     """The request's ``input`` as a receiver reads it (protocol section 9), or ``invalid-params``."""
-    received, found = contract.receive(MESH_INPUT, params.input)
+    received, found = contract.receive(definition, params.input)
     if found:
         first = found[0]
-        raise _invalid(f"the input breaks {MESH_INPUT} at {first.pointer or '/'}: {first.message}")
+        raise _invalid(f"the input breaks {definition} at {first.pointer or '/'}: {first.message}")
+    return received
+
+
+def _checked_output(definition: str, output: dict[str, Any]) -> dict[str, Any]:
+    """``output``, or ``internal-error`` when it breaks the contract."""
+    found = contract.check(definition, output)
+    if found:
+        raise ProtocolError(
+            "internal-error", f"the run gave an output that breaks {definition}: {found[0].message}"
+        )
+    return output
+
+
+def _found(located: Located, tool: Tool) -> Found | HookResultBase:
+    """What the lookup found of ``tool``, or the ``unknown`` result of a lookup that found none."""
+    found = next((item for item in located.found if item.tool is tool), None)
+    if not isinstance(found, Found):
+        missing = next(item for item in located.missing if item.tool is tool)
+        return _unknown(f"{missing.code}: {missing.reason}{located.skip_note()}")
+    return found
+
+
+def _solved(solved: Solved, version: str) -> HookResultBase:
+    output = _checked_output(SOLVE_OUTPUT, {"ccxVersion": version, **solved.output})
+    reason = SOLVED if solved.mismatch is None else f"{output['code']}: {solved.mismatch}"
+    coverage = Coverage.model_validate({"status": "unknown", "reason": reason})
+    return HookResultBase(coverage=coverage, artifacts=[], output=output)
+
+
+@provider.hook("solver", "solve")
+def solve(params: HookParamsBase, ctx: Context) -> HookResultBase:
+    """Solve the request's load case on its mesh with ccx and read the result back. Its coverage is always
+    ``unknown``: with the values when the loads check, with ``fea.load_mismatch`` and neither value when they don't,
+    and with ``fea.solver_failed``, ``fea.timeout`` or ``fea.solver_missing`` and no output when ccx gave nothing."""
+    request = _received(SOLVE_INPUT, params)
+    try:
+        problem = prepare(request)
+    except (InputError, DeckError) as error:
+        raise _invalid(str(error)) from None
+    located = _located(os.environ, params.out_dir, ctx)
+    found = _found(located, CCX)
+    if isinstance(found, HookResultBase):
+        return found
+    ccx = Ccx(found.executable, found.environment(os.environ), ctx.raise_if_cancelled)
+    solved = solve_problem(problem, ccx, Path(params.out_dir))
+    if isinstance(solved, Refused):
+        return _unknown(f"{solved.code}: {solved.reason}")
+    return _solved(solved, found.version)
+
+
+def _checked_input(params: HookParamsBase) -> dict[str, Any]:
+    """The request's ``SolverMeshInput``, with no group id twice, or ``invalid-params``."""
+    received = _received(MESH_INPUT, params)
     ids = [group["id"] for group in received["groups"]]
     if len(set(ids)) != len(ids):
         raise _invalid("the input names one group id twice")
@@ -209,10 +269,9 @@ def _check_outputs(request: dict[str, Any], out_dir: str, names: tuple[str, str]
 
 def _gmsh(located: Located, ctx: Context) -> Gmsh | HookResultBase:
     """How to run the gmsh the lookup found, or the ``unknown`` result of a lookup that found none."""
-    found = next((item for item in located.found if item.tool is GMSH), None)
-    if not isinstance(found, Found):
-        missing = next(item for item in located.missing if item.tool is GMSH)
-        return _unknown(f"{missing.code}: {missing.reason}{located.skip_note()}")
+    found = _found(located, GMSH)
+    if isinstance(found, HookResultBase):
+        return found
     return Gmsh(found.executable, found.environment(os.environ), ctx.raise_if_cancelled)
 
 
@@ -235,12 +294,7 @@ def _output(meshed: Meshed, request: dict[str, Any], version: str) -> dict[str, 
         ],
         "quality": meshed.quality,
     }
-    found = contract.check(MESH_OUTPUT, output)
-    if found:
-        raise ProtocolError(
-            "internal-error", f"the run gave an output that breaks {MESH_OUTPUT}: {found[0].message}"
-        )
-    return output
+    return _checked_output(MESH_OUTPUT, output)
 
 
 @provider.hook("solver", "mesh")

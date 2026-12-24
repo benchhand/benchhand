@@ -14928,6 +14928,557 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverSolveInput",
+      "valid": [
+        {
+          "mesh": "/work/beam/out/BEAM-0001.msh",
+          "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "groupMap": "/work/beam/out/BEAM-0001.groups.json",
+          "material": {
+            "eMpa": 2000,
+            "nu": 0.35
+          },
+          "held": [
+            1
+          ],
+          "forces": [
+            {
+              "group": 2,
+              "forceN": [
+                0,
+                0,
+                -10
+              ]
+            }
+          ],
+          "excludeMm": 20
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/mesh",
+          "instance": {
+            "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "groupMap": "/work/beam/out/BEAM-0001.groups.json",
+            "material": {
+              "eMpa": 2000,
+              "nu": 0.35
+            },
+            "held": [
+              1
+            ],
+            "forces": [
+              {
+                "group": 2,
+                "forceN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ],
+            "excludeMm": 20
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "mesh": "/work/beam/out/BEAM-0001.msh",
+            "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "groupMap": "/work/beam/out/BEAM-0001.groups.json",
+            "material": {
+              "eMpa": 2000,
+              "nu": 0.35
+            },
+            "held": [
+              1
+            ],
+            "forces": [
+              {
+                "group": 2,
+                "forceN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ],
+            "excludeMm": 20,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/mesh",
+          "instance": {
+            "mesh": 12345,
+            "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "groupMap": "/work/beam/out/BEAM-0001.groups.json",
+            "material": {
+              "eMpa": 2000,
+              "nu": 0.35
+            },
+            "held": [
+              1
+            ],
+            "forces": [
+              {
+                "group": 2,
+                "forceN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ],
+            "excludeMm": 20
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverSolveForce",
+      "valid": [
+        {
+          "group": 2,
+          "forceN": [
+            0,
+            0,
+            -10
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/group",
+          "instance": {
+            "forceN": [
+              0,
+              0,
+              -10
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "group": 2,
+            "forceN": [
+              0,
+              0,
+              -10
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/group",
+          "instance": {
+            "group": "not-a-number",
+            "forceN": [
+              0,
+              0,
+              -10
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverForceCheck",
+      "valid": [
+        {
+          "group": 2,
+          "appliedN": [
+            0,
+            0,
+            -10
+          ],
+          "expectedN": [
+            0,
+            0,
+            -10
+          ],
+          "resultantN": [
+            0,
+            0,
+            -10
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/group",
+          "instance": {
+            "appliedN": [
+              0,
+              0,
+              -10
+            ],
+            "expectedN": [
+              0,
+              0,
+              -10
+            ],
+            "resultantN": [
+              0,
+              0,
+              -10
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "group": 2,
+            "appliedN": [
+              0,
+              0,
+              -10
+            ],
+            "expectedN": [
+              0,
+              0,
+              -10
+            ],
+            "resultantN": [
+              0,
+              0,
+              -10
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/group",
+          "instance": {
+            "group": "not-a-number",
+            "appliedN": [
+              0,
+              0,
+              -10
+            ],
+            "expectedN": [
+              0,
+              0,
+              -10
+            ],
+            "resultantN": [
+              0,
+              0,
+              -10
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverSolveOutput",
+      "valid": [
+        {
+          "ccxVersion": "2.23",
+          "nodes": 75246,
+          "forces": [
+            {
+              "group": 2,
+              "appliedN": [
+                0,
+                0,
+                -10
+              ],
+              "expectedN": [
+                0,
+                0,
+                -10
+              ],
+              "resultantN": [
+                0,
+                0,
+                -10
+              ]
+            }
+          ],
+          "reactionN": [
+            0,
+            0,
+            10
+          ],
+          "maxDisplacementMm": 2.0023,
+          "maxVonMisesMpa": 4.8004,
+          "nodesOutsideZone": 44109
+        },
+        {
+          "ccxVersion": "2.23",
+          "nodes": 75246,
+          "code": "fea.load_mismatch",
+          "forces": [
+            {
+              "group": 2,
+              "appliedN": [
+                0,
+                0,
+                -10
+              ],
+              "expectedN": [
+                0,
+                0,
+                -10
+              ],
+              "resultantN": [
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "reactionN": [
+            0,
+            0,
+            0
+          ],
+          "nodesOutsideZone": 44109
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/ccxVersion",
+          "instance": {
+            "nodes": 75246,
+            "forces": [
+              {
+                "group": 2,
+                "appliedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "expectedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "resultantN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ],
+            "reactionN": [
+              0,
+              0,
+              10
+            ],
+            "maxDisplacementMm": 2.0023,
+            "maxVonMisesMpa": 4.8004,
+            "nodesOutsideZone": 44109
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "ccxVersion": "2.23",
+            "nodes": 75246,
+            "forces": [
+              {
+                "group": 2,
+                "appliedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "expectedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "resultantN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ],
+            "reactionN": [
+              0,
+              0,
+              10
+            ],
+            "maxDisplacementMm": 2.0023,
+            "maxVonMisesMpa": 4.8004,
+            "nodesOutsideZone": 44109,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/ccxVersion",
+          "instance": {
+            "ccxVersion": 12345,
+            "nodes": 75246,
+            "forces": [
+              {
+                "group": 2,
+                "appliedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "expectedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "resultantN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ],
+            "reactionN": [
+              0,
+              0,
+              10
+            ],
+            "maxDisplacementMm": 2.0023,
+            "maxVonMisesMpa": 4.8004,
+            "nodesOutsideZone": 44109
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/ccxVersion",
+          "instance": {
+            "nodes": 75246,
+            "code": "fea.load_mismatch",
+            "forces": [
+              {
+                "group": 2,
+                "appliedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "expectedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "resultantN": [
+                  0,
+                  0,
+                  0
+                ]
+              }
+            ],
+            "reactionN": [
+              0,
+              0,
+              0
+            ],
+            "nodesOutsideZone": 44109
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "ccxVersion": "2.23",
+            "nodes": 75246,
+            "code": "fea.load_mismatch",
+            "forces": [
+              {
+                "group": 2,
+                "appliedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "expectedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "resultantN": [
+                  0,
+                  0,
+                  0
+                ]
+              }
+            ],
+            "reactionN": [
+              0,
+              0,
+              0
+            ],
+            "nodesOutsideZone": 44109,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/ccxVersion",
+          "instance": {
+            "ccxVersion": 12345,
+            "nodes": 75246,
+            "code": "fea.load_mismatch",
+            "forces": [
+              {
+                "group": 2,
+                "appliedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "expectedN": [
+                  0,
+                  0,
+                  -10
+                ],
+                "resultantN": [
+                  0,
+                  0,
+                  0
+                ]
+              }
+            ],
+            "reactionN": [
+              0,
+              0,
+              0
+            ],
+            "nodesOutsideZone": 44109
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunInput",
       "valid": [
         {

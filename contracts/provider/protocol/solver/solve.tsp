@@ -1,0 +1,216 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// solver/solve: what a request carries in `input` and a result in `output`. Part of provider/protocol: protocol.tsp imports it, in order.
+
+import "@typespec/json-schema";
+
+using TypeSpec.JsonSchema;
+
+namespace Provider.Protocol;
+
+// ---- The static solve: `solver/solve` (design-v8.7 §6 Static analysis; M3.16) --------------------------------
+// `solver-calculix` serves `solver/solve` on a mesh that its `solver/mesh` wrote, at one mesh size: the core's copy
+// of the mesh and of its group map, as for `solver/density`. The convergence over refining sizes, the checks and
+// the analysis report are the core's (M3.17).
+
+/**
+ * What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck
+ * for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces
+ * fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads
+ * of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's
+ * physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from
+ * the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the
+ * reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that
+ * aren't of this deck: of another mesh, material, load, step or increment, with any result block of another
+ * increment than the rest, cut short, or with a node twice.
+ * It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that
+ * names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the
+ * mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of
+ * the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't
+ * those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a
+ * loaded group whose every node is held.
+ */
+model SolverSolveInput {
+  /** The core's copy of the mesh, a gmsh MSH 4.1 ASCII file of tetrahedra of one order */
+  mesh: AbsPath;
+
+  /** The digest of that copy, which the group map's `meshSha256` must equal */
+  meshSha256: Sha256;
+
+  /** The core's copy of the group map */
+  groupMap: AbsPath;
+
+  material: SolverElasticMaterial;
+
+  /** The groups whose nodes are fixed in every direction. At least one, or the part is free to move */
+  @minItems(1)
+  @maxItems(64)
+  held: SolverGroupId[];
+
+  /** The forces of the load case, one per loaded group */
+  @minItems(1)
+  @maxItems(64)
+  forces: SolverSolveForce[];
+
+  /** The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound */
+  @minValueExclusive(0)
+  excludeMm: float64;
+}
+
+/** A total force in N, in the part's frame, spread over one group's faces as a uniform traction */
+model SolverSolveForce {
+  group: SolverGroupId;
+  forceN: SolverVec3;
+}
+
+/** A force against what ccx took of it, all in N: the force of the request, the deck's loads at its group's nodes that aren't held, from every force, and the sum of the forces ccx gives at those nodes */
+model SolverForceCheck {
+  group: SolverGroupId;
+  appliedN: SolverVec3;
+
+  /** Equals `appliedN` when no node of the group is held or loaded by another group's force */
+  expectedN: SolverVec3;
+
+  resultantN: SolverVec3;
+}
+
+/**
+ * What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.
+ * The loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's
+ * loads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be
+ * zero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 %
+ * of the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven
+ * printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that
+ * gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code
+ * `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress
+ * over the nodes outside the zone when any node lies outside it.
+ */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ required: #["code"] },
+      then: #{
+        not: #{
+          anyOf: #[
+            #{ required: #["maxDisplacementMm"] },
+            #{ required: #["maxVonMisesMpa"] }
+          ],
+        },
+      },
+      `else`: #{ required: #["maxDisplacementMm"] },
+    },
+    #{
+      `if`: #{ properties: #{ nodesOutsideZone: #{ `const`: 0 } } },
+      then: #{ not: #{ required: #["maxVonMisesMpa"] } },
+      `else`: #{
+        `if`: #{ required: #["code"] },
+        `else`: #{ required: #["maxVonMisesMpa"] },
+      },
+    }
+  ]
+)
+model SolverSolveOutput {
+  /** The CalculiX version that solved the deck */
+  @minLength(1)
+  @maxLength(32)
+  ccxVersion: string;
+
+  /** The nodes of the mesh's volume elements, which the deck holds */
+  @minValue(1)
+  nodes: integer;
+
+  /** Present only when the loads don't check */
+  code?: SolverSolveCode;
+
+  /** One check per force, in the request's order */
+  @minItems(1)
+  @maxItems(64)
+  forces: SolverForceCheck[];
+
+  /** The sum of the forces ccx gives at the held nodes in N, which balances the deck's loads at the nodes that aren't held when the solve kept its loads */
+  reactionN: SolverVec3;
+
+  /** The largest displacement of any node in mm */
+  @minValue(0)
+  maxDisplacementMm?: float64;
+
+  /** The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes */
+  @minValue(0)
+  maxVonMisesMpa?: float64;
+
+  /** The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`) */
+  @minValue(0)
+  nodesOutsideZone: integer;
+}
+
+/** fea.load_mismatch: what ccx took of a force or the reaction is off, a force is too small for ccx's printed total to check, or a nonzero force moved nothing */
+union SolverSolveCode {
+  "fea.load_mismatch",
+}
+
+@@example(SolverSolveForce, #{ group: 2, forceN: #[0, 0, -10] });
+
+@@example(
+  SolverSolveInput,
+  #{
+    mesh: "/work/beam/out/BEAM-0001.msh",
+    meshSha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    groupMap: "/work/beam/out/BEAM-0001.groups.json",
+    material: #{ eMpa: 2000, nu: 0.35 },
+    held: #[1],
+    forces: #[#{ group: 2, forceN: #[0, 0, -10] }],
+    excludeMm: 20,
+  }
+);
+
+@@example(
+  SolverForceCheck,
+  #{
+    group: 2,
+    appliedN: #[0, 0, -10],
+    expectedN: #[0, 0, -10],
+    resultantN: #[0, 0, -10],
+  }
+);
+
+@@example(
+  SolverSolveOutput,
+  #{
+    ccxVersion: "2.23",
+    nodes: 75246,
+    forces: #[
+      #{
+        group: 2,
+        appliedN: #[0, 0, -10],
+        expectedN: #[0, 0, -10],
+        resultantN: #[0, 0, -10],
+      }
+    ],
+    reactionN: #[0, 0, 10],
+    maxDisplacementMm: 2.0023,
+    maxVonMisesMpa: 4.8004,
+    nodesOutsideZone: 44109,
+  }
+);
+
+@@example(
+  SolverSolveOutput,
+  #{
+    ccxVersion: "2.23",
+    nodes: 75246,
+    code: "fea.load_mismatch",
+    forces: #[
+      #{
+        group: 2,
+        appliedN: #[0, 0, -10],
+        expectedN: #[0, 0, -10],
+        resultantN: #[0, 0, 0],
+      }
+    ],
+    reactionN: #[0, 0, 0],
+    nodesOutsideZone: 44109,
+  }
+);
