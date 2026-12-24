@@ -1316,11 +1316,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/diff.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/diff.schema.json#/$defs/VersionDiffPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "version.diff.input.schema.json",
       "output_schema": "version.diff.output.schema.json"

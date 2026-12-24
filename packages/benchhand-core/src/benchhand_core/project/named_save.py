@@ -126,7 +126,7 @@ from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.admission import admit
 from benchhand_core.project.branch_update import step8
-from benchhand_core.project.capture import Captured, Widened, capture
+from benchhand_core.project.capture import PROJECT_FILES_CAP, Captured, Widened, capture
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks
 from benchhand_core.project.drafts import captured_project_id, draft_captured
@@ -246,8 +246,6 @@ RESULT_EXPIRED = "save.result_expired"
 RESULT_STALE = "save.result_stale"
 PENDING_ELSEWHERE = "save.pending_elsewhere"
 SAVED_ELSEWHERE = "save.saved_elsewhere"
-PROJECT_FILES_CAP = 256 * 1024 * 1024
-"""The most bytes of the project files a loader reads, all together: a save holds them at once while they load."""
 CHECKS_FILE = f"{VERSION_DIR}/checks.json"
 MESSAGE_CAP_BYTES = 64 * 1024
 """The most bytes of a save's message: it goes into the manifest and the version commit's message."""

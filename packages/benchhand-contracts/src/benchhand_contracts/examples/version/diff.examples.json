@@ -7,6 +7,10 @@
         {
           "from": "0.1.0",
           "to": "0.1.1"
+        },
+        {
+          "from": "0.1.1",
+          "to": "@working"
         }
       ],
       "invalid": [
@@ -35,6 +39,33 @@
           "instance": {
             "from": 12345,
             "to": "0.1.1"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/from",
+          "instance": {
+            "to": "@working"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "from": "0.1.1",
+            "to": "@working",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/from",
+          "instance": {
+            "from": 12345,
+            "to": "@working"
           }
         }
       ]
@@ -85,6 +116,41 @@
               ]
             }
           ],
+          "reasons": [
+            {
+              "code": "semver.parameter_changed",
+              "bump": "patch",
+              "subject": "LMP-0011/width"
+            }
+          ],
+          "bump": "patch"
+        },
+        {
+          "from": {
+            "version": "0.1.1",
+            "version_commit": "4444444444444444444444444444444444444444"
+          },
+          "to": {
+            "version": "@working"
+          },
+          "changes": [
+            {
+              "kind": "parameter",
+              "key": "LMP-0011/width",
+              "field": "value",
+              "op": "changed",
+              "before": 6.5,
+              "after": 7,
+              "reasons": [
+                {
+                  "code": "semver.parameter_changed",
+                  "bump": "patch",
+                  "subject": "LMP-0011/width"
+                }
+              ]
+            }
+          ],
+          "machines": [],
           "reasons": [
             {
               "code": "semver.parameter_changed",
@@ -253,6 +319,122 @@
                 ]
               }
             ],
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "patch",
+                "subject": "LMP-0011/width"
+              }
+            ],
+            "bump": "patch"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/from",
+          "instance": {
+            "to": {
+              "version": "@working"
+            },
+            "changes": [
+              {
+                "kind": "parameter",
+                "key": "LMP-0011/width",
+                "field": "value",
+                "op": "changed",
+                "before": 6.5,
+                "after": 7,
+                "reasons": [
+                  {
+                    "code": "semver.parameter_changed",
+                    "bump": "patch",
+                    "subject": "LMP-0011/width"
+                  }
+                ]
+              }
+            ],
+            "machines": [],
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "patch",
+                "subject": "LMP-0011/width"
+              }
+            ],
+            "bump": "patch"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "from": {
+              "version": "0.1.1",
+              "version_commit": "4444444444444444444444444444444444444444"
+            },
+            "to": {
+              "version": "@working"
+            },
+            "changes": [
+              {
+                "kind": "parameter",
+                "key": "LMP-0011/width",
+                "field": "value",
+                "op": "changed",
+                "before": 6.5,
+                "after": 7,
+                "reasons": [
+                  {
+                    "code": "semver.parameter_changed",
+                    "bump": "patch",
+                    "subject": "LMP-0011/width"
+                  }
+                ]
+              }
+            ],
+            "machines": [],
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "patch",
+                "subject": "LMP-0011/width"
+              }
+            ],
+            "bump": "patch",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/from",
+          "instance": {
+            "from": [
+              "not-an-object"
+            ],
+            "to": {
+              "version": "@working"
+            },
+            "changes": [
+              {
+                "kind": "parameter",
+                "key": "LMP-0011/width",
+                "field": "value",
+                "op": "changed",
+                "before": 6.5,
+                "after": 7,
+                "reasons": [
+                  {
+                    "code": "semver.parameter_changed",
+                    "bump": "patch",
+                    "subject": "LMP-0011/width"
+                  }
+                ]
+              }
+            ],
+            "machines": [],
             "reasons": [
               {
                 "code": "semver.parameter_changed",

@@ -20,6 +20,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `version/diff.schema.json` moves from 0.1.0 to 0.2.0, a widening announced by the minor version while the contract is 0.x (bead `bhn-gp6tx.20`, M2.11b): `from` and `to` now take `@working`, the live project folder, as well as the name of a saved version, as design-v8.7 §8 has it in M2. `DiffRef` is the new type of both, a saved version's semver or `@working`. A `DiffSide` for `@working` holds `version` `@working` and no `version_commit`, so `version_commit` is now optional there; a saved version's side still holds both. The `@working` side is what a save of the folder would write now: its entity documents and the machine snapshots of the processes its parts need, read without a lock and without a write. A machine of the working project that doesn't resolve is left out of `machines`, with the warning `version.machine_not_compared`. Drafts, the geometry and text levels, and paging still come later. Migration note: every 0.1.0 instance is valid, and a consumer that reads `version_commit` reads it as optional.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `version/diff.schema.json` (version `0.1.0`) is provisional and new. Its root, `VersionDiffInput`, is the arguments of `version.diff` (design-v8.7 §8; bead `bhn-gp6tx.12`, M2.11): the required `from` and `to`, each the name of a saved version of the open project. The root carries the read tool `versionDiffTool`: `sync`, stage-gate class `none`, phase 3, `v8_layout`, no flag, and read-only annotations. Its `$defs` hold the payload, `VersionDiffPayload`: `from` and `to`, each a `DiffSide` with its `version` and `version_commit`; `changes`, each an `EntityDiffChange` with its entity `kind` and `key`, the `field` and the vector `index` it is about, absent for the entity whole or the field whole, its `op`, `added`, `removed` or `changed`, the JSON value `before` and `after`, absent on the side that holds none, and its bump `reasons`; `machines`, each a `MachineDiffChange` with its `process`, the snapshot `field` that differs, `op`, `before`, `after` and `reasons`; and `reasons` and `bump`, the entity side's reasons and `machine.changed` for each process whose snapshot differs, and the largest of them, or null when neither changed. The rows of files that hold no entity, such as a part's `model.py`, are the manifest's and not the diff's. Only saved versions are compared: `@working` and drafts, the geometry and text levels, and paging come later (design-v8.7 §8). Migration note: none, because the contract is new.
@@ -44,18 +50,24 @@ const versionDiffTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.diff (design-v8.7 §8; bead bhn-gp6tx.12). The root carries the versionDiffTool descriptor, and the payload is VersionDiffPayload */
 @summary("benchhand version.diff arguments, provisional")
 @id("https://benchhand.dev/contracts/version/diff.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionDiffTool)
 @extension("x-tool-payload", VersionDiffPayload)
 model VersionDiffInput {
-  /** The saved version the diff starts from, such as 0.1.0 */
+  /** The side the diff starts from: a saved version, such as 0.1.0, or `@working` */
   @maxLength(256)
-  from: Store.Manifest.ManifestSemver;
+  from: DiffRef;
 
-  /** The saved version the diff goes to, such as 0.1.1 */
+  /** The side the diff goes to: a saved version, such as 0.1.1, or `@working` */
   @maxLength(256)
-  to: Store.Manifest.ManifestSemver;
+  to: DiffRef;
+}
+
+/** A side of a diff, named: the semver of a saved version of the open project, or `@working`, the live project folder as a save of it would write it now */
+union DiffRef {
+  Store.Manifest.ManifestSemver,
+  "@working",
 }
 
 /** What version.diff returns: the two versions compared, the entity changes sorted by kind, key and field, the entity whole first, the machine snapshot changes sorted by process and field, and the diff's bump reasons, the entity side's and machine.changed for each process whose snapshot differs, with the largest of them, or null when neither changed */
@@ -68,10 +80,10 @@ model VersionDiffPayload {
   bump: Store.Manifest.ManifestBumpLevel | null;
 }
 
-/** One side of a diff: the saved version and its version commit */
+/** One side of a diff: the saved version and its version commit, or `@working`, which is no commit and holds no version_commit */
 model DiffSide {
-  version: Store.Manifest.ManifestSemver;
-  version_commit: Store.Intent.ObjectId;
+  version: DiffRef;
+  version_commit?: Store.Intent.ObjectId;
 }
 
 /** What happened to an entity, a field or an element: added, removed or changed */
@@ -115,6 +127,7 @@ model MachineDiffChange {
 }
 
 @@example(VersionDiffInput, #{ from: "0.1.0", to: "0.1.1" });
+@@example(VersionDiffInput, #{ from: "0.1.1", to: "@working" });
 @@example(
   VersionDiffPayload,
   #{
@@ -160,6 +173,42 @@ model MachineDiffChange {
         ],
       }
     ],
+    reasons: #[
+      #{
+        code: "semver.parameter_changed",
+        bump: "patch",
+        subject: "LMP-0011/width",
+      }
+    ],
+    bump: "patch",
+  }
+);
+@@example(
+  VersionDiffPayload,
+  #{
+    from: #{
+      version: "0.1.1",
+      version_commit: "4444444444444444444444444444444444444444",
+    },
+    to: #{ version: "@working" },
+    changes: #[
+      #{
+        kind: "parameter",
+        key: "LMP-0011/width",
+        field: "value",
+        `op`: "changed",
+        before: 6.5,
+        after: 7,
+        reasons: #[
+          #{
+            code: "semver.parameter_changed",
+            bump: "patch",
+            subject: "LMP-0011/width",
+          }
+        ],
+      }
+    ],
+    machines: #[],
     reasons: #[
       #{
         code: "semver.parameter_changed",

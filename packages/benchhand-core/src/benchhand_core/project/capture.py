@@ -62,6 +62,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BuildSettings, SourceSettings
 from pygit2.enums import FileMode
 
+from benchhand_core.project.entities import is_project_file
 from benchhand_core.project.read import TOML_CAP_BYTES
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.source_read import (
@@ -81,6 +82,7 @@ from benchhand_core.record.ignore import is_junk
 
 __all__ = [
     "FILES_CHANGING",
+    "PROJECT_FILES_CAP",
     "RESTAGES",
     "SOURCE_CAP_BYTES",
     "SOURCE_IGNORED",
@@ -89,6 +91,7 @@ __all__ = [
     "SourceRules",
     "Widened",
     "capture",
+    "project_files",
     "source_rules",
 ]
 
@@ -98,6 +101,9 @@ RESTAGES = 3  # attempts after the first that saw something move, before save.fi
 SOURCE_CAP_BYTES = 100 * 1024 * 1024
 """The most bytes of one source file that isn't a project file a loader reads, such as a STEP model: GitHub's
 limit for one file, past which no push of a version would succeed."""
+PROJECT_FILES_CAP = 256 * 1024 * 1024
+"""The most bytes of the project files a loader reads, all together: a save or a diff of the live project holds them
+at once while they load."""
 COARSE_NS = 2_000_000_000  # FAT keeps mtime to 2 s, the coarsest of the volumes a project may lie on
 
 _NAMED_FILES = (
@@ -291,12 +297,16 @@ def capture(
                 except Moved as changed:
                     moved = changed.path
             return _changing(moved)
-    except LinkedFolder as linked:
-        return _linked(linked.path)
-    except TooLarge as large:
-        return _too_large(large.path, large.cap)
-    except Unreadable as unreadable:
-        return _unreadable(unreadable.path, unreadable.reason)
+    except (LinkedFolder, TooLarge, Unreadable) as refused:
+        return _refusal(refused)
+
+
+def _refusal(refused: LinkedFolder | TooLarge | Unreadable) -> Finding:
+    if isinstance(refused, LinkedFolder):
+        return _linked(refused.path)
+    if isinstance(refused, TooLarge):
+        return _too_large(refused.path, refused.cap)
+    return _unreadable(refused.path, refused.reason)
 
 
 class _Capture:
@@ -402,6 +412,100 @@ class _Capture:
                 entry = load(self.root, path, _cap(path))
                 if entry is None or not entry.steady or pygit2.hash(entry.data) != kept.file.oid:
                     raise Moved(path)
+
+
+def project_files(repo: pygit2.Repository, folder: Path, project_path: str) -> dict[str, bytes] | Finding:
+    """The project files a loader reads of the project in ``folder``, which lies at ``project_path`` in the worktree
+    of ``repo``, as they are on disk now: each project-relative path with its bytes, the files a capture would stage
+    that :func:`~benchhand_core.project.entities.is_project_file` names, so ``derive_entities`` over them gives the
+    entities a save of this folder would. It takes no lock and writes nothing: no blob, no ref, no file. The path set
+    is the current ``benchhand.toml``'s alone, with no draft or version tree behind it. The snapshot is as whole as a
+    capture's (restaged up to :data:`RESTAGES` times, then ``save.files_changing``); a project file that is a link, or
+    below a folder that is a link, is ``record.path_refused``; one past its cap ``record.too_large``, as are all of them
+    together past :data:`PROJECT_FILES_CAP`; and a folder or file the operating system won't search or read
+    ``record.unreadable``."""
+    prefix = "" if project_path == "." else f"{project_path}/"
+    try:
+        with project_root(folder) as root:
+            run = _Reading(repo, root, prefix)
+            moved = ""
+            for _ in range(1 + RESTAGES):
+                try:
+                    run.attempt()
+                    return run.kept
+                except Moved as changed:
+                    moved = changed.path
+            return _changing(moved)
+    except _Refused as refused:
+        return refused.finding
+    except (LinkedFolder, TooLarge, Unreadable) as refused:
+        return _refusal(refused)
+
+
+class _Refused(Exception):
+    """A read of the project files that stops with ``finding``."""
+
+    def __init__(self, finding: Finding) -> None:
+        super().__init__(finding.message)
+        self.finding = finding
+
+
+class _Reading(_Capture):
+    """:class:`_Capture` over the project files alone, keeping their bytes in memory where a capture stages blobs, so
+    a read writes nothing. Its source paths are the capture's, filtered to the project files, and each attempt starts
+    ``kept`` again."""
+
+    def __init__(self, repo: pygit2.Repository, root: int, prefix: str) -> None:
+        super().__init__(repo, root, prefix, (), ())
+        self.kept: dict[str, bytes] = {}
+        self.total = 0
+
+    def attempt(self) -> Captured:
+        self.kept = {}
+        self.total = 0
+        return super().attempt()
+
+    def _source(self, rules: tuple[SourceRules, ...]) -> tuple[_Source, _Listing]:
+        source, listing = super()._source(rules)
+        for path in sorted(
+            listing.folders & set(listing.files)
+        ):  # a link to a folder, which the walk never enters
+            if any(r.may_hold_named(path) for r in rules):
+                raise _Refused(_link_refused(path, "a folder of project files"))
+        named = frozenset(path for path in source.named if is_project_file(path))
+        matched = frozenset(path for path in source.matched if is_project_file(path))
+        return _Source(named, matched), listing
+
+    def _staged(self, path: str, entry: Entry | None) -> _Staged:
+        if entry is None:
+            return _Staged(None, None)
+        if not entry.steady:
+            raise Moved(path)
+        if entry.kind == "link":
+            raise _Refused(_link_refused(path, "a project file"))
+        if entry.kind != "file":
+            return _Staged(None, entry.stamp)
+        self.total += len(entry.data)
+        if self.total > PROJECT_FILES_CAP:
+            raise _Refused(_files_too_large())
+        self.kept[path] = entry.data
+        return _Staged(CapturedFile(pygit2.hash(entry.data), FileMode.BLOB), entry.stamp)
+
+
+def _link_refused(path: str, what: str) -> Finding:
+    message = (
+        f"{path} is a link, and it stands for {what}, so it isn't read through; replace the link with the "
+        "file or folder it points to, then try again"
+    )
+    return error("record.path_refused", path, message, subject="source")
+
+
+def _files_too_large() -> Finding:
+    message = (
+        f"the project files together are past the limit of {PROJECT_FILES_CAP:,} bytes a loader reads at once, so "
+        "none was read"
+    )
+    return error("record.too_large", ".", message, subject="source")
 
 
 def _read_source(root: int, path: str) -> Entry | None:

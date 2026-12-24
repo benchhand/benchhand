@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The finding codes of version names: the suggester's bump reasons, the save's refusals of a name, the entity
-diff's refusal of a damaged side, and version.list's and version.diff's findings (design-v8.7 §4, M2.6, M2.11)."""
+diff's refusal of a damaged side, and version.list's and version.diff's findings, the working side's included (design-v8.7 §4, M2.6, M2.11)."""
 
 from __future__ import annotations
 
@@ -64,6 +64,7 @@ CODES: Mapping[str, str] = {
     "semver.subassembly_removed": "a subassembly was removed, which is a minor bump",
     "version.entities_damaged": "an entity document of a version compared isn't what a save writes, bounded RFC 8785 JSON with the schema and key of its path, so the versions aren't compared",
     "version.list_capped": "the project has more saved versions than version.list returns, so it lists the newest and names how many older ones it left out",
+    "version.machine_not_compared": "a machine the working project's parts need doesn't resolve, so version.diff has no snapshot of it to compare with the other side's and leaves it out of the machine changes",
     "version.snapshot_damaged": "a machine snapshot of a version compared isn't what a save writes, a bounded snapshot of the process its manifest names, with the sha256 its manifest records, so the versions aren't compared",
     "version.tag_damaged": "a tag names this project and isn't a version a save of it wrote, or was saved from a folder no record names, so version.list leaves it out",
     "version.unknown": "no saved version of this project has the name the call asks for, so nothing was compared",

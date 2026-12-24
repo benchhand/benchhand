@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
-from pydantic import ConfigDict, Field
+from typing import Annotated, Any, Literal
+from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from enum import Enum
 from ..store import machine_snapshot_schema, manifest_schema
@@ -21,25 +21,31 @@ class VersionDiffInput(ContractModel):
         populate_by_name=True,
     )
     from_: Annotated[
-        str,
-        Field(
-            alias="from",
-            max_length=256,
-            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
-        ),
+        Literal["@working"]
+        | Annotated[
+            str,
+            StringConstraints(
+                max_length=256,
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
+            ),
+        ],
+        Field(alias="from"),
     ]
     """
-    The saved version the diff starts from, such as 0.1.0
+    The side the diff starts from: a saved version, such as 0.1.0, or `@working`
     """
-    to: Annotated[
-        str,
-        Field(
-            max_length=256,
-            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
-        ),
-    ]
+    to: (
+        Literal["@working"]
+        | Annotated[
+            str,
+            StringConstraints(
+                max_length=256,
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
+            ),
+        ]
+    )
     """
-    The saved version the diff goes to, such as 0.1.1
+    The side the diff goes to: a saved version, such as 0.1.1, or `@working`
     """
 
 
@@ -55,23 +61,26 @@ class DiffOp(Enum):
 
 class DiffSide(ContractModel):
     """
-    One side of a diff: the saved version and its version commit
+    One side of a diff: the saved version and its version commit, or `@working`, which is no commit and holds no version_commit
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    version: Annotated[
-        str,
-        Field(
-            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
-        ),
-    ]
+    version: (
+        Literal["@working"]
+        | Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+            ),
+        ]
+    )
     """
-    A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+    A side of a diff, named: the semver of a saved version of the open project, or `@working`, the live project folder as a save of it would write it now
     """
-    version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    version_commit: Annotated[str | None, Field(pattern="^[0-9a-f]{40}$")] = None
     """
     A git object id: 40 lowercase hex digits
     """

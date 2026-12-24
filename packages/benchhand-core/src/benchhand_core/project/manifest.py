@@ -120,19 +120,28 @@ def derive_version(
     source = {path: hashlib.sha256(capture[path]).hexdigest() for path in sorted(capture)}
     inputs = {name: VersionInput(path=path, sha256=source[path]) for name, path in entries.items()}
     parts = {pn: _source_sha256(pn, entities, source, inputs) for pn in entities.parts}
-    documents = {path: canonical_json(entity.document) for path, entity in entities.entities.items()}
+    documents = entity_documents(entities)
     digests: dict[str, JsonValue] = {
-        path: hashlib.sha256(data).hexdigest() for path, data in documents.items()
+        path.removeprefix(f"{ENTITIES_DIR}/"): hashlib.sha256(data).hexdigest()
+        for path, data in documents.items()
     }
     return DerivedVersion(
         entities,
-        {f"{ENTITIES_DIR}/{path}": data for path, data in documents.items()},
+        documents,
         toml_parser(),
         source,
         inputs,
         parts,
         canonical_sha256(digests),
     )
+
+
+def entity_documents(entities: Entities) -> dict[str, bytes]:
+    """Each entity document's RFC 8785 bytes, by its path in the version tree."""
+    return {
+        f"{ENTITIES_DIR}/{path}": canonical_json(entity.document)
+        for path, entity in entities.entities.items()
+    }
 
 
 def next_rev(rev: str) -> str:

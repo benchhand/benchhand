@@ -533,3 +533,50 @@ def test_a_source_file_past_its_cap_stops_the_capture(
     assert isinstance(refused, Finding)
     assert (refused.code, refused.path) == ("record.too_large", path)
     assert refs(folder) == before
+
+
+# --- the live project's files, read for a diff (bead bhn-gp6tx.20) -----------------------------------------------
+
+
+def _loose_objects(folder: Path) -> str:
+    return git(folder, "count-objects", "-v")
+
+
+def test_project_files_are_the_project_files_alone_read_without_writing_an_object(tmp_path: Path) -> None:
+    folder = _born(tmp_path)
+    (folder / "lib").mkdir()
+    (folder / "lib" / "helper.py").write_text("y = 2\n")
+    opened = _opened(folder)
+    before = _loose_objects(folder)
+
+    files = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
+
+    assert isinstance(files, dict)
+    assert sorted(files) == ["benchhand.toml", "parts/P-1/part.toml"]
+    assert files["parts/P-1/part.toml"] == b'name = "bracket"\n'
+    assert _loose_objects(folder) == before
+
+
+def test_a_project_file_past_its_cap_is_record_too_large_and_nothing_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    monkeypatch.setattr(capture, "TOML_CAP_BYTES", 10)
+
+    found = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
+
+    assert isinstance(found, Finding)
+    assert (found.code, found.subject) == ("record.too_large", "source")
+
+
+def test_a_folder_of_project_files_that_is_a_link_is_refused_never_taken_for_deleted(tmp_path: Path) -> None:
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    (folder / "parts").rename(folder / "elsewhere")
+    (folder / "parts").symlink_to("elsewhere")
+
+    found = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
+
+    assert isinstance(found, Finding)
+    assert (found.code, found.path) == ("record.path_refused", "parts")

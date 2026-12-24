@@ -16,7 +16,8 @@ Each body is the MCP surface of a core, and adds no rule of its own:
   each with the facts of its manifest, in semver order, and the mainline version the next save follows. A tag that
   names the project and isn't a version a save of it wrote is left out, with ``version.tag_damaged``. Past
   :data:`LISTED_CAP` versions the newest are listed, with ``version.list_capped``.
-- ``version.diff`` gives :func:`~benchhand_core.project.version_diff.diff_versions`.
+- ``version.diff`` gives :func:`~benchhand_core.project.version_diff.diff_versions`. A side named ``@working`` is
+  the live project folder, read without a lock or a write; the machine library is that of the run's environment.
 - ``version.restore`` runs :func:`~benchhand_core.project.restore.restore_version`. A plan that finished gives the
   reply it stored, its direction and the commit it ended at: ``resume`` is ``ok`` with the version that commit's
   manifest names, and ``abort`` an error with ``restore.aborted``. One that stopped with its intent kept, as after
@@ -44,6 +45,7 @@ from benchhand_contracts.models.version.save_schema import VersionSaveInput
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
+from benchhand_core.machines.library import Library, read_library
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.project.named_save import Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, handle_site, inspect_project
@@ -51,7 +53,14 @@ from benchhand_core.project.plan import ABORT
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.restore import restore_version
 from benchhand_core.project.suggest import semver_core
-from benchhand_core.project.version_diff import MachineChange, VersionsDiff, diff_versions
+from benchhand_core.project.version_diff import (
+    WORKING,
+    MachineChange,
+    VersionsDiff,
+    VersionSide,
+    Working,
+    diff_versions,
+)
 from benchhand_core.project.versions import (
     ElsewhereTag,
     ProjectVersions,
@@ -268,8 +277,8 @@ def _unreadable(tag: VersionTag) -> Finding:
 # --- version.diff -------------------------------------------------------------------------------------------------
 
 
-def version_diff_body() -> ToolBody:
-    """The body of ``version.diff``."""
+def version_diff_body(directory: Directory) -> ToolBody:
+    """The body of ``version.diff``, over the machine library at ``directory()`` for the live project's machines."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -278,14 +287,26 @@ def version_diff_body() -> ToolBody:
         site = _site(call)
         if not isinstance(site, PlanSite):
             return site
+        names = (arguments.from_, arguments.to)
         diff = diff_versions(
-            site.store.repo, site.project_id, site.project_path, arguments.from_, arguments.to
+            site.store.repo,
+            site.project_id,
+            site.project_path,
+            names,
+            _working(site, directory) if WORKING in names else None,
         )
         if isinstance(diff, Finding):
             return _error([diff])
-        return _ok(_diff_payload(diff))
+        return _ok(_diff_payload(diff), diff.findings)
 
     return body
+
+
+def _working(site: PlanSite, directory: Directory) -> Working:
+    """The live project's folder and the machine library it resolves from: read, never recovered or written."""
+    folder = directory()
+    library = Library(Path(), None, {}) if folder is None else read_library(folder)
+    return Working(site.folder, library)
 
 
 def _dumped(reasons: Sequence[Any]) -> list[dict[str, Any]]:
@@ -294,8 +315,8 @@ def _dumped(reasons: Sequence[Any]) -> list[dict[str, Any]]:
 
 def _diff_payload(diff: VersionsDiff) -> dict[str, Any]:
     return {
-        "from": {"version": diff.first.version, "version_commit": str(diff.first.commit)},
-        "to": {"version": diff.second.version, "version_commit": str(diff.second.commit)},
+        "from": _side(diff.first),
+        "to": _side(diff.second),
         "changes": [
             _change(
                 {"kind": change.kind, "key": change.key, "field": change.field, "index": change.index},
@@ -310,6 +331,14 @@ def _diff_payload(diff: VersionsDiff) -> dict[str, Any]:
         "reasons": _dumped(diff.reasons),
         "bump": None if diff.bump is None else diff.bump.value,
     }
+
+
+def _side(side: VersionSide) -> dict[str, Any]:
+    """One side: its name and, for a saved version, its commit; ``@working`` is no commit."""
+    named: dict[str, Any] = {"version": side.version}
+    if side.commit is not None:
+        named["version_commit"] = str(side.commit)
+    return named
 
 
 def _machine(change: MachineChange) -> dict[str, Any]:

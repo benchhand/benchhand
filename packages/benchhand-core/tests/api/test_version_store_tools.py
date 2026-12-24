@@ -268,6 +268,138 @@ def test_after_a_machine_edit_the_diff_shows_the_snapshot_field_with_machine_cha
     assert world.version_tree("v0.1.0")[f"{VERSION_DIR}machines/fdm.json"] == snapshot
 
 
+def _disk(world: World) -> tuple[str, str, dict[str, tuple[int, int]]]:
+    """What a read must leave alone: the repository's loose-object count, its refs, and each project file's size and
+    modification time, apart from the audit log every call appends to."""
+    files = {
+        str(path.relative_to(world.root)): (path.stat().st_size, path.stat().st_mtime_ns)
+        for path in sorted(world.root.rglob("*"))
+        if path.is_file()
+        and ".git" not in path.relative_to(world.root).parts
+        and ".benchhand/logs" not in path.relative_to(world.root).as_posix()
+    }
+    return git(world.root, "count-objects", "-v"), _refs(world), files
+
+
+def test_after_an_unsaved_parameter_edit_the_diff_against_working_shows_the_old_and_new_value(
+    world: World,
+) -> None:
+    first = _ok(world.save("the first bracket"))
+    world.edit_part("width = 20.0", "width = 22.5")
+    before = _disk(world)
+
+    diff = _ok(world.call("version.diff", {"from": "0.1.0", "to": "@working"}))
+
+    assert diff == {
+        "from": {"version": "0.1.0", "version_commit": first["version_commit"]},
+        "to": {"version": "@working"},
+        "changes": [
+            {
+                "kind": "parameter",
+                "key": "P-0001/width",
+                "field": "value",
+                "op": "changed",
+                "before": 20,
+                "after": 22.5,
+                "reasons": [PARAMETER_REASON],
+            }
+        ],
+        "machines": [],
+        "reasons": [PARAMETER_REASON],
+        "bump": "patch",
+    }
+    assert _disk(world) == before
+
+
+def test_working_is_either_side_of_the_diff_and_the_values_follow_it(world: World) -> None:
+    first = _ok(world.save("the first bracket"))
+    world.edit_part("width = 20.0", "width = 22.5")
+
+    diff = _ok(world.call("version.diff", {"from": "@working", "to": "0.1.0"}))
+
+    assert diff["from"] == {"version": "@working"}
+    assert diff["to"] == {"version": "0.1.0", "version_commit": first["version_commit"]}
+    assert [(each["before"], each["after"]) for each in diff["changes"]] == [(22.5, 20)]
+
+
+def test_a_working_project_that_is_as_saved_has_no_change_and_no_bump(world: World) -> None:
+    _ok(world.save("the first bracket"))
+
+    diff = _ok(world.call("version.diff", {"from": "0.1.0", "to": "@working"}))
+
+    assert (diff["changes"], diff["machines"], diff["reasons"], diff["bump"]) == ([], [], [], None)
+
+
+def test_after_an_unsaved_machine_edit_the_diff_against_working_shows_the_snapshot_field(world: World) -> None:
+    _ok(world.save("the first bracket"))
+    edited = world.call("machine.edit", {"id": "h2d", "fields": {"hotend_max_c": 300}})
+    assert edited["status"] == "ok", edited
+
+    diff = _ok(world.call("version.diff", {"from": "0.1.0", "to": "@working"}))
+
+    assert (diff["changes"], diff["reasons"], diff["bump"]) == ([], [MACHINE_REASON], "patch")
+    assert diff["machines"] == [
+        {
+            "process": "fdm",
+            "field": "hotend_max_c",
+            "op": "changed",
+            "before": 350,
+            "after": 300,
+            "reasons": [MACHINE_REASON],
+        }
+    ]
+
+
+def test_a_working_machine_that_does_not_resolve_is_left_out_with_a_warning_never_read_as_removed(
+    world: World,
+) -> None:
+    _ok(world.save("the first bracket"))
+    config = world.root / "benchhand.toml"
+    config.write_text(config.read_text(encoding="utf-8").replace('fdm = "h2d"', 'fdm = "nowhere"'))
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    assert result["status"] == "ok", result
+    assert result["payload"]["machines"] == [] and result["payload"]["bump"] is None
+    assert "version.machine_not_compared" in _codes(result)
+
+
+def test_a_working_project_a_save_would_refuse_is_that_finding_and_nothing_is_compared(world: World) -> None:
+    _ok(world.save("the first bracket"))
+    (world.root / PART).write_text("width = [", encoding="utf-8")
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    assert result["status"] == "error" and "payload" not in result, result
+    assert _codes(result) == ["save.invalid"]
+
+
+def test_a_project_file_that_is_a_link_is_refused_and_never_read_through(world: World) -> None:
+    _ok(world.save("the first bracket"))
+    (world.root / "elsewhere.toml").write_text((world.root / PART).read_text(encoding="utf-8"))
+    (world.root / PART).unlink()
+    (world.root / PART).symlink_to("../../elsewhere.toml")
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    assert (result["status"], _codes(result)) == ("error", ["record.path_refused"])
+
+
+def test_a_saved_side_that_lost_its_snapshot_is_still_damaged_against_working(world: World) -> None:
+    _ok(world.save("the first bracket"))
+    drop_from_version(world.root, "v0.1.0", f"{VERSION_DIR}machines/fdm.json")
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    assert (result["status"], _codes(result)) == ("error", ["version.snapshot_damaged"])
+
+
+def test_a_saved_version_the_project_has_not_saved_is_unknown_beside_working(world: World) -> None:
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    assert (result["status"], _codes(result)) == ("error", ["version.unknown"])
+
+
 def test_version_list_gives_each_version_with_its_message_and_bump_and_the_one_the_next_save_follows(
     world: World,
 ) -> None:

@@ -38,8 +38,8 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `from` | `ManifestSemver` | yes | The saved version the diff starts from, such as 0.1.0 |
-| `to` | `ManifestSemver` | yes | The saved version the diff goes to, such as 0.1.1 |
+| `from` | `DiffRef` | yes | The side the diff starts from: a saved version, such as 0.1.0, or `@working` |
+| `to` | `DiffRef` | yes | The side the diff goes to: a saved version, such as 0.1.1, or `@working` |
 
 ### `VersionDiffPayload`
 
@@ -60,12 +60,12 @@ What version.diff returns: the two versions compared, the entity changes sorted 
 
 In diagram 2.
 
-One side of a diff: the saved version and its version commit
+One side of a diff: the saved version and its version commit, or `@working`, which is no commit and holds no version_commit
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `version` | `ManifestSemver` | yes |  |
-| `version_commit` | `ObjectId` | yes |  |
+| `version` | `DiffRef` | yes |  |
+| `version_commit` | `ObjectId` | no |  |
 
 ### `EntityDiffChange`
 

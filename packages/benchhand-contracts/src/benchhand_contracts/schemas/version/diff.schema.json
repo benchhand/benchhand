@@ -4,7 +4,7 @@
   "title": "benchhand version.diff arguments, provisional",
   "description": "Provisional: the arguments of version.diff (design-v8.7 §8; bead bhn-gp6tx.12). The root carries the versionDiffTool descriptor, and the payload is VersionDiffPayload",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,23 +13,38 @@
   ],
   "properties": {
     "from": {
-      "description": "The saved version the diff starts from, such as 0.1.0",
+      "description": "The side the diff starts from: a saved version, such as 0.1.0, or `@working`",
       "maxLength": 256,
-      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+      "$ref": "#/$defs/DiffRef"
     },
     "to": {
-      "description": "The saved version the diff goes to, such as 0.1.1",
+      "description": "The side the diff goes to: a saved version, such as 0.1.1, or `@working`",
       "maxLength": 256,
-      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+      "$ref": "#/$defs/DiffRef"
     }
   },
   "examples": [
     {
       "from": "0.1.0",
       "to": "0.1.1"
+    },
+    {
+      "from": "0.1.1",
+      "to": "@working"
     }
   ],
   "$defs": {
+    "DiffRef": {
+      "description": "A side of a diff, named: the semver of a saved version of the open project, or `@working`, the live project folder as a save of it would write it now",
+      "anyOf": [
+        {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        {
+          "const": "@working"
+        }
+      ]
+    },
     "VersionDiffPayload": {
       "description": "What version.diff returns: the two versions compared, the entity changes sorted by kind, key and field, the entity whole first, the machine snapshot changes sorted by process and field, and the diff's bump reasons, the entity side's and machine.changed for each process whose snapshot differs, with the largest of them, or null when neither changed",
       "type": "object",
@@ -130,20 +145,54 @@
             }
           ],
           "bump": "patch"
+        },
+        {
+          "from": {
+            "version": "0.1.1",
+            "version_commit": "4444444444444444444444444444444444444444"
+          },
+          "to": {
+            "version": "@working"
+          },
+          "changes": [
+            {
+              "kind": "parameter",
+              "key": "LMP-0011/width",
+              "field": "value",
+              "op": "changed",
+              "before": 6.5,
+              "after": 7,
+              "reasons": [
+                {
+                  "code": "semver.parameter_changed",
+                  "bump": "patch",
+                  "subject": "LMP-0011/width"
+                }
+              ]
+            }
+          ],
+          "machines": [],
+          "reasons": [
+            {
+              "code": "semver.parameter_changed",
+              "bump": "patch",
+              "subject": "LMP-0011/width"
+            }
+          ],
+          "bump": "patch"
         }
       ]
     },
     "DiffSide": {
-      "description": "One side of a diff: the saved version and its version commit",
+      "description": "One side of a diff: the saved version and its version commit, or `@working`, which is no commit and holds no version_commit",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "version",
-        "version_commit"
+        "version"
       ],
       "properties": {
         "version": {
-          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+          "$ref": "#/$defs/DiffRef"
         },
         "version_commit": {
           "$ref": "../store/intent.schema.json#/$defs/ObjectId"

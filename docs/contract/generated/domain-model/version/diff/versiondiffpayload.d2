@@ -19,8 +19,8 @@ direction: right
     class: owned
     label: "DiffSide  «type»"
     shape: sql_table
-    "version": "ManifestSemver" { constraint: "req" }
-    "version_commit": "ObjectId" { constraint: "req" }
+    "version": "DiffRef" { constraint: "req" }
+    "version_commit": "ObjectId"
   }
   "version_diff__EntityDiffChange": {
     class: owned
