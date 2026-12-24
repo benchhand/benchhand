@@ -324,9 +324,10 @@ export interface SheetBend {
    */
   k?: number;
   /**
-   * K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t
+   * K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t; at most 64 points, the most a cad-app/unfold kTable takes
    *
    * @minItems 1
+   * @maxItems 64
    */
   k_by_r_over_t?: [SheetKPoint, ...SheetKPoint[]];
   source: SheetSource;

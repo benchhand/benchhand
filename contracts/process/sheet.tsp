@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `process/sheet.schema.json` 0.2.0 bounds a bend row's `k_by_r_over_t` to at most 64 points, the most a `cad-app/unfold` request's `kTable` of `provider/protocol` takes, so every table the record holds reaches flatmat whole (M3.25, bead `bhn-ni4ib.26`). A table of 65 points or more was valid in 0.1.0 and no `cad-app/unfold` request could carry it. Migration note: such a row is refused now; split it, or keep the 64 points that span the radii the parts bend at.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `process/sheet.schema.json` (version `0.1.0`) is provisional and new, a definitions-only contract: the sheet process plugin's shapes (design-v8.7 §§6 and 7; bead `bhn-ni4ib.24`). `SheetMachine` is `benchhand.machine.sheet/1`: `process` (`sheet`), at least one `punches` entry and at least one `dies` entry are required, and `max_force_kn`, `bed_length_mm`, `rules` and `bends` stay omitted until known. A `SheetPunch` has `name`, `height_mm`, `tip_angle_deg` and `tip_radius_mm`, and a gooseneck's throat as `throat_depth_mm`, `throat_bottom_mm` and `throat_top_mm`; a `SheetDie` has `name`, `v_mm`, `angle_deg` and `shoulder_radius_mm`. A `SheetBend` row has `material`, `thickness_mm` (0.01 to 100 mm), `punch`, `die`, `convention` (`ansi` or `din`), exactly one of `k` and `k_by_r_over_t`, each K at most 1 under `ansi` and at most 2 under `din`, and a `source` of `kind` (`coupon`, `shop`, `vendor` or `standard`), `ref` and `date`, which a row can't lack. `SheetRules` is the named set of flatmat thresholds that a press brake's entry may override, with a required `source`, and any other field is refused. `SheetMachineOverride` holds a machine's fields, all optional, for a project's override. `SheetMaterial` is a material's `[<id>.sheet]` sub-table and `SheetHints` a part's `[hints.sheet]`. Rules across fields, such as a row's `die` against the entry's dies, a gooseneck's throat against its height and `bend.k_ambiguous`, are the machine resolver's. Migration note: none, because the contract is new.
@@ -30,7 +36,7 @@ namespace Process.Sheet;
 /** Provisional: the sheet process plugin's press brake, material sub-table and part hints (design-v8.7 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions */
 @summary("SheetProcess")
 @id("https://benchhand.dev/contracts/process/sheet.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 union SheetProcess {
   unknown,
@@ -170,8 +176,9 @@ model SheetBend {
   @maxValue(2)
   k?: float64;
 
-  /** K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t */
+  /** K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t; at most 64 points, the most a cad-app/unfold kTable takes */
   @minItems(1)
+  @maxItems(64)
   k_by_r_over_t?: SheetKPoint[];
 
   source: SheetSource;

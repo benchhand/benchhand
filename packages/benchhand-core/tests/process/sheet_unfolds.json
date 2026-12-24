@@ -1,0 +1,3150 @@
+{
+ "probes": {
+  "BOX-0001.step": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 3,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      }
+     ],
+     "flatArea": 2774.634924,
+     "flatSize": {
+      "x": 69.365873,
+      "y": 40.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 1.5,
+     "warnings": []
+    }
+   }
+  },
+  "BRK-0001-flange4.step": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "down",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "flatArea": 1147.50662,
+     "flatSize": {
+      "x": 40.325221,
+      "y": 30.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   }
+  },
+  "BRK-0001-hole1.step": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "flatArea": 2011.50662,
+     "flatSize": {
+      "x": 72.325221,
+      "y": 30.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   }
+  },
+  "BRK-0001-norelief.step": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "down",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "flatArea": 2020.50662,
+     "flatSize": {
+      "x": 72.325221,
+      "y": 30.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   }
+  },
+  "BRK-0001.step": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "flatArea": 2011.50662,
+     "flatSize": {
+      "x": 72.325221,
+      "y": 30.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   }
+  },
+  "joggle": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 45.0,
+       "bendAllowance": 2.081305,
+       "bendDeduction": 1.232403,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "joggle",
+       "outsideSetback": 1.656854
+      },
+      {
+       "angle": 45.0,
+       "bendAllowance": 2.081305,
+       "bendDeduction": 1.232403,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "joggle",
+       "outsideSetback": 1.656854
+      }
+     ],
+     "flatArea": 1343.252205,
+     "flatSize": {
+      "x": 67.16261,
+      "y": 20.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   }
+  },
+  "sharp-bracket": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "reason": "flatmat warned about the flat pattern: K_OUTSIDE_STANDARD, K_OUTSIDE_STANDARD, SHARP_BEND_ASSUMED_RADIUS",
+     "status": "unknown"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 0.0,
+       "bendDeduction": 4.0,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 0.0,
+       "kFactor": 0.0,
+       "kind": "sharp",
+       "outsideSetback": 2.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 0.0,
+       "bendDeduction": 4.0,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 0.0,
+       "kFactor": 0.0,
+       "kind": "sharp",
+       "outsideSetback": 2.0
+      }
+     ],
+     "flatArea": 1920.0,
+     "flatSize": {
+      "x": 64.0,
+      "y": 30.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": [
+      {
+       "code": "K_OUTSIDE_STANDARD",
+       "message": "DIN 6935 does not cover r/s=0 <= 0.65"
+      },
+      {
+       "code": "K_OUTSIDE_STANDARD",
+       "message": "DIN 6935 does not cover r/s=0 <= 0.65"
+      },
+      {
+       "code": "SHARP_BEND_ASSUMED_RADIUS",
+       "message": "sharp bends developed with inner radius 0"
+      }
+     ]
+    }
+   }
+  },
+  "zigzag": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 3,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 4,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 5,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 6,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 7,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 8,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 9,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 10,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 11,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 12,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 13,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 14,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 15,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 16,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 17,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 18,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 19,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 20,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 21,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 22,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 23,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 24,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      }
+     ],
+     "flatArea": 22997.079392,
+     "flatSize": {
+      "x": 574.926985,
+      "y": 40.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 1.5,
+     "warnings": []
+    }
+   }
+  }
+ },
+ "unfolds": {
+  "box": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 3,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         18.0,
+         21.0
+        ],
+        "forceKn": 4.3665,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         21.0,
+         21.0
+        ],
+        "forceKn": 4.3665,
+        "id": 2,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         21.0,
+         18.0
+        ],
+        "forceKn": 4.3665,
+        "id": 3,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         16.561,
+         0.0
+        ],
+        "bend": 1,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 1 and 2 form a U: base 21.0 mm < 2 \u00d7 flange 21.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         34.6829,
+         0.0
+        ],
+        "bend": 2,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 2 and 3 form a U: base 21.0 mm < 2 \u00d7 flange 21.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         43.744,
+         20.0
+        ],
+        "bend": 1,
+        "code": "DFM_TOOL_COLLISION",
+        "message": "bend 1 after bends 2, 3: the part hits the punch at 90\u00b0",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         7.5,
+         20.0
+        ],
+        "bend": 2,
+        "code": "DFM_TOOL_COLLISION",
+        "message": "bend 2 after bends 1, 3: the part hits the punch at 90\u00b0",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         25.622,
+         20.0
+        ],
+        "bend": 3,
+        "code": "DFM_TOOL_COLLISION",
+        "message": "bend 3 after bends 1, 2: the part hits the punch at 90\u00b0",
+        "severity": "warning"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [
+        {
+         "angleDeg": 90.0,
+         "at": [
+          43.744,
+          20.0
+         ],
+         "bend": 1,
+         "done": [
+          2,
+          3
+         ],
+         "tool": "punch"
+        },
+        {
+         "angleDeg": 90.0,
+         "at": [
+          7.5,
+          20.0
+         ],
+         "bend": 2,
+         "done": [
+          1,
+          3
+         ],
+         "tool": "punch"
+        },
+        {
+         "angleDeg": 90.0,
+         "at": [
+          25.622,
+          20.0
+         ],
+         "bend": 3,
+         "done": [
+          1,
+          2
+         ],
+         "tool": "punch"
+        }
+       ],
+       "feasible": false,
+       "nodes": 3,
+       "order": [],
+       "steps": [],
+       "unchecked": []
+      }
+     },
+     "flatArea": 2774.634924,
+     "flatSize": {
+      "x": 69.365873,
+      "y": 40.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 1.5,
+     "warnings": []
+    }
+   },
+   "step": "BOX-0001.step"
+  },
+  "bracket-coupon": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         40.0,
+         20.0
+        ],
+        "forceKn": 5.2398,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         20.0,
+         40.0
+        ],
+        "forceKn": 5.2398,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 2,
+       "order": [
+        1,
+        2
+       ],
+       "steps": [
+        {
+         "bend": 1,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 2,
+         "flip": false,
+         "turned": false
+        }
+       ],
+       "unchecked": []
+      }
+     },
+     "flatArea": 2027.622991,
+     "flatSize": {
+      "x": 72.922123,
+      "y": 30.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "BRK-0001.step"
+  },
+  "bracket-din": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.16261,
+       "bendDeduction": 3.83739,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         40.0,
+         20.0
+        ],
+        "forceKn": 5.2398,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         20.0,
+         40.0
+        ],
+        "forceKn": 5.2398,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 2,
+       "order": [
+        1,
+        2
+       ],
+       "steps": [
+        {
+         "bend": 1,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 2,
+         "flip": false,
+         "turned": false
+        }
+       ],
+       "unchecked": []
+      }
+     },
+     "flatArea": 2011.50662,
+     "flatSize": {
+      "x": 72.325221,
+      "y": 30.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "BRK-0001.step"
+  },
+  "bracket-fixture-brake": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         40.0,
+         20.0
+        ],
+        "forceKn": 5.2398,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         20.0,
+         40.0
+        ],
+        "forceKn": 5.2398,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [],
+      "material": "dc01",
+      "notRun": [
+       {
+        "code": "DFM_TOOL_ANGLE",
+        "needs": "check.tooling"
+       },
+       {
+        "code": "DFM_TOOL_LENGTH",
+        "needs": "check.tooling"
+       },
+       {
+        "code": "DFM_TOOL_COLLISION",
+        "needs": "check.sequence"
+       }
+      ]
+     },
+     "flatArea": 2027.622991,
+     "flatSize": {
+      "x": 72.922123,
+      "y": 30.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "BRK-0001.step"
+  },
+  "bracket-flange4": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "down",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         4.0,
+         40.0
+        ],
+        "forceKn": 5.2398,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         40.0,
+         4.0
+        ],
+        "forceKn": 5.2398,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         2.2305,
+         2.85
+        ],
+        "bend": 1,
+        "code": "DFM_FLANGE_TOO_SHORT",
+        "message": "bend 1: flange 4.00 mm < 8.40 mm (V=12)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         38.6916,
+         2.85
+        ],
+        "bend": 2,
+        "code": "DFM_FLANGE_TOO_SHORT",
+        "message": "bend 2: flange 4.00 mm < 8.40 mm (V=12)",
+        "severity": "warning"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 0,
+       "order": [],
+       "steps": [],
+       "unchecked": [
+        1,
+        2
+       ]
+      }
+     },
+     "flatArea": 1163.622991,
+     "flatSize": {
+      "x": 40.922123,
+      "y": 30.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "BRK-0001-flange4.step"
+  },
+  "bracket-hole1": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         40.0,
+         20.0
+        ],
+        "forceKn": 5.2398,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         20.0,
+         40.0
+        ],
+        "forceKn": 5.2398,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         48.4611,
+         15.0
+        ],
+        "bend": 1,
+        "code": "DFM_HOLE_NEAR_BEND",
+        "message": "hole 1.01 mm from the tangent line of bend 1; needs 7.00",
+        "severity": "warning"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 2,
+       "order": [
+        1,
+        2
+       ],
+       "steps": [
+        {
+         "bend": 1,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 2,
+         "flip": false,
+         "turned": false
+        }
+       ],
+       "unchecked": []
+      }
+     },
+     "flatArea": 2027.622991,
+     "flatSize": {
+      "x": 72.922123,
+      "y": 30.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "BRK-0001-hole1.step"
+  },
+  "bracket-no-force": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         40.0,
+         20.0
+        ],
+        "forceKn": 5.2398,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         20.0,
+         40.0
+        ],
+        "forceKn": 5.2398,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [],
+      "material": "dc01",
+      "notRun": [
+       {
+        "code": "DFM_TONNAGE",
+        "needs": "check.maxForceKn"
+       }
+      ],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 2,
+       "order": [
+        1,
+        2
+       ],
+       "steps": [
+        {
+         "bend": 1,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 2,
+         "flip": false,
+         "turned": false
+        }
+       ],
+       "unchecked": []
+      }
+     },
+     "flatArea": 2027.622991,
+     "flatSize": {
+      "x": 72.922123,
+      "y": 30.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "BRK-0001.step"
+  },
+  "bracket-norelief": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "down",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         20.0,
+         40.0
+        ],
+        "forceKn": 5.2398,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         40.0,
+         20.0
+        ],
+        "forceKn": 5.2398,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         18.2305,
+         28.5
+        ],
+        "bend": 1,
+        "code": "DFM_RELIEF_MISSING",
+        "message": "bend 1 ends in material: needs a relief \u2265 1 mm wide, \u2265 4 mm deep past the tangent line",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         18.2305,
+         1.5
+        ],
+        "bend": 1,
+        "code": "DFM_RELIEF_MISSING",
+        "message": "bend 1 ends in material: needs a relief \u2265 1 mm wide, \u2265 4 mm deep past the tangent line",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         54.6916,
+         28.5
+        ],
+        "bend": 2,
+        "code": "DFM_RELIEF_MISSING",
+        "message": "bend 2 ends in material: needs a relief \u2265 1 mm wide, \u2265 4 mm deep past the tangent line",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         54.6916,
+         1.5
+        ],
+        "bend": 2,
+        "code": "DFM_RELIEF_MISSING",
+        "message": "bend 2 ends in material: needs a relief \u2265 1 mm wide, \u2265 4 mm deep past the tangent line",
+        "severity": "warning"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 2,
+       "order": [
+        2,
+        1
+       ],
+       "steps": [
+        {
+         "bend": 2,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 1,
+         "flip": false,
+         "turned": false
+        }
+       ],
+       "unchecked": []
+      }
+     },
+     "flatArea": 2036.622991,
+     "flatSize": {
+      "x": 72.922123,
+      "y": 30.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "BRK-0001-norelief.step"
+  },
+  "bracket-sharp": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "reason": "flatmat warned about the flat pattern: SHARP_BEND_ASSUMED_RADIUS",
+     "status": "unknown"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 1.319469,
+       "bendDeduction": 2.680531,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 0.0,
+       "kFactor": 0.42,
+       "kind": "sharp",
+       "outsideSetback": 2.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 1.319469,
+       "bendDeduction": 2.680531,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 0.0,
+       "kFactor": 0.42,
+       "kind": "sharp",
+       "outsideSetback": 2.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         36.0,
+         18.0
+        ],
+        "forceKn": 5.822,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         18.0,
+         36.0
+        ],
+        "forceKn": 5.822,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         16.6597,
+         30.0
+        ],
+        "bend": 1,
+        "code": "DFM_RADIUS_TOO_SMALL",
+        "message": "bend 1: r=0 < 1 mm for dc01",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         16.6597,
+         30.0
+        ],
+        "bend": 1,
+        "code": "DFM_RADIUS_NOT_AIR_BENDABLE",
+        "message": "bend 1: model r=0, air bending in V12 gives ~1.92 mm; the flat size will differ",
+        "severity": "info"
+       },
+       {
+        "at": [
+         49.9792,
+         30.0
+        ],
+        "bend": 2,
+        "code": "DFM_RADIUS_TOO_SMALL",
+        "message": "bend 2: r=0 < 1 mm for dc01",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         49.9792,
+         30.0
+        ],
+        "bend": 2,
+        "code": "DFM_RADIUS_NOT_AIR_BENDABLE",
+        "message": "bend 2: model r=0, air bending in V12 gives ~1.92 mm; the flat size will differ",
+        "severity": "info"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 2,
+       "order": [
+        2,
+        1
+       ],
+       "steps": [
+        {
+         "bend": 2,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 1,
+         "flip": false,
+         "turned": false
+        }
+       ],
+       "unchecked": []
+      }
+     },
+     "flatArea": 1999.168135,
+     "flatSize": {
+      "x": 66.638938,
+      "y": 30.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": [
+      {
+       "code": "SHARP_BEND_ASSUMED_RADIUS",
+       "message": "sharp bends developed with inner radius 0"
+      }
+     ]
+    }
+   },
+   "step": "sharp-bracket"
+  },
+  "bracket-weak-brake": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 2.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         40.0,
+         20.0
+        ],
+        "forceKn": 5.2398,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         20.0,
+         40.0
+        ],
+        "forceKn": 5.2398,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         54.6916,
+         1.5
+        ],
+        "bend": 1,
+        "code": "DFM_TONNAGE",
+        "message": "bend 1: 5 kN > machine 2 kN",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         18.2305,
+         1.5
+        ],
+        "bend": 2,
+        "code": "DFM_TONNAGE",
+        "message": "bend 2: 5 kN > machine 2 kN",
+        "severity": "warning"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 2,
+       "order": [
+        1,
+        2
+       ],
+       "steps": [
+        {
+         "bend": 1,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 2,
+         "flip": false,
+         "turned": false
+        }
+       ],
+       "unchecked": []
+      }
+     },
+     "flatArea": 2027.622991,
+     "flatSize": {
+      "x": 72.922123,
+      "y": 30.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "BRK-0001.step"
+  },
+  "joggle": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 45.0,
+       "bendAllowance": 2.230531,
+       "bendDeduction": 1.083178,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "joggle",
+       "outsideSetback": 1.656854
+      },
+      {
+       "angle": 45.0,
+       "bendAllowance": 2.230531,
+       "bendDeduction": 1.083178,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "joggle",
+       "outsideSetback": 1.656854
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         31.656854,
+         6.313708
+        ],
+        "forceKn": 3.881333,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         6.313708,
+         31.656854
+        ],
+        "forceKn": 3.881333,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         31.1153,
+         0.0
+        ],
+        "bend": 1,
+        "code": "DFM_JOGGLE",
+        "message": "bends 1 and 2: a joggle, offset 3.88 mm, made in one stroke with an offset tool: no press-brake rules for them",
+        "severity": "info"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [],
+       "feasible": true,
+       "nodes": 0,
+       "order": [],
+       "steps": [],
+       "unchecked": [
+        1,
+        2
+       ]
+      }
+     },
+     "flatArea": 1349.221231,
+     "flatSize": {
+      "x": 67.461062,
+      "y": 20.0
+     },
+     "kModel": "K=0.42",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "joggle"
+  },
+  "zigzag": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 3,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 4,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 5,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 6,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 7,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 8,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 9,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 10,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 11,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 12,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 13,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 14,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 15,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 16,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 17,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 18,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 19,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 20,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 21,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 22,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 23,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 24,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         23.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 2,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 3,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 4,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 5,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 6,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 7,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 8,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 9,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 10,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 11,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 12,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 13,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 14,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 15,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 16,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 17,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 18,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 19,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 20,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 21,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 22,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 23,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         23.0
+        ],
+        "forceKn": 4.3665,
+        "id": 24,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         21.561,
+         0.0
+        ],
+        "bend": 1,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 1 and 3 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         44.6829,
+         0.0
+        ],
+        "bend": 2,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 2 and 4 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         67.8049,
+         0.0
+        ],
+        "bend": 3,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 3 and 5 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         90.9269,
+         0.0
+        ],
+        "bend": 4,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 4 and 6 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         114.0488,
+         0.0
+        ],
+        "bend": 5,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 5 and 7 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         137.1708,
+         0.0
+        ],
+        "bend": 6,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 6 and 8 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         160.2927,
+         0.0
+        ],
+        "bend": 7,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 7 and 9 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         183.4147,
+         0.0
+        ],
+        "bend": 8,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 8 and 10 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         206.5366,
+         0.0
+        ],
+        "bend": 9,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 9 and 11 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         229.6586,
+         0.0
+        ],
+        "bend": 10,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 10 and 12 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         252.7806,
+         0.0
+        ],
+        "bend": 11,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 11 and 13 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         275.9025,
+         0.0
+        ],
+        "bend": 12,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 12 and 14 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         299.0245,
+         0.0
+        ],
+        "bend": 13,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 13 and 15 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         322.1464,
+         0.0
+        ],
+        "bend": 14,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 14 and 16 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         345.2684,
+         0.0
+        ],
+        "bend": 15,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 15 and 17 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         368.3903,
+         0.0
+        ],
+        "bend": 16,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 16 and 18 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         391.5123,
+         0.0
+        ],
+        "bend": 17,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 17 and 19 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         414.6343,
+         0.0
+        ],
+        "bend": 18,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 18 and 20 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         437.7562,
+         0.0
+        ],
+        "bend": 19,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 19 and 21 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         460.8782,
+         0.0
+        ],
+        "bend": 20,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 20 and 22 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         484.0001,
+         0.0
+        ],
+        "bend": 21,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 21 and 23 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         507.1221,
+         0.0
+        ],
+        "bend": 22,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 22 and 24 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         379.951,
+         20.0
+        ],
+        "bend": 13,
+        "code": "DFM_TOOL_COLLISION",
+        "message": "bend 13 after bends 14: the part hits the lower beam at 5\u00b0",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         148.732,
+         20.0
+        ],
+        "bend": 14,
+        "code": "DFM_TOOL_COLLISION",
+        "message": "bend 14 after bends 13: the part hits the lower beam at 5\u00b0",
+        "severity": "warning"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [
+        {
+         "angleDeg": 4.736842,
+         "at": [
+          379.951,
+          20.0
+         ],
+         "bend": 13,
+         "done": [
+          14
+         ],
+         "tool": "beam"
+        },
+        {
+         "angleDeg": 4.736842,
+         "at": [
+          148.732,
+          20.0
+         ],
+         "bend": 14,
+         "done": [
+          13
+         ],
+         "tool": "beam"
+        }
+       ],
+       "feasible": false,
+       "nodes": 2000,
+       "order": [
+        24,
+        1,
+        23,
+        2,
+        22,
+        3,
+        21,
+        4,
+        20,
+        5,
+        19,
+        6,
+        18,
+        7,
+        17,
+        8,
+        16,
+        9,
+        10,
+        11,
+        15,
+        12
+       ],
+       "steps": [
+        {
+         "bend": 24,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 1,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 23,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 2,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 22,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 3,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 21,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 4,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 20,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 5,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 19,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 6,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 18,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 7,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 17,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 8,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 16,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 9,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 10,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 11,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 15,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 12,
+         "flip": true,
+         "turned": false
+        }
+       ],
+       "unchecked": []
+      }
+     },
+     "flatArea": 22997.079392,
+     "flatSize": {
+      "x": 574.926985,
+      "y": 40.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 1.5,
+     "warnings": []
+    }
+   },
+   "step": "zigzag"
+  }
+ }
+}

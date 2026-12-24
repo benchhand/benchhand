@@ -65,6 +65,8 @@ def zigzag(bends: int, flat: float) -> Part:
 
 SLOW_SEARCH = zigzag(24, 20.0)
 """Its bend-order search runs to flatmat's limit of 2000 nodes, about 15 s, and finds no order."""
+JOGGLE = Part(t=2.0, width=20.0, flats=(30.0, 3.0, 30.0), bends=((45.0, 2.0), (-45.0, 2.0)))
+"""Two opposite bends 3 mm apart, which flatmat takes for a joggle: one stroke of an offset tool, not the press brake."""
 
 
 def _normal(heading: float) -> Point:

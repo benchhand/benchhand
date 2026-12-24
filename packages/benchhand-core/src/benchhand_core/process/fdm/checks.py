@@ -20,7 +20,7 @@ from benchhand_core.checks.mass import LIMIT_MISSING, MEASUREMENT_MISSING
 from benchhand_core.process.fdm import measured
 from benchhand_core.process.fdm.inputs import Inputs
 from benchhand_core.process.fdm.orientation import oriented_extent
-from benchhand_core.process.fdm.outcome import MACHINE_MISSING, Step, finish, ok, unknown
+from benchhand_core.process.outcome import MACHINE_MISSING, Step, finish, ok, unknown
 
 __all__ = [
     "ENCLOSURE",

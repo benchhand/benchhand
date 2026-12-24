@@ -30,7 +30,7 @@ from typing import Any
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.provider.protocol_schema import KernelPrintReadback, KernelReadbackStatus
 
-from benchhand_core.process.fdm.outcome import Step, finish, unknown
+from benchhand_core.process.outcome import Step, finish, unknown
 
 __all__ = [
     "PRINT_READBACK",

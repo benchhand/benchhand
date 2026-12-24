@@ -22,7 +22,7 @@ from benchhand_core.checks.mass import LIMIT_MISSING, MEASUREMENT_MISSING
 from benchhand_core.process.fdm import measured
 from benchhand_core.process.fdm.inputs import Inputs
 from benchhand_core.process.fdm.judge import Limit, mm, standing
-from benchhand_core.process.fdm.outcome import MACHINE_MISSING, Step, finish, ok, unknown, unknown_of
+from benchhand_core.process.outcome import MACHINE_MISSING, Step, finish, ok, unknown, unknown_of
 from benchhand_core.record.units import Ordering, Unknown
 
 __all__ = [

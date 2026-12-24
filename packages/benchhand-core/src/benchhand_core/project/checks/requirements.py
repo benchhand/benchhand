@@ -33,7 +33,9 @@ ESTABLISHES = {
     "fea.stiffness": "displacement",
 }
 # The checks that establish no quantity.
-ESTABLISHES_NOTHING = frozenset({"readback", "features_present", "drawing.sheet", "cad.document"})
+ESTABLISHES_NOTHING = frozenset(
+    {"readback", "features_present", "drawing.sheet", "cad.document", "sheet.unfold"}
+)
 # The scalar quantities, with the dimensions their limit's unit may have. The others are predicates: the check's own
 # pass is the criterion, and a limit has nothing to bound.
 SCALAR_DIMENSIONS = {

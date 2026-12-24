@@ -4,7 +4,7 @@
   "title": "SheetProcess",
   "description": "Provisional: the sheet process plugin's press brake, material sub-table and part hints (design-v8.7 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "examples": [
     {
       "punch": "straight-88",
@@ -205,9 +205,10 @@
           "maximum": 2
         },
         "k_by_r_over_t": {
-          "description": "K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t",
+          "description": "K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t; at most 64 points, the most a cad-app/unfold kTable takes",
           "type": "array",
           "minItems": 1,
+          "maxItems": 64,
           "items": {
             "$ref": "#/$defs/SheetKPoint"
           }

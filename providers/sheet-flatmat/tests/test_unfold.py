@@ -20,7 +20,7 @@ import flatmat.model
 import pytest
 from benchhand_provider import contract
 from conftest import call
-from parts import Part, box, folded, sphere, stepped_plate, wedge, write_step
+from parts import JOGGLE, Part, box, folded, sphere, stepped_plate, wedge, write_step
 
 K = 0.44
 L_PART = Part(t=2.0, width=20.0, flats=(31.0, 31.0), bends=((90.0, 2.0),))
@@ -122,7 +122,7 @@ def test_a_sharp_bend_carries_flatmats_warning_and_is_unknown_not_a_pass(kit, tm
 
 
 def test_two_opposite_bends_close_together_are_a_joggle(kit, tmp_path: Path) -> None:
-    joggle = Part(t=2.0, width=20.0, flats=(30.0, 3.0, 30.0), bends=((45.0, 2.0), (-45.0, 2.0)))
+    joggle = JOGGLE
     message, _ = call(kit, {"step": str(write_step(folded(joggle), tmp_path / "joggle.step"))})
     result = _result(message)
     assert result["coverage"] == {"status": "pass"}

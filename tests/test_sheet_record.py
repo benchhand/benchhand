@@ -9,7 +9,8 @@ the project loaders, its ``[hints.sheet]`` and ``[dc01.sheet]`` tables and its m
 breaks its contract is a ``record.schema`` finding at the field. The press brake's own rules are
 ``packages/benchhand-core/tests/machines/test_sheet_machines.py``.
 
-Not here: the sheet checks, the unfold and the bend plan. The plugin that makes them is M3.25."""
+``sheet-box`` (M3.25) is the fixture whose bends no press-brake order clears. Not here: the sheet checks, the unfold and
+the bend plan, which are ``packages/benchhand-core/tests/process/test_sheet.py``."""
 
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.settings import load_project_settings
 
 BRACKET = Path(__file__).resolve().parent / "fixtures" / "sheet-bracket"
+BOX = Path(__file__).resolve().parent / "fixtures" / "sheet-box"
 PART_FILE = "parts/BRK-0001/part.toml"
 MATERIALS_FILE = "materials.toml"
 
@@ -50,6 +52,24 @@ def test_sheet_bracket_loads_and_validates() -> None:
     ]
 
     assert [(each.path, each.findings) for each in loaded if each.findings or each.model is None] == []
+
+
+def test_sheet_box_loads_and_validates_as_a_1_5_mm_dc01_part_on_the_same_press_brake() -> None:
+    loaded: list[load.Loaded[Any]] = [
+        load.load_part(BOX, "BOX-0001"),
+        load.load_materials(BOX),
+        load.load_machines(BOX),
+        load.load_flow(BOX),
+        load_assembly(BOX),
+        load_project_settings(BOX),
+    ]
+
+    assert [(each.path, each.findings) for each in loaded if each.findings or each.model is None] == []
+    part = loaded[0].model
+    assert part is not None and part.hints is not None
+    assert (part.process, part.material) == ("sheet", "dc01")
+    assert part.hints.sheet == SheetHints(punch="straight-88", die="v12")
+    assert (BOX / "machines.toml").read_bytes() == (BRACKET / "machines.toml").read_bytes()
 
 
 def test_sheet_bracket_is_a_2_mm_dc01_part_hinted_to_the_punch_and_die_of_brake_a() -> None:

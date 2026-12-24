@@ -3,10 +3,11 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Shared setup of the build-check tests: the lamp-fdm fixture's parts and assembly through the production loaders, a
-flow file from TOML text, and a stub FDM process that expects two checks of each of its parts."""
+flow file from TOML text, a stub FDM process that expects two checks of each of its parts, and a fresh build tree."""
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 from benchhand_contracts.models.project.flow_schema import FlowFile
@@ -64,3 +65,10 @@ def fdm_registry() -> CheckRegistry:
         return dict.fromkeys(["fdm.enclosure", "fdm.min_feature"])
 
     return CheckRegistry(processes={"fdm": expects})
+
+
+def fresh_tree(root: Path) -> Path:
+    """A build tree for one run: ``root`` itself, made when missing, while it holds nothing, else a new folder in it.
+    The run writes each output create-only, as into a job's fresh directory, so a second run needs a tree of its own."""
+    root.mkdir(parents=True, exist_ok=True)
+    return root if not any(root.iterdir()) else Path(tempfile.mkdtemp(dir=root))
