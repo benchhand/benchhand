@@ -1,0 +1,262 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Explorations: one design question explored over rounds, ``explorations/EX-nnn-<slug>/`` at the project root
+(proposal "Exploration history on the Design page", 2026-12-24, §1; bead bhn-bn3w.9.27, M6.10a).
+
+- **The files.** ``exploration.toml`` (contract ``project/exploration``) and one ``round-NN.toml`` per round
+  (``project/exploration-round``) are project files a loader reads. Any ``round-*.toml`` of a folder is one, so a
+  misnamed round is judged, never left out: its key is what its name holds, and the ``schema`` check fails it with
+  ``exploration.round_number``. The concepts' images are ``sketches/<name>.png``, ``.jpg``, ``.jpeg`` or ``.webp``
+  in the same folder: source, not project files.
+- **Keys.** The folder's name gives the key: ``EX-nnn`` for a folder named ``EX-nnn`` or ``EX-nnn-<slug>``, and the
+  whole name for any other, which the ``schema`` check fails with ``exploration.folder_name``. A round is
+  ``<key>/<NN>``.
+- **Sketches** are read with no link followed, at most :data:`SKETCH_CAP_BYTES` of each, and judged by their first
+  bytes: a PNG, JPEG or WebP signature. SVG is never one, as it can carry script.
+- **Totals** are never stored. :func:`concept_total` derives one from a concept's scores, and a concept that lacks
+  any criterion's score has none: it is incomplete, never a total that counts the gap as 0."""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from benchhand_contracts.models.project.exploration_round_schema import RoundFile
+from benchhand_contracts.models.project.exploration_schema import ExplorationFile
+
+from benchhand_core.project.load import CONTRACTS, FileKind, Loaded, load_toml
+from benchhand_core.project.source_read import (
+    LinkedFolder,
+    Moved,
+    TooLarge,
+    Unreadable,
+    load,
+    project_root,
+)
+
+EXPLORATIONS_DIR = "explorations"
+EXPLORATION_FILE = "exploration.toml"
+SKETCHES_DIR = "sketches"
+SKETCH_CAP_BYTES = 2 * 1024 * 1024
+"""The most bytes of one sketch: past it, ``exploration.sketch_too_large``."""
+DEFAULT_SCALE = 5
+EXPLORATION = FileKind(CONTRACTS + "exploration.schema.json", ExplorationFile)
+ROUND = FileKind(CONTRACTS + "exploration-round.schema.json", RoundFile)
+
+SKETCH_MISSING = "exploration.sketch_missing"
+SKETCH_OUTSIDE = "exploration.sketch_outside"
+SKETCH_TYPE = "exploration.sketch_type"
+SKETCH_TOO_LARGE = "exploration.sketch_too_large"
+
+_ROUND_FILE = re.compile(r"^round-(?P<number>.+)\.toml$")
+_ROUND_NUMBER = re.compile(r"^(0[1-9]|[1-9][0-9])$")
+_FOLDER = re.compile(r"^(?P<key>EX-[0-9]{3})(-[a-z0-9][a-z0-9-]*)?$")
+_SKETCH = re.compile(r"^sketches/[a-z0-9][a-z0-9_-]*\.(png|jpg|jpeg|webp)$")
+_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")
+
+
+def exploration_path(relative: str) -> tuple[str, str | None] | None:
+    """The folder and round of the project file ``relative``: ``(folder, None)`` for an ``exploration.toml``,
+    ``(folder, NN)`` for a ``round-NN.toml``, whatever ``NN`` holds, and ``None`` for any other path."""
+    parts = relative.split("/")
+    if len(parts) != 3 or parts[0] != EXPLORATIONS_DIR:
+        return None
+    if parts[2] == EXPLORATION_FILE:
+        return parts[1], None
+    found = _ROUND_FILE.match(parts[2])
+    return None if found is None else (parts[1], found["number"])
+
+
+def is_exploration_file(relative: str) -> bool:
+    return exploration_path(relative) is not None
+
+
+def is_sketch_path(relative: str) -> bool:
+    """Whether ``relative`` is where a concept's sketch can be, ``explorations/<folder>/sketches/<name>``, or a
+    folder's ``sketches`` itself, which matters only when it is a link."""
+    parts = relative.split("/")
+    if len(parts) < 3 or parts[0] != EXPLORATIONS_DIR:
+        return False
+    rest = "/".join(parts[2:])
+    return rest == SKETCHES_DIR or _SKETCH.match(rest) is not None
+
+
+def folder_key(folder: str) -> str:
+    """The key of the exploration in ``explorations/<folder>/``: its ``EX-nnn``, or the whole name when the name
+    isn't ``EX-nnn-<slug>``."""
+    found = _FOLDER.match(folder)
+    return folder if found is None else found["key"]
+
+
+def folder_named(folder: str) -> bool:
+    """Whether ``folder`` is named as an exploration's folder is, ``EX-nnn`` or ``EX-nnn-<slug>``."""
+    return _FOLDER.match(folder) is not None
+
+
+def round_number(number: str) -> int | None:
+    """The round a file name's ``NN`` gives, 1 to 99 in two digits, or ``None`` for any other ``NN``."""
+    return int(number) if _ROUND_NUMBER.match(number) else None
+
+
+def round_file(folder: str, number: str) -> str:
+    return f"{EXPLORATIONS_DIR}/{folder}/round-{number}.toml"
+
+
+def exploration_file(folder: str) -> str:
+    return f"{EXPLORATIONS_DIR}/{folder}/{EXPLORATION_FILE}"
+
+
+def sketch_names(document: Mapping[str, Any]) -> list[str]:
+    """The sketch paths a round's document names, each once, in order; one the contract refuses names nothing."""
+    concepts = document.get("concepts")
+    found: list[str] = []
+    for concept in concepts if isinstance(concepts, list) else ():
+        sketch = concept.get("sketch") if isinstance(concept, Mapping) else None
+        if isinstance(sketch, str) and _SKETCH.match(sketch) and sketch not in found:
+            found.append(sketch)
+    return found
+
+
+def sketch_digests(folder: str, document: Mapping[str, Any], capture: Mapping[str, bytes]) -> dict[str, str]:
+    """The sha256 of each sketch a round of ``explorations/<folder>/`` names that ``capture`` holds, by its path in
+    the folder."""
+    digests: dict[str, str] = {}
+    for sketch in sketch_names(document):
+        path = f"{EXPLORATIONS_DIR}/{folder}/{sketch}"
+        if path in capture:
+            digests[sketch] = hashlib.sha256(capture[path]).hexdigest()
+    return digests
+
+
+@dataclass(frozen=True)
+class LoadedExploration:
+    """One folder of ``explorations/``: its ``exploration.toml``, its rounds by the ``NN`` of their names in name
+    order, and what each sketch a round names is, by its path in the folder: ``None`` when it is a PNG, JPEG or
+    WebP of at most :data:`SKETCH_CAP_BYTES`, else the code that says why not."""
+
+    folder: str
+    file: Loaded[ExplorationFile]
+    rounds: tuple[tuple[str, Loaded[RoundFile]], ...]
+    sketches: Mapping[str, str | None]
+
+    @property
+    def key(self) -> str:
+        return folder_key(self.folder)
+
+    @property
+    def scale(self) -> int:
+        model = self.file.model
+        return DEFAULT_SCALE if model is None or model.scale is None else model.scale
+
+
+def load_exploration(root: Path, folder: str, names: Sequence[str]) -> LoadedExploration:
+    """The folder ``explorations/<folder>`` below ``root``, whose entries are ``names``. A missing
+    ``exploration.toml`` is its loader's ``record.missing``."""
+    rounds = tuple(
+        (found["number"], load_toml(root, round_file(folder, found["number"]), ROUND))
+        for name in sorted(names)
+        if (found := _ROUND_FILE.match(name)) is not None
+    )
+    sketches: dict[str, str | None] = {}
+    for _, loaded in rounds:
+        for sketch in sketch_names(loaded.document or {}):
+            sketches.setdefault(sketch, None)
+    return LoadedExploration(
+        folder,
+        load_toml(root, exploration_file(folder), EXPLORATION),
+        rounds,
+        _judge_sketches(root, folder, sketches),
+    )
+
+
+def _judge_sketches(root: Path, folder: str, sketches: dict[str, str | None]) -> dict[str, str | None]:
+    if not sketches:
+        return sketches
+    try:
+        with project_root(root) as fd:
+            return {sketch: _sketch_code(fd, f"{EXPLORATIONS_DIR}/{folder}/{sketch}") for sketch in sketches}
+    except Unreadable:
+        return dict.fromkeys(sketches, SKETCH_MISSING)
+
+
+def _sketch_code(root: int, path: str) -> str | None:
+    """Why the sketch at ``path`` isn't one, or ``None``: a link on the way or at the file is outside the folder."""
+    try:
+        entry = load(root, path, SKETCH_CAP_BYTES)
+    except LinkedFolder:
+        return SKETCH_OUTSIDE
+    except TooLarge:
+        return SKETCH_TOO_LARGE
+    except Unreadable as refused:
+        return SKETCH_OUTSIDE if _looped(refused) else SKETCH_MISSING
+    except Moved:
+        return SKETCH_MISSING
+    if entry is None:
+        return SKETCH_MISSING
+    if entry.kind == "link":
+        return SKETCH_OUTSIDE
+    if entry.kind != "file" or not is_image(entry.data):
+        return SKETCH_TYPE
+    return None
+
+
+def _looped(refused: Unreadable) -> bool:
+    cause = refused.__cause__
+    return isinstance(cause, OSError) and cause.errno == errno.ELOOP
+
+
+def is_image(data: bytes) -> bool:
+    """Whether ``data`` starts as a PNG, a JPEG or a WebP does."""
+    if data.startswith(_SIGNATURES):
+        return True
+    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+
+
+@dataclass(frozen=True)
+class Total:
+    """A concept's weighted total, as a percentage, or ``None`` when it is incomplete: ``scored`` of the round's
+    ``of`` criteria have a score. A round with no criteria has no total either, with ``of`` 0."""
+
+    percent: float | None
+    scored: int
+    of: int
+
+
+def concept_total(scores: Mapping[str, int], criteria: Sequence[tuple[str, int]], scale: int) -> Total:
+    """The total of a concept with ``scores`` by criterion id, in a round whose ``criteria`` are ``(id, weight)``
+    pairs, on a scale of 0 to ``scale``: the sum over criteria of weight × score ÷ scale, divided by the sum of the
+    weights, as a percentage. One criterion without a score leaves it incomplete, never counted as 0."""
+    scored = [criterion for criterion, _ in criteria if criterion in scores]
+    if not criteria or len(scored) < len(criteria):
+        return Total(None, len(scored), len(criteria))
+    weighted = sum(weight * scores[criterion] for criterion, weight in criteria)
+    weights = sum(weight for _, weight in criteria)
+    return Total(100 * weighted / (scale * weights), len(criteria), len(criteria))
+
+
+__all__ = [
+    "DEFAULT_SCALE",
+    "EXPLORATION",
+    "EXPLORATIONS_DIR",
+    "ROUND",
+    "SKETCH_CAP_BYTES",
+    "LoadedExploration",
+    "Total",
+    "concept_total",
+    "exploration_path",
+    "folder_key",
+    "folder_named",
+    "is_exploration_file",
+    "is_image",
+    "is_sketch_path",
+    "load_exploration",
+    "round_number",
+    "sketch_digests",
+]

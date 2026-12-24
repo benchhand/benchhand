@@ -132,6 +132,7 @@ from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks
 from benchhand_core.project.drafts import captured_project_id, draft_captured
 from benchhand_core.project.entities import Unrepresentable, is_project_file, project_view
+from benchhand_core.project.explorations import is_sketch_path
 from benchhand_core.project.git_locks import (
     HEAD_LOCK,
     INDEX_LOCK,
@@ -804,11 +805,12 @@ class _Save:
     def _judged(
         self, source: _Source
     ) -> tuple[dict[str, ResolvedMachine], list[Finding], tuple[CheckResult, ...]]:
-        """The machines the project uses and the save checks, both over the captured project files."""
-        files = {path: source[path] for path in source if is_project_file(path)}
+        """The machines the project uses and the save checks, both over the captured project files and the
+        rounds' sketches, a sketch the capture holds as a link a link there too."""
+        files = {path: source[path] for path in source if is_project_file(path) or is_sketch_path(path)}
         machines: dict[str, ResolvedMachine] = {}
         findings: list[Finding] = list(self.library.findings)
-        with project_view(files) as root:
+        with project_view(files, source.links.intersection(files)) as root:
             if isinstance(root, Unrepresentable):
                 raise _Refused(root.findings[0])
             view = load_machine_view(root)

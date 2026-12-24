@@ -28,6 +28,7 @@ from benchhand_contracts.models.project.requirements_schema import RequirementsF
 from pydantic import BaseModel, ValidationError
 
 from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.explorations import EXPLORATIONS_DIR, LoadedExploration, load_exploration
 from benchhand_core.project.load import (
     DECISIONS_DIR,
     Loaded,
@@ -59,8 +60,9 @@ class LoadedProject:
     flow: Loaded[FlowFile]
     assembly: Loaded[AssemblyFile]
     decisions: tuple[Loaded[DecisionFile], ...]
+    explorations: tuple[LoadedExploration, ...] = ()
     unlisted: Mapping[str, str] = field(default_factory=dict)
-    """Each optional folder, ``parts`` or ``decisions``, that exists and couldn't be listed, with the error's name,
+    """Each optional folder, ``parts``, ``decisions``, ``explorations`` or one of its folders, that exists and couldn't be listed, with the error's name,
     such as ``EACCES``: what it holds isn't known, and it reads as empty above."""
 
     def files(self) -> Iterator[Loaded[Any]]:
@@ -76,6 +78,9 @@ class LoadedProject:
             self.assembly,
         )
         yield from self.decisions
+        for exploration in self.explorations:
+            yield exploration.file
+            yield from (loaded for _, loaded in exploration.rounds)
 
 
 def load_project(root: Path) -> LoadedProject:
@@ -94,8 +99,21 @@ def load_project(root: Path) -> LoadedProject:
         flow=_optional(load_flow(root), FlowFile),
         assembly=_optional(load_assembly(root), AssemblyFile),
         decisions=tuple(load_decision(root, f"{DECISIONS_DIR}/{name}") for name in decisions),
+        explorations=_explorations(root, unlisted),
         unlisted=unlisted,
     )
+
+
+def _explorations(root: Path, unlisted: dict[str, str]) -> tuple[LoadedExploration, ...]:
+    """Each folder of ``explorations/``, with the files it lists."""
+    folders = _names(root, EXPLORATIONS_DIR, lambda entry: entry.is_dir(), unlisted)
+    found = []
+    for folder in folders:
+        relative = f"{EXPLORATIONS_DIR}/{folder}"
+        found.append(
+            load_exploration(root, folder, _names(root, relative, lambda entry: entry.is_file(), unlisted))
+        )
+    return tuple(found)
 
 
 def _names(root: Path, folder: str, wanted: Callable[[Path], bool], unlisted: dict[str, str]) -> list[str]:

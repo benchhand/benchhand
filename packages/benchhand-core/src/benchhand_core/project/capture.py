@@ -12,8 +12,9 @@ bead bhn-gp6tx.4).
   submodule) of either tree is never in the set, so a tree built on H0 keeps it. The current rules
   come from the very bytes of ``benchhand.toml`` that are staged, read once.
 - **Source** is the authored files of §1's tree, the *named paths*: the project files, ``decisions/DR-*.md``,
-  ``assembly/*.toml``, each part's ``part.toml``, ``model.py`` or STEP, the rule lists and the ``[build.inputs]``
-  files. *Glob matches* add ``lib/**``, ``assets/**`` and the ``[source] extra`` globs. ``.benchhand/``,
+  ``explorations/*/exploration.toml`` and ``round-*.toml``, ``assembly/*.toml``, each part's ``part.toml``,
+  ``model.py`` or STEP, the rule lists and the ``[build.inputs]`` files. *Glob matches* add ``lib/**``,
+  ``assets/**``, ``explorations/**`` (a round's sketches) and the ``[source] extra`` globs. ``.benchhand/``,
   ``exports/``, a nested ``.git`` and OS or editor junk (:func:`~benchhand_core.record.ignore.is_junk`) are never
   source.
 - **Ignore rules [INV-10].** A named path is captured whatever the repository's ignore rules say, and each one a
@@ -64,6 +65,7 @@ from benchhand_contracts.models.config.benchhand_schema import BuildSettings, So
 from pygit2.enums import FileMode
 
 from benchhand_core.project.entities import is_project_file
+from benchhand_core.project.explorations import is_sketch_path
 from benchhand_core.project.read import TOML_CAP_BYTES
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.source_read import (
@@ -120,6 +122,8 @@ _NAMED_FILES = (
 )
 _NAMED_GLOBS = (
     "decisions/DR-*.md",
+    "explorations/*/exploration.toml",
+    "explorations/*/round-*.toml",
     "assembly/*.toml",
     "parts/*/part.toml",
     "parts/*/model.py",
@@ -127,8 +131,15 @@ _NAMED_GLOBS = (
     "rules/*.cel.toml",
     "rules/*.celbundle.json",
 )
-_TEXT_GLOBS = ("decisions/DR-*.md", "assembly/*.toml", "parts/*/part.toml", "rules/*.cel.toml")
-_SOURCE_GLOBS = ("lib/**", "assets/**")
+_TEXT_GLOBS = (
+    "decisions/DR-*.md",
+    "explorations/*/exploration.toml",
+    "explorations/*/round-*.toml",
+    "assembly/*.toml",
+    "parts/*/part.toml",
+    "rules/*.cel.toml",
+)
+_SOURCE_GLOBS = ("lib/**", "assets/**", "explorations/**")
 _NOT_SOURCE = frozenset({".benchhand", "exports"})  # first segments: local state and release zips (§1)
 _GIT = ".git"
 _SEARCH = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -529,21 +540,28 @@ class _Reading(_Capture):
                 raise _Refused(_link_refused(path, "a project file"))
             self.held.add(path)
             self.links.add(path)
+            if is_sketch_path(path):
+                self._keep(path, entry.data)
             return _Staged(CapturedFile(pygit2.hash(entry.data), FileMode.LINK), entry.stamp)
         if entry.kind != "file":
             return _Staged(None, entry.stamp)
         self.held.add(path)
-        if is_project_file(path):
-            self.total += len(entry.data)
-            if self.total > PROJECT_FILES_CAP:
-                raise _Refused(_files_too_large())
-            self.kept[path] = entry.data
+        if is_project_file(path) or is_sketch_path(path):
+            self._keep(path, entry.data)
         return _Staged(CapturedFile(pygit2.hash(entry.data), FileMode.BLOB), entry.stamp)
+
+    def _keep(self, path: str, data: bytes) -> None:
+        """Keep ``data``, the bytes of a project file or of a sketch, whose digest a round's entity holds."""
+        self.total += len(data)
+        if self.total > PROJECT_FILES_CAP:
+            raise _Refused(_files_too_large())
+        self.kept[path] = data
 
 
 def _wanted(path: str, rules: tuple[SourceRules, ...]) -> bool:
-    """Whether a read of the project files reads ``path``: a project file, or a ``[build.inputs]`` file."""
-    return is_project_file(path) or any(path in r.inputs for r in rules)
+    """Whether a read of the project files reads ``path``: a project file, a sketch, whose digest a round's entity
+    holds, or a ``[build.inputs]`` file."""
+    return is_project_file(path) or is_sketch_path(path) or any(path in r.inputs for r in rules)
 
 
 def _link_refused(path: str, what: str) -> Finding:

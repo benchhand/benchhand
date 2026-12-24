@@ -13,7 +13,8 @@ after a library edit, the save is a patch with the reason ``machine.changed``.
 **The comparison.** Source is compared by the manifest's ``source`` table, the sha256 of every captured file, and
 machines by its ``machines`` table, the sha256 of every snapshot. A change is classified twice over: the entity
 documents give each entity added, removed or changed, field by field, and the files that hold no entity (any file
-below ``parts/<PN>/`` but its ``part.toml``, such as its model or a STEP however deep, ``lib/**``, ``assets/**``, a
+below ``parts/<PN>/`` but its ``part.toml``, such as its model or a STEP however deep, ``lib/**``, ``assets/**``,
+a sketch or any other file of ``explorations/**``, a
 ``[build.inputs]`` file, ``benchhand.toml``, ``spec.md``, the rule lists) give their own rows. A file that is both
 a ``[build.inputs]`` file and a file below a part's folder takes both rows. A project file whose bytes changed
 while its entities didn't is a patch, ``semver.format_changed``. Documents and fields are compared by their
@@ -105,6 +106,7 @@ from pydantic import TypeAdapter, ValidationError
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.entities import is_project_file
 from benchhand_core.project.entity_documents import HINTS
+from benchhand_core.project.explorations import EXPLORATIONS_DIR
 from benchhand_core.project.manifest import ENTITIES_DIR, DerivedVersion
 from benchhand_core.project.placement import Fit, Placements, Sources, placements
 from benchhand_core.project.settings import CONFIG_FILE
@@ -142,6 +144,7 @@ VERSION_TOO_LONG = "save.version_too_long"
 PREVIOUS_DAMAGED = "save.previous_damaged"
 ENTITIES_DAMAGED = "version.entities_damaged"
 MACHINE_CHANGED = "machine.changed"
+EXPLORATION_CHANGED = "exploration.changed"
 CAPABILITY_NOT_ASSESSED = "semver.capability_not_assessed"
 FIRST_VERSION = "0.1.0"
 PROJECT = "."
@@ -280,6 +283,8 @@ _KINDS: Mapping[str, _Kind] = {
     "stage": _same(_Op("semver.flow_changed", PATCH)),
     "transition": _same(_Op("semver.flow_changed", PATCH)),
     "flow": _same(_Op("semver.flow_changed", PATCH)),
+    "exploration": _same(_Op(EXPLORATION_CHANGED, PATCH)),
+    "round": _same(_Op(EXPLORATION_CHANGED, PATCH)),
 }
 _UNKNOWN_KIND = _Kind(
     _Op("semver.entity_added", MINOR),
@@ -301,6 +306,7 @@ _ASSET = _Op("semver.asset_changed", MINOR)
 _SETTINGS = _Op("semver.settings_changed", PATCH)
 _SPEC = _Op("semver.spec_changed", PATCH)
 _RULES = _Op("semver.flow_changed", PATCH)
+_EXPLORATION = _Op(EXPLORATION_CHANGED, PATCH)
 _FILE = _Op("semver.file_changed", MINOR)
 _FORMAT = _Op("semver.format_changed", PATCH)
 _PART_FILES = frozenset({"parameter", "input"})
@@ -1152,6 +1158,8 @@ def _file(reasons: _Reasons, touched: _Touched, path: str) -> None:
         reasons.add(_ASSET, path)
     elif top == "rules":
         reasons.add(_RULES, path)
+    elif top == EXPLORATIONS_DIR:
+        reasons.add(_EXPLORATION, path)
     else:
         reasons.add(_FILE, path)
 

@@ -15,6 +15,7 @@ import math
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+from benchhand_core.project.checks.explorations import exploration_schema_issues
 from benchhand_core.project.checks.loaded import LoadedProject
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, Issue, issue
 from benchhand_core.project.load import Loaded, part_file
@@ -28,6 +29,7 @@ def schema_issues(project: LoadedProject) -> list[Issue]:
         found.extend(_parameter_issues(pn, part))
         found.extend(_load_case_issues(pn, part))
     found.extend(_mount_issues(project.assembly))
+    found.extend(exploration_schema_issues(project))
     return found
 
 
