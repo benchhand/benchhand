@@ -232,7 +232,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     kept = result["payload"]["result"]
     assert kept["status"] == "ok", kept
     payload = kept["payload"]
-    assert (payload["job_id"], payload["version"], payload["assembly"]) == (job_id, server.version, "not_run")
+    assert (payload["job_id"], payload["version"], payload["assembly"]) == (job_id, server.version, "built")
     assert {row["state"] for row in payload["parts"]} == {"built"}
     assert [f["code"] for f in kept["findings"]] == ["output.missing"], kept["findings"]
     job = server.job_dir(job_id)
@@ -241,8 +241,12 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     assert (receipt["job_id"], receipt["recipe"]["version_commit"]) == (job_id, payload["version_commit"])
     assert [(row["role"], row["producer"]) for row in receipt["outputs"]] == [
         *((f"step/{pn}.step", PROVIDER) for pn in MADE),
+        ("step/product.step", PROVIDER),
+        ("viewer/product.glb", PROVIDER),
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
     ]
+    assert (job / "step" / "product.step").read_bytes() == b"productStep of assembly\n"
+    assert (job / "viewer" / "product.glb").read_bytes() == b"productGlb of assembly\n"
     for pn in MADE:
         assert (
             job / "step" / f"{pn}.step"

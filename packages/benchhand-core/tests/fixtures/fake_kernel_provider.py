@@ -10,8 +10,11 @@ and a model with its build item) whose model metadata, says ``<format> of <pn>``
 ``mass_props`` works until the host cancels it. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
 the part's STEP, whose text is ``STEP of <pn>``, its GLB, features and build record at the request's destinations
 and lists each under its role, except a part whose parameters hold ``fail = true``, which fails with
-``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). It reads no geometry: what a test checks is that the request
-reached it as the host built it. The provider's name is its first argument, ``kernel-build123d`` when it has none.
+``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). An ``assemble`` stage reads each geometry file once and fails
+with ``kernel.geometry_mismatch`` unless its sha256 is the one named, then writes each model's four files, whose text
+is ``<output> of <model>``, at the request's destinations and lists each under its role. It reads no other geometry:
+what a test checks is that the request reached it as the host built it. The provider's name is its first argument,
+``kernel-build123d`` when it has none.
 Its second argument, when given, is a way its ``kernel/build`` reply is wrong, for the host's checks of it:
 ``empty-step``, each STEP with no bytes; ``step-elsewhere``, each STEP written and listed at another name in the
 part's folder; ``two-rows``, a failing row beside each passing one."""
@@ -25,6 +28,7 @@ import struct
 import sys
 import zipfile
 from pathlib import Path
+from typing import Any
 
 from benchhand_contracts.models.provider.protocol_schema import Status
 from benchhand_provider import (
@@ -132,7 +136,10 @@ _ROLES = (("step", "model/step"), ("glb", "model/gltf-binary"), ("features", "ap
 
 @provider.hook("kernel", "build")
 def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
-    assert isinstance(params.input, dict) and params.input["stage"] == "parts"
+    assert isinstance(params.input, dict)
+    if params.input["stage"] == "assemble":
+        return assemble(params.input, ctx)
+    assert params.input["stage"] == "parts"
     rows, artifacts = [], []
     for part in params.input["parts"]:
         pn, outputs = part["pn"], part["outputs"]
@@ -157,6 +164,42 @@ def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
             rows.append({"pn": pn, "status": "fail", "error": error, "warnings": []})
     kernel = {**KERNEL, "name": NAME.removeprefix("kernel-")}
     output = {"stage": "parts", "kernel": kernel, "parts": rows}
+    return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=output)
+
+
+_ASSEMBLED = (
+    ("productStep", "product-step", "model/step"),
+    ("sceneStep", "scene-step", "model/step"),
+    ("productGlb", "product-glb", "model/gltf-binary"),
+    ("sceneGlb", "scene-glb", "model/gltf-binary"),
+)
+
+
+def assembled_text(key: str, model: str) -> bytes:
+    """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text."""
+    return f"{key} of {model}\n".encode()
+
+
+def assemble(stage: dict[str, Any], ctx: Context) -> HookResultBase:
+    """The ``assemble`` stage: each geometry file read once and checked against its sha256, as the real provider
+    does, then each model's four files written at the request's destinations and listed under their roles."""
+    for part in stage["geometry"]:
+        for kind in ("step", "glb"):
+            ref = part[kind]
+            if hashlib.sha256(Path(ref["path"]).read_bytes()).hexdigest() != ref["sha256"]:
+                reason = f"kernel.geometry_mismatch: {part['pn']}'s {kind} isn't the bytes named"
+                return HookResultBase(coverage=Coverage(status=Status.fail, reason=reason), artifacts=[])
+    models, artifacts = [], []
+    for outputs in stage["outputs"]:
+        files = []
+        for key, role, media in _ASSEMBLED:
+            data = assembled_text(key, outputs["model"])
+            name = Path(outputs[key]).relative_to(ctx.out_dir).as_posix()
+            artifacts.append(ctx.write_artifact(name, data, media, role))
+            files.append({"path": outputs[key], "sha256": hashlib.sha256(data).hexdigest()})
+        models.append({"model": outputs["model"], "files": files})
+    kernel = {**KERNEL, "name": NAME.removeprefix("kernel-")}
+    output = {"stage": "assemble", "kernel": kernel, "models": models}
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=output)
 
 
