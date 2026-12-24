@@ -34,6 +34,19 @@ Bead bhn-ni4ib.13. Design-v8.7 §5 Build, §6 Motion sweeps, §9 (Not cached) an
 
 Test paths are under `packages/benchhand-core/tests/`. The fail-on-old runs copied the new test modules into a scratch worktree of origin/main; the only change there was a stand-in for the `KernelSweep` import, which main lacks. Each failure was an assertion, or a read of the first sweep where main sent none.
 
+## Review round 1 (fix1)
+
+PR #1219's review (r1) found five P1s and a P2. Each fix has a regression; the column says what it gave on the reviewed head 11e22108, in a scratch worktree with the new tests copied in.
+
+| Fix | Test | On 11e22108 |
+|---|---|---|
+| A hook whose coverage isn't `pass` credits no side: `unknown` with `sweep.not_run`, its reason in the message and `kernel.coverage_unknown` in the report | `api/test_build_tools.py::test_a_sweep_reply_whose_coverage_is_unknown_credits_no_side_and_keeps_its_reason`; in process, `kernel/test_build_sweep.py::test_a_sweep_whose_hook_coverage_is_unknown_gives_no_output_and_keeps_the_reason` | fails (both sides pass 45 deg) |
+| A `pass` or `fail` on fewer poses than the kernel takes (nominal, every whole 1 deg or 1 mm step, the end) is `sweep.reply_inconsistent`; both fixture providers report that count | `kernel/test_build_sweep.py::test_a_pass_on_fewer_poses_than_its_travel_takes_is_never_credited` (1 and 45 samples; 46 is the control); the zero-travel, one-sample boundary is `checks/test_sweep.py::test_a_side_with_no_travel_to_sweep_passes_with_a_travel_of_zero_on_its_one_pose_at_nominal` | fails (1 and 45 pass) |
+| The raw sweep output is judged by the generated JSON Schema before the model reads it | `api/test_build_tools.py::test_a_travel_the_sweeper_sends_as_a_json_true_is_never_read_as_one_degree` (1.0 is the control); in process, `kernel/test_build_sweep.py::test_a_raw_sweep_output_is_judged_by_its_schema_before_its_model_reads_it` | fails (`true` passes as 1 deg) |
+| Each `left_out` row must be a fit row the request sent, whole | `kernel/test_build_sweep.py::test_a_side_that_leaves_out_a_region_the_request_never_gave_is_never_credited` | fails (high passes) |
+| The sweep's inputs, the assembly's files and `interfaces.toml`, are read before and after the record and must be the manifest's bytes; the scene is read again after it is loaded | `kernel/test_build_job.py::test_a_staged_range_replaced_after_the_job_opens_is_never_swept_under_the_version_s_receipt`, `::test_a_placement_changed_between_the_record_and_the_assembly_s_read_is_refused_not_swept` | fail (swept, with a receipt) |
+| The fit rows stop one past the contract's cap | `checks/test_sweep.py::test_an_interface_between_two_parts_placed_2500_times_each_stops_one_past_the_fit_cap` | fails (6,250,000 rows), with the cap written in, since 11e22108 has no `MAX_FITS` |
+
 ## Verification
 
 `task kernel-test -- build123d providers/kernel/tests/kernel/test_joint_sweep.py` runs M3.11's fixture cases through the real kernel provider over the requests `sweep_input` builds from `hinge-sweep`, `hinge-sweep-clear`, `hinge-sweep-lug` and `slider-sweep` as `load_scene` and `load_project` read them. Result: 23 passed in 68 s, EXIT 0, with the results M3.11 recorded (hinge-sweep-clear passes 45 and 90 deg, hinge-sweep's high side fails at 60.015625 naming `stop-block`, the slider's high side fails at its end stop). The build's own tests above read the kernel's replies through the stand-in, and the host request's contract is checked in the first of them.
@@ -48,4 +61,5 @@ Test paths are under `packages/benchhand-core/tests/`. The fail-on-old runs copi
 - **The requirement verdicts are M4.5's.** A requirement *measured, met*, `fail` against at least 75 deg, an `unknown` sweep leaving it `unknown` and a waiver making it *waived* all need `requirements_met`, which isn't on main: it is still a deferred check (`checks/expected.py`). The sweep results carry the travel M4.5 reads.
 - **No real lamp sweep.** The lamp's parts are CadQuery models, and the build123d environment the sweep runs in has no CadQuery, so no kernel-suite case sweeps the lamp. Its build tests use the in-process stand-in and the fixture provider.
 - A joint whose parent or child is a subassembly path is refused by the kernel (M3.19), so all its sides read `sweep.not_run`.
-- An interface end that names a part placed many times gives one fit per pair of its occurrences; a request past the contract's 10,000 fits reads `sweep.not_run`.
+- An interface end that names a part placed many times gives one fit per pair of its occurrences; a request past the contract's 10,000 fits reads `sweep.not_run`. The pairs stop one past the cap, so such a scene is refused without making every pair.
+- The staged sweep inputs are checked against the version's manifest and read again after each parse. An edit that changes a file and puts it back while one parse runs is outside that check.

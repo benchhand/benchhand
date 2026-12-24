@@ -58,7 +58,10 @@ bhn-ni4ib.8).
    the record's joints (:func:`~benchhand_core.checks.sweep.sweep_results`), and a side the reply leaves out is
    ``check.not_run``. A build with no built assembly, a cancel before it, a request past its contract, or a call
    that gives no usable reply leaves each side ``unknown`` with ``sweep.not_run``, which says why; the build goes on.
-   The sweep is made again in every build, never cached (§9).
+   The sweep is made again in every build, never cached (§9). Its inputs are the version's: the assembly's files and
+   ``interfaces.toml``, read just before and just after the record, must read the same and be the bytes the
+   version's manifest lists, and the assembly's files read the same again after the scene is loaded; else the
+   assembly is ``build.source_changed`` and nothing is swept.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
    core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present``, matched
    (:func:`~benchhand_core.checks.matching.match`) so each expected pair has exactly one result. The outputs are
@@ -167,7 +170,7 @@ from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.kernel.sweep_stage import SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.project.assembly import assembly_sources
+from benchhand_core.project.assembly import assembly_sources, is_assembly_file
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.job import (
     SOURCE_DIR,
@@ -179,7 +182,10 @@ from benchhand_core.project.job import (
     publish_in_job,
     write_receipt,
 )
+from benchhand_core.project.load import INTERFACES_FILE
 from benchhand_core.project.open import Opened
+from benchhand_core.project.read import Refused as ReadRefused
+from benchhand_core.project.read import read_bytes
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import error, warning
@@ -341,9 +347,9 @@ def build_version(
         return job
     inputs = {name: StagedFile(staged.path, staged.sha256) for name, staged in job.inputs.items()}
     planned = part_stages(job.source, inputs, job.folder / PLAN_OUT, parts=call.parts, make_folders=False)
-    record, flow, interfaces = _record(job.source)
+    record, flow, interfaces = recorded = _bound_record(job)
     made = frozenset(pn for pn, _ in made_parts(record.parts))
-    sources = assembly_sources(job.source)
+    sources = _assembly_bytes(job, recorded)
     built = _Rows(job, inputs, call.cancelled, made, sources, findings=list(job.findings))
     built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys())
     built.findings.extend(unkeyed)
@@ -359,7 +365,7 @@ def build_version(
             continue
         _run_stage(kernel, name, pns, built)
     _assemble(kernel, built, call)
-    checked = _swept(kernel, built, call, (record, flow, interfaces))
+    checked = _swept(kernel, built, call, (record, flow, interfaces.model))
     return _finish(call, built, checked, order)
 
 
@@ -629,16 +635,36 @@ def _assembly(kernel: BuildKernel, built: _Rows, call: BuildCall) -> Finding | N
 
 
 def _staged_scene(built: _Rows) -> Built | Finding:
-    """The assembly's trees over the staged source, when its assembly files are still the bytes the build read with
-    its record; ``build.source_changed`` when one is gone, new or other, or the loader's first refusal."""
-    before, now = built.assembly_source, assembly_sources(built.job.source)
-    if before != now:
-        changed = _changed_sources(before, now)
-        path = f"{SOURCE_DIR}/{changed[0]}" if changed else SOURCE_DIR
-        message = f"{path} is gone or changed since the build read its record, so it sends no assemble stage"
-        return error(SOURCE_CHANGED, path, message, subject=PROJECT)
+    """The assembly's trees over the staged source, when its assembly files are still the version's bytes the build
+    read with its record, before and after the trees are read; ``build.source_changed`` when one is gone, new or
+    other, or the loader's first refusal."""
+    before = built.assembly_source
+    if isinstance(before, Finding) and before.code == SOURCE_CHANGED:
+        return before
+    changed = _changed_since(before, built.job)
+    if changed is not None:
+        return changed
     loaded = load_scene(built.job.source, ASSEMBLY_MODEL)
-    return loaded.findings[0] if isinstance(loaded, SceneRefused) else loaded
+    if isinstance(loaded, SceneRefused):
+        return loaded.findings[0]
+    return _changed_since(before, built.job) or loaded
+
+
+def _changed_since(before: Mapping[str, bytes] | Finding, job: Job) -> Finding | None:
+    """``build.source_changed`` when the assembly's files below the job's source aren't ``before`` now."""
+    now = assembly_sources(job.source)
+    if before == now:
+        return None
+    changed = _changed_sources(before, now)
+    return _source_changed(
+        changed[0] if changed else None, "is gone or changed since the build read its record"
+    )
+
+
+def _source_changed(relative: str | None, why: str) -> Finding:
+    path = f"{SOURCE_DIR}/{relative}" if relative is not None else SOURCE_DIR
+    message = f"{path} {why}, so the build sends no assemble stage"
+    return error(SOURCE_CHANGED, path, message, subject=PROJECT)
 
 
 def _changed_sources(before: Mapping[str, bytes] | Finding, now: Mapping[str, bytes] | Finding) -> list[str]:
@@ -724,7 +750,7 @@ def _sweep(
             return sweeping.not_run(joints, f"{reply.provider} gave no sweep")
         why = f"{reply.provider} gave no sweep: {finding.message}"
         return sweeping.not_run(joints, why, {"code": finding.code})
-    return sweeping.sweep_results(joints, reply.output.values.subjects)
+    return sweeping.sweep_results(joints, reply.output.values.subjects, request.fits or ())
 
 
 def _sweep_request(
@@ -990,6 +1016,58 @@ def _record(source: Path) -> tuple[Record, Any, Mapping[str, ProjectInterface]]:
     parts = {pn: each.model for pn, each in loaded.parts.items() if each.model is not None}
     interfaces = loaded.interfaces.model.root if loaded.interfaces.model is not None else {}
     return Record(parts, loaded.assembly.model), loaded.flow.model, interfaces
+
+
+@dataclass(frozen=True)
+class _Bound:
+    """The interfaces the build read with its record, and the bytes of the files the sweep reads, as the build read
+    them before and after the record: ``before`` and ``after``, or the finding of a read that failed."""
+
+    model: Mapping[str, ProjectInterface]
+    before: dict[str, bytes] | Finding
+    after: dict[str, bytes] | Finding
+
+
+def _bound_record(job: Job) -> tuple[Record, Any, _Bound]:
+    """The record of the job's source, with the bytes of the files its joint sweep reads, the assembly's and
+    ``interfaces.toml``, read just before it and just after it."""
+    before = _swept_sources(job.source)
+    record, flow, interfaces = _record(job.source)
+    return record, flow, _Bound(interfaces, before, _swept_sources(job.source))
+
+
+def _swept_sources(source: Path) -> dict[str, bytes] | Finding:
+    """The bytes of the assembly's files and of ``interfaces.toml`` below ``source``, by path; a file that is
+    missing is left out."""
+    found = assembly_sources(source)
+    if isinstance(found, Finding):
+        return found
+    data = read_bytes(source, INTERFACES_FILE)
+    if isinstance(data, ReadRefused):
+        return found if data.finding.code == "record.missing" else data.finding
+    return {**found, INTERFACES_FILE: data}
+
+
+def _assembly_bytes(job: Job, recorded: tuple[Record, Any, _Bound]) -> dict[str, bytes] | Finding:
+    """The assembly's bytes the build reads its scene from, when the sweep's files read the same before and after
+    the record and are the bytes of the version's manifest; else ``build.source_changed`` naming the first that
+    isn't, or the read's own refusal."""
+    bound = recorded[2]
+    before, after = bound.before, bound.after
+    if isinstance(before, Finding):
+        return before
+    if before != after:
+        changed = _changed_sources(before, after)
+        return _source_changed(changed[0] if changed else None, "changed while the build read its record")
+    listed = {path for path in job.saved if is_assembly_file(path) or path == INTERFACES_FILE}
+    unsaved = sorted(
+        path
+        for path in listed | before.keys()
+        if path not in before or job.saved.get(path) != hashlib.sha256(before[path]).hexdigest()
+    )
+    if unsaved:
+        return _source_changed(unsaved[0], "isn't the version's file since the job staged it")
+    return {path: data for path, data in before.items() if is_assembly_file(path)}
 
 
 def _pairs(expected: ExpectedSet) -> list[tuple[str, str]]:

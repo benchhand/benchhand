@@ -20,8 +20,9 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput, KernelJointSweepOutput
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
-from benchhand_core.kernel.sweep_stage import KernelSweep
+from benchhand_core.kernel.sweep_stage import KernelSweep, sweep_of
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 
@@ -201,3 +202,99 @@ def test_a_flow_that_leaves_joint_sweep_out_of_its_build_list_sends_no_sweep(tmp
     assert kernel.sweeps == []
     found = {subject: _outcome(each) for subject, each in _swept(done).items()}
     assert (found["j-003/low"], found["j-003/high"]) == (("unknown", "check.excluded", None),) * 2
+
+
+@pytest.mark.parametrize(
+    ("high", "outcome"),
+    [
+        (
+            _side("high", status="pass", measured=45.0, samples=1),
+            ("unknown", "sweep.reply_inconsistent", None),
+        ),
+        (
+            _side("high", status="pass", measured=45.0, samples=45),
+            ("unknown", "sweep.reply_inconsistent", None),
+        ),
+        (_side("high", status="pass", measured=45.0, samples=46), ("pass", None, (45.0, "deg"))),
+    ],
+    ids=["one sample", "one short", "nominal and every step"],
+)
+def test_a_pass_on_fewer_poses_than_its_travel_takes_is_never_credited(
+    lamp: tuple[World, str], high: dict[str, Any], outcome: tuple[str, str | None, Any]
+) -> None:
+    """A sweep of 45° takes the pose at nominal and one at every whole degree: 46. A high side that passes on fewer
+    contradicts the kernel's own sampling, so it is no travel, and the valid low side still passes."""
+    project, version = lamp
+    kernel = FakeKernel(swept=_replying(_side("low", status="pass", measured=45.0), high))
+
+    done = _build(project, version, kernel)
+
+    found = {subject: _outcome(each) for subject, each in _swept(done).items()}
+    assert (found["j-003/low"], found["j-003/high"]) == (("pass", None, (45.0, "deg")), outcome)
+
+
+def test_a_side_that_leaves_out_a_region_the_request_never_gave_is_never_credited(
+    lamp: tuple[World, str],
+) -> None:
+    """The high side passes its 45° leaving out the fit IF-006 the build sent, with a region added that the request
+    doesn't hold: an exemption the build never gave, so the side is no travel. The low side, which leaves out the
+    row as sent, still passes."""
+    project, version = lamp
+
+    def reply(request: KernelJointSweepInput) -> KernelSweep:
+        (sent,) = [each for each in request.fits or [] if each.id == "IF-006"]
+        row = sent.model_dump(mode="json", by_alias=True, exclude_none=True)
+        region = {"min": [-500.0, -500.0, -500.0], "max": [500.0, 500.0, 500.0]}
+        widened = {**row, "a_region": region, "b_region": region}
+        assert widened != row
+        return _replying(
+            _side("low", status="pass", measured=45.0, left_out=[row]),
+            _side("high", status="pass", measured=45.0, left_out=[widened]),
+        )(request)
+
+    done = _build(project, version, FakeKernel(swept=reply))
+
+    found = {subject: _outcome(each) for subject, each in _swept(done).items()}
+    assert (found["j-003/low"], found["j-003/high"]) == (
+        ("pass", None, (45.0, "deg")),
+        ("unknown", "sweep.reply_inconsistent", None),
+    )
+    assert "IF-006" in _swept(done)["j-003/high"]["message"]
+
+
+def _hooked(coverage: str, reason: str | None, high: Any) -> HookOutcome:
+    """A ``kernel/inspect`` hook's outcome whose raw ``joint_sweep`` output passes both 45° sides, the high one with
+    ``high`` as its travel."""
+    subjects = [_side("low", status="pass", measured=45.0), _side("high", status="pass", measured=high)]
+    kernel_id = {"name": "build123d", "version": "0.13.0"}
+    output = {"operation": "joint_sweep", "kernel": kernel_id, "values": {"subjects": subjects}}
+    return HookOutcome(coverage, reason, {"output": output})
+
+
+def test_a_sweep_whose_hook_coverage_is_unknown_gives_no_output_and_keeps_the_reason() -> None:
+    """Two valid 45° rows from a hook that says its coverage is unknown: the sweep didn't finish, so nothing is
+    read from it, and its warning, with the reason, is what the build records."""
+    found = sweep_of("kernel-build123d", _hooked("unknown", "high endpoint not reached", 45.0))
+
+    assert found.output is None
+    assert found.finding is not None
+    assert (found.finding.code, found.finding.message) == (
+        "kernel.coverage_unknown",
+        "high endpoint not reached",
+    )
+
+
+@pytest.mark.parametrize(
+    ("high", "read"), [(True, False), (45.0, True)], ids=["a JSON true", "the number 45.0"]
+)
+def test_a_raw_sweep_output_is_judged_by_its_schema_before_its_model_reads_it(
+    high: Any, *, read: bool
+) -> None:
+    """A ``true`` where a travel goes breaks the contract, though a lax model would read it as 1: the reply is
+    invalid. The same output with a number is read."""
+    found = sweep_of("kernel-build123d", _hooked("pass", None, high))
+
+    assert (found.output is not None) == read
+    assert (found.finding.code if found.finding is not None else None) == (
+        None if read else "kernel.reply_invalid"
+    )

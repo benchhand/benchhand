@@ -48,7 +48,7 @@ import secrets
 import shutil
 import socket
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pygit2
@@ -150,6 +150,10 @@ class Job:
     findings: tuple[Finding, ...] = ()
     project_id: str = ""
     """The project the version is of, as its manifest and the handle both name it."""
+    saved: Mapping[str, str] = field(default_factory=dict)
+    """The sha256 of each source file of the version, by project-relative path, as its manifest lists them: what a
+    build checks a staged file it reads again against, so an edit of the job's source after it was materialised is
+    never read as the version's."""
 
 
 class _Refused(Exception):
@@ -255,6 +259,7 @@ def _stage(
         (info.st_dev, info.st_ino),
         skipped,
         opened.project_id,
+        dict(manifest.source),
     )
 
 

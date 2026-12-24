@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -173,7 +175,7 @@ def sweep_reply(request: KernelJointSweepInput) -> KernelJointSweepOutput:
                     "side": side,
                     "unit": unit,
                     "deflection_mm": 0.05,
-                    "samples": int(travel) + 1,
+                    "samples": math.floor(travel) + 1 + (travel > math.floor(travel)),
                     "left_out": [],
                     "status": "pass",
                     "measured": travel,
@@ -706,6 +708,67 @@ class _RemovingAfterParts(FakeKernel):
         parts = super().build_parts(kernel, out_dir, stage)
         (out_dir.parent.parent / "source" / self.gone).unlink()
         return parts
+
+
+def _replace_staged(source: Path, old: str, new: str) -> None:
+    """Replace the staged ``assembly.toml`` below ``source`` at once with one where ``old`` reads ``new``, as an
+    editor's save does: a whole new file renamed over it."""
+    staged = source / "assembly.toml"
+    text = staged.read_text()
+    assert text.count(old) == 1
+    fresh = source / "assembly.toml.new"
+    fresh.write_text(text.replace(old, new))
+    os.replace(fresh, staged)
+
+
+def test_a_staged_range_replaced_after_the_job_opens_is_never_swept_under_the_version_s_receipt(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The staged lamp's head range ``[-45, 45]`` is replaced with ``[-45, 90]`` just after the job opens, before the
+    build reads its record: those aren't the saved version's bytes, so nothing is swept over 90° and no receipt
+    credits the version's commit with it."""
+    project, version, _ = lamp
+    _after_open_job(
+        monkeypatch,
+        lambda folder: _replace_staged(folder / "source", "range = [-45, 45]", "range = [-45, 90]"),
+    )
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    assert kernel.sweeps == []
+    checks = _json(done.job.folder / "checks.json")["checks"]
+    assert [each for each in checks if each.get("measured", {}).get("value") == 90.0] == []
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.source_changed", "source/assembly.toml")
+    ]
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def test_a_placement_changed_between_the_record_and_the_assembly_s_read_is_refused_not_swept(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The build reads its record, then the staged assembly moves head-insert's joint origin before the build reads
+    the assembly's files: the record's joint table and the changed placements never make one scene, so it is
+    refused and nothing is swept."""
+    project, version, _ = lamp
+    real = build_job._record
+
+    def paused(source: Path) -> Any:
+        recorded = real(source)
+        _replace_staged(source, "origin = [430, 0, 50]", "origin = [430, 0, 90]")
+        return recorded
+
+    monkeypatch.setattr(build_job, "_record", paused)
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    assert (kernel.assembles, kernel.sweeps) == ([], [])
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.source_changed", "source/assembly.toml")
+    ]
+    assert not (done.job.folder / "receipt.json").exists()
 
 
 def test_an_assembly_file_gone_from_the_staged_source_after_the_parts_fails_the_build(

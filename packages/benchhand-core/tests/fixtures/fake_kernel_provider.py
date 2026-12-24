@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import struct
 import sys
 import zipfile
@@ -113,8 +114,17 @@ def _swept(asked: dict[str, Any]) -> list[dict[str, Any]]:
         for side, end in zip(("low", "high"), joint["range"], strict=True):
             travel = abs(end - joint["nominal"])
             run = {"joint": joint["joint"], "side": side, "unit": unit, "deflection_mm": 0.05}
-            subjects.append({**run, "samples": 1, "left_out": [], "status": "pass", "measured": travel})
+            samples = (
+                math.floor(travel) + 1 + (travel > math.floor(travel))
+            )  # nominal, each whole step, the end
+            subjects.append({**run, "samples": samples, "left_out": [], "status": "pass", "measured": travel})
     return subjects
+
+
+_SWEEP_COVERAGE = {
+    "sweep-coverage-unknown": Coverage(status=Status.unknown, reason="high endpoint not reached")
+}
+"""The coverage of a sweep reply wrong in the way ``WRONG`` names: one the kernel didn't finish."""
 
 
 @provider.hook("kernel", "inspect")
@@ -126,8 +136,14 @@ def inspect(params: HookParamsBase, ctx: Context) -> HookResultBase:
         ctx.wait_cancelled(STALL_SECONDS)
         ctx.raise_if_cancelled()
     if params.input["operation"] == "joint_sweep":
-        output = {"operation": "joint_sweep", "kernel": KERNEL, "values": {"subjects": _swept(params.input)}}
-        return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
+        subjects = _swept(params.input)
+        if WRONG == "sweep-measured-true":  # a JSON true where the high side's travel goes
+            subjects = [
+                {**each, "measured": True} if each.get("side") == "high" else each for each in subjects
+            ]
+        output = {"operation": "joint_sweep", "kernel": KERNEL, "values": {"subjects": subjects}}
+        coverage = _SWEEP_COVERAGE.get(WRONG or "", Coverage(status=Status.pass_))
+        return HookResultBase(coverage=coverage, artifacts=[], output=output)
     assert params.input["operation"] == "measure"
     values = {"distance_mm": 12.5, "method": "exact"}
     output = {"operation": "measure", "kernel": KERNEL, "values": values}
