@@ -23,7 +23,7 @@ The lead integrates the variants. One `cad-concept-designer` drafts each variant
 7. When the user says "commit batch", check the scene again and save one screenshot for each live variant. Hand the batch to the flow for its commit.
 8. At the variant gate, show the unresolved process and material dependencies. If the gate asks you to check with the user, ask the user to select a variant. If the gate does not ask, select the variant yourself and give your reason in chat.
 9. Save the selected variant as the scene's `chosen` value, then export the handoff for layout and check it. The variant gate needs that checked handoff, and the handoff check fails for a scene with no chosen variant.
-   Then call `flow.transition`, which records the gate decision itself. Where the gate asks, pass the user's approval. Where it does not, give your selection reason in chat.
+   Then call `flow.advance` to move to the layout. Give your selection reason in chat, or the user's words when the user chose.
 10. When the gate has passed or the session ends, tell the user that the viewer URL is going away, and stop the viewer.
 
 The preview proves neither CAD validity nor manufacturability. Do not model fits, fasteners, fillets or tolerances here. That is the detail stage.
@@ -68,8 +68,8 @@ Report the scene path, the number of live and retired variants, whether the gate
 - `preview.serve`
 - `preview.stop`
 - `record.write_decision`
-- `flow.gate_packet`
-- `flow.transition`
+- `flow.advance`
+- `flow.loop_back`
 
 ## Variant unit
 

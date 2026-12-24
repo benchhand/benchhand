@@ -17,8 +17,8 @@ The lead does this stage itself and dispatches the cases. One `cad-analyst` runs
 3. Merge each unit on its final report. A report that says background work is still running is partial: the unit is not done, so merge nothing from it. If the harness cannot run subagents in parallel, run the same briefs one after another.
 4. Before you change shared files, read each final report. Write a verification row with `record.add_evidence`, only from scoped evidence and tied to its requirement. Take the verdict from the result, never from a preview. A static simulation is never physical validation. A result that is missing or unknown stays unknown, and never passes.
 5. Accept a motion plan only when its coverage passes. Publish the accepted plan, and render the analysed version.
-6. Run the fast checks of the version with `checks.run`. When every one passed, call `flow.transition` with the version. That is the provisional gate: the flow records it itself, the next stage may start, and nothing is approved, frozen or released.
-7. Run the full check on the same version: the joint sweep, then the static FEA at its worst pose, and every other FEA case. While it runs, read the gate with `flow.gate_packet` and prepare the packet for the user: the renders, the check and review results, the open findings, the unproved intervals of the sweep and a short summary.
+6. Run the fast checks of the version with `checks.run`. Then call `flow.guide` to see what the move out of this stage still needs.
+7. Run the full check on the same version: the joint sweep, then the static FEA at its worst pose, and every other FEA case. While it runs, prepare the summary for the user: the renders, the check and review results, the open findings, the unproved intervals of the sweep and a short summary.
 
 A change to the design, a load, a material or an interface makes the earlier cases stale. Rerun them from the earliest stage it affects.
 
@@ -45,9 +45,9 @@ The analysis gate runs in three steps: the provisional gate, the full check and 
 
 When the sweep left intervals between its samples unproved, the gate stays pending until a finer sweep clears them or the user explicitly accepts them on the same version. This holds in every approval mode, also when the gate does not ask the user to approve. Ask the user which: accept the intervals, or run a finer sweep. Only after the user has answered, act on the answer. To accept, record a design decision on the same version that accepts the unproved intervals, with the user's words. The flow finds that decision in the record and supplies its citation itself, so do not put it in the approval. To run a finer sweep, run only the full check again on the same version and show the gate again. If the question is cancelled or unanswered, keep the gate open, leave the stage unchanged and stop.
 
-If the gate asks you to check with the user, present the packet and ask the user to approve the analysis. Only the user's explicit approval passes the gate. Silence, a preview, a passing check or an agent verdict is not approval. Call `flow.transition` with the approval in the user's own words, and cite the provisional decision. The transition records the gate decision. If the question is cancelled or unanswered, keep the gate open, leave the stage unchanged and stop. If the gate does not ask, make the transition yourself once the full check passed and either no interval is left unproved or the user accepted the unproved intervals in a design decision on the same version, which records your own gate decision, and give your reason in chat.
+Show the user the summary before you move on, and ask whether the analysis is right. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. When the user wants a change, make it, save a new version and build it again. When the work of an earlier stage has to change, call `flow.loop_back` with that stage and the reason: it records the reason as a proposed decision, which the user approves with `record.approve_decision`. Otherwise call `flow.advance` to move on.
 
-A failing full check, or a change that the user names at the human gate, voids the provisional gate. The flow records a void that a check causes. For a change the user names, pass the user's words to `flow.transition` as a void. Rebuild a fixed version, and run the stage again from its fast checks. Rebuild every later stage built on the voided version.
+A failing check, or a change that the user names, sends the work back: fix it, save a new version and build it again. When the change belongs to an earlier stage, call `flow.loop_back` with that stage and the user's words as the reason.
 
 Report the version, each case with its result, the verification rows you wrote, the unproved intervals, and whether the gate is pending or passed. Give every file as an absolute path on its own line.
 
@@ -59,8 +59,8 @@ Report the version, each case with its result, the verification rows you wrote, 
 - `motion.plan`
 - `record.add_evidence`
 - `record.write_decision`
-- `flow.gate_packet`
-- `flow.transition`
+- `flow.advance`
+- `flow.loop_back`
 
 ## Analysis case
 

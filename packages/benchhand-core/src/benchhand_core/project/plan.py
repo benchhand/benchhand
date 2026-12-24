@@ -97,6 +97,7 @@ import contextlib
 import errno
 import hashlib
 import os
+import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
@@ -135,6 +136,7 @@ from benchhand_core.project.plan_records import (
     write_result,
 )
 from benchhand_core.project.refs import delete_ref, sync_deleted, sync_ref, update_ref
+from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.slots import (
     CROSS_DEVICE,
     OTHER,
@@ -249,6 +251,8 @@ class Replayed:
     findings: tuple[Finding, ...]
     to: str | None = None
     decision: DecisionReply | None = None
+    stage: str | None = None
+    """A flow loop back's stage once it finished, None for another plan or for the first stage."""
     notes: tuple[Finding, ...] = field(default=(), kw_only=True)
     """The call's own warnings, such as a settlement's or a capture's, which aren't part of the plan's reply: a
     retry of the ``op_id`` gives the stored reply's ``findings`` and none of these."""
@@ -987,6 +991,7 @@ def _complete(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, directio
             recovered=recovered,
             recovered_omitted=0,
             decision=_decision(site, intent, direction),
+            stage=_stage(site, intent, direction),
         ),
     )
     stored = write_result(site, result)
@@ -998,9 +1003,10 @@ def _complete(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, directio
 
 def _decision(site: PlanSite, intent: IntentRecord, direction: str) -> DecisionReply | None:
     """A decision retitle's reply in ``direction``: the decision file the plan installs there, the new one on
-    resume and the old one on abort, read from its blob, with the documents whose links changed on resume. None
-    for another plan, or a blob that holds no decision of its file name's id."""
-    if intent.kind is not PlanKind.decision_rename:
+    resume and the old one on abort, read from its blob, with the documents whose links changed on resume; a flow
+    loop back's, the decision it adds, on resume only. None for another plan, or a blob that holds no decision of
+    its file name's id."""
+    if intent.kind not in (PlanKind.decision_rename, PlanKind.flow_loop_back):
         return None
     for entry in intent.plan:
         before, after = (entry.expect, entry.target) if direction == RESUME else (entry.target, entry.expect)
@@ -1013,8 +1019,31 @@ def _decision(site: PlanSite, intent: IntentRecord, direction: str) -> DecisionR
         current = parsed(entry.path, slug, blob.data, name[:6])
         if isinstance(current, Finding):
             return None
+        if intent.kind is PlanKind.flow_loop_back:
+            return reply_of(current, created=True)
         both = [step.path for step in intent.plan if _ABSENT not in (step.expect, step.target)]
         return reply_of(current, created=False, rewritten=both if direction == RESUME else ())
+    return None
+
+
+def _stage(site: PlanSite, intent: IntentRecord, direction: str) -> str | None:
+    """A flow loop back's stage in ``direction``: ``[flow] stage`` of the ``benchhand.toml`` the plan installs
+    there, read from its blob; None for another plan, or a ``benchhand.toml`` that names no stage."""
+    if intent.kind is not PlanKind.flow_loop_back:
+        return None
+    for entry in intent.plan:
+        side = entry.target if direction == RESUME else entry.expect
+        if entry.path != CONFIG_FILE or side == _ABSENT:
+            continue
+        blob = site.store.repo[pygit2.Oid(hex=side)]
+        assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
+        try:
+            settings = tomllib.loads(blob.data.decode("utf-8"))
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+            return None
+        flow = settings.get("flow")
+        stage = flow.get("stage") if isinstance(flow, dict) else None
+        return stage if isinstance(stage, str) else None
     return None
 
 
@@ -1057,7 +1086,12 @@ def _reply(site: PlanSite, stored: ResultRecord) -> Replayed | Finding:
         )
         findings.append(_finding(RECOVERED, message, severity=Severity.warning))
     return Replayed(
-        stored.reply.direction.value, True, tuple(findings), stored.reply.to, stored.reply.decision
+        stored.reply.direction.value,
+        True,
+        tuple(findings),
+        stored.reply.to,
+        stored.reply.decision,
+        stored.reply.stage,
     )
 
 

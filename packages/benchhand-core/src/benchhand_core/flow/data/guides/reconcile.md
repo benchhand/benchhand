@@ -24,7 +24,7 @@ The lead does this stage itself and dispatches the rework units. A rework unit i
 7. Accept an unknown result as it stands only with `accepted_not_verified`. It is no finding disposition: it applies to one result row whose outcome is unknown, and needs no finding. It names the requirement, the version, the obligation and the result bundle, and it needs an accepted decision by the owner. That decision's scope names the same requirement, version, obligation and bundle, and the identity of the bundle's current result. The result still reads unknown, and the same obligation in another bundle stays unverified.
 8. When both reviews returned no findings, record an explicit empty findings list. The move to the design freeze needs the findings to exist, so a missing list refuses it. When they returned findings, every finding needs its disposition.
 9. Finish and stage every record write first: the dispositions and their decisions. Then stamp the record with the recheck stamp through `checks.run`, and run `recheck.verify`. The verifier compares the stamp with the staged record tree, so a later edit makes the check stale. After any further edit, stage it, stamp again and verify again. A refusal names the reason. Fix it, and verify again.
-10. Call `flow.transition` to move to the design freeze. The flow refuses the move while the findings are missing or a finding has no disposition.
+10. Once every finding has a disposition, call `flow.advance` to move to the design freeze.
 
 A decline or a waiver never turns a mandatory fail or unknown into a pass. The original outcome is judged together with the disposition. A decline needs a decision with your reason. A waiver and the acceptance of an unknown are choices of the user: ask the user first, and record the decision with the user's words only after the user has answered. An earlier disposition is never edited. A later one supersedes it.
 
@@ -49,4 +49,5 @@ Report the findings by disposition, the changes you made with the version that h
 - `record.add_evidence`
 - `record.write_decision`
 - `recheck.verify`
-- `flow.transition`
+- `flow.advance`
+- `flow.loop_back`

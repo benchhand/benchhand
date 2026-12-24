@@ -91,7 +91,14 @@ from benchhand_core.project.slots import observe_below
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError, read_regular_below
 
-__all__ = ["MAX_LINKED_BYTES", "MAX_LINKED_FILES", "SPEC", "plan_reply", "update_decision"]
+__all__ = [
+    "MAX_LINKED_BYTES",
+    "MAX_LINKED_FILES",
+    "SPEC",
+    "draft_with_steps",
+    "plan_reply",
+    "update_decision",
+]
 
 SPEC = "spec.md"
 MAX_LINKED_FILES = 2000
@@ -277,7 +284,7 @@ def _planned(retitle: _Retitle, held: pygit2.Object) -> Written:
 def _begin(
     retitle: _Retitle, steps: list[PlanStep], blobs: list[pygit2.Oid], kept: list[pygit2.Oid]
 ) -> Written:
-    t, trees = _commit(retitle.repo, retitle.d, retitle.project_path, steps)
+    t, trees = draft_with_steps(retitle.repo, retitle.d, retitle.project_path, steps)
     plan = Plan(
         PlanKind.decision_rename,
         retitle.change.op_id,
@@ -427,7 +434,7 @@ def _rewritten(path: str, data: bytes, retitle: _Retitle) -> bytes | Finding | N
     return bounded(path, data) or data
 
 
-def _commit(
+def draft_with_steps(
     repo: pygit2.Repository, d: pygit2.Commit, project_path: str, steps: list[PlanStep]
 ) -> tuple[pygit2.Oid, list[pygit2.Oid]]:
     """T: a draft of D's tree with ``steps`` applied, whose parent is D; and the trees on the way to each step's

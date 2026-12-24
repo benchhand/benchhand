@@ -49,6 +49,8 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.flow.flow_schema import FlowGuides, FlowStages
 from benchhand_contracts.models.flow.gate_state_schema import GateState, State
 from benchhand_contracts.models.flow.guide_schema import (
+    Fidelity,
+    GuideCondition,
     GuideNoProjectPayload,
     GuideProjectPayload,
     GuideRequest,
@@ -173,6 +175,10 @@ class FlowState:
     jobs: Sequence[JobHandle] = ()
     items: Sequence[RecordItem] = ()
     item_actions: Sequence[ActionConcern] = ()
+    conditions: Sequence[GuideCondition] | None = None
+    """The advisory flow engine's evaluation of each condition out of the stage, None when no engine gave one."""
+    fidelity: Fidelity | None = None
+    """The form-check fidelity the fidelity rule list gives the stage, None when it gives none."""
 
 
 @dataclass(frozen=True)
@@ -302,6 +308,8 @@ def _project(reader: GuideReader, stages: FlowStages, role: str, state: FlowStat
         steps=steps,
         tools=tools,
         open_gates=view.open_gates,
+        conditions=None if state.conditions is None else list(state.conditions),
+        fidelity=state.fidelity,
     )
     return _ok(payload, view.findings, view.next_actions)
 

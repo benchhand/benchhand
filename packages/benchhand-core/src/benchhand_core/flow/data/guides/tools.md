@@ -10,15 +10,15 @@ Each heading below is a tool name, and the text under it says when to use that t
 
 ## flow.guide
 
-Call it before you start work, when you join a project, and after every gate or stage change. It names the stage, the open gates and the next action. Call it again when you are unsure what comes next.
+Call it before you start work, when you join a project, and after every stage change. It names the stage, the conditions of each move out of it with their results, and the next action. A condition that fails or is unknown only warns: it says what is still missing, and it never blocks a move, a save or a build. Call it again when you are unsure what comes next.
 
-## flow.transition
+## flow.advance
 
-Use it to move the project to the next stage, or to pass a gate. For a gate that asks the user, pass the user's approval: the channel, who approved and their words. The tool records the gate decision itself, so do not write that decision first with `record.write_decision`. Read the gate with `flow.gate_packet` first.
+Use it to move the project to the next stage, with `to`, a stage that a move out of the current one leads to, and a new `op_id`. It moves the stage whatever the conditions say, and the reply lists each condition with its result, so tell the user what is still missing before you move on. Saves, builds and releases run at any stage. The release approval is the one step that waits for the user.
 
-## flow.gate_packet
+## flow.loop_back
 
-Use it before you ask the user to pass a gate, or before you pass one yourself. It shows what the gate needs and what is still missing.
+Use it to go back to an earlier stage when the work there needs to change, such as a requirement that the layout showed is wrong. Pass the `stage`, a one-line `reason` and a new `op_id`. It writes the reason as a proposed decision with the stage change, so ask the user to approve that decision with `record.approve_decision`.
 
 ## project.open
 
@@ -90,7 +90,15 @@ Use it to record evidence bound to a requirement, a subject and a condition. Rec
 
 ## record.write_decision
 
-Use it for a design decision, such as the route or the variant you select at a gate that does not ask. Record it with your reason, or with the user's words when the user chose. Do not use it to record a gate approval: `flow.transition` takes the approval and records the gate decision itself.
+Use it for a design decision, such as the route or the variant you choose. Record it with your reason, or with the user's words when the user chose. It writes the decision as proposed: only the user's approval, through `record.approve_decision`, accepts or rejects it. A move back to an earlier stage is `flow.loop_back`, which writes its own decision.
+
+## record.approve_decision
+
+Use it only to record the user's own answer to a proposed decision: who answered, the channel, their words as a quote, and `accepted` or `rejected`, with the `decision_sha256` that `record.read` gave for the decision they read. Never approve a decision for the user.
+
+## model.build
+
+Use it to build a saved version: pass the `version`. The build runs as a job, so follow it with `jobs.status` until it ends, then read its checks with `jobs.result`.
 
 ## env.doctor
 

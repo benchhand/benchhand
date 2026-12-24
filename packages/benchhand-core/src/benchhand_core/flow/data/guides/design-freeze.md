@@ -19,8 +19,8 @@ The lead does this stage itself. The design freeze is a single human gate, and i
 5. Seal the version with `version.seal`. Seal before you digest: the evidence digest refuses a version that is not sealed, and without a named version it takes the latest seal, which may be another one. The sealed manifest is what the user approves, and the approval carries its hash.
 6. Bind the required evidence to that exact seal. Run the evidence check and the recheck stamp with `checks.run`, naming the sealed version, and accept all the required evidence. A refusal of the evidence assessment refuses the freeze.
 7. Compute the evidence digest with `evidence.digest`, naming the same sealed version, and never leave the version out. The freeze records the digest beside the hash of the sealed manifest.
-8. Read the gate with `flow.gate_packet`. Present the reconciled design, the analyses, the record, the findings with their dispositions, the open unknowns and the sealed manifest. Give every file as an absolute path on its own line. The gate lists the migrated decisions that the user's approval confirms, and it refuses the freeze until they are confirmed.
-9. Ask the user to approve the freeze of the sealed version. Only after the user explicitly approves, call `flow.transition` with the approval: the channel, who approved and their words. The transition records the gate decision and the freeze itself.
+8. Call `flow.guide` to see what the move to the release still needs. Present the reconciled design, the analyses, the record, the findings with their dispositions, the open unknowns and the sealed manifest. Give every file as an absolute path on its own line.
+9. Ask the user whether the design is ready for release. Only after the user agrees, call `flow.advance` to move to the release. Nothing is frozen: the release approval is the one step that waits for the user.
 
 Only the user's explicit approval opens the way past this gate. Never take approval from silence, a preview, a passing check, a successful build, an agent verdict or a release file. If the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, keep the gate open, leave the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval.
 
@@ -50,5 +50,5 @@ Report the version, the digest, the sealed manifest, and whether the gate is pen
 - `checks.run`
 - `evidence.digest`
 - `version.seal`
-- `flow.gate_packet`
-- `flow.transition`
+- `flow.advance`
+- `flow.loop_back`

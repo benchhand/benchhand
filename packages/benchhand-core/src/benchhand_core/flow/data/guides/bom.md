@@ -17,7 +17,7 @@ The lead does this stage itself. This stage has no gate: the flow moves on once 
 3. Reconcile each row against the part record and the built version. Count a quantity the way the validator does. Count only the occurrences in the assembly whose role is product or kit, and leave out context and tooling. Multiply the quantity of each row by the quantities of its parent rows: a part with quantity 2 under a subassembly with quantity 3 totals 6. For a part number that has a row and at least one explicit occurrence, the total over the rows must equal its count of occurrences. Explicit occurrences are the ones listed under `occurrences` in `assembly.yaml`. A part number with a row and no explicit occurrence, such as a level-0 assembly row, has no count to match. The revision, the material, the process, make or buy, the supplier and the mass come from the part record. A bought part needs its identity: its designation, its manufacturer and part number, or the reference of its specification. Leave a value that no source gives empty, and list it as open. Never invent a part number, a price, a rating or a source.
 4. Write each row that changed with `record.add_bom_row`.
 5. Run the bill of materials check on the built version with `checks.run`. It reconciles the rows against the snapshot of the version. Fix every mismatch it names, and run it again.
-6. When the check passes, call `flow.transition` to move to the analysis. The flow refuses the move while the bill of materials is not reconciled.
+6. When the check passes, call `flow.advance` to move to the analysis.
 
 A change to a part, a quantity or a source makes the rows that depend on it stale. Ask `flow.impact` what is stale, and run only those again.
 
@@ -44,7 +44,8 @@ Report the rows that changed, the rows that stay open with the reason, the resul
 - `record.add_bom_row`
 - `checks.run`
 - `flow.impact`
-- `flow.transition`
+- `flow.advance`
+- `flow.loop_back`
 
 ## Clerk chore
 
