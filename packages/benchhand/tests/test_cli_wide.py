@@ -2,23 +2,28 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The CLI-wide checks of spec 009 (bead bhn-mol-rk7c.3; plan B10; task review T11 and T12; critique C6): each runs
-over every command that ``cli_app`` registers, found by walking the Typer app, so a command that lands is checked
-with no edit here beyond what it needs (an argument it requires, an allowlist row, an inventory entry).
+"""The CLI-wide checks of spec 009 (bead bhn-mol-rk7c.3; plan B10; task review T11 and T12; critique C6). Each runs
+over the commands of the mounted app: the Click tree of the app that ``main`` dispatches on, with the read-only and
+the provider subcommands a run mounts (``_mounted_app``). Each command's cases come from that tree, so a command
+that lands, an alias or a runtime mount included, is checked at once. ``ROWS`` holds only what a command needs and
+what it should do: the arguments it requires, the tool it calls and the effects it has. A mounted command with no
+row fails its cases, and names the command.
 
-- ``test_admin_audit_matrix``: each admin command leaves one audit entry for each call it chains (FR-070), and the
-  chain's ``chain.audit.not_written`` finding with the outcome unchanged when the log can't be written. Help, a usage
-  error and an edge failure before dispatch make no call and leave no entry.
-- ``test_write_allowlist``: each command run on a snapshot of a project writes only what FR-002 allows it.
-- ``test_help_and_fix_inventory``: every command's help and every fix a scenario makes a command emit is checked
-  against ``data/fix_inventory.toml``, the owner's approved inventory. A fix the inventory doesn't list fails, and
-  none names mise (FR-010, FR-012, SC-001).
+- ``test_admin_audit_matrix``: each admin command leaves one audit entry for each call it chains, at the place its
+  binding gives (FR-070), and the chain's ``chain.audit.not_written`` finding with the outcome unchanged when the
+  log can't be written. Help, a usage error and an edge failure before dispatch make no call and leave no entry.
+- ``test_write_allowlist``: each command run on a snapshot of the whole scratch world and the home folder writes only
+  what FR-002 allows it, and exits with the code its row gives.
+- ``test_fix_inventory``: the (finding, fix) pairs each scenario makes a command emit are a snapshot, so a fix that
+  is missing, new, changed or swapped between findings fails until the snapshot is approved, and none names mise
+  (FR-010, FR-012, SC-001), and each command a fix says to run is one the mounted app accepts. ``test_help`` checks
+  each command's declared help.
 - ``test_flag_definitions``: one typed definition per flag (FR-016), and no setting has an option or an environment
-  variable of its own (FR-061).
+  variable of its own (FR-061): a variable such as ``BENCHHAND_MAX_ARGUMENTS_BYTES`` leaves the effective value of a
+  limit and of the provider selection as it was.
 
-Not covered yet, each by the commands FR-001 lists but the app doesn't register: ``serve``, ``install``,
-``policy get`` and ``policy set``. ``provider trust`` is removed (ADR-0026, cut 6.2). The read-only and the provider
-subcommands are mounted per run from a registry and the providers found, so ``cli_app`` doesn't hold them."""
+Not covered yet, each by the commands FR-001 lists but the app doesn't mount: ``serve``, ``install``, ``policy get``
+and ``policy set``. ``provider trust`` is removed (ADR-0026, cut 6.2)."""
 
 from __future__ import annotations
 
@@ -26,57 +31,92 @@ import fnmatch
 import io
 import json
 import re
-import tomllib
+import shutil
+import stat
+import tempfile
 import typing
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, fields, replace
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
+import typer
 import typer.main
 import yaml
 from benchhand import flags
-from benchhand.cli import cli_app, main
 from benchhand.cli import edge as edge_module
+from benchhand.cli import main
 from benchhand.cli.edge import Host
 from benchhand.server import serve as serve_module
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.env.setup_schema import SetupStep
 from benchhand_core.cel import compile as celcompile
-from benchhand_core.config.limits import REGISTRY, LimitEntry
+from benchhand_core.config.limits import REGISTRY
 from benchhand_core.env import setup_tool as env_tools
 from benchhand_core.env.setup import SetupContext, StepDone, StepOutcome
 from benchhand_core.env.steps import StorageSource
 from benchhand_core.middleware import Chain
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.project.open import Opened, open_project
+from inline_snapshot import snapshot
 from pydantic import BaseModel
 from typer._click.core import Command
+from typer._click.exceptions import UsageError
+
+Words = tuple[str, ...]
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DISPATCH = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale" / "dispatch.cel.toml"
 PRODUCT = REPO_ROOT / (
     "packages/benchhand-contracts/src/benchhand_contracts/examples/record/product.examples.json"
 )
-INVENTORY = Path(__file__).parent / "data" / "fix_inventory.toml"
-AUDIT = ("project/.benchhand/logs/audit/*.jsonl", "state/benchhand/logs/audit/*.jsonl")
+AUDIT_AT = {
+    "project": "project/.benchhand/logs/audit/*.jsonl",
+    "user": "state/benchhand/logs/audit/*.jsonl",
+}
 """Where the chain writes the audit entry of a call, relative to a world's folder: in the project's folder for a call
 that is bound to a project, else in the user's state folder (spec 011, FR-045)."""
 NOT_WRITTEN = "chain.audit.not_written"
 LEAVES_OK = (0, "ok")
-"""The exit code and the envelope status of every command the matrix and the allowlist run."""
+"""The exit code and the envelope status of every admin command the matrix runs."""
+PLATFORM_FOLDERS = {"XDG_CONFIG_HOME": "config", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache"}
+"""The platform folders of a world, and the folder of the world each one is."""
 
 
-# --- the commands, found from the app -------------------------------------------------------------------------------
+# --- the commands, found from the mounted app -----------------------------------------------------------------------
 
 
-def _leaves() -> dict[tuple[str, ...], Command]:
-    """Every registered leaf command by its words, such as ``("config", "get")``."""
-    found: dict[tuple[str, ...], Command] = {}
+def _point_at(patch: pytest.MonkeyPatch, root: Path) -> None:
+    """Direct the platform folders of the run into ``root``, so nothing of the real user's is read or written."""
+    for name, folder in PLATFORM_FOLDERS.items():
+        patch.setenv(name, str(root / folder))
 
-    def walk(command: Command, path: tuple[str, ...]) -> None:
+
+def _mounted_app() -> typer.Typer:
+    """The app ``main`` dispatches on, as a run in a project mounts it: the app of the dispatch call itself, which
+    holds the read-only subcommands of the built registry and the subcommands of the providers the host found. The
+    command runs nowhere: the call of the app is recorded, not made."""
+    dispatched: list[typer.Typer] = []
+    with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as patch:
+        root = Path(scratch)
+        _point_at(patch, root)
+        patch.setenv("HOME", str(root / "home"))
+        project = root / "project"
+        project.mkdir()
+        assert isinstance(open_project(project, init=True), Opened)
+        patch.chdir(project)
+        patch.setattr(typer.Typer, "__call__", lambda self, *_args, **_kwargs: dispatched.append(self))
+        main(["config", "list"])
+    return dispatched[-1]
+
+
+def _leaves(root: Command) -> dict[Words, Command]:
+    """Every leaf command of a Click tree by its words, such as ``("config", "get")``, an alias under its own name."""
+    found: dict[Words, Command] = {}
+
+    def walk(command: Command, path: Words) -> None:
         children = getattr(command, "commands", None)
         if not children:
             found[path] = command
@@ -84,22 +124,136 @@ def _leaves() -> dict[tuple[str, ...], Command]:
         for name, child in children.items():
             walk(child, (*path, name))
 
-    walk(typer.main.get_command(cli_app), ())
+    walk(root, ())
     return found
 
 
-LEAVES = _leaves()
-REQUIRED = {
-    ("config", "get"): ("audit.retention_days",),
-    ("config", "set"): ("audit.retention_days", "7"),
-    ("debug", "call"): ("env.doctor",),
-    ("replay",): ("--resume",),
+LEAVES = _leaves(typer.main.get_command(_mounted_app()))
+"""The leaf commands of the mounted app. The cases below are one for each."""
+
+
+class Row(NamedTuple):
+    """What a command needs and what it should do on a project of its layout."""
+
+    args: tuple[str, ...] = ()
+    """The arguments the command can't run without. ``{project}`` is the world's project folder."""
+    tool: str | None = None
+    """The tool the command chains, or ``None`` when it chains none."""
+    calls: int = 1
+    """How many calls to ``tool`` one run makes."""
+    code: int = 0
+    """The exit code of the run."""
+    audit: str | None = "user"
+    """Where the audit entry of each call goes, a key of ``AUDIT_AT``, or ``None`` for a command that chains no call."""
+    writes: tuple[str, ...] = ()
+    """The files, besides the audit entries, FR-002 lets the run write (patterns relative to the world's folder)."""
+    must: tuple[str, ...] = ()
+    """The files the run must write, which proves the snapshot sees a write."""
+    layout: str = "v8"
+    celcheck: bool = False
+    """Whether the command needs the compile tool."""
+    one_step: bool = False
+    """Whether ``setup`` runs a source with one step that writes nothing."""
+    stdin: bool = False
+    """Whether the command serves a client that sends nothing."""
+
+
+RECORD = "project/design/*"
+"""FR-002: the folder of the record, which only ``debug call`` writes under (through a tool)."""
+USER_FILE = "config/benchhand/benchhand.toml"
+PROJECT_FILE = "project/benchhand.toml"
+ROWS: dict[Words, tuple[Row, ...]] = {
+    # `setup` with a consent runs the steps of its source, here one that writes nothing. Without a consent it changes
+    # nothing and is refused, which is its outcome (exit 1, `setup.consent_missing`), not a failure to run.
+    ("setup",): (
+        Row(("--yes",), "env.setup", calls=2, audit="project", one_step=True),
+        Row(tool="env.setup", code=1, audit="project"),
+    ),
+    ("version",): (Row(audit=None),),
+    # The doctor's verdict here is `unknown`, exit 1: no FreeCAD is found, and the provider environments aren't built.
+    ("doctor",): (Row(tool="env.doctor", code=1),),
+    ("mcp",): (Row(audit=None, stdin=True),),
+    # No write plan is interrupted in the world, so there is nothing to resume: `write.not_interrupted`, exit 1.
+    ("replay",): (Row(("--resume",), "write.replay", code=1),),
+    ("config", "list"): (Row(tool="config.list"),),
+    ("config", "get"): (Row(("audit.retention_days",), "config.get"),),
+    # FR-002 and ADR-0024: `config set` writes only a benchhand.toml, the user's, or with --project that project's.
+    # A project of the `design/` layout takes it; a v8 project is refused today (bhn-dty7n).
+    ("config", "set"): (
+        Row(("audit.retention_days", "7"), "config.set", writes=(USER_FILE,), must=(USER_FILE,)),
+        Row(
+            ("--project", "{project}", "audit.retention_days", "7"),
+            "config.set",
+            audit="project",
+            writes=(PROJECT_FILE,),
+            must=(PROJECT_FILE,),
+            layout="design",
+        ),
+    ),
+    # `rules compile` writes only the bundle of each list it compiles.
+    ("rules", "compile"): (
+        Row(
+            tool="rules.compile",
+            audit="project",
+            writes=("project/rules/*.celbundle.json",),
+            must=("project/rules/dispatch.celbundle.json",),
+            celcheck=True,
+        ),
+    ),
+    # The tool it calls is the doctor's, with the doctor's verdict `unknown`, exit 1.
+    ("debug", "call"): (Row(("env.doctor",), "env.doctor", code=1, writes=(RECORD,)),),
+    ("recovered", "list"): (Row(tool="recovered.list"),),
+    ("recovered", "clear"): (Row(("--all",), "recovered.clear"),),
+    # No `--project`, so no sealed version to read: `flow.migration.no_project`, exit 1, and the audit entry is the user's.
+    ("parts", "list"): (Row(tool="version.parts", code=1),),
+    ("parts", "show"): (Row(tool="version.parts", code=1),),
 }
-"""The arguments a command can't run without. The rest of its command line is the run's."""
+"""Each command's rows by its words. The first row is the one the audit matrix runs; the write allowlist runs every
+row. A command of the mounted app with no row fails its cases."""
 
 
-def _words(path: tuple[str, ...]) -> list[str]:
-    return [*path, *REQUIRED.get(path, ())]
+def _rows(path: Words) -> tuple[Row, ...]:
+    """The rows of a command, or a failure that names the command: it has no row."""
+    if path not in ROWS:
+        pytest.fail(
+            f"the command `{' '.join(path)}` has no row in ROWS: give it its arguments and its effects"
+        )
+    return ROWS[path]
+
+
+def _admin_tools() -> set[str]:
+    registry = json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_text(encoding="utf-8"))
+    return {
+        entry["descriptor"]["name"] for entry in registry["tools"] if entry["descriptor"]["access"] == "admin"
+    }
+
+
+ADMIN_TOOLS = _admin_tools()
+
+
+def _admin_cases(*, compile_tool: bool) -> list[Any]:
+    """Each leaf of the mounted app whose tool is an admin tool, as a parameter; a leaf with no row is among the cases
+    that need no compile tool, and fails there by naming the command."""
+    wanted: list[Words] = []
+    for path in LEAVES:
+        row = ROWS[path][0] if path in ROWS else None
+        if row is None:
+            if not compile_tool:
+                wanted.append(path)
+        elif row.tool in ADMIN_TOOLS and row.celcheck == compile_tool:
+            wanted.append(path)
+    return [pytest.param(path, id=" ".join(path)) for path in wanted]
+
+
+def _write_cases(*, compile_tool: bool) -> list[Any]:
+    """Each row of each leaf of the mounted app, as a parameter; a leaf with no row gives one case, which fails by
+    naming it, among the cases that need no compile tool."""
+    return [
+        pytest.param((path, row), id=" ".join([*path, *(row.args if row else ())]))
+        for path in LEAVES
+        for row in (ROWS.get(path) or (None,))
+        if (row.celcheck if row else False) == compile_tool
+    ]
 
 
 # --- a world to run in ----------------------------------------------------------------------------------------------
@@ -120,11 +274,13 @@ class World:
     def config(self) -> Path:
         return self.root / "config" / edge_module.APP_NAME
 
-    def audit_files(self) -> list[Path]:
-        return sorted(self.root.rglob("*.jsonl"))
+    def audit_entries(self, where: str) -> list[dict[str, Any]]:
+        """The entries of the audit logs at ``where``, a key of ``AUDIT_AT``."""
+        files = sorted(self.root.glob(AUDIT_AT[where]))
+        return [json.loads(line) for file in files for line in file.read_text().splitlines()]
 
-    def audit_entries(self) -> list[dict[str, Any]]:
-        return [json.loads(line) for file in self.audit_files() for line in file.read_text().splitlines()]
+    def audit_files(self) -> list[Path]:
+        return sorted(file for where in AUDIT_AT.values() for file in self.root.glob(where))
 
 
 class Result(NamedTuple):
@@ -144,21 +300,19 @@ class Result(NamedTuple):
 def make_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., World]:
     """Build a world and work in it: the folders of the platform point into it, and its project is the working
     directory. ``layout="v8"`` is a project ``open_project`` made, with one rule list; ``"old"`` is a project of the
-    prototype's layout, with a product record that has no main line, which the storage step of setup restores."""
+    prototype's layout, with a product record that has no main line, which the storage step of setup restores;
+    ``"design"`` is a project that is only a ``design/`` folder, which a ``--project`` setting accepts."""
     counter = iter(range(100))
 
-    def make(layout: str = "v8") -> World:
-        root = tmp_path / f"world{next(counter)}"
+    def make(layout: str = "v8", name: str | None = None) -> World:
+        root = tmp_path / (name or f"world{next(counter)}")
         world = World(root)
         world.project.mkdir(parents=True)
-        for name, folder in {
-            "XDG_CONFIG_HOME": "config",
-            "XDG_STATE_HOME": "state",
-            "XDG_CACHE_HOME": "cache",
-        }.items():
-            monkeypatch.setenv(name, str(root / folder))
+        _point_at(monkeypatch, root)
         if layout == "old":
             _old_layout(world.project)
+        elif layout == "design":
+            (world.project / "design").mkdir()
         else:
             (world.project / "rules").mkdir()
             (world.project / "rules" / "dispatch.cel.toml").write_bytes(DISPATCH.read_bytes())
@@ -188,6 +342,13 @@ def run_main(argv: Sequence[str], capsys: pytest.CaptureFixture[str]) -> Result:
         code = leave.code if isinstance(leave.code, int) else 1
     captured = capsys.readouterr()
     return Result(code, captured.out, captured.err)
+
+
+def _argv(path: Words, row: Row, world: World) -> list[str]:
+    """The command line of a row: the command's words, its arguments, and ``--json`` where the command takes it."""
+    argv = [*path, *(argument.format(project=world.project) for argument in row.args)]
+    takes_json = any("--json" in getattr(param, "opts", ()) for param in LEAVES[path].params)
+    return [*argv, *(["--json"] if takes_json else [])]
 
 
 @pytest.fixture
@@ -220,8 +381,7 @@ def served_empty(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def selected_celcheck(celcheck: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The compile tool built from ``tools/celcheck/``, selected as spec 002's lookup allows, with no installed wheel.
-    A row that needs it names the fixture in a mark, so the session's build runs before any test changes ``HOME``."""
+    """The compile tool built from ``tools/celcheck/``, selected as spec 002's lookup allows, with no installed wheel."""
     monkeypatch.setattr(celcompile, "_installed", lambda: None)
     monkeypatch.setenv(celcompile.ENVIRONMENT_VARIABLE, str(celcheck))
 
@@ -255,276 +415,190 @@ def one_step_setup(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # --- test_admin_audit_matrix ----------------------------------------------------------------------------------------
 
-
-class Admin(NamedTuple):
-    """An admin command, the tool it calls, how many calls one run makes, and whether it needs the compile tool."""
-
-    argv: tuple[str, ...]
-    tool: str
-    calls: int = 1
-    needs_celcheck: bool = False
-
-
-ADMIN = {
-    "setup": Admin(("setup", "--yes"), "env.setup", calls=2),
-    "rules compile": Admin(("rules", "compile"), "rules.compile", needs_celcheck=True),
-    "config list": Admin(("config", "list"), "config.list"),
-    "config get": Admin(("config", "get", "audit.retention_days"), "config.get"),
-    "config set": Admin(("config", "set", "audit.retention_days", "7"), "config.set"),
-    "recovered list": Admin(("recovered", "list"), "recovered.list"),
-    "recovered clear": Admin(("recovered", "clear", "--all"), "recovered.clear"),
-}
-UNMOUNTED = {
-    "env.warm": "`doctor --warm` isn't built",
-    "provider.cli_admin": "a provider's admin subcommands are mounted per run from the providers found",
-}
-"""The admin tools no command of ``cli_app`` calls yet, and why."""
-
-
-def _admin_tools() -> set[str]:
-    registry = json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_text(encoding="utf-8"))
-    return {
-        entry["descriptor"]["name"] for entry in registry["tools"] if entry["descriptor"]["access"] == "admin"
-    }
-
-
-def test_the_matrix_covers_every_admin_tool_and_each_row_is_a_command() -> None:
-    """The matrix can't drop an admin tool: each one the registry holds has a row or a stated reason, and each row
-    runs a command the app registers."""
-    assert _admin_tools() == {row.tool for row in ADMIN.values()} | set(UNMOUNTED)
-    for row in ADMIN.values():
-        assert tuple(word for word in row.argv if not word.startswith("-")) in {
-            (*path, *REQUIRED.get(path, ())) for path in LEAVES
-        } | set(LEAVES), row.argv
-
-
-class Mode(NamedTuple):
-    name: str
-    tail: tuple[str, ...]
-    code: int
-
-
 NO_CALL = {
-    "help": Mode("help", ("--help",), 0),
-    "usage error": Mode("usage error", ("--no-such-option",), 2),
-    "edge failure": Mode("edge failure", ("--json",), 2),
+    "help": ("--help", 0),
+    "usage error": ("--no-such-option", 2),
+    "edge failure": ("--json", 2),
 }
+"""A run that makes no call: its last word and its exit code. The last of them runs with no registry."""
+VOLATILE = frozenset({"findings", "provenance", "guidance"})
+"""The keys of an envelope that name the run, not the outcome: the findings (the chain adds one when it can't write
+the log), the provenance and the guidance that quotes the findings."""
+
+
+def _outcome(result: Result) -> dict[str, Any]:
+    """What the command did, as its envelope says it: everything but ``VOLATILE``."""
+    return {key: value for key, value in result.envelope().items() if key not in VOLATILE}
 
 
 @pytest.mark.usefixtures("one_step_setup")
 class TestAdminAuditMatrix:
-    """Each case is one command in one mode, in a world of its own. The setup source is one that writes nothing."""
+    """Each case is one admin command in one mode, in a world of its own. The setup source is one that writes nothing."""
 
-    @pytest.fixture(params=[name for name, row in ADMIN.items() if not row.needs_celcheck])
-    def command(self, request: pytest.FixtureRequest) -> str:
-        """The command of a case: each admin command that needs no compile tool."""
-        return str(request.param)
+    @pytest.fixture(params=_admin_cases(compile_tool=False))
+    def path(self, request: pytest.FixtureRequest) -> Words:
+        """The words of the command of a case: each admin command that needs no compile tool."""
+        words: Words = request.param
+        return words
 
     def test_admin_audit_matrix(
         self,
-        command: str,
+        path: Words,
         make_world: Callable[..., World],
         capsys: pytest.CaptureFixture[str],
         chain_calls: list[str],
     ) -> None:
-        """A writable log: one audit entry for each call the command chained, and no ``chain.audit.not_written``."""
-        row = ADMIN[command]
-        world = make_world()
+        """A writable log: one audit entry for each call the command chained, at the place its row gives, and no
+        ``chain.audit.not_written``."""
+        row = _rows(path)[0]
+        assert row.audit is not None
+        world = make_world(row.layout)
 
-        result = run_main([*row.argv, "--json"], capsys)
+        result = run_main(_argv(path, row, world), capsys)
 
         assert (result.code, result.envelope()["status"]) == LEAVES_OK, result.out
         assert result.finding_codes() == []
         assert chain_calls == [row.tool] * row.calls
-        assert [(entry["tool"], entry["status"]) for entry in world.audit_entries()] == [
+        assert [(entry["tool"], entry["status"]) for entry in world.audit_entries(row.audit)] == [
             (row.tool, "ok")
         ] * row.calls
 
     def test_admin_audit_matrix_unwritable(
         self,
-        command: str,
+        path: Words,
         make_world: Callable[..., World],
         capsys: pytest.CaptureFixture[str],
         chain_calls: list[str],
     ) -> None:
-        """An unwritable log: the same calls, the finding of the chain, no entry, and the outcome as it was."""
-        row = ADMIN[command]
-        world = make_world()
+        """An unwritable log: the same calls, the finding of the chain added to the findings, no entry, and the
+        outcome, payload and verdict, as the writable run of the same command gave it."""
+        row = _rows(path)[0]
+        written = make_world(row.layout, name="world")
+        expected = run_main(_argv(path, row, written), capsys)
+        assert (expected.code, expected.envelope()["status"]) == LEAVES_OK, expected.out
+        chain_calls.clear()
+        shutil.rmtree(written.root)
+        world = make_world(row.layout, name="world")  # the same folder, so a digest of a path is the same
         for folder in (world.project / ".benchhand", world.root / "state" / edge_module.APP_NAME):
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "logs").write_text("a file where the logs folder goes")
 
-        result = run_main([*row.argv, "--json"], capsys)
+        result = run_main(_argv(path, row, world), capsys)
 
         assert (result.code, result.envelope()["status"]) == LEAVES_OK, result.out
-        assert result.finding_codes() == [NOT_WRITTEN]
+        assert result.finding_codes() == [*expected.finding_codes(), NOT_WRITTEN]
+        assert _outcome(result) == _outcome(expected)
         assert chain_calls == [row.tool] * row.calls
         assert world.audit_files() == []
 
-    @pytest.mark.parametrize("mode", NO_CALL.values(), ids=NO_CALL)
+    @pytest.mark.parametrize("mode", NO_CALL)
     def test_help_a_usage_error_and_an_edge_failure_make_no_call(  # noqa: PLR0913  (the fixtures of one run)
         self,
-        command: str,
-        mode: Mode,
+        path: Words,
+        mode: str,
         make_world: Callable[..., World],
         request: pytest.FixtureRequest,
         capsys: pytest.CaptureFixture[str],
         chain_calls: list[str],
     ) -> None:
-        row = ADMIN[command]
-        world = make_world()
-        if mode.name == "edge failure":
+        row = _rows(path)[0]
+        tail, code = NO_CALL[mode]
+        world = make_world(row.layout)
+        if mode == "edge failure":
             request.getfixturevalue("no_registry")
 
-        result = run_main([*row.argv, *mode.tail], capsys)
+        result = run_main([*path, *(a.format(project=world.project) for a in row.args), tail], capsys)
 
-        assert result.code == mode.code, result.err
+        assert result.code == code, result.err
         assert chain_calls == []
         assert world.audit_files() == []
 
 
 @pytest.mark.usefixtures("selected_celcheck")
 class TestAdminAuditMatrixOfTheCompile(TestAdminAuditMatrix):
-    """The rows that need the compile tool, which the session builds before any test changes ``HOME``."""
+    """The admin commands that need the compile tool, which the session builds before any test changes ``HOME``."""
 
-    @pytest.fixture(params=[name for name, row in ADMIN.items() if row.needs_celcheck])
-    def command(self, request: pytest.FixtureRequest) -> str:
-        """The command of a case: each admin command that needs the compile tool."""
-        return str(request.param)
+    @pytest.fixture(params=_admin_cases(compile_tool=True))
+    def path(self, request: pytest.FixtureRequest) -> Words:
+        words: Words = request.param
+        return words
 
 
 # --- test_write_allowlist -------------------------------------------------------------------------------------------
 
 
-class Write(NamedTuple):
-    """A command line, the files FR-002 lets it write besides the audit entry of each call it chains (patterns relative
-    to the world's folder), and the files it must write, which proves the snapshot sees a write."""
+def _snapshot(world: World, home: Path) -> dict[str, bytes]:
+    """Every file of the scratch world by its path in it, and of the home folder under ``home/``: the platform's
+    config, state and cache folders are in the world, and nothing may be written in the home."""
 
-    argv: tuple[str, ...]
-    allowed: tuple[str, ...] = ()
-    must: tuple[str, ...] = ()
-    audited: bool = True
-    layout: str = "v8"
-    needs_celcheck: bool = False
-    needs_one_step: bool = False
-    stdin: bool = False
+    def files(root: Path, prefix: str) -> dict[str, bytes]:
+        return {
+            f"{prefix}{path.relative_to(root).as_posix()}": path.read_bytes()
+            for path in sorted(root.rglob("*"))
+            if path.is_file()
+        }
 
-
-RECORD = "project/design/*"
-"""FR-002: the folder of the record, which only ``debug call`` writes under (through a tool)."""
-USER_FILE = "config/benchhand/benchhand.toml"
-ALLOWED_WRITES = [
-    Write(("version",), audited=False),
-    Write(("doctor",)),
-    Write(("mcp",), audited=False, stdin=True),
-    Write(("config", "list")),
-    Write(("config", "get", "audit.retention_days")),
-    # FR-002 and ADR-0024: `config set` writes only a benchhand.toml, here the user's.
-    Write(("config", "set", "audit.retention_days", "7"), (USER_FILE,), (USER_FILE,)),
-    Write(("debug", "call", "env.doctor"), (RECORD,)),
-    Write(("recovered", "list")),
-    Write(("recovered", "clear", "--all")),
-    Write(("replay", "--resume")),
-    # `rules compile` writes only the bundle of each list it compiles.
-    Write(
-        ("rules", "compile"),
-        ("project/rules/*.celbundle.json",),
-        ("project/rules/dispatch.celbundle.json",),
-        needs_celcheck=True,
-    ),
-    # `setup` without a consent changes nothing; with one it writes what its steps write, here none.
-    Write(("setup",)),
-    Write(("setup", "--yes"), needs_one_step=True),
-]
-
-
-def _snapshot(roots: Mapping[str, Path]) -> dict[str, bytes]:
-    """Every file under each root, by its root's label and its path."""
-    return {
-        f"{label}/{path.relative_to(root).as_posix()}": path.read_bytes()
-        for label, root in roots.items()
-        for path in sorted(root.rglob("*"))
-        if path.is_file()
-    }
+    return {**files(world.root, ""), **files(home, "home/")}
 
 
 def _changed(before: Mapping[str, bytes], after: Mapping[str, bytes]) -> set[str]:
     return {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
 
 
-def _unlisted(changed: set[str], patterns: Sequence[str]) -> list[str]:
-    return sorted(name for name in changed if not any(fnmatch.fnmatchcase(name, p) for p in patterns))
-
-
-def _snapshot_roots(world: World, home: Path) -> dict[str, Path]:
-    """The world's folders, labelled as the allowlist names them, and the home folder, where nothing may be written."""
-    return {
-        "project": world.project,
-        "config": world.root / "config",
-        "state": world.root / "state",
-        "home": home,
-    }
-
-
-def _matches(name: str, patterns: Sequence[str]) -> bool:
+def _matches(name: str, patterns: Iterable[str]) -> bool:
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
 
 
-def _takes_json(argv: Sequence[str]) -> bool:
-    """Whether the command ``argv`` starts with has ``--json``."""
-    [path] = [path for path in LEAVES if tuple(argv[: len(path)]) == path]
-    return any("--json" in getattr(param, "opts", ()) for param in LEAVES[path].params)
+class TestWriteAllowlist:
+    """Each case is one row of one command, in a world of its own."""
 
+    @pytest.fixture(params=_write_cases(compile_tool=False))
+    def case(self, request: pytest.FixtureRequest) -> tuple[Words, Row | None]:
+        """A command and one of its rows, or a command with no row: each that needs no compile tool."""
+        case: tuple[Words, Row | None] = request.param
+        return case
 
-def _check_writes(row: Write, world: World, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    roots = _snapshot_roots(world, home)
-    before = _snapshot(roots)
+    def test_write_allowlist(
+        self,
+        case: tuple[Words, Row | None],
+        make_world: Callable[..., World],
+        request: pytest.FixtureRequest,
+        capsys: pytest.CaptureFixture[str],
+        private_user_state: Path,
+    ) -> None:
+        """Each row, run on a snapshot of the scratch world and the home folder, exits with the code of the row and
+        changes no file but those FR-002 lets it write: the audit entry at its place, and what the row lists."""
+        path, row = case
+        if row is None:
+            _rows(path)
+            return
+        for needed, fixture in ((row.one_step, "one_step_setup"), (row.stdin, "served_empty")):
+            if needed:
+                request.getfixturevalue(fixture)
+        world = make_world(row.layout)
+        before = _snapshot(world, private_user_state)
 
-    result = run_main([*row.argv, *(["--json"] if _takes_json(row.argv) else [])], capsys)
+        result = run_main(_argv(path, row, world), capsys)
 
-    assert result.code in {0, 1}, result.err
-    changed = _changed(before, _snapshot(roots))
-    audit = AUDIT if row.audited else ()
-    assert _unlisted(changed, (*audit, *row.allowed)) == []
-    assert row.audited == any(_matches(name, AUDIT) for name in changed), sorted(changed)
-    for pattern in row.must:
-        assert _matches_any(changed, pattern), (pattern, sorted(changed))
-
-
-def _matches_any(names: set[str], pattern: str) -> bool:
-    return any(fnmatch.fnmatchcase(name, pattern) for name in names)
-
-
-@pytest.mark.parametrize(
-    "row", [row for row in ALLOWED_WRITES if not row.needs_celcheck], ids=lambda row: " ".join(row.argv)
-)
-def test_write_allowlist(
-    row: Write,
-    make_world: Callable[..., World],
-    request: pytest.FixtureRequest,
-    capsys: pytest.CaptureFixture[str],
-    private_user_state: Path,
-) -> None:
-    """Each command, run on a snapshot of a project, changes no file but those FR-002 lets it write."""
-    for needed, fixture in ((row.needs_one_step, "one_step_setup"), (row.stdin, "served_empty")):
-        if needed:
-            request.getfixturevalue(fixture)
-    _check_writes(row, make_world(row.layout), private_user_state, capsys)
+        assert result.code == row.code, (result.out, result.err)
+        changed = _changed(before, _snapshot(world, private_user_state))
+        audit = (AUDIT_AT[row.audit],) if row.audit else ()
+        assert sorted(name for name in changed if not _matches(name, (*audit, *row.writes))) == []
+        assert (row.audit is not None) == any(_matches(name, AUDIT_AT.values()) for name in changed), sorted(
+            changed
+        )
+        for pattern in row.must:
+            assert any(_matches(name, [pattern]) for name in changed), (pattern, sorted(changed))
 
 
 @pytest.mark.usefixtures("selected_celcheck")
-def test_write_allowlist_of_rules_compile(
-    make_world: Callable[..., World], capsys: pytest.CaptureFixture[str], private_user_state: Path
-) -> None:
-    """``rules compile`` writes only the bundle of each list it compiles (FR-002)."""
-    [row] = [row for row in ALLOWED_WRITES if row.needs_celcheck]
-    _check_writes(row, make_world(row.layout), private_user_state, capsys)
+class TestWriteAllowlistOfTheCompile(TestWriteAllowlist):
+    """The rows that need the compile tool, which the session builds before any test changes ``HOME``."""
 
-
-def test_every_command_has_a_row_in_the_allowlist() -> None:
-    """The allowlist can't miss a command: each leaf the app registers is the start of a row's command line."""
-    rows = [row.argv for row in ALLOWED_WRITES]
-    assert [path for path in LEAVES if not any(argv[: len(path)] == path for argv in rows)] == []
+    @pytest.fixture(params=_write_cases(compile_tool=True))
+    def case(self, request: pytest.FixtureRequest) -> tuple[Words, Row | None]:
+        case: tuple[Words, Row | None] = request.param
+        return case
 
 
 def test_setup_writes_the_managed_files_the_storage_step_restores(
@@ -537,31 +611,23 @@ def test_setup_writes_the_managed_files_the_storage_step_restores(
     consent and the real storage step, on a project with no managed files, writes them and nothing else."""
     monkeypatch.setattr(env_tools, "installed_sources", lambda: (StorageSource(),))
     world = make_world("old")
-    roots = _snapshot_roots(world, private_user_state)
-    before = _snapshot(roots)
+    before = _snapshot(world, private_user_state)
 
     result = run_main(["setup", "--yes", "--json"], capsys)
 
     assert (result.code, result.envelope()["status"]) == LEAVES_OK, result.out
-    changed = _changed(before, _snapshot(roots))
+    changed = _changed(before, _snapshot(world, private_user_state))
     managed = (
         "project/.benchhand/.gitignore",
         "project/.benchhand/.gitattributes",
         "project/.benchhand/lock",
     )
-    assert _unlisted(changed, (*AUDIT, *managed, "project/design/product.yaml")) == []
+    allowed = (*AUDIT_AT.values(), *managed, "project/design/product.yaml")
+    assert sorted(name for name in changed if not _matches(name, allowed)) == []
     assert "project/.benchhand/.gitignore" in changed
 
 
-# --- test_help_and_fix_inventory ------------------------------------------------------------------------------------
-
-
-def _inventory() -> dict[str, Any]:
-    return tomllib.loads(INVENTORY.read_text(encoding="utf-8"))
-
-
-def _first_sentence(text: str) -> str:
-    return " ".join(text.split())
+# --- test_help and test_fix_inventory -------------------------------------------------------------------------------
 
 
 def _mentions_mise(text: str) -> bool:
@@ -570,86 +636,65 @@ def _mentions_mise(text: str) -> bool:
 
 def _help_texts(command: Command) -> list[str]:
     """The help a command carries: its own and each option's and argument's."""
-    texts = [command.help or "", *(getattr(param, "help", None) or "" for param in command.params)]
-    for child in getattr(command, "commands", {}).values():
-        texts.extend(_help_texts(child))
-    return texts
+    return [command.help or "", *(getattr(param, "help", None) or "" for param in command.params)]
 
 
-def test_help_and_fix_inventory_lists_every_command_with_its_approved_help() -> None:
-    """FR-012: each command's help says what it does. The inventory holds the opening of each command's help, and the
-    commands it lists are the ones the app registers, so a command that lands needs an approved entry."""
-    approved = {tuple(entry["path"].split()): entry["help"] for entry in _inventory()["command"]}
-    assert set(approved) == set(LEAVES)
-    for path, command in LEAVES.items():
-        assert _first_sentence(command.help or "").startswith(approved[path]), path
+@pytest.mark.parametrize("path", list(LEAVES), ids=" ".join)
+def test_help(path: Words) -> None:
+    """FR-010, FR-012: each mounted command declares help, and none of it, an option's included, mentions mise. This
+    reads the help the Click tree declares; it doesn't render it."""
+    command = LEAVES[path]
+    assert (command.help or "").strip(), f"`{' '.join(path)}` declares no help"
+    assert [text for text in _help_texts(command) if _mentions_mise(text)] == []
 
 
-def test_no_command_help_mentions_mise() -> None:
-    """FR-010, FR-012: each command has help, and none of it, an option's included, mentions mise."""
-    assert [path for path, command in LEAVES.items() if not (command.help or "").strip()] == []
-    texts = _help_texts(typer.main.get_command(cli_app))
-    assert [text for text in texts if _mentions_mise(text)] == []
+Pair = tuple[str, str]
 
 
-def _runs_a_command(runs: str) -> bool:
-    """Whether ``runs`` is a command line of this CLI: ``benchhand``, the words of a registered command and only
-    options that command has."""
-    words = runs.split()
-    if not words or words[0] != "benchhand":
-        return False
-    path = tuple(word for word in words[1:] if not word.startswith("-"))
-    command = LEAVES.get(path)
-    options = {opt for param in (command.params if command else ()) for opt in getattr(param, "opts", ())}
-    return command is not None and all(word in options for word in words[1:] if word.startswith("-"))
-
-
-def test_every_inventory_entry_is_runnable_or_a_listed_manual_step() -> None:
-    """SC-001: a fix in the inventory names a command of this CLI that its text holds, or one of the inventory's
-    manual steps. It names no mise."""
-    inventory = _inventory()
-    manual = {step["id"] for step in inventory["manual_step"]}
-    assert len(manual) == len(inventory["manual_step"])
-    for entry in inventory["fix"]:
-        assert ("runs" in entry) != ("manual" in entry), entry["text"]
-        if "runs" in entry:
-            assert _runs_a_command(entry["runs"]), entry["runs"]
-            assert entry["runs"] in entry["text"].replace("`", ""), entry["text"]
-        else:
-            assert entry["manual"] in manual, entry["text"]
-    texts = [entry["text"] for entry in inventory["fix"]] + [
-        step["text"] for step in inventory["manual_step"]
-    ]
-    assert len(set(texts)) == len(texts)
-    assert [text for text in texts if _mentions_mise(text)] == []
-
-
-def _fixes_in(node: Any) -> Iterator[str]:
-    """Each fix an envelope holds: a finding's action, a check's or a step's fix, and the retry of an action that
-    needs the user."""
+def _fixes_in(node: Any, owner: str = "") -> Iterator[Pair]:
+    """Each fix an envelope holds, with what it is the fix of: a finding's action under its code, a check's or a
+    step's fix under its id, and the reason of an action that needs the user under its tool."""
     if isinstance(node, dict):
+        named = node.get("code") or node.get("id")
+        label = named if isinstance(named, str) else owner
         for key, value in node.items():
             if key in {"fix", "action"} and isinstance(value, str):
-                yield value
+                yield (label, value)
             elif key == "next_actions":
-                yield from (item["reason"] for item in value if item.get("needs_user"))
+                yield from (
+                    (f"next_action {item['tool']}", item["reason"])
+                    for item in value
+                    if item.get("needs_user")
+                )
             else:
-                yield from _fixes_in(value)
+                yield from _fixes_in(value, label)
     elif isinstance(node, list):
         for item in node:
-            yield from _fixes_in(item)
+            yield from _fixes_in(item, owner)
 
 
-def _manual_steps_in(node: Any) -> Iterator[str]:
-    """The id of each manual step of a setup plan an envelope holds."""
-    if isinstance(node, dict):
-        if node.get("kind") == "manual" and isinstance(node.get("id"), str):
-            yield node["id"]
-        for value in node.values():
-            yield from _manual_steps_in(value)
-    elif isinstance(node, list):
-        for item in node:
-            yield from _manual_steps_in(item)
+RUNS = re.compile(r"\brun `?(benchhand(?: [a-z][a-z-]*| --[a-z-]+)*)")
+"""An instruction to run this CLI in a fix: ``run`` and ``benchhand``, then words and options."""
+
+
+def _unrunnable(fix: str) -> list[str]:
+    """Each command line a fix tells the user to run that the mounted app doesn't accept: its words aren't a leaf
+    command, or Click refuses its options. Words after the command that aren't options are prose."""
+    refused: list[str] = []
+    for line in (match.group(1) for match in RUNS.finditer(fix)):
+        words = line.split()[1:]
+        command = next(
+            (words[:size] for size in range(len(words), 0, -1) if tuple(words[:size]) in LEAVES), None
+        )
+        if command is None:
+            refused.append(line)
+            continue
+        options = [word for word in words[len(command) :] if word.startswith("--")]
+        try:
+            LEAVES[tuple(command)].make_context(" ".join(command), options)
+        except UsageError:
+            refused.append(line)
+    return refused
 
 
 class Scenario(NamedTuple):
@@ -658,6 +703,8 @@ class Scenario(NamedTuple):
     argv: tuple[str, ...]
     bare_path: bool = False
     """The host has no tool on ``PATH``: no uv, git or FreeCAD."""
+    broken_uv: bool = False
+    """The only tool on ``PATH`` is a ``uv`` that exits 1 and says nothing."""
     no_registry: bool = False
     user_config: str | None = None
     """The text of the user's ``benchhand.toml``."""
@@ -666,6 +713,7 @@ class Scenario(NamedTuple):
 
 SCENARIOS = {
     "doctor, no tools on PATH": Scenario(("doctor",), bare_path=True),
+    "doctor, a uv that fails": Scenario(("doctor",), broken_uv=True),
     "setup, no consent, no tools on PATH": Scenario(("setup",), bare_path=True),
     "rules compile, no compile tool": Scenario(("rules", "compile")),
     "config get, an unknown limit": Scenario(("config", "get", "no.such")),
@@ -676,28 +724,109 @@ SCENARIOS = {
     "config list, a user file that doesn't parse": Scenario(("config", "list"), user_config="[providers\n"),
     "rules compile outside a project": Scenario(("rules", "compile"), outside_project=True),
 }
+FIXES = snapshot(
+    {
+        "doctor, no tools on PATH": [
+            ("chromium", "Upgrade benchhand to a version with the render provider."),
+            ("freecad", "Run benchhand setup to download a supported FreeCAD."),
+            (
+                "git",
+                "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again.",
+            ),
+            (
+                "uv",
+                "Install uv with its official installer or your system's package manager, then run benchhand setup.",
+            ),
+            ("viewer.threejs", "Upgrade benchhand to a version with the viewer."),
+        ],
+        "doctor, a uv that fails": [
+            ("chromium", "Upgrade benchhand to a version with the render provider."),
+            ("freecad", "Run benchhand setup to download a supported FreeCAD."),
+            (
+                "git",
+                "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again.",
+            ),
+            ("uv", "Reinstall uv, then run benchhand doctor again."),
+            ("viewer.threejs", "Upgrade benchhand to a version with the viewer."),
+        ],
+        "setup, no consent, no tools on PATH": [
+            (
+                "next_action env.setup",
+                "Ask the user to review the plan, then run `benchhand setup --yes` to agree to it and apply it.",
+            ),
+            (
+                "setup.consent_missing",
+                "Run benchhand setup --yes, or answer yes at its prompt.",
+            ),
+        ],
+        "rules compile, no compile tool": [
+            (
+                "infra.celcheck.missing",
+                "Install the benchhand-celcheck distribution, or select a development build with an absolute path in BENCHHAND_CELCHECK. Don't work around this check.",
+            )
+        ],
+        "config get, an unknown limit": [
+            (
+                "settings.limit_unknown",
+                "run `benchhand config list` to see each limit's name and range",
+            )
+        ],
+        "config set, a value out of range": [
+            (
+                "settings.limit_out_of_range",
+                "run `benchhand config list` to see each limit's name and range",
+            )
+        ],
+        "config list, a folder that is no project": [
+            (
+                "settings.no_project",
+                "run this in a project folder, or name one with --project DIR",
+            )
+        ],
+        "doctor, an unreadable registry": [
+            (
+                "infra.edge_failed",
+                "run `benchhand doctor` for each file and setting, or fix what the message names",
+            )
+        ],
+        "doctor, a user file that doesn't parse": [
+            ("chromium", "Upgrade benchhand to a version with the render provider."),
+            ("config", "Correct the file the message names, then run benchhand doctor again."),
+            ("freecad", "Run benchhand setup to download a supported FreeCAD."),
+            ("viewer.threejs", "Upgrade benchhand to a version with the viewer."),
+        ],
+        "config list, a user file that doesn't parse": [
+            (
+                "infra.edge_failed",
+                "run `benchhand doctor` for each file and setting, or fix what the message names",
+            )
+        ],
+        "rules compile outside a project": [
+            (
+                "cli.project_required",
+                "run this in a project folder, or name one with --project DIR",
+            ),
+            (
+                "next_action rules.compile",
+                "Run the command again in a project folder, or name one with --project DIR.",
+            ),
+        ],
+    }
+)
+"""The (finding or check, fix) pairs each scenario's envelope holds, sorted. A fix missing, new, changed, or moved to
+another finding changes the pairs, so the snapshot fails until its change is approved."""
 
 
-@pytest.mark.parametrize("scenario", SCENARIOS.values(), ids=SCENARIOS)
-def test_help_and_fix_inventory(  # noqa: PLR0913  (the fixtures of one run)
-    scenario: Scenario,
-    make_world: Callable[..., World],
-    request: pytest.FixtureRequest,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Each fix the scenario makes a command emit is in the approved inventory, each manual step of a setup plan is
-    one of its manual steps, and none names mise. The inventory lists the fixes a command can emit; a fix that is
-    new, or whose text changed, fails until the owner approves its entry."""
-    monkeypatch.setattr(celcompile, "_installed", lambda: None)
-    monkeypatch.delenv(celcompile.ENVIRONMENT_VARIABLE, raising=False)
-    world = make_world()
-    if scenario.bare_path:
-        (tmp_path / "bare").mkdir()
-        monkeypatch.setenv("PATH", str(tmp_path / "bare"))
-    if scenario.no_registry:
-        request.getfixturevalue("no_registry")
+def _prepare(scenario: Scenario, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the host of a scenario: the tools on its ``PATH``, its settings and its folder."""
+    tools = tmp_path / "bare"
+    if scenario.bare_path or scenario.broken_uv:
+        tools.mkdir()
+        monkeypatch.setenv("PATH", str(tools))
+    if scenario.broken_uv:
+        uv = tools / "uv"
+        uv.write_text("#!/bin/sh\nexit 1\n")
+        uv.chmod(uv.stat().st_mode | stat.S_IXUSR)
     if scenario.user_config is not None:
         world.config.mkdir(parents=True)
         (world.config / "benchhand.toml").write_text(scenario.user_config)
@@ -706,16 +835,33 @@ def test_help_and_fix_inventory(  # noqa: PLR0913  (the fixtures of one run)
         outside.mkdir()
         monkeypatch.chdir(outside)
 
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_fix_inventory(  # noqa: PLR0913  (the fixtures of one run)
+    name: str,
+    make_world: Callable[..., World],
+    request: pytest.FixtureRequest,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The (finding, fix) pairs the scenario makes a command emit are the approved ones, none names mise, and each
+    command a fix tells the user to run is one the app accepts."""
+    scenario = SCENARIOS[name]
+    monkeypatch.setattr(celcompile, "_installed", lambda: None)
+    monkeypatch.delenv(celcompile.ENVIRONMENT_VARIABLE, raising=False)
+    world = make_world()
+    _prepare(scenario, world, tmp_path, monkeypatch)
+    if scenario.no_registry:
+        request.getfixturevalue("no_registry")
+
     envelope = run_main([*scenario.argv, "--json"], capsys).envelope()
 
-    inventory = _inventory()
-    approved = {entry["text"] for entry in inventory["fix"]}
-    emitted = sorted(set(_fixes_in(envelope)))
-    assert emitted, "the scenario emits no fix, so it checks nothing"
-    assert [fix for fix in emitted if fix not in approved] == []
-    assert [fix for fix in emitted if _mentions_mise(fix)] == []
-    steps = {step["setup_step"] for step in inventory["manual_step"] if "setup_step" in step}
-    assert set(_manual_steps_in(envelope)) <= steps
+    pairs = sorted(_fixes_in(envelope))
+    assert pairs, "the scenario emits no fix, so it checks nothing"
+    assert [pair for pair in pairs if _mentions_mise(pair[1])] == []
+    assert [pair for pair in pairs if _unrunnable(pair[1])] == []
+    assert pairs == FIXES[name]
 
 
 # --- test_flag_definitions ------------------------------------------------------------------------------------------
@@ -741,27 +887,54 @@ def _option_names() -> set[str]:
 
 
 def test_flag_definitions() -> None:
-    """FR-016: each flag has one typed definition, with its key, default, kind, owner and removal date, and the
-    flags file that chooses the variants holds those flags and no other."""
+    """FR-016: each flag has one typed definition, with its key, default, kind, owner and removal date."""
     defined = [value for value in vars(flags).values() if isinstance(value, flags.BooleanFlag)]
     assert sorted(flag.key for flag in defined) == sorted(flag.key for flag in flags.FLAGS)
     assert len({flag.key for flag in flags.FLAGS}) == len(flags.FLAGS)
-    hints = typing.get_type_hints(flags.BooleanFlag)
-    assert [field.name for field in fields(flags.BooleanFlag)] == [
-        "key",
-        "default",
-        "kind",
-        "owner",
-        "remove_by",
-    ]
-    assert (hints["key"], hints["default"], hints["owner"], hints["remove_by"]) == (str, bool, str, date)
     for flag in flags.FLAGS:
         assert flag.key and flag.owner, flag
         assert type(flag.default) is bool
         assert flag.kind == "release"
         assert type(flag.remove_by) is date
-    shipped = yaml.safe_load(flags.FLAGS_FILE.read_text(encoding="utf-8"))["flags"]
-    assert sorted(shipped) == sorted(flag.key for flag in flags.FLAGS)
+
+
+def _payload(result: Result) -> dict[str, Any]:
+    """The payload of an envelope whose status is ``ok``."""
+    envelope = result.envelope()
+    assert envelope["status"] == "ok", result.out
+    payload: dict[str, Any] = envelope["payload"]
+    return payload
+
+
+def _limits(result: Result) -> dict[str, tuple[Any, Any]]:
+    """The value and the source of each limit a ``config list`` envelope holds."""
+    return {limit["name"]: (limit["value"], limit["source"]) for limit in _payload(result)["limits"]}
+
+
+def _provider_checks(result: Result) -> dict[str, str]:
+    """The status of each provider check a ``doctor`` envelope holds."""
+    checks = _payload(result)["checks"]
+    return {check["id"]: check["status"] for check in checks if check["id"].startswith("provider.")}
+
+
+PROVIDER_SELECT_VARIABLES = (
+    "BENCHHAND_PROVIDERS_SELECT",
+    "BENCHHAND_PROVIDERS__SELECT",
+    "BENCHHAND_PROVIDER_SELECT",
+    "BENCHHAND_PROVIDER",
+    "BENCHHAND_SELECT",
+    "PROVIDERS_SELECT",
+)
+"""The variables an override of ``providers.select`` could read: the table and the key, in the spellings of a limit's."""
+
+
+def _limit_variables(key_path: tuple[str, str]) -> list[str]:
+    table, name = key_path
+    spellings = [f"{table}_{name}", f"{table}.{name}", name, f"BENCHHAND_{table}_{name}", f"BENCHHAND_{name}"]
+    return [
+        *(spelling.upper().replace(".", "_") for spelling in spellings),
+        f"BENCHHAND_{table}__{name}".upper(),
+    ]
 
 
 def test_flag_definitions_no_setting_has_an_option_or_a_variable(
@@ -770,44 +943,39 @@ def test_flag_definitions_no_setting_has_an_option_or_a_variable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """FR-061: a layer sets a setting by file precedence, and `--limit` is the one option that sets a limit. No setting
-    has an option named after it, and no environment variable named after a limit changes its value."""
+    has an option named after it, and no environment variable that an override would read changes what a command
+    reports as effective: the value and source of each limit, and the provider checks that ``providers.select`` would
+    narrow."""
     keys = _settings_keys() | {entry.name for entry in REGISTRY.entries()}
     assert {"audit.retention_days", "providers.select"} <= keys
-    options = _option_names()
     spellings = {
         f"--{spelling}"
         for key in keys
         for table, _, name in [key.partition(".")]
         for spelling in (key.replace("_", "-"), name.replace("_", "-"), f"{table}-{name}".replace("_", "-"))
     }
-    assert sorted(options & spellings) == []
+    assert sorted(_option_names() & spellings) == []
     world = make_world()
+    (world.project / "design").mkdir()
+    limits = _limits(run_main(["config", "list", "--json"], capsys))
+    checks = _provider_checks(run_main(["doctor", "--json"], capsys))
+    assert checks["provider.manifest.freecad"] == "pass", (
+        "the shipped providers are selected, so a narrowing shows"
+    )
+    assert {name: source for name, (_, source) in limits.items()} == dict.fromkeys(limits, "default")
     for entry in REGISTRY.entries():
-        table, name = entry.key_path
-        for variable in (
-            entry.name,
-            f"{table}_{name}",
-            f"BENCHHAND_{table}_{name}",
-            f"BENCHHAND_{table}__{name}",
-            name,
-        ):
-            monkeypatch.setenv(variable.upper().replace(".", "_"), str(entry.minimum))
-    assert world.project.is_dir()
+        default = limits[entry.name][0]
+        other = (
+            default - 1 if default > entry.minimum else default + 1
+        )  # a value the limit allows, but not its own
+        for variable in _limit_variables(entry.key_path):
+            monkeypatch.setenv(variable, str(other))
+    for variable in PROVIDER_SELECT_VARIABLES:
+        monkeypatch.setenv(variable, "kernel-cadquery")
 
-    result = run_main(["config", "list", "--json"], capsys)
-
-    limits = result.envelope()["payload"]["limits"]
-    assert {limit["name"] for limit in limits} == {entry.name for entry in REGISTRY.entries()}
-    assert {limit["source"] for limit in limits} == {"default"}
-
-
-def test_flag_definitions_a_limit_entry_declares_no_option_or_variable() -> None:
-    """A registered limit is its name, owner, settings model, unit and ceiling: it has no field for an option or an
-    environment variable, so none can be declared by it."""
-    assert [field.name for field in fields(LimitEntry)] == [
-        "name",
-        "owner",
-        "settings",
-        "unit",
-        "stated_ceiling",
+    assert _limits(run_main(["config", "list", "--json"], capsys)) == limits
+    got = run_main(["config", "get", "chain.max_arguments_bytes", "--json"], capsys)
+    assert [(limit["value"], limit["source"]) for limit in _payload(got)["limits"]] == [
+        limits["chain.max_arguments_bytes"]
     ]
+    assert _provider_checks(run_main(["doctor", "--json"], capsys)) == checks

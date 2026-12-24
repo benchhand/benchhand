@@ -33,6 +33,12 @@ bead = "M5.7g"
 reason = "benchhand setup [--yes] over env.setup and its two-call consent stay; the design/product.yaml it seeds with PyYAML moves off YAML"
 
 [[module]]
+path = "packages/benchhand/tests/test_cli_wide.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "new v8 test module over every command of the mounted app (audit matrix, write allowlist, fix snapshot, flags); the old-layout fixture seeds design/product.yaml with PyYAML, which moves off YAML"
+
+[[module]]
 path = "packages/benchhand/tests/test_flags.py"
 disposition = "port"
 bead = "M5.7g"
