@@ -42,7 +42,9 @@ from benchhand_core.tools.record_write_decision import answer, decision_site
 __all__ = ["TOOL", "record_write_exploration_body"]
 
 TOOL = "record.write_exploration"
-_AGAIN = "Call again once the finding is resolved: change the arguments, or read the exploration's files again"
+_AGAIN = (
+    "Call again once the finding is resolved: change the arguments, or read the exploration's files again"
+)
 
 
 def _round(arguments: Arguments) -> Round:

@@ -847,9 +847,13 @@ def test_the_concept_guide_opens_an_exploration_as_brainstorming_starts_and_adds
     """M6.10b (bhn-bn3w.9.28): the lead opens an exploration before the first variants, records them as a round,
     and adds a round each time the set of concepts changes."""
     text = lead_prose(shipped_guides, "concept")
-    opened = text.index("Open an exploration with `record.write_exploration` and `create` as brainstorming starts")
+    opened = text.index(
+        "Open an exploration with `record.write_exploration` and `create` as brainstorming starts"
+    )
     first = text.index("Record them as a round with `add_round`")
-    changed = text.index("Each time the set of concepts changes, by a merge, a drop or an added variant, add a round")
+    changed = text.index(
+        "Each time the set of concepts changes, by a merge, a drop or an added variant, add a round"
+    )
     assert opened < first < changed
     lead = rendered_fragments(SHIPPED, shipped_guides, ("concept",))["concept/lead"]
     assert "record.write_exploration" in listed_tools(lead)

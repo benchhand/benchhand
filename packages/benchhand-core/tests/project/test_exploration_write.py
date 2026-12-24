@@ -120,7 +120,10 @@ def test_a_second_create_takes_the_next_number(project: Project) -> None:
     _created(project)
 
     assert _created(project, "Cable exit")["exploration"] == "EX-002"
-    assert sorted(os.listdir(project.folder / "explorations")) == ["EX-001-harness-anchor", "EX-002-cable-exit"]
+    assert sorted(os.listdir(project.folder / "explorations")) == [
+        "EX-001-harness-anchor",
+        "EX-002-cable-exit",
+    ]
 
 
 def test_a_create_past_ex_999_is_refused_and_writes_nothing(project: Project) -> None:
@@ -226,7 +229,10 @@ def _second_round(project: Project) -> None:
 def test_update_round_replaces_the_latest_round_and_keeps_its_number_and_date(project: Project) -> None:
     _second_round(project)
     date = _toml(project, ROUND_2)["date"]
-    content = {"title": "Knob, refined", "concepts": [{"id": "knob", "label": "Knob rocker", "status": "open"}]}
+    content = {
+        "title": "Knob, refined",
+        "concepts": [{"id": "knob", "label": "Knob rocker", "status": "open"}],
+    }
 
     result = _write(
         project,
@@ -263,7 +269,9 @@ def test_an_update_of_an_earlier_round_is_round_closed_and_writes_nothing(projec
 def test_an_update_from_bytes_an_editor_saved_over_is_a_conflict_and_keeps_theirs(project: Project) -> None:
     _first_round(project)
     start = _sha256(project, ROUND_1)
-    edited = (project.folder / ROUND_1).read_text(encoding="utf-8").replace("First sketches", "Editor's title")
+    edited = (
+        (project.folder / ROUND_1).read_text(encoding="utf-8").replace("First sketches", "Editor's title")
+    )
     (project.folder / ROUND_1).write_text(edited, encoding="utf-8")
 
     result = _write(
@@ -416,7 +424,10 @@ def test_what_the_tool_writes_is_saved_and_passes_the_save_s_checks(project: Pro
     _created(project)
     source = _image(project, "render.png", PNG)
     _ok(_round(project, TWO_CONCEPTS, sketches=[{"concept": "knob", "from": source}]))
-    fates = [{"id": "knob", "status": "carried"}, {"id": "pawl", "status": "merged", "into": "knob", "reason": "One"}]
+    fates = [
+        {"id": "knob", "status": "carried"},
+        {"id": "pawl", "status": "merged", "into": "knob", "reason": "One"},
+    ]
     _ok(_round(project, ONE_CONCEPT, fates=fates))
 
     saved = project.call("version.save", {"op_id": new_ulid(), "message": "The first exploration"})

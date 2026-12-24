@@ -103,7 +103,10 @@ def test_a_create_killed_after_its_install_keeps_its_number_for_the_retry(projec
     second = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Cable exit"})
 
     assert again["status"] == "ok", again
-    assert (again["payload"]["exploration"], again["payload"]["path"]) == ("EX-001", f"{FOLDER}/exploration.toml")
+    assert (again["payload"]["exploration"], again["payload"]["path"]) == (
+        "EX-001",
+        f"{FOLDER}/exploration.toml",
+    )
     assert second["status"] == "ok", second
     assert second["payload"]["exploration"] == "EX-002"
 
@@ -112,7 +115,9 @@ def _round_1(project: Project) -> None:
     created = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Harness anchor"})
     assert created["status"] == "ok", created
     first = {"title": "First", "concepts": CONCEPTS}
-    added = project.call(WRITE, {"op_id": new_ulid(), "action": "add_round", "exploration": "EX-001", "round": first})
+    added = project.call(
+        WRITE, {"op_id": new_ulid(), "action": "add_round", "exploration": "EX-001", "round": first}
+    )
     assert added["status"] == "ok", added
 
 
