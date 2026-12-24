@@ -11,3 +11,12 @@ e77290e2e6c638d1847da0671ecce7c1c4469f79:packages/benchhand-core/tests/test_job_
 
 # bhn-6bia (#774): test_profile_tools.py seeds a fake GitHub token (SECRET) to prove project.record_profile never persists it; the tree now builds it at run time.
 d385da3c64469ead4fe89f50cb672f45889a37ac:packages/benchhand-core/tests/api/test_profile_tools.py:generic-api-key:55
+
+# bhn-ni4ib.39 (#1178): the part-cache entry example's `key` was a 64-hex digest, which the generic-api-key rule reads as a key. The tree now uses an obvious placeholder digest; these seven lines sit in a commit that is already pushed.
+3a7906eaf89a398b314a508160765462386b8dd3:docs/contract/generated/store/part-cache-entry.md:generic-api-key:35
+3a7906eaf89a398b314a508160765462386b8dd3:contracts/store/part-cache-entry.tsp:generic-api-key:104
+3a7906eaf89a398b314a508160765462386b8dd3:packages/benchhand-contracts/src/benchhand_contracts/examples/store/part-cache-entry.examples.json:generic-api-key:9
+3a7906eaf89a398b314a508160765462386b8dd3:packages/benchhand-contracts/src/benchhand_contracts/examples/store/part-cache-entry.examples.json:generic-api-key:62
+3a7906eaf89a398b314a508160765462386b8dd3:packages/benchhand-contracts/src/benchhand_contracts/examples/store/part-cache-entry.examples.json:generic-api-key:115
+3a7906eaf89a398b314a508160765462386b8dd3:packages/benchhand-contracts/src/benchhand_contracts/examples/store/part-cache-entry.examples.json:generic-api-key:169
+3a7906eaf89a398b314a508160765462386b8dd3:packages/benchhand-contracts/src/benchhand_contracts/schemas/store/part-cache-entry.schema.json:generic-api-key:75

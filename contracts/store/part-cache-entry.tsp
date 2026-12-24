@@ -100,7 +100,7 @@ model PartCacheMadeBy {
   PartCacheEntry,
   #{
     format: "benchhand.part-cache-entry/1",
-    key: "9c2e4a6b8d0f1e3a5c7b9d1f3e5a7c9b1d3f5e7a9c1b3d5f7e9a1c3b5d7f9e1a",
+    key: "00000000000000000000000000000000000000000000000000000000000000a1",
     key_document: #{
       schema: "benchhand.part-key/1",
       pn: "LMP-0004",
