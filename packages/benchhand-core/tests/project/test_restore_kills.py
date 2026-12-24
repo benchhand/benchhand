@@ -46,7 +46,7 @@ from .restore_support import (
     restoring,
     template,
 )
-from .save_support import saved, world
+from .save_support import saved, stopped, tags, world
 
 __all__ = ["project", "template"]  # the fixtures
 
@@ -364,3 +364,25 @@ def test_killed_after_installing_a_saved_config_with_a_schema_finding_is_inspect
     assert files(resumed.folder, ("benchhand.toml", B)) == {"benchhand.toml": valid + _EXTRA, B: TB}
     again = open_project(resumed.folder)
     assert isinstance(again, Refused) and again.finding.code == finding.finding.code, again
+
+
+def test_a_named_save_is_refused_while_a_restore_is_interrupted_by_a_retained_handle_and_a_new_open(
+    project: Restorable,
+) -> None:
+    """Design-v8.7 §5: a half-restored tree must never become a version; the save refuses until resume or abort."""
+    retained = project.open()
+    killed_at(project, f"installed({A})")
+    before = (snapshot(project.world.root), tags(project.world.root))
+    assert before[1] == ["v0.1.0"]  # the fixture's one saved version
+
+    for opened in (retained, project.open()):
+        refused = stopped(
+            save_version(
+                opened, SaveRequest("a half-restored tree", new_ulid(), library=project.world.library)
+            )
+        )
+        assert (refused.finding.code, refused.finding.severity.value) == ("write.interrupted", "error")
+        assert "--resume" in refused.finding.message and "--abort" in refused.finding.message
+
+    assert (snapshot(project.world.root), tags(project.world.root)) == before
+    assert files(project.folder) == {A: TA, B: EB}
