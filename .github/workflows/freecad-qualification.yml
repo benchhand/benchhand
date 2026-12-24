@@ -61,7 +61,7 @@ jobs:
   qualify:
     name: qualify (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

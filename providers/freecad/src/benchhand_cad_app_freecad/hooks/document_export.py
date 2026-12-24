@@ -22,22 +22,28 @@ What it answers:
   what it didn't create;
 - a job that gives no valid result, or a STEP FreeCAD can't read, is ``unknown`` with the job's reason and no
   ``output``;
-- a published document whose bytes aren't the ones the readback job read, its ``output``'s ``sha256``, as when the
-  staged file was replaced after the readback, is ``unknown``, and no artifact is listed;
+- the bytes are bound to the export job's save: the export job reports the sha256 of the bytes it saved, the
+  readback job refuses a staged file of other bytes, as one changed between the two jobs, and the hook publishes
+  only a copy of those bytes. Other bytes at any step are ``unknown``, and no artifact is listed;
 - otherwise ``pass``, with the document as an artifact of role ``document``, the read-back tree in ``output``, its
-  ``sha256`` the artifact's, and ``nondeterministic``, because FreeCAD stamps each save with a fresh Uid and time.
+  ``sha256`` the export job's and the artifact's, and ``nondeterministic``, because FreeCAD stamps each save with a
+  fresh Uid and time.
 
 Both jobs work on a staged file in a folder of this call's own, ``cad/.<project>.<random>/<project>.FCStd``, made
-exclusively (a folder, so that FreeCAD finds no file to back up and keeps the name's ``.FCStd``). The hook publishes
-it as ``cad/<project>.FCStd`` by ``os.link``, which never replaces, and then removes the staged folder. A
-destination that someone else took after the check above, as a save from another program, makes the answer
-``unknown`` and is left as it is. Whatever the outcome, the hook removes only its staged folder, and the ``cad``
-folder only when this call made it and it is empty, so ``outDir`` holds only what the result lists.
+exclusively (a folder, so that FreeCAD finds no file to back up and keeps the name's ``.FCStd``). To publish, the hook
+copies the staged file once into a snapshot that it creates exclusively in that folder, hashing the bytes as it
+copies, and only when they are the export job's bytes links the snapshot at ``cad/<project>.FCStd`` by ``os.link``,
+which never replaces. So the published file is the bytes the hook checked, whatever happens to the staged file. The
+hook never unlinks the destination, even on a refusal after the publish, as when the host's description of the file
+there names other bytes: a file at that name may be another program's save by then, and it is left as it is, as is
+a destination someone else took after the check above. Whatever the outcome, the hook removes only its staged
+folder, and the ``cad`` folder only when this call made it and it is empty.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import shutil
 import stat
@@ -55,9 +61,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_provider import Context, ProtocolError, contract
 
 from benchhand_cad_app_freecad.hooks.document import (
+    CHUNK_BYTES,
+    DOCUMENT_MAX_BYTES,
     HOOK,
+    READ_FLAGS,
+    SAVED_KEY,
     STAGED_KEY,
     document_path,
+    is_sha256,
     unknown,
 )
 from benchhand_cad_app_freecad.hooks.document_scene import scene_problem
@@ -77,7 +88,17 @@ OCCUPIED = "the document's destination {path} is already taken, so nothing was w
 NOT_A_FOLDER = "{path} is not a plain folder, so no document was written under it"
 NOT_PUBLISHED = "the document couldn't be published at {path}, so nothing was written there: {why}"
 NO_ARTIFACTS = "the host didn't offer the artifacts feature, so the document can't be handed over"
-NOT_READ_BACK = "the document published at {path} isn't the file the readback read, so it isn't listed"
+NOT_READ_BACK = "the read-back tree isn't of the bytes the export job saved, so no document was published"
+NOT_SAVED = "the staged document isn't the file the export job saved, so nothing was published at {path}"
+NO_DIGEST = "the export job named no sha256 of the document it saved, so nothing was read back or published"
+NOT_LISTED = (
+    "the file at {path} isn't the document the export job saved, so it isn't listed; it was left as it is, since "
+    "another program may have saved it there"
+)
+SNAPSHOT = ".published"
+"""The name of the hook's snapshot of the staged file in the staged folder, the file it links at the destination: it
+has no ``.FCStd``, so it is never the staged file's name."""
+_WRITE_NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
 Hook = Callable[[HookParamsBase, Context], HookResultBase]
 
@@ -122,30 +143,44 @@ def exported(
     written = hook_result(run_job(HOOK, EXPORT_JOB, staged_params, ctx, environment))
     if written.coverage.status is not Status.pass_:
         return unknown(reason_of(written))
-    read = hook_result(run_job(HOOK, READBACK_JOB, staged_params, ctx, environment))
+    digest = written.output.get("sha256") if isinstance(written.output, dict) else None
+    if not is_sha256(digest):
+        return unknown(NO_DIGEST)
+    read_params = staged_params.model_copy(update={"input": {**staged_params.input, SAVED_KEY: digest}})
+    read = hook_result(run_job(HOOK, READBACK_JOB, read_params, ctx, environment))
     if read.coverage.status is not Status.pass_:
         return unknown(reason_of(read))
     output = checked_output(read.output)
-    if (problem := publish(staged, target)) is not None:
+    if output.get("sha256") != digest:
+        return unknown(NOT_READ_BACK)
+    if (problem := publish(staged, target, digest)) is not None:
         return unknown(problem)
     try:
         artifact = ctx.artifact(target, MEDIA_TYPE, ROLE)
-    except BaseException:
-        withdraw(staged, target)
-        raise
-    if artifact.sha256 != output.get("sha256"):
-        withdraw(staged, target)
-        return unknown(NOT_READ_BACK.format(path=target))
+    except (OSError, ValueError):  # no longer a regular file within the bound: someone else's by now
+        return unknown(NOT_LISTED.format(path=target))
+    if artifact.sha256 != digest:
+        return unknown(NOT_LISTED.format(path=target))
     return HookResultBase(
         coverage=Coverage(status=Status.pass_), artifacts=[artifact], nondeterministic=True, output=output
     )
 
 
-def publish(staged: Path, target: Path) -> str | None:
-    """Link ``staged`` at ``target`` without replacing anything, or say why not: a file that came there since the
-    check, a link included, is left as it is."""
+def publish(staged: Path, target: Path, digest: str) -> str | None:
+    """Publish the bytes of ``staged`` at ``target`` when their sha256 is ``digest``, without replacing anything, or
+    say why not. The bytes go once into a snapshot of this call's own beside ``staged``, made exclusively and hashed
+    as it is written, and only a snapshot of ``digest``'s bytes is linked at ``target``: a staged file changed since
+    the export job saved it publishes nothing. A file that came to ``target`` since the check, a link included, is
+    left as it is."""
+    snapshot = staged.with_name(SNAPSHOT)
     try:
-        os.link(staged, target)
+        copied = snapshot_sha256(staged, snapshot)
+    except OSError as error:
+        return NOT_PUBLISHED.format(path=target, why=error.strerror or error)
+    if copied != digest:
+        return NOT_SAVED.format(path=target)
+    try:
+        os.link(snapshot, target)
     except FileExistsError:
         return OCCUPIED.format(path=target)
     except OSError as error:
@@ -153,12 +188,20 @@ def publish(staged: Path, target: Path) -> str | None:
     return None
 
 
-def withdraw(staged: Path, target: Path) -> None:
-    """Unlink ``target``, the name this call's link just published, when it is still that link: the staged file's
-    own inode, which the staged name still holds. A file another writer put at ``target`` since stays."""
-    with contextlib.suppress(OSError):
-        if os.path.samefile(staged, target) and not target.is_symlink():
-            target.unlink()
+def snapshot_sha256(staged: Path, snapshot: Path) -> str | None:
+    """Copy the regular file ``staged``, opened with no link followed, into the new file ``snapshot``, and return the
+    sha256 of the bytes copied, or None for a file that isn't regular or holds more than ``DOCUMENT_MAX_BYTES``."""
+    digest = hashlib.sha256()
+    with os.fdopen(os.open(staged, READ_FLAGS), "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            return None
+        with os.fdopen(os.open(snapshot, _WRITE_NEW, 0o666), "wb") as copy:
+            left = DOCUMENT_MAX_BYTES + 1
+            while left > 0 and (chunk := source.read(min(CHUNK_BYTES, left))):
+                digest.update(chunk)
+                copy.write(chunk)
+                left -= len(chunk)
+    return digest.hexdigest() if left > 0 else None
 
 
 def reason_of(result: HookResultBase) -> str:

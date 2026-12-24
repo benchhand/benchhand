@@ -22,8 +22,9 @@ one of another STEP, measured some other file, so the scene isn't sent and the b
 - its ``output`` is a ``CadAppDocumentExportOutput`` that the contract accepts;
 - it lists exactly one verified artifact, of role ``document``, at ``cad/<project>.FCStd`` below ``outDir``, that
   holds bytes;
-- that artifact's sha256 is the ``sha256`` of the output: the bytes the provider's readback job opened, so the tree
-  describes the very file the host copied;
+- that artifact's sha256 is the ``sha256`` of the output: the bytes the provider's export job saved, which its
+  readback job checks before it reads the tree from them, so the receipt lists only the bytes the export saved and
+  the tree describes the very file the host copied;
 - and its read-back tree is the expected tree (:func:`~benchhand_core.freecad.document_tree.tree_differences`).
 
 A request the host couldn't send, as with no ``freecad`` provider to lease, is ``build.document_failed``, a warning:

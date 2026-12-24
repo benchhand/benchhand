@@ -17,10 +17,13 @@ included, and doesn't compare it with the STEP files or the scene: the core comp
 origin FreeCAD makes with every App::Part, and the axes and planes in it, are FreeCAD's own and left out. A file
 FreeCAD can't open makes the result ``unknown``.
 
-The tree is bound to one file's bytes: the job reads the staged file once, with no link followed and at most
-``DOCUMENT_MAX_BYTES``, writes those bytes to a private copy in a new folder of its own beside it, opens the copy, and
-reports the bytes' sha256 as the output's ``sha256``. A file that is replaced while FreeCAD reads changes nothing that
-the tree describes, and the hook lists the document only when the file it publishes has that sha256.
+The tree is bound to the bytes the export job saved: the job reads the staged file once, with no link followed and
+at most ``DOCUMENT_MAX_BYTES``, and refuses bytes whose sha256 isn't the one the export job reported, which the hook
+passes in ``SAVED_KEY``: a file changed or replaced between the two jobs, as with a bore added that leaves the tree as
+it was, is ``unknown`` and nothing is read from it. It writes the bytes to a private copy in a new folder of its own
+beside it, opens the copy, and reports their sha256 as the output's ``sha256``. A file that is replaced while FreeCAD
+reads changes nothing that the tree describes, and the hook lists the document only when the file it publishes has
+that sha256.
 """
 
 from __future__ import annotations
@@ -40,20 +43,19 @@ from benchhand_contracts.models.provider.protocol_schema import Coverage, HookRe
 from benchhand_cad_app_freecad.hooks.document import (
     ASSEMBLY_TYPE,
     DENSITY_UNIT,
+    DOCUMENT_MAX_BYTES,
     MATERIAL_DENSITY_PROPERTY,
     MATERIAL_NAME_PROPERTY,
     META_COMMIT,
     META_STATUS,
     META_VERSION,
     ORIGIN_TYPE,
+    READ_FLAGS,
+    SAVED_KEY,
     staged_path,
     unknown,
 )
 from benchhand_cad_app_freecad.job_main import main
-
-DOCUMENT_MAX_BYTES = 1 << 30
-"""The most bytes of a saved document the job reads: 1 GiB, the host's bound of one artifact."""
-_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | getattr(os, "O_NONBLOCK", 0)
 
 PLACED = frozenset({"App::Link", "App::Part", "Part::Feature", ASSEMBLY_TYPE})
 """The kinds whose ``Placement`` the readback reports: where a link, an Assembly, an App::Part or a solid sits in its
@@ -64,19 +66,31 @@ class NotOpenedError(Exception):
     """FreeCAD couldn't open the document: the hook's answer is ``unknown``."""
 
 
+class NotSavedError(Exception):
+    """The staged file doesn't hold the bytes the export job saved: the hook's answer is ``unknown``."""
+
+
 def readback(spec: JobSpec) -> HookResultBase:
     try:
-        output = read_saved(staged_path(spec.params.input))
+        output = read_saved(staged_path(spec.params.input), spec.params.input.get(SAVED_KEY))
     except NotOpenedError as error:
         return unknown(f"FreeCAD couldn't open the saved document: {error}")
+    except NotSavedError as error:
+        return unknown(str(error))
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
 
 
-def read_saved(path: Path) -> dict[str, Any]:
-    """The tree of the bytes saved at ``path``, read once, and their sha256 as ``sha256``: FreeCAD opens a private
-    copy of them, so the tree describes exactly the bytes the digest names. Raises ``NotOpenedError`` for a file that
-    isn't a regular file within the bound, or that FreeCAD can't open."""
+def read_saved(path: Path, saved: Any) -> dict[str, Any]:
+    """The tree of the bytes saved at ``path``, read once, and their sha256 as ``sha256``, when that is ``saved``,
+    the sha256 the export job reported: FreeCAD opens a private copy of them, so the tree describes exactly the bytes
+    the export job saved. Raises ``NotSavedError``, before FreeCAD opens anything, for other bytes, and
+    ``NotOpenedError`` for a file that isn't a regular file within the bound, or that FreeCAD can't open."""
     data = saved_bytes(path)
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != saved:
+        raise NotSavedError(
+            f"the staged document isn't the file the export job saved: its sha256 is {digest}, not {saved}"
+        )
     folder = Path(tempfile.mkdtemp(prefix=".readback.", dir=path.parent))
     try:
         copy = folder / path.name
@@ -84,13 +98,13 @@ def read_saved(path: Path) -> dict[str, Any]:
         output = read_document(copy)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    return {**output, "sha256": hashlib.sha256(data).hexdigest()}
+    return {**output, "sha256": digest}
 
 
 def saved_bytes(path: Path) -> bytes:
     """The bytes of the regular file ``path``, opened with no link followed, at most ``DOCUMENT_MAX_BYTES``."""
     try:
-        fd = os.open(path, _READ)
+        fd = os.open(path, READ_FLAGS)
     except OSError as error:
         raise NotOpenedError(f"the saved document can't be opened: {error.strerror}") from error
     with os.fdopen(fd, "rb") as file:
