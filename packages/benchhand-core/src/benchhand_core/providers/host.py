@@ -172,8 +172,8 @@ class ProviderHost:
     """The discovered providers of one server session, their processes and the environment warmer.
 
     ``loaded`` is spec 009's loader output, ``project_root`` the folder a provider runs in. ``warmer`` gives the
-    environment states the inspection reports; without one every environment reads ``missing``. ``builtin_root``,
-    ``builtin_manifests`` and ``roots`` go to ``discover()``. ``freecad`` finds the interpreter of a ``freecad`` provider, and ``builder``
+    environment states the inspection reports; without one every environment reads ``missing``. ``builtin_root``
+    and ``roots`` go to ``discover()``. ``freecad`` finds the interpreter of a ``freecad`` provider, and ``builder``
     builds its files-only environment; without a builder a ``freecad`` provider that lists files isn't started, and
     a ``uv`` provider isn't started. ``input_roots`` are the folders of the named roots the call's context names, which
     place the files of ``input_files``. One lock guards the discovery, the managed providers and the close."""
@@ -185,7 +185,6 @@ class ProviderHost:
         project_root: Path,
         warmer: EnvironmentWarmer | None = None,
         builtin_root: Path | None = None,
-        builtin_manifests: Sequence[Path] = (),
         roots: Sequence[Path] | None = None,
         freecad: FreeCADPython | None = None,
         builder: EnvironmentBuilder | None = None,
@@ -200,7 +199,6 @@ class ProviderHost:
         self._project_root = project_root
         self._warmer = warmer
         self._builtin_root = builtin_root
-        self._builtin_manifests = tuple(builtin_manifests)
         self._roots = roots
         limits = resolve_limits(loaded.layers)
         self._policy = DeadlinePolicy.from_config(loaded.layers, limits, loaded.unusable)
@@ -218,7 +216,6 @@ class ProviderHost:
                 self._discovery = discover(
                     self._loaded,
                     builtin_root=self._builtin_root,
-                    builtin_manifests=self._builtin_manifests,
                     roots=self._roots,
                 )
             return self._discovery

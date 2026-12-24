@@ -169,7 +169,7 @@ def test_the_manifest_declares_the_solve_hook_and_the_probe_entry_with_a_uv_envi
     assert [entry["name"] for entry in manifest["cli"]] == ["probe"]
     assert manifest["environment"]["kind"] == "uv"
     assert "files" not in manifest["environment"]
-    assert manifest["environment"]["lock"]["path"] == "locks/requirements.txt"
+    assert manifest["environment"]["lock"]["path"] == "requirements.txt"
 
 
 def test_the_manifest_ships_a_lock_whose_digest_matches_its_bytes() -> None:

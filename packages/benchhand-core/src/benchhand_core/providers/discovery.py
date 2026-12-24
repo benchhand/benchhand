@@ -361,27 +361,19 @@ class _Scan:
         if present is not None:
             self.looked.append(ManifestLook(path, present, label))
 
-    def builtin(self, root: Path) -> None:
+    def builtin(self, root: Path, shipped: Sequence[str] = ()) -> None:
+        """Read the manifest of each folder in ``root``. One of a ``shipped`` folder is looked for even when the
+        folder is missing, so a restored folder counts as a change and the provider found instead isn't run."""
         if not root.is_dir():
             self.probe("the built-in providers folder", root)
             return
-        for folder in sorted(root.iterdir()):
-            label = f"built-in {folder.name}"
+        folders = {folder.name: folder for folder in root.iterdir()} | {name: root / name for name in shipped}
+        for name, folder in sorted(folders.items()):
+            label = f"built-in {name}"
             if (folder / MANIFEST_FILE).is_file():
                 self.add(Source.BUILTIN, label, folder / MANIFEST_FILE)
-            elif folder.is_dir():
+            elif folder.is_dir() or name in shipped:
                 self.probe(label, folder / MANIFEST_FILE, by_file=True)
-
-    def builtin_files(self, manifests: Sequence[Path]) -> None:
-        """Read each of ``manifests`` as a built-in provider's, labelled by its folder as one in the built-in
-        folder is; one that isn't a file is recorded as looked at, so a manifest that appears there later counts as
-        a change."""
-        for manifest in manifests:
-            label = f"built-in {manifest.parent.name}"
-            if manifest.is_file():
-                self.add(Source.BUILTIN, label, manifest)
-            else:
-                self.probe(label, manifest, by_file=True)
 
     def settings(self, authorized: Iterable[AuthorizedLocation]) -> None:
         """Read each location the loader authorized, resolved again now, as launch resolves it (FR-074)."""
@@ -640,20 +632,17 @@ def discover(
     loaded: LoadedConfig[BenchhandConfig],
     *,
     builtin_root: Path | None = None,
-    builtin_manifests: Sequence[Path] = (),
     roots: Sequence[Path] | None = None,
 ) -> Discovery:
     """Find the built-in, listed and registered providers; validate, order and select them; start nothing.
     ``loaded`` is spec 009's loader output: its ``providers`` handoff gives the authorized locations, the
     read-only unauthorized list and the selection, and its merged ``providers`` table the settings. The merged
     ``manifests`` and ``select`` are never read (FR-061). ``builtin_root`` and ``roots`` (the site-packages a
-    registered manifest must lie under) default to the installed package data and the server environment's.
-    ``builtin_manifests`` are read as built-in too: the edge gives a source checkout's ``checkout_builtins``."""
+    registered manifest must lie under) default to the installed package data and the server environment's."""
     from benchhand_core.providers import builtin
 
     scan = _Scan()
-    scan.builtin(builtin_root or Path(builtin.__file__).parent)
-    scan.builtin_files(builtin_manifests)
+    scan.builtin(builtin_root or Path(builtin.__file__).parent, builtin.SHIPPED)
     scan.settings(loaded.providers.authorized)
     scan.unresolved(loaded.providers.unauthorized)
     scan.entry_points([root.resolve() for root in (roots if roots is not None else provider_roots())])

@@ -7,9 +7,8 @@
 These run in the root workspace's environment, which has ``benchhand_core`` and not scikit-topt: ``task
 provider-topopt-scikit`` runs them after the provider's own suite. The host is the one ``benchhand`` builds from this
 checkout, through its edge (``build_edge`` over ``Host.current()``), given no built-in folder: it finds the shipped
-manifest built-in, at the path its ``CHECKOUT_PROVIDERS`` entry names (``benchhand_core.freecad.workspace``,
-``checkout_builtins``), and builds the environment
-from the lock's bytes through spec 010's builder: the index's pins as they are, and benchhand's own distributions and
+manifest built-in, in ``benchhand_core``'s built-in folder at the path its ``CHECKOUT_PROVIDERS`` entry names
+(``benchhand_core.freecad.workspace``), and builds the environment from the lock's bytes through spec 010's builder: the index's pins as they are, and benchhand's own distributions and
 the provider's package as wheels built from this checkout in place of their placeholder pins. A copy of the manifest
 listed elsewhere gets its lock as it is, and no checkout wheel. The provider then starts from that
 environment's Python and answers a ``solver/density`` call on the cantilever. The build fetches scikit-topt, numba
@@ -28,14 +27,14 @@ import pytest
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand_core.freecad.workspace import WHEELS_FOLDER
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
-from benchhand_core.providers import ProviderHost
+from benchhand_core.providers import ProviderHost, builtin
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.discovery import Source
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from benchhand_core.providers.environments.store import MARKER_FILE, environments_folder
 
 FOLDER = Path(__file__).resolve().parents[1]
-MANIFEST = FOLDER / "benchhand-provider.toml"
+MANIFEST = Path(builtin.__file__).resolve().parent / "topopt-scikit" / "benchhand-provider.toml"
 FIXTURES = FOLDER / "tests" / "fixtures"
 NAME = "topopt-scikit"
 METHOD = "solver/density"
@@ -48,7 +47,7 @@ def test_the_shipped_lock_is_a_resolved_set_the_host_can_key() -> None:
     """Every entry is an exact, hashed pin: the host's own parser reads the lock, with no path in it."""
     lock = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))["environment"]["lock"]
     resolved = parse_resolved_set(
-        (FOLDER / lock["path"]).read_text(encoding="utf-8"), default_index="https://pypi.org/simple"
+        (MANIFEST.parent / lock["path"]).read_text(encoding="utf-8"), default_index="https://pypi.org/simple"
     )
     names = {entry.name: entry.version for entry in resolved}
     assert names["scikit-topt"] == "0.3.15"

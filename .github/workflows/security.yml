@@ -58,9 +58,9 @@ jobs:
       # Not audited, as before the shared audit: the research spikes under research/, which ship nothing; the docs
       # site's build tools under site/; and the kernel, solver-calculix and topopt-scikit lock projects, whose path
       # dependencies on the workspace packages pip-audit cannot resolve. The root uv.lock covers those packages' own
-      # dependencies. The sheet-flatmat provider's built-in lock is left out too: it pins benchhand's own
-      # distributions, which no index has, and providers/sheet-flatmat/uv.lock, which pip-audit reads without them,
-      # names everything else it pins (providers/sheet-flatmat/README.md, Packaging).
+      # dependencies. The built-in locks of sheet-flatmat, solver-calculix and topopt-scikit are left out too: each
+      # pins benchhand's own distributions, which no index has, and its provider folder's uv.lock, from which it is
+      # exported, names everything else it pins (providers/sheet-flatmat/README.md, Packaging).
       supply-chain-exclude-paths: |
         research/*
         site/*
@@ -68,3 +68,5 @@ jobs:
         providers/solver-calculix/*
         providers/topopt-scikit/*
         packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/requirements.txt
+        packages/benchhand-core/src/benchhand_core/providers/builtin/solver-calculix/requirements.txt
+        packages/benchhand-core/src/benchhand_core/providers/builtin/topopt-scikit/requirements.txt

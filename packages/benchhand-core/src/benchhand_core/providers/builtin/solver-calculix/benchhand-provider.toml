@@ -3,7 +3,11 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The solver-calculix provider (design-v8.7 §6 Static analysis; M3.14). gmsh and ccx aren't part of its environment:
-# the provider finds them beside `freecadcmd` in the managed FreeCAD install, which carries both, or on PATH.
+# the provider finds them beside `freecadcmd` in the managed FreeCAD install, which carries both, or on PATH. Its code
+# is the distribution benchhand-solver-calculix (providers/solver-calculix). Discovery reads this file as package data;
+# the host builds the environment from requirements.txt beside it, which `providers/solver-calculix/lock.py` writes. Its
+# pins of benchhand's own three distributions carry the empty file's sha256 until a release stamps each wheel's
+# (tools/release/release_gate/dist.py); from a source checkout the host builds those three wheels itself.
 name = "solver-calculix"
 version = "0.1.0"
 summary = "Linear static FEA with gmsh and CalculiX, run as separate processes."
@@ -28,7 +32,7 @@ requires-python = ">=3.12"
 dependencies = ["benchhand-solver-calculix"]
 
 [environment.lock]
-path = "locks/requirements.txt"
+path = "requirements.txt"
 sha256 = "50ff56800320f8b64f6792d4f0c796ddddf40c00a7583e2ebada957e3a4bd507"
 
 [needs]
