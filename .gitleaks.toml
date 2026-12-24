@@ -44,6 +44,14 @@ regexTarget = "match"
 regexes = ['''(part|runtime)_key"?: "[0-9a-f]{64}"''']
 
 [[allowlists]]
+description = "A receipt's reused-part row names the part key of the cache entry it reused as `key`, a sha256 content hash (contracts/store/receipt.tsp, M3.9), in the receipt contract, its schema, examples and generated page."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^(contracts/store/receipt\.tsp|packages/benchhand-contracts/src/benchhand_contracts/(schemas|examples)/store/receipt\.(schema|examples)\.json|docs/contract/generated/store/receipt\.md)$''']
+regexes = ['''key"?: "[0-9a-f]{64}"''']
+
+[[allowlists]]
 description = "A profile-recorder test plants a fake live-key literal to show recorded values never reach a finding."
 targetRules = ["generic-api-key"]
 condition = "AND"
