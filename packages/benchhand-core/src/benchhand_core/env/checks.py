@@ -522,12 +522,14 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
     project_root: Path | None,
     freecad: CheckSource,
     providers: Sequence[CheckSource] = (),
+    hosts: CheckSource | None = None,
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
     on_read: Callable[[str, bytes], None] | None = None,
 ) -> tuple[CheckSource, ...]:
     """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
     (``provider_checks``). ``freecad`` is the FreeCAD check (``FreeCADCheck``), which the edge builds with the
-    ``--allow-unsupported`` flag and the call's report. ``host.<harness>`` has no source until spec 41 (Phase 6).
+    ``--allow-unsupported`` flag and the call's report. ``hosts`` is the check of the agent hosts ``benchhand install`` registered (``harness.check.HostsCheck``), or
+    None for none.
     ``on_read`` is given the project-relative path and the bytes of each project file a source read, so the
     caller can report them to the call's provenance (FR-058)."""
     return (
@@ -539,4 +541,5 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
         VIEWER_PLACEHOLDER,
         freecad,
         FeaSolverCheck(project_root, on_read),
+        *(() if hosts is None else (hosts,)),
     )

@@ -22,8 +22,8 @@ row fails its cases, and names the command.
   variable of its own (FR-061): a variable such as ``BENCHHAND_MAX_ARGUMENTS_BYTES`` leaves the effective value of a
   limit and of the provider selection as it was.
 
-Not covered yet, each by the commands FR-001 lists but the app doesn't mount: ``serve``, ``install``, ``policy get``
-and ``policy set``. ``provider trust`` is removed (ADR-0026, cut 6.2)."""
+Not covered yet, each by the commands FR-001 lists but the app doesn't mount: ``serve``, ``policy get`` and
+``policy set``. ``provider trust`` is removed (ADR-0026, cut 6.2)."""
 
 from __future__ import annotations
 
@@ -162,6 +162,12 @@ RECORD = "project/design/*"
 """FR-002: the folder of the record, which only ``debug call`` writes under (through a tool)."""
 USER_FILE = "config/benchhand/benchhand.toml"
 PROJECT_FILE = "project/benchhand.toml"
+PROJECT_MCP = "project/.mcp.json"
+"""Claude Code's registration for a project: the file ``install`` writes at the project's root."""
+CLAUDE_USER_FILE = "home/.claude.json"
+"""Claude Code's user registration, in the home folder (the world's ``CLAUDE_CONFIG_DIR`` is unset)."""
+DESKTOP_FILE = "home/*claude_desktop_config.json"
+"""Claude Desktop's registration, in the home folder, where the platform puts it (a folder of ``Claude``)."""
 ROWS: dict[Words, tuple[Row, ...]] = {
     # `setup` with a consent runs the steps of its source, here one that writes nothing. Without a consent it changes
     # nothing and is refused, which is its outcome (exit 1, `setup.consent_missing`), not a failure to run.
@@ -171,8 +177,35 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ),
     ("version",): (Row(audit=None),),
     # The doctor's verdict here is `unknown`, exit 1: no FreeCAD is found, and the provider environments aren't built.
-    ("doctor",): (Row(tool="env.doctor", code=1),),
+    # #1183: `doctor` binds a v8 project, so its provider checks run there and its audit entry goes to the project.
+    ("doctor",): (Row(tool="env.doctor", code=1, audit="project"),),
     ("mcp",): (Row(audit=None, stdin=True),),
+    # FR-003: `install` merges the `benchhand` server into the host's own file and writes nothing else. Claude Code
+    # with no option registers the working directory's project (its `.mcp.json`), which binds the project, so its
+    # audit entry is the project's; `--user` and Claude Desktop write a file of the home folder.
+    ("install",): (
+        Row(
+            ("--harness", "claude-code"),
+            "harness.install",
+            audit="project",
+            writes=(PROJECT_MCP,),
+            must=(PROJECT_MCP,),
+        ),
+        Row(
+            ("--harness", "claude-code", "--user"),
+            "harness.install",
+            audit="project",
+            writes=(CLAUDE_USER_FILE,),
+            must=(CLAUDE_USER_FILE,),
+        ),
+        Row(
+            ("--harness", "claude-desktop"),
+            "harness.install",
+            audit="project",
+            writes=(DESKTOP_FILE,),
+            must=(DESKTOP_FILE,),
+        ),
+    ),
     # No write plan is interrupted in the world, so there is nothing to resume: `write.not_interrupted`, exit 1.
     ("replay",): (Row(("--resume",), "write.replay", code=1),),
     # A v8 project is found by its `benchhand.toml` (bhn-dty7n), so each of these binds it and its call goes to the
@@ -742,6 +775,30 @@ FIXES = snapshot(
                 "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again.",
             ),
             (
+                "host",
+                "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
+            ),
+            (
+                "provider.environment.kernel_build123d",
+                "Run benchhand setup to build the environment of kernel-build123d, then run benchhand doctor again.",
+            ),
+            (
+                "provider.environment.kernel_cadquery",
+                "Run benchhand setup to build the environment of kernel-cadquery, then run benchhand doctor again.",
+            ),
+            (
+                "provider.environment.sheet_flatmat",
+                "Run benchhand setup to build the environment of sheet-flatmat, then run benchhand doctor again.",
+            ),
+            (
+                "provider.environment.solver_calculix",
+                "Run benchhand setup to build the environment of solver-calculix, then run benchhand doctor again.",
+            ),
+            (
+                "provider.environment.topopt_scikit",
+                "Run benchhand setup to build the environment of topopt-scikit, then run benchhand doctor again.",
+            ),
+            (
                 "uv",
                 "Install uv with its official installer or your system's package manager, then run benchhand setup.",
             ),
@@ -753,6 +810,30 @@ FIXES = snapshot(
             (
                 "git",
                 "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again.",
+            ),
+            (
+                "host",
+                "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
+            ),
+            (
+                "provider.environment.kernel_build123d",
+                "Run benchhand setup to build the environment of kernel-build123d, then run benchhand doctor again.",
+            ),
+            (
+                "provider.environment.kernel_cadquery",
+                "Run benchhand setup to build the environment of kernel-cadquery, then run benchhand doctor again.",
+            ),
+            (
+                "provider.environment.sheet_flatmat",
+                "Run benchhand setup to build the environment of sheet-flatmat, then run benchhand doctor again.",
+            ),
+            (
+                "provider.environment.solver_calculix",
+                "Run benchhand setup to build the environment of solver-calculix, then run benchhand doctor again.",
+            ),
+            (
+                "provider.environment.topopt_scikit",
+                "Run benchhand setup to build the environment of topopt-scikit, then run benchhand doctor again.",
             ),
             ("uv", "Reinstall uv, then run benchhand doctor again."),
             ("viewer.threejs", "Upgrade benchhand to a version with the viewer."),
@@ -801,6 +882,34 @@ FIXES = snapshot(
             ("chromium", "Upgrade benchhand to a version with the render provider."),
             ("config", "Correct the file the message names, then run benchhand doctor again."),
             ("freecad", "Run benchhand setup to download a supported FreeCAD."),
+            (
+                "host",
+                "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
+            ),
+            (
+                "provider.manifest.freecad",
+                "add freecad to providers.select in the project's benchhand.toml",
+            ),
+            (
+                "provider.manifest.kernel_build123d",
+                "add kernel-build123d to providers.select in the project's benchhand.toml",
+            ),
+            (
+                "provider.manifest.kernel_cadquery",
+                "add kernel-cadquery to providers.select in the project's benchhand.toml",
+            ),
+            (
+                "provider.manifest.sheet_flatmat",
+                "add sheet-flatmat to providers.select in the project's benchhand.toml",
+            ),
+            (
+                "provider.manifest.solver_calculix",
+                "add solver-calculix to providers.select in the project's benchhand.toml",
+            ),
+            (
+                "provider.manifest.topopt_scikit",
+                "add topopt-scikit to providers.select in the project's benchhand.toml",
+            ),
             ("viewer.threejs", "Upgrade benchhand to a version with the viewer."),
         ],
         "config list, a user file that doesn't parse": [

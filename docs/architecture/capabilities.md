@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 125 (70 planned, 49 proposed, 6 dropped). CLI commands: 38 (11 built, 13 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 125 (70 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built, 12 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -664,7 +664,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand mcp --http` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand mcp --container` | [distribution](#distribution) | planned | no phase | – | write | launcher | plan: `docs/design-plan.md#decisions` |
 | `benchhand serve` | [preview-host](#preview-host) | planned | P5 | – | read | launcher | plan: `docs/design-plan.md#7-cli-d1` |
-| `benchhand install` | [harness-install](#harness-install) | planned | P6 | – | write | admin | plan: `docs/design-plan.md#7-cli-d1` |
+| `benchhand install` | [harness-install](#harness-install) | built | P6 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/install.py#install` |
 | `benchhand install --container` | [distribution](#distribution) | planned | P6 | – | write | admin | plan: `docs/design-plan.md#steps-phased` |
 | `benchhand doctor` | [env-doctor](#env-doctor) | built | P3 | `env.doctor` | read | admin | code: `packages/benchhand/src/benchhand/cli/doctor.py#doctor` |
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md#8-prerequisites-freecad-and-the-container` |
@@ -927,7 +927,7 @@ None.
 - [policy-provider](#policy-provider): The flow engine calls it.
 - [flow-view](#flow-view): A page; preview.serve hosts it.
 - [rich-interactions](#rich-interactions): It changes how the existing tools answer.
-- [harness-install](#harness-install): An install-time CLI command.
+- [harness-install](#harness-install): An install-time CLI command; its admin descriptor harness.install is never an MCP tool.
 - [skills-over-mcp](#skills-over-mcp): Another publication of flow.guide's content.
 - [container-launcher](#container-launcher): A launcher mode of the CLI.
 - [distribution](#distribution): Release engineering.

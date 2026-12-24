@@ -39,7 +39,7 @@ capabilities:
       - 2
       - 9
       - 11
-    no_tool_reason: An install-time CLI command.
+    no_tool_reason: An install-time CLI command; its admin descriptor harness.install is never an MCP tool.
   - id: container-launcher
     title: Container launcher
     purpose: '`benchhand mcp --container` resolves the project, picks
@@ -110,14 +110,19 @@ cli:
     open_questions:
       - container-launcher-phase
   - name: install
+    descriptor: harness.install
     capability: harness-install
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/install.py#install
     phase: 6
-    access: write
+    access: admin
     role: admin
     source:
-      kind: plan
-      ref: docs/design-plan.md#7-cli-d1
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/install.py#install
+    note: Built for claude-code and claude-desktop (bead bhn-dvcjf.9). The other hosts of ADR-0009 and the bootstrap skill,
+      the agent profiles and the Pi package are not built.
   - name: install --container
     capability: distribution
     status: planned

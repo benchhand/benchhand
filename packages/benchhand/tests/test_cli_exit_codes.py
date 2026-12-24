@@ -162,6 +162,11 @@ SWEEP = [
     # `mcp` given nothing serves stdin until it ends, so the sweep gives it only arguments that stop it first.
     (["mcp"], ["--no-such-option"], USAGE, "No such option"),
     (["mcp"], ["\x00"], USAGE, "unexpected extra argument"),
+    (["install"], [], USAGE, "Missing option"),
+    (["install"], ["--harness", "no-such-host"], USAGE, "Invalid value"),
+    # Claude Code with no option registers the working directory, which design/ alone marks: no benchhand.toml.
+    (["install"], ["--harness", "claude-code"], REFUSED, "error cli.project_required"),
+    (["install"], ["--harness", "claude-code", "--user", "--project", "."], USAGE, "not both"),
     (["config", "list"], [], OK, "chain.max_arguments_bytes = 1048576 (default)"),
     (["config", "list"], ["--no-such-option"], USAGE, "No such option"),
     (["config", "get"], [], USAGE, "Missing argument"),

@@ -14,22 +14,32 @@ that is ``unknown``, since nothing was checked and it never passes. ``--allow-un
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Annotated
 
 import typer
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.env.doctor_schema import DoctorCheck, DoctorReport
 
-from benchhand.cli.edge import Edge, JsonOption, LimitOption, ProjectOption
+from benchhand.cli.edge import PROJECT_OPTION, Edge, JsonOption, LimitOption
 from benchhand.cli.output import print_envelope
 
 TOOL = "env.doctor"
+DoctorProjectOption = Annotated[
+    Path | None,
+    typer.Option(
+        PROJECT_OPTION,
+        metavar="DIR",
+        help="The project folder, which holds design/ or benchhand.toml; default: the working directory.",
+    ),
+]
+"""``doctor`` binds a project on either layout (``edge.V8_COMMANDS``), so its ``--project`` says both markers."""
 
 
 def doctor(
     ctx: typer.Context,
     limit: LimitOption = None,
-    project: ProjectOption = None,
+    project: DoctorProjectOption = None,
     json_output: JsonOption = False,
     allow_unsupported: Annotated[
         bool,
