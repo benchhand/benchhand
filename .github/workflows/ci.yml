@@ -182,7 +182,7 @@ jobs:
             echo "::error::a release candidate's run must run the heavy tier, and the plan turned it off: $HEAVY_REASON"
             exit 1
           fi
-          groups=$(seq -s, 1 "$SPLITS")
+          groups=$(seq 1 "$SPLITS" | paste -sd, -)
           plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"celcheck-wheel":true,"provider-conformance":'"$heavy"'}'
           echo "$plan"
           {
@@ -378,7 +378,7 @@ jobs:
           echo "$classes"
           retry=false
           groups=$(awk '$2 != "pass" {print $1}' <<<"$classes" | paste -sd, -)
-          if [ "$(awk '{print $1}' <<<"$classes" | paste -sd, -)" != "$(seq -s, 1 "$SPLITS")" ]; then
+          if [ "$(awk '{print $1}' <<<"$classes" | paste -sd, -)" != "$(seq 1 "$SPLITS" | paste -sd, -)" ]; then
             echo "::error::expected one job for each of the $SPLITS shards; no retry"
           elif grep -q ' hard$' <<<"$classes"; then
             echo "::error::a shard failed a step or stopped after its tests started; no retry"
