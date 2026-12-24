@@ -36,7 +36,7 @@ What this provider does so far:
   mesh it describes. It needs gmsh alone.
 
   The hook's ``fail`` is the request's, one layer below a check: it says that this mesh can't be made, and never that
-  a part fails a requirement. Whatever runs the analysis (M3.17, which no core code calls yet) maps it, as design-v8.7
+  a part fails a requirement. The core's analysis (M3.17, ``benchhand_core.kernel.fea_stage``) maps it, as design-v8.7
   §6 Static analysis says, to an ``unknown`` ``fea.strength`` and ``fea.stiffness`` with the same code and no
   ``measured``, and to an analysis report with ``status: failed``; never to a failed check.
 
