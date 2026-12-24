@@ -19,6 +19,7 @@ import taskfile_support
 
 ROOT = taskfile_support.ROOT
 TASK = shutil.which("task")
+COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 DATA = "packages/benchhand-core/src/benchhand_core/flow/data"
 
 pytestmark = pytest.mark.skipif(TASK is None, reason="needs task")
@@ -68,11 +69,10 @@ def _dry(args: list[str], env: dict[str, str]) -> str:
     )
     assert done.returncode == 0, done.stderr
     # Task loads its remote includes (hygiene, package) concurrently, so these lines come in any order. They say how
-    # a variable or an include was resolved, not what a task runs.
+    # a variable or an include was resolved, not what a task runs. Task colours them, so the colour codes go first.
     loading = ("checking cache for ", "cache found", "task: dynamic variable: ")
-    return "\n".join(
-        line for line in (done.stdout + done.stderr).splitlines() if not line.startswith(loading)
-    )
+    plain = (COLOUR.sub("", line) for line in (done.stdout + done.stderr).splitlines())
+    return "\n".join(line for line in plain if not line.startswith(loading))
 
 
 def _hostile_env() -> dict[str, str]:
