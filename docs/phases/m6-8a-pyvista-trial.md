@@ -46,5 +46,5 @@ The trial ran as the tests do, with `uv run --project providers/solver-calculix`
 
 - Nothing writes the image. A hook that does needs an artifact role in the contracts, and the owner's decision on the three figures first.
 - No macOS number yet, and no run on a Linux CI runner. Whether the hosted runner has Mesa's EGL is unknown: the new CI step installs it when `libEGL.so.1` is missing, and that is untested here.
-- The mesh behind the figures is synthetic, not a ccx solve of the fea-beam.
+- The figures come from a synthetic bar of 60,000 tetrahedra with an analytic field. The trial host had no ccx, so the fea-beam solve is drawn in M6.8b.
 - PyVista and VTK pull numpy, matplotlib, pillow, pooch, requests and cyclopts into the provider's environment. The shipped lock doesn't carry them. Accepting the trial means moving the extra into `dependencies`, running `lock.py`, and passing the security job's licence and advisory scan over the new set.
