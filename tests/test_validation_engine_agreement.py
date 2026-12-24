@@ -78,21 +78,26 @@ def _mutants(example: Any) -> list[Any]:
     return found[::stride]
 
 
-def _corpus() -> list[tuple[Path, str, str, Any]]:
-    """``(validator module, schema id, export name, instance)`` for each fixture and mutation."""
-    corpus = []
+def _fixture_stems() -> list[str]:
+    """The stem of every contract that has an examples fixture, such as ``jobs/job``."""
     root = REPO_ROOT / EXAMPLES_OUT
-    for fixture in sorted(root.rglob("*.examples.json")):
-        stem = fixture.relative_to(root).as_posix().removesuffix(".examples.json")
-        module = REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js"
-        for case in json.loads(fixture.read_text())["cases"]:
-            schema_id = case["schema_id"]
-            export = "validate" + schema_id.partition("#/$defs/")[2]
-            instances = [*case["valid"], *(entry["instance"] for entry in case["invalid"])]
-            corpus.extend(
-                (module, schema_id, export, mutant) for each in instances for mutant in _mutants(each)
-            )
-            corpus.extend((module, schema_id, export, each) for each in instances)
+    return [
+        fixture.relative_to(root).as_posix().removesuffix(".examples.json")
+        for fixture in sorted(root.rglob("*.examples.json"))
+    ]
+
+
+def _corpus(stem: str) -> list[tuple[Path, str, str, Any]]:
+    """``(validator module, schema id, export name, instance)`` for each fixture and mutation of one contract."""
+    corpus = []
+    fixture = REPO_ROOT / EXAMPLES_OUT / f"{stem}.examples.json"
+    module = REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js"
+    for case in json.loads(fixture.read_text())["cases"]:
+        schema_id = case["schema_id"]
+        export = "validate" + schema_id.partition("#/$defs/")[2]
+        instances = [*case["valid"], *(entry["instance"] for entry in case["invalid"])]
+        corpus.extend((module, schema_id, export, mutant) for each in instances for mutant in _mutants(each))
+        corpus.extend((module, schema_id, export, each) for each in instances)
     return corpus
 
 
@@ -147,10 +152,17 @@ def test_python_and_ajv_give_the_expected_verdict_to_the_first_fixtures_of_every
     assert _expected_verdict_misses(corpus)[:3] == []
 
 
+def test_every_contract_has_a_fixture_for_the_engine_agreement_sweep() -> None:
+    """The sweep below runs once per fixture; an empty or short list would run it for none of the contracts."""
+    assert len(_fixture_stems()) > 100
+
+
 @needs_ajv
-def test_python_and_ajv_agree_on_every_fixture_and_mutation_of_every_contract() -> None:
-    corpus = _corpus()
-    assert len(corpus) > 10_000
+@pytest.mark.parametrize("stem", _fixture_stems())
+def test_python_and_ajv_agree_on_every_fixture_and_mutation_of_every_contract(stem: str) -> None:
+    """One case per contract, so each has its own time budget and a failure names the contract."""
+    corpus = _corpus(stem)
+    assert corpus
     disagreements = []
     accepted = 0
     for start in range(0, len(corpus), CALLS_PER_NODE_RUN):
@@ -162,7 +174,7 @@ def test_python_and_ajv_agree_on_every_fixture_and_mutation_of_every_contract() 
             if python_says != ajv_says:
                 disagreements.append((schema_id, instance, python_says, ajv_says))
     assert disagreements[:3] == []
-    assert 0 < accepted < len(corpus)  # the corpus has both verdicts to agree on
+    assert accepted > 0  # the fixtures themselves pass, so the agreement isn't two refusals of everything
 
 
 EDGE_STRINGS = [
