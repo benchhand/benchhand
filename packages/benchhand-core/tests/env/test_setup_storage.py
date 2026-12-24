@@ -28,7 +28,7 @@ from benchhand_core.env.setup import (
     render_plan,
 )
 from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource
-from benchhand_core.storage import ProjectLayout, SetupRefused
+from benchhand_core.storage import ProjectLayout, SetupRefused, project_setup
 from benchhand_core.storage.ignores import restore_managed_files
 from process_support import expect_line
 
@@ -352,6 +352,34 @@ def test_a_managed_file_edited_after_the_final_replan_refuses_the_restore_before
     assert "managed files that need restoring changed" in (_skips(applied)[MANAGED_FILES_STEP] or "")
     assert (root / ".benchhand/.gitignore").read_text() == "*\n"
     assert (root / ".benchhand/.gitattributes").read_text() == "edited\n"
+
+
+def test_a_product_saved_before_the_main_line_write_still_reports_the_managed_files_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-039 (round fix-remerge5): the editor saves the product while git judges the tracking. The main-line step
+    fails with the editor's bytes kept, and the managed-files step still reports the two files storage restored
+    before that conflict."""
+    root = _project(tmp_path, branch="trunk")
+    product = root / "design/product.yaml"
+    saved = product.read_bytes() + b"# saved by the editor\n"
+    real_tracking = project_setup._tracking
+
+    def judged_then_saved(*args: Any) -> Any:
+        found = real_tracking(*args)
+        product.write_bytes(saved)
+        return found
+
+    monkeypatch.setattr(project_setup, "_tracking", judged_then_saved)
+
+    _, applied = _apply(root)
+
+    assert _states(applied) == {MANAGED_FILES_STEP: "done", MAIN_LINE_STEP: "failed"}
+    assert applied.written == tuple(f"~/lamp/.benchhand/{name}" for name in (".gitignore", ".gitattributes"))
+    assert [finding.code for finding in applied.findings] == ["record.changed_on_disk"]
+    assert product.read_bytes() == saved
+    assert (root / ".benchhand/.gitignore").is_file()
+    assert (root / ".benchhand/.gitattributes").is_file()
 
 
 def _refused_once(*_: object) -> SetupRefused:

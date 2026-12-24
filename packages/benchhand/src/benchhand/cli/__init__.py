@@ -82,6 +82,7 @@ def main(args: Sequence[str] | None = None) -> None:
             host,
             parse_limit_options(invocation.limits),
             server=invocation.command == SERVER_COMMAND,
+            command=invocation.command,
         )
     except EdgeFailed as failed:
         raise SystemExit(_failure_exit(failed, invocation, home)) from None

@@ -83,9 +83,10 @@ class Surface(StrEnum):
 class CallContext:
     """What trusted edge code knows about one call (FR-024, FR-065). The named roots are the folders of
     ``user-config``, ``package`` and ``provider``; a root the call has no folder for is None or empty. ``package`` has
-    a folder for each part of benchhand's installed package data: the ``benchhand`` package, the built-in providers
-    and the packaged CEL profiles. ``provider`` has one folder for each provider package discovery verified, never a
-    site-packages folder itself nor a package that isn't a provider's (spec 002, FR-046). Each is tried in order."""
+    a folder for each part of benchhand's installed package data: the ``benchhand_core`` package, the built-in
+    providers and the packaged CEL profiles. ``provider`` has one folder for each provider package discovery verified,
+    never a site-packages folder itself nor a package that isn't a provider's (spec 002, FR-046). Each is tried in
+    order."""
 
     project_root: Path | None
     session_id: str
@@ -286,7 +287,17 @@ class ToolReport:
     def inputs(self) -> list[ReportedInput]:
         """The inputs opened inside an allowed root, in the order the body opened them, each with the digest of
         the bytes read through its handle so far."""
-        return [item.reported() if isinstance(item, _OpenedInput) else item for item in self._opened]
+        return self.inputs_from(0)
+
+    @property
+    def input_count(self) -> int:
+        """How many inputs the call has opened so far, which counts them without reading any digest."""
+        return len(self._opened)
+
+    def inputs_from(self, start: int) -> list[ReportedInput]:
+        """``inputs`` from the ``start``-th one on, so a caller that opened one file reads only the entries it added
+        (take ``input_count`` first), never every entry of the call."""
+        return [item.reported() if isinstance(item, _OpenedInput) else item for item in self._opened[start:]]
 
     def provider(self, name: str) -> None:
         """Report that the call used the provider registered as ``name``. Only the name is taken: the stamp reads
