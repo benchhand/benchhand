@@ -51,7 +51,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.flow.guide_schema import Fidelity, GuideRequest
 from benchhand_contracts.models.record.common_schema import Stage
 
-from benchhand_core.flow.advisory import Condition, conditions, read_facts
+from benchhand_core.flow.advisory import BuildChecks, Condition, conditions, read_facts
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 from benchhand_core.guide.service import FlowState, NoProject, guide
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
@@ -108,10 +108,12 @@ def _own(name: str | None) -> str | None:
 
 class OpenProjectSource:
     """The flow's state of the session's project, read once per call and writing nothing. After a read, ``refused``
-    is the bound folder when it didn't open, else None."""
+    is the bound folder when it didn't open, else None. ``builds`` reads the newest version's build; None leaves
+    ``build`` unknown."""
 
-    def __init__(self, session: ProjectSession) -> None:
+    def __init__(self, session: ProjectSession, builds: BuildChecks | None = None) -> None:
         self._session = session
+        self._builds = builds
         self.refused: Path | None = None
 
     def read(self) -> FlowState | NoProject:
@@ -135,18 +137,18 @@ class OpenProjectSource:
         site = handle_site(opened)
         directions = None if isinstance(site, Finding) else replay_directions(site)
         if directions is None:
-            return _advised(opened)
+            return _advised(opened, self._builds)
         actions, findings = _replay_guidance(directions)
         return FlowState(stage=stage, flow_stage=_own(opened.stage), next_actions=actions, findings=findings)
 
 
-def _advised(opened: Opened) -> FlowState:
+def _advised(opened: Opened, builds: BuildChecks | None) -> FlowState:
     """The state of the open project, with the advisory engine's conditions out of its stage. The conditions are
     those of the stage the project's own flow is at, ``[flow] stage`` or that flow's first stage, as
     ``flow.advance`` reads it; only the guide fragment falls back to the first shipped stage, for a stage the
     shipped flow doesn't hold."""
     first = EnvelopeNextAction(tool=FIRST_ACTION, arguments={}, reason=_FIRST_REASON, needs_user=False)
-    facts = read_facts(opened.folder, opened.project_id, opened.project_path, opened.stage)
+    facts = read_facts(opened.folder, opened.project_id, opened.project_path, opened.stage, builds)
     if isinstance(facts, list):
         warnings = [finding.model_copy(update={"severity": Severity.warning}) for finding in facts]
         return FlowState(
@@ -216,15 +218,16 @@ def _replay(direction: str, reason: str, *, needs_user: bool) -> EnvelopeNextAct
     )
 
 
-def flow_guide_body(session: ProjectSession) -> ToolBody:
-    """The body of ``flow.guide`` over the session's project binding ``session``."""
+def flow_guide_body(session: ProjectSession, builds: BuildChecks | None = None) -> ToolBody:
+    """The body of ``flow.guide`` over the session's project binding ``session``, reading the newest version's
+    build with ``builds``."""
 
     def body(call: CallState) -> Envelope:
         request = call.input
         if not isinstance(request, GuideRequest):
             raise TypeError("flow.guide runs only on its validated arguments")
         reader = GuideReader(GuidePackage.shipped(), lambda _read: None)
-        source = OpenProjectSource(session)
+        source = OpenProjectSource(session, builds)
         envelope = guide(request, source, reader)
         if source.refused is not None:
             call.refused_folder = source.refused

@@ -16,7 +16,9 @@ project folder, with no link followed and every read bounded:
 - each output the receipt lists, a regular file at its role that hashes to its ``sha256`` and ``size``.
 
 Anything else is ``build.evidence_missing``, which names what is missing, and the build gets no credit. This is a
-build's own check: spec 004's kept-result read of any other kind still doesn't hash anything again (spec 004)."""
+build's own check: spec 004's kept-result read of any other kind still doesn't hash anything again (spec 004).
+:func:`credited_checks` is the same check, giving the ``checks.json`` results it read once it holds: the advisory
+flow engine's ``build`` facts (M3.8, :mod:`benchhand_core.tools.build_facts`)."""
 
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.record.finding import error
 
-__all__ = ["EVIDENCE_MISSING", "build_evidence"]
+__all__ = ["EVIDENCE_MISSING", "build_evidence", "credited_checks"]
 
 EVIDENCE_MISSING = "build.evidence_missing"
 CHECKS_FILE = "checks.json"
@@ -61,6 +63,16 @@ class _Missing(Exception):
 def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | None) -> Finding | None:
     """None when the job directory of the build ``job_id`` below the project folder ``root`` holds the whole build
     its kept result ``kept`` reports (the module's rules); else ``build.evidence_missing``."""
+    found = credited_checks(root, job_id, kept)
+    return found if isinstance(found, Finding) else None
+
+
+def credited_checks(
+    root: Path | None, job_id: str, kept: Mapping[str, Any] | None
+) -> list[dict[str, Any]] | Finding:
+    """The check results of the ``checks.json`` of the build ``job_id``, as read once, when its job directory below
+    ``root`` holds the whole build its kept result ``kept`` reports (the module's rules); else
+    ``build.evidence_missing``, and no check of it counts."""
     shown = f"{JOB_DIRS}/{JOB_DIR_PREFIX}{job_id}"
     try:
         commit = _reported_commit(kept, job_id)
@@ -68,13 +80,13 @@ def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | Non
         assert root is not None  # _project_id refuses no root
         folder = _job_folder(root, job_id)
         try:
-            _check_folder(folder, (job_id, project_id, commit))
+            checks = _check_folder(folder, (job_id, project_id, commit))
         finally:
             os.close(folder)
     except _Missing as missing:
         message = f"the build job {job_id} is credited with no build: {missing.why}"
         return error(EVIDENCE_MISSING, shown, message[:4000], subject=job_id, action=_ACTION)
-    return None
+    return list(checks["checks"])
 
 
 def _reported_commit(kept: Mapping[str, Any] | None, job_id: str) -> str:
@@ -143,9 +155,9 @@ def _document(data: bytes, schema: str, name: str) -> dict[str, Any]:
     return found
 
 
-def _check_folder(folder: int, expected: tuple[str, str, str]) -> None:
-    """The receipt, the checks and the outputs in the open job directory ``folder``, against the job's id, the
-    project's and the reported version commit."""
+def _check_folder(folder: int, expected: tuple[str, str, str]) -> dict[str, Any]:
+    """The checks document of the open job directory ``folder``, once its receipt, its checks and its outputs hold
+    against the job's id, the project's and the reported version commit."""
     job_id, project_id, commit = expected
     receipt = _document(_read(folder, RECEIPT_FILE), _RECEIPT, RECEIPT_FILE)
     named = (receipt["job_id"], receipt["project_id"], receipt["recipe"]["version_commit"])
@@ -157,9 +169,11 @@ def _check_folder(folder: int, expected: tuple[str, str, str]) -> None:
     checks = _read(folder, CHECKS_FILE)
     if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
         raise _Missing(f"its {CHECKS_FILE} isn't the one its receipt names")
-    if _document(checks, _CHECKS, CHECKS_FILE).get("version_commit") != commit:
+    document = _document(checks, _CHECKS, CHECKS_FILE)
+    if document.get("version_commit") != commit:
         raise _Missing(f"its {CHECKS_FILE} names another version commit")
     _check_outputs(folder, receipt["outputs"])
+    return document
 
 
 def _check_outputs(folder: int, rows: list[dict[str, Any]]) -> None:

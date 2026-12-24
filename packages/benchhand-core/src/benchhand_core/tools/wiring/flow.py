@@ -11,6 +11,7 @@ from types import MappingProxyType
 
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.tools.build_facts import build_reader
 from benchhand_core.tools.flow_guide import flow_guide_body
 from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.flow_moves import flow_advance_body, flow_loop_back_body
@@ -19,8 +20,9 @@ from benchhand_core.tools.wiring.shared import built_factory, not_built
 
 def _flow_guide(inputs: RunInputs) -> ToolBody:
     """Spec 008's ``flow.guide`` body over the run's session: the guide of the bound project's stage, or the
-    open-project guide (design-v8.7 §5 Flow graph)."""
-    return built_factory(lambda: flow_guide_body(inputs.session))(inputs)
+    open-project guide (design-v8.7 §5 Flow graph). Its conditions read the newest version's build from the run's job
+    service."""
+    return built_factory(lambda: flow_guide_body(inputs.session, build_reader(inputs.jobs)))(inputs)
 
 
 _flow_migrate = built_factory(flow_migrate_body)
@@ -31,7 +33,7 @@ loads the hybrid profile, and the flow-migration flag gates the tool."""
 def _flow_advance(inputs: RunInputs) -> ToolBody:
     """``flow.advance``: the stage moves along a transition whatever its conditions say (design-v8.7 §5 Flow graph),
     on the project the run's session bound."""
-    return built_factory(lambda: flow_advance_body(inputs.session))(inputs)
+    return built_factory(lambda: flow_advance_body(inputs.session, build_reader(inputs.jobs)))(inputs)
 
 
 def _flow_loop_back(inputs: RunInputs) -> ToolBody:

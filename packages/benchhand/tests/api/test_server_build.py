@@ -306,3 +306,36 @@ def test_the_first_build_an_open_that_binds_the_session_starts_finds_a_kernel_in
 
     assert (row["arguments"]["version"], handle["status"]) == (version, "succeeded"), result
     assert {each["state"] for each in result["result"]["payload"]["parts"]} == {"built"}
+
+
+def _build_condition(server: Served) -> tuple[str, str | None]:
+    """The result and reason of the shipped condition out of ``parts`` that reads the newest version's build."""
+    payload = _ok(server.call("flow.guide", {}))
+    (found,) = [each for each in payload["conditions"] if each["cel"].startswith("build.checks.size()")]
+    return found["result"], found.get("reason")
+
+
+def test_a_flow_condition_over_build_reads_the_build_the_server_s_own_job_service_made(
+    world: World, served: list[Served]
+) -> None:
+    """M3.8 (bhn-ni4ib.9): at ``parts``, the build condition is unknown until a build of the newest version is
+    credited, then reads that build's checks: ``fail``, since the fixture kernel makes no report or viewer, so
+    ``outputs_present`` fails. Over 1 s, 5 s on a loaded host: two servers and a provider process; nightly, since
+    ``api/test_build_facts.py`` guards the same reads through the chain on PRs."""
+    _initialised(world, served)
+    with (world.lamp / "benchhand.toml").open("a", encoding="utf-8") as settings:
+        settings.write('\n[flow]\nstage = "parts"\n')
+    server = _serve(world, world.lamp, served)
+    _ok(server.call("project.open", {}))
+    version = _save(server)
+
+    before = _build_condition(server)
+    started = server.call("model.build", {"version": version})
+    assert started["status"] == "pending", started
+    assert _finished(server, started["job"]["jobId"])["status"] == "succeeded"
+
+    assert before == (
+        "unknown",
+        f"it reads build, and no build of the newest version {version} is credited: none succeeded with its evidence",
+    )
+    assert _build_condition(server) == ("fail", None)

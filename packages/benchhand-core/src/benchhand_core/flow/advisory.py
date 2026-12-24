@@ -16,8 +16,12 @@ and its store hold now, writing nothing:
 - ``decisions``: each decision with its status as read (§5 Decisions): an approval that is missing or stale reads
   as ``proposed``;
 - ``version``: the newest mainline version of the project and the save checks of its ``checks.json``;
-- ``build``: left out. The build facts are M3.8's wiring of M3.7's results, so a condition that reads ``build``
-  is ``unknown``, with that reason, never met;
+- ``build``: the checks of the newest version's latest credited build, as M3.7 wrote them: the ``checks.json`` of
+  the newest ``model.build`` job the journal records as succeeded for that version's commit, read only once its job
+  directory holds its receipt, its checks and its outputs (:func:`~benchhand_core.kernel.build_evidence.credited_checks`).
+  The reader is the caller's (:data:`BuildChecks`), since only a tool body holds the job service: with none, before
+  the newest version is known, or with no credited build of it, ``build`` is left out, so a condition that reads it
+  is ``unknown``, with the reason, never met;
 - ``rules.outputs.fidelity``: the shipped ``fidelity`` list's output at the stage; ``rules`` is unknown when it gives
   none, as for a flow with a stage of its own. A flow.toml that names rule
   lists of its own under ``[rules]`` makes ``rules`` unknown: those lists aren't read into ``rules.outputs`` yet,
@@ -40,7 +44,7 @@ import functools
 import json
 import os
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,6 +55,7 @@ from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.flow.activation_schema import (
+    FlowBuildFacts,
     FlowConditionActivation,
     FlowDecisions,
     FlowRecordFacts,
@@ -81,6 +86,7 @@ from benchhand_core.project.versions import SavedVersions, VersionTag, saved_ver
 
 __all__ = [
     "BUILD_UNKNOWN",
+    "BuildChecks",
     "Condition",
     "FlowFacts",
     "conditions",
@@ -89,8 +95,13 @@ __all__ = [
     "transition_to",
 ]
 
-BUILD_UNKNOWN = "it reads build, and no build result of the newest version is read yet"
-"""Why a condition that reads ``build`` is unknown: the build facts aren't wired into the activation yet (M3.8)."""
+BUILD_UNKNOWN = "it reads build, and no job journal is open here to credit a build of the newest version from"
+"""Why a condition that reads ``build`` is unknown when the caller gives no reader of the builds, as a call with no
+job service does."""
+_BUILD_NO_VERSION = "it reads build, and the project's newest version isn't known, so neither is its build"
+BuildChecks = Callable[[Path, str, str], list[dict[str, Any]] | str]
+"""Reads the build facts of the project in a folder: given the folder, the newest version's name and its commit, the
+checks of its latest credited build, each ``{check, subject, status}``, or why there is none to read."""
 _VERSION_UNKNOWN = "it reads version, and the project has no named version whose save checks can be read"
 _VERSION_UNREAD = (
     "it reads version, and the project's tag {tag} holds no manifest benchhand reads, so its newest version "
@@ -194,11 +205,16 @@ def transition_to(flow: FlowFile, source: str, to: str) -> int | None:
 
 
 def read_facts(
-    folder: Path, project_id: str | None, project_path: str, stage: str | None
+    folder: Path,
+    project_id: str | None,
+    project_path: str,
+    stage: str | None,
+    builds: BuildChecks | None = None,
 ) -> FlowFacts | list[Finding]:
     """The flow and the activation of the project in ``folder`` at ``stage``, ``[flow] stage`` as read, None for
     the first stage; the loader's findings of a flow.toml that doesn't load. ``project_id`` and ``project_path``
-    find its versions in the store; a project no open has recorded has none."""
+    find its versions in the store; a project no open has recorded has none. ``builds`` reads the newest version's
+    build; None leaves ``build`` unknown."""
     loaded = _flow(folder)
     if not isinstance(loaded, LoadedFlow):
         return loaded
@@ -221,9 +237,10 @@ def read_facts(
     version = _version(folder, project_id, project_path)
     if isinstance(version, str):
         unknown.setdefault("version", version)
+        unknown["build"] = _BUILD_NO_VERSION
     else:
-        activation["version"] = version
-    unknown["build"] = BUILD_UNKNOWN
+        activation["version"], newest = version
+        _build(activation, unknown, builds, (folder, newest))
     _drop_invalid(activation, unknown)
     typed = FlowConditionActivation.model_validate(activation).model_dump(mode="json", exclude_none=True)
     return FlowFacts(loaded, current, typed, unknown, fidelity)
@@ -234,6 +251,7 @@ _FACTS: Mapping[str, tuple[type[BaseModel], dict[str, Any] | None]] = {
     "requirements": (FlowRequirementResults, {"items": []}),
     "decisions": (FlowDecisions, {"items": []}),
     "version": (FlowVersionFacts, None),
+    "build": (FlowBuildFacts, None),
 }
 """Each fact read from the project's files, its model, and what stands in for it when it breaks that model: a
 condition that reads it is unknown, so the stand-in is never read for a result; None leaves the fact out."""
@@ -351,10 +369,12 @@ def _decisions(project: LoadedProject) -> list[dict[str, str]]:
     return found
 
 
-def _version(folder: Path, project_id: str | None, project_path: str) -> dict[str, Any] | str:
-    """The newest mainline version and its save checks; else why ``version`` is unknown: before the first one, when
-    its checks can't be read, or when a newer tag of the project's holds no manifest benchhand reads, so the newest
-    version isn't known and an older one's checks never stand in for it."""
+def _version(
+    folder: Path, project_id: str | None, project_path: str
+) -> tuple[dict[str, Any], VersionTag] | str:
+    """The newest mainline version and its save checks, with its tag; else why ``version`` is unknown: before the
+    first one, when its checks can't be read, or when a newer tag of the project's holds no manifest benchhand reads,
+    so the newest version isn't known and an older one's checks never stand in for it."""
     if project_id is None:
         return _VERSION_UNKNOWN
     store = find_store(folder)
@@ -369,7 +389,26 @@ def _version(folder: Path, project_id: str | None, project_path: str) -> dict[st
     if unread is not None:
         return _VERSION_UNREAD.format(tag=unread)
     checks = _save_checks(store.repo, newest)
-    return _VERSION_UNKNOWN if checks is None else {"name": newest.version, "save_checks": checks}
+    return _VERSION_UNKNOWN if checks is None else ({"name": newest.version, "save_checks": checks}, newest)
+
+
+def _build(
+    activation: dict[str, Any],
+    unknown: dict[str, str],
+    builds: BuildChecks | None,
+    newest: tuple[Path, VersionTag],
+) -> None:
+    """``build`` in ``activation``, the checks ``builds`` reads for the newest version ``newest`` of the project in
+    its folder; else why it is unknown, in place. An older version's build never stands in for the newest's."""
+    folder, tag = newest
+    if builds is None or tag.commit is None:
+        unknown["build"] = BUILD_UNKNOWN if builds is None else _BUILD_NO_VERSION
+        return
+    found = builds(folder, tag.version, str(tag.commit))
+    if isinstance(found, str):
+        unknown["build"] = found
+    else:
+        activation["build"] = {"checks": found}
 
 
 def _newer_unread(saved: SavedVersions, newest: tuple[int, int, int]) -> str | None:
