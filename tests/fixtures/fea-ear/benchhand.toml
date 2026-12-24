@@ -1,0 +1,6 @@
+[project]
+title = "FEA ear"
+units = "mm"
+
+[build]
+kernel = "cadquery"

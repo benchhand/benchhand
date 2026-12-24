@@ -22,10 +22,12 @@ import os
 import shutil
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelBuildPartsOutput,
@@ -50,9 +52,8 @@ MANIFEST = (
     ROOT
     / "packages/benchhand-core/src/benchhand_core/providers/builtin/solver-calculix/benchhand-provider.toml"
 )
-BEAM = ROOT / "providers/solver-calculix/tests/fixtures/fea-beam"
-FEA_BEAM = ROOT / "tests/fixtures/fea-beam"
-SUBJECT = "BEAM-0001/tip"
+SOLVED = ROOT / "providers/solver-calculix/tests/fixtures"
+FIXTURES = ROOT / "tests/fixtures"
 TIP_DEFLECTION_MM = 2.0
 """Euler-Bernoulli's tip deflection of the beam, F L³ / (3 E I) = 10 × 100³ / (3 × 2000 × 833.3) mm."""
 
@@ -65,16 +66,21 @@ pytestmark = [
 ]
 
 
-class BeamKernel(FakeKernel):
-    """Gives the beam the kernel-written STEP and features of the fixture, and a build record of its bounds."""
+@dataclass
+class FixtureKernel(FakeKernel):
+    """Gives the part the STEP and features CadQuery wrote for the fixture ``name``, and a build record of its
+    ``bounds``; it assembles as ``test_build_job``'s stand-in does."""
+
+    name: str = "fea-beam"
+    bounds: tuple[list[float], list[float]] = ([0.0, -5.0, -5.0], [100.0, 5.0, 5.0])
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         artifacts, rows = [], []
-        record = {"metrics": {"bounds_mm": {"min": [0.0, -5.0, -5.0], "max": [100.0, 5.0, 5.0]}}}
+        record = {"metrics": {"bounds_mm": {"min": self.bounds[0], "max": self.bounds[1]}}}
         files = {
-            "step": (BEAM / "part.step").read_bytes(),
+            "step": (SOLVED / self.name / "part.step").read_bytes(),
             "glb": b"glTF",
-            "features": (BEAM / "features.json").read_bytes(),
+            "features": (SOLVED / self.name / "features.json").read_bytes(),
             "record": json.dumps(record).encode(),
         }
         roles = {"step": "step", "glb": "glb", "features": "features", "record": "part-build"}
@@ -155,25 +161,30 @@ def _solver(tmp_path: Path) -> Iterator[KitSolver]:
         yield KitSolver(kit, session)
 
 
+def _build(tmp_path: Path, kernel: FixtureKernel) -> dict[str, CheckResult]:
+    """The FEA results of a saved copy of the fixture ``kernel`` names, built on the real solver, by check."""
+    source = tmp_path / kernel.name
+    shutil.copytree(FIXTURES / kernel.name, source, ignore=shutil.ignore_patterns("__pycache__"))
+    materials = (source / "materials.toml").read_text(encoding="utf-8")
+    if "\nstrength_mpa = " not in materials:
+        (source / "materials.toml").write_text(f"{materials}strength_mpa = 40\n", encoding="utf-8")
+    (tmp_path / "w").mkdir()
+    project = world(tmp_path / "w", source=source)
+    version = saved(project.save("the part")).version
+    with _solver(tmp_path) as solver:
+        done = build_version(project.open(), kernel, BuildCall(version, new_ulid()), solver=solver)
+    assert isinstance(done, BuildDone), done
+    found = {each.check: each for each in done.checks if each.check.startswith("fea.")}
+    print(json.dumps((found["fea.stiffness"].report or {}).get("levels"), indent=1))
+    return found
+
+
 def test_the_fea_beam_converges_within_five_levels_to_euler_bernoulli_s_tip_deflection(
     tmp_path: Path,
 ) -> None:
-    source = tmp_path / "fea-beam"
-    shutil.copytree(FEA_BEAM, source)
-    with (source / "materials.toml").open("a", encoding="utf-8") as file:
-        file.write("strength_mpa = 40\n")
-    (tmp_path / "w").mkdir()
-    project = world(tmp_path / "w", source=source)
-    version = saved(project.save("the beam")).version
-
-    with _solver(tmp_path) as solver:
-        done = build_version(project.open(), BeamKernel(), BuildCall(version, new_ulid()), solver=solver)
-
-    assert isinstance(done, BuildDone), done
-    found = {each.check: each for each in done.checks if each.subject == SUBJECT}
+    found = _build(tmp_path, FixtureKernel())
     stiffness, strength = found["fea.stiffness"], found["fea.strength"]
     report = stiffness.report or {}
-    print(json.dumps(report["levels"], indent=1))
     assert report["status"] == "converged", report
     assert 2 <= len(report["levels"]) <= 5
     assert stiffness.status.value == "pass"
@@ -183,3 +194,22 @@ def test_the_fea_beam_converges_within_five_levels_to_euler_bernoulli_s_tip_defl
     # singularity there governs: C-06 gives it no strength credit.
     assert (strength.status.value, strength.reason) == ("unknown", "fea.strength_ineligible")
     assert report["eligibility"]["reason"] == "peak_at_zone_edge"
+
+
+def test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_its_stiffness(
+    tmp_path: Path,
+) -> None:
+    found = _build(tmp_path, FixtureKernel(name="fea-ear", bounds=([0.0, -4.0, -2.0], [8.0, 4.0, 2.0])))
+    stiffness, strength = found["fea.stiffness"], found["fea.strength"]
+    report = strength.report or {}
+    assert report["status"] == "converged", report
+    assert {each["nodes_outside_zone"] for each in report["levels"]} == {0}
+    assert report["eligibility"] == {"eligible": False, "reason": "region_empty", "kept_fraction": 0.0}
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_ineligible",
+        None,
+    )
+    assert stiffness.status.value == "pass"
+    assert stiffness.measured is not None
+    assert stiffness.measured.value > 0
