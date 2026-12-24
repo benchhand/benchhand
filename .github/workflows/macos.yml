@@ -6,8 +6,9 @@
 # Each action is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; those lines
 # exceed 80 columns.
 name: macos
-# The macOS job of design-v8.7 §14. It runs only the suites whose code takes a macOS-specific path; every other suite,
-# and the installed-wheel acceptance, runs on Linux only (the wheels are pure Python):
+# The macOS job of design-v8.7 §14. It runs only the suites whose code takes a macOS-specific path, and rc.6's
+# installed-wheel acceptance, which the M2 gate needs on both hosts; every other suite and acceptance runs on Linux only
+# (the wheels are pure Python):
 # - storage/atomic.py: durability is F_FULLFSYNC on macOS (B1 and B2), and project/refs.py flushes refs through it;
 # - storage/atomic.py and storage/bundles.py: the no-replace rename (atomic.rename_new) is renameatx_np(RENAME_EXCL) on
 #   macOS, not renameat2, and project/onepath.py installs every one-path write with it;
@@ -17,6 +18,8 @@ name: macos
 #   which has no /proc.
 # - providers/sheet-flatmat: its own uv project, with flatmat and OCP's native wheels, and the DXF it writes through
 #   ezdxf: its suite runs on macOS arm64 as well as on Linux x86-64 (ci.yml's `provider-conformance` job);
+# - project/git_locks.py: the HEAD.lock hold of a save is a Mac number too, since fsync is F_FULLFSYNC there; the
+#   `hold_cost` test (tests/test_hold_cost.py) installs the wheels and logs the hold of 20 saves of lamp-fdm.
 # The other flock users (middleware/audit.py, storage/state.py and state_folders.py, freecad/install.py,
 # providers/environments/builder.py) make the same flock(2) call as storage/lock.py, so its suite stands for them. The
 # FreeCAD dmg unpack (freecad/unpack.py) runs the real hdiutil only in freecad-qualification.yml (spec 015, FR-054);
@@ -73,3 +76,12 @@ jobs:
       # (design-v8.7 §6 Sheet metal, C-15): a `wheel` test, which the default selection leaves out.
       - name: The sheet-flatmat provider through the real provider host
         run: uv run pytest --timeout=0 -m wheel packages/benchhand-core/tests/api/test_sheet_flatmat_host.py
+      # rc.6's acceptance (M2.R, bead bhn-gp6tx.16): the M2 gate runs from installed wheels on macOS and on Linux
+      # (design-v8.7 §14), and its kills, renames and syncs take the macOS paths above through the installed server.
+      - name: rc.6 acceptance from installed wheels
+        run: uv run pytest --timeout=0 -m rc6 -p no:cacheprovider
+      # M2.8's hold cost (design-v8.7 §14; bead bhn-v5uvu): 20 saves of lamp-fdm from installed wheels, each HEAD.lock
+      # hold logged from its link() to its unlink. `-s` shows the "HOLD COST" line with the median and the maximum, which
+      # the lead records in docs/phases/phase-2.md.
+      - name: HEAD.lock hold cost of 20 saves from installed wheels
+        run: uv run pytest --timeout=0 -s -m hold_cost tests/test_hold_cost.py

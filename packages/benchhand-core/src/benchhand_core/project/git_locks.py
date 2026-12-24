@@ -17,8 +17,12 @@ bead bhn-gp6tx.9).
   Benchhand never renames its lock over the file it guards, so the token stays readable for the lock's whole life.
 - **Reads** open the lock with ``O_NONBLOCK`` and no link followed, and read only a regular file, at most a token's
   length, so a lock that is a FIFO or a link reads as a lock that isn't benchhand's and never blocks.
-- **The hold** of each lock this process took, from just after its ``link()`` to just after its unlink, is logged at
-  ``INFO`` when this process unlinks it (design-v8.7 §21, the lock-cost measurement). No duration is claimed.
+- **The hold** of each lock this process took, from just before its ``link()`` to just after its unlink, is appended
+  to the file ``BENCHHAND_HOLD_LOG`` names when this process unlinks the lock, one JSON line of the lock's name and the
+  two ``time.monotonic_ns()`` readings (design-v8.7 §14 M2.8, §21, the lock-cost measurement). With the variable unset
+  nothing is read or written. The line is written after the unlink, so the log adds nothing to the hold, and the
+  readings start before the ``link()`` and end after the unlink, so the hold is never understated. No duration is
+  claimed.
 - **Index copies** (:func:`remove_index_copies`): a save's step 2 copies the index to
   ``<gitdir>/benchhand/index-<project-id>-<ulid>.new``, and its step 5 renames the written copy over the index; a
   kill leaves one, which the project's settlement removes under the project lock. Each project removes only its own
@@ -36,6 +40,7 @@ bead bhn-gp6tx.9).
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import secrets
@@ -47,6 +52,7 @@ from benchhand_core.storage.atomic import sync_fd, sync_folder
 
 __all__ = [
     "HEAD_LOCK",
+    "HOLD_LOG_ENV",
     "INDEX_LOCK",
     "INDEX",
     "INDEX_COPY_PREFIX",
@@ -75,8 +81,10 @@ _TOKEN_CAP = 256  # bytes of a lock read; a token is about 70
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
 _PREFIX = "benchhand "
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+HOLD_LOG_ENV = "BENCHHAND_HOLD_LOG"
 _log = logging.getLogger(__name__)
-_linked: dict[tuple[Path, str, bytes], float] = {}  # when this process linked each lock it holds
+# Each lock this process holds under a hold log: its clock reading from before the link(), and the log's path.
+_linked: dict[tuple[Path, str, bytes], tuple[int, Path]] = {}
 
 
 def token(project_id: str, op_id: str) -> bytes:
@@ -98,6 +106,8 @@ def take_lock(git_dir: Path, name: str, held: bytes, *, scratch: Path | None = N
         sync_fd(fd)
     finally:
         os.close(fd)
+    hold_log = os.environ.get(HOLD_LOG_ENV)
+    started = time.monotonic_ns()
     try:
         os.link(temporary, git_dir / name)
     except FileExistsError:
@@ -106,7 +116,6 @@ def take_lock(git_dir: Path, name: str, held: bytes, *, scratch: Path | None = N
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
-    linked = time.monotonic()
     try:
         temporary.unlink(missing_ok=True)
         sync_folder(git_dir)
@@ -114,7 +123,8 @@ def take_lock(git_dir: Path, name: str, held: bytes, *, scratch: Path | None = N
         with contextlib.suppress(OSError):
             (git_dir / name).unlink()
         raise
-    _linked[(git_dir, name, held)] = linked
+    if hold_log:
+        _linked[(git_dir, name, held)] = (started, Path(hold_log))
     return True
 
 
@@ -147,10 +157,25 @@ def release_lock(git_dir: Path, name: str, held: bytes) -> None:
         return
     with contextlib.suppress(FileNotFoundError):
         (git_dir / name).unlink()
+    released = time.monotonic_ns()
     linked = _linked.pop((git_dir, name, held), None)
     if linked is not None:
-        _log.info("benchhand held %s for %.1f ms", name, (time.monotonic() - linked) * 1000)
+        _log_hold(linked[1], name, linked[0], released)
     sync_folder(git_dir)
+
+
+def _log_hold(hold_log: Path, name: str, linked_ns: int, unlinked_ns: int) -> None:
+    """Append the hold of lock ``name`` to ``hold_log`` as one line, in one ``write()``. A log that can't be written
+    is a warning, not a failed save; the measurement then finds a line missing."""
+    line = json.dumps({"lock": name, "link_ns": linked_ns, "unlink_ns": unlinked_ns}) + "\n"
+    try:
+        fd = os.open(hold_log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC, 0o644)
+        try:
+            os.write(fd, line.encode())
+        finally:
+            os.close(fd)
+    except OSError as error:
+        _log.warning("benchhand could not log the hold of %s to %s: %s", name, hold_log, error)
 
 
 def stray_tokens(git_dir: Path, project_id: str) -> list[tuple[str, bytes]]:

@@ -12,9 +12,13 @@ input and checks that the server stopped with exit status 0 and wrote nothing bu
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 WAIT_S = 60
 INSTRUCTIONS = (
@@ -23,6 +27,15 @@ INSTRUCTIONS = (
 )
 M1_TOOLS = {"project.open", "flow.guide", "record.read", "env.doctor"}
 """The read tools of design-v8.7 §14's M1.7 row, which the installed server must list."""
+
+GATE_RECORD = "BENCHHAND_GATE_TEST"
+PROJECT_FILE = "benchhand.toml"
+SMOKE_PREFIX = "LMP-"
+"""The part-number prefix of the committed lamp fixtures, M1.7's smoke test, which never earns the gate."""
+NOT_RUN = (
+    f"not run: {GATE_RECORD} names no gate-test record; set it to the folder of the owner's gate-test project to run "
+    "the milestone gates"
+)
 
 
 def installed_contracts(venv: Path) -> Path:
@@ -44,11 +57,30 @@ def v8_view(contracts: Path) -> list[str]:
     )
 
 
-class Served:
-    """The installed `benchhand mcp` started in `cwd`, initialized, with its state under `home`."""
+def open_or_init(served: Served, project: Path) -> dict[str, Any]:
+    """``project.open`` on ``project``, with ``init`` only when the refusal is ``project.not_found`` and names that
+    call as its next action."""
+    opened = served.call("project.open", {"folder": str(project)})
+    if opened["status"] == "refused" and [f["code"] for f in opened["findings"]] == ["project.not_found"]:
+        assert [(a["tool"], a["arguments"]) for a in opened["next_actions"]] == [
+            ("project.open", {"folder": str(project), "init": True})
+        ]
+        opened = served.call("project.open", {"folder": str(project), "init": True})
+    return opened
 
-    def __init__(self, venv: Path, cwd: Path, home: Path) -> None:
-        environ = {"PATH": str(venv / "bin"), "HOME": str(home), "BENCHHAND_STATE_DIR": str(home / "state")}
+
+class Served:
+    """The installed `benchhand mcp` started in `cwd`, initialized, with its state under `home`, and with the
+    variables of `extra` (none by default) beside the three it is given, such as the pause points of a kill test or
+    the hold log of the hold-cost test."""
+
+    def __init__(self, venv: Path, cwd: Path, home: Path, extra: Mapping[str, str] | None = None) -> None:
+        environ = {
+            "PATH": str(venv / "bin"),
+            "HOME": str(home),
+            "BENCHHAND_STATE_DIR": str(home / "state"),
+            **(extra or {}),
+        }
         self._process = subprocess.Popen(  # noqa: S603 - the installed console script, with fixed arguments
             [str(venv / "bin" / "benchhand"), "mcp"],
             cwd=cwd,
@@ -69,15 +101,20 @@ class Served:
         self.notify("notifications/initialized")
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        assert self._process.stdin is not None and self._process.stdout is not None
-        self._next += 1
-        message = {"jsonrpc": "2.0", "id": self._next, "method": method, "params": params}
-        self._process.stdin.write(json.dumps(message).encode() + b"\n")
-        self._process.stdin.flush()
+        assert self._process.stdout is not None
+        self.send(method, params)
         reply = json.loads(self._process.stdout.readline())
         assert reply.get("id") == self._next, reply
         assert "error" not in reply, reply
         return reply["result"]
+
+    def send(self, method: str, params: dict[str, Any]) -> None:
+        """Send the request `method` and read no reply: a kill test stops the server before it gives one."""
+        assert self._process.stdin is not None
+        self._next += 1
+        message = {"jsonrpc": "2.0", "id": self._next, "method": method, "params": params}
+        self._process.stdin.write(json.dumps(message).encode() + b"\n")
+        self._process.stdin.flush()
 
     def notify(self, method: str) -> None:
         assert self._process.stdin is not None
@@ -102,7 +139,34 @@ class Served:
         assert exit_status == 0
 
     def kill(self) -> None:
-        """Stop a server that is still running, as a test's cleanup."""
+        """Stop a server that is still running, as a test's cleanup, or as the kill of a kill test."""
         if self._process.poll() is None:
             self._process.kill()
             self._process.wait(WAIT_S)
+
+    @property
+    def returncode(self) -> int | None:
+        """The server's exit status once it stopped, negative for the signal that stopped it; None while it runs."""
+        return self._process.poll()
+
+
+def gate_record() -> Path:
+    """The gate-test folder BENCHHAND_GATE_TEST names, for a milestone gate; the test fails as not run when it names
+    none, or a folder that isn't the owner's gate-test."""
+    given = os.environ.get(GATE_RECORD, "")
+    if not given:
+        pytest.fail(NOT_RUN, pytrace=False)
+    folder = Path(given).expanduser().resolve()
+    if not (folder / PROJECT_FILE).is_file():
+        pytest.fail(f"not run: {GATE_RECORD} names {folder}, which holds no {PROJECT_FILE}", pytrace=False)
+    parts = sorted(path.parent.name for path in folder.glob("parts/*/part.toml"))
+    if not 3 <= len(parts) <= 5:
+        pytest.fail(
+            f"not run: gate-test holds 3 to 5 parts (design §14), {folder} holds {len(parts)}", pytrace=False
+        )
+    if any(part.startswith(SMOKE_PREFIX) for part in parts):
+        pytest.fail(
+            f"not run: {folder} holds the lamp smoke fixture's parts, not the owner's gate-test",
+            pytrace=False,
+        )
+    return folder

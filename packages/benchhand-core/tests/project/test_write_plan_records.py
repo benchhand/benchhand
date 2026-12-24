@@ -19,7 +19,16 @@ import pytest
 from benchhand_contracts.models.store.intent_schema import PlanKind
 from benchhand_contracts.models.store.result_schema import Direction, Kind, PlanReply, ResultRecord
 from benchhand_core.project import plan_records
-from benchhand_core.project.plan import ABORT, RESUME, Plan, PlanStep, Replayed, begin_plan, replay
+from benchhand_core.project.plan import (
+    ABORT,
+    RESUME,
+    Plan,
+    PlanStep,
+    Replayed,
+    begin_plan,
+    replay,
+    replay_directions,
+)
 from benchhand_core.project.plan_records import read_result, result_ref, utc_now, write_result
 from benchhand_core.project.refs import update_ref
 from benchhand_core.project.store import new_ulid
@@ -151,8 +160,16 @@ def test_a_record_nested_too_deeply_to_parse_is_record_invalid_and_nothing_moves
     depth = 20_000
     record.write_bytes(b'{"format": "benchhand.slot-check/1", "x": ' + b"[" * depth + b"]" * depth + b"}")
     before = snapshot(fixture.folder)
+    invalid = [("write.record_invalid", record.relative_to(fixture.folder).as_posix())]
 
+    directions = replay_directions(site_at(fixture.folder))
     found = replay(site_at(fixture.folder), RESUME)
 
-    assert codes(found) == [("write.record_invalid", record.relative_to(fixture.folder).as_posix())]
+    assert codes(found) == invalid
     assert snapshot(fixture.folder) == before
+    # The guide's read-only check reads the slots as the replay does, so it offers neither direction (fix2, P1).
+    assert directions is not None and directions.possible == ()
+    assert {direction: codes(refusal) for direction, refusal in directions.refused.items()} == {
+        RESUME: invalid,
+        ABORT: invalid,
+    }

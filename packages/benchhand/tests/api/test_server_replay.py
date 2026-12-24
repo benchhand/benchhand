@@ -165,7 +165,8 @@ def test_an_agent_whose_project_folder_now_holds_another_project_replays_nothing
 ) -> None:
     """The session bound the planned project, at start or by ``project.open``, and recorded its project and
     worktree. Another project's folder, with a plan interrupted at ``displaced(part.toml)``, then took the bound
-    path: a replay without ``folder`` is ``project.stale_open``, and the other project's plan stays as it is."""
+    path: a replay without ``folder`` is ``project.stale_open``, and the other project's plan stays as it is. The
+    guide makes the same check, so it names no replay the session can't run, and gives that refusal."""
     other_folder = tmp_path / "other"
     other_folder.mkdir()
     other = planned_at(other_folder.resolve())
@@ -178,8 +179,10 @@ def test_an_agent_whose_project_folder_now_holds_another_project_replays_nothing
     planned.folder.rename(tmp_path / "project-aside")
     other.folder.rename(planned.folder)
 
+    guided = client.call("flow.guide", {})
     refused = client.call("write.replay", {"direction": "resume"})
 
+    assert (guided["status"], guided["next_actions"], _codes(guided)) == ("ok", [], ["project.stale_open"])
     assert (refused["status"], _codes(refused)) == ("error", ["project.stale_open"])
     repo = pygit2.Repository(str(planned.folder))
     head = repo.references.get(other.site.state.ref("head"))

@@ -46,6 +46,7 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
     "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
     "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
+    "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
 }
 
 # Each owner scenario runs one trusted argv too, pinned the same way. A scenario runs the milestone gate on the
@@ -54,6 +55,7 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
 # Its test fails, never skips, when the record isn't given, so a tag can't pass the gate without the real record.
 TRUSTED_SCENARIOS: dict[str, tuple[str, ...]] = {
     "gate-m1": ("uv", "run", "--locked", "pytest", "-m", "m1_gate", "-p", "no:cacheprovider"),
+    "gate-m2": ("uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovider"),
 }
 
 _ISSUE_KEYS: dict[str, type] = {"id": str, "status": str, "labels": list}

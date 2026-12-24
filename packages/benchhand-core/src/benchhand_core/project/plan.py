@@ -169,6 +169,7 @@ __all__ = [
     "CHECKOUT_CHANGED",
     "CONFLICT",
     "CROSS_DEVICE",
+    "Directions",
     "INTERRUPTED",
     "NOT_INTERRUPTED",
     "PATH_OUTSIDE",
@@ -184,6 +185,7 @@ __all__ = [
     "begin_plan",
     "interrupted",
     "replay",
+    "replay_directions",
     "run_path",
     "run_plan",
     "stored_reply",
@@ -252,6 +254,19 @@ class Replayed:
     notes: tuple[Finding, ...] = field(default=(), kw_only=True)
     """The call's own warnings, such as a settlement's or a capture's, which aren't part of the plan's reply: a
     retry of the ``op_id`` gives the stored reply's ``findings`` and none of these."""
+
+
+@dataclass(frozen=True)
+class Directions:
+    """Which directions a replay of the interrupted plan may take, as :func:`replay_directions` reads them:
+    ``refused`` names each direction a replay would refuse before anything moves, with that refusal."""
+
+    refused: dict[str, Finding]
+
+    @property
+    def possible(self) -> tuple[str, ...]:
+        """The directions no refusal names, resume first."""
+        return tuple(direction for direction in (RESUME, ABORT) if direction not in self.refused)
 
 
 @dataclass(frozen=True)
@@ -382,10 +397,10 @@ def _settle_moved(site: PlanSite, moved: Finding) -> Replayed | Finding:
     if found is None or isinstance(found, Finding):
         return moved if found is None else found
     commit, intent = found
-    ran = _run_paths(site, intent, ABORT)
-    if isinstance(ran, Finding):
-        return ran
-    findings, stopped = ran
+    entries = read_slots(site.folder, intent.plan_id)
+    if isinstance(entries, Finding):
+        return entries
+    findings, stopped = _run_paths(site, (intent, entries), ABORT)
     if not stopped:
         delete_ref(site.store, site.state.ref("intent"), commit)
     return Replayed(RESUME, False, (moved, *findings))
@@ -518,14 +533,10 @@ def _replay(
     if isinstance(found, Finding):
         return found
     commit, intent = found
-    if intent.project_path != site.project_path:
-        return _elsewhere(site, intent)
-    stored = read_result(site, intent.op_id)
-    if isinstance(stored, Finding):
-        return stored
-    refused = _refusal(site, intent, stored, direction)
-    if refused is not None:
-        return refused
+    ready = _before_moves(site, intent, direction)
+    if isinstance(ready, Finding):
+        return ready
+    stored, entries = ready
     if not live:
         # The run that created the intent may have failed its B2: sync it before any path moves (design-v8.7 §5:
         # the intent, its B2, then the paths), so no power loss takes the record of a partial edit.
@@ -534,7 +545,60 @@ def _replay(
         # An earlier run may have created the result and failed its B2: sync it again before the intent goes.
         sync_ref(site.store, result_ref(site, intent.op_id))
         return _finish(site, commit, intent, stored)
-    return _run_and_complete(site, (commit, intent), direction, recheck, live=live)
+    return _run_and_complete(site, (commit, intent, entries), direction, recheck, live=live)
+
+
+def replay_directions(site: PlanSite) -> Directions | None:
+    """Read-only: the directions a replay of the interrupted plan of ``<W>/intent`` may take, by the checks
+    :func:`replay` makes before anything moves (:func:`_before_moves`, the same function), writing nothing and
+    taking no lock: another project folder's intent, a stored result it can't read or of another plan, a stored
+    reply in the other direction, a checkout change for resume, a slot record of the plan it can't read, and, for a
+    decision retitle's resume with no stored reply, a file in ``decisions/`` other than the plan's that holds the
+    decision's id. None when no plan is interrupted or the intent can't be read, which :func:`interrupted` names. A
+    replay can still stop at a path that an editor changes meanwhile."""
+    found = read_intent(site)
+    if found is None or isinstance(found, Finding):
+        return None
+    intent = found[1]
+    refused: dict[str, Finding] = {}
+    for direction in (RESUME, ABORT):
+        ready = _before_moves(site, intent, direction)
+        if isinstance(ready, Finding):
+            refused[direction] = ready
+        elif (
+            ready[0] is None and (elsewhere := _id_elsewhere(site, intent, direction, live=False)) is not None
+        ):
+            refused[direction] = elsewhere
+    return Directions(refused)
+
+
+def _before_moves(
+    site: PlanSite, intent: IntentRecord, direction: str
+) -> tuple[ResultRecord | None, list[Slot]] | Finding:
+    """Read-only, the checks a replay of ``intent`` in ``direction`` makes before anything moves, which
+    :func:`replay_directions` makes too: what refuses it (:func:`_eligible`), else its stored result, and with none
+    the plan's slots, read and validated, which its paths run on; a slot record it can't read refuses it. A stored
+    result finishes the plan with no slot read."""
+    stored, refused = _eligible(site, intent, direction)
+    if refused is not None:
+        return refused
+    if stored is not None:
+        return stored, []
+    entries = read_slots(site.folder, intent.plan_id)
+    return entries if isinstance(entries, Finding) else (None, entries)
+
+
+def _eligible(
+    site: PlanSite, intent: IntentRecord, direction: str
+) -> tuple[ResultRecord | None, Finding | None]:
+    """The stored result of ``intent``'s op_id, and what refuses its replay in ``direction`` before anything
+    moves, or None when the replay may run."""
+    if intent.project_path != site.project_path:
+        return None, _elsewhere(site, intent)
+    stored = read_result(site, intent.op_id)
+    if isinstance(stored, Finding):
+        return None, stored
+    return stored, _refusal(site, intent, stored, direction)
 
 
 def _refusal(
@@ -551,24 +615,22 @@ def _refusal(
     if recorded is not None and recorded != direction:
         return _refuse_other(intent, recorded)
     if direction == RESUME:
-        return _checkout_changed(site, intent)
+        return _checkout_changed(site, intent, abort=recorded is None)
     return None
 
 
 def _run_and_complete(
     site: PlanSite,
-    found: tuple[pygit2.Oid, IntentRecord],
+    found: tuple[pygit2.Oid, IntentRecord, list[Slot]],
     direction: str,
     recheck: Callable[[], Finding | None] | None,
     *,
     live: bool,
 ) -> Replayed | Finding:
-    """Every path of the intent ``found`` names, then the completion once none stopped."""
-    commit, intent = found
-    ran = _run_paths(site, intent, direction, recheck, live=live)
-    if isinstance(ran, Finding):
-        return ran
-    findings, stopped = ran
+    """Every path of the intent ``found`` names, on the plan's slots it holds, then the completion once none
+    stopped."""
+    commit, intent, entries = found
+    findings, stopped = _run_paths(site, (intent, entries), direction, recheck, live=live)
     if stopped:
         return Replayed(direction, False, tuple(findings))
     return _complete(site, commit, intent, direction)
@@ -576,19 +638,18 @@ def _run_and_complete(
 
 def _run_paths(
     site: PlanSite,
-    intent: IntentRecord,
+    planned: tuple[IntentRecord, list[Slot]],
     direction: str,
     recheck: Callable[[], Finding | None] | None = None,
     *,
     live: bool = False,
-) -> tuple[list[Finding], bool] | Finding:
-    """Every path in plan order, stopping at the first one that stops: the findings, and whether one stopped.
+) -> tuple[list[Finding], bool]:
+    """Every path of the intent ``planned`` names in plan order, on the plan's slots it holds, stopping at the first one that stops: the
+    findings, and whether one stopped.
     ``recheck`` runs right before the first path's install. A decision retitle's resume checks where its decision
     is first, and again before it removes the old file (:func:`_id_elsewhere`). In a ``live`` run, a file of the
     plan that an editor moved away raises ``_MovedAway``."""
-    entries = read_slots(site.folder, intent.plan_id)
-    if isinstance(entries, Finding):
-        return entries
+    intent, entries = planned
     findings: list[Finding] = []
     for index, entry in enumerate(intent.plan):
         if (index == 0 or _own_deletion(intent, entry)) and (
@@ -1083,16 +1144,20 @@ def _git_head(repo: pygit2.Repository) -> GitHead:
     return GitHead(ref=None, oid=str(head.target))
 
 
-def _checkout_changed(site: PlanSite, intent: IntentRecord) -> Finding | None:
+def _checkout_changed(site: PlanSite, intent: IntentRecord, *, abort: bool) -> Finding | None:
     """``write.checkout_changed`` when ``HEAD`` names another ref than the intent recorded, or is detached at
-    another commit; a commit on the recorded branch isn't a change."""
+    another commit; a commit on the recorded branch isn't a change. The text names abort only when ``abort`` says
+    it may run: a stored resume reply rules it out."""
     recorded = intent.git_head
     now = _git_head(site.store.repo)
     if now.ref == recorded.ref and (now.ref is not None or now.oid == recorded.oid):
         return None
+    otherwise = (
+        ", or run `benchhand replay --abort`" if abort else "; it stored its resume, so abort can't run"
+    )
     message = (
         f"git's HEAD names {_head_name(now)}, and the interrupted plan started on {_head_name(recorded)}; run git "
-        "switch back to it and run `benchhand replay --resume`, or run `benchhand replay --abort`"
+        f"switch back to it and run `benchhand replay --resume`{otherwise}"
     )
     return _finding(CHECKOUT_CHANGED, message)
 

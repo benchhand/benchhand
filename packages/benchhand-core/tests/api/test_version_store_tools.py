@@ -38,7 +38,6 @@ from benchhand_core.middleware import (
     Envelope,
     JobServicePort,
     NoJobService,
-    ProjectSession,
     ServerSession,
     Surface,
     build_chain,
@@ -55,6 +54,7 @@ from benchhand_core.storage import lock
 from benchhand_core.storage.lock import hold_store_lock
 from benchhand_core.tools import version_store
 from git_support import git, plain_git
+from project.decision_support import SessionSlot
 from project.plan_support import Child, head, intent_exists, site_at
 from project.restore_support import restoring
 from project.save_support import drop_from_version
@@ -81,11 +81,20 @@ _RACE_SECONDS = (
 )
 
 
+class _SessionSlot(SessionSlot):
+    """The chain's session, swapped for each test: the registry holds the slot, so a test's ``project.open`` binds
+    that test's session only."""
+
+    @property
+    def v8_layout(self) -> bool:
+        return self.current.v8_layout
+
+
 @dataclass
 class Inputs:
-    """A run's inputs whose home folder a test swaps, so the registry and chain are built once."""
+    """A run's inputs whose home folder and session a test swaps, so the registry and chain are built once."""
 
-    session: ProjectSession = field(default_factory=ServerSession)
+    session: _SessionSlot = field(default_factory=_SessionSlot)
     home: Path | None = None
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
@@ -177,7 +186,7 @@ def world(run: tuple[Inputs, Chain], template: Path, tmp_path: Path) -> World:
     machine is created through ``machine.new``, as the acceptance has it."""
     inputs, chain = run
     inputs.home = tmp_path / "home"
-    inputs.session = ServerSession()
+    inputs.session.current = ServerSession()
     root = tmp_path / "bracket"
     shutil.copytree(template, root, symlinks=True)
     made = World(chain, root.resolve())
@@ -480,6 +489,102 @@ def test_a_diff_of_working_while_a_restore_is_interrupted_is_write_interrupted_a
 
     assert (result["status"], _codes(result), "payload" in result) == ("error", ["write.interrupted"], False)
     assert (intent_exists(world.root), _disk(world)) == (True, before)
+
+
+def test_while_a_restore_is_interrupted_the_guide_names_write_replay_resume_until_the_replay_finishes_it(
+    world: World,
+) -> None:
+    """Every benchhand write waits for an interrupted plan, so the guide's next action is its replay, with resume, the
+    default guidance, and the stage guide's first step once the replay finished it (M2.R seam)."""
+    _two_versions(world)
+    point = f"displaced({PART})"
+    child = Child(world.root, restoring("0.1.0", new_ulid()), [point])
+    child.wait_for(point)
+    child.kill()
+    assert world.call("project.open", {"folder": str(world.root)})["status"] == "ok"
+
+    interrupted = world.call("flow.guide", {})
+    replayed = world.call("write.replay", {"direction": "resume"})
+    after = world.call("flow.guide", {})
+
+    assert [(a["tool"], a["arguments"], a["needs_user"]) for a in interrupted["next_actions"]] == [
+        ("write.replay", {"direction": "resume"}, False)
+    ]
+    assert (replayed["status"], intent_exists(world.root)) == ("ok", False)
+    assert [a["tool"] for a in after["next_actions"]] == ["env.doctor"]
+
+
+def _guided(result: dict[str, Any]) -> list[tuple[str, dict[str, Any], bool]]:
+    return [(a["tool"], a["arguments"], a["needs_user"]) for a in result.get("next_actions", [])]
+
+
+def _restore_killed_at_displace(world: World) -> None:
+    point = f"displaced({PART})"
+    child = Child(world.root, restoring("0.1.0", new_ulid()), [point])
+    child.wait_for(point)
+    child.kill()
+
+
+def test_a_restore_whose_abort_was_killed_after_its_result_is_guided_to_abort_which_puts_its_start_back(
+    world: World,
+) -> None:
+    """Three processes: a restore killed once the part is displaced, a ``write.replay`` abort killed once it stored
+    its reply, then a new open. The stored abort fixes the direction, so the guide names abort, never resume; that
+    call clears the intent and puts the bytes the restore found back, with ``<W>/head`` at its start."""
+    _, _, second = _two_versions(world)
+    before = (world.root / PART).read_bytes()
+    _restore_killed_at_displace(world)
+    aborting = Child(world.root, lambda site: replay(site, ABORT), ["result.created"])
+    aborting.wait_for("result.created")
+    aborting.kill()
+    opened = world.call("project.open", {"folder": str(world.root)})
+    assert opened["status"] == "ok", opened
+
+    guided = world.call("flow.guide", {})
+    [(tool, arguments, needs_user)] = _guided(guided)
+    followed = world.call(tool, arguments)
+
+    assert (tool, arguments, needs_user) == ("write.replay", {"direction": "abort"}, False)
+    assert (guided["status"], _codes(guided)) == ("ok", ["write.result_recorded"])
+    assert (followed["status"], intent_exists(world.root)) == ("ok", False), followed
+    assert ((world.root / PART).read_bytes(), head(world.root)) == (before, second["version_commit"])
+    assert [a["tool"] for a in world.call("flow.guide", {})["next_actions"]] == ["env.doctor"]
+
+
+@pytest.mark.parametrize(
+    ("point", "expected", "refusals"),
+    [
+        (
+            f"displaced({PART})",
+            [("write.replay", {"direction": "abort"}, True)],
+            ["write.checkout_changed"],
+        ),
+        ("head.moved", [], ["write.checkout_changed", "write.result_recorded"]),
+    ],
+    ids=["before-its-result", "after-its-result"],
+)
+def test_after_git_switch_the_guide_never_names_resume_for_an_interrupted_restore(
+    world: World, point: str, expected: list[tuple[str, dict[str, Any], bool]], refusals: list[str]
+) -> None:
+    """Resume after ``git switch`` is ``write.checkout_changed``: the guide names abort, which goes back on the
+    user's write, so it needs the user, and once the restore stored its resume, which abort can't reverse, it names
+    no action and gives both refusals."""
+    _two_versions(world)
+    child = Child(world.root, restoring("0.1.0", new_ulid()), [point])
+    child.wait_for(point)
+    child.kill()
+    git(world.root, "switch", "-q", "-c", "elsewhere")
+    assert world.call("project.open", {"folder": str(world.root)})["status"] == "ok"
+    disk = _disk(world)
+
+    guided = world.call("flow.guide", {})
+
+    assert (guided["status"], _guided(guided), _codes(guided)) == ("ok", expected, refusals)
+    assert (_disk(world), intent_exists(world.root)) == (disk, True)
+    texts = [finding["message"] for finding in guided["findings"]]
+    texts += [action["reason"] for action in guided["next_actions"]]
+    # Once the restore stored its resume, abort can't run, so nothing the guide gives says to abort (fix2, P1).
+    assert expected or not [text for text in texts if "--abort" in text], texts
 
 
 def test_a_restore_that_starts_and_finishes_during_the_capture_never_reads_as_a_part_removed(
