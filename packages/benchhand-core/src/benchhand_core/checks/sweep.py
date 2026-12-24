@@ -23,12 +23,16 @@ joint's, a ``pass`` whose travel isn't exactly the side's authored travel, and a
 beyond it or whose clear travel passes its pose, are each ``unknown`` with ``sweep.reply_inconsistent``. A side the
 reply leaves out gets no result here. Matched against ``expected.built("joint_sweep")``, the set of a build that
 ran the sweep, it is ``unknown`` with ``check.not_run``; a build that dispatched no sweep keeps ``check.not_built``. What the result
-says about a requirement is M4.5's: the check reports the travel, and ``requirements_met`` judges it."""
+says about a requirement is M4.5's: the check reports the travel, and ``requirements_met`` judges it.
+
+:func:`sweep_input` builds the request the build sends from the record and the scene (M3.12, bead bhn-ni4ib.13), and
+:func:`not_run` gives each side ``unknown`` with ``sweep.not_run`` when the build couldn't send it or its kernel gave no
+usable reply. This module runs neither."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -40,6 +44,11 @@ from benchhand_contracts.models.process.check_result_schema import (
     CheckResultStatus,
 )
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint, ProjectJointType
+from benchhand_contracts.models.project.interfaces_schema import (
+    ProjectInterface,
+    ProjectInterfaceEnd,
+    ProjectInterfaceKind,
+)
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelSweepBoundary,
     KernelSweepFail,
@@ -49,16 +58,20 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 
 from benchhand_core.checks.expected import JOINT_FIXED, SWEEP_SIDES, sweep_subject
+from benchhand_core.kernel.scene import Instance
 
 __all__ = [
     "CHECK",
     "CLEARANCE_UNBOUNDED",
     "COLLISION",
     "FIT_BOUNDARY",
+    "NOT_RUN",
     "QUANTITY",
     "REPLY_INCONSISTENT",
     "SweepSubject",
     "authored_travel",
+    "not_run",
+    "sweep_input",
     "sweep_results",
 ]
 
@@ -68,11 +81,102 @@ COLLISION: Final = "sweep.collision"
 CLEARANCE_UNBOUNDED: Final = "sweep.clearance_unbounded"
 FIT_BOUNDARY: Final = "sweep.fit_boundary"
 REPLY_INCONSISTENT: Final = "sweep.reply_inconsistent"
+NOT_RUN: Final = "sweep.not_run"
 
 SweepSubject = KernelSweepPass | KernelSweepFail | KernelSweepBoundary | KernelSweepUnknown | KernelSweepFixed
 _Swept = KernelSweepPass | KernelSweepFail | KernelSweepBoundary | KernelSweepUnknown
 
 _UNITS: Final = {ProjectJointType.revolute: "deg", ProjectJointType.prismatic: "mm"}
+_TOUCHING: Final = (ProjectInterfaceKind.fit, ProjectInterfaceKind.contact)
+"""The interface kinds whose ends touch by design, so a sweep may leave their regions out of its bound."""
+
+
+def sweep_input(
+    joints: Mapping[str, ProjectJoint],
+    instances: Sequence[Instance],
+    interfaces: Mapping[str, ProjectInterface],
+    geometry: Sequence[Any],
+) -> dict[str, Any]:
+    """The kernel's ``joint_sweep`` request, as JSON, for the record's ``joints`` over the scene's ``instances`` at
+    nominal and the ``geometry`` of the version (``PartGeometry`` values or their JSON): every joint, a fixed one too,
+    since its child rides on its parent, and each ``fit`` or ``contact`` interface once for each pair of instance
+    paths its two ends name, an end naming an occurrence by its id or every occurrence of a part by its number, with
+    the region each end states in its occurrence's frame. The caller validates it against the contract."""
+    return {
+        "operation": "joint_sweep",
+        "geometry": list(geometry),
+        "occurrences": [
+            {"occurrence": each.path, "pn": each.pn, "placement": list(each.placement)} for each in instances
+        ],
+        "joints": [
+            {
+                "joint": ident,
+                "type": joint.type.value,
+                "parent": joint.parent,
+                "child": joint.child,
+                "axis": list(joint.axis),
+                "origin": list(joint.origin),
+                "nominal": joint.nominal,
+                "range": list(joint.range),
+            }
+            for ident, joint in joints.items()
+        ],
+        "fits": [
+            fit
+            for ident in sorted(interfaces)
+            if interfaces[ident].kind in _TOUCHING
+            for fit in _fits(ident, interfaces[ident], instances)
+        ],
+    }
+
+
+def _named(end: ProjectInterfaceEnd, instance: Instance) -> bool:
+    """Whether an interface's ``end`` names ``instance``: by its occurrence id, the last segment of its path, or by
+    its part number (``checks.interference``)."""
+    return end.occ in (instance.path.rsplit("/", 1)[-1], instance.pn)
+
+
+def _fits(ident: str, interface: ProjectInterface, instances: Sequence[Instance]) -> list[dict[str, Any]]:
+    """One entry for each pair of instance paths ``interface`` stands for, ``a`` before ``b``."""
+    regions = {
+        f"{side}_region": {"min": list(end.region.min), "max": list(end.region.max)}
+        for side, end in (("a", interface.a), ("b", interface.b))
+        if end.region is not None
+    }
+    return [
+        {"id": ident, "kind": interface.kind.value, "a": a.path, "b": b.path, **regions}
+        for a in instances
+        if _named(interface.a, a)
+        for b in instances
+        if _named(interface.b, b) and b.path != a.path
+    ]
+
+
+def not_run(
+    joints: Mapping[str, ProjectJoint], why: str, report: dict[str, Any] | None = None
+) -> list[CheckResult]:
+    """An ``unknown`` result with ``sweep.not_run`` for each side of each revolute or prismatic joint of ``joints``,
+    when the build couldn't send the sweep or its kernel gave no usable reply: ``why`` says which. A fixed joint keeps
+    the ``not_applicable`` the registry declares for it."""
+    found = []
+    verdict = _Verdict(CheckResultStatus.unknown, NOT_RUN, report)
+    for ident, joint in joints.items():
+        if joint.type is ProjectJointType.fixed:
+            continue
+        for side in SWEEP_SIDES:
+            subject = sweep_subject(ident, side)
+            found.append(
+                CheckResult(
+                    milestone=CheckResultMilestone.build,
+                    check=CHECK,
+                    subject=subject,
+                    status=verdict.status,
+                    reason=verdict.code,
+                    message=f"{subject} wasn't swept: {why}"[:4000],
+                    report=verdict.report,
+                )
+            )
+    return found
 
 
 def authored_travel(joint: ProjectJoint, side: str) -> float:

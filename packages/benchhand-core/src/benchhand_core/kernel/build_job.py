@@ -50,6 +50,15 @@ bhn-ni4ib.8).
    none of that happened, whether or not a receipt is due: a build with a failed part rechecks the assembly's
    files too before it gives the assembly credit. A build of some parts, or of a version with no assembly, sends none: its ``assembly`` is
    ``not_run``.
+3b. The joint sweep (:mod:`~benchhand_core.kernel.sweep_stage`; design-v8.7 §6 Motion sweeps, M3.12): when the
+   expected set has a ``joint_sweep`` side to run, a build whose assembly was built sends one ``kernel/inspect``
+   ``joint_sweep`` request, in its own new folder ``sweep/``, over the scene the assembly was built from at nominal,
+   with every joint of the record, its ``fit`` and ``contact`` interfaces and the verified geometry of each part the
+   scene places, reused or built (:func:`~benchhand_core.checks.sweep.sweep_input`). Its subjects are read against
+   the record's joints (:func:`~benchhand_core.checks.sweep.sweep_results`), and a side the reply leaves out is
+   ``check.not_run``. A build with no built assembly, a cancel before it, a request past its contract, or a call
+   that gives no usable reply leaves each side ``unknown`` with ``sweep.not_run``, which says why; the build goes on.
+   The sweep is made again in every build, never cached (§9).
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
    core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present``, matched
    (:func:`~benchhand_core.checks.matching.match`) so each expected pair has exactly one result. The outputs are
@@ -91,14 +100,19 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.project.assembly_schema import ProjectJoint
+from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
+    KernelJointSweepInput,
     KernelName,
     KernelPartRequest,
 )
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from pydantic import ValidationError
 
+from benchhand_core.checks import sweep as sweeping
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
@@ -151,6 +165,7 @@ from benchhand_core.kernel.reuse import (
 )
 from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.kernel.scene import Refused as SceneRefused
+from benchhand_core.kernel.sweep_stage import SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.assembly import assembly_sources
 from benchhand_core.project.checks.loaded import load_project
@@ -238,6 +253,8 @@ class _Rows:
     reused: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Each file a reused part's entry gave that no other row measures, by its role in the job directory: its part
     and the sha256 of the bytes the lookup verified. They are measured with the plan and listed in the receipt."""
+    scene: Built | None = None
+    """The scene the ``assemble`` stage was sent, which the joint sweep poses, or None when none was sent."""
 
     @property
     def assembly(self) -> str:
@@ -324,7 +341,7 @@ def build_version(
         return job
     inputs = {name: StagedFile(staged.path, staged.sha256) for name, staged in job.inputs.items()}
     planned = part_stages(job.source, inputs, job.folder / PLAN_OUT, parts=call.parts, make_folders=False)
-    record, flow = _record(job.source)
+    record, flow, interfaces = _record(job.source)
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     sources = assembly_sources(job.source)
     built = _Rows(job, inputs, call.cancelled, made, sources, findings=list(job.findings))
@@ -342,7 +359,8 @@ def build_version(
             continue
         _run_stage(kernel, name, pns, built)
     _assemble(kernel, built, call)
-    return _finish(call, built, (record, flow), order)
+    checked = _swept(kernel, built, call, (record, flow, interfaces))
+    return _finish(call, built, checked, order)
 
 
 def _store_of(opened: Opened) -> Store | None:
@@ -594,6 +612,7 @@ def _assembly(kernel: BuildKernel, built: _Rows, call: BuildCall) -> Finding | N
     loaded = _staged_scene(built)
     if isinstance(loaded, Finding):
         return loaded
+    built.scene = loaded
     for folder in (ASSEMBLE_OUT, f"{ASSEMBLE_OUT}/models", f"{ASSEMBLE_OUT}/models/{ASSEMBLY_MODEL}"):
         made = make_new_job_folder(built.job, folder)
         if isinstance(made, Finding):
@@ -659,6 +678,85 @@ def _cancelled_before(what: str) -> Finding:
     return error(BUILD_CANCELLED, KERNEL_OUT, message, subject="project")
 
 
+def _swept(
+    kernel: SweepKernel,
+    built: _Rows,
+    call: BuildCall,
+    recorded: tuple[Record, Any, Mapping[str, ProjectInterface]],
+) -> tuple[Any, ExpectedSet, list[CheckResult]]:
+    """The record's parts, the build's expected set and the results of its joint sweep: none, with the set as it
+    is, when no ``joint_sweep`` side is to run; else the set of a build that ran the check and a result for each
+    side."""
+    record, flow, interfaces = recorded
+    expected = expected_set(CheckRegistry(), record, flow)
+    ran = expected.built(sweeping.CHECK)
+    if record.assembly is None or not any(pair.check == sweeping.CHECK for pair in ran.to_dispatch):
+        return record.parts, expected, []
+    joints = record.assembly.joint or {}
+    return record.parts, ran, _sweep(kernel, built, call, (joints, interfaces))
+
+
+def _sweep(
+    kernel: SweepKernel,
+    built: _Rows,
+    call: BuildCall,
+    table: tuple[Mapping[str, ProjectJoint], Mapping[str, ProjectInterface]],
+) -> list[CheckResult]:
+    """Send the one ``joint_sweep`` request over the scene the assembly was built from, and read its subjects; each
+    side is ``sweep.not_run`` when there is no built assembly, a cancel came first, the request breaks its contract
+    or the call gives no usable reply."""
+    joints, interfaces = table
+    if built.assembly != "built" or built.scene is None:
+        why = "the build has no assembly built from every part, so it has no scene to pose"
+        return sweeping.not_run(joints, why)
+    if call.cancelled():
+        return sweeping.not_run(joints, "the build was cancelled before its sweep")
+    request = _sweep_request(built, built.scene, joints, interfaces)
+    if isinstance(request, str):
+        return sweeping.not_run(joints, request)
+    folder = make_new_job_folder(built.job, SWEEP_OUT)
+    if isinstance(folder, Finding):
+        return sweeping.not_run(joints, folder.message, {"code": folder.code})
+    reply = kernel.sweep(built.job.folder / SWEEP_OUT, request)
+    if reply.output is None:
+        finding = reply.finding
+        if finding is None:
+            return sweeping.not_run(joints, f"{reply.provider} gave no sweep")
+        why = f"{reply.provider} gave no sweep: {finding.message}"
+        return sweeping.not_run(joints, why, {"code": finding.code})
+    return sweeping.sweep_results(joints, reply.output.values.subjects)
+
+
+def _sweep_request(
+    built: _Rows,
+    scene: Built,
+    joints: Mapping[str, ProjectJoint],
+    interfaces: Mapping[str, ProjectInterface],
+) -> KernelJointSweepInput | str:
+    """The sweep's request with the verified geometry of each part the scene places, or why there is none."""
+    geometry = []
+    for pn in sorted({each.pn for each in scene.instances}):
+        files = built.geometry.get(pn)
+        if files is None:
+            return f"the scene places {pn}, which has no verified geometry in this build"
+        geometry.append(
+            {
+                "pn": pn,
+                "step": {"path": str(files.step), "sha256": files.step_sha256},
+                "glb": {"path": str(files.glb), "sha256": files.glb_sha256},
+                "source": files.source,
+            }
+        )
+    try:
+        return KernelJointSweepInput.model_validate(
+            sweeping.sweep_input(joints, scene.instances, interfaces, geometry)
+        )
+    except ValidationError as refusal:
+        first = refusal.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return f"its request breaks the kernel's contract at {where}: {first['msg']}"
+
+
 def _record_part(pn: str, step: tuple[KernelName, VerifiedArtifact], provider: str, built: _Rows) -> None:
     """Record ``pn`` built from its verified STEP, published as its role when it is a made part; a part of the
     scene keeps its STEP in the kernel's folder, since the plan has a role only for a made part. Either way that
@@ -676,14 +774,17 @@ def _record_part(pn: str, step: tuple[KernelName, VerifiedArtifact], provider: s
 
 
 def _finish(
-    call: BuildCall, built: _Rows, recorded: tuple[Record, Any], order: Sequence[str] | None
+    call: BuildCall,
+    built: _Rows,
+    checked: tuple[Any, ExpectedSet, Sequence[CheckResult]],
+    order: Sequence[str] | None,
 ) -> BuildDone | Finding:
-    """The checks and the receipt of the parts ``built``: one measurement of the outputs, ``checks.json`` from it,
-    then ``receipt.json`` last, from the same measurement."""
+    """The checks and the receipt of the parts ``built``: one measurement of the outputs, ``checks.json`` from it
+    and the sweep's results, then ``receipt.json`` last, from the same measurement. ``checked`` holds the record's
+    parts, the expected set and the sweep's results."""
     job = built.job
-    record, flow = recorded
-    expected = expected_set(CheckRegistry(), record, flow)
-    plan = core_outputs(record.parts)
+    parts, expected, swept = checked
+    plan = core_outputs(parts)
     taken = _measured(job, (*plan, *_scene_steps(built), *_reused_files(built), *_assembly_scene(built)))
     if isinstance(taken, Finding):
         return taken
@@ -692,7 +793,7 @@ def _finish(
     _changed_assembly(taken, built)
     measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
-    matched = match(expected, [present])
+    matched = match(expected, [present, *swept])
     checks = BuildChecks.model_validate(
         {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
     )
@@ -884,10 +985,11 @@ def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) ->
     return error(OUTPUT_CHANGED, changed[0], message[:_MESSAGE_MAX], subject=PROJECT)
 
 
-def _record(source: Path) -> tuple[Record, Any]:
+def _record(source: Path) -> tuple[Record, Any, Mapping[str, ProjectInterface]]:
     loaded = load_project(source)
     parts = {pn: each.model for pn, each in loaded.parts.items() if each.model is not None}
-    return Record(parts, loaded.assembly.model), loaded.flow.model
+    interfaces = loaded.interfaces.model.root if loaded.interfaces.model is not None else {}
+    return Record(parts, loaded.assembly.model), loaded.flow.model, interfaces
 
 
 def _pairs(expected: ExpectedSet) -> list[tuple[str, str]]:

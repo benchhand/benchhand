@@ -8,7 +8,8 @@ bhn-ni4ib.8).
 
 The project is lamp-fdm, saved once. Its kernel is ``kernel-cadquery``, a fixture provider
 (``fixtures/fake_kernel_provider.py``) whose ``kernel/build`` writes a fixed STEP, GLB, features file and build record
-per part, listed under their roles, or a reply wrong in one named way. The build is followed with ``jobs.status``
+per part, listed under their roles, or a reply wrong in one named way. ``kernel-build123d``, the same fixture, answers
+the build's joint sweep. The build is followed with ``jobs.status``
 and read with ``jobs.result``, and its job directory is found by the job id the call returned, never by a glob.
 A restart is a new job service and chain over the same folder, as a new server is. The run through ``benchhand
 mcp``'s own wiring, with nothing injected, is ``packages/benchhand/tests/api/test_server_build.py``."""
@@ -51,6 +52,8 @@ TESTS = Path(__file__).resolve().parents[1]
 SEARCH = [str(TESTS), str(TESTS.parents[2] / "tools" / "pytest_env")]
 """Where a child interpreter finds this module and the test helpers it imports, as pytest's ``pythonpath`` does."""
 PROVIDER = "kernel-cadquery"
+SWEEPER = "kernel-build123d"
+"""The provider the joint sweep goes to, the same fixture: only the build123d environment has python-fcl and pin."""
 MADE = ("LMP-0001", "LMP-0004")
 SCENE = ("LMP-0003", "LMP-0008", "LMP-0009", "LMP-0010")
 """The lamp's parts with a model that aren't made: each one's STEP stays in its kernel's folder."""
@@ -77,13 +80,13 @@ def _paths(tmp_path: Path) -> ConfigPaths:
 
 def _host(tmp_path: Path, folder: Path, wrong: str | None) -> ProviderHost:
     command = (sys.executable, str(FIXTURE), PROVIDER, *(() if wrong is None else (wrong,)))
+    hooks = (("kernel", "inspect"), ("kernel", "export"), ("kernel", "build"))
+    write_manifest(tmp_path / "user" / "kernel", PROVIDER, hooks=hooks, command=command)
     write_manifest(
-        tmp_path / "user" / "kernel",
-        PROVIDER,
-        hooks=(("kernel", "inspect"), ("kernel", "export"), ("kernel", "build")),
-        command=command,
+        tmp_path / "user" / "sweep", SWEEPER, hooks=hooks, command=(sys.executable, str(FIXTURE), SWEEPER)
     )
-    (tmp_path / "user" / "benchhand.toml").write_text(listed("kernel/benchhand-provider.toml"))
+    listing = listed("kernel/benchhand-provider.toml", "sweep/benchhand-provider.toml")
+    (tmp_path / "user" / "benchhand.toml").write_text(listing)
     for name in ("site", "builtin", "home"):
         (tmp_path / name).mkdir(exist_ok=True)
     roots = InputRoots(
@@ -261,6 +264,12 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     checks = json.loads((job / "checks.json").read_bytes())["checks"]
     present = next(each for each in checks if each["check"] == "outputs_present")
     assert {"viewer/index.html", "report/report.json"} <= set(present["report"]["missing"])
+    swept = {each["subject"]: each for each in checks if each["check"] == "joint_sweep"}
+    assert {subject: (each["status"], each.get("measured")) for subject, each in swept.items()} == {
+        "j-003/low": ("pass", {"quantity": "travel", "value": 45.0, "unit": "deg"}),
+        "j-003/high": ("pass", {"quantity": "travel", "value": 45.0, "unit": "deg"}),
+        **{joint: ("not_applicable", None) for joint in ("j-007", "j-008", "j-009")},
+    }
 
 
 def test_a_version_the_project_never_saved_fails_its_job_with_build_version_unknown(server: Server) -> None:

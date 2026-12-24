@@ -26,11 +26,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildAssembleOutput,
     KernelBuildPartsInput,
     KernelBuildPartsOutput,
+    KernelJointSweepInput,
+    KernelJointSweepOutput,
     KernelName,
 )
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
+from benchhand_core.kernel.sweep_stage import KernelSweep
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import error
@@ -91,12 +94,16 @@ class FakeKernel:
     """Passes every part it is asked for with a verified artifact at each destination its request names, the STEP's
     bytes ``step_of(pn)``, except the parts of ``failing``, and records each stage it was sent. It answers an
     ``assemble`` stage with the four files at their destinations, ``assembled_of(key)``, unless ``assembly`` names a
-    way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name."""
+    way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name. It answers
+    a ``joint_sweep`` with :func:`sweep_reply`, or with ``swept`` when a test gives one, and records each request."""
 
     failing: Collection[str] = ()
     asked: list[tuple[KernelName, Path, list[str]]] = field(default_factory=list)
     assembly: str | None = None
     assembles: list[tuple[KernelName, Path, KernelBuildAssembleInput]] = field(default_factory=list)
+    sweeps: list[tuple[Path, KernelJointSweepInput]] = field(default_factory=list)
+    swept: Callable[[KernelJointSweepInput], KernelSweep] | None = None
+    """How a ``joint_sweep`` request is answered, when not by :func:`sweep_reply`."""
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -141,6 +148,41 @@ class FakeKernel:
             }
         )
         return KernelAssembly(provider, output, tuple(artifacts))
+
+    def sweep(self, out_dir: Path, request: KernelJointSweepInput) -> KernelSweep:
+        self.sweeps.append((out_dir, request))
+        if self.swept is not None:
+            return self.swept(request)
+        return KernelSweep("kernel-build123d", sweep_reply(request))
+
+
+def sweep_reply(request: KernelJointSweepInput) -> KernelJointSweepOutput:
+    """A ``joint_sweep`` reply that passes both sides of each revolute or prismatic joint of ``request`` with the
+    authored travel, and gives each fixed joint ``not_applicable``, as the kernel does on a scene with no collision."""
+    subjects: list[dict[str, Any]] = []
+    for joint in request.joints:
+        if joint.type.value == "fixed":
+            subjects.append({"joint": joint.joint, "status": "not_applicable", "reason": "fixed_joint"})
+            continue
+        unit = "deg" if joint.type.value == "revolute" else "mm"
+        for side, end in (("low", joint.range[0]), ("high", joint.range[1])):
+            travel = abs(end - joint.nominal)
+            subjects.append(
+                {
+                    "joint": joint.joint,
+                    "side": side,
+                    "unit": unit,
+                    "deflection_mm": 0.05,
+                    "samples": int(travel) + 1,
+                    "left_out": [],
+                    "status": "pass",
+                    "measured": travel,
+                }
+            )
+    kernel_id = {"name": "build123d", "version": "0.13.0"}
+    return KernelJointSweepOutput.model_validate(
+        {"operation": "joint_sweep", "kernel": kernel_id, "values": {"subjects": subjects}}
+    )
 
 
 @pytest.fixture(scope="module")
@@ -205,7 +247,7 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
     }
 
 
-def test_the_report_and_the_viewer_are_output_missing_and_no_check_reads_pass(
+def test_the_report_and_the_viewer_are_output_missing_and_only_the_kernel_s_sweep_reads_pass(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
     project, version, _ = lamp
@@ -223,7 +265,11 @@ def test_the_report_and_the_viewer_are_output_missing_and_no_check_reads_pass(
         "env/lock.txt",
         "print/hints.json",
     ]
-    assert [each["status"] for each in checks if each["status"] == "pass"] == []
+    passed = [(each["check"], each["subject"]) for each in checks if each["status"] == "pass"]
+    assert passed == [
+        ("joint_sweep", "j-003/low"),
+        ("joint_sweep", "j-003/high"),
+    ]  # the stand-in's sweep reply
     readback = [each["reason"] for each in checks if each["check"] == "readback"]
     assert readback == ["check.not_run"] * len(MADE)
     assert [finding.code for finding in done.findings] == ["kernel.reuse_unkeyed", "output.missing"]
