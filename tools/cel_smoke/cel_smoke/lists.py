@@ -87,8 +87,10 @@ class CountingCompiler:
     ) -> RuleListCompile:
         run = compile_module._run
 
-        def measured(argv: list[str], stdin: bytes, work: Path) -> compile_module._Ran:
-            ran = run(argv, stdin, work)
+        def measured(
+            argv: list[str], stdin: bytes, work: Path, inherited: tuple[int, ...] = ()
+        ) -> compile_module._Ran:
+            ran = run(argv, stdin, work, inherited)
             self.outputs.append(len(ran.stdout))
             return ran
 
@@ -96,7 +98,8 @@ class CountingCompiler:
         record: RuleListCompile | None = None
         try:
             with patch.object(compile_module, "_run", measured):
-                record = compile_module.compile_rule_list(source, text, reason, profile)
+                # the smoke binds the record copy by `design/`, the prototype's layout, as `rules compile` does for one
+                record = compile_module.compile_rule_list(source, text, reason, profile, old_layout=True)
             return record
         finally:
             self.calls.append(Compiled(reason.value, record, time.perf_counter() - started))
