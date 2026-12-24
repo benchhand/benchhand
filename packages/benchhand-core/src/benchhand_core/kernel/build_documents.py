@@ -21,13 +21,12 @@ and every rendered file before it is published. A document that can't be rendere
 and the rest isn't published. Any of these errors fails the build, which then has no receipt.
 
 :class:`Documents` gives the sha256 and size of each file this build published, the bytes the measurement must find
-at its role. :func:`withdraw_documents` removes the files a build published once it ends with no receipt: each only
-while its role still holds those very bytes, so a file another writer put there stays."""
+at its role. A build that ends with no receipt leaves the files it published where they are: no unlink can tell its
+own file from an edit another writer made in place since, and with no receipt nothing credits them."""
 
 from __future__ import annotations
 
 import hashlib
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,9 +34,9 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 
-from benchhand_core.checks.outputs import DOCUMENT_ROLES, OUTPUT_MAX_BYTES, PlannedOutput, measure
+from benchhand_core.checks.outputs import DOCUMENT_ROLES, OUTPUT_MAX_BYTES
 from benchhand_core.kernel.scene import Built
-from benchhand_core.project.job import PATH_REFUSED, Job, open_job_folder, publish_in_job
+from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job
 from benchhand_core.record.finding import error
 from benchhand_core.report import JSON_PATH, BuildOutcome, ReportRefusedError, build_report, render_report
 from benchhand_core.report.build import ReportSource
@@ -51,7 +50,6 @@ __all__ = [
     "DocumentInputs",
     "Documents",
     "publish_documents",
-    "withdraw_documents",
 ]
 
 REPORT_REFUSED = "build.report_refused"
@@ -61,7 +59,6 @@ DOCUMENT_MAX_BYTES = OUTPUT_MAX_BYTES
 is one it can measure. Read at each call."""
 _PROJECT = "project"
 _MESSAGE_MAX = 4000
-_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 @dataclass(frozen=True)
@@ -165,45 +162,3 @@ def _publish(job: Job, role: str, data: bytes) -> Path | Finding:
     except FileExistsError:
         message = f"{role} already holds an entry before the build published it, so nothing is written there"
         return error(PATH_REFUSED, role, message, subject=_PROJECT)
-
-
-def withdraw_documents(job: Job, published: Mapping[str, tuple[str, int]]) -> None:
-    """Remove each file of ``published`` from ``job``'s directory while its role still holds the bytes the build
-    published there, read with no link followed and unlinked only while the name still names that very file. A
-    role that holds anything else, or a job directory that isn't the job's any more, is left as it is."""
-    if not published:
-        return
-    root = open_job_folder(job)
-    if isinstance(root, Finding):
-        return
-    try:
-        for role, expected in published.items():
-            _withdraw(root, role, expected)
-    finally:
-        os.close(root)
-
-
-def _withdraw(root: int, role: str, expected: tuple[str, int]) -> None:
-    *folders, name = role.split("/")
-    try:
-        fd = os.dup(root)
-    except OSError:
-        return
-    try:
-        for each in folders:
-            child = os.open(each, _FOLDER, dir_fd=fd)
-            os.close(fd)
-            fd = child
-        (found,) = measure([PlannedOutput(name, _PROJECT)], fd)
-        if found.found is None or found.identity is None:
-            return
-        if (found.found["sha256"], found.found["size"]) != expected:
-            return
-        now = os.stat(name, dir_fd=fd, follow_symlinks=False)
-        if (now.st_dev, now.st_ino) == found.identity[:2]:
-            os.unlink(name, dir_fd=fd)
-            os.fsync(fd)
-    except OSError:
-        return
-    finally:
-        os.close(fd)

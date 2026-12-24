@@ -24,7 +24,12 @@ Each request carries:
   (``kernel.manufacture_refused``) [C-22];
 - its outputs below ``out_dir/parts/<pn>/``, each folder made before dispatch, its features document among them,
   so the kernel runs and validates the model's ``drawing_features`` hook whenever it has one (design-v8.7 §2
-  Features).
+  Features). ``out_dir`` may be a function of the part's kernel, so a build plans each stage at the folder it is
+  sent with.
+
+A caller that has read the record already passes it as a :class:`PlanRecord`: the stages are then made from those
+loaded files, ``benchhand.toml`` and each ``part.toml`` with its raw ``[parameters]``, and nothing of the record is
+read again, so the stage a build sends is the record it pinned, whatever is edited in the staged source since.
 
 A part that can't be asked is refused before dispatch, alone, with a named finding: its ``part.toml`` doesn't
 validate (its own findings), it names a kernel no provider builds (``build.kernel_unknown``), it binds a name that
@@ -38,7 +43,7 @@ environment."""
 from __future__ import annotations
 
 import os
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -55,7 +60,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from pydantic import ValidationError
 
-from benchhand_core.project.load import load_part, part_file
+from benchhand_core.project.load import Loaded, load_part, part_file
 from benchhand_core.project.settings import load_project_settings
 from benchhand_core.record.finding import error
 
@@ -66,6 +71,7 @@ __all__ = [
     "INPUT_UNBOUND",
     "KERNEL_UNKNOWN",
     "PartStages",
+    "PlanRecord",
     "StagedFile",
     "part_stages",
 ]
@@ -79,6 +85,8 @@ FONT_CONFLICT = "build.font_conflict"
 PATH_REFUSED = "build.path_refused"
 REQUEST_INVALID = "build.request_invalid"
 PARTS_DIR = "parts"
+_ABSENT = "record.missing"
+"""The loader's code for a file that isn't there: a folder below ``parts/`` with no ``part.toml`` is no part."""
 EXPECTED_SOLIDS = 1
 """A v8 part is one solid: part.toml declares no components (design-v8.7 §2)."""
 
@@ -101,25 +109,42 @@ class PartStages:
 
 
 @dataclass(frozen=True)
+class PlanRecord:
+    """The record a plan is made from, read once: ``benchhand.toml`` and each part's ``part.toml`` by part number, as
+    their loaders gave them (:func:`~benchhand_core.project.checks.loaded.load_project`). A part whose
+    ``part.toml`` is absent is no part."""
+
+    settings: Loaded[BenchhandConfig]
+    parts: Mapping[str, Loaded[PartFile]]
+
+
+type OutDir = Path | Callable[[KernelName], Path]
+"""Where a part's outputs go: one folder, or the folder of the part's kernel."""
+
+
+@dataclass(frozen=True)
 class _Asked:
     kernel: KernelName
     request: KernelPartRequest
     font: KernelFileRef | None
 
 
-def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, then three options by keyword
+def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, then four options by keyword
     source: Path,
     inputs: Mapping[str, StagedFile],
-    out_dir: Path,
+    out_dir: OutDir,
     *,
     parts: Collection[str] | None = None,
     workers: int = 1,
     make_folders: bool = True,
+    record: PlanRecord | None = None,
 ) -> PartStages:
     """The stages of the parts with a model below ``source`` (all of them, or those of ``parts``), with ``inputs`` the staged
-    ``[build.inputs]`` files by name and the outputs below ``out_dir``, whose folders are made unless
-    ``make_folders`` is False: a build job makes them itself, with no link followed."""
-    settings = load_project_settings(source)
+    ``[build.inputs]`` files by name and the outputs below ``out_dir``, or below ``out_dir(kernel)`` for a part
+    built on ``kernel``, whose folders are made unless ``make_folders`` is False: a build job makes them itself,
+    with no link followed. The stages are made from ``record`` when it is given, read from ``source`` otherwise."""
+    pinned = record if record is not None else _read(source, parts)
+    settings = pinned.settings
     if settings.model is None:
         return PartStages({}, tuple(each for each in settings.findings if each.severity == Severity.error))
     default = _default_kernel(settings.model)
@@ -127,14 +152,37 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
     staged = {name: each for name, each in inputs.items() if declared.get(name) == _absolute(each.path)}
     asked: list[_Asked] = []
     refused: list[Finding] = []
-    for pn in _part_numbers(source, parts):
-        found = _ask(source, pn, default, staged, (out_dir, make_folders))
+    for pn, loaded in _wanted(pinned.parts, parts):
+        found = _ask((source, pn, loaded), default, staged, (out_dir, make_folders))
         if isinstance(found, _Asked):
             asked.append(found)
         elif found is not None:
             refused.extend(found)
     stages, conflicts = _stages(asked, workers)
     return PartStages(stages, (*refused, *conflicts))
+
+
+def _read(source: Path, wanted: Collection[str] | None) -> PlanRecord:
+    """``benchhand.toml`` and the ``part.toml`` of each part below ``source`` that ``wanted`` names, read now."""
+    return PlanRecord(
+        load_project_settings(source), {pn: load_part(source, pn) for pn in _part_numbers(source, wanted)}
+    )
+
+
+def _wanted(
+    parts: Mapping[str, Loaded[PartFile]], wanted: Collection[str] | None
+) -> list[tuple[str, Loaded[PartFile]]]:
+    """Each part of ``parts`` that ``wanted`` names, all of them when it is None, in part-number order; a folder
+    whose ``part.toml`` is absent is no part."""
+    return [
+        (pn, loaded)
+        for pn, loaded in sorted(parts.items())
+        if (wanted is None or pn in wanted) and not _absent(loaded)
+    ]
+
+
+def _absent(loaded: Loaded[PartFile]) -> bool:
+    return loaded.model is None and [each.code for each in loaded.findings] == [_ABSENT]
 
 
 def _absolute(path: Path) -> Path:
@@ -164,11 +212,14 @@ def _part_numbers(source: Path, wanted: Collection[str] | None) -> list[str]:
 
 
 def _ask(
-    source: Path, pn: str, default: str, inputs: Mapping[str, StagedFile], out: tuple[Path, bool]
+    part_of: tuple[Path, str, Loaded[PartFile]],
+    default: str,
+    inputs: Mapping[str, StagedFile],
+    out: tuple[OutDir, bool],
 ) -> _Asked | list[Finding] | None:
-    """The request of part ``pn``, the findings that refuse it, or None for a part with no model, such as one
-    imported as STEP."""
-    loaded = load_part(source, pn)
+    """The request of part ``pn`` from its ``loaded`` part.toml, the findings that refuse it, or None for a part with
+    no model, such as one imported as STEP."""
+    source, pn, loaded = part_of
     if loaded.model is None or loaded.document is None:
         return [
             each.model_copy(update={"subject": pn})
@@ -189,7 +240,7 @@ def _ask(
         "pn": pn,
         "model": str(model),
         "kernel": kernel.value,
-        "outputs": _outputs(out, pn, part.manufacture),
+        "outputs": _outputs(_out_folder(out, kernel), pn, part.manufacture),
         "expectedSolids": EXPECTED_SOLIDS,
         "parameters": _parameters(loaded.document.get("parameters") or {}),
         **({"inputs": {name: ref.model_dump(mode="json") for name, ref in refs.items()}} if refs else {}),
@@ -201,6 +252,11 @@ def _ask(
         message = f"{pn} can't be sent to its kernel: {failure.errors()[0]['msg']}"
         return [error(REQUEST_INVALID, part_file(pn), message, subject=pn)]
     return _Asked(kernel, request, refs.get(FONT_PARAMETER))
+
+
+def _out_folder(out: tuple[OutDir, bool], kernel: KernelName) -> tuple[Path, bool]:
+    out_dir, make = out
+    return (out_dir(kernel) if callable(out_dir) else out_dir), make
 
 
 def _kernel(pn: str, name: str) -> KernelName | Finding:

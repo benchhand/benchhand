@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from importlib.resources import files
 from pathlib import Path
 
@@ -26,6 +27,8 @@ _GLB_VERSION = 2
 _GLB_JSON_CHUNK = b"JSON"
 _GLB_BIN_CHUNK = b"BIN\0"
 _GLB_HEADER, _GLB_CHUNK_HEADER = 12, 8
+_GLTF_VERSION = re.compile(r"2\.[0-9]+")
+"""The glTF asset versions the page's loader reads: 2.0 and any later minor version of 2."""
 _GLB_SLOT, _SCRIPT_SLOT = "@@GLB@@", "@@SCRIPT@@"
 
 
@@ -40,8 +43,8 @@ def _asset(name: str) -> str:
 def _check_glb(glb: bytes) -> None:
     """``ViewerError`` unless ``glb`` is a whole GLB 2.0 file: the header, a declared length equal to the actual
     length, chunks that each fit in the file and end exactly at its end, a first chunk that is a JSON chunk holding a
-    JSON object, and a binary chunk, when the JSON's first buffer is the file's own, that holds every byte that
-    buffer declares, so a loader reads every mesh it names."""
+    JSON object whose asset is glTF 2.x, every buffer in the file, none named by a ``uri``, and a binary chunk that
+    holds every byte the first buffer declares, so the page's loader reads every mesh it names."""
     if len(glb) < _GLB_HEADER + _GLB_CHUNK_HEADER or glb[:4] != _GLB_MAGIC:
         raise ViewerError("the product GLB isn't a GLB 2.0 file, so no viewer is written")
     if int.from_bytes(glb[4:8], "little") != _GLB_VERSION:
@@ -60,7 +63,21 @@ def _check_glb(glb: bytes) -> None:
         raise ViewerError("the product GLB's JSON chunk isn't JSON, so no viewer is written") from error
     if not isinstance(document, dict):
         raise ViewerError("the product GLB's JSON chunk isn't an object, so no viewer is written")
+    _check_asset(document)
     _check_buffer(document, chunks)
+
+
+def _check_asset(document: dict[str, object]) -> None:
+    """``ViewerError`` unless the JSON's ``asset.version`` is a glTF 2.x version, ``2.<minor>``: the page's loader
+    reads no other, so a GLB 2.0 container that holds a glTF 1.0 asset would give a page that can't show it."""
+    asset = document.get("asset")
+    version = asset.get("version") if isinstance(asset, dict) else None
+    if not isinstance(version, str) or _GLTF_VERSION.fullmatch(version) is None:
+        shown = "none" if version is None else repr(version)[:40]
+        raise ViewerError(
+            f"the product GLB's asset version is {shown}, not a glTF 2.x version the viewer reads, so no viewer "
+            "is written"
+        )
 
 
 def _chunks(glb: bytes) -> list[tuple[bytes, memoryview]]:
@@ -86,11 +103,20 @@ def _chunks(glb: bytes) -> list[tuple[bytes, memoryview]]:
 
 
 def _check_buffer(document: dict[str, object], chunks: list[tuple[bytes, memoryview]]) -> None:
-    """``ViewerError`` when the JSON's first buffer has no ``uri``, so it is the file's binary chunk, and the file
-    has no binary chunk second or one shorter than the buffer's ``byteLength``."""
-    buffers = document.get("buffers")
-    first = buffers[0] if isinstance(buffers, list) and buffers else None
-    if not isinstance(first, dict) or "uri" in first:
+    """``ViewerError`` when a buffer of the JSON names a ``uri``, a file or a data URI the offline page never loads,
+    or when the first buffer, the file's binary chunk, is past what the file's binary chunk holds: no binary chunk
+    second, or one shorter than the buffer's ``byteLength``."""
+    buffers = document.get("buffers", [])
+    if not isinstance(buffers, list):
+        raise ViewerError("the product GLB's buffers aren't a list, so no viewer is written")
+    listed: list[object] = buffers
+    if any(not isinstance(each, dict) or "uri" in each for each in listed):
+        raise ViewerError(
+            "the product GLB names a buffer outside the file, which the offline viewer can't load, so no viewer "
+            "is written"
+        )
+    first = listed[0] if listed else None
+    if not isinstance(first, dict):
         return
     length = first.get("byteLength")
     if not isinstance(length, int) or isinstance(length, bool) or length < 0:

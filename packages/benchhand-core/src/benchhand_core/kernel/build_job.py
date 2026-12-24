@@ -12,7 +12,11 @@ bhn-ni4ib.8).
    this job, so the payload's ``job_id`` names the directory that holds its receipt. It then materialises V's
    source into it from git blobs, ``[build.inputs]`` included, read in the folder V's tag records. Nothing reads
    the working tree after this.
-2. :func:`~benchhand_core.kernel.part_plan.part_stages` gives each kernel its ``parts`` stage over the staged source.
+2. :func:`~benchhand_core.kernel.part_plan.part_stages` gives each kernel its ``parts`` stage from the staged record
+   the build reads once (:func:`~benchhand_core.project.checks.loaded.load_project`), ``benchhand.toml`` and each
+   ``part.toml`` with its ``[parameters]``: the stage is sent as it was planned, at the output folder it names, and
+   the parts, the report and the assembly's scene are all made from that one read, whatever is edited in the staged
+   source since.
    The request is checked before any stage is sent: each part it names must be a part of V with a model, and the
    kernel it names, when it names one, must be every such part's (spec 016 FR-008). A part that fails either is
    failed with ``build.part_unknown`` or ``kernel.kernel_mismatch``, nothing is dispatched and the others are
@@ -62,8 +66,9 @@ bhn-ni4ib.8).
    A document that can't be rendered or published (``build.viewer_refused``, ``build.report_refused``,
    ``build.path_refused``) stops the build with no receipt. A build that sent no assemble stage, of some parts or of a
    version with no assembly, has neither, with the warning ``build.documents_skipped``, and a document role counts
-   as ``output.missing`` unless the documents are credited. A build that ends with no receipt withdraws the document
-   files it published, each only while its role still holds those bytes.
+   as ``output.missing`` unless the documents are credited. A build that ends with no receipt leaves the document
+   files it published as they are, never unlinked, since another writer may have edited one in place: with no
+   receipt, nothing credits them.
    ``checks.json`` (``store/checks``) holds the matched results.
 5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built and the
    assembly, when one was sent, did too, with both its documents: the job's
@@ -121,12 +126,7 @@ from benchhand_core.kernel.assemble_stage import (
     assembled,
     assembling_kernel,
 )
-from benchhand_core.kernel.build_documents import (
-    DocumentInputs,
-    Documents,
-    publish_documents,
-    withdraw_documents,
-)
+from benchhand_core.kernel.build_documents import DocumentInputs, Documents, publish_documents
 from benchhand_core.kernel.build_stage import (
     REPLY_INVALID,
     STEP_ROLE,
@@ -137,7 +137,7 @@ from benchhand_core.kernel.build_stage import (
     provider_of,
     stage_outcome,
 )
-from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
+from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
 from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.middleware.digest import canonical_json
@@ -182,7 +182,6 @@ CHECKS_FORMAT = "benchhand.checks/1"
 CORE_PRODUCER = "benchhand"
 PROJECT = "project"
 KERNEL_OUT = "kernel"
-PLAN_OUT = "plan"
 PART_NOT_BUILT = "build.part_not_built"
 PART_UNKNOWN = "build.part_unknown"
 KERNEL_MISMATCH = "kernel.kernel_mismatch"
@@ -230,8 +229,6 @@ class _Rows:
     documents: Documents = field(default_factory=Documents)
     """The viewer's and the report's files this build published, with their sha256 and size, and the error that
     stopped them or a file of them changed since."""
-    receipted: bool = False
-    """True once the receipt is published: until then, the documents are withdrawn when the build ends."""
 
     @property
     def documents_credited(self) -> bool:
@@ -325,12 +322,19 @@ def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> Build
     if isinstance(job, Finding):
         return job
     inputs = {name: StagedFile(staged.path, staged.sha256) for name, staged in job.inputs.items()}
-    planned = part_stages(job.source, inputs, job.folder / PLAN_OUT, parts=call.parts, make_folders=False)
+    sources = assembly_sources(job.source)  # read first, so an edit before the record is read is caught later
     pinned = load_project(job.source)
+    planned = part_stages(
+        job.source,
+        inputs,
+        lambda name: job.folder / KERNEL_OUT / name.value,
+        parts=call.parts,
+        make_folders=False,
+        record=PlanRecord(pinned.settings, pinned.parts),
+    )  # each stage as it is sent, from the record read once: the staged source isn't read for it again
     record, flow = _record(pinned)
     plan = core_outputs(record.parts)  # every output is planned before any stage is sent
     made = frozenset(pn for pn, _ in made_parts(record.parts))
-    sources = assembly_sources(job.source)
     built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings))
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
@@ -338,17 +342,12 @@ def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> Build
     if not built.rows and not planned.stages:
         return planned.findings[0] if planned.findings else _nothing_to_build(call.version)
     for name, stage in sorted(planned.stages.items(), key=lambda item: item[0].value):
-        pns = [each.pn for each in stage.parts]
         if refused or call.cancelled():
-            built.stop((pn for pn in pns if pn not in built.rows), "not_run")
+            built.stop((each.pn for each in stage.parts if each.pn not in built.rows), "not_run")
             continue
-        _run_stage(kernel, name, pns, built)
+        _run_stage(kernel, name, stage, built)
     _assemble(kernel, built, call)
-    try:
-        return _finish(call, built, (record, flow, plan), order)
-    finally:
-        if not built.receipted:  # a build with no receipt keeps no document of its own
-            withdraw_documents(job, built.documents.published)
+    return _finish(call, built, (record, flow, plan), order)
 
 
 def _nothing_to_build(version: str) -> Finding:
@@ -389,19 +388,14 @@ def _request_refused(planned: PartStages, call: BuildCall, built: _Rows) -> bool
     return refused
 
 
-def _run_stage(kernel: PartsKernel, name: KernelName, pns: list[str], built: _Rows) -> None:
-    """Ask ``name``'s provider for the parts ``pns``, in a fresh output folder of its own, and record each part."""
+def _run_stage(kernel: PartsKernel, name: KernelName, stage: KernelBuildPartsInput, built: _Rows) -> None:
+    """Ask ``name``'s provider for the planned ``stage``, sent as planned once its fresh output folder is made, and
+    record each part."""
+    pns = [each.pn for each in stage.parts]
     out_dir = _stage_folder(built.job, name, pns)
     if isinstance(out_dir, Finding):
         for pn in pns:
             built.fail(pn, out_dir.code, out_dir.message)
-        return
-    stage = part_stages(built.job.source, built.inputs, out_dir, parts=pns, make_folders=False).stages.get(
-        name
-    )
-    if stage is None:
-        for pn in pns:
-            built.fail(pn, "build.request_invalid", f"{pn} could no longer be asked of {name.value}")
         return
     _ask_stage(kernel, name, (out_dir, stage), built)
 
@@ -823,10 +817,7 @@ def _receipt(
         expected=_pairs(expected),
         outputs=_outputs(outputs, built.producers),
     )
-    if isinstance(receipt, Finding):
-        return receipt
-    built.receipted = True
-    return None
+    return receipt if isinstance(receipt, Finding) else None
 
 
 def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
