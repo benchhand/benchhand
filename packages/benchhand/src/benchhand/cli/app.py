@@ -10,6 +10,7 @@ from benchhand.cli.config import config
 from benchhand.cli.debug import debug
 from benchhand.cli.doctor import doctor
 from benchhand.cli.edge import LimitOption
+from benchhand.cli.install import install
 from benchhand.cli.mcp import mcp
 from benchhand.cli.recovered import recovered
 from benchhand.cli.replay import replay
@@ -74,4 +75,5 @@ def version(limit: LimitOption = None) -> None:
 
 app.command("doctor")(doctor)
 app.command("mcp")(mcp)
+app.command("install")(install)
 app.command("replay")(replay)

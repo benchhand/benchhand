@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The arguments and the payload of harness.install, which `benchhand install --harness X` runs (spec 009, FR-003;
+// spec 41, FR-003; bead bhn-dvcjf.9). It is an admin tool: no MCP tool registers benchhand with a host, so an
+// agent working through the server can't rewrite the host's own configuration.
+
+import "@typespec/json-schema";
+import "../tool/descriptor.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/harness/install/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `harness/install.schema.json` (version `0.1.0`) is provisional and new. Its root, `InstallInput`, holds the arguments of `harness.install`, the admin tool that `benchhand install --harness X [--user|--project DIR]` runs (spec 009, FR-003; spec 41, FR-003; bead `bhn-dvcjf.9`), and its payload is `InstallResult`. 0.3.0 registers `claude-code` and `claude-desktop`. The tool merges one `benchhand` server entry into the host's own JSON configuration, keeps every other server and key, and writes through a temporary file and a rename. It refuses a configuration that is a link, or that it can't parse or keep exactly, and writes nothing; a `benchhand` entry that chose a remote transport is made a command, and `removed_keys` names what was removed. A second run changes nothing, and `dry_run` reports the change without writing it. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
+namespace Harness.Install;
+
+const harnessInstallTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "harness.install",
+  title: "Register benchhand with an agent host",
+  description: "Adds the benchhand server to the host's own MCP configuration, so the host starts `benchhand mcp` with the installed program's absolute path, and with --project when the registration is for one project. Merges into the existing file: it keeps every other server and key, makes a remote benchhand entry a command, writes through a temporary file and a rename, and refuses a file that is a link or that it can't parse or keep exactly. A second run changes nothing. With dry_run it reports the change and writes nothing.",
+  access: "admin",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 6,
+  cli_command: "benchhand install",
+  annotations: #{
+    read_only: false,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+/** Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the project the command names, whose folder the registration starts the server in with --project. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts */
+@summary("benchhand install arguments, provisional")
+@id("https://benchhand.dev/contracts/harness/install.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+@extension("x-tool", harnessInstallTool)
+@extension("x-tool-payload", InstallResult)
+model InstallInput {
+  harness: Harness;
+
+  /** Where the registration is for. project needs the project folder the command names */
+  scope?: Scope = Scope.user;
+
+  /** Report the change and write nothing */
+  dry_run?: boolean = false;
+}
+
+/** The result of harness.install: where the registration is, what changed and what the host will start. dry_run says nothing was written, and change what the write does or would do */
+model InstallResult {
+  harness: Harness;
+
+  /** The host's configuration file, with ~ for the home folder (FR-065) */
+  @minLength(1)
+  config_file: string;
+
+  change: Change;
+
+  /** True when the change was only reported, and the file is as it was */
+  dry_run: boolean;
+
+  /** The benchhand entry the file holds after the write, or would hold after it */
+  registration: Registration;
+
+  /** The benchhand entry the file held before, when change is updated and its command and args were a non-empty text and a list of texts */
+  previous?: Registration;
+
+  /** The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed */
+  @minItems(1)
+  removed_keys?: string[];
+}
+
+/** What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder */
+model Registration {
+  @minLength(1)
+  command: string;
+
+  args: string[];
+}
+
+/** The agent hosts that benchhand install registers with in 0.3.0 */
+union Harness {
+  "claude-code",
+  "claude-desktop",
+}
+
+/** user: the host's user-level configuration. project: one project's registration */
+enum Scope {
+  user,
+  project,
+}
+
+/** created: the file or the entry was absent and is added. updated: the entry was there and is replaced. unchanged: the entry already holds what the install writes, so nothing is written */
+union Change {
+  "created",
+  "updated",
+  "unchanged",
+}
+
+@@example(InstallInput, #{ harness: "claude-code", scope: Scope.project });
+@@example(InstallInput, #{ harness: "claude-desktop", dry_run: true });
+@@example(
+  InstallResult,
+  #{
+    harness: "claude-code",
+    config_file: "~/projects/lamp/.mcp.json",
+    change: "created",
+    dry_run: false,
+    registration: #{
+      command: "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+      args: #["mcp", "--project", "/home/user/projects/lamp"],
+    },
+  }
+);
+@@example(
+  InstallResult,
+  #{
+    harness: "claude-code",
+    config_file: "~/.claude.json",
+    change: "updated",
+    dry_run: true,
+    registration: #{
+      command: "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+      args: #["mcp"],
+    },
+    removed_keys: #["type", "url", "headers"],
+  }
+);

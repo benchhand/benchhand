@@ -43,6 +43,11 @@ bead = "M2.11"
 reason = "new v8 test module: M2.11's acceptance through benchhand mcp from installed wheels: machine.new, two saves around a parameter edit, and version.diff on a copy of lamp-fdm"
 
 [[module]]
+path = "tests/test_acceptance_install.py"
+disposition = "keep"
+reason = "new v8 test module: M5.9's acceptance from installed wheels, benchhand install --harness claude-code writing a .mcp.json whose command starts a server that lists the mcp view and opens the project, a second run changing nothing and a broken file refused untouched"
+
+[[module]]
 path = "tests/test_adr_resident_kernels.py"
 disposition = "keep"
 reason = "ADR index text; not touched by v8"
