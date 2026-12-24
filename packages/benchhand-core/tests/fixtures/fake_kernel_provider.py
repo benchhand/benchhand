@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """A kernel provider for the host's tests (spec 016): ``python fake_kernel_provider.py``. It serves ``kernel/inspect``
-and answers a ``measure`` with a distance of 12.5 mm, and a ``kernel/export`` with one mesh of one triangle per
+and answers a ``measure`` with a distance of 12.5 mm, and a ``joint_sweep`` with a pass of each side of each moving
+joint at its authored travel and ``not_applicable`` for each fixed one, and a ``kernel/export`` with one mesh of one triangle per
 destination the request names: a binary STL whose header, or a complete 3MF package (content types, relationships
 and a model with its build item) whose model metadata, says ``<format> of <pn>``. Its bytes are fixed by that text:
 ``api.kernel_support.mesh_bytes`` builds the same files apart from it, so a test compares the published bytes. A
@@ -100,6 +101,22 @@ provider = Provider(
 )
 
 
+def _swept(asked: dict[str, Any]) -> list[dict[str, Any]]:
+    """A ``joint_sweep`` reply's subjects: each side of a moving joint passes with its authored travel, and each fixed
+    joint is ``not_applicable``, as the kernel answers a scene with no collision."""
+    subjects: list[dict[str, Any]] = []
+    for joint in asked["joints"]:
+        if joint["type"] == "fixed":
+            subjects.append({"joint": joint["joint"], "status": "not_applicable", "reason": "fixed_joint"})
+            continue
+        unit = "deg" if joint["type"] == "revolute" else "mm"
+        for side, end in zip(("low", "high"), joint["range"], strict=True):
+            travel = abs(end - joint["nominal"])
+            run = {"joint": joint["joint"], "side": side, "unit": unit, "deflection_mm": 0.05}
+            subjects.append({**run, "samples": 1, "left_out": [], "status": "pass", "measured": travel})
+    return subjects
+
+
 @provider.hook("kernel", "inspect")
 def inspect(params: HookParamsBase, ctx: Context) -> HookResultBase:
     assert isinstance(params.input, dict)
@@ -108,6 +125,9 @@ def inspect(params: HookParamsBase, ctx: Context) -> HookResultBase:
     ):  # works until it is cancelled: the host's call budget ends it
         ctx.wait_cancelled(STALL_SECONDS)
         ctx.raise_if_cancelled()
+    if params.input["operation"] == "joint_sweep":
+        output = {"operation": "joint_sweep", "kernel": KERNEL, "values": {"subjects": _swept(params.input)}}
+        return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
     assert params.input["operation"] == "measure"
     values = {"distance_mm": 12.5, "method": "exact"}
     output = {"operation": "measure", "kernel": KERNEL, "values": values}
