@@ -1,0 +1,261 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/exploration-round.schema.json",
+  "title": "RoundFile",
+  "description": "Provisional: explorations/EX-nnn-<slug>/round-NN.toml, one pass of brainstorming: the concepts on the table, optionally scored against named criteria, each ending the round with a fate. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "round",
+    "title",
+    "date",
+    "concepts"
+  ],
+  "properties": {
+    "round": {
+      "description": "The round's number, which equals the NN of the file name",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 99
+    },
+    "title": {
+      "description": "One line, at most 120 characters",
+      "maxLength": 120,
+      "$ref": "decision.schema.json#/$defs/ProjectNonblankText",
+      "not": {
+        "pattern": "[\\n\\r]"
+      }
+    },
+    "date": {
+      "description": "The day the round was held, YYYY-MM-DD; never before the previous round's",
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+    },
+    "stage": {
+      "description": "The flow stage it ran in, such as concept",
+      "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+    },
+    "decision": {
+      "description": "The decision this round fed",
+      "$ref": "decision.schema.json#/$defs/ProjectDecisionId"
+    },
+    "summary": {
+      "description": "What the round set out to do and what it found, in prose, at most 2000 characters",
+      "maxLength": 2000,
+      "$ref": "decision.schema.json#/$defs/ProjectNonblankText"
+    },
+    "criteria": {
+      "description": "The criteria the round scores against, at most 12",
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "$ref": "#/$defs/ProjectRoundCriterion"
+      }
+    },
+    "concepts": {
+      "description": "The concepts on the table, in the order they were proposed, 1 to 12",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "$ref": "#/$defs/ProjectRoundConcept"
+      }
+    }
+  },
+  "examples": [
+    {
+      "round": 1,
+      "title": "First sketches",
+      "date": "2026-12-20",
+      "stage": "concept",
+      "criteria": [
+        {
+          "id": "stiffness",
+          "label": "Stiffness",
+          "weight": 3
+        }
+      ],
+      "concepts": [
+        {
+          "id": "shaft-root",
+          "label": "Shaft-root anchor",
+          "scores": {
+            "stiffness": 4
+          },
+          "status": "carried"
+        },
+        {
+          "id": "clamp-collar",
+          "label": "Bought clamp collar",
+          "scores": {
+            "stiffness": 2
+          },
+          "status": "dropped",
+          "reason": "Slips under the cable's pull"
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ProjectRoundCriterion": {
+      "description": "A named criterion the round scores against, with its weight",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "weight"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "label": {
+          "description": "At most 120 characters",
+          "maxLength": 120,
+          "$ref": "decision.schema.json#/$defs/ProjectNonblankText"
+        },
+        "weight": {
+          "description": "1 to 100",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "requirement": {
+          "description": "The requirement the criterion stands for, if any",
+          "$ref": "requirements.schema.json#/$defs/ProjectRequirementId"
+        }
+      }
+    },
+    "ProjectRoundConcept": {
+      "description": "One concept as this round left it. dropped needs a reason, merged needs into and a reason, and no other status takes into",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "description": "Stable for the whole exploration: the same id in a later round is the same concept",
+          "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "label": {
+          "description": "At most 60 characters",
+          "maxLength": 60,
+          "$ref": "decision.schema.json#/$defs/ProjectNonblankText"
+        },
+        "summary": {
+          "description": "At most 1000 characters",
+          "maxLength": 1000,
+          "$ref": "decision.schema.json#/$defs/ProjectNonblankText"
+        },
+        "sketch": {
+          "description": "Relative to the exploration folder, under sketches/: a PNG, JPEG or WebP image",
+          "type": "string",
+          "pattern": "^sketches/[a-z0-9][a-z0-9_-]*\\.(png|jpg|jpeg|webp)$"
+        },
+        "from": {
+          "description": "Earlier concepts this one grows out of, from this or an earlier round, at most 12",
+          "type": "array",
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+          }
+        },
+        "scores": {
+          "description": "Criterion id to a score from 0 to the exploration's scale: a judgment, never a measurement",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ProjectRoundScore"
+          },
+          "maxProperties": 12
+        },
+        "status": {
+          "$ref": "#/$defs/ProjectConceptStatus"
+        },
+        "reason": {
+          "description": "Why it was dropped, merged, carried or chosen, at most 500 characters",
+          "maxLength": 500,
+          "$ref": "decision.schema.json#/$defs/ProjectNonblankText"
+        },
+        "into": {
+          "description": "merged: the concept it went into, in this round or the next",
+          "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "dropped"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "merged"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "into",
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "properties": {
+                "status": {
+                  "const": "merged"
+                }
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "into"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "ProjectRoundScore": {
+      "description": "A score, an integer from 0 to 10; the exploration's scale may set a lower top",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "ProjectConceptStatus": {
+      "description": "How the round left a concept: open, carried to the next round, dropped, merged into another, or chosen by the round's decision",
+      "enum": [
+        "open",
+        "carried",
+        "dropped",
+        "merged",
+        "chosen"
+      ]
+    }
+  }
+}

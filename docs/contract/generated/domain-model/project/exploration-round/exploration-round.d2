@@ -1,0 +1,46 @@
+...@../../classes
+direction: right
+
+"aggregate__project_exploration_round": {
+  class: aggregate
+  label: "exploration-round"
+  "project_exploration_round": {
+    class: document
+    label: "exploration-round  «document»"
+    shape: sql_table
+    "round": "integer" { constraint: "req" }
+    "title": "ProjectNonblankText" { constraint: "req" }
+    "date": "string" { constraint: "req" }
+    "stage": "ProjectEntityId"
+    "decision": "ProjectDecisionId"
+    "summary": "ProjectNonblankText"
+    "criteria": "ProjectRoundCriterion[0..12]"
+    "concepts": "ProjectRoundConcept[1..12]" { constraint: "req" }
+  }
+  "project_exploration_round__ProjectRoundCriterion": {
+    class: owned
+    label: "ProjectRoundCriterion  «type»"
+    shape: sql_table
+    "id": "ProjectEntityId" { constraint: "req" }
+    "label": "ProjectNonblankText" { constraint: "req" }
+    "weight": "integer" { constraint: "req" }
+    "requirement": "ProjectRequirementId"
+  }
+  "project_exploration_round__ProjectRoundConcept": {
+    class: owned
+    label: "ProjectRoundConcept  «type»"
+    shape: sql_table
+    "id": "ProjectEntityId" { constraint: "req" }
+    "label": "ProjectNonblankText" { constraint: "req" }
+    "summary": "ProjectNonblankText"
+    "sketch": "string"
+    "from": "ProjectEntityId[0..12]"
+    "scores": "ProjectRoundScore by key"
+    "status": "ProjectConceptStatus = open|carried|dropped|merged|chosen" { constraint: "req" }
+    "reason": "ProjectNonblankText"
+    "into": "ProjectEntityId"
+  }
+}
+
+"aggregate__project_exploration_round"."project_exploration_round"."criteria" -> "aggregate__project_exploration_round"."project_exploration_round__ProjectRoundCriterion": "criteria [0..12]" { class: composition }
+"aggregate__project_exploration_round"."project_exploration_round"."concepts" -> "aggregate__project_exploration_round"."project_exploration_round__ProjectRoundConcept": "concepts [1..12]" { class: composition }

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/exploration.schema.json",
+  "title": "ExplorationFile",
+  "description": "Provisional: explorations/EX-nnn-<slug>/exploration.toml, one design question explored over rounds. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "title"
+  ],
+  "properties": {
+    "id": {
+      "description": "The exploration's id, which its folder name starts with",
+      "$ref": "#/$defs/ProjectExplorationId"
+    },
+    "title": {
+      "description": "One line, the title the slug comes from, at most 120 characters",
+      "maxLength": 120,
+      "$ref": "decision.schema.json#/$defs/ProjectNonblankText",
+      "not": {
+        "pattern": "[\\n\\r]"
+      }
+    },
+    "question": {
+      "description": "The question the rounds explore, in prose, at most 1000 characters",
+      "maxLength": 1000,
+      "$ref": "decision.schema.json#/$defs/ProjectNonblankText"
+    },
+    "scale": {
+      "description": "The top of every round's score scale, 2 to 10; omitted, 5",
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 10,
+      "default": 5
+    }
+  },
+  "examples": [
+    {
+      "id": "EX-001",
+      "title": "Harness anchor",
+      "question": "How the harness anchors to the mount",
+      "scale": 5
+    }
+  ],
+  "$defs": {
+    "ProjectExplorationId": {
+      "description": "An exploration id, EX- and three digits",
+      "type": "string",
+      "pattern": "^EX-[0-9]{3}$"
+    }
+  }
+}

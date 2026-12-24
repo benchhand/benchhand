@@ -16,6 +16,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `store/entities.schema.json` 0.3.0 adds two kinds (bead `bhn-bn3w.9.27`, M6.10a): `exploration`, `benchhand.exploration/1`, the `exploration.toml` of `explorations/EX-nnn-<slug>/`, keyed `EX-nnn` from its folder's name, and `round`, `benchhand.round/1`, each `round-NN.toml` there, keyed `EX-nnn/NN`, its concepts inline. A round holds `sketches` beside its fields or `raw`, reserved like a decision's `body`: each sketch path a concept names that the version holds, relative to the exploration's folder, with the sha256 of its captured bytes, so a replaced image is a changed entity. A new kind is additive, so the minor version goes up. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `store/entities.schema.json` 0.2.0 adds the kind `operation`, `benchhand.operation/1` (design-v8.7 §2, Assembly operations; M4.8, bead `bhn-hdcaj.8`): each `[[operation]]` of `assembly.toml` and `assembly/*.toml`, keyed by its id, with `order`, its 1-based place in the assembly sequence, which runs through each `assembly/<sub>.toml` in name order and then `assembly.toml`, so a sub-build in its own file comes before the step of the top that installs its unit. Like a stage's, the order is required beside the fields or `raw`, and reserved. A new kind is additive, so the minor version goes up. Migration note: none.
@@ -31,17 +37,17 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.Entities;
 
-/** Provisional: one entity document, in RFC 8785 bytes. schema names the entity's kind, benchhand.<kind>/1, and key its id; the path is entities/<kind>/<key>.json. The fields are the entity's table as its project file holds it, whether or not the table meets its project contract: a representable but wrong file still saves, and the save checks judge it (design-v8.7 §2, representable or not). A value the fields can't carry, one that isn't a table or a table that holds a name the document reserves (schema, key, raw, and order for a stage or an operation, or body for a decision), is whole under raw instead. A process's data has a schema id of its own: a part's [hints.<process>] is the hints entity PN/<process>, benchhand.hints.<process>/1, and a material's [<id>.<process>] sub-table nests in the material as {schema: benchhand.material.<process>/1, ...fields}, or {schema, raw} for one the fields can't carry */
+/** Provisional: one entity document, in RFC 8785 bytes. schema names the entity's kind, benchhand.<kind>/1, and key its id; the path is entities/<kind>/<key>.json. The fields are the entity's table as its project file holds it, whether or not the table meets its project contract: a representable but wrong file still saves, and the save checks judge it (design-v8.7 §2, representable or not). A value the fields can't carry, one that isn't a table or a table that holds a name the document reserves (schema, key, raw, and order for a stage or an operation, body for a decision, or sketches for a round), is whole under raw instead. A process's data has a schema id of its own: a part's [hints.<process>] is the hints entity PN/<process>, benchhand.hints.<process>/1, and a material's [<id>.<process>] sub-table nests in the material as {schema: benchhand.material.<process>/1, ...fields}, or {schema, raw} for one the fields can't carry */
 @summary("EntityDocument")
 @id("https://benchhand.dev/contracts/store/entities.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 union EntityDocument {
   EntityFields,
   EntityRaw,
 }
 
-/** The schema id of every entity kind but hints, by its key: requirement (REQ-nnn) and decision (DR-nnn, its front matter with body, the Markdown below it); part (PN, the part.toml keys less the tables split out as entities of their own), parameter (PN/name; value holds a short form, and the long form's value, min and max are fields), input (PN/param, with input, the [build.inputs] name it binds), drawing (PN/drawing) and load_case (PN/id); subassembly, occurrence, joint and kit_line (their ids), and assembly (each other top-level name of assembly.toml and assembly/*.toml, by name); material and machine (their ids); interface (IF-nnn); operation (each [[operation]] of the assembly files, by its id, with order, its 1-based place in the assembly sequence: each assembly/<sub>.toml in name order, then assembly.toml); stage (its id, with order, its 1-based place in flow.toml), transition (from→to) and flow (each other top-level table of flow.toml, by name). What can't be split stays whole where it is: a part's parameters, inputs, hints or drawing that isn't a table, and a hints table under a name that isn't a process id, stay in the part; a [[load_case]] array whose items aren't all tables with a string id stays in the part, a [[stages]] or [[transitions]] array whose items aren't all tables with string ids (id; from and to) is the flow entity of its name, and an assembly table of entries that isn't a table, and an [[operation]] array whose items aren't all tables with a string id, is the assembly entity of its name */
+/** The schema id of every entity kind but hints, by its key: requirement (REQ-nnn) and decision (DR-nnn, its front matter with body, the Markdown below it); part (PN, the part.toml keys less the tables split out as entities of their own), parameter (PN/name; value holds a short form, and the long form's value, min and max are fields), input (PN/param, with input, the [build.inputs] name it binds), drawing (PN/drawing) and load_case (PN/id); subassembly, occurrence, joint and kit_line (their ids), and assembly (each other top-level name of assembly.toml and assembly/*.toml, by name); material and machine (their ids); interface (IF-nnn); operation (each [[operation]] of the assembly files, by its id, with order, its 1-based place in the assembly sequence: each assembly/<sub>.toml in name order, then assembly.toml); stage (its id, with order, its 1-based place in flow.toml), transition (from→to) and flow (each other top-level table of flow.toml, by name); exploration (EX-nnn, the exploration.toml of explorations/EX-nnn-<slug>/, keyed by its folder's name) and round (EX-nnn/NN, each round-NN.toml there, with sketches, the sha256 of each sketch its concepts name that the version holds). What can't be split stays whole where it is: a part's parameters, inputs, hints or drawing that isn't a table, and a hints table under a name that isn't a process id, stay in the part; a [[load_case]] array whose items aren't all tables with a string id stays in the part, a [[stages]] or [[transitions]] array whose items aren't all tables with string ids (id; from and to) is the flow entity of its name, and an assembly table of entries that isn't a table, and an [[operation]] array whose items aren't all tables with a string id, is the assembly entity of its name */
 union EntityKindSchema {
   "benchhand.requirement/1",
   "benchhand.decision/1",
@@ -62,6 +68,8 @@ union EntityKindSchema {
   "benchhand.stage/1",
   "benchhand.transition/1",
   "benchhand.flow/1",
+  "benchhand.exploration/1",
+  "benchhand.round/1",
 }
 
 /** The schema id of a hints entity, PN/<process>: the part's hints for one process, typed by that process's plugin. A process with no plugin keeps its table as the file holds it */
@@ -77,7 +85,7 @@ scalar EntityMaterialProcessSchema extends string;
 @extension("not", #{ pattern: "(^|/)(\\.{1,2}|[.][Gg][Ii][Tt])(/|$)" })
 scalar EntityKey extends string;
 
-/** An entity whose table the document carries as its fields, so it holds no raw (the model's not refuses one: a value under raw is an EntityRaw). A stage has order, its 1-based place in flow.toml, an operation order, its 1-based place in the assembly sequence, and a decision body, its Markdown below its front matter; an input binding has input, the [build.inputs] name it binds, as the file holds it. For any other kind, order, body and input are fields of its table like any other, of any JSON type. The four are declared without a description, so each is any JSON value in every generated type (an annotated property types as an object in TypeScript) */
+/** An entity whose table the document carries as its fields, so it holds no raw (the model's not refuses one: a value under raw is an EntityRaw). A stage has order, its 1-based place in flow.toml, an operation order, its 1-based place in the assembly sequence, a decision body, its Markdown below its front matter, and a round sketches, the sha256 of each sketch it names; an input binding has input, the [build.inputs] name it binds, as the file holds it. For any other kind, order, body, input and sketches are fields of its table like any other, of any JSON type. The five are declared without a description, so each is any JSON value in every generated type (an annotated property types as an object in TypeScript) */
 @extension("not", #{ required: #["raw"] })
 @extension(
   "allOf",
@@ -98,6 +106,15 @@ scalar EntityKey extends string;
       then: #{
         required: #["body"],
         properties: #{ body: #{ type: "string" } },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ schema: #{ `const`: "benchhand.round/1" } } },
+      then: #{
+        required: #["sketches"],
+        properties: #{
+          sketches: #{ $ref: "entities.schema.json#/$defs/EntitySketches" },
+        },
       },
     },
     #{
@@ -126,10 +143,11 @@ model EntityFields {
   order?: unknown;
   body?: unknown;
   input?: unknown;
+  sketches?: unknown;
   ...Record<unknown>;
 }
 
-/** An entity whose value the fields can't carry: raw holds it whole. A stage or an operation keeps its order and a decision its body beside it */
+/** An entity whose value the fields can't carry: raw holds it whole. A stage or an operation keeps its order, a decision its body and a round its sketches beside it */
 @extension(
   "allOf",
   #[
@@ -146,6 +164,11 @@ model EntityFields {
       `if`: #{ properties: #{ schema: #{ `const`: "benchhand.decision/1" } } },
       then: #{ required: #["body"] },
       `else`: #{ not: #{ required: #["body"] } },
+    },
+    #{
+      `if`: #{ properties: #{ schema: #{ `const`: "benchhand.round/1" } } },
+      then: #{ required: #["sketches"] },
+      `else`: #{ not: #{ required: #["sketches"] } },
     }
   ]
 )
@@ -160,7 +183,20 @@ model EntityRaw {
 
   /** A decision's Markdown, below its front matter */
   body?: string;
+
+  sketches?: EntitySketches;
 }
+
+/** A round's sketches: each sketch path a concept names that the version holds, relative to the exploration's folder, with the sha256 of its captured bytes */
+@extension(
+  "propertyNames",
+  #{ pattern: "^sketches/[a-z0-9][a-z0-9_-]*\\.(png|jpg|jpeg|webp)$" }
+)
+model EntitySketches is Record<EntitySha256>;
+
+/** A sha256, 64 lower-case hex digits */
+@pattern("^[0-9a-f]{64}$")
+scalar EntitySha256 extends string;
 
 /** A material's process sub-table, nested in the material under its process id: every table field of a material whose name is a process id is one. It holds the sub-table's fields, or raw, the sub-table whole, of any JSON type, when they can't be carried beside schema */
 @extension(
