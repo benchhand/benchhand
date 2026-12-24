@@ -151,3 +151,36 @@ def test_a_loop_back_killed_before_its_paths_never_resumes_over_a_decision_an_ed
     assert [finding.code for finding in resume.findings] == ["write.conflict"]
     assert (_stage(folder), _decisions(folder)) == ("layout", [Path(EDITOR).name])
     assert (folder / EDITOR).read_bytes() == EDITOR_BYTES
+
+
+def test_a_resume_that_meets_a_decision_an_editor_gave_its_id_after_its_check_takes_its_own_back(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Killed once its intent exists and before any path; the resume checks the id, then an editor writes a valid
+    ``DR-001`` under another slug before the resume installs its own file: the resume stops before the stage moves,
+    takes its own unchanged file back, and leaves the editor's file the only ``DR-001``, with the plan still there
+    to replay (PR #1180 review r2, P0 #2)."""
+    from benchhand_core.project import plan as plans
+    from benchhand_core.project.plan import interrupted
+
+    _killed_at(folder, "intent.created")
+    real = plans.pause
+
+    def editor_at(point: str) -> None:
+        if point == f"folder.opened({DECISION})":
+            (folder / EDITOR).write_bytes(EDITOR_BYTES)
+        real(point)
+
+    monkeypatch.setattr(plans, "pause", editor_at)
+
+    resume = replay(site_at(folder), RESUME)
+
+    assert isinstance(resume, Replayed) and not resume.finished, resume
+    assert [finding.code for finding in resume.findings] == ["write.conflict"]
+    assert (_stage(folder), _decisions(folder)) == ("layout", [Path(EDITOR).name])
+    assert (folder / EDITOR).read_bytes() == EDITOR_BYTES
+    assert interrupted(site_at(folder)) is not None
+    monkeypatch.setattr(plans, "pause", real)
+    abort = replay(site_at(folder), ABORT)
+    assert isinstance(abort, Replayed) and abort.finished, abort
+    assert (_stage(folder), _decisions(folder)) == ("layout", [Path(EDITOR).name])

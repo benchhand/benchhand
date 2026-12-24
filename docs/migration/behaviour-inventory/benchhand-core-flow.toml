@@ -19,6 +19,12 @@ bead = "M3.8"
 reason = "new in M3.8a: the advisory flow engine's conditions, which only warn, and flow.guide, flow.advance and flow.loop_back reading them alike (§5 Flow graph)"
 
 [[module]]
+path = "packages/benchhand-core/tests/flow/test_advisory_unknown_facts.py"
+disposition = "keep"
+bead = "M3.8"
+reason = "new in M3.8a: a fact the advisory engine can't read, such as a folder it can't list, a newer save with no manifest or the project's own rule list, is unknown, never a stand-in value (§5 Flow graph)"
+
+[[module]]
 path = "packages/benchhand-core/tests/flow/test_basis.py"
 disposition = "retire"
 reason = "the basis items of a commitment fingerprinted with the shared digest; commitments are dropped, and a stale digest refused is ported from test_evidence_binding"

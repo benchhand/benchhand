@@ -260,13 +260,9 @@ def test_advance_over_a_benchhand_toml_an_editor_saved_is_a_conflict_and_keeps_t
     assert settings.read_bytes() == edited
 
 
-def test_advance_on_a_handle_whose_worktree_was_replaced_while_it_waited_for_the_lock_is_stale_open(
-    run: tuple[Inputs, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Worktree A is moved aside and worktree B added at A's old path after the move resolved A's site and before
-    it got the lock: the move rechecks the handle under the lock, so it is ``project.stale_open`` and neither
-    worktree's benchhand.toml changes, though B's holds the same bytes A's did (PR #1180 review r1, P1 #3)."""
-    from benchhand_core.project import stage_moves as moves
+def _linked(run: tuple[Inputs, Any], tmp_path: Path) -> tuple[Project, Path]:
+    """lamp-fdm at ``specify``, committed in a repository and opened in a linked worktree ``tmp_path/a`` through
+    ``project.open``: the project and the repository's root."""
     from benchhand_core.project.open import Opened, open_project
 
     inputs, chain = run
@@ -282,15 +278,35 @@ def test_advance_on_a_handle_whose_worktree_was_replaced_while_it_waited_for_the
     project = Project(chain, inputs.session, linked / "lamp")
     opened = project.call("project.open", {"folder": str(project.folder), "adopt_repository": True})
     assert opened["status"] == "ok", opened
+    return project, root
+
+
+def _replace(root: Path, linked: Path, moved: Path) -> None:
+    """Worktree ``linked`` moved aside to ``moved``, and another worktree added and opened at its old path."""
+    from benchhand_core.project.open import Opened, open_project
+
+    git(root, "worktree", "move", str(linked), str(moved))
+    git(root, "worktree", "add", "-q", "--detach", str(linked))
+    assert isinstance(open_project(linked / "lamp", adopt_repository=True), Opened)
+
+
+def test_advance_on_a_handle_whose_worktree_was_replaced_while_it_waited_for_the_lock_is_stale_open(
+    run: tuple[Inputs, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Worktree A is moved aside and worktree B added at A's old path after the move resolved A's site and before
+    it got the lock: the move rechecks the handle under the lock, so it is ``project.stale_open`` and neither
+    worktree's benchhand.toml changes, though B's holds the same bytes A's did (PR #1180 review r1, P1 #3)."""
+    from benchhand_core.project import stage_moves as moves
+
+    project, root = _linked(run, tmp_path)
+    linked = tmp_path / "a"
     moved = tmp_path / "a-moved"
     real = moves.locked
     seen: dict[str, bytes] = {}
 
     @contextlib.contextmanager
     def replaced_then_locked(call: Any) -> Iterator[None]:
-        git(root, "worktree", "move", str(linked), str(moved))
-        git(root, "worktree", "add", "-q", "--detach", str(linked))
-        assert isinstance(open_project(linked / "lamp", adopt_repository=True), Opened)
+        _replace(root, linked, moved)
         seen.update(
             a=(moved / "lamp" / "benchhand.toml").read_bytes(),
             b=(linked / "lamp" / "benchhand.toml").read_bytes(),
@@ -306,6 +322,28 @@ def test_advance_on_a_handle_whose_worktree_was_replaced_while_it_waited_for_the
     assert seen["a"] == seen["b"]
     assert (moved / "lamp" / "benchhand.toml").read_bytes() == seen["a"]
     assert (linked / "lamp" / "benchhand.toml").read_bytes() == seen["b"]
+
+
+def test_every_flow_tool_on_a_session_whose_worktree_was_replaced_before_the_call_is_stale_open(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    """Worktree A, which the session bound, is moved aside and worktree B added and opened at its old path before
+    any call, and the session isn't bound again: both moves and a decision write are ``project.stale_open``, the
+    guide credits no condition of B's, and neither worktree's files change (PR #1180 review r2, P0 #1)."""
+    project, root = _linked(run, tmp_path)
+    _replace(root, tmp_path / "a", tmp_path / "a-moved")
+    before = _tree(tmp_path)
+
+    guided = project.call(GUIDE, {})
+    advanced = project.call(ADVANCE, {"op_id": new_ulid(), "to": "concept"})
+    looped = project.call(LOOP_BACK, {"op_id": new_ulid(), "stage": "ground", "reason": "Back to the ground"})
+    written = project.call("record.write_decision", {"op_id": new_ulid(), "title": "A choice"})
+
+    assert guided["status"] == "ok", guided
+    assert "conditions" not in guided["payload"] and codes(guided) == ["project.stale_open"], guided
+    for result in (advanced, looped, written):
+        assert (result["status"], codes(result)) == ("refused", ["project.stale_open"]), result
+    assert _tree(tmp_path) == before
 
 
 # --- no condition refuses a save --------------------------------------------------------------------------------
@@ -557,6 +595,36 @@ def test_guide_and_advance_read_the_stage_of_the_projects_own_flow_when_benchhan
     assert (advanced["status"], advanced["payload"]["from"]) == ("ok", "intent"), advanced
     assert advanced["payload"]["conditions"] == guided["payload"]["conditions"]
     assert _unmet(guided) == _unmet(advanced) == [("warning", "not at ground", "flow.guide")]
+
+
+def test_a_stage_of_the_projects_own_flow_that_the_shipped_flow_lacks_is_never_live_guidance_for_a_shipped_one(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    """At ``prototype``, a stage of the project's own flow only, whose guide fragment is the first shipped stage's:
+    the default guide names ``prototype`` with its passing condition, and ``flow.guide(stage="ground")`` is reference
+    guidance with no condition, never ``prototype``'s pass shown as ``ground``'s (PR #1180 review r2, P0 #3)."""
+    project = _opened(run, tmp_path, "prototype")
+    when = '\n[[transitions.when]]\ncel = "{cel}"\nmessage = "{message}"\nnext = "flow.guide"\n'
+    _own_flow(
+        project.folder,
+        _stages("ground", "prototype", "parts")
+        + '\n[[transitions]]\nfrom = "prototype"\nto = "parts"\n'
+        + when.format(cel="stage.index == 1", message="not at the prototype")
+        + '\n[[transitions]]\nfrom = "ground"\nto = "parts"\n'
+        + when.format(cel="stage.index < 0", message="never met from the ground"),
+    )
+
+    live = project.call(GUIDE, {})
+    ground = project.call(GUIDE, {"stage": "ground"})
+
+    assert ground["status"] == "ok", ground
+    assert (ground["payload"]["stage"], ground["payload"].get("reference")) == ("ground", True)
+    assert "conditions" not in ground["payload"] and "flow_stage" not in ground["payload"]
+    assert live["status"] == "ok", live
+    assert (live["payload"]["flow_stage"], live["payload"]["stage"]) == ("prototype", "ground")
+    assert [(each["pointer"], each["result"]) for each in live["payload"]["conditions"]] == [
+        ("/transitions/0/when/0", "pass")
+    ]
 
 
 def test_a_folder_under_parts_without_a_part_toml_that_loads_is_no_part(

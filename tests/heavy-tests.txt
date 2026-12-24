@@ -1463,3 +1463,4 @@ packages/benchhand-core/tests/flow/test_advisory_flow.py::test_a_save_runs_at_an
 packages/benchhand-core/tests/flow/test_advisory_flow.py::test_after_a_save_the_version_condition_reads_its_save_checks  # 1.5 s slowest of 1 case: a named save of lamp-fdm (bhn-ni4ib.38)
 packages/benchhand-core/tests/flow/test_advisory_flow.py::test_a_save_check_row_that_breaks_its_contract_makes_only_version_unknown  # 1.0 s slowest of 1 case: a named save of lamp-fdm (bhn-ni4ib.38)
 packages/benchhand-core/tests/flow/test_loop_back_kills.py::test_a_loop_back_killed_after_each_path_ends_with_both_files_at_one_side  # 1.3 s slowest of 2 cases: a forked server killed mid-plan (bhn-ni4ib.38)
+packages/benchhand-core/tests/flow/test_advisory_unknown_facts.py::test_a_newer_save_whose_manifest_cant_be_read_never_lends_its_checks_from_an_older_one  # 1.3 s slowest of 1 case: two named saves of lamp-fdm (bhn-ni4ib.38)

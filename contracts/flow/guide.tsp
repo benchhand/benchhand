@@ -26,7 +26,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.5.0",
       note: """
-        `flow/guide.schema.json` 0.5.0 gives `GuideProjectPayload` two optional fields, filled for live guidance by the advisory flow engine (design-v8.7 §5 Flow graph; M3.8; bead `bhn-ni4ib.38`). `conditions` lists each condition of each transition out of the current stage as a `GuideCondition`: the stage it leads `to`, its `pointer` in the flow it came from, its `cel`, `message` and `next`, its `result`, `pass`, `fail` or `unknown`, and for `unknown` a `reason`. `fidelity` is the form-check fidelity the `fidelity` rule list gives the stage, `F0` to `F3`. `flow.advance` returns the same `GuideCondition` for the transition it took. Every condition only warns: a `fail` or `unknown` one comes with a `flow.condition_unmet` warning, never a refusal. The fields are optional, so the change is additive. Migration note: none.
+        `flow/guide.schema.json` 0.5.0 gives `GuideProjectPayload` three optional fields, filled for live guidance by the advisory flow engine (design-v8.7 §5 Flow graph; M3.8; bead `bhn-ni4ib.38`). `conditions` lists each condition of each transition out of the current stage as a `GuideCondition`: the stage it leads `to`, its `pointer` in the flow it came from, its `cel`, `message` and `next`, its `result`, `pass`, `fail` or `unknown`, and for `unknown` a `reason`. `fidelity` is the form-check fidelity the `fidelity` rule list gives the stage, `F0` to `F3`. `flow_stage` names the stage of a project's own flow.toml that the shipped flow doesn't hold, for live guidance, where `stage` names the shipped stage whose guidance stands in. `flow.advance` returns the same `GuideCondition` for the transition it took. Every condition only warns: a `fail` or `unknown` one comes with a `flow.condition_unmet` warning, never a refusal. The fields are optional, so the change is additive. Migration note: none.
         """,
     },
     #{
@@ -108,12 +108,15 @@ union GuidePayload {
 
 /** The guide with a project open: where the project is, the steps for a role, the tools relevant now and the open gates. The object is closed */
 model GuideProjectPayload {
-  /** The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true */
+  /** The stage the guidance is for: the project's current stage for live guidance, or the shipped stage whose guidance stands in for flow_stage; the stage asked for when `reference` is true */
   stage: Records.Common.stage;
 
   /** The stage's goal: the first paragraph of the lead fragment */
   @minLength(1)
   goal: string;
+
+  /** For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise */
+  flow_stage?: global.Project.Flow.FlowName;
 
   /** The role asked for, or lead */
   @minLength(1)

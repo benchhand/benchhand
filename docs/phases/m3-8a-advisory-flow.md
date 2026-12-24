@@ -15,7 +15,7 @@ No part of the engine itself was there: no activation over v8's facts, no evalua
 
 - **The activation** (`flow/advisory.py`). It loads the project's flow and builds one `FlowConditionActivation` from what the folder and its store hold, and writes nothing. It reads `stage` from `[flow] stage`, or takes the first stage. `record` holds the ids of `requirements.toml` and `interfaces.toml` and the part numbers. `requirements` gives each requirement with the outcome `unknown`. `decisions` gives each decision with its status as read. `version` is the newest mainline version and the save checks of its `checks.json`, and `rules.outputs.fidelity` is the shipped list's output.
   - `build` is left out, so a condition that reads it is `unknown` with the reason "it reads build, and no build result of the newest version is read yet", never met. M3.8 wires in M3.7's results.
-  - A fact that can't be read is unknown, never guessed. A `requirements.toml` that doesn't load, an emptied one included, makes every condition over `record` or `requirements` unknown, with the file's finding as the reason.
+  - A fact that can't be read is unknown, never guessed. A `requirements.toml` that doesn't load, an emptied one included, makes every condition over `record` or `requirements` unknown, with the file's finding as the reason. So do a `parts/` or `decisions/` that can't be listed, a newer save whose manifest can't be read, and a flow.toml that names rule lists of its own.
 - **`flow.guide`** evaluates each condition of each transition out of the stage. It returns them as `conditions`, with the stage's `fidelity`. For each one that fails or is unknown it gives a `flow.condition_unmet` warning that carries the condition's message and its `next` as the action. The next actions add the tool that the `next` names. A flow.toml that doesn't load gives its findings as warnings.
 - **`flow.advance(to, op_id)`** moves `[flow] stage` along a transition out of the current stage, whatever its conditions say. It is a one-path write of `benchhand.toml` from the bytes the call read, so an editor save in between is `write.conflict`. The reply lists the transition's conditions, with the same warnings. A `to` that no transition out of the current stage names is refused with `flow.no_transition`.
 - **`flow.loop_back(stage, reason, op_id)`** moves `[flow] stage` to an earlier stage and evaluates no condition. It adds a `proposed` decision titled for the move, with `affects = ["flow"]` and a body that names both stages and the reason. Both files change in one write plan, with the intent `flow.loop_back`, run as a decision retitle is. `--resume` and `--abort` finish a killed one. A retry of its `op_id` returns the stored reply. A blank reason is `flow.reason_missing`, and a stage that isn't earlier is `flow.not_earlier`.
@@ -95,10 +95,30 @@ The CI failures at `6090056a` are fixed too: `contracts/flow/advance.tsp` is for
 - design freeze: `checks.run`, `version.seal`, `evidence.digest` (and the seal and digest steps).
 - release: `checks.run` (and the release-check step after the approval).
 
+## Review round 2 (PR #1180, r2)
+
+Each fix has the review's regression test, which fails on `0e7cf115`, run in a scratch worktree of that commit.
+
+| Finding | Fix | Test |
+|---|---|---|
+| P0 1: a worktree replaced before the call took the flow tools' writes and credit | the moves, `record.write_decision` and `record.approve_decision` check the session's binding (`stale_binding`) when they resolve the site, and the guide checks it before it reads any fact; the post-lock recheck stays | `test_every_flow_tool_on_a_session_whose_worktree_was_replaced_before_the_call_is_stale_open` |
+| P0 2: a resume could install a second file of the id an editor gave another file after its check | the resume checks the id again right after it installs its own decision file; another file there stops it before the stage moves, its own unchanged file is taken back by the abort steps for that path, and the plan stays for `--abort` | `flow/test_loop_back_kills.py::test_a_resume_that_meets_a_decision_an_editor_gave_its_id_after_its_check_takes_its_own_back` |
+| P0 3: a custom stage's conditions were shown as `ground`'s live guidance | the live-or-reference choice reads the project's own stage id, and the live payload names it as `flow_stage` (guide contract 0.5.0); the shipped stage only picks the fragment | `test_a_stage_of_the_projects_own_flow_that_the_shipped_flow_lacks_is_never_live_guidance_for_a_shipped_one` |
+| P0 4: a `parts/` or `decisions/` that can't be listed read as empty | `load_project` names a folder that exists and can't be listed, a link to nowhere included, in `unlisted`, and the engine makes `record` or `decisions` unknown | `flow/test_advisory_unknown_facts.py::test_a_folder_that_cant_be_listed_makes_its_fact_unknown_never_empty` (both folders), `test_a_decisions_folder_that_is_a_link_to_nowhere_is_unknown_never_absent` |
+| P0 5: an unreadable newer save lent its place to an older one's checks | a tag naming the project whose version holds no manifest, of a newer mainline version or of none to compare, makes `version` unknown | `flow/test_advisory_unknown_facts.py::test_a_newer_save_whose_manifest_cant_be_read_never_lends_its_checks_from_an_older_one` |
+| P0 6: the shipped fidelity stood in for the project's own `[rules.fidelity]` | a flow.toml that names rule lists of its own makes `rules` unknown, and the guide names no fidelity | `flow/test_advisory_unknown_facts.py::test_a_project_s_own_fidelity_list_is_unknown_never_the_shipped_list_s_output` |
+
+The audit of the other fact builders found three more read failures that became a value, each fixed the same way with a test that fails on `0e7cf115`:
+
+- A stage the shipped fidelity list can't be asked about left `rules.outputs` empty, so `!has(rules.outputs.fidelity)` passed: `rules` is unknown (`test_a_stage_the_shipped_fidelity_list_gives_no_output_makes_rules_unknown_never_absent`).
+- A flow.toml that is a link to nowhere read as absent, so the shipped flow's conditions were credited: only a flow.toml that isn't there takes the shipped flow (`test_a_flow_toml_that_is_a_link_to_nowhere_is_its_finding_never_the_shipped_flow`).
+- A `[flow] stage` an editor made no name between the open and the move read as the first stage, and the move overwrote the edit: it is `write.conflict` (`test_a_stage_an_editor_made_no_name_before_the_move_is_a_conflict_never_the_first_stage`).
+
 ## Not done
 
 - The build facts: a condition over `build` sees M3.7's results for the newest version. M3.8 keeps that wiring and its acceptance line.
 - "A build at `concept` runs": a build is M3.7's job, which no condition gates; this slice adds no build test.
-- The project's own rule lists (`[rules.<name>]`) aren't read into `rules.outputs`; a condition that reads one is unknown.
+- The project's own rule lists (`[rules.<name>]`) aren't read into `rules.outputs`; while flow.toml names one, a condition that reads `rules` is unknown, the shipped fidelity's included.
+- `record.edit`, `version.save` and `model.build` don't check the session's binding yet, as the flow tools now do; each rechecks its handle against the folder only.
 - The start questions of `record/profile/` at the first stage aren't returned by `flow.guide`.
 - The v8 rewrite of the guides' gate sections (decision 5), beyond the Tools lists and the lines that said a gate blocks the move. `tools.md` keeps its notes for the dropped tools.

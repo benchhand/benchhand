@@ -23,11 +23,12 @@ from benchhand_contracts.models.flow.loop_back_schema import FlowLoopBackArgumen
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.middleware import CallState, Envelope, ToolBody
+from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.decision_write import DecisionSite
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.stage_moves import LoopBack, Moved, advance, loop_back
 from benchhand_core.record.finding import error
+from benchhand_core.tools.record_write_decision import NO_PROJECT as DECISION_NO_PROJECT
 from benchhand_core.tools.record_write_decision import decision_site
 
 __all__ = ["flow_advance_body", "flow_loop_back_body"]
@@ -52,9 +53,13 @@ _ERROR_CODES = frozenset(
 """The codes of a result that is no refusal of the call: it can't run, or benchhand can't read its own record."""
 
 
-def _site(call: CallState) -> DecisionSite | Finding:
-    site = decision_site(call.context.project_root)
-    return error(NO_PROJECT, CONFIG_FILE, _NO_PROJECT) if isinstance(site, Finding) else site
+def _site(call: CallState, session: ProjectSession) -> DecisionSite | Finding:
+    """The call's open project; ``project.stale_open`` for a session folder that now holds another project or
+    worktree than the session bound, so no move reaches it."""
+    site = decision_site(call.context.project_root, session)
+    if isinstance(site, Finding) and site.code == DECISION_NO_PROJECT:
+        return error(NO_PROJECT, CONFIG_FILE, _NO_PROJECT)
+    return site
 
 
 def _answer(moved: Moved) -> Envelope:
@@ -72,14 +77,14 @@ def _failed(findings: Sequence[Finding]) -> Envelope:
     )
 
 
-def flow_advance_body() -> ToolBody:
-    """The body of ``flow.advance`` over the call's open project."""
+def flow_advance_body(session: ProjectSession) -> ToolBody:
+    """The body of ``flow.advance`` over the call's open project, the one ``session`` bound."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
         if not isinstance(arguments, FlowAdvanceArguments):
             raise TypeError("flow.advance runs only on its validated arguments")
-        site = _site(call)
+        site = _site(call, session)
         if isinstance(site, Finding):
             return _failed([site])
         return _answer(advance(site, arguments.op_id, arguments.to))
@@ -87,15 +92,17 @@ def flow_advance_body() -> ToolBody:
     return body
 
 
-def flow_loop_back_body(today: Callable[[], datetime.date] = datetime.date.today) -> ToolBody:
-    """The body of ``flow.loop_back`` over the call's open project, dating its decision with the day ``today``
-    gives."""
+def flow_loop_back_body(
+    session: ProjectSession, today: Callable[[], datetime.date] = datetime.date.today
+) -> ToolBody:
+    """The body of ``flow.loop_back`` over the call's open project, the one ``session`` bound, dating its decision
+    with the day ``today`` gives."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
         if not isinstance(arguments, FlowLoopBackArguments):
             raise TypeError("flow.loop_back runs only on its validated arguments")
-        site = _site(call)
+        site = _site(call, session)
         if isinstance(site, Finding):
             return _failed([site])
         move = LoopBack(arguments.op_id, arguments.stage, arguments.reason, today())

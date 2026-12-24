@@ -18,12 +18,18 @@ and its store hold now, writing nothing:
 - ``version``: the newest mainline version of the project and the save checks of its ``checks.json``;
 - ``build``: left out. The build facts are M3.8's wiring of M3.7's results, so a condition that reads ``build``
   is ``unknown``, with that reason, never met;
-- ``rules.outputs.fidelity``: the shipped ``fidelity`` list's output at the stage.
+- ``rules.outputs.fidelity``: the shipped ``fidelity`` list's output at the stage; ``rules`` is unknown when it gives
+  none, as for a flow with a stage of its own. A flow.toml that names rule
+  lists of its own under ``[rules]`` makes ``rules`` unknown: those lists aren't read into ``rules.outputs`` yet,
+  and the shipped output never stands in for the project's own ``fidelity``.
 
-A fact that can't be read is left unknown, never guessed: a ``requirements.toml`` that doesn't load, an emptied one
-included, makes every condition that reads ``record`` or ``requirements`` unknown, with the file's finding as the
-reason, as does a folder under ``parts/`` whose ``part.toml`` doesn't load for ``record``, and a version whose
-checks can't be read leaves ``version`` out. :func:`conditions` evaluates each condition of each transition out of
+A fact that can't be read is left unknown, never guessed, and never read as empty: a ``requirements.toml`` that
+doesn't load, an emptied one included, makes every condition that reads ``record`` or ``requirements`` unknown,
+with the file's finding as the reason, as does a folder under ``parts/`` whose ``part.toml`` doesn't load for
+``record``; a ``parts/`` or ``decisions/`` folder that exists and can't be listed makes ``record`` or ``decisions``
+unknown; a version whose checks can't be read, or a newer tag of the project whose version holds no manifest
+benchhand reads, leaves ``version`` out; and a flow.toml that exists and can't be read is the loader's finding, never
+the shipped flow. :func:`conditions` evaluates each condition of each transition out of
 the stage on that activation. Every condition only warns: a ``fail`` or ``unknown`` one
 gives a ``flow.condition_unmet`` warning with the condition's own message and next action, and nothing here
 refuses anything."""
@@ -32,8 +38,9 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import tomllib
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -63,14 +70,14 @@ from benchhand_core.flow.cel import HostFlowCel
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.findings import CONDITION_UNMET
 from benchhand_core.flow.loader import load_flow, shipped_folder
-from benchhand_core.project.checks.loaded import LoadedProject, load_project
+from benchhand_core.project.checks.loaded import PARTS_DIR, RECORD_MISSING, LoadedProject, load_project
 from benchhand_core.project.decisions import read_status
-from benchhand_core.project.load import FLOW_FILE
+from benchhand_core.project.load import DECISIONS_DIR, FLOW_FILE
 from benchhand_core.project.manifest import VERSION_DIR
 from benchhand_core.project.read import read_bytes
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.suggest import semver_core
-from benchhand_core.project.versions import VersionTag, saved_versions, tree_prefix
+from benchhand_core.project.versions import SavedVersions, VersionTag, saved_versions, tree_prefix
 
 __all__ = [
     "BUILD_UNKNOWN",
@@ -85,6 +92,13 @@ __all__ = [
 BUILD_UNKNOWN = "it reads build, and no build result of the newest version is read yet"
 """Why a condition that reads ``build`` is unknown: the build facts aren't wired into the activation yet (M3.8)."""
 _VERSION_UNKNOWN = "it reads version, and the project has no named version whose save checks can be read"
+_VERSION_UNREAD = (
+    "it reads version, and the project's tag {tag} holds no manifest benchhand reads, so its newest version "
+    "isn't known"
+)
+_RULES_OWN = "it reads rules, and the project's own rule lists ({names}) aren't read into rules.outputs yet"
+_RULES_UNKNOWN = "it reads rules, and the fidelity list gives the stage no output"
+_UNLISTED = "{folder}/ can't be listed ({error}), so what it holds isn't known"
 _NO_VALUE = "its evaluation gave no value"
 _INVALID = "it reads {name}, and what the project's files give for it isn't what a condition reads"
 _FIDELITY_LIST = "fidelity.cel.toml"
@@ -191,8 +205,12 @@ def read_facts(
     stages = stage_ids(loaded.flow)
     current = stage if stage is not None else stages[0]
     project = load_project(folder)
-    unknown = dict(_unreadable(project))
-    fidelity = _fidelity(current, stages)
+    unknown = _unreadable(project)
+    own_lists = sorted(loaded.flow.rules or ())
+    # The shipped fidelity list never stands in for a list the project names: its output is read nowhere yet.
+    fidelity = None if own_lists else _fidelity(current, stages)
+    if fidelity is None:
+        unknown["rules"] = _RULES_OWN.format(names=", ".join(own_lists)) if own_lists else _RULES_UNKNOWN
     activation: dict[str, Any] = {
         "stage": {"id": current, "index": stages.index(current) if current in stages else 0},
         "record": _record(project),
@@ -201,8 +219,8 @@ def read_facts(
         "rules": {"outputs": {} if fidelity is None else {RuleListKind.fidelity.value: fidelity}},
     }
     version = _version(folder, project_id, project_path)
-    if version is None:
-        unknown.setdefault("version", _VERSION_UNKNOWN)
+    if isinstance(version, str):
+        unknown.setdefault("version", version)
     else:
         activation["version"] = version
     unknown["build"] = BUILD_UNKNOWN
@@ -242,7 +260,11 @@ def _flow(folder: Path) -> LoadedFlow | list[Finding]:
     judged against the registry when a save runs (C-01), so here each entry the file names counts as known."""
     read = read_bytes(folder, FLOW_FILE)
     source = read if isinstance(read, bytes) else b""
-    if not isinstance(read, bytes) and (folder / FLOW_FILE).exists():
+    # Only a flow.toml that isn't there takes the shipped flow; one that is there and can't be read, a link to
+    # nowhere included, is its finding.
+    if not isinstance(read, bytes) and (
+        read.finding.code != RECORD_MISSING or os.path.lexists(folder / FLOW_FILE)
+    ):
         return [read.finding]
     load = load_flow(
         source,
@@ -269,20 +291,24 @@ def _listed_checks(source: bytes) -> set[str]:
     }
 
 
-def _unreadable(project: LoadedProject) -> Iterator[tuple[str, str]]:
-    """Each scope variable whose file doesn't load, with the first finding as the reason: a fact read from it
-    would be a guess."""
+def _unreadable(project: LoadedProject) -> dict[str, str]:
+    """Each scope variable whose folder can't be listed, or whose file doesn't load, with the first such reason: a
+    fact read from it would be a guess."""
+    unknown: dict[str, str] = {}
+    folders = {PARTS_DIR: "record", DECISIONS_DIR: "decisions"}
+    for folder, error in project.unlisted.items():
+        if folder in folders:
+            unknown.setdefault(folders[folder], _UNLISTED.format(folder=folder, error=error))
     files = {
         "record": [project.requirements, project.interfaces, *project.parts.values()],
         "requirements": [project.requirements],
+        "decisions": list(project.decisions),
     }
     for variable, loaded in files.items():
-        broken = next((each for each in loaded if each.model is None), None)
+        broken = next((each for each in loaded if each.model is None or each.document is None), None)
         if broken is not None:
-            yield variable, _because(broken.path, broken.findings)
-    broken_decision = next((each for each in project.decisions if each.model is None), None)
-    if broken_decision is not None:
-        yield "decisions", _because(broken_decision.path, broken_decision.findings)
+            unknown.setdefault(variable, _because(broken.path, broken.findings))
+    return unknown
 
 
 def _because(path: str, findings: Sequence[Finding]) -> str:
@@ -325,22 +351,49 @@ def _decisions(project: LoadedProject) -> list[dict[str, str]]:
     return found
 
 
-def _version(folder: Path, project_id: str | None, project_path: str) -> dict[str, Any] | None:
-    """The newest mainline version and its save checks, or None before the first one, or when its checks can't
-    be read."""
+def _version(folder: Path, project_id: str | None, project_path: str) -> dict[str, Any] | str:
+    """The newest mainline version and its save checks; else why ``version`` is unknown: before the first one, when
+    its checks can't be read, or when a newer tag of the project's holds no manifest benchhand reads, so the newest
+    version isn't known and an older one's checks never stand in for it."""
     if project_id is None:
-        return None
+        return _VERSION_UNKNOWN
     store = find_store(folder)
     if not isinstance(store, Store):
-        return None
-    tags = [
-        tag for tag in saved_versions(store.repo, project_id, project_path).tags if "-" not in tag.version
-    ]
+        return _VERSION_UNKNOWN
+    saved = saved_versions(store.repo, project_id, project_path)
+    tags = [tag for tag in saved.tags if "-" not in tag.version]
     newest = max(tags, key=lambda tag: semver_core(tag.version) or (-1, -1, -1), default=None)
     if newest is None:
-        return None
+        return _VERSION_UNKNOWN
+    unread = _newer_unread(saved, semver_core(newest.version) or (-1, -1, -1))
+    if unread is not None:
+        return _VERSION_UNREAD.format(tag=unread)
     checks = _save_checks(store.repo, newest)
-    return None if checks is None else {"name": newest.version, "save_checks": checks}
+    return _VERSION_UNKNOWN if checks is None else {"name": newest.version, "save_checks": checks}
+
+
+def _newer_unread(saved: SavedVersions, newest: tuple[int, int, int]) -> str | None:
+    """The first tag whose message names the project and whose version holds no manifest benchhand reads, of a
+    mainline version newer than ``newest``, or whose name holds no version to compare: the newest version can't be
+    known past it. None when there is none."""
+    prefixes = sorted(saved.prefixes, key=len, reverse=True)
+    for tag in saved.elsewhere:
+        version = _tag_version(tag.name, prefixes)
+        if version is not None and "-" in version:
+            continue  # a pre-release is no mainline version
+        core = None if version is None else semver_core(version)
+        if core is None or core > newest:
+            return tag.name
+    return None
+
+
+def _tag_version(name: str, prefixes: Sequence[str]) -> str | None:
+    """The version a tag's name ends in: after one of the project's own prefixes, else the longest semver it ends
+    in; None when it ends in none."""
+    own = next((name[len(prefix) :] for prefix in prefixes if name.startswith(prefix)), None)
+    if own is not None and semver_core(own) is not None:
+        return own
+    return next((name[cut:] for cut in range(len(name)) if semver_core(name[cut:]) is not None), None)
 
 
 def _save_checks(repo: pygit2.Repository, tag: VersionTag) -> list[dict[str, str]] | None:

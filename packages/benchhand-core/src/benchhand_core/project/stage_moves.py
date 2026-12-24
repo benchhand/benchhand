@@ -163,7 +163,9 @@ def _settings(call: DecisionSite) -> _Settings | Finding:
     if not isinstance(flow, dict):
         return error(RECORD_INVALID, CONFIG_FILE, _NOT_A_TABLE, pointer="/flow")
     stage = flow.get("stage")
-    return _Settings(read, text, stage if isinstance(stage, str) else None)
+    if stage is not None and not isinstance(stage, str):
+        return conflict(CONFIG_FILE, ())  # the open judged a stage that is a name: an editor changed it since
+    return _Settings(read, text, stage)
 
 
 def _facts(call: DecisionSite, settings: _Settings) -> FlowFacts | Finding:

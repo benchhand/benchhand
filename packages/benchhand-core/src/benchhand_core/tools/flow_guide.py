@@ -22,7 +22,8 @@ writing nothing (:func:`~benchhand_core.project.open.inspect_project`):
   list gives the stage. A flow.toml that doesn't load gives its findings as warnings and no conditions. Nothing
   here refuses anything for a condition. The conditions are those of the stage the project's own flow is at, as
   ``flow.advance`` reads it; only the guide fragment of a stage name the shipped flow doesn't hold is the first
-  shipped stage's.
+  shipped stage's, and the payload's ``flow_stage`` names the project's stage then, so a request for a shipped
+  stage gets reference guidance.
 - An open project with an interrupted write plan (``write.interrupted``): every benchhand write waits for it, so this
   advice takes the place of the advisory engine's, and the next action is ``write.replay`` in a direction the replay
   core's read-only check (:func:`~benchhand_core.project.plan.replay_directions`) says may run: ``resume``, the
@@ -30,9 +31,10 @@ writing nothing (:func:`~benchhand_core.project.open.inspect_project`):
   fixed finishes what the user chose, so it needs no user; one taken because resume is refused, as after ``git
   switch`` or while another file holds a retitled decision's id, goes back on the write, so it needs the user. With
   neither direction possible, the guide names no action and gives both refusals. A named save and a one-path
-  decision write are settled by the next open, so neither is a replay. A session whose folder now holds another
-  project or worktree than it bound gets no replay action and ``project.stale_open``, by the check ``write.replay``
-  makes (:func:`~benchhand_core.tools.write_replay.stale_binding`).
+  decision write are settled by the next open, so neither is a replay.
+- A session whose folder now holds another project or worktree than it bound: ``project.stale_open``, with no
+  condition and no next action, by the check ``write.replay`` makes
+  (:func:`~benchhand_core.tools.write_replay.stale_binding`), checked before any fact is read.
 
 Not built yet: the fragments' reads aren't reported to the call's provenance, because the guide files sit in
 ``benchhand_core``, outside the package root the edge names."""
@@ -99,6 +101,11 @@ def _stage(name: str | None) -> Stage:
         return _FIRST_STAGE
 
 
+def _own(name: str | None) -> str | None:
+    """``name``, a stage of the project's flow, when the shipped flow holds no stage of that id; None otherwise."""
+    return None if name is None or _stage(name).value == name else name
+
+
 class OpenProjectSource:
     """The flow's state of the session's project, read once per call and writing nothing. After a read, ``refused``
     is the bound folder when it didn't open, else None."""
@@ -121,15 +128,16 @@ class OpenProjectSource:
             reason = opened.finding.message if opened.next_arguments is not None else _OPEN_REASON
             return NoProject(next_actions=[_open(arguments, reason, needs_user=needs_user(arguments))])
         stage = _stage(opened.stage)
+        if (stale := stale_binding(opened, binding.project)) is not None:
+            # The folder holds another project or worktree than the session bound: none of its facts is this
+            # session's to credit, and write.replay refuses by the same check before anything moves.
+            return FlowState(stage=stage, flow_stage=_own(opened.stage), next_actions=[], findings=[stale])
         site = handle_site(opened)
         directions = None if isinstance(site, Finding) else replay_directions(site)
         if directions is None:
             return _advised(opened)
-        if (stale := stale_binding(opened, binding.project)) is not None:
-            # write.replay refuses by the same check before anything moves: the plan isn't this session's to finish.
-            return FlowState(stage=stage, next_actions=[], findings=[stale])
         actions, findings = _replay_guidance(directions)
-        return FlowState(stage=stage, next_actions=actions, findings=findings)
+        return FlowState(stage=stage, flow_stage=_own(opened.stage), next_actions=actions, findings=findings)
 
 
 def _advised(opened: Opened) -> FlowState:
@@ -141,11 +149,14 @@ def _advised(opened: Opened) -> FlowState:
     facts = read_facts(opened.folder, opened.project_id, opened.project_path, opened.stage)
     if isinstance(facts, list):
         warnings = [finding.model_copy(update={"severity": Severity.warning}) for finding in facts]
-        return FlowState(stage=_stage(opened.stage), next_actions=[first], findings=warnings)
+        return FlowState(
+            stage=_stage(opened.stage), flow_stage=_own(opened.stage), next_actions=[first], findings=warnings
+        )
     evaluated = conditions(facts)
     unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
     return FlowState(
         stage=_stage(facts.stage),
+        flow_stage=_own(facts.stage),
         next_actions=[first, *_condition_actions(evaluated)],
         findings=unmet,
         conditions=[each.model() for each in evaluated],

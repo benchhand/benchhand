@@ -27,11 +27,18 @@ _flow_migrate = built_factory(flow_migrate_body)
 """Spec 001's ``flow.migrate`` body. It fails closed with ``flow.migration.profile_unavailable`` until bhn-fl87
 loads the hybrid profile, and the flow-migration flag gates the tool."""
 
-_flow_advance = built_factory(flow_advance_body)
-"""``flow.advance``: the stage moves along a transition whatever its conditions say (design-v8.7 §5 Flow graph)."""
 
-_flow_loop_back = built_factory(flow_loop_back_body)
-"""``flow.loop_back``: back to an earlier stage, with a proposed decision, in one write plan (§5 Loop back)."""
+def _flow_advance(inputs: RunInputs) -> ToolBody:
+    """``flow.advance``: the stage moves along a transition whatever its conditions say (design-v8.7 §5 Flow graph),
+    on the project the run's session bound."""
+    return built_factory(lambda: flow_advance_body(inputs.session))(inputs)
+
+
+def _flow_loop_back(inputs: RunInputs) -> ToolBody:
+    """``flow.loop_back``: back to an earlier stage, with a proposed decision, in one write plan (§5 Loop back), on
+    the project the run's session bound."""
+    return built_factory(lambda: flow_loop_back_body(inputs.session))(inputs)
+
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {

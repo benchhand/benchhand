@@ -19,7 +19,7 @@ from benchhand_contracts.models.record.approve_decision_schema import (
     RecordApproveDecisionArguments as Arguments,
 )
 
-from benchhand_core.middleware import CallState, Envelope, ToolBody
+from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.decision_write import Approval, Written, approve_decision
 from benchhand_core.tools.record_write_decision import answer, decision_site
 
@@ -31,14 +31,15 @@ _AGAIN = (
 )
 
 
-def record_approve_decision_body() -> ToolBody:
-    """The body of ``record.approve_decision``."""
+def record_approve_decision_body(session: ProjectSession | None = None) -> ToolBody:
+    """The body of ``record.approve_decision``; a session's folder that holds another project or worktree than
+    ``session`` bound is ``project.stale_open``."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
         if not isinstance(arguments, Arguments):
             raise TypeError("record.approve_decision runs only on its validated arguments")
-        site = decision_site(call.context.project_root)
+        site = decision_site(call.context.project_root, session)
         if isinstance(site, Finding):
             return answer(Written(None, (site,)), TOOL, _AGAIN)
         approval = Approval(

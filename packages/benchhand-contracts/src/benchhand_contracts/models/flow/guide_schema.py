@@ -148,11 +148,15 @@ class GuideProjectPayload(ContractModel):
     )
     stage: common_schema.Stage
     """
-    The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true
+    The stage the guidance is for: the project's current stage for live guidance, or the shipped stage whose guidance stands in for flow_stage; the stage asked for when `reference` is true
     """
     goal: Annotated[str, Field(min_length=1)]
     """
     The stage's goal: the first paragraph of the lead fragment
+    """
+    flow_stage: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    """
+    For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise
     """
     role: Annotated[str, Field(min_length=1)]
     """

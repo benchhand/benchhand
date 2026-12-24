@@ -85,13 +85,17 @@
       ],
       "properties": {
         "stage": {
-          "description": "The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true",
+          "description": "The stage the guidance is for: the project's current stage for live guidance, or the shipped stage whose guidance stands in for flow_stage; the stage asked for when `reference` is true",
           "$ref": "../record/common.schema.json#/$defs/stage"
         },
         "goal": {
           "description": "The stage's goal: the first paragraph of the lead fragment",
           "type": "string",
           "minLength": 1
+        },
+        "flow_stage": {
+          "description": "For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise",
+          "$ref": "../project/flow.schema.json#/$defs/FlowName"
         },
         "role": {
           "description": "The role asked for, or lead",

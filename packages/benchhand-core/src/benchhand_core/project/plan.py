@@ -652,7 +652,9 @@ def _run_paths(
     """Every path of the intent ``planned`` names in plan order, on the plan's slots it holds, stopping at the first one that stops: the
     findings, and whether one stopped.
     ``recheck`` runs right before the first path's install. The resume of a retitle or a loop back checks where its
-    decision is first, and again before it removes the old file (:func:`_id_elsewhere`). In a ``live`` run, a file of the
+    decision is first, again right after it installs a decision file of its own, and again before it removes the old
+    file (:func:`_id_elsewhere`): a file an editor gave the id meanwhile stops the run there, and the plan's file just
+    installed is taken back, so the editor's file is the id's only one. In a ``live`` run, a file of the
     plan that an editor moved away raises ``_MovedAway``."""
     intent, entries = planned
     findings: list[Finding] = []
@@ -667,7 +669,30 @@ def _run_paths(
         findings.extend(found)
         if any(finding.code in _STOPS for finding in found):
             return findings, True
+        if (taken := _added_elsewhere(site, intent, entry, direction, live=live)) is not None:
+            return [*findings, *taken], True
     return findings, False
+
+
+def _added_elsewhere(
+    site: PlanSite, intent: IntentRecord, entry: PlanPath, direction: str, *, live: bool
+) -> list[Finding] | None:
+    """Right after the resume installed ``entry``, a decision file the plan adds: None while no other file holds
+    its id. Else the plan's file is taken back, by the abort direction's steps for that path alone, which leave a file
+    an editor changed meanwhile in place, and the findings are those steps' and the ``write.conflict`` that names the
+    other file; the stage never moves past it, and the intent stays for another replay. In a ``live`` run it raises
+    ``_MovedAway``, which runs the whole plan back."""
+    if direction != RESUME or entry.target == _ABSENT or entry.path not in _own_decision_paths(intent):
+        return None
+    elsewhere = _id_elsewhere(site, intent, direction, live=live)
+    if elsewhere is None:
+        return None
+    slots = read_slots(site.folder, intent.plan_id)
+    if isinstance(slots, Finding):
+        return [slots, elsewhere]
+    mine = [slot for slot in slots if slot.record.path == entry.path]
+    back = _run_path(site, _Path(intent, entry, _sides(site, intent, entry, ABORT), mine))
+    return [*back, elsewhere]
 
 
 def _id_elsewhere(site: PlanSite, intent: IntentRecord, direction: str, *, live: bool) -> Finding | None:

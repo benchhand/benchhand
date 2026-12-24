@@ -80,8 +80,9 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `stage` | [`stage`](../record/common.md#stage) | yes | The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true |
+| `stage` | [`stage`](../record/common.md#stage) | yes | The stage the guidance is for: the project's current stage for live guidance, or the shipped stage whose guidance stands in for flow_stage; the stage asked for when `reference` is true |
 | `goal` | string | yes | The stage's goal: the first paragraph of the lead fragment `minLength: 1` |
+| `flow_stage` | [`FlowName`](../project/flow.md#flowname) | no | For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise |
 | `role` | string | yes | The role asked for, or lead `minLength: 1` |
 | `fragment` | [`FlowGuideFragment`](flow.md#flowguidefragment) | yes | The fragment rendered, which shows when the lead's fragment stood in |
 | `reference` | `true` | no | True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage |
