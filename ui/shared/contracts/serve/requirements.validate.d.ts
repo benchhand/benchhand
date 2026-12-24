@@ -5,4 +5,14 @@ import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
 export declare const validateServeRequirement: ValidateFunction;
-export declare const validateServeRequirementCredit: ValidateFunction;
+export declare const validateServeRequirementRecord: ValidateFunction;
+export declare const validateServeVerifiedPair: ValidateFunction;
+export declare const validateServeRequirementOutcome: ValidateFunction;
+export declare const validateServeRequirementCredited: ValidateFunction;
+export declare const validateServeRequirementNotCredited: ValidateFunction;
+export declare const validateServeRequirementUnknown: ValidateFunction;
+export declare const validateServeRequirementWaived: ValidateFunction;
+export declare const validateRequirementsMetPass: ValidateFunction;
+export declare const validateRequirementsMetFail: ValidateFunction;
+export declare const validateRequirementsMetUnknown: ValidateFunction;
+export declare const validateRequirementsMetUnknownStatus: ValidateFunction;

@@ -6,9 +6,10 @@ from __future__ import annotations
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, StringConstraints
+from ..store import manifest_schema
 from typing import Annotated, Literal
-from ..model import diff_schema
-from ..version import diff_schema as diff_schema_1
+from ..version import diff_schema
+from ..model import diff_schema as diff_schema_1
 
 
 class CompareUnknownReason(Enum):
@@ -23,7 +24,7 @@ class CompareUnknownReason(Enum):
 
 class CompareSide(ContractModel):
     """
-    A side of the compare: a saved version, its version commit, and its kept build's commit, or null when the version has no kept build, so that every part of it with geometry to compare reads unknown with diff.no_geometry
+    A side of the compare: a saved version and its version commit, as version/diff's SavedDiffSide, never `@working`, and its kept build's commit, or null when the version has no kept build, so that every part of it with geometry to compare reads unknown with diff.no_geometry
     """
 
     model_config = ConfigDict(
@@ -39,9 +40,9 @@ class CompareSide(ContractModel):
     """
     A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
     """
-    version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     """
-    A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
+    A git object id: 40 lowercase hex digits
     """
     build_commit: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")] | None
 
@@ -68,9 +69,24 @@ class CompareUnknownRow(ContractModel):
     """
 
 
+class CompareEntities(ContractModel):
+    """
+    version.diff's payload from a to b without its from and to: the compare's a and b are its sides, so the entity diff and the geometry rows can't be of different versions
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    changes: list[diff_schema.EntityDiffChange]
+    machines: list[diff_schema.MachineDiffChange]
+    reasons: list[manifest_schema.ManifestBumpReason]
+    bump: manifest_schema.ManifestBumpLevel | None
+
+
 class ServeCompare(ContractModel):
     """
-    Provisional: the body of GET /api/diff/<A>-<B>, the compare of two saved versions (design-v8.8-m6 §M6.1 Compare). entities is version.diff's entity diff from a to b. parts merges it with the kernel's per-part exact partition over the STEP files of the two kept builds, run under input.budget_s: one row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash; a changed part gives its shared, A-only and B-only volumes. A part whose comparison exceeds the budget, or whose side has no kept build or no STEP, reads unknown with its reason: a missing answer is never shown as unchanged. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict. The object is closed
+    Provisional: the body of GET /api/diff/<A>-<B>, the compare of two saved versions (design-v8.8-m6 §M6.1 Compare). a and b are the body's only version identities, each a saved version, never `@working`, with its kept build or null. entities is version.diff's entity diff from a to b, without its own sides. parts merges it with the kernel's per-part exact partition over the STEP files of the two kept builds, run under input.budget_s: the producer accounts for every part of the two saved trees, one row per part in either, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash; a changed part gives its shared, A-only and B-only volumes. A part whose comparison exceeds the budget reads unknown with diff.budget_exceeded, never model.diff's approximate fallback, and a part whose side has no kept build or no STEP reads unknown with diff.no_geometry: a missing answer is never shown as unchanged. With either build null no comparison ran, so every row is added, removed or unknown with diff.no_geometry. complete is false exactly when a row is unknown or an error. The result measures and holds no verdict. The object is closed
     """
 
     model_config = ConfigDict(
@@ -86,23 +102,22 @@ class ServeCompare(ContractModel):
     """
     The later version
     """
-    entities: diff_schema_1.VersionDiffPayload
+    entities: CompareEntities
     """
-    The entity diff from a to b, as version.diff gives it
+    The entity diff from a to b, as version.diff gives it, without its own sides: a and b are the sides
     """
     parts: Annotated[
         list[
-            diff_schema.DiffUnchangedRow
-            | diff_schema.DiffExactRow
-            | diff_schema.DiffApproximateRow
-            | diff_schema.DiffPresenceRow
-            | diff_schema.DiffErrorRow
+            diff_schema_1.DiffUnchangedRow
+            | diff_schema_1.DiffExactRow
+            | diff_schema_1.DiffPresenceRow
+            | diff_schema_1.DiffErrorRow
             | CompareUnknownRow
         ],
         Field(max_length=10000),
     ]
     """
-    One geometry row per part in either version, ordered by part number, at most 10,000
+    One geometry row per part in either saved tree, ordered by part number, at most 10,000
     """
     budget_s: Annotated[float, Field(ge=0.0, le=480.0)]
     """
@@ -110,5 +125,5 @@ class ServeCompare(ContractModel):
     """
     complete: bool
     """
-    false when any row is approximate, unknown or an error, and true otherwise
+    false when any row is unknown or an error, and true otherwise
     """

@@ -6,13 +6,12 @@ from __future__ import annotations
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field
 from ..store import checks_schema
-from . import shared_schema
 from typing import Annotated
 
 
 class ServeChecks(ContractModel):
     """
-    Provisional: the body of GET /api/checks/<V>, the check results of the version's kept build (design-v8.8-m6 §M6.1). checks is the build's checks.json, one result per expected pair after matching, so a pair with no result reads unknown with its reason, never pass. build.counts counts those results. A version with no kept build is serve/error's 404 with serve.not_built, never a body with no results. The object is closed
+    Provisional: the body of GET /api/checks/<V>, the check results of the version's kept build (design-v8.8-m6 §M6.1). checks is the build's checks.json, one result per expected pair after matching, so a pair with no result reads unknown with its reason, never pass. The body holds no counts: the rows are the only evidence, so a summary is derived from them, and the per-version counts are serve/versions'. Each result has its status, basis, reason, measured value and the check's own report detail, as process/check-result holds them; a typed per-result limit or findings list is not in a v8 check result, so the route gives none. A version with no kept build is serve/error's 404 with serve.not_built, never a body with no results. The object is closed
     """
 
     model_config = ConfigDict(
@@ -29,5 +28,8 @@ class ServeChecks(ContractModel):
     """
     A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
     """
-    build: shared_schema.ServeBuild
+    build_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    """
+    The version's kept build, whose checks.json this is
+    """
     checks: checks_schema.BuildChecks

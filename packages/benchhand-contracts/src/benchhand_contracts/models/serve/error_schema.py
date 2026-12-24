@@ -12,18 +12,19 @@ from ..common import finding_schema
 
 class ServeErrorStatus(Enum):
     """
-    The HTTP status: 400, 404, 405 or 503
+    The HTTP status: 400, 404, 405, 500 or 503
     """
 
     int_400 = 400
     int_404 = 404
     int_405 = 405
+    int_500 = 500
     int_503 = 503
 
 
 class ServeError(ContractModel):
     """
-    Provisional: the body of any /api/ route that answers with an error status (design-v8.8-m6 §M6.1): 400 for a malformed path, 404 for a route, version, part or build that doesn't exist, such as a version with no kept build, 405 for a method other than GET, and 503 for a client past the event stream's cap. The findings say why, and a body never stands in for a route's own: a route that can't answer gives this, never an empty or partial body of its own
+    Provisional: the body of any /api/ route that answers with an error status (design-v8.8-m6 §M6.1): 400 for a malformed path, 404 for a route, version, part or build that doesn't exist, such as a version with no kept build, 405 for a method other than GET, 500 for an internal read failure, such as a record of the version that doesn't parse or a reader that fails, and 503 for a client past the event stream's cap. GET /api/model/<V> answers with the kept build's viewer/product.glb as model/gltf-binary, which has no JSON schema, and with this body when it can't. The findings say why, and a body never stands in for a route's own: a route that can't answer gives this, never an empty or partial body of its own
     """
 
     model_config = ConfigDict(

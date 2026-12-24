@@ -25,6 +25,17 @@
               "subject": "events"
             }
           ]
+        },
+        {
+          "status": 500,
+          "findings": [
+            {
+              "code": "serve.read_failed",
+              "severity": "error",
+              "message": "version 0.2.0's requirements.toml could not be read",
+              "subject": "0.2.0"
+            }
+          ]
         }
       ],
       "invalid": [
@@ -120,6 +131,54 @@
                 "severity": "error",
                 "message": "8 event clients are connected, the most serve takes",
                 "subject": "events"
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/status",
+          "instance": {
+            "findings": [
+              {
+                "code": "serve.read_failed",
+                "severity": "error",
+                "message": "version 0.2.0's requirements.toml could not be read",
+                "subject": "0.2.0"
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "status": 500,
+            "findings": [
+              {
+                "code": "serve.read_failed",
+                "severity": "error",
+                "message": "version 0.2.0's requirements.toml could not be read",
+                "subject": "0.2.0"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/status",
+          "instance": {
+            "status": "not-a-number",
+            "findings": [
+              {
+                "code": "serve.read_failed",
+                "severity": "error",
+                "message": "version 0.2.0's requirements.toml could not be read",
+                "subject": "0.2.0"
               }
             ]
           }

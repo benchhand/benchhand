@@ -9,6 +9,99 @@
           "build_commit": "5555555555555555555555555555555555555555",
           "requirements": [
             {
+              "id": "REQ-101",
+              "requirement": {
+                "text": "The head weighs at most 50 g",
+                "priority": "must",
+                "quantity": "mass",
+                "limit": {
+                  "max": 50,
+                  "unit": "g"
+                }
+              },
+              "pairs": [
+                {
+                  "check": "mass_target",
+                  "subject": "LMP-0004",
+                  "result": {
+                    "milestone": "build",
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "status": "pass",
+                    "measured": {
+                      "quantity": "mass",
+                      "value": 60,
+                      "unit": "g"
+                    },
+                    "message": "60 g, within 10 % of the 60 g target"
+                  }
+                }
+              ],
+              "outcome": {
+                "credit": "unknown",
+                "reason": "requirement.not_evaluated",
+                "message": "requirements_met has not evaluated REQ-101 for this build"
+              }
+            },
+            {
+              "id": "REQ-102",
+              "requirement": {
+                "text": "The lamp stands on a 10 degree slope",
+                "priority": "should",
+                "status": "met"
+              },
+              "pairs": [],
+              "outcome": {
+                "credit": "unknown",
+                "reason": "requirement.not_evaluated",
+                "message": "requirements_met has not evaluated REQ-102 for this build"
+              }
+            }
+          ]
+        },
+        {
+          "version": "0.2.0",
+          "build_commit": "5555555555555555555555555555555555555555",
+          "requirements": [
+            {
+              "id": "REQ-004",
+              "requirement": {
+                "text": "The base holds a 0.8 kg load at its pivot",
+                "priority": "must",
+                "quantity": "safety_factor",
+                "limit": {
+                  "min": 2,
+                  "unit": "dimensionless"
+                }
+              },
+              "pairs": [
+                {
+                  "check": "fea.strength",
+                  "subject": "LMP-0001",
+                  "result": {
+                    "milestone": "build",
+                    "check": "fea.strength",
+                    "subject": "LMP-0001",
+                    "status": "unknown",
+                    "reason": "fea.not_converged",
+                    "message": "the solve did not converge"
+                  }
+                }
+              ],
+              "outcome": {
+                "credit": "waived",
+                "evaluation": {
+                  "milestone": "release",
+                  "check": "requirements_met",
+                  "subject": "REQ-004",
+                  "status": "unknown",
+                  "reason": "fea.not_converged",
+                  "message": "safety factor not measured: the solve did not converge"
+                },
+                "waiver_reason": "a bench test of the base held 2 kg"
+              }
+            },
+            {
               "id": "REQ-007",
               "requirement": {
                 "text": "The head weighs at most 60 g",
@@ -17,39 +110,86 @@
                 "limit": {
                   "max": 60,
                   "unit": "g"
-                },
-                "verified_by": [
-                  {
-                    "check": "mass_target",
-                    "subject": "LMP-0004"
-                  }
-                ]
+                }
               },
-              "results": [
+              "pairs": [
                 {
-                  "milestone": "build",
                   "check": "mass_target",
                   "subject": "LMP-0004",
+                  "result": {
+                    "milestone": "build",
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "status": "pass",
+                    "measured": {
+                      "quantity": "mass",
+                      "value": 58.2,
+                      "unit": "g"
+                    },
+                    "message": "58.2 g, within 10 % of the 60 g target"
+                  }
+                }
+              ],
+              "outcome": {
+                "credit": "credited",
+                "evaluation": {
+                  "milestone": "release",
+                  "check": "requirements_met",
+                  "subject": "REQ-007",
                   "status": "pass",
                   "measured": {
                     "quantity": "mass",
                     "value": 58.2,
                     "unit": "g"
                   },
-                  "message": "58.2 g, within 10 % of the 60 g target"
+                  "message": "measured, met: 58.2 g against at most 60 g"
                 }
-              ],
-              "credit": "credited"
+              }
             },
             {
-              "id": "REQ-008",
+              "id": "REQ-101",
               "requirement": {
-                "text": "The lamp stands on a 10 degree slope",
-                "priority": "should",
-                "status": "met"
+                "text": "The head weighs at most 50 g",
+                "priority": "must",
+                "quantity": "mass",
+                "limit": {
+                  "max": 50,
+                  "unit": "g"
+                }
               },
-              "results": [],
-              "credit": "unknown"
+              "pairs": [
+                {
+                  "check": "mass_target",
+                  "subject": "LMP-0004",
+                  "result": {
+                    "milestone": "build",
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "status": "pass",
+                    "measured": {
+                      "quantity": "mass",
+                      "value": 60,
+                      "unit": "g"
+                    },
+                    "message": "60 g, within 10 % of the 60 g target"
+                  }
+                }
+              ],
+              "outcome": {
+                "credit": "not_credited",
+                "evaluation": {
+                  "milestone": "release",
+                  "check": "requirements_met",
+                  "subject": "REQ-101",
+                  "status": "fail",
+                  "measured": {
+                    "quantity": "mass",
+                    "value": 60,
+                    "unit": "g"
+                  },
+                  "message": "measured, not met: 60 g against at most 50 g"
+                }
+              }
             }
           ]
         },
@@ -58,19 +198,28 @@
           "build_commit": null,
           "requirements": [
             {
-              "id": "REQ-007",
+              "id": "REQ-101",
               "requirement": {
-                "text": "The head weighs at most 60 g",
+                "text": "The head weighs at most 50 g",
                 "priority": "must",
-                "verified_by": [
-                  {
-                    "check": "mass_target",
-                    "subject": "LMP-0004"
-                  }
-                ]
+                "quantity": "mass",
+                "limit": {
+                  "max": 50,
+                  "unit": "g"
+                }
               },
-              "results": [],
-              "credit": "unknown"
+              "pairs": [
+                {
+                  "check": "mass_target",
+                  "subject": "LMP-0004",
+                  "result": null
+                }
+              ],
+              "outcome": {
+                "credit": "unknown",
+                "reason": "serve.not_built",
+                "message": "version 0.1.0 has no kept build"
+              }
             }
           ]
         }
@@ -84,47 +233,53 @@
             "build_commit": "5555555555555555555555555555555555555555",
             "requirements": [
               {
-                "id": "REQ-007",
+                "id": "REQ-101",
                 "requirement": {
-                  "text": "The head weighs at most 60 g",
+                  "text": "The head weighs at most 50 g",
                   "priority": "must",
                   "quantity": "mass",
                   "limit": {
-                    "max": 60,
+                    "max": 50,
                     "unit": "g"
-                  },
-                  "verified_by": [
-                    {
-                      "check": "mass_target",
-                      "subject": "LMP-0004"
-                    }
-                  ]
+                  }
                 },
-                "results": [
+                "pairs": [
                   {
-                    "milestone": "build",
                     "check": "mass_target",
                     "subject": "LMP-0004",
-                    "status": "pass",
-                    "measured": {
-                      "quantity": "mass",
-                      "value": 58.2,
-                      "unit": "g"
-                    },
-                    "message": "58.2 g, within 10 % of the 60 g target"
+                    "result": {
+                      "milestone": "build",
+                      "check": "mass_target",
+                      "subject": "LMP-0004",
+                      "status": "pass",
+                      "measured": {
+                        "quantity": "mass",
+                        "value": 60,
+                        "unit": "g"
+                      },
+                      "message": "60 g, within 10 % of the 60 g target"
+                    }
                   }
                 ],
-                "credit": "credited"
+                "outcome": {
+                  "credit": "unknown",
+                  "reason": "requirement.not_evaluated",
+                  "message": "requirements_met has not evaluated REQ-101 for this build"
+                }
               },
               {
-                "id": "REQ-008",
+                "id": "REQ-102",
                 "requirement": {
                   "text": "The lamp stands on a 10 degree slope",
                   "priority": "should",
                   "status": "met"
                 },
-                "results": [],
-                "credit": "unknown"
+                "pairs": [],
+                "outcome": {
+                  "credit": "unknown",
+                  "reason": "requirement.not_evaluated",
+                  "message": "requirements_met has not evaluated REQ-102 for this build"
+                }
               }
             ]
           }
@@ -138,47 +293,53 @@
             "build_commit": "5555555555555555555555555555555555555555",
             "requirements": [
               {
-                "id": "REQ-007",
+                "id": "REQ-101",
                 "requirement": {
-                  "text": "The head weighs at most 60 g",
+                  "text": "The head weighs at most 50 g",
                   "priority": "must",
                   "quantity": "mass",
                   "limit": {
-                    "max": 60,
+                    "max": 50,
                     "unit": "g"
-                  },
-                  "verified_by": [
-                    {
-                      "check": "mass_target",
-                      "subject": "LMP-0004"
-                    }
-                  ]
+                  }
                 },
-                "results": [
+                "pairs": [
                   {
-                    "milestone": "build",
                     "check": "mass_target",
                     "subject": "LMP-0004",
-                    "status": "pass",
-                    "measured": {
-                      "quantity": "mass",
-                      "value": 58.2,
-                      "unit": "g"
-                    },
-                    "message": "58.2 g, within 10 % of the 60 g target"
+                    "result": {
+                      "milestone": "build",
+                      "check": "mass_target",
+                      "subject": "LMP-0004",
+                      "status": "pass",
+                      "measured": {
+                        "quantity": "mass",
+                        "value": 60,
+                        "unit": "g"
+                      },
+                      "message": "60 g, within 10 % of the 60 g target"
+                    }
                   }
                 ],
-                "credit": "credited"
+                "outcome": {
+                  "credit": "unknown",
+                  "reason": "requirement.not_evaluated",
+                  "message": "requirements_met has not evaluated REQ-101 for this build"
+                }
               },
               {
-                "id": "REQ-008",
+                "id": "REQ-102",
                 "requirement": {
                   "text": "The lamp stands on a 10 degree slope",
                   "priority": "should",
                   "status": "met"
                 },
-                "results": [],
-                "credit": "unknown"
+                "pairs": [],
+                "outcome": {
+                  "credit": "unknown",
+                  "reason": "requirement.not_evaluated",
+                  "message": "requirements_met has not evaluated REQ-102 for this build"
+                }
               }
             ],
             "x-conformance-unknown": true
@@ -193,47 +354,53 @@
             "build_commit": "5555555555555555555555555555555555555555",
             "requirements": [
               {
-                "id": "REQ-007",
+                "id": "REQ-101",
                 "requirement": {
-                  "text": "The head weighs at most 60 g",
+                  "text": "The head weighs at most 50 g",
                   "priority": "must",
                   "quantity": "mass",
                   "limit": {
-                    "max": 60,
+                    "max": 50,
                     "unit": "g"
-                  },
-                  "verified_by": [
-                    {
-                      "check": "mass_target",
-                      "subject": "LMP-0004"
-                    }
-                  ]
+                  }
                 },
-                "results": [
+                "pairs": [
                   {
-                    "milestone": "build",
                     "check": "mass_target",
                     "subject": "LMP-0004",
-                    "status": "pass",
-                    "measured": {
-                      "quantity": "mass",
-                      "value": 58.2,
-                      "unit": "g"
-                    },
-                    "message": "58.2 g, within 10 % of the 60 g target"
+                    "result": {
+                      "milestone": "build",
+                      "check": "mass_target",
+                      "subject": "LMP-0004",
+                      "status": "pass",
+                      "measured": {
+                        "quantity": "mass",
+                        "value": 60,
+                        "unit": "g"
+                      },
+                      "message": "60 g, within 10 % of the 60 g target"
+                    }
                   }
                 ],
-                "credit": "credited"
+                "outcome": {
+                  "credit": "unknown",
+                  "reason": "requirement.not_evaluated",
+                  "message": "requirements_met has not evaluated REQ-101 for this build"
+                }
               },
               {
-                "id": "REQ-008",
+                "id": "REQ-102",
                 "requirement": {
                   "text": "The lamp stands on a 10 degree slope",
                   "priority": "should",
                   "status": "met"
                 },
-                "results": [],
-                "credit": "unknown"
+                "pairs": [],
+                "outcome": {
+                  "credit": "unknown",
+                  "reason": "requirement.not_evaluated",
+                  "message": "requirements_met has not evaluated REQ-102 for this build"
+                }
               }
             ]
           }
@@ -243,22 +410,135 @@
           "mutation": "remove-property",
           "pointer": "/version",
           "instance": {
-            "build_commit": null,
+            "build_commit": "5555555555555555555555555555555555555555",
             "requirements": [
+              {
+                "id": "REQ-004",
+                "requirement": {
+                  "text": "The base holds a 0.8 kg load at its pivot",
+                  "priority": "must",
+                  "quantity": "safety_factor",
+                  "limit": {
+                    "min": 2,
+                    "unit": "dimensionless"
+                  }
+                },
+                "pairs": [
+                  {
+                    "check": "fea.strength",
+                    "subject": "LMP-0001",
+                    "result": {
+                      "milestone": "build",
+                      "check": "fea.strength",
+                      "subject": "LMP-0001",
+                      "status": "unknown",
+                      "reason": "fea.not_converged",
+                      "message": "the solve did not converge"
+                    }
+                  }
+                ],
+                "outcome": {
+                  "credit": "waived",
+                  "evaluation": {
+                    "milestone": "release",
+                    "check": "requirements_met",
+                    "subject": "REQ-004",
+                    "status": "unknown",
+                    "reason": "fea.not_converged",
+                    "message": "safety factor not measured: the solve did not converge"
+                  },
+                  "waiver_reason": "a bench test of the base held 2 kg"
+                }
+              },
               {
                 "id": "REQ-007",
                 "requirement": {
                   "text": "The head weighs at most 60 g",
                   "priority": "must",
-                  "verified_by": [
-                    {
-                      "check": "mass_target",
-                      "subject": "LMP-0004"
-                    }
-                  ]
+                  "quantity": "mass",
+                  "limit": {
+                    "max": 60,
+                    "unit": "g"
+                  }
                 },
-                "results": [],
-                "credit": "unknown"
+                "pairs": [
+                  {
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "result": {
+                      "milestone": "build",
+                      "check": "mass_target",
+                      "subject": "LMP-0004",
+                      "status": "pass",
+                      "measured": {
+                        "quantity": "mass",
+                        "value": 58.2,
+                        "unit": "g"
+                      },
+                      "message": "58.2 g, within 10 % of the 60 g target"
+                    }
+                  }
+                ],
+                "outcome": {
+                  "credit": "credited",
+                  "evaluation": {
+                    "milestone": "release",
+                    "check": "requirements_met",
+                    "subject": "REQ-007",
+                    "status": "pass",
+                    "measured": {
+                      "quantity": "mass",
+                      "value": 58.2,
+                      "unit": "g"
+                    },
+                    "message": "measured, met: 58.2 g against at most 60 g"
+                  }
+                }
+              },
+              {
+                "id": "REQ-101",
+                "requirement": {
+                  "text": "The head weighs at most 50 g",
+                  "priority": "must",
+                  "quantity": "mass",
+                  "limit": {
+                    "max": 50,
+                    "unit": "g"
+                  }
+                },
+                "pairs": [
+                  {
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "result": {
+                      "milestone": "build",
+                      "check": "mass_target",
+                      "subject": "LMP-0004",
+                      "status": "pass",
+                      "measured": {
+                        "quantity": "mass",
+                        "value": 60,
+                        "unit": "g"
+                      },
+                      "message": "60 g, within 10 % of the 60 g target"
+                    }
+                  }
+                ],
+                "outcome": {
+                  "credit": "not_credited",
+                  "evaluation": {
+                    "milestone": "release",
+                    "check": "requirements_met",
+                    "subject": "REQ-101",
+                    "status": "fail",
+                    "measured": {
+                      "quantity": "mass",
+                      "value": 60,
+                      "unit": "g"
+                    },
+                    "message": "measured, not met: 60 g against at most 50 g"
+                  }
+                }
               }
             ]
           }
@@ -268,23 +548,136 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "version": "0.1.0",
-            "build_commit": null,
+            "version": "0.2.0",
+            "build_commit": "5555555555555555555555555555555555555555",
             "requirements": [
+              {
+                "id": "REQ-004",
+                "requirement": {
+                  "text": "The base holds a 0.8 kg load at its pivot",
+                  "priority": "must",
+                  "quantity": "safety_factor",
+                  "limit": {
+                    "min": 2,
+                    "unit": "dimensionless"
+                  }
+                },
+                "pairs": [
+                  {
+                    "check": "fea.strength",
+                    "subject": "LMP-0001",
+                    "result": {
+                      "milestone": "build",
+                      "check": "fea.strength",
+                      "subject": "LMP-0001",
+                      "status": "unknown",
+                      "reason": "fea.not_converged",
+                      "message": "the solve did not converge"
+                    }
+                  }
+                ],
+                "outcome": {
+                  "credit": "waived",
+                  "evaluation": {
+                    "milestone": "release",
+                    "check": "requirements_met",
+                    "subject": "REQ-004",
+                    "status": "unknown",
+                    "reason": "fea.not_converged",
+                    "message": "safety factor not measured: the solve did not converge"
+                  },
+                  "waiver_reason": "a bench test of the base held 2 kg"
+                }
+              },
               {
                 "id": "REQ-007",
                 "requirement": {
                   "text": "The head weighs at most 60 g",
                   "priority": "must",
-                  "verified_by": [
-                    {
-                      "check": "mass_target",
-                      "subject": "LMP-0004"
-                    }
-                  ]
+                  "quantity": "mass",
+                  "limit": {
+                    "max": 60,
+                    "unit": "g"
+                  }
                 },
-                "results": [],
-                "credit": "unknown"
+                "pairs": [
+                  {
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "result": {
+                      "milestone": "build",
+                      "check": "mass_target",
+                      "subject": "LMP-0004",
+                      "status": "pass",
+                      "measured": {
+                        "quantity": "mass",
+                        "value": 58.2,
+                        "unit": "g"
+                      },
+                      "message": "58.2 g, within 10 % of the 60 g target"
+                    }
+                  }
+                ],
+                "outcome": {
+                  "credit": "credited",
+                  "evaluation": {
+                    "milestone": "release",
+                    "check": "requirements_met",
+                    "subject": "REQ-007",
+                    "status": "pass",
+                    "measured": {
+                      "quantity": "mass",
+                      "value": 58.2,
+                      "unit": "g"
+                    },
+                    "message": "measured, met: 58.2 g against at most 60 g"
+                  }
+                }
+              },
+              {
+                "id": "REQ-101",
+                "requirement": {
+                  "text": "The head weighs at most 50 g",
+                  "priority": "must",
+                  "quantity": "mass",
+                  "limit": {
+                    "max": 50,
+                    "unit": "g"
+                  }
+                },
+                "pairs": [
+                  {
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "result": {
+                      "milestone": "build",
+                      "check": "mass_target",
+                      "subject": "LMP-0004",
+                      "status": "pass",
+                      "measured": {
+                        "quantity": "mass",
+                        "value": 60,
+                        "unit": "g"
+                      },
+                      "message": "60 g, within 10 % of the 60 g target"
+                    }
+                  }
+                ],
+                "outcome": {
+                  "credit": "not_credited",
+                  "evaluation": {
+                    "milestone": "release",
+                    "check": "requirements_met",
+                    "subject": "REQ-101",
+                    "status": "fail",
+                    "measured": {
+                      "quantity": "mass",
+                      "value": 60,
+                      "unit": "g"
+                    },
+                    "message": "measured, not met: 60 g against at most 50 g"
+                  }
+                }
               }
             ],
             "x-conformance-unknown": true
@@ -296,22 +689,240 @@
           "pointer": "/version",
           "instance": {
             "version": 12345,
-            "build_commit": null,
+            "build_commit": "5555555555555555555555555555555555555555",
             "requirements": [
+              {
+                "id": "REQ-004",
+                "requirement": {
+                  "text": "The base holds a 0.8 kg load at its pivot",
+                  "priority": "must",
+                  "quantity": "safety_factor",
+                  "limit": {
+                    "min": 2,
+                    "unit": "dimensionless"
+                  }
+                },
+                "pairs": [
+                  {
+                    "check": "fea.strength",
+                    "subject": "LMP-0001",
+                    "result": {
+                      "milestone": "build",
+                      "check": "fea.strength",
+                      "subject": "LMP-0001",
+                      "status": "unknown",
+                      "reason": "fea.not_converged",
+                      "message": "the solve did not converge"
+                    }
+                  }
+                ],
+                "outcome": {
+                  "credit": "waived",
+                  "evaluation": {
+                    "milestone": "release",
+                    "check": "requirements_met",
+                    "subject": "REQ-004",
+                    "status": "unknown",
+                    "reason": "fea.not_converged",
+                    "message": "safety factor not measured: the solve did not converge"
+                  },
+                  "waiver_reason": "a bench test of the base held 2 kg"
+                }
+              },
               {
                 "id": "REQ-007",
                 "requirement": {
                   "text": "The head weighs at most 60 g",
                   "priority": "must",
-                  "verified_by": [
-                    {
-                      "check": "mass_target",
-                      "subject": "LMP-0004"
-                    }
-                  ]
+                  "quantity": "mass",
+                  "limit": {
+                    "max": 60,
+                    "unit": "g"
+                  }
                 },
-                "results": [],
-                "credit": "unknown"
+                "pairs": [
+                  {
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "result": {
+                      "milestone": "build",
+                      "check": "mass_target",
+                      "subject": "LMP-0004",
+                      "status": "pass",
+                      "measured": {
+                        "quantity": "mass",
+                        "value": 58.2,
+                        "unit": "g"
+                      },
+                      "message": "58.2 g, within 10 % of the 60 g target"
+                    }
+                  }
+                ],
+                "outcome": {
+                  "credit": "credited",
+                  "evaluation": {
+                    "milestone": "release",
+                    "check": "requirements_met",
+                    "subject": "REQ-007",
+                    "status": "pass",
+                    "measured": {
+                      "quantity": "mass",
+                      "value": 58.2,
+                      "unit": "g"
+                    },
+                    "message": "measured, met: 58.2 g against at most 60 g"
+                  }
+                }
+              },
+              {
+                "id": "REQ-101",
+                "requirement": {
+                  "text": "The head weighs at most 50 g",
+                  "priority": "must",
+                  "quantity": "mass",
+                  "limit": {
+                    "max": 50,
+                    "unit": "g"
+                  }
+                },
+                "pairs": [
+                  {
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "result": {
+                      "milestone": "build",
+                      "check": "mass_target",
+                      "subject": "LMP-0004",
+                      "status": "pass",
+                      "measured": {
+                        "quantity": "mass",
+                        "value": 60,
+                        "unit": "g"
+                      },
+                      "message": "60 g, within 10 % of the 60 g target"
+                    }
+                  }
+                ],
+                "outcome": {
+                  "credit": "not_credited",
+                  "evaluation": {
+                    "milestone": "release",
+                    "check": "requirements_met",
+                    "subject": "REQ-101",
+                    "status": "fail",
+                    "measured": {
+                      "quantity": "mass",
+                      "value": 60,
+                      "unit": "g"
+                    },
+                    "message": "measured, not met: 60 g against at most 50 g"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/version",
+          "instance": {
+            "build_commit": null,
+            "requirements": [
+              {
+                "id": "REQ-101",
+                "requirement": {
+                  "text": "The head weighs at most 50 g",
+                  "priority": "must",
+                  "quantity": "mass",
+                  "limit": {
+                    "max": 50,
+                    "unit": "g"
+                  }
+                },
+                "pairs": [
+                  {
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "result": null
+                  }
+                ],
+                "outcome": {
+                  "credit": "unknown",
+                  "reason": "serve.not_built",
+                  "message": "version 0.1.0 has no kept build"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "version": "0.1.0",
+            "build_commit": null,
+            "requirements": [
+              {
+                "id": "REQ-101",
+                "requirement": {
+                  "text": "The head weighs at most 50 g",
+                  "priority": "must",
+                  "quantity": "mass",
+                  "limit": {
+                    "max": 50,
+                    "unit": "g"
+                  }
+                },
+                "pairs": [
+                  {
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "result": null
+                  }
+                ],
+                "outcome": {
+                  "credit": "unknown",
+                  "reason": "serve.not_built",
+                  "message": "version 0.1.0 has no kept build"
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/version",
+          "instance": {
+            "version": 12345,
+            "build_commit": null,
+            "requirements": [
+              {
+                "id": "REQ-101",
+                "requirement": {
+                  "text": "The head weighs at most 50 g",
+                  "priority": "must",
+                  "quantity": "mass",
+                  "limit": {
+                    "max": 50,
+                    "unit": "g"
+                  }
+                },
+                "pairs": [
+                  {
+                    "check": "mass_target",
+                    "subject": "LMP-0004",
+                    "result": null
+                  }
+                ],
+                "outcome": {
+                  "credit": "unknown",
+                  "reason": "serve.not_built",
+                  "message": "version 0.1.0 has no kept build"
+                }
               }
             ]
           }

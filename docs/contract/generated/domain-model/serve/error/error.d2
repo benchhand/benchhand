@@ -5,7 +5,7 @@ direction: right
   class: document
   label: "error  «document»"
   shape: sql_table
-  "status": "ServeErrorStatus = 400|404|405|503" { constraint: "req" }
+  "status": "ServeErrorStatus = 400|404|405|500|503" { constraint: "req" }
   "findings": "finding[1..16]" { constraint: "req" }
 }
 "stub__common_finding": {

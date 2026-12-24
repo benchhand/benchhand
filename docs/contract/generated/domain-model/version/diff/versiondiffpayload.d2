@@ -4,6 +4,30 @@ direction: right
 "aggregate__version_diff__VersionDiffPayload": {
   class: aggregate
   label: "VersionDiffPayload"
+  "version_diff__EntityDiffChange": {
+    class: owned
+    label: "EntityDiffChange  «type»"
+    shape: sql_table
+    "kind": "string" { constraint: "req" }
+    "key": "string" { constraint: "req" }
+    "field": "string"
+    "index": "integer"
+    "op": "DiffOp = added|removed|changed" { constraint: "req" }
+    "before": "any"
+    "after": "any"
+    "reasons": "ManifestBumpReason[]" { constraint: "req" }
+  }
+  "version_diff__MachineDiffChange": {
+    class: owned
+    label: "MachineDiffChange  «type»"
+    shape: sql_table
+    "process": "MachineProcess = fdm|sheet" { constraint: "req" }
+    "field": "string" { constraint: "req" }
+    "op": "DiffOp = added|removed|changed" { constraint: "req" }
+    "before": "any"
+    "after": "any"
+    "reasons": "ManifestBumpReason[]" { constraint: "req" }
+  }
   "version_diff__VersionDiffPayload": {
     class: owned
     label: "VersionDiffPayload  «type»"
@@ -33,30 +57,6 @@ direction: right
     shape: sql_table
     "version": "const @working" { constraint: "req" }
   }
-  "version_diff__EntityDiffChange": {
-    class: owned
-    label: "EntityDiffChange  «type»"
-    shape: sql_table
-    "kind": "string" { constraint: "req" }
-    "key": "string" { constraint: "req" }
-    "field": "string"
-    "index": "integer"
-    "op": "DiffOp = added|removed|changed" { constraint: "req" }
-    "before": "any"
-    "after": "any"
-    "reasons": "ManifestBumpReason[]" { constraint: "req" }
-  }
-  "version_diff__MachineDiffChange": {
-    class: owned
-    label: "MachineDiffChange  «type»"
-    shape: sql_table
-    "process": "MachineProcess = fdm|sheet" { constraint: "req" }
-    "field": "string" { constraint: "req" }
-    "op": "DiffOp = added|removed|changed" { constraint: "req" }
-    "before": "any"
-    "after": "any"
-    "reasons": "ManifestBumpReason[]" { constraint: "req" }
-  }
 }
 "stub__store_manifest__ManifestBumpReason": {
   class: stub
@@ -66,9 +66,9 @@ direction: right
 
 "aggregate__version_diff__VersionDiffPayload"."version_diff__SavedDiffSide" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__DiffSide": { class: inheritance }
 "aggregate__version_diff__VersionDiffPayload"."version_diff__WorkingDiffSide" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__DiffSide": { class: inheritance }
-"aggregate__version_diff__VersionDiffPayload"."version_diff__VersionDiffPayload" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__DiffSide": "from, to [1]" { class: composition }
 "aggregate__version_diff__VersionDiffPayload"."version_diff__EntityDiffChange"."reasons" -> "stub__store_manifest__ManifestBumpReason": "reasons [0..*]" { class: association }
-"aggregate__version_diff__VersionDiffPayload"."version_diff__VersionDiffPayload"."changes" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__EntityDiffChange": "changes [0..*]" { class: composition }
 "aggregate__version_diff__VersionDiffPayload"."version_diff__MachineDiffChange"."reasons" -> "stub__store_manifest__ManifestBumpReason": "reasons [0..*]" { class: association }
+"aggregate__version_diff__VersionDiffPayload"."version_diff__VersionDiffPayload" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__DiffSide": "from, to [1]" { class: composition }
+"aggregate__version_diff__VersionDiffPayload"."version_diff__VersionDiffPayload"."changes" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__EntityDiffChange": "changes [0..*]" { class: composition }
 "aggregate__version_diff__VersionDiffPayload"."version_diff__VersionDiffPayload"."machines" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__MachineDiffChange": "machines [0..*]" { class: composition }
 "aggregate__version_diff__VersionDiffPayload"."version_diff__VersionDiffPayload"."reasons" -> "stub__store_manifest__ManifestBumpReason": "reasons [0..*]" { class: association }

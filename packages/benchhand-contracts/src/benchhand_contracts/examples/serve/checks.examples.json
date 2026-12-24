@@ -6,16 +6,7 @@
       "valid": [
         {
           "version": "0.2.0",
-          "build": {
-            "build_commit": "5555555555555555555555555555555555555555",
-            "counts": {
-              "pass": 1,
-              "fail": 0,
-              "warn": 0,
-              "unknown": 1,
-              "not_applicable": 0
-            }
-          },
+          "build_commit": "5555555555555555555555555555555555555555",
           "checks": {
             "format": "benchhand.checks/1",
             "version_commit": "4444444444444444444444444444444444444444",
@@ -51,16 +42,7 @@
           "mutation": "remove-property",
           "pointer": "/version",
           "instance": {
-            "build": {
-              "build_commit": "5555555555555555555555555555555555555555",
-              "counts": {
-                "pass": 1,
-                "fail": 0,
-                "warn": 0,
-                "unknown": 1,
-                "not_applicable": 0
-              }
-            },
+            "build_commit": "5555555555555555555555555555555555555555",
             "checks": {
               "format": "benchhand.checks/1",
               "version_commit": "4444444444444444444444444444444444444444",
@@ -96,16 +78,7 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "version": "0.2.0",
-            "build": {
-              "build_commit": "5555555555555555555555555555555555555555",
-              "counts": {
-                "pass": 1,
-                "fail": 0,
-                "warn": 0,
-                "unknown": 1,
-                "not_applicable": 0
-              }
-            },
+            "build_commit": "5555555555555555555555555555555555555555",
             "checks": {
               "format": "benchhand.checks/1",
               "version_commit": "4444444444444444444444444444444444444444",
@@ -142,16 +115,7 @@
           "pointer": "/version",
           "instance": {
             "version": 12345,
-            "build": {
-              "build_commit": "5555555555555555555555555555555555555555",
-              "counts": {
-                "pass": 1,
-                "fail": 0,
-                "warn": 0,
-                "unknown": 1,
-                "not_applicable": 0
-              }
-            },
+            "build_commit": "5555555555555555555555555555555555555555",
             "checks": {
               "format": "benchhand.checks/1",
               "version_commit": "4444444444444444444444444444444444444444",

@@ -2,21 +2,21 @@
 // Source: contracts/serve/requirements.tsp
 
 /**
- * One requirement with the results that verify it and the credit they give. credited needs at least one result, every one pass; not_credited needs a fail; unknown is everything else, such as no verified_by, a pair with no result, or a warn, unknown or not_applicable result, and never holds a fail
+ * One requirement with each of its verified_by pairs and the kept build's result for it, and its outcome. A credited requirement has a quantity and at least one pair, and every pair has a result and it is pass; a waived one has no pair whose result is fail. These only refuse an outcome the results contradict: the outcome itself is requirements_met's
  */
 export type ServeRequirement = {
   /**
    * A requirement id, REQ- and three digits
    */
   id: string;
-  requirement: ProjectRequirement;
+  requirement: ServeRequirementRecord;
   /**
-   * The kept build's result for each verified_by pair that has one, in verified_by order, at most 256
+   * Each of the requirement's verified_by pairs, in verified_by order, at most 256, with the kept build's result for it: the evidence shown, never the source of the outcome
    *
    * @maxItems 256
    */
-  results: CheckResult[];
-  credit: ServeRequirementCredit;
+  pairs: ServeVerifiedPair[];
+  outcome: ServeRequirementOutcome;
 };
 /**
  * The bound a measured value must lie within: max, min or both, in unit
@@ -72,12 +72,17 @@ export type ProjectRequirementLimit = {
     | "per_K";
 };
 /**
- * What the results give the requirement: credited, not_credited or unknown
+ * The requirement's outcome, requirements_met's for the version and its kept build: credited, not_credited, unknown or waived, each distinct
  */
-export type ServeRequirementCredit = "credited" | "not_credited" | "unknown";
+export type ServeRequirementOutcome =
+  ServeRequirementCredited | ServeRequirementNotCredited | ServeRequirementUnknown | ServeRequirementWaived;
+/**
+ * The statuses of requirements_met that give no measured answer, unknown and warn, which a release approval can waive
+ */
+export type RequirementsMetUnknownStatus = "unknown" | "warn";
 
 /**
- * Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). The author's status = "met" is an assertion and never gives credit: credit comes only from the results of the verified_by pairs (design-v8.3 §2 Requirements). With no kept build, build_commit is null and every credit is unknown. The object is closed
+ * Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). Each requirement's outcome is requirements_met's for version and build_commit, the evaluator of M4.5 (design-v8.7 §2 Requirements), never derived here from the pairs' results, which are only its evidence. Until that evaluator exists (bead bhn-hdcaj.5), every outcome is unknown with requirement.not_evaluated. The author's status = "met" is an assertion and never gives credit. With no kept build, build_commit is null, every pair's result is null and every outcome is unknown. The object is closed
  */
 export interface ServeRequirements {
   /**
@@ -85,7 +90,7 @@ export interface ServeRequirements {
    */
   version: string;
   /**
-   * The version's kept build, whose checks.json gave the results, or null when the version has none
+   * The version's kept build, whose checks.json gave the results and which requirements_met evaluated, or null when the version has none
    */
   build_commit: string | null;
   /**
@@ -96,9 +101,9 @@ export interface ServeRequirements {
   requirements: ServeRequirement[];
 }
 /**
- * One requirement. status = "met" is the author's assertion; credit comes only from verified_by and limit (design-v8.3 §2 Requirements)
+ * The requirement as project/requirements holds it, without verified_by: the pairs field lists each verified_by pair with its result
  */
-export interface ProjectRequirement {
+export interface ServeRequirementRecord {
   text: string;
   /**
    * Why the requirement exists
@@ -118,18 +123,14 @@ export interface ProjectRequirement {
   quantity?: string;
   limit?: ProjectRequirementLimit;
   /**
-   * The (check, subject) pairs that verify it
-   */
-  verified_by?: ProjectCheckSubject[];
-  /**
    * The acceptance criteria, in prose
    */
   criteria?: string;
 }
 /**
- * A check and the subject it ran on
+ * A verified_by pair and the kept build's result for it, or null when there is no kept build or its checks.json has no result for the pair
  */
-export interface ProjectCheckSubject {
+export interface ServeVerifiedPair {
   /**
    * The check id, such as mass_target or fdm.enclosure
    */
@@ -138,6 +139,7 @@ export interface ProjectCheckSubject {
    * The subject, such as a part number
    */
   subject: string;
+  result: CheckResult | null;
 }
 /**
  * Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results)
@@ -244,4 +246,207 @@ export interface CheckResultMeasured {
     | "W_m_K"
     | "um_m_K"
     | "per_K";
+}
+/**
+ * Measured and met: requirements_met's result on the requirement is pass
+ */
+export interface ServeRequirementCredited {
+  credit: "credited";
+  evaluation: RequirementsMetPass;
+}
+/**
+ * requirements_met's pass on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject
+ */
+export interface RequirementsMetPass {
+  milestone: "release";
+  check: "requirements_met";
+  /**
+   * A requirement id, REQ- and three digits
+   */
+  subject: string;
+  status: "pass";
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * The code that says why, such as wall.sampled, process.unsupported or check.not_run; required for not_applicable
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * Measured and not met: requirements_met's result on the requirement is fail, and its message names the measured value against the limit, such as 60 g against at most 50 g
+ */
+export interface ServeRequirementNotCredited {
+  credit: "not_credited";
+  evaluation: RequirementsMetFail;
+}
+/**
+ * requirements_met's fail on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject
+ */
+export interface RequirementsMetFail {
+  milestone: "release";
+  check: "requirements_met";
+  /**
+   * A requirement id, REQ- and three digits
+   */
+  subject: string;
+  status: "fail";
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * The code that says why, such as wall.sampled, process.unsupported or check.not_run; required for not_applicable
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * No credit can be given, with the code that says why: requirement.not_evaluated until requirements_met exists or when it gave no result for the requirement, serve.not_built when the version has no kept build, or requirements_met's own reason, such as a pair with no result, an empty verified_by, or a scalar quantity with no limit. evaluation, when present, is requirements_met's unknown or warn result
+ */
+export interface ServeRequirementUnknown {
+  credit: "unknown";
+  /**
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   */
+  reason: string;
+  /**
+   * Why, in words, of 1 to 4,000 characters
+   */
+  message: string;
+  evaluation?: RequirementsMetUnknown;
+}
+/**
+ * requirements_met's result on this requirement, when it gave one
+ */
+export interface RequirementsMetUnknown {
+  milestone: "release";
+  check: "requirements_met";
+  /**
+   * A requirement id, REQ- and three digits
+   */
+  subject: string;
+  status: RequirementsMetUnknownStatus;
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * An unknown that the release approval waived by (check, subject): waived, never measured. evaluation is requirements_met's unknown or warn result, which a waiver can cover; a fail is never waived
+ */
+export interface ServeRequirementWaived {
+  credit: "waived";
+  evaluation: RequirementsMetUnknown1;
+  /**
+   * The person's reason for the waiver, of 1 to 4,000 characters
+   */
+  waiver_reason: string;
+}
+/**
+ * requirements_met's unknown or warn on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject
+ */
+export interface RequirementsMetUnknown1 {
+  milestone: "release";
+  check: "requirements_met";
+  /**
+   * A requirement id, REQ- and three digits
+   */
+  subject: string;
+  status: RequirementsMetUnknownStatus;
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * project/requirements' ProjectRequirement without verified_by
+ */
+export interface ServeRequirementRecord1 {
+  text: string;
+  /**
+   * Why the requirement exists
+   */
+  rationale?: string;
+  /**
+   * A requirement's priority: must, should or may
+   */
+  priority: "must" | "should" | "may";
+  /**
+   * The author's status; omitted, open
+   */
+  status?: "open" | "met" | "not-met";
+  /**
+   * What a check would measure, such as mass
+   */
+  quantity?: string;
+  limit?: ProjectRequirementLimit;
+  /**
+   * The acceptance criteria, in prose
+   */
+  criteria?: string;
 }

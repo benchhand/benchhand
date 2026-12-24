@@ -25,7 +25,6 @@ Relationships in diagram 1:
 | diff | composition via `parts` | DiffRow | 0..10000 |
 | CompareRow (serve/diff) | inheritance (the source is the parent) | DiffUnchangedRow | — |
 | CompareRow (serve/diff) | inheritance (the source is the parent) | DiffExactRow | — |
-| CompareRow (serve/diff) | inheritance (the source is the parent) | DiffApproximateRow | — |
 | CompareRow (serve/diff) | inheritance (the source is the parent) | DiffPresenceRow | — |
 | CompareRow (serve/diff) | inheritance (the source is the parent) | DiffErrorRow | — |
 

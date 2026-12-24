@@ -20,13 +20,13 @@ Relationships in diagram 2:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| EntityDiffChange | association via `reasons` | ManifestBumpReason (store/manifest) | 0..* |
+| MachineDiffChange | association via `reasons` | ManifestBumpReason (store/manifest) | 0..* |
 | DiffSide | inheritance (the source is the parent) | SavedDiffSide | — |
 | DiffSide | inheritance (the source is the parent) | WorkingDiffSide | — |
 | VersionDiffPayload | composition via `from` | DiffSide | 1 |
 | VersionDiffPayload | composition via `to` | DiffSide | 1 |
-| EntityDiffChange | association via `reasons` | ManifestBumpReason (store/manifest) | 0..* |
 | VersionDiffPayload | composition via `changes` | EntityDiffChange | 0..* |
-| MachineDiffChange | association via `reasons` | ManifestBumpReason (store/manifest) | 0..* |
 | VersionDiffPayload | composition via `machines` | MachineDiffChange | 0..* |
 | VersionDiffPayload | association via `reasons` | ManifestBumpReason (store/manifest) | 0..* |
 
@@ -42,6 +42,38 @@ In diagram 1.
 |---|---|---|---|
 | `from` | `DiffRef` | yes | The side the diff starts from: a saved version, such as 0.1.0, or `@working` |
 | `to` | `DiffRef` | yes | The side the diff goes to: a saved version, such as 0.1.1, or `@working` |
+
+### `EntityDiffChange`
+
+In diagram 2.
+
+One change of the entity diff: the entity kind and key, the one field of an entity both sides hold that changed, absent for the entity whole, and the element index of a field that is a vector of numbers on both sides, absent for the field whole. before is absent for something added and after for something removed; otherwise each is the JSON value that side holds, the whole entity document for the entity whole. reasons are its bump reasons
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `string` | yes |  |
+| `key` | `string` | yes |  |
+| `field` | `string` | no |  |
+| `index` | `integer` | no |  |
+| `op` | `DiffOp = added\|removed\|changed` | yes |  |
+| `before` | `any` | no |  |
+| `after` | `any` | no |  |
+| `reasons` | `ManifestBumpReason[]` | yes |  |
+
+### `MachineDiffChange`
+
+In diagram 2.
+
+One field of a machine snapshot that differs between the versions: the process, the field of the snapshot's machine, or id or provenance, its op, the value each side holds, absent on the side that holds none, and its reasons, machine.changed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `process` | `MachineProcess = fdm\|sheet` | yes |  |
+| `field` | `string` | yes |  |
+| `op` | `DiffOp = added\|removed\|changed` | yes |  |
+| `before` | `any` | no |  |
+| `after` | `any` | no |  |
+| `reasons` | `ManifestBumpReason[]` | yes |  |
 
 ### `VersionDiffPayload`
 
@@ -86,38 +118,6 @@ The live project folder as a side of a diff: `@working`, which is no commit, so 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `version` | `const @working` | yes |  |
-
-### `EntityDiffChange`
-
-In diagram 2.
-
-One change of the entity diff: the entity kind and key, the one field of an entity both sides hold that changed, absent for the entity whole, and the element index of a field that is a vector of numbers on both sides, absent for the field whole. before is absent for something added and after for something removed; otherwise each is the JSON value that side holds, the whole entity document for the entity whole. reasons are its bump reasons
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `kind` | `string` | yes |  |
-| `key` | `string` | yes |  |
-| `field` | `string` | no |  |
-| `index` | `integer` | no |  |
-| `op` | `DiffOp = added\|removed\|changed` | yes |  |
-| `before` | `any` | no |  |
-| `after` | `any` | no |  |
-| `reasons` | `ManifestBumpReason[]` | yes |  |
-
-### `MachineDiffChange`
-
-In diagram 2.
-
-One field of a machine snapshot that differs between the versions: the process, the field of the snapshot's machine, or id or provenance, its op, the value each side holds, absent on the side that holds none, and its reasons, machine.changed
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `process` | `MachineProcess = fdm\|sheet` | yes |  |
-| `field` | `string` | yes |  |
-| `op` | `DiffOp = added\|removed\|changed` | yes |  |
-| `before` | `any` | no |  |
-| `after` | `any` | no |  |
-| `reasons` | `ManifestBumpReason[]` | yes |  |
 
 ## Enums
 

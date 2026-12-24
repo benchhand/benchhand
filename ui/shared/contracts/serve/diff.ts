@@ -2,24 +2,24 @@
 // Source: contracts/serve/diff.tsp
 
 /**
- * One part's geometry row: one of model/diff's rows that give an answer or an error, or a CompareUnknownRow. model/diff's own unknown row isn't one: its reasons are the compare's under their finding codes
+ * Provisional: the body of GET /api/diff/<A>-<B>, the compare of two saved versions (design-v8.8-m6 §M6.1 Compare). a and b are the body's only version identities, each a saved version, never `@working`, with its kept build or null. entities is version.diff's entity diff from a to b, without its own sides. parts merges it with the kernel's per-part exact partition over the STEP files of the two kept builds, run under input.budget_s: the producer accounts for every part of the two saved trees, one row per part in either, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash; a changed part gives its shared, A-only and B-only volumes. A part whose comparison exceeds the budget reads unknown with diff.budget_exceeded, never model.diff's approximate fallback, and a part whose side has no kept build or no STEP reads unknown with diff.no_geometry: a missing answer is never shown as unchanged. With either build null no comparison ran, so every row is added, removed or unknown with diff.no_geometry. complete is false exactly when a row is unknown or an error. The result measures and holds no verdict. The object is closed
  */
-export type CompareRow =
-  DiffUnchangedRow | DiffExactRow | DiffApproximateRow | DiffPresenceRow | DiffErrorRow | CompareUnknownRow;
+export type ServeCompare = ServeCompare1;
+/**
+ * One part's geometry row: one of model/diff's rows that give an exact answer or an error, or a CompareUnknownRow. model/diff's approximate row isn't one, because a part the budget didn't reach reads unknown with diff.budget_exceeded, and its unknown row isn't one, because its reasons are the compare's under their finding codes
+ */
+export type CompareRow = DiffUnchangedRow | DiffExactRow | DiffPresenceRow | DiffErrorRow | CompareUnknownRow;
 /**
  * Why a part has no geometry answer
  */
 export type CompareUnknownReason = "diff.budget_exceeded" | "diff.no_geometry" | "diff.provider_failed";
 
-/**
- * Provisional: the body of GET /api/diff/<A>-<B>, the compare of two saved versions (design-v8.8-m6 §M6.1 Compare). entities is version.diff's entity diff from a to b. parts merges it with the kernel's per-part exact partition over the STEP files of the two kept builds, run under input.budget_s: one row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash; a changed part gives its shared, A-only and B-only volumes. A part whose comparison exceeds the budget, or whose side has no kept build or no STEP, reads unknown with its reason: a missing answer is never shown as unchanged. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict. The object is closed
- */
-export interface ServeCompare {
+export interface ServeCompare1 {
   a: CompareSide;
   b: CompareSide1;
-  entities: VersionDiffPayload;
+  entities: CompareEntities;
   /**
-   * One geometry row per part in either version, ordered by part number, at most 10,000
+   * One geometry row per part in either saved tree, ordered by part number, at most 10,000
    *
    * @maxItems 10000
    */
@@ -29,7 +29,7 @@ export interface ServeCompare {
    */
   budget_s: number;
   /**
-   * false when any row is approximate, unknown or an error, and true otherwise
+   * false when any row is unknown or an error, and true otherwise
    */
   complete: boolean;
 }
@@ -42,7 +42,7 @@ export interface CompareSide {
    */
   version: string;
   /**
-   * A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
+   * A git object id: 40 lowercase hex digits
    */
   version_commit: string;
   build_commit: string | null;
@@ -56,46 +56,19 @@ export interface CompareSide1 {
    */
   version: string;
   /**
-   * A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
+   * A git object id: 40 lowercase hex digits
    */
   version_commit: string;
   build_commit: string | null;
 }
 /**
- * The entity diff from a to b, as version.diff gives it
+ * The entity diff from a to b, as version.diff gives it, without its own sides: a and b are the sides
  */
-export interface VersionDiffPayload {
-  /**
-   * One side of a diff: a saved version with its version commit, or `@working`, which is no commit
-   */
-  from: SavedDiffSide | WorkingDiffSide;
-  /**
-   * One side of a diff: a saved version with its version commit, or `@working`, which is no commit
-   */
-  to: SavedDiffSide | WorkingDiffSide;
+export interface CompareEntities {
   changes: EntityDiffChange[];
   machines: MachineDiffChange[];
   reasons: ManifestBumpReason[];
   bump: ("major" | "minor" | "patch") | null;
-}
-/**
- * A saved version as a side of a diff: its semver and its version commit
- */
-export interface SavedDiffSide {
-  /**
-   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
-   */
-  version: string;
-  /**
-   * A git object id: 40 lowercase hex digits
-   */
-  version_commit: string;
-}
-/**
- * The live project folder as a side of a diff: `@working`, which is no commit, so it holds no version_commit
- */
-export interface WorkingDiffSide {
-  version: "@working";
 }
 /**
  * One change of the entity diff: the entity kind and key, the one field of an entity both sides hold that changed, absent for the entity whole, and the element index of a field that is a vector of numbers on both sides, absent for the field whole. before is absent for something added and after for something removed; otherwise each is the JSON value that side holds, the whole entity document for the entity whole. reasons are its bump reasons
@@ -183,33 +156,6 @@ export interface DiffExactRow {
   b_only_mm3: number;
 }
 /**
- * A changed part the exact partition's budget didn't reach, compared by a voxel count at a stated pitch
- */
-export interface DiffApproximateRow {
-  /**
-   * A part number
-   */
-  pn: string;
-  state: "changed";
-  method: "approximate";
-  /**
-   * The volume both versions hold, in mm³
-   */
-  shared_mm3: number;
-  /**
-   * The volume only version a holds, in mm³
-   */
-  a_only_mm3: number;
-  /**
-   * The volume only version b holds, in mm³
-   */
-  b_only_mm3: number;
-  /**
-   * The voxel pitch, in mm
-   */
-  pitch_mm: number;
-}
-/**
  * A part only one version has: added when only version b has it, removed when only version a has it. No comparison runs, so the row has no method
  */
 export interface DiffPresenceRow {
@@ -257,7 +203,7 @@ export interface CompareUnknownRow {
   message: string;
 }
 /**
- * A side of the compare: a saved version, its version commit, and its kept build's commit, or null when the version has no kept build, so that every part of it with geometry to compare reads unknown with diff.no_geometry
+ * A side of the compare: a saved version and its version commit, as version/diff's SavedDiffSide, never `@working`, and its kept build's commit, or null when the version has no kept build, so that every part of it with geometry to compare reads unknown with diff.no_geometry
  */
 export interface CompareSide2 {
   /**
@@ -265,8 +211,17 @@ export interface CompareSide2 {
    */
   version: string;
   /**
-   * A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
+   * A git object id: 40 lowercase hex digits
    */
   version_commit: string;
   build_commit: string | null;
+}
+/**
+ * version.diff's payload from a to b without its from and to: the compare's a and b are its sides, so the entity diff and the geometry rows can't be of different versions
+ */
+export interface CompareEntities1 {
+  changes: EntityDiffChange[];
+  machines: MachineDiffChange[];
+  reasons: ManifestBumpReason[];
+  bump: ("major" | "minor" | "patch") | null;
 }

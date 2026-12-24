@@ -16,14 +16,6 @@
             "build_commit": "5555555555555555555555555555555555555555"
           },
           "entities": {
-            "from": {
-              "version": "0.1.0",
-              "version_commit": "2222222222222222222222222222222222222222"
-            },
-            "to": {
-              "version": "0.2.0",
-              "version_commit": "4444444444444444444444444444444444444444"
-            },
             "changes": [
               {
                 "kind": "parameter",
@@ -81,14 +73,6 @@
             "build_commit": null
           },
           "entities": {
-            "from": {
-              "version": "0.1.0",
-              "version_commit": "2222222222222222222222222222222222222222"
-            },
-            "to": {
-              "version": "0.2.0",
-              "version_commit": "4444444444444444444444444444444444444444"
-            },
             "changes": [],
             "machines": [],
             "reasons": [],
@@ -126,14 +110,6 @@
               "build_commit": "5555555555555555555555555555555555555555"
             },
             "entities": {
-              "from": {
-                "version": "0.1.0",
-                "version_commit": "2222222222222222222222222222222222222222"
-              },
-              "to": {
-                "version": "0.2.0",
-                "version_commit": "4444444444444444444444444444444444444444"
-              },
               "changes": [
                 {
                   "kind": "parameter",
@@ -196,14 +172,6 @@
               "build_commit": "5555555555555555555555555555555555555555"
             },
             "entities": {
-              "from": {
-                "version": "0.1.0",
-                "version_commit": "2222222222222222222222222222222222222222"
-              },
-              "to": {
-                "version": "0.2.0",
-                "version_commit": "4444444444444444444444444444444444444444"
-              },
               "changes": [
                 {
                   "kind": "parameter",
@@ -265,14 +233,6 @@
               "build_commit": "5555555555555555555555555555555555555555"
             },
             "entities": {
-              "from": {
-                "version": "0.1.0",
-                "version_commit": "2222222222222222222222222222222222222222"
-              },
-              "to": {
-                "version": "0.2.0",
-                "version_commit": "4444444444444444444444444444444444444444"
-              },
               "changes": [
                 {
                   "kind": "parameter",
@@ -330,14 +290,6 @@
               "build_commit": null
             },
             "entities": {
-              "from": {
-                "version": "0.1.0",
-                "version_commit": "2222222222222222222222222222222222222222"
-              },
-              "to": {
-                "version": "0.2.0",
-                "version_commit": "4444444444444444444444444444444444444444"
-              },
               "changes": [],
               "machines": [],
               "reasons": [],
@@ -379,14 +331,6 @@
               "build_commit": null
             },
             "entities": {
-              "from": {
-                "version": "0.1.0",
-                "version_commit": "2222222222222222222222222222222222222222"
-              },
-              "to": {
-                "version": "0.2.0",
-                "version_commit": "4444444444444444444444444444444444444444"
-              },
               "changes": [],
               "machines": [],
               "reasons": [],
@@ -427,14 +371,6 @@
               "build_commit": null
             },
             "entities": {
-              "from": {
-                "version": "0.1.0",
-                "version_commit": "2222222222222222222222222222222222222222"
-              },
-              "to": {
-                "version": "0.2.0",
-                "version_commit": "4444444444444444444444444444444444444444"
-              },
               "changes": [],
               "machines": [],
               "reasons": [],
