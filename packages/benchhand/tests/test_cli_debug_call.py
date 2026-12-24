@@ -59,6 +59,7 @@ SURFACE_NAMES = [
     "record.read",
     "record.validate",
     "record.write_decision",
+    "record.write_exploration",
     "result.retrieve",
     "sdk.describe",
     "selection.assess",

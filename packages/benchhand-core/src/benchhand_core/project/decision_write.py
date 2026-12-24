@@ -58,8 +58,10 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.one_path_plan_schema import OnePathPlan
 from benchhand_contracts.models.store.result_schema import (
     DecisionReply,
+    ExplorationReply,
     Kind,
     ResultRecord,
+    UndeterminedExplorationReply,
     UndeterminedReply,
 )
 
@@ -159,9 +161,10 @@ class DecisionSite:
 
 @dataclass(frozen=True)
 class Written:
-    """A write's outcome: the reply, with its warnings, or None with the findings that refused it."""
+    """A write's outcome: the reply, a decision's or an exploration's, with its warnings, or None with the findings
+    that refused it."""
 
-    reply: DecisionReply | None
+    reply: DecisionReply | ExplorationReply | None
     findings: tuple[Finding, ...] = ()
 
 
@@ -246,23 +249,31 @@ def guarded(run: Callable[[], Written]) -> Written:
         return Written(None, (path_outside(outside.path),))
 
 
-def _result(op_id: str, plan_id: str, reply: DecisionReply | UndeterminedReply) -> ResultRecord:
+type StoredReply = DecisionReply | UndeterminedReply | ExplorationReply | UndeterminedExplorationReply
+"""A reply a write without a plan stores: a decision's or an exploration's, or the record of either whose install
+a kill hid."""
+
+
+def _result(op_id: str, plan_id: str, reply: StoredReply) -> ResultRecord:
+    exploration = isinstance(reply, ExplorationReply | UndeterminedExplorationReply)
     return ResultRecord(
         format="benchhand.result/1",
         op_id=op_id,
-        kind=Kind.decision,
+        kind=Kind.exploration if exploration else Kind.decision,
         plan_id=plan_id,
         at=utc_now(),
         reply=reply,
     )
 
 
-def reply_too_large(op_id: str, reply: DecisionReply) -> Finding | None:
+def reply_too_large(op_id: str, reply: DecisionReply | ExplorationReply) -> Finding | None:
     """``write.plan_too_large`` for a reply whose result couldn't be read back, checked before anything is written."""
     return result_too_large(_result(op_id, op_id, reply))
 
 
-def store_reply(site: PlanSite, op_id: str, plan_id: str, reply: DecisionReply) -> Finding | None:
+def store_reply(
+    site: PlanSite, op_id: str, plan_id: str, reply: DecisionReply | ExplorationReply
+) -> Finding | None:
     """Create the result of ``op_id`` with ``reply``; the refusal of a record that can't be read back, or None."""
     stored = write_result(site, _result(op_id, plan_id, reply))
     return stored if isinstance(stored, Finding) else None
@@ -536,9 +547,15 @@ def _recover_undetermined(
         return None
     if (stored := _synced_result(site, plan.op_id)) is not False:
         return None if stored is True else stored
-    reply = UndeterminedReply(
-        outcome="undetermined", decision=plan.reply.decision, path=plan.reply.path, kept=list(kept)
-    )
+    reply: UndeterminedReply | UndeterminedExplorationReply
+    if isinstance(plan.reply, ExplorationReply):
+        reply = UndeterminedExplorationReply(
+            outcome="undetermined", exploration=plan.reply.exploration, path=plan.reply.path, kept=list(kept)
+        )
+    else:
+        reply = UndeterminedReply(
+            outcome="undetermined", decision=plan.reply.decision, path=plan.reply.path, kept=list(kept)
+        )
     written = write_result(site, _result(plan.op_id, plan_id, reply))
     return written if isinstance(written, Finding) else None
 

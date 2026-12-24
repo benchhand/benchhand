@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``record.write_exploration`` tool body (proposal "Exploration history on the Design page", 2026-12-24, §1;
+bead bhn-bn3w.9.28, M6.10b) [C-17].
+
+It creates an exploration (:func:`~benchhand_core.project.exploration_write.create_exploration`), adds a round to it
+(:func:`~benchhand_core.project.exploration_write.add_round`) or updates its latest round
+(:func:`~benchhand_core.project.exploration_write.update_round`), and returns the file it wrote with every file of
+the call. A retry with the same ``op_id`` returns the first reply. A refusal of the arguments or of the files on
+disk is ``refused`` with its findings; a held lock, a record benchhand can't read, or a call with no project is an
+``error``. Nothing is written by either."""
+
+from __future__ import annotations
+
+import datetime
+from collections.abc import Callable
+
+from benchhand_contracts.models.record.write_exploration_schema import (
+    RecordWriteExplorationAction as Action,
+)
+from benchhand_contracts.models.record.write_exploration_schema import (
+    RecordWriteExplorationArguments as Arguments,
+)
+from benchhand_contracts.models.record.write_exploration_schema import (
+    RecordWriteExplorationRound as Round,
+)
+
+from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
+from benchhand_core.project.decision_write import DecisionSite, Written
+from benchhand_core.project.exploration_write import (
+    NewExploration,
+    NewRound,
+    RoundChange,
+    add_round,
+    create_exploration,
+    update_round,
+)
+from benchhand_core.tools.record_write_decision import answer, decision_site
+
+__all__ = ["TOOL", "record_write_exploration_body"]
+
+TOOL = "record.write_exploration"
+_AGAIN = "Call again once the finding is resolved: change the arguments, or read the exploration's files again"
+
+
+def _round(arguments: Arguments) -> Round:
+    if arguments.round is None or arguments.exploration is None:
+        raise TypeError("a round write has the exploration and round its contract requires")
+    return arguments.round
+
+
+def _write(site: DecisionSite, arguments: Arguments, today: datetime.date) -> Written:
+    if arguments.action is Action.create:
+        if arguments.title is None:
+            raise TypeError("a new exploration has the title its contract requires")
+        new = NewExploration(arguments.op_id, arguments.title, arguments.question, arguments.scale)
+        return create_exploration(site, new)
+    content = _round(arguments)
+    exploration = arguments.exploration or ""
+    sketches = arguments.sketches or ()
+    if arguments.action is Action.add_round:
+        fates = arguments.fates or ()
+        return add_round(site, NewRound(arguments.op_id, exploration, content, today, fates, sketches))
+    if arguments.number is None or arguments.sha256 is None:
+        raise TypeError("a round update has the number and sha256 its contract requires")
+    change = RoundChange(arguments.op_id, exploration, arguments.number, arguments.sha256, content, sketches)
+    return update_round(site, change)
+
+
+def record_write_exploration_body(
+    session: ProjectSession | None = None, today: Callable[[], datetime.date] = datetime.date.today
+) -> ToolBody:
+    """The body of ``record.write_exploration``, dating a new round with the day ``today`` gives; a session's folder
+    that holds another project or worktree than ``session`` bound is ``project.stale_open``."""
+
+    def body(call: CallState) -> Envelope:
+        arguments = call.input
+        if not isinstance(arguments, Arguments):
+            raise TypeError("record.write_exploration runs only on its validated arguments")
+        site = decision_site(call.context.project_root, session)
+        if not isinstance(site, DecisionSite):
+            return answer(Written(None, (site,)), TOOL, _AGAIN)
+        return answer(_write(site, arguments, today()), TOOL, _AGAIN)
+
+    return body

@@ -128,6 +128,7 @@ BUILT_SEED_RESULTS = {
     "record.validate": ("ok", []),
     # the seeded project holds design/, the prototype's layout, and the decision tools write a v8 project's decisions/
     "record.write_decision": ("error", ["decision.no_project"]),
+    "record.write_exploration": ("error", ["decision.no_project"]),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
     "sdk.describe": ("ok", []),
     # The v8 version tools stop at the inspection of the seeded project, the prototype's layout (C-33), before they

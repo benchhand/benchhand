@@ -112,6 +112,7 @@ from benchhand_contracts.models.store.intent_schema import GitHead, IntentRecord
 from benchhand_contracts.models.store.result_schema import (
     DecisionReply,
     Direction,
+    ExplorationReply,
     Kind,
     PlanReply,
     RecoveredSlot,
@@ -120,6 +121,7 @@ from benchhand_contracts.models.store.result_schema import (
 from benchhand_contracts.models.store.slot_schema import SlotRecord
 
 from benchhand_core.project.decisions import decision_names, named, parsed, reply_of, slug_of_name
+from benchhand_core.project.explorations import round_reply
 from benchhand_core.project.faults import fault_hook, fault_point
 from benchhand_core.project.load import DECISIONS_DIR
 from benchhand_core.project.onepath import goal_kept
@@ -208,6 +210,7 @@ _RESULT_KIND = {
     PlanKind.restore: Kind.restore,
     PlanKind.decision_rename: Kind.decision,
     PlanKind.flow_loop_back: Kind.flow,
+    PlanKind.exploration_round: Kind.exploration,
 }
 _ABSENT = "absent"
 _STOPS = frozenset({CONFLICT, CROSS_DEVICE, PATH_OUTSIDE})
@@ -256,6 +259,8 @@ class Replayed:
     decision: DecisionReply | None = None
     stage: str | None = None
     """A flow loop back's stage once it finished, None for another plan or for the first stage."""
+    exploration: ExplorationReply | None = None
+    """An exploration round's reply once it finished on resume, None for another plan or on abort."""
     notes: tuple[Finding, ...] = field(default=(), kw_only=True)
     """The call's own warnings, such as a settlement's or a capture's, which aren't part of the plan's reply: a
     retry of the ``op_id`` gives the stored reply's ``findings`` and none of these."""
@@ -1085,6 +1090,7 @@ def _complete(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, directio
             recovered_omitted=0,
             decision=_decision(site, intent, direction),
             stage=_stage(site, intent, direction),
+            exploration=_exploration(site, intent, direction),
         ),
     )
     stored = write_result(site, result)
@@ -1140,6 +1146,25 @@ def _stage(site: PlanSite, intent: IntentRecord, direction: str) -> str | None:
     return None
 
 
+def _exploration(site: PlanSite, intent: IntentRecord, direction: str) -> ExplorationReply | None:
+    """An exploration round plan's reply on resume: the round it writes, read from the blob it installs
+    (:func:`~benchhand_core.project.explorations.round_reply`); None for another plan, and on abort, which writes no
+    round."""
+    if intent.kind is not PlanKind.exploration_round or direction != RESUME:
+        return None
+    repo = site.store.repo
+
+    def data(blob: str) -> bytes:
+        found = repo[pygit2.Oid(hex=blob)]
+        assert isinstance(found, pygit2.Blob)  # a plan's side is a blob id
+        return found.data
+
+    steps = [(entry.path, entry.expect == _ABSENT, entry.target) for entry in intent.plan]
+    return round_reply(
+        [(path, created, None if target == _ABSENT else data(target)) for path, created, target in steps]
+    )
+
+
 def _finish(
     site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, stored: ResultRecord
 ) -> Replayed | Finding:
@@ -1185,6 +1210,7 @@ def _reply(site: PlanSite, stored: ResultRecord) -> Replayed | Finding:
         stored.reply.to,
         stored.reply.decision,
         stored.reply.stage,
+        exploration=stored.reply.exploration,
     )
 
 
