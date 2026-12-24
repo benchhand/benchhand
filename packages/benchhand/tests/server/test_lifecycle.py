@@ -536,7 +536,7 @@ def test_a_call_whose_reply_is_still_being_written_holds_the_shutdown_and_the_ex
     and the shutdown waits on that call through its grace, with no cleanup and no exit; once the write ends the
     reply is on the wire, and the exit comes after it."""
     _held_reply(served)
-    in_flight = served.lifecycle.in_flight
+    assert served.lifecycle.in_flight == ("flow.guide",)
 
     served.stdin.close()
     served.clock.looked()
@@ -545,7 +545,6 @@ def test_a_call_whose_reply_is_still_being_written_holds_the_shutdown_and_the_ex
     reply = served.reply()
     assert served.exit.called.wait(WAIT_S)
 
-    assert in_flight == ("flow.guide",)
     assert not exited_early
     assert (reply["id"], reply["result"]["structuredContent"]["status"]) == (1, "ok")
     assert served.exit.events == ["written", "exit"]
