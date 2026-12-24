@@ -662,22 +662,21 @@ class _RemovingAfterParts(FakeKernel):
         return parts
 
 
-def test_an_assembly_file_gone_from_the_staged_source_after_the_parts_fails_the_build(tmp_path: Path) -> None:
-    """The lamp's assembly is split into assembly/lamp.toml, which the build read with its record. The file is gone
-    from the job's source once the parts built: the build still owes an assembly, so it sends no assemble stage and
+def test_an_assembly_file_gone_from_the_staged_source_after_the_parts_fails_the_build(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """The lamp's assembly.toml, which the build read with its record, is gone from the job's source once the parts
+    built, as a split assembly/*.toml would be: the build still owes an assembly, so it sends no assemble stage and
     fails with build.source_changed, never a parts-only success with a receipt."""
-    project = world(tmp_path, lamp=True)
-    (project.folder / "assembly").mkdir()
-    (project.folder / "assembly.toml").rename(project.folder / "assembly" / "lamp.toml")
-    version = saved(project.save("the lamp, its assembly split")).version
-    kernel = _RemovingAfterParts(gone="assembly/lamp.toml")
+    project, version, _ = lamp
+    kernel = _RemovingAfterParts(gone="assembly.toml")
 
     done = _built(project, version, kernel)
 
     assert kernel.assembles == []
     assert [row["state"] for row in done.rows] == ["built"] * len(LAMP_PARTS)
     assert [(finding.code, finding.path) for finding in done.errors] == [
-        ("build.source_changed", "source/assembly/lamp.toml")
+        ("build.source_changed", "source/assembly.toml")
     ]
     assert (done.failed, done.assembly) == (True, "not_run")
     assert not (done.job.folder / "receipt.json").exists()
