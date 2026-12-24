@@ -120,6 +120,8 @@ def provider_kit(tmp_path: Path, path: Path, root: Path) -> Kit:
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "fea-beam"
 STEP = FIXTURE / "part.step"
 FEATURES = FIXTURE / "features.json"
+LEVELS_MM = (5.0498, 3.3665, 2.2443, 1.4962, 0.9975)
+"""The fea-beam's five convergence levels: its bounding box's diagonal, 100.995 mm, over 20, then each over 1.5."""
 GROUPS = [
     {"id": 1, "role": "held", "feature": "fixed_end"},
     {"id": 2, "role": "loaded", "feature": "load_end"},

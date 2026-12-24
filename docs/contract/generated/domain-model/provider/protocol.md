@@ -366,23 +366,11 @@ Relationships in diagram 19:
 | CadAppDocumentExportOutput | composition via `meta` | CadAppDocumentMeta | 0..1 |
 | CadAppDocumentExportOutput | composition via `objects` | CadAppDocumentObject | 0..100000 |
 
-### 20. `SolverDensityInput`
+### 20. `HookResultBase`
 
-![Diagram 20 of provider/protocol, SolverDensityInput: the table below lists its relationships](protocol/solverdensityinput.svg)
+![Diagram 20 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/hookresultbase.svg)
 
 Relationships in diagram 20:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
-| SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
-| SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
-| SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
-
-### 21. `HookResultBase`
-
-![Diagram 21 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/hookresultbase.svg)
-
-Relationships in diagram 21:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -401,15 +389,14 @@ Relationships in diagram 21:
 | KernelInterferenceInput | composition via `pairs` | KernelInterferenceInput.pairs | 0..10000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelInterferenceInput | — |
 
-### 22. `KernelMassPropsOutput`
+### 21. `KernelMassPropsOutput`
 
-![Diagram 22 of provider/protocol, KernelMassPropsOutput: the table below lists its relationships](protocol/kernelmasspropsoutput.svg)
+![Diagram 21 of provider/protocol, KernelMassPropsOutput: the table below lists its relationships](protocol/kernelmasspropsoutput.svg)
 
-Relationships in diagram 22:
+Relationships in diagram 21:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
 | KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
 | KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
 | KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
@@ -418,15 +405,19 @@ Relationships in diagram 22:
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
 | SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..64 |
 | SolverMeshOutput | composition via `quality` | SolverMeshQuality | 0..1 |
+| SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
+| SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
+| SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
 
-### 23. `KernelSectionInput`
+### 22. `KernelPartDiagnostics`
 
-![Diagram 23 of provider/protocol, KernelSectionInput: the table below lists its relationships](protocol/kernelsectioninput.svg)
+![Diagram 22 of provider/protocol, KernelPartDiagnostics: the table below lists its relationships](protocol/kernelpartdiagnostics.svg)
 
-Relationships in diagram 23:
+Relationships in diagram 22:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
 | KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
@@ -435,17 +426,26 @@ Relationships in diagram 23:
 | KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
 | SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..64 |
 | SolverGroupMap | composition via `groups` | SolverGroup | 1..64 |
-| CliRunParams | composition via `input` | CliRunInput | 1 |
+| SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
+| SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
 
-### 24. `LogParams`
+### 23. `SolverSolveOutput`
 
-![Diagram 24 of provider/protocol, LogParams: the table below lists its relationships](protocol/logparams.svg)
+![Diagram 23 of provider/protocol, SolverSolveOutput: the table below lists its relationships](protocol/solversolveoutput.svg)
 
-Relationships in diagram 24:
+Relationships in diagram 23:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | KernelSweepRun | composition via `left_out` | KernelSweepFit | 0..10000 |
+| SolverSolveOutput | composition via `forces` | SolverForceCheck | 1..64 |
+| CliRunParams | composition via `input` | CliRunInput | 1 |
+
+### 24. `SolverElasticMaterial`
+
+![Diagram 24 of provider/protocol, SolverElasticMaterial: the table below lists its relationships](protocol/solverelasticmaterial.svg)
+
+Diagram 24 has no relationships.
 
 Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md), [`drawing/annotations`](../drawing/annotations.md), [`drawing/sheet`](../drawing/sheet.md), [`model/diff`](../model/diff.md), [`project/drawing`](../project/drawing.md), [`project/shared`](../project/shared.md), [`provider/freecad-job`](freecad-job.md).
 
@@ -2042,9 +2042,205 @@ What a `cad-app/document-export` result carries in `output`: the document's obje
 | `meta` | `CadAppDocumentMeta` | no | What the document says of itself. The FreeCAD provider always reads it back; it is optional so that a result of 2.2.0, which had none, still validates, and the core's expected tree always has it, so a result without it doesn't match |
 | `objects` | `CadAppDocumentObject[0..100000]` | yes |  |
 
-### `SolverDensityInput`
+### `Artifact`
 
 In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `AbsPath` | yes |  |
+| `mediaType` | `string` | yes |  |
+| `role` | `string` | yes |  |
+| `bytes` | `integer` | yes |  |
+| `sha256` | `Sha256` | yes |  |
+
+### `HookResultBase`
+
+In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `coverage` | `Coverage` | yes |  |
+| `artifacts` | `Artifact[]` | yes |  |
+| `nondeterministic` | `boolean` | no |  |
+| `output` | `object` | no |  |
+
+### `Coverage`
+
+In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `enum pass\|fail\|unknown` | yes |  |
+| `reason` | `string` | no |  |
+
+### `InitializeParams`
+
+In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `protocolVersion` | `ProtocolVersion` | yes |  |
+| `minProtocolVersion` | `ProtocolVersion` | no |  |
+| `host` | `object` | yes |  |
+| `capabilities` | `object` | yes |  |
+| `limits` | `Limits` | yes |  |
+| `projectRoot` | `AbsPath` | no |  |
+
+### `InitializeParams.host`
+
+In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `const benchhand` | yes |  |
+| `version` | `string` | yes |  |
+
+### `InitializeParams.capabilities`
+
+In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `hooks` | `HookKind[]` | yes |  |
+| `features` | `FeatureName[]` | yes |  |
+
+### `KernelExportInput`
+
+In diagram 20.
+
+What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `parts` | `object[1..5000]` | yes |  |
+| `formats` | `KernelExportFormat = stl\|3mf[1..2]` | yes |  |
+| `outputs` | `object[1..10000]` | yes | Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069) |
+
+### `KernelExportInput.parts`
+
+In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `colour` | `string` | no | sRGB #RRGGBB |
+| `material` | `string` | no |  |
+| `rotation` | `ProjectRotation` | no | The part's print orientation, its `[hints.fdm]` orientation (design-v8.7 §6 FDM, M3.20a): the STL's corners are turned by it about the origin, and the 3MF keeps the part's mesh as modelled with the rotation as its one build item's transform. Absent, the part is exported as modelled. A rotation about an axis of no length is refused with `kernel.export_failed` |
+
+### `KernelExportInput.outputs`
+
+In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `format` | `KernelExportFormat = stl\|3mf` | yes |  |
+| `path` | `KernelAbsPath` | yes |  |
+
+### `KernelInterferenceInput`
+
+In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const interference` | yes |  |
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `occurrences` | `KernelInterferenceOccurrence[2..5000]` | yes | The placed occurrences to check |
+| `pairs` | `object[0..10000]` | no | The pairs to check, by occurrence; absent checks every pair |
+
+### `KernelInterferenceOccurrence`
+
+In diagram 20.
+
+One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `occurrence` | `KernelInstancePath` | yes |  |
+| `pn` | `KernelPartNumber` | yes |  |
+| `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
+
+### `KernelInterferenceInput.pairs`
+
+In diagram 20.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `a` | `KernelInstancePath` | yes |  |
+| `b` | `KernelInstancePath` | yes |  |
+
+### `KernelMassPropsOutput`
+
+In diagram 21.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const mass_props` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelMassPropsOutput.values`
+
+In diagram 21.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `parts` | `object[0..5000]` | yes |  |
+
+### `KernelMassPropsOutput.values.parts`
+
+In diagram 21.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `volume_mm3` | `number` | yes |  |
+| `mass_g` | `number` | no | Absent when the part has no density |
+| `centre_mm` | `number[3]` | yes |  |
+
+### `SolverMeshOutput`
+
+In diagram 21.
+
+What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node, as `fea.load_unapplied`, before it reads the group map.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `gmshVersion` | `string` | yes | The gmsh version that wrote the mesh |
+| `order` | `integer` | yes |  |
+| `nodes` | `integer` | yes | The nodes of the mesh |
+| `elements` | `integer` | yes | The volume elements of the mesh |
+| `groups` | `SolverGroupCount[1..64]` | yes | One count per requested group, in the request's order |
+| `quality` | `SolverMeshQuality` | no | The shape of the volume elements. Two runs of one request on one gmsh give the same counts, groups and quality |
+
+### `SolverGroupCount`
+
+In diagram 21.
+
+How many nodes and volume elements one group holds
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `SolverGroupId` | yes |  |
+| `nodes` | `integer` | yes |  |
+| `elements` | `integer` | yes |  |
+
+### `SolverMeshQuality`
+
+In diagram 21.
+
+The shape quality of a mesh's volume elements, by the mean ratio of each element's four corner nodes: 12 (3 V)^(2/3) over the sum of the squares of its six edges. It is 1 for a regular tetrahedron and falls toward 0 as the element flattens.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `worst` | `number` | yes | The lowest mean ratio of any volume element |
+| `mean` | `number` | yes | The mean of the elements' mean ratios |
+
+### `SolverDensityInput`
+
+In diagram 21.
 
 What a `solver/density` request carries in `input`: the core's own verified copy of a mesh and its group map, the material, one or more load cases in terms of the map's groups, and the run's targets. The provider returns a density field and never a solid or a check result. The host checks `input` against this definition before it sends the request, and refuses a `field` that isn't a plain path beneath the request's `outDir`.
 
@@ -2061,20 +2257,9 @@ What a `solver/density` request carries in `input`: the core's own verified copy
 | `maxIterations` | `integer` | yes | The iteration limit, at most 200 |
 | `field` | `AbsPath` | yes | Where the provider writes the density field, a VTU file with one value per element, under `outDir`. Its artifact role is `density-field` |
 
-### `SolverElasticMaterial`
-
-In diagram 20.
-
-The isotropic, linear elastic data of the design space, from the part's material
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `eMpa` | `number` | yes | Young's modulus in MPa |
-| `nu` | `number` | yes | Poisson's ratio, from 0 up to but not including 0.5 |
-
 ### `SolverDensityCase`
 
-In diagram 20.
+In diagram 21.
 
 One load case in terms of the group map: the groups held, and a force on each loaded group, in N and in the part's frame
 
@@ -2086,7 +2271,7 @@ One load case in terms of the group map: the groups held, and a force on each lo
 
 ### `SolverDensityLoad`
 
-In diagram 20.
+In diagram 21.
 
 A total force on one group of nodes, spread evenly over them
 
@@ -2095,205 +2280,9 @@ A total force on one group of nodes, spread evenly over them
 | `group` | `SolverGroupId` | yes |  |
 | `forceN` | `SolverVec3` | yes |  |
 
-### `Artifact`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `path` | `AbsPath` | yes |  |
-| `mediaType` | `string` | yes |  |
-| `role` | `string` | yes |  |
-| `bytes` | `integer` | yes |  |
-| `sha256` | `Sha256` | yes |  |
-
-### `HookResultBase`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `coverage` | `Coverage` | yes |  |
-| `artifacts` | `Artifact[]` | yes |  |
-| `nondeterministic` | `boolean` | no |  |
-| `output` | `object` | no |  |
-
-### `Coverage`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `status` | `enum pass\|fail\|unknown` | yes |  |
-| `reason` | `string` | no |  |
-
-### `InitializeParams`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `protocolVersion` | `ProtocolVersion` | yes |  |
-| `minProtocolVersion` | `ProtocolVersion` | no |  |
-| `host` | `object` | yes |  |
-| `capabilities` | `object` | yes |  |
-| `limits` | `Limits` | yes |  |
-| `projectRoot` | `AbsPath` | no |  |
-
-### `InitializeParams.host`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `name` | `const benchhand` | yes |  |
-| `version` | `string` | yes |  |
-
-### `InitializeParams.capabilities`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `hooks` | `HookKind[]` | yes |  |
-| `features` | `FeatureName[]` | yes |  |
-
-### `KernelExportInput`
-
-In diagram 21.
-
-What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `parts` | `object[1..5000]` | yes |  |
-| `formats` | `KernelExportFormat = stl\|3mf[1..2]` | yes |  |
-| `outputs` | `object[1..10000]` | yes | Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069) |
-
-### `KernelExportInput.parts`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `colour` | `string` | no | sRGB #RRGGBB |
-| `material` | `string` | no |  |
-| `rotation` | `ProjectRotation` | no | The part's print orientation, its `[hints.fdm]` orientation (design-v8.7 §6 FDM, M3.20a): the STL's corners are turned by it about the origin, and the 3MF keeps the part's mesh as modelled with the rotation as its one build item's transform. Absent, the part is exported as modelled. A rotation about an axis of no length is refused with `kernel.export_failed` |
-
-### `KernelExportInput.outputs`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `format` | `KernelExportFormat = stl\|3mf` | yes |  |
-| `path` | `KernelAbsPath` | yes |  |
-
-### `KernelInterferenceInput`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const interference` | yes |  |
-| `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `occurrences` | `KernelInterferenceOccurrence[2..5000]` | yes | The placed occurrences to check |
-| `pairs` | `object[0..10000]` | no | The pairs to check, by occurrence; absent checks every pair |
-
-### `KernelInterferenceOccurrence`
-
-In diagram 21.
-
-One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `occurrence` | `KernelInstancePath` | yes |  |
-| `pn` | `KernelPartNumber` | yes |  |
-| `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
-
-### `KernelInterferenceInput.pairs`
-
-In diagram 21.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `a` | `KernelInstancePath` | yes |  |
-| `b` | `KernelInstancePath` | yes |  |
-
-### `KernelMassPropsOutput`
-
-In diagram 22.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const mass_props` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `values` | `object` | yes |  |
-
-### `KernelMassPropsOutput.values`
-
-In diagram 22.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `parts` | `object[0..5000]` | yes |  |
-
-### `KernelMassPropsOutput.values.parts`
-
-In diagram 22.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `volume_mm3` | `number` | yes |  |
-| `mass_g` | `number` | no | Absent when the part has no density |
-| `centre_mm` | `number[3]` | yes |  |
-
-### `SolverMeshOutput`
-
-In diagram 22.
-
-What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node, as `fea.load_unapplied`, before it reads the group map.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `gmshVersion` | `string` | yes | The gmsh version that wrote the mesh |
-| `order` | `integer` | yes |  |
-| `nodes` | `integer` | yes | The nodes of the mesh |
-| `elements` | `integer` | yes | The volume elements of the mesh |
-| `groups` | `SolverGroupCount[1..64]` | yes | One count per requested group, in the request's order |
-| `quality` | `SolverMeshQuality` | no | The shape of the volume elements. Two runs of one request on one gmsh give the same counts, groups and quality |
-
-### `SolverGroupCount`
-
-In diagram 22.
-
-How many nodes and volume elements one group holds
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `SolverGroupId` | yes |  |
-| `nodes` | `integer` | yes |  |
-| `elements` | `integer` | yes |  |
-
-### `SolverMeshQuality`
-
-In diagram 22.
-
-The shape quality of a mesh's volume elements, by the mean ratio of each element's four corner nodes: 12 (3 V)^(2/3) over the sum of the squares of its six edges. It is 1 for a regular tetrahedron and falls toward 0 as the element flattens.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `worst` | `number` | yes | The lowest mean ratio of any volume element |
-| `mean` | `number` | yes | The mean of the elements' mean ratios |
-
 ### `KernelSweepFit`
 
-In diagram 22.
+In diagram 21.
 
 A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
 
@@ -2308,7 +2297,7 @@ A `fit` or `contact` interface between the occurrences `a` and `b`. Where its re
 
 ### `KernelSweepFit.a_region`
 
-In diagram 22.
+In diagram 21.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2317,7 +2306,7 @@ In diagram 22.
 
 ### `KernelSweepFit.b_region`
 
-In diagram 22.
+In diagram 21.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2349,19 +2338,9 @@ In diagram 22.
 | `file` | `string` | no | The file, relative to the project root |
 | `line` | `integer` | no |  |
 
-### `HookParamsBase`
-
-In diagram 22.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `projectRoot` | `AbsPath` | yes |  |
-| `outDir` | `AbsPath` | yes |  |
-| `input` | `object` | yes |  |
-
 ### `KernelSectionInput`
 
-In diagram 23.
+In diagram 22.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2373,7 +2352,7 @@ In diagram 23.
 
 ### `KernelSectionInput.plane`
 
-In diagram 23.
+In diagram 22.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2382,7 +2361,7 @@ In diagram 23.
 
 ### `KernelMassPropsInput`
 
-In diagram 23.
+In diagram 22.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2393,7 +2372,7 @@ In diagram 23.
 
 ### `KernelMassPropsInput.densities`
 
-In diagram 23.
+In diagram 22.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2402,7 +2381,7 @@ In diagram 23.
 
 ### `SolverMeshInput`
 
-In diagram 23.
+In diagram 22.
 
 What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap` that isn't a plain path beneath the request's `outDir`. The provider refuses with `invalid-params`, before it writes anything, a `mesh` and `groupMap` that name one file, and either of them that names `step` or `features`, each compared by what it names on disk, not by its spelling, and it meshes one copy of `step` that it reads once. A feature with a witness point on no face of the STEP, on more than one, or on one face whose outward normal there isn't the patch's normal, resolves to no face, and is a `fail` with no `output`, as `fea.feature_unknown`. A mesh that gmsh refuses is a `fail` with no `output`, as `fea.mesh_failed`, and so is a mesh where no volume element has a face on the faces of a `loaded` group, as `fea.load_unapplied`: its force would reach no node of the volume. Each such `fail` is the hook's, never a check's: the `fea.strength` and `fea.stiffness` results of the load case are `unknown` with the same code and no `measured`.
 
@@ -2418,7 +2397,7 @@ What a `solver/mesh` request carries in `input`: one design space to mesh, with 
 
 ### `SolverGroupRequest`
 
-In diagram 23.
+In diagram 22.
 
 One group to mark: the faces of one feature, under an id the core chose
 
@@ -2430,7 +2409,7 @@ One group to mark: the faces of one feature, under an id the core chose
 
 ### `SolverGroupMap`
 
-In diagram 23.
+In diagram 22.
 
 The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: which nodes and volume elements belong to each group. The core checks it against the mesh and passes its own copy to `solver/density`. `topopt-scikit` refuses a request with `invalid-params` when a group id of the request isn't in the map, when a node or element id of the map isn't in the mesh, or when the mesh's digest isn't `meshSha256`.
 
@@ -2441,7 +2420,7 @@ The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: w
 
 ### `SolverGroup`
 
-In diagram 23.
+In diagram 22.
 
 One group: the nodes on its faces, and the volume elements that own a face of it
 
@@ -2452,6 +2431,62 @@ One group: the nodes on its faces, and the volume elements that own a face of it
 | `feature` | `SolverFeatureId` | yes |  |
 | `nodes` | `SolverMeshId[]` | yes |  |
 | `elements` | `SolverMeshId[]` | yes |  |
+
+### `SolverSolveInput`
+
+In diagram 22.
+
+What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck for one linear static step, with the part isotropic and linear elastic, every node of each `held` group fixed in every direction, and each force spread evenly over the area of its group's faces. It runs ccx once and reads back the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each loaded group's nodes. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map of another mesh, or one that names a node or element the mesh lacks, a `held` id that isn't a `held` group of the map, and a force on a group that isn't a `loaded` group of the map, or on one group twice.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `mesh` | `AbsPath` | yes | The core's copy of the mesh, a gmsh MSH 4.1 ASCII file of tetrahedra of one order |
+| `meshSha256` | `Sha256` | yes | The digest of that copy, which the group map's `meshSha256` must equal |
+| `groupMap` | `AbsPath` | yes | The core's copy of the group map |
+| `material` | `SolverElasticMaterial` | yes |  |
+| `held` | `SolverGroupId[1..64]` | yes | The groups whose nodes are fixed in every direction. At least one, or the part is free to move |
+| `forces` | `SolverSolveForce[1..64]` | yes | The forces of the load case, one per loaded group |
+| `excludeMm` | `number` | yes | The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5 |
+
+### `SolverSolveForce`
+
+In diagram 22.
+
+A total force in N, in the part's frame, spread evenly over the area of one group's faces as a uniform traction
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `group` | `SolverGroupId` | yes |  |
+| `forceN` | `SolverVec3` | yes |  |
+
+### `SolverForceCheck`
+
+In diagram 23.
+
+A force against what ccx took of it: the force of the request and the sum of the forces ccx gives at its group's nodes, both in N
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `group` | `SolverGroupId` | yes |  |
+| `appliedN` | `SolverVec3` | yes |  |
+| `resultantN` | `SolverVec3` | yes |  |
+
+### `SolverSolveOutput`
+
+In diagram 23.
+
+What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own. The loads check first (design-v8.7 §6, C-05). Each force's resultant must lie within 0.1 % of its force, and the reaction must balance the forces' sum within 0.1 % of the sum of their magnitudes. A solve that fails either check, or that gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress over the nodes outside the zone when any node lies outside it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `ccxVersion` | `string` | yes | The CalculiX version that solved the deck |
+| `nodes` | `integer` | yes | The nodes of the mesh's volume elements, which the deck holds |
+| `code` | `SolverSolveCode = fea.load_mismatch` | no | Present only when the loads don't check |
+| `forces` | `SolverForceCheck[1..64]` | yes | One check per force, in the request's order |
+| `reactionN` | `SolverVec3` | yes | The sum of the forces ccx gives at the held nodes in N, which balances the forces' sum when the solve kept its loads |
+| `maxDisplacementMm` | `number` | no | The largest displacement of any node in mm |
+| `maxVonMisesMpa` | `number` | no | The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes |
+| `nodesOutsideZone` | `integer` | yes | The nodes farther than `excludeMm` from every face of the held and loaded groups |
 
 ### `CliRunInput`
 
@@ -2471,6 +2506,16 @@ In diagram 23.
 | `projectRoot` | `AbsPath` | yes |  |
 | `outDir` | `AbsPath` | yes |  |
 | `input` | `CliRunInput` | yes |  |
+
+### `HookParamsBase`
+
+In diagram 23.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `object` | yes |  |
 
 ### `CancelParams`
 
@@ -2493,7 +2538,7 @@ In diagram 23.
 
 ### `LogParams`
 
-In diagram 24.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2503,7 +2548,7 @@ In diagram 24.
 
 ### `KernelBuildPart`
 
-In diagram 24.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2516,7 +2561,7 @@ In diagram 24.
 
 ### `KernelBuildPartResult`
 
-In diagram 24.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2527,7 +2572,7 @@ In diagram 24.
 
 ### `KernelSweepRun`
 
-In diagram 24.
+In diagram 23.
 
 What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
 
@@ -2542,7 +2587,7 @@ What every swept side records: the joint and side, the unit of its travel, the l
 
 ### `SolverDensityOutput`
 
-In diagram 24.
+In diagram 23.
 
 What a `solver/density` result carries in `output`. A converged run has no code. A run that reached the iteration limit has `topopt.not_converged` and its field. A refusal has `topopt.no_support` or `topopt.cases_unsupported` and no run figures, and no field is written. The host holds one rule the schema can't, because it joins `output` with the artifacts: a run with figures lists a verified artifact at the input's `field` with role `density-field`. The record beside the field, with the version, the part, the load cases and the keep set, is the core's.
 
@@ -2555,6 +2600,17 @@ What a `solver/density` result carries in `output`. A converged run has no code.
 | `achievedVolumeFraction` | `number` | no | The share of the design space's volume the field keeps, from 0 to 1 |
 | `elements` | `integer` | no | The values in the field, one per volume element of the mesh |
 | `libraryVersion` | `string` | yes | The scikit-topt version that ran |
+
+### `SolverElasticMaterial`
+
+In diagram 24.
+
+The isotropic, linear elastic data of the design space, from the part's material
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `eMpa` | `number` | yes | Young's modulus in MPa |
+| `nu` | `number` | yes | Poisson's ratio, from 0 up to but not including 0.5 |
 
 ## Enums
 
@@ -2576,6 +2632,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `KernelRefusalCode` | `kernel.query_invalid`, `kernel.input_missing`, `kernel.input_unreadable`, `kernel.input_too_large`, `kernel.geometry_mismatch` | The code of an inspection the provider refused |
 | `SolverGroupRole` | `held`, `loaded`, `keep` | What a group of faces is for. held: fixed in every direction. loaded: carries a force. keep: stays solid in the topology run |
 | `SolverDensityCode` | `topopt.not_converged`, `topopt.no_support`, `topopt.cases_unsupported` | The code of a run that isn't a plain converged run. `topopt.not_converged` keeps its field. The other two are refusals before any iteration |
+| `SolverSolveCode` | `fea.load_mismatch` | fea.load_mismatch: a force's resultant or the reaction is off, or a nonzero force moved nothing |
 | `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `solver/mesh`, `solver/density`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
 | `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `joint_sweep`, `mount_distance`, `step_query`, `diff`, `draw_sheet` |  |

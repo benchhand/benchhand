@@ -2623,6 +2623,48 @@ class SolverDensityOutput(ContractModel):
     """
 
 
+class SolverSolveForce(ContractModel):
+    """
+    A total force in N, in the part's frame, spread evenly over the area of one group's faces as a uniform traction
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    group: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+    force_n: Annotated[list[float], Field(alias="forceN", max_length=3, min_length=3)]
+    """
+    A vector [x, y, z]
+    """
+
+
+class SolverForceCheck(ContractModel):
+    """
+    A force against what ccx took of it: the force of the request and the sum of the forces ccx gives at its group's nodes, both in N
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    group: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+    applied_n: Annotated[list[float], Field(alias="appliedN", max_length=3, min_length=3)]
+    """
+    A vector [x, y, z]
+    """
+    resultant_n: Annotated[list[float], Field(alias="resultantN", max_length=3, min_length=3)]
+    """
+    A vector [x, y, z]
+    """
+
+
 class CollisionCheckParams(RootModel[HookParamsBase]):
     root: HookParamsBase
 
@@ -3440,6 +3482,97 @@ class SolverDensityCase(ContractModel):
     At least one group, or the case has no support (`topopt.no_support`)
     """
     loads: Annotated[list[SolverDensityLoad], Field(max_length=64, min_length=1)]
+
+
+class SolverSolveInput(ContractModel):
+    """
+    What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck
+    for one linear static step, with the part isotropic and linear elastic, every node of each `held` group fixed in
+    every direction, and each force spread evenly over the area of its group's faces. It runs ccx once and reads back
+    the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each
+    loaded group's nodes. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`,
+    a group map of another mesh, or one that names a node or element the mesh lacks, a `held` id that isn't a `held`
+    group of the map, and a force on a group that isn't a `loaded` group of the map, or on one group twice.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    mesh: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    The core's copy of the mesh, a gmsh MSH 4.1 ASCII file of tetrahedra of one order
+    """
+    mesh_sha256: Annotated[str, Field(alias="meshSha256", pattern="^[0-9a-f]{64}$")]
+    """
+    The digest of that copy, which the group map's `meshSha256` must equal
+    """
+    group_map: Annotated[str, Field(alias="groupMap", min_length=2, pattern="^/")]
+    """
+    The core's copy of the group map
+    """
+    material: SolverElasticMaterial
+    held: Annotated[list[SolverGroupId], Field(max_length=64, min_length=1)]
+    """
+    The groups whose nodes are fixed in every direction. At least one, or the part is free to move
+    """
+    forces: Annotated[list[SolverSolveForce], Field(max_length=64, min_length=1)]
+    """
+    The forces of the load case, one per loaded group
+    """
+    exclude_mm: Annotated[float, Field(alias="excludeMm", gt=0.0)]
+    """
+    The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5
+    """
+
+
+class SolverSolveOutput(ContractModel):
+    """
+    What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.
+    The loads check first (design-v8.7 §6, C-05). Each force's resultant must lie within 0.1 % of its force, and the
+    reaction must balance the forces' sum within 0.1 % of the sum of their magnitudes. A solve that fails either
+    check, or that gives no displacement or no stress under a nonzero force, as a solver that drops the loads does,
+    has the code `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other
+    solve has the largest displacement, and the largest von Mises stress over the nodes outside the zone when any
+    node lies outside it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    ccx_version: Annotated[str, Field(alias="ccxVersion", max_length=32, min_length=1)]
+    """
+    The CalculiX version that solved the deck
+    """
+    nodes: Annotated[int, Field(ge=1)]
+    """
+    The nodes of the mesh's volume elements, which the deck holds
+    """
+    code: Literal["fea.load_mismatch"] | None = None
+    """
+    Present only when the loads don't check
+    """
+    forces: Annotated[list[SolverForceCheck], Field(max_length=64, min_length=1)]
+    """
+    One check per force, in the request's order
+    """
+    reaction_n: Annotated[list[float], Field(alias="reactionN", max_length=3, min_length=3)]
+    """
+    The sum of the forces ccx gives at the held nodes in N, which balances the forces' sum when the solve kept its loads
+    """
+    max_displacement_mm: Annotated[float | None, Field(alias="maxDisplacementMm", ge=0.0)] = None
+    """
+    The largest displacement of any node in mm
+    """
+    max_von_mises_mpa: Annotated[float | None, Field(alias="maxVonMisesMpa", ge=0.0)] = None
+    """
+    The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes
+    """
+    nodes_outside_zone: Annotated[int, Field(alias="nodesOutsideZone", ge=0)]
+    """
+    The nodes farther than `excludeMm` from every face of the held and loaded groups
+    """
 
 
 class InitializeResult(ContractModel):

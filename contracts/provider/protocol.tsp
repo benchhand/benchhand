@@ -22,6 +22,7 @@ import "./protocol/cad-app/document-export.tsp";
 import "./protocol/solver/hooks.tsp";
 import "./protocol/solver/mesh.tsp";
 import "./protocol/solver/density.tsp";
+import "./protocol/solver/solve.tsp";
 import "./protocol/hooks.tsp";
 import "./protocol/cli/run.tsp";
 import "./protocol/messages.tsp";
@@ -44,6 +45,13 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "2.11.0",
+      note: """
+        `provider/protocol.schema.json` 2.11.0 adds what a `solver/solve` request carries in `input` and its result in `output` (design-v8.7 §6 Static analysis; M3.16, bead `bhn-ni4ib.17`): `SolverSolveInput`, the core's copy of a mesh and its group map, the material, the `held` groups, the `forces`, each a `SolverSolveForce` spread evenly over the area of its group's faces, and `excludeMm`; and `SolverSolveOutput`, with the ccx version, the node count, one `SolverForceCheck` per force, the reaction, the nodes outside the zone, and the largest displacement and the largest von Mises stress outside the zone. A solve whose loads don't check has the code `fea.load_mismatch` (`SolverSolveCode`) and neither value. `SolverSolveParams` and `SolverSolveResult` are unchanged: the definitions are what `input` and `output` carry, so the change is additive.
+        Migration note: none: a request or result that 2.10.0 accepted still validates.
+        """,
+    },
     #{
       version: "2.10.0",
       note: """
@@ -187,7 +195,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.10.0")
+@extension("x-version", "2.11.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
