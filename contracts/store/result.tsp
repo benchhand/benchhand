@@ -65,7 +65,12 @@ model ResultRecord {
   plan_id: string;
 
   at: ResultTimestamp;
-  reply: PlanReply | DecisionReply | UndeterminedReply | ExplorationReply | UndeterminedExplorationReply;
+  reply:
+    | PlanReply
+    | DecisionReply
+    | UndeterminedReply
+    | ExplorationReply
+    | UndeterminedExplorationReply;
 }
 
 /** A decision write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: decision is the decision it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes, the new file's kept name and the slot of the file it replaced, sorted. A retry of its op_id is refused, never run again */

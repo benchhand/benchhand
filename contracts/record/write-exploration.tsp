@@ -224,10 +224,16 @@ model RecordWriteExplorationPayload {
     round: #{
       title: "Clamp study",
       stage: "concept",
-      concepts: #[#{ id: "clamp-collar", label: "Bought clamp collar", status: "open" }],
+      concepts: #[
+        #{ id: "clamp-collar", label: "Bought clamp collar", status: "open" }
+      ],
     },
-    fates: #[#{ id: "shaft-root", status: "dropped", reason: "Frost locks the pawl" }],
-    sketches: #[#{ concept: "clamp-collar", from: ".benchhand/tmp/collar.png" }],
+    fates: #[
+      #{ id: "shaft-root", status: "dropped", reason: "Frost locks the pawl" }
+    ],
+    sketches: #[
+      #{ concept: "clamp-collar", from: ".benchhand/tmp/collar.png" }
+    ],
   }
 );
 @@example(
