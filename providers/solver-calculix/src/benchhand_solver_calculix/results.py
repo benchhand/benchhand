@@ -61,17 +61,24 @@ def _values(line: str, width: int) -> tuple[int, tuple[float, ...]]:
 WIDTHS = {"DISP": 3, "STRESS": 6}
 
 
+def _opened(line: str, blocks: dict[str, dict[int, tuple[float, ...]]]) -> str | None:
+    """The name of the block the `` -4`` line ``line`` opens, when it is one ``WIDTHS`` reads, added to ``blocks``."""
+    words = line[3:].split()
+    name = words[0] if words else ""
+    if name in blocks:
+        raise ResultError(f"ccx's .frd file gives the {name} block twice")
+    if name not in WIDTHS:
+        return None
+    blocks[name] = {}
+    return name
+
+
 def _blocks(text: str) -> dict[str, dict[int, tuple[float, ...]]]:
     blocks: dict[str, dict[int, tuple[float, ...]]] = {}
     current: str | None = None
     for line in text.splitlines():
         if line.startswith(" -4"):
-            name = line[3:].split()[0] if line[3:].split() else ""
-            if name in blocks:
-                raise ResultError(f"ccx's .frd file gives the {name} block twice")
-            current = name if name in WIDTHS else None
-            if current is not None:
-                blocks[current] = {}
+            current = _opened(line, blocks)
         elif line.startswith(" -3"):
             current = None
         elif current is not None and line.startswith(" -1"):

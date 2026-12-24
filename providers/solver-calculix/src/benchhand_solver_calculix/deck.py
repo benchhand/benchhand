@@ -85,21 +85,26 @@ def volume_of(mesh: Msh) -> Volume:
     return Volume(kinds.pop(), {row[0]: row[1:] for block in blocks for row in block.rows})
 
 
-def boundary_faces(volume: Volume, elements: Iterable[int], nodes: frozenset[int]) -> list[Face]:
-    """The faces of ``elements`` whose corners are all in ``nodes`` and which no other element of ``volume``
-    shares, in a fixed order."""
-    candidates: dict[frozenset[int], Face] = {}
+def _candidates(volume: Volume, elements: Iterable[int], nodes: frozenset[int]) -> dict[frozenset[int], Face]:
+    """The faces of ``elements`` whose corners are all in ``nodes``, by their corners, in a fixed order."""
+    found: dict[frozenset[int], Face] = {}
     for element in sorted(elements):
         own = volume.elements[element]
         for face in FACES_OF_TETRAHEDRON:
-            corners = tuple(own[i] for i in face)
+            corners = (own[face[0]], own[face[1]], own[face[2]])
             if all(node in nodes for node in corners):
                 mids = tuple(own[i] for i in MIDS_OF_FACE[face]) if len(own) > 4 else ()
-                candidates[frozenset(corners)] = Face((corners[0], corners[1], corners[2]), mids)
+                found[frozenset(corners)] = Face(corners, mids)
+    return found
+
+
+def boundary_faces(volume: Volume, elements: Iterable[int], nodes: frozenset[int]) -> list[Face]:
+    """The faces of ``elements`` whose corners are all in ``nodes`` and which no other element of ``volume``
+    shares, in a fixed order."""
+    candidates = _candidates(volume, elements, nodes)
     owners = dict.fromkeys(candidates, 0)
     for own in volume.elements.values():
-        for face in FACES_OF_TETRAHEDRON:
-            key = frozenset(own[i] for i in face)
+        for key in (frozenset(own[i] for i in face) for face in FACES_OF_TETRAHEDRON):
             if key in owners:
                 owners[key] += 1
     return [face for key, face in candidates.items() if owners[key] == 1]
