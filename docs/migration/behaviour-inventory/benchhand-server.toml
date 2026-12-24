@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[[module]]
+path = "packages/benchhand/tests/server/test_lifecycle.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "new v8 test module, which reads the shipped flags.yaml for the chain's flag keys and builds a server edge: benchhand mcp's shutdown on a clock the test controls, a jobs.status queued on the job thread refused at the first signal through the shipped chain, and a reply still being written that holds the exit until it is on the wire (bhn-q4i2r, bhn-3ca0.speckit.implement.8); the flags.yaml path changes to flags.json"

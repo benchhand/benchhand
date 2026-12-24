@@ -8,7 +8,9 @@ that starts its own job: ``evidence.assess`` and ``version.seal``.
 ``start_thread`` starts ``run`` on a daemon thread. ``run`` returns the job's output, written atomically to the job's
 output file before the work counts as exited, and its exit status. Anything ``run`` raises ends the work with status
 1 and no output, logged. ``terminate`` sets the work's ``cancel`` event, which ``run`` may ask, and waits up to its
-grace for the work to end.
+grace for the work to end, plus the work's stop allowance: how long the work takes at most to stop once it sees the
+cancel, such as a build's provider request, which ends only after the provider's cancel grace and its group's kill
+(``kernel.build_stage.STOP_ALLOWANCE_S``).
 
 Work with a commit point, such as a seal's publishing rename, asks ``settle`` immediately before it: under the work's
 own lock it either finds a cancel the service accepted, and the work stops before its commit point, or settles the
@@ -23,6 +25,7 @@ import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from time import monotonic
 
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 
@@ -37,17 +40,24 @@ log = logging.getLogger("benchhand.jobs")
 
 WORK_FAILED = 1
 """The exit status of work that raised or gave no result."""
+_WAIT_POLL_S = 0.05
+"""How often ``terminate`` looks at its clock while it waits for the work to end."""
 
 Run = Callable[[], tuple[bytes | None, int]]
 
 
 class ThreadWork:
-    """One job's work on a thread. Its status is ``run``'s, or ``WORK_FAILED`` when ``run`` raised."""
+    """One job's work on a thread. Its status is ``run``'s, or ``WORK_FAILED`` when ``run`` raised.
+    ``stop_allowance_s`` is how long the work takes at most to end once it sees its cancel, beyond the grace."""
 
-    def __init__(self, identity: ProcessIdentity, output: Path, name: str) -> None:
+    def __init__(
+        self, identity: ProcessIdentity, output: Path, name: str, *, stop_allowance_s: float = 0.0
+    ) -> None:
         self._identity = identity
         self._output = output
         self._name = name
+        self._stop_allowance_s = stop_allowance_s
+        self._clock = monotonic
         self._done = threading.Event()
         self.cancel = threading.Event()
         """Set by ``accept_cancel`` and ``terminate``: the work may stop early when it asks it."""
@@ -103,21 +113,29 @@ class ThreadWork:
             return True
 
     def terminate(self, grace_seconds: float) -> int:
-        """Ask the work to stop, wait up to `grace_seconds` for it and return its status. Raises ``WaitTimedOut``
-        when it still runs, so the job stays tracked."""
+        """Ask the work to stop, wait up to `grace_seconds` plus its stop allowance for it, on the monotonic clock,
+        and return its status. Raises ``WaitTimedOut`` when it still runs then, so the job stays tracked."""
         self.cancel.set()
-        if not self._done.wait(grace_seconds):
-            raise WaitTimedOut(f"the job work {self._name} did not end")
+        due = self._clock() + grace_seconds + self._stop_allowance_s
+        while not self._done.is_set():
+            left = due - self._clock()
+            if left <= 0:
+                raise WaitTimedOut(f"the job work {self._name} did not end")
+            self._done.wait(min(_WAIT_POLL_S, left))
         return self._status
 
 
-def start_thread(launch: WorkLaunch, run: Callable[[ThreadWork], Run], name: str) -> ThreadWork:
+def start_thread(
+    launch: WorkLaunch, run: Callable[[ThreadWork], Run], name: str, *, stop_allowance_s: float = 0.0
+) -> ThreadWork:
     """Start the work `run(work)` gives on a thread named `name`, writing its output to `launch.output`. The work's
-    identity is this process's."""
+    identity is this process's; `stop_allowance_s` is its stop allowance."""
     pid = os.getpid()
     identity = process_identity(pid)
     if identity is None:
         raise RuntimeError("the process has no identity")
-    work = ThreadWork(ProcessIdentity(pid=pid, identity=identity), launch.output, name)
+    work = ThreadWork(
+        ProcessIdentity(pid=pid, identity=identity), launch.output, name, stop_allowance_s=stop_allowance_s
+    )
     work.start(run(work))
     return work

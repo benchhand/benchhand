@@ -127,12 +127,18 @@ def uncredited_build(
     call: CallState, jobs: JobServicePort, handle: JobHandle, kept: JobResult | None
 ) -> Envelope | None:
     """The ``error`` of a succeeded build whose job directory doesn't hold its evidence, None for any other job and
-    for a build whose evidence holds. ``kept`` is the job's kept result when the caller read it already."""
+    for a build whose evidence holds. ``kept`` is the job's kept result when the caller read it already. A read of the
+    kept result that the job thread refused at shutdown is the ``refused`` of the call, which didn't run, never a
+    missing evidence."""
     if handle.kind != PARENT_KIND or handle.status is not JobStatus.succeeded:
         return None
     if kept is None:
         try:
             delivered = jobs.run(lambda service: job_result(service, handle.job_id))
+        except JobServiceShuttingDown:
+            if call.descriptor is None:
+                raise TypeError("a tool body runs only on a call of a known tool") from None
+            return _shutting_down(call, call.descriptor.name)
         except JobServiceUnavailable:
             delivered = None
         kept = delivered.payload if isinstance(delivered, Delivered) else None

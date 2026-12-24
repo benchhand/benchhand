@@ -16,6 +16,7 @@ mcp``'s own wiring, with nothing injected, is ``packages/benchhand/tests/api/tes
 from __future__ import annotations
 
 import json
+import os
 import select
 import shutil
 import subprocess
@@ -30,12 +31,15 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.jobs import JobService
+from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Surface
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.providers import InputRoots, ProviderHost
+from benchhand_core.providers import InputRoots, ProviderHost, residency
+from benchhand_core.providers import deadlines as deadlines_module
+from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS, DeadlinePolicy, Deadlines
 from benchhand_core.providers.discovery import discover
 from benchhand_core.tools import thread_work
 from git_support import git
@@ -488,6 +492,110 @@ def test_a_cancel_accepted_after_the_checks_and_before_the_receipt_leaves_no_rec
     assert "build.cancelled" in _codes(result["payload"]["result"])
     assert (server.job_dir(job_id) / "checks.json").is_file()
     assert not (server.job_dir(job_id) / "receipt.json").exists()
+
+
+# ---- a cancel of a build whose provider ignores the protocol's cancel (PR #1227 review r1) ----------------------
+
+
+class ReadClock:
+    """A monotonic clock that moves only when the test moves it, and counts how often it was read."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.reads = 0
+        self._changed = threading.Condition()
+
+    def __call__(self) -> float:
+        with self._changed:
+            self.reads += 1
+            self._changed.notify_all()
+            return self.now
+
+    def advance(self, seconds: float) -> None:
+        with self._changed:
+            self.now += seconds
+
+    def looked(self, since: int, times: int = 2) -> bool:
+        """Whether the clock was read ``times`` more times than ``since``: its reader saw the current instant."""
+        with self._changed:
+            return self._changed.wait_for(lambda: self.reads >= since + times, WAIT_SECONDS)
+
+
+class ProviderClock:
+    """The clock of the provider host's timers, which the test moves, and the seconds each timer was armed for."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.armed: list[float] = []
+        self.made: list[Deadlines] = []
+
+    def deadlines(self, policy: DeadlinePolicy | None = None) -> Deadlines:
+        clock = self
+
+        class Armed(Deadlines):
+            def schedule(self, seconds: float, action: Callable[[], None]) -> deadlines_module.Timer:
+                clock.armed.append(seconds)
+                return super().schedule(seconds, action)
+
+        made = Armed(policy, clock=lambda: self.now)
+        self.made.append(made)
+        return made
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+        for each in self.made:
+            each.wake()
+
+
+def _group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_a_cancel_of_a_build_whose_provider_ignores_the_cancel_waits_for_the_group_kill_and_ends_cancelled(
+    tmp_path: Path, lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1227 review r1: the build's provider is inside its ``parts`` request and ignores the protocol's cancel.
+    ``jobs.cancel`` waits past the job service's grace, and past spec 004's 2 s one, while the request is still
+    pending and the provider runs on; once the provider's cancel grace runs out the host kills its group, the build
+    ends, and the cancel answers ``ok`` with the job ``cancelled``, with no provider process left. Both waits run
+    on clocks the test moves: the job work's stop and the provider host's timers."""
+    work_clock, provider_clock = ReadClock(), ProviderClock()
+    monkeypatch.setattr(thread_work, "monotonic", work_clock, raising=False)
+    monkeypatch.setattr(residency, "Deadlines", provider_clock.deadlines)
+    server = make_server(tmp_path, *lamp, wrong="deaf")
+    try:
+        job_id = server.build({"version": server.version})
+        marker: list[Path] = []
+        assert poll(lambda: marker.extend(server.job_dir(job_id).rglob("deaf.json")) or marker, WAIT_SECONDS)
+        inside = json.loads(marker[0].read_text())
+        reads = work_clock.reads
+        answers: list[dict[str, Any]] = []
+        cancel = threading.Thread(
+            target=lambda: answers.append(server.call("jobs.cancel", {"job_id": job_id})), daemon=True
+        )
+        cancel.start()
+        assert poll(lambda: CANCEL_GRACE_SECONDS in provider_clock.armed or answers, WAIT_SECONDS)
+        assert poll(lambda: work_clock.reads > reads or answers, WAIT_SECONDS)
+        assert answers == [], answers  # the cancel waits for the build's request
+
+        work_clock.advance(DEFAULT_GRACE_SECONDS)
+        assert work_clock.looked(work_clock.reads)
+        pending = (answers == [], _group_alive(inside["group"]))
+        provider_clock.advance(CANCEL_GRACE_SECONDS)
+        cancel.join(WAIT_SECONDS)
+        gone = poll(lambda: not _group_alive(inside["group"]), WAIT_SECONDS)
+    finally:
+        provider_clock.advance(WAIT_SECONDS * 100)  # every host timer is due, so the close never waits on one
+        server.close()
+
+    assert pending == (True, True)
+    [cancelled] = answers
+    assert (cancelled["status"], cancelled["payload"]["status"]) == ("ok", "cancelled"), cancelled
+    assert gone
 
 
 KILLED = """

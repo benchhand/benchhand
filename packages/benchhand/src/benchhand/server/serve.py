@@ -22,7 +22,8 @@ then runs the SDK's low-level ``Server`` over ``bounded_stdio_server``:
   interrupt it (FR-020).
 - **End.** End of input, SIGTERM, SIGINT or SIGHUP starts shutdown, which stops intake, lets running calls finish
   within ``server.shutdown_grace_s``, closes the job service and the provider hosts, and exits 0 by one exit
-  deadline (FR-006; ``benchhand.server.lifecycle``).
+  deadline (FR-006; ``benchhand.server.lifecycle``). A call counts as running until its answer is written, so a
+  reply the grace waits for is on the wire before the exit.
 - **Project.** Without ``--project`` the session starts unbound, and the root discovery of
   ``benchhand.server.session`` binds a client root or the working directory: after ``initialized`` it asks a
   client that advertised ``roots`` for them, again on ``notifications/roots/list_changed`` while unbound, and a
@@ -164,15 +165,15 @@ class _Handlers:
         number = self._lifecycle.admit(params.name)
         if number is None:
             raise MCPError(INTERNAL_ERROR, SHUTTING_DOWN)
-        try:
-            profile = ClientProfile.of(ctx.session)
-            self._discovery.start(profile)
-            await self._discovery.settled()
-            envelope = await anyio.to_thread.run_sync(
-                self._call, params.name, raw, profile, limiter=self._one_at_a_time
-            )
-        finally:
-            self._lifecycle.done(number)  # the worker can't outlive this: its wait is shielded
+        # The call counts in flight until its answer is on the wire, or it ended unanswered: a shutdown that waits
+        # for it never exits ahead of its reply (FR-006). The worker can't outlive the handler: its wait is shielded.
+        kept.on_settled(lambda: self._lifecycle.done(number))
+        profile = ClientProfile.of(ctx.session)
+        self._discovery.start(profile)
+        await self._discovery.settled()
+        envelope = await anyio.to_thread.run_sync(
+            self._call, params.name, raw, profile, limiter=self._one_at_a_time
+        )
         return _result(envelope)
 
     def _call(self, name: str, raw: bytes, profile: ClientProfile) -> Envelope:

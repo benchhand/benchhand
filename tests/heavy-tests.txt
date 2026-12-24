@@ -10,6 +10,7 @@
 # First list (2026-12-21): every function with a case of 1 s or more in `task test-durations` on main at 73d0ee86,
 # run with xdist on a loaded host. The seconds are the slowest case's; they are an upper bound for a CI runner's.
 packages/benchhand-contracts/tests/test_validation.py::test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_is_refused  # 2.2 s slowest of 1 case
+packages/benchhand-core/tests/api/test_build_tools.py::test_a_cancel_of_a_build_whose_provider_ignores_the_cancel_waits_for_the_group_kill_and_ends_cancelled  # 1.1 s slowest of 1 case, a lamp build through the real provider host and a provider process; needed for the build cancel's stop allowance, no faster form, heavy tier
 packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_carried_manifest_replaced_after_the_start_does_not_change_the_jobs_digest  # 2.5 s slowest of 1 case
 packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_digest_that_cannot_form_gives_the_same_findings_on_both_paths  # 2.2 s slowest of 2 cases
 packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_manifest_listing_over_200_packets_returns_pending_before_any_payload_is_read  # 1.4 s slowest of 2 cases
@@ -611,7 +612,7 @@ packages/benchhand/tests/api/test_provider_cli.py::test_mount_a_read_entry_is_in
 packages/benchhand/tests/api/test_provider_cli.py::test_mount_a_uv_providers_read_entry_builds_its_environment_and_runs_while_its_admin_entry_stays_refused  # 1.8 s slowest of 1 case
 packages/benchhand/tests/api/test_provider_cli.py::test_mount_the_exit_code_comes_from_the_shared_table  # 1.6 s slowest of 5 cases
 packages/benchhand/tests/api/test_server_lifecycle.py  # 19 s slowest, the forced stop and its restart: each test runs benchhand mcp, a provider and its helper as processes; needed for FR-006, no faster form, heavy tier
-packages/benchhand/tests/api/test_jobs_tools.py  # 11 s slowest, a dropped call and a reconnect over two server processes, and a cancel that holds the job thread through a 4 s TERM grace: each test runs benchhand mcp as processes; needed for FR-036 and FR-006, no faster form, heavy tier
+packages/benchhand/tests/api/test_jobs_tools.py  # 7.3 s slowest, a dropped call and a reconnect over two server processes, and a cancel that holds the job thread through the shipped 2 s TERM grace: each test runs benchhand mcp as processes; needed for FR-036 and FR-006, no faster form, heavy tier
 packages/benchhand/tests/server/test_job_thread.py::test_operations_from_max_in_flight_worker_threads_at_once_all_answer  # 1.1 s slowest of 1 case
 packages/benchhand/tests/test_cli_config.py::test_record_migrate_validates_its_copy_with_the_run_limits  # 1.2 s slowest of 1 case
 packages/benchhand/tests/test_cli_debug_call.py::test_debug_arguments_secret_absent  # 1.9 s slowest of 1 case

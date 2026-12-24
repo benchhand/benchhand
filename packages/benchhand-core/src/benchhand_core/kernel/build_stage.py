@@ -46,11 +46,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelPartStatus,
 )
 
+from benchhand_core.jobs.process import KILL_SECONDS
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.providers import ProviderFailure, ProviderHost
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
+from benchhand_core.providers.connection_waiters import STDERR_SETTLE_SECONDS
+from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS
 from benchhand_core.providers.findings import failure_finding
 from benchhand_core.providers.kernel_parameters import outdated_part_failure, outdated_parts
 from benchhand_core.record.finding import error
@@ -59,6 +62,7 @@ __all__ = [
     "GLB_ROLE",
     "REPLY_INVALID",
     "STEP_ROLE",
+    "STOP_ALLOWANCE_S",
     "HostPartsKernel",
     "KernelParts",
     "PartsKernel",
@@ -73,6 +77,11 @@ STEP_ROLE = "step"
 GLB_ROLE = "glb"
 _PARTS_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsOutput"
 _POLL_S = 0.25
+STOP_ALLOWANCE_S = _POLL_S + CANCEL_GRACE_SECONDS + KILL_SECONDS + STDERR_SETTLE_SECONDS
+"""The longest a stage's request takes to end once its build job is cancelled: one poll of the cancel, the
+protocol's cancel grace for a provider that doesn't stop, the bound of its group's kill, and the settle of its
+standard error (spec 010, FR-020). A build job's stop waits this long beyond the job service's grace
+(``tools.model_build``), and the server's exit deadline allows for it (``benchhand.server.lifecycle``)."""
 _ROLES = {
     "step": STEP_ROLE,
     "glb": GLB_ROLE,

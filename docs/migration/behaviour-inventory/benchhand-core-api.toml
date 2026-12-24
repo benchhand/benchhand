@@ -135,3 +135,10 @@ disposition = "port"
 bead = "M5.7b"
 slice = "M5.7b"
 reason = "new v8 test module, which reaches flow.migration_surface through middleware/test_build.py, which M5.7b edits: rc3's killed job service read through the real jobs.status and jobs.result, the long job interrupted with its rerun call and the short job's kept result (INV-16, bhn-ni4ib.8)"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_jobs_tools_shutdown.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "new v8 test module, which reaches flow.migration_surface through middleware/test_build.py, which M5.7b edits: a jobs.* call whose operation the job thread's closed queue refused at shutdown, and a succeeded build whose evidence read it refused, answered refused with jobs.shutting_down through the shipped chain (bhn-3ca0.speckit.implement.8)"

@@ -18,7 +18,9 @@ The job's output is a success report, the ``BuildPayload`` with the build's warn
 the report and the viewer, when every part built. A part that failed, was cancelled or wasn't run makes it a failure
 report: the same payload with an error per part that says why. A build stopped before any part was asked, such as
 ``build.version_unknown``, is a failure report of that finding alone. A cancel the job service accepts stops the
-build before its next kernel stage, and cancels the request of the stage in flight.
+build before its next kernel stage, and cancels the request of the stage in flight; the stop waits for that request
+beyond the service's grace, up to ``kernel.build_stage.STOP_ALLOWANCE_S``, the provider's cancel grace and its
+group's kill, so a cancel of a provider that ignores the protocol's cancel still ends ``cancelled``.
 
 A run with no job service refuses the call with ``build.job_unavailable``; a run with no provider host builds
 nothing and the job fails each part with the host's own ``provider.unselected``."""
@@ -39,6 +41,7 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.jobs import Refused, Replayed, WorkLaunch, start_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, build_version
+from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S
 from benchhand_core.kernel.jobs import parent_start
 from benchhand_core.middleware import (
     CallState,
@@ -78,7 +81,10 @@ class _Building:
 
     def launch(self, launch: WorkLaunch) -> ThreadWork:
         return start_thread(
-            launch, lambda work: lambda: self._context.run(self._run, work, launch.job_id), "model-build-job"
+            launch,
+            lambda work: lambda: self._context.run(self._run, work, launch.job_id),
+            "model-build-job",
+            stop_allowance_s=STOP_ALLOWANCE_S,
         )
 
     def _run(self, work: ThreadWork, job_id: str) -> tuple[bytes | None, int]:
