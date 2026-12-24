@@ -7,7 +7,21 @@ The static-analysis provider (design-v8.7 section 6, M3.14). It runs [gmsh](http
 | Entry | Result |
 | --- | --- |
 | `probe` (CLI) | Always `unknown`, for now. With both tools there in a version the provider accepts it says `fea.solver_unverified`: a version is what a program prints about itself, and nothing has yet asked either tool to mesh or solve, so the probe never says `pass`. Otherwise `fea.solver_missing` with the reason for each tool, or `fea.timeout` for a version read that passed its bound. The output holds each tool's self-reported version (`reportedVersion`, `versionSource: "self-reported"`), the sha256 of the file that was run, where it was found, the environment key, `verified: false` and the GPL notice. |
-| `solver/solve` (hook) | Always `unknown`, and never a value. With a tool missing the reason is `fea.solver_missing`. With both there it says that the solve isn't built yet. Meshing is M3.15, the deck writer and the result parser are M3.16. The capability check that lets `probe` pass comes with them. |
+| `solver/solve` (hook) | Always `unknown`, and never a value. With a tool missing the reason is `fea.solver_missing`. With both there it says that the solve isn't built yet: the deck writer and the result parser are M3.16. The capability check that lets `probe` pass comes with them. |
+| `solver/mesh` (hook) | Meshes a STEP with gmsh at the request's `sizeMm` and `order`, and marks each requested feature's faces as a group (M3.15, below). It returns the mesh, gmsh MSH 4.1 ASCII with role `mesh`, and its group map, a `SolverGroupMap` with role `group-map`, as artifacts at the request's `mesh` and `groupMap`, and `SolverMeshOutput` (the gmsh version, the counts, each group's counts and the elements' quality). It is `unknown`, never `pass`: a mesh judges nothing. It needs gmsh alone. |
+
+## Meshing and boundary faces
+
+`solver/mesh` (`meshing.py`) runs gmsh twice through `runs.run_tool`, in a scratch folder under `outDir` that it removes after, each run single-threaded (`-nt 1`), bounded to 10 minutes and 1 MiB of gmsh's warnings and errors (`-v 2`):
+
+1. A surface mesh of the STEP at the request's size. `faces.py` resolves each requested feature on it: the part's `features.json` (the kernel's `store/features` document, which must hold the one part) names each face of a feature by a witness point and the face's normal there, and the face is the gmsh surface with a triangle nearest the point, within a quarter of the element size and within 45 degrees of the normal. A feature the file lacks, or a witness that no surface holds or two hold equally, is `fail` with `fea.feature_unknown`, and the volume is never meshed.
+2. The volume mesh at the same size and the request's order (linear or second-order tetrahedra), with one physical surface per group, its id the gmsh physical tag, and one physical volume.
+
+A group holds the nodes of its faces' triangles, mid-side nodes too, and the volume elements with a face on them. A gmsh run that exits non-zero or writes an `Error` line, or a mesh with no volume elements of the requested order, is `fail` with `fea.mesh_failed`. A `loaded` group whose faces hold no node is `fail` with `fea.load_unapplied`: its force would reach nothing. Each refusal has no output and writes no artifact. A gmsh past its time bound is `unknown` with `fea.timeout`.
+
+gmsh numbers a STEP's surfaces the same way in both runs, and a single-threaded gmsh writes the same mesh for the same request, byte for byte: two runs give the same counts, groups and `quality` (the worst and the mean of the elements' mean ratios, 1 for a regular tetrahedron). The group map's `meshSha256` is the sha256 of the mesh bytes returned, which the mesh artifact's `sha256` repeats.
+
+`tests/test_mesh.py` runs the hook with a stand-in gmsh that writes the test's own meshes, so the pull request covers every outcome. `tests/test_mesh_gmsh.py` runs it with a real gmsh on the fea-beam's STEP and `features.json`, as the kernel writes them for the repository's `tests/fixtures/fea-beam` (copied to this folder's `tests/fixtures/fea-beam/`), at the beam's five convergence levels; a host without a gmsh of an accepted version skips it, and `freecad-qualification.yml` runs it with FreeCAD's bundled gmsh.
 
 ## Finding the tools
 

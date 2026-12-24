@@ -1,6 +1,47 @@
 ...@../../classes
 direction: right
 
+"aggregate__provider_protocol__KernelSectionInput": {
+  class: aggregate
+  label: "KernelSectionInput"
+  "provider_protocol__KernelSectionInput": {
+    class: owned
+    label: "KernelSectionInput  «type»"
+    shape: sql_table
+    "operation": "const section" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "plane": "object" { constraint: "req" }
+    "parts": "KernelPartNumber[0..5000]"
+    "svg": "KernelAbsPath"
+  }
+  "provider_protocol__KernelSectionInput__plane": {
+    class: owned
+    label: "KernelSectionInput.plane  «type»"
+    shape: sql_table
+    "origin": "number[3]" { constraint: "req" }
+    "normal": "number[3]" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__KernelMassPropsInput": {
+  class: aggregate
+  label: "KernelMassPropsInput"
+  "provider_protocol__KernelMassPropsInput": {
+    class: owned
+    label: "KernelMassPropsInput  «type»"
+    shape: sql_table
+    "operation": "const mass_props" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "parts": "KernelPartNumber[0..5000]"
+    "densities": "object[0..5000]"
+  }
+  "provider_protocol__KernelMassPropsInput__densities": {
+    class: owned
+    label: "KernelMassPropsInput.densities  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "gPerCm3": "number" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__SolverMeshInput": {
   class: aggregate
   label: "SolverMeshInput"
@@ -23,28 +64,6 @@ direction: right
     "id": "SolverGroupId" { constraint: "req" }
     "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
     "feature": "SolverFeatureId" { constraint: "req" }
-  }
-}
-"aggregate__provider_protocol__SolverMeshOutput": {
-  class: aggregate
-  label: "SolverMeshOutput"
-  "provider_protocol__SolverMeshOutput": {
-    class: owned
-    label: "SolverMeshOutput  «type»"
-    shape: sql_table
-    "gmshVersion": "string" { constraint: "req" }
-    "order": "integer" { constraint: "req" }
-    "nodes": "integer" { constraint: "req" }
-    "elements": "integer" { constraint: "req" }
-    "groups": "SolverGroupCount[1..64]" { constraint: "req" }
-  }
-  "provider_protocol__SolverGroupCount": {
-    class: owned
-    label: "SolverGroupCount  «type»"
-    shape: sql_table
-    "id": "SolverGroupId" { constraint: "req" }
-    "nodes": "integer" { constraint: "req" }
-    "elements": "integer" { constraint: "req" }
   }
 }
 "aggregate__provider_protocol__SolverGroupMap": {
@@ -87,14 +106,6 @@ direction: right
     "input": "CliRunInput" { constraint: "req" }
   }
 }
-"provider_protocol__HookParamsBase": {
-  class: owned
-  label: "HookParamsBase  «type»"
-  shape: sql_table
-  "projectRoot": "AbsPath" { constraint: "req" }
-  "outDir": "AbsPath" { constraint: "req" }
-  "input": "object" { constraint: "req" }
-}
 "provider_protocol__CancelParams": {
   class: owned
   label: "CancelParams  «type»"
@@ -110,16 +121,23 @@ direction: right
   "message": "string"
   "stage": "string"
 }
-"provider_protocol__LogParams": {
-  class: owned
-  label: "LogParams  «type»"
-  shape: sql_table
-  "level": "enum debug|info|warning|error" { constraint: "req" }
-  "message": "string" { constraint: "req" }
-  "data": "any"
+"stub__provider_protocol__KernelInspectInput": {
+  class: stub
+  label: "KernelInspectInput"
+  link: "./kernelinspectinput.svg"
+}
+"stub__provider_protocol__PartGeometry": {
+  class: stub
+  label: "PartGeometry"
+  link: "./kernelinspectinput.svg"
 }
 
+"aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
+"aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
+"aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."plane" -> "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput__plane": "plane [1]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."densities" -> "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput__densities": "densities [0..5000]" { class: composition }
 "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverMeshInput"."groups" -> "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverGroupRequest": "groups [1..64]" { class: composition }
-"aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshOutput"."groups" -> "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverGroupCount": "groups [1..64]" { class: composition }
 "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..64]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

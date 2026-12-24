@@ -4225,7 +4225,9 @@ export interface CadAppDocumentMeta1 {
  * What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The
  * host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap`
  * that isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no
- * `output`, as `fea.feature_unknown`.
+ * `output`, as `fea.feature_unknown`. A mesh that gmsh refuses is a `fail` with no `output`, as `fea.mesh_failed`,
+ * and so is a mesh whose faces of a `loaded` group hold no node, as `fea.load_unapplied`: its force would reach no
+ * node of the mesh.
  */
 export interface SolverMeshInput {
   /**
@@ -4293,6 +4295,7 @@ export interface SolverMeshOutput {
    * @maxItems 64
    */
   groups: [SolverGroupCount, ...SolverGroupCount[]];
+  quality?: SolverMeshQuality;
 }
 /**
  * How many nodes and volume elements one group holds
@@ -4301,6 +4304,34 @@ export interface SolverGroupCount {
   id: SolverGroupId;
   nodes: number;
   elements: number;
+}
+/**
+ * The shape of the volume elements. Two runs of one request on one gmsh give the same counts, groups and quality
+ */
+export interface SolverMeshQuality {
+  /**
+   * The lowest mean ratio of any volume element
+   */
+  worst: number;
+  /**
+   * The mean of the elements' mean ratios
+   */
+  mean: number;
+}
+/**
+ * The shape quality of a mesh's volume elements, by the mean ratio of each element's four corner nodes:
+ * 12 (3 V)^(2/3) over the sum of the squares of its six edges. It is 1 for a regular tetrahedron and falls toward 0
+ * as the element flattens.
+ */
+export interface SolverMeshQuality1 {
+  /**
+   * The lowest mean ratio of any volume element
+   */
+  worst: number;
+  /**
+   * The mean of the elements' mean ratios
+   */
+  mean: number;
 }
 /**
  * The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: which nodes and volume elements

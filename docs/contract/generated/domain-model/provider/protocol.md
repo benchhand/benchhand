@@ -410,35 +410,36 @@ Relationships in diagram 22:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
-| KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
-| KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
 | KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
 | KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
 | KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
 | KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
+| SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..64 |
+| SolverMeshOutput | composition via `quality` | SolverMeshQuality | 0..1 |
 
-### 23. `SolverMeshInput`
+### 23. `KernelSectionInput`
 
-![Diagram 23 of provider/protocol, SolverMeshInput: the table below lists its relationships](protocol/solvermeshinput.svg)
+![Diagram 23 of provider/protocol, KernelSectionInput: the table below lists its relationships](protocol/kernelsectioninput.svg)
 
 Relationships in diagram 23:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
+| KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
 | SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..64 |
-| SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..64 |
 | SolverGroupMap | composition via `groups` | SolverGroup | 1..64 |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 24. `KernelBuildPart`
+### 24. `LogParams`
 
-![Diagram 24 of provider/protocol, KernelBuildPart: the table below lists its relationships](protocol/kernelbuildpart.svg)
+![Diagram 24 of provider/protocol, LogParams: the table below lists its relationships](protocol/logparams.svg)
 
 Relationships in diagram 24:
 
@@ -2252,6 +2253,44 @@ In diagram 22.
 | `mass_g` | `number` | no | Absent when the part has no density |
 | `centre_mm` | `number[3]` | yes |  |
 
+### `SolverMeshOutput`
+
+In diagram 22.
+
+What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node, as `fea.load_unapplied`, before it reads the group map.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `gmshVersion` | `string` | yes | The gmsh version that wrote the mesh |
+| `order` | `integer` | yes |  |
+| `nodes` | `integer` | yes | The nodes of the mesh |
+| `elements` | `integer` | yes | The volume elements of the mesh |
+| `groups` | `SolverGroupCount[1..64]` | yes | One count per requested group, in the request's order |
+| `quality` | `SolverMeshQuality` | no | The shape of the volume elements. Two runs of one request on one gmsh give the same counts, groups and quality |
+
+### `SolverGroupCount`
+
+In diagram 22.
+
+How many nodes and volume elements one group holds
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `SolverGroupId` | yes |  |
+| `nodes` | `integer` | yes |  |
+| `elements` | `integer` | yes |  |
+
+### `SolverMeshQuality`
+
+In diagram 22.
+
+The shape quality of a mesh's volume elements, by the mean ratio of each element's four corner nodes: 12 (3 V)^(2/3) over the sum of the squares of its six edges. It is 1 for a regular tetrahedron and falls toward 0 as the element flattens.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `worst` | `number` | yes | The lowest mean ratio of any volume element |
+| `mean` | `number` | yes | The mean of the elements' mean ratios |
+
 ### `KernelSweepFit`
 
 In diagram 22.
@@ -2310,9 +2349,19 @@ In diagram 22.
 | `file` | `string` | no | The file, relative to the project root |
 | `line` | `integer` | no |  |
 
-### `KernelSectionInput`
+### `HookParamsBase`
 
 In diagram 22.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `object` | yes |  |
+
+### `KernelSectionInput`
+
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2324,7 +2373,7 @@ In diagram 22.
 
 ### `KernelSectionInput.plane`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2333,7 +2382,7 @@ In diagram 22.
 
 ### `KernelMassPropsInput`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2344,7 +2393,7 @@ In diagram 22.
 
 ### `KernelMassPropsInput.densities`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2355,7 +2404,7 @@ In diagram 22.
 
 In diagram 23.
 
-What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap` that isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no `output`, as `fea.feature_unknown`.
+What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap` that isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no `output`, as `fea.feature_unknown`. A mesh that gmsh refuses is a `fail` with no `output`, as `fea.mesh_failed`, and so is a mesh whose faces of a `loaded` group hold no node, as `fea.load_unapplied`: its force would reach no node of the mesh.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2378,32 +2427,6 @@ One group to mark: the faces of one feature, under an id the core chose
 | `id` | `SolverGroupId` | yes |  |
 | `role` | `SolverGroupRole = held\|loaded\|keep` | yes |  |
 | `feature` | `SolverFeatureId` | yes |  |
-
-### `SolverMeshOutput`
-
-In diagram 23.
-
-What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node, as `fea.load_unapplied`, before it reads the group map.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `gmshVersion` | `string` | yes | The gmsh version that wrote the mesh |
-| `order` | `integer` | yes |  |
-| `nodes` | `integer` | yes | The nodes of the mesh |
-| `elements` | `integer` | yes | The volume elements of the mesh |
-| `groups` | `SolverGroupCount[1..64]` | yes | One count per requested group, in the request's order |
-
-### `SolverGroupCount`
-
-In diagram 23.
-
-How many nodes and volume elements one group holds
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `SolverGroupId` | yes |  |
-| `nodes` | `integer` | yes |  |
-| `elements` | `integer` | yes |  |
 
 ### `SolverGroupMap`
 
@@ -2449,16 +2472,6 @@ In diagram 23.
 | `outDir` | `AbsPath` | yes |  |
 | `input` | `CliRunInput` | yes |  |
 
-### `HookParamsBase`
-
-In diagram 23.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `projectRoot` | `AbsPath` | yes |  |
-| `outDir` | `AbsPath` | yes |  |
-| `input` | `object` | yes |  |
-
 ### `CancelParams`
 
 In diagram 23.
@@ -2480,7 +2493,7 @@ In diagram 23.
 
 ### `LogParams`
 
-In diagram 23.
+In diagram 24.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

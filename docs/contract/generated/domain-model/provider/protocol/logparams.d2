@@ -1,6 +1,14 @@
 ...@../../classes
 direction: right
 
+"provider_protocol__LogParams": {
+  class: owned
+  label: "LogParams  «type»"
+  shape: sql_table
+  "level": "enum debug|info|warning|error" { constraint: "req" }
+  "message": "string" { constraint: "req" }
+  "data": "any"
+}
 "provider_protocol__KernelBuildPart": {
   class: owned
   label: "KernelBuildPart  «type»"

@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Shared setup: stand-in ``gmsh`` and ``ccx`` programs and the provider as the host starts it."""
+"""Shared setup: stand-in ``gmsh`` and ``ccx`` programs, the provider as the host starts it, and the fea-beam's
+STEP and ``features.json`` as the kernel writes them (``fixtures/fea-beam``)."""
 
 from __future__ import annotations
 
@@ -114,3 +115,28 @@ def provider_kit(tmp_path: Path, path: Path, root: Path) -> Kit:
     scratch.mkdir()
     env = {**provider_environment([]), **environment(path, root), "HOME": str(tmp_path)}
     return Kit(command=COMMAND, scratch=scratch, env=env, manifest=load_manifest(MANIFEST))
+
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "fea-beam"
+STEP = FIXTURE / "part.step"
+FEATURES = FIXTURE / "features.json"
+GROUPS = [
+    {"id": 1, "role": "held", "feature": "fixed_end"},
+    {"id": 2, "role": "loaded", "feature": "load_end"},
+]
+
+
+def mesh_input(
+    out_dir: str, groups: list[dict[str, Any]] = GROUPS, features: Path = FEATURES, **fields: Any
+) -> dict[str, Any]:
+    """A ``SolverMeshInput`` for the fea-beam fixture, writing its mesh and group map in ``out_dir``."""
+    return {
+        "step": str(STEP),
+        "features": str(features),
+        "sizeMm": 5.0,
+        "order": 1,
+        "groups": groups,
+        "mesh": f"{out_dir}/beam.msh",
+        "groupMap": f"{out_dir}/beam.groups.json",
+        **fields,
+    }

@@ -89,6 +89,13 @@ jobs:
           tests/test_release_freecad.py
           providers/freecad/tests/test_solver_tools_freecad.py
           tests/test_solver_calculix_host.py
+      # The solver provider's own uv project, outside the root workspace: solver/mesh on the fea-beam with the gmsh the
+      # managed install ships (M3.15). The provider's lookup finds it there, and the cases skip without it.
+      - name: solver/mesh with the bundle's gmsh
+        if: steps.install.outcome == 'success'
+        run: >-
+          uv run --project providers/solver-calculix --locked pytest -p no:cacheprovider -rs
+          providers/solver-calculix/tests/test_mesh_gmsh.py
       - name: The evidence record
         if: always()
         run: >-

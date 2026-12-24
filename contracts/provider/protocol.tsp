@@ -45,6 +45,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.9.0",
+      note: """
+        `provider/protocol.schema.json` 2.9.0 gives `SolverMeshOutput` the optional `quality`, a `SolverMeshQuality` of the volume elements' mean ratio, its `worst` and its `mean`, each from 0 to 1 (design-v8.7 §6 Static analysis; M3.15, bead `bhn-ni4ib.16`). `solver-calculix` serves `solver/mesh` and reports it, so two runs of one request can be compared by their counts, groups and quality. `SolverMeshInput`'s description names the two other refusals of a run, `fea.mesh_failed` for a mesh gmsh refuses and `fea.load_unapplied` for a loaded group whose faces hold no node, each a `fail` with no `output`.
+        Migration note: none: a request or result that 2.8.0 accepted still validates.
+        """,
+    },
+    #{
       version: "2.8.0",
       note: """
         `provider/protocol.schema.json` 2.8.0 makes a part's parameters the request's (design-v8.7 §2 Parameters and Input bindings; M3.1, bead `bhn-ni4ib.1`). `KernelPartRequest` gains the optional `parameters`, at most 1,000 `KernelParameter`s by the name the model reads (a number, a vector of 1 to 1,000 numbers, a string of at most 256 characters or a boolean), and the optional `inputs`, at most 64 `KernelFileRef`s by the model parameter that receives each bound input file. The model's hooks get exactly those, with each input's verified copy in place of its ref: the provider no longer merges a model's `PARAMS` under them. A hook that reads a parameter the request lacks fails the part with `parameters.missing`, and a parameter no hook read is a `parameters.unused` warning. The stage's `font` reaches only a part whose `inputs` binds `font_path` to that same ref; a part that binds another fails with `kernel.font_unusable`. The wire protocol version stays 1.\n
@@ -173,7 +180,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.8.0")
+@extension("x-version", "2.9.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

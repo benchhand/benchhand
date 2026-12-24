@@ -163,9 +163,15 @@ def test_solve_with_both_solvers_present_is_still_unknown_because_the_solve_is_n
     assert "output" not in result or result["output"] is None
 
 
-def test_the_manifest_declares_the_solve_hook_and_the_probe_entry_with_a_uv_environment_and_a_lock() -> None:
+def test_the_manifest_declares_the_solve_and_mesh_hooks_and_the_probe_entry_with_a_uv_environment_and_a_lock() -> (
+    None
+):
     manifest = load_manifest(MANIFEST)
-    assert manifest["hooks"] == [{"kind": "solver", "id": "solve"}, {"kind": "cli", "id": "run"}]
+    assert manifest["hooks"] == [
+        {"kind": "solver", "id": "solve"},
+        {"kind": "solver", "id": "mesh"},
+        {"kind": "cli", "id": "run"},
+    ]
     assert [entry["name"] for entry in manifest["cli"]] == ["probe"]
     assert manifest["environment"]["kind"] == "uv"
     assert "files" not in manifest["environment"]

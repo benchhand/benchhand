@@ -199,6 +199,7 @@ export declare const validateSolverVec3: ValidateFunction;
 export declare const validateSolverMeshInput: ValidateFunction;
 export declare const validateSolverGroupRequest: ValidateFunction;
 export declare const validateSolverMeshOutput: ValidateFunction;
+export declare const validateSolverMeshQuality: ValidateFunction;
 export declare const validateSolverGroupCount: ValidateFunction;
 export declare const validateSolverGroupMap: ValidateFunction;
 export declare const validateSolverGroup: ValidateFunction;
