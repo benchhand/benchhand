@@ -30,11 +30,12 @@ from benchhand_core.providers import (
     call_hook,
 )
 from job_support import STARTUP_SECONDS, running, wait_until
+from repo_support import CHECKOUT
 
 SYNTHETIC = Path(__file__).resolve().parents[2] / "fixtures" / "synthetic_provider.py"
 
 
-PROTOCOL_DOC = Path(__file__).resolve().parents[5] / "docs" / "contract" / "provider-protocol.md"
+PROTOCOL_DOC = CHECKOUT / "docs" / "contract" / "provider-protocol.md"
 
 
 PROTOCOL_SCHEMA = "https://benchhand.dev/contracts/provider/protocol.schema.json"

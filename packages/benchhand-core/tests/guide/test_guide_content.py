@@ -26,8 +26,9 @@ from benchhand_core.record.formats import FormatError, parse_yaml
 from capability_catalogue.catalogue import load_catalogue
 from flow.conftest import SyntaxOnlyCel, shipped_rule_lists
 from flow.legacy_loader import load_flow
+from repo_support import CHECKOUT
 
-REPOSITORY = Path(__file__).resolve().parents[4]
+REPOSITORY = CHECKOUT
 SHIPPED = Path(flow_package.__file__).resolve().parent / "data"
 SHIPPED_FLOW = SHIPPED / "flow.yaml"
 
@@ -692,12 +693,7 @@ TOOL_NOTES = SHIPPED / "guides" / "tools.md"
 # The list retired from the package data in M2.14 (design-v8.7 section 5). The guide cases that read it keep the
 # frozen copy until M5.7e deletes the gate machinery's lists with their guides' checks.
 CHECKS_BY_ITERATION = (
-    Path(__file__).resolve().parents[4]
-    / "tests"
-    / "fixtures"
-    / "flow"
-    / "legacy-lists"
-    / "checks-by-iteration.celpolicy"
+    CHECKOUT / "tests" / "fixtures" / "flow" / "legacy-lists" / "checks-by-iteration.celpolicy"
 )
 # What a rule's output holds besides check ids: a stage or a role compared with a literal, and a stage list.
 NOT_CHECK_IDS = (

@@ -35,10 +35,9 @@ from flow.conftest import lamp_arm as lamp_arm  # a migrated lamp-arm project ro
 from flow.test_migration import LEGACY_GATES, TODAY, facts_of, killed_record_writer
 from flow.test_migration import files_under as all_files
 from flow.test_migration_surface import hybrid as hybrid  # the shipped hybrid profile, as a fixture
+from repo_support import CHECKOUT
 
-FLAGS_FILE = (
-    Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
-)
+FLAGS_FILE = CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
 FLAG = "flow-migration"
 
 

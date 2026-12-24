@@ -20,8 +20,9 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record import documents, store
+from repo_support import CHECKOUT
 
-REPO = Path(__file__).resolve().parents[4]
+REPO = CHECKOUT
 SPEC = documents.manufacturing("capabilities")
 EXAMPLES = (
     REPO

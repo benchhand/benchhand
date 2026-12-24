@@ -24,13 +24,14 @@ from benchhand_core.providers import builtin
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.host import ProviderHost
 from benchhand_core.providers.inputs import InputRoots
+from repo_support import CHECKOUT
 
 from api.host_support import call_lease
 
 UV = shutil.which("uv")
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
-REPO = Path(__file__).resolve().parents[4]
+REPO = CHECKOUT
 BUILTIN = Path(builtin.__file__).resolve().parent
 BRACKET = REPO / "providers" / "sheet-flatmat" / "tests" / "fixtures" / "BRK-0001.step"
 """sheet-bracket's BRK-0001 as CadQuery builds it from its model.py: a 40 mm U of 2 mm DC01 with two 90 degree bends

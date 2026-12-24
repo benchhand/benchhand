@@ -11,7 +11,6 @@ so none runs here."""
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -23,8 +22,9 @@ from benchhand_core.checks.matching import aggregate, match
 from benchhand_core.checks.sweep import authored_travel, sweep_results
 from benchhand_core.project.assembly import load_assembly
 from checks_support import build_list
+from repo_support import CHECKOUT
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 FIT = {
     "id": "IF-001",
     "kind": "fit",

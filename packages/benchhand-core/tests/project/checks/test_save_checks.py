@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.project.load import load_part
+from repo_support import CHECKOUT
 
 from .support import LMP_0010, append, edit, findings, lamp, orderable_lamp, save_checks, unsourced_lamp
 
@@ -345,7 +346,7 @@ def test_a_mount_with_a_point_on_a_fixed_joint_passes(tmp_path: Path) -> None:
 # --- the analysis record: fea-beam (design-v8.7 §6 Static analysis, §14 M3.13) ---------------------------
 
 
-BEAM = Path(__file__).resolve().parents[5] / "tests" / "fixtures" / "fea-beam"
+BEAM = CHECKOUT / "tests" / "fixtures" / "fea-beam"
 BEAM_PART = "parts/BEAM-0001/part.toml"
 STRENGTH = (
     '\n[REQ-002]\ntext = "The beam holds with a margin of 2."\npriority = "must"\nquantity = "safety_factor"\n'

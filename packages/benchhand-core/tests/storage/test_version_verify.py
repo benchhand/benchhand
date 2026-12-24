@@ -21,8 +21,9 @@ from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.version_verify import verify_versions
+from repo_support import CHECKOUT
 
-PROTOTYPE_PROJECT = Path(__file__).parents[4] / "reference/skills/cad-recheck/tests/fixtures/verify-project"
+PROTOTYPE_PROJECT = CHECKOUT / "reference/skills/cad-recheck/tests/fixtures/verify-project"
 STEP = b"ISO-10303-21;\n"
 BUILD_DIGEST = "6" * 64
 V1 = ".benchhand/sealed/versions/v1"

@@ -16,7 +16,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-GRAPH = Path(__file__).resolve().parents[4] / "specs" / "006-assembly-structure" / "tasks.graph.json"
+from repo_support import CHECKOUT
+
+GRAPH = CHECKOUT / "specs" / "006-assembly-structure" / "tasks.graph.json"
 VALIDATE_IMPORT = "from benchhand_core.record.validate import validate"
 
 

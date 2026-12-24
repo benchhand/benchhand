@@ -31,12 +31,13 @@ from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
 from benchhand_core.process.sheet.bend_table import NeutralK, row_k, select_bend
 from benchhand_core.project.read import TOML_CAP_BYTES
 from git_support import snapshot
+from repo_support import CHECKOUT
 
 from .test_machines import World, plain_git, run, world
 
 __all__ = ["plain_git", "run", "world"]  # the fixtures, imported so pytest finds them
 
-BRACKET = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "sheet-bracket"
+BRACKET = CHECKOUT / "tests" / "fixtures" / "sheet-bracket"
 BRAKE_A = tomllib.loads((BRACKET / "machines.toml").read_text())["brake-a"]
 SHOP = {"kind": "shop", "ref": "the shop's table", "date": "2026-12-21"}
 PUNCH = {"name": "straight-88", "height_mm": 100, "tip_angle_deg": 88, "tip_radius_mm": 0.8}

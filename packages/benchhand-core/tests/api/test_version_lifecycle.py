@@ -42,9 +42,10 @@ from benchhand_core.storage.staged_results import StagedResult, write_staged_res
 from benchhand_core.storage.staging import BuildWriter
 from benchhand_core.storage.state import StateDatabase, storage_registry
 from record_support import convert
+from repo_support import CHECKOUT
 from storage.test_version_verify_tool import call as verify_call
 
-LAMP_ARM_HW = Path(__file__).resolve().parents[4] / "reference" / "examples" / "lamp-arm" / "hw"
+LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 
 TOP_GITIGNORE = b"# The user's own rules, which benchhand never edits.\n*.step\n*.log\n__pycache__/\n"

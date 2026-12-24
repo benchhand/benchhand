@@ -42,13 +42,14 @@ from git_support import git
 from kernel.test_build_job import FakeKernel
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 from project.save_support import World, saved, world
+from repo_support import CHECKOUT
 from wait_support import poll
 
 from api.test_provider_discovery import listed, write_manifest
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
 TESTS = Path(__file__).resolve().parents[1]
-SEARCH = [str(TESTS), str(TESTS.parents[2] / "tools" / "pytest_env")]
+SEARCH = [str(TESTS), str(CHECKOUT / "tools" / "pytest_env")]
 """Where a child interpreter finds this module and the test helpers it imports, as pytest's ``pythonpath`` does."""
 PROVIDER = "kernel-cadquery"
 MADE = ("LMP-0001", "LMP-0004")

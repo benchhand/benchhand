@@ -12,8 +12,9 @@ from pathlib import Path
 
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_core.project.checks.run import check_project
+from repo_support import CHECKOUT
 
-LAMP = Path(__file__).resolve().parents[5] / "tests" / "fixtures" / "lamp-fdm"
+LAMP = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 LMP_0010 = "parts/LMP-0010/part.toml"
 SOURCED = 'finish = "Cleaned"\nmanufacturer = "Acme Inserts"\nmpn = "HS-M10-12"\n'
 

@@ -21,6 +21,7 @@ from benchhand_contracts.models.provider.protocol_schema import KernelRefusalCod
 from benchhand_core import codes
 from benchhand_core.providers.diagnostics import HOST_DIAGNOSTICS, finding_code
 from benchhand_provider import contract
+from repo_support import CHECKOUT
 
 PACKAGE = Path(benchhand_core.__file__).parent
 
@@ -71,7 +72,7 @@ def test_no_code_position_of_the_package_holds_a_computed_value(
     assert [f"{found.path.relative_to(PACKAGE).as_posix()}:{found.line}" for found in computed] == []
 
 
-KERNEL_PROVIDER = Path(__file__).resolve().parents[3] / "providers" / "kernel" / "src" / "benchhand_kernel"
+KERNEL_PROVIDER = CHECKOUT / "providers" / "kernel" / "src" / "benchhand_kernel"
 
 
 @pytest.mark.parametrize(

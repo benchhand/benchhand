@@ -24,8 +24,9 @@ from benchhand_core.kernel.build import ChosenEnvironment, Plan, Refused
 from benchhand_core.kernel.header import TargetEnvironment
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from record_support import convert
+from repo_support import CHECKOUT
 
-REPOSITORY = Path(__file__).resolve().parents[4]
+REPOSITORY = CHECKOUT
 LAMP_ARM_HW = REPOSITORY / "reference" / "examples" / "lamp-arm" / "hw"
 HYBRID_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "hybrid" / "flow.yaml"
 CADQUERY_LOCK = REPOSITORY / "providers" / "kernel" / "manifests" / "locks" / "kernel-cadquery.txt"

@@ -58,10 +58,11 @@ from project.decision_support import SessionSlot
 from project.plan_support import Child, head, intent_exists, site_at
 from project.restore_support import restoring
 from project.save_support import drop_from_version
+from repo_support import CHECKOUT
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
 
-REPOSITORY = Path(__file__).resolve().parents[4]
+REPOSITORY = CHECKOUT
 FLAGS = defined_flags(REPOSITORY / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
 PART = "parts/P-0001/part.toml"
 BRACKET = {

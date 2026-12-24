@@ -73,6 +73,7 @@ from benchhand_core.providers.inputs import MAX_INPUT_BYTES, OpenedInputs
 from benchhand_core.providers.manifests import load_manifest
 from job_support import running, wait_until
 from middleware.conftest import encoded, no_argument_schemas, tool_descriptor
+from repo_support import PACKAGES
 
 from .host_support import call_lease, call_report
 from .wheel_support import FakeUv, lock_for, make_wheel, sha
@@ -912,9 +913,7 @@ def test_the_default_roots_are_the_server_environments_site_packages() -> None:
 
 UV = 'kind = "uv"\nrequires-python = ">=3.12"\ndependencies = ["synthpkg"]'
 FREECAD = 'kind = "freecad"'
-ECHO_PROVIDER = (
-    Path(__file__).resolve().parents[3] / "benchhand-provider" / "examples" / "echo" / "provider.py"
-)
+ECHO_PROVIDER = PACKAGES / "benchhand-provider" / "examples" / "echo" / "provider.py"
 WAIT_SECONDS = 15.0
 
 

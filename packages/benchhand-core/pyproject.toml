@@ -52,3 +52,41 @@ DEP003 = [
   "pydantic_core", # pydantic's own core, which pydantic pins to one exact version
   "referencing",   # declared by benchhand-contracts, whose schemas the middleware resolves with it
 ]
+
+# mutmut (the caller .github/workflows/mutation.yml runs it from this folder). Its defaults find `src` and `mutants`;
+# `tests` is the one it needs told, because it copies and runs the suite from `mutants/`. A test reads the
+# checkout's fixtures through tests/repo_support.py, which finds the checkout by a marker file, not by depth.
+#
+# The suite runs in `mutants/`, where the source is rewritten, so a module whose tests read or enumerate the source
+# itself cannot pass there, and mutmut's stats run stops at the first failure (`-x`). Each ignored module, measured
+# in a copy with mutmut 3.10.0:
+#   test_codes, test_findings_catalogue  parse every source file of the package: the rewritten copy is ten times
+#                                        larger and their scan outlasts the test timeout
+#   storage/test_layout                  calls every method of ProjectLayout, mutant variants included
+#   storage/test_publication             its fault injection reads the unmutated call order
+#   test_provider_discovery, env/test_doctor, freecad/test_freecad_workspace, middleware/test_build and test_ports
+#                                        locate the providers, the checkout's wheels or the tool table by the
+#                                        installed package's own folder, which is `mutants/src` here
+[tool.mutmut]
+pytest_add_cli_args_test_selection = [
+  "tests",
+  "--ignore=tests/test_codes.py",
+  "--ignore=tests/flow/test_findings_catalogue.py",
+  "--ignore=tests/storage/test_layout.py",
+  "--ignore=tests/storage/test_publication.py",
+  "--ignore=tests/api/test_provider_discovery.py",
+  "--ignore=tests/env/test_doctor.py",
+  "--ignore=tests/freecad/test_freecad_workspace.py",
+  "--ignore=tests/middleware/test_build.py",
+  "--ignore=tests/middleware/test_ports.py",
+]
+# The stats run and the clean run each execute the whole suite once; serially that outlasts the job's time box. They get
+# one worker per core, at most 12: more workers starve the tests that kill a child at a named point of a timeout. mutmut
+# loads its xdist plugin only when these two keys are set, and a mutant's run stays in one process, so `pytest_add_cli_args`
+# is left alone.
+pytest_add_cli_args_stats_run = ["-n", "auto", "--maxprocesses", "12"]
+pytest_add_cli_args_clean_run = ["-n", "auto", "--maxprocesses", "12"]
+# The job supervisor is run by path under `python -I -S` (jobs/supervisor.py: stdlib only, so a job starts without
+# importing benchhand). mutmut's trampoline imports mutmut, which that interpreter cannot find, so a mutated copy
+# ends every supervised command with status 1 before the stats run can pass.
+do_not_mutate = ["src/benchhand_core/jobs/supervisor.py"]

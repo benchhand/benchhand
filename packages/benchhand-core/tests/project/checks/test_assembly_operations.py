@@ -22,10 +22,11 @@ from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.operations import RULES, _facts
 from benchhand_core.project.toml import parse_toml
 from benchhand_core.record.rules.steps.normalize import normalize_step
+from repo_support import CHECKOUT
 
 from .support import edit, findings, save_checks
 
-FIXTURES = Path(__file__).resolve().parents[5] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 OPERATION = "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectOperation"
 FLOW = '[save]\nchecks = ["schema", "references", "assembly_lint", "assembly_operations"]\n'
 OPEN = {"status": "unknown", "reason": "not designed yet"}

@@ -1,4 +1,5 @@
-# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
+# Bespoke CI: owned by this repository, not managed by a ciwf manifest. It calls a shared workflow of
+# sjors-agentic/ci-workflows.
 #
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
@@ -15,33 +16,36 @@ name: mutation
 #   pull request  diff-scoped (`mode: pr`): the mutants of the changed functions and of the code a changed test covers.
 #                 The owner's budget for a pull request is about 3 minutes. mutmut generates the mutants and runs the
 #                 suite once before it scores any, which no hosted run fits in that budget, so the run starts only when
-#                 a pull request carries the `mutation` label, never on every push. Nothing here measured it, so
-#                 the label stays until a labelled run shows the diff-scoped time is inside the budget.
+#                 a pull request carries the `mutation` label, never on every push: on `opened` and `reopened` with
+#                 the label already on, when the `mutation` label itself is added, and on each push after that. Any
+#                 other label changes nothing. The label stays until a labelled run shows the time is inside the budget.
 #   release candidate  the whole of benchhand-core (`mode: release`) on a push of `rc/v*`, beside release-candidate.yml
 #                 and not wired into its gates: the score is reported, and no release waits for it.
-# The tool runs in packages/benchhand-core, where mutmut's defaults find `src` and `tests`; the other packages and the
-# providers are not mutated, and a change to them gives the verdict `empty`.
+# The tool runs in packages/benchhand-core, configured by its `[tool.mutmut]`; the other packages and the providers are
+# not mutated. A pull request that touches none of the paths below starts no run. One that touches them but changes no
+# function of the core gives the verdict `empty`, which skips setup and mutmut.
 on:
   push:
     tags: ["rc/v[0-9]*"]
   pull_request:
-    types: [labeled, synchronize, reopened]
+    types: [opened, labeled, synchronize, reopened]
     paths:
       - ".github/workflows/mutation.yml"
       - "packages/benchhand-core/**"
       - "uv.lock"
-
-# A pull request's run is replaced by its next push. A release candidate's run is never cancelled.
-concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('mutation-pr-{0}', github.event.pull_request.number) || format('mutation-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
 jobs:
   mutation:
     # Fork pull requests are left out: the job holds no secret, but a fork's labels are not the owner's decision.
-    if: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'mutation')) }}
+    # `labeled` counts only for the `mutation` label: another label on an opted-in pull request starts nothing.
+    if: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'mutation') && (github.event.action != 'labeled' || github.event.label.name == 'mutation')) }}
+    # On the job, so a run that never starts (an irrelevant label) cannot cancel one in flight. A pull request's run is
+    # replaced by its next push. A release candidate's run is never cancelled.
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('mutation-pr-{0}', github.event.pull_request.number) || format('mutation-run-{0}', github.run_id) }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     uses: sjors-agentic/ci-workflows/.github/workflows/mutation.yml@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
     permissions:
       contents: read
@@ -49,4 +53,4 @@ jobs:
       tool: mutmut
       mode: ${{ github.event_name == 'push' && 'release' || 'pr' }}
       root: packages/benchhand-core
-      setup: '{"tools": "uv", "install-args": "--all-packages"}'
+      setup: '{"tools":"uv","install-dirs":["."],"install-args":"--all-packages"}'

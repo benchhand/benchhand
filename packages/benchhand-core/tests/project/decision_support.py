@@ -37,8 +37,9 @@ from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.project.load import FRONT_MATTER
 from benchhand_core.project.ulid import new_ulid
 from git_support import repository, snapshot
+from repo_support import PACKAGES
 
-FLAGS = defined_flags(Path(__file__).resolve().parents[3] / "benchhand" / "src" / "benchhand" / "flags.yaml")
+FLAGS = defined_flags(PACKAGES / "benchhand" / "src" / "benchhand" / "flags.yaml")
 WRITE = "record.write_decision"
 APPROVE = "record.approve_decision"
 READ = "record.read"

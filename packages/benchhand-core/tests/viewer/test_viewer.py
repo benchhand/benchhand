@@ -20,8 +20,9 @@ from typing import Any
 
 import pytest
 from benchhand_core.viewer import INDEX_PATH, ViewerError, render_viewer, write_viewer
+from repo_support import CHECKOUT
 
-REPO = Path(__file__).resolve().parents[4]
+REPO = CHECKOUT
 PROBE = REPO / "ui" / "viewer" / "scripts" / "probe.mjs"
 CHROME_NAMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome")
 IN_CI = os.environ.get("CI") == "true"
