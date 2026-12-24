@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import platform
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -136,6 +136,17 @@ def derive_version(
     )
 
 
+def input_refusals(
+    entities: Entities, held: Container[str], links: frozenset[str] = frozenset()
+) -> tuple[Finding, ...]:
+    """The refusals :func:`derive_version` gives for the ``[build.inputs]`` of ``entities``' ``benchhand.toml``, over
+    ``held``, the paths a capture holds, and ``links``, those it holds as links; empty when every input is a file the
+    capture holds. A read of the live project that keeps no input's bytes checks its inputs as a save does."""
+    refusals: list[Finding] = []
+    _input_paths(entities.settings, held, links, refusals)
+    return tuple(refusals)
+
+
 def entity_documents(entities: Entities) -> dict[str, bytes]:
     """Each entity document's RFC 8785 bytes, by its path in the version tree."""
     return {
@@ -206,7 +217,7 @@ def manifest_bytes(manifest: VersionManifest) -> bytes:
 
 
 def _input_paths(
-    settings: dict[str, Any], capture: Mapping[str, bytes], links: frozenset[str], refusals: list[Finding]
+    settings: dict[str, Any], capture: Container[str], links: frozenset[str], refusals: list[Finding]
 ) -> dict[str, str]:
     """Each ``[build.inputs]`` entry's captured path, by input name. An entry that names no path, a path out of the
     project, a link, or a file the capture doesn't hold is refused."""
@@ -226,9 +237,7 @@ def _input_paths(
     return paths
 
 
-def _input_refusal(
-    name: str, path: Any, capture: Mapping[str, bytes], links: frozenset[str]
-) -> Finding | None:
+def _input_refusal(name: str, path: Any, capture: Container[str], links: frozenset[str]) -> Finding | None:
     if not isinstance(path, str):
         message = f"build.inputs.{name} in {CONFIG_FILE} names no path, so its file can't be hashed"
         return error(SAVE_INVALID, CONFIG_FILE, message, subject=name)

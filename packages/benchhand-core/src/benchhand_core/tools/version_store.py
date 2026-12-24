@@ -17,7 +17,9 @@ Each body is the MCP surface of a core, and adds no rule of its own:
   names the project and isn't a version a save of it wrote is left out, with ``version.tag_damaged``. Past
   :data:`LISTED_CAP` versions the newest are listed, with ``version.list_capped``.
 - ``version.diff`` gives :func:`~benchhand_core.project.version_diff.diff_versions`. A side named ``@working`` is
-  the live project folder, read without a lock or a write; the machine library is that of the run's environment.
+  the live project folder, read without a lock or a git write; the machine library is that of the run's environment.
+  While ``<W>/intent`` exists, before or after the read, it is ``write.interrupted``, and a site that changed during
+  the read is the finding of :func:`~benchhand_core.project.open.recheck_site`.
 - ``version.restore`` runs :func:`~benchhand_core.project.restore.restore_version`. A plan that finished gives the
   reply it stored, its direction and the commit it ended at: ``resume`` is ``ok`` with the version that commit's
   manifest names, and ``abort`` an error with ``restore.aborted``. One that stopped with its intent kept, as after
@@ -48,8 +50,8 @@ from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.machines.library import Library, read_library
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.project.named_save import Saved, SaveRequest, save_version
-from benchhand_core.project.open import Opened, handle_site, inspect_project
-from benchhand_core.project.plan import ABORT
+from benchhand_core.project.open import Opened, handle_site, inspect_project, recheck_site
+from benchhand_core.project.plan import ABORT, interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.restore import restore_version
 from benchhand_core.project.suggest import semver_core
@@ -60,6 +62,7 @@ from benchhand_core.project.version_diff import (
     VersionSide,
     Working,
     diff_versions,
+    working_at,
 )
 from benchhand_core.project.versions import (
     ElsewhereTag,
@@ -284,17 +287,14 @@ def version_diff_body(directory: Directory) -> ToolBody:
         arguments = call.input
         if not isinstance(arguments, VersionDiffInput):
             raise TypeError("version.diff runs only on its validated arguments")
-        site = _site(call)
-        if not isinstance(site, PlanSite):
-            return site
+        opened = _opened(call)
+        if not isinstance(opened, Opened):
+            return opened
+        site = handle_site(opened)
+        if isinstance(site, Finding):
+            return _error([site])
         names = (arguments.from_, arguments.to)
-        diff = diff_versions(
-            site.store.repo,
-            site.project_id,
-            site.project_path,
-            names,
-            _working(site, directory) if WORKING in names else None,
-        )
+        diff = _live_diff(opened, site, names, directory) if WORKING in names else _diff(site, names, None)
         if isinstance(diff, Finding):
             return _error([diff])
         return _ok(_diff_payload(diff), diff.findings)
@@ -302,11 +302,32 @@ def version_diff_body(directory: Directory) -> ToolBody:
     return body
 
 
-def _working(site: PlanSite, directory: Directory) -> Working:
-    """The live project's folder and the machine library it resolves from: read, never recovered or written."""
+def _diff(site: PlanSite, names: tuple[str, str], working: Working | None) -> VersionsDiff | Finding:
+    return diff_versions(site.store.repo, site.project_id, site.project_path, names, working)
+
+
+def _live_diff(
+    opened: Opened, site: PlanSite, names: tuple[str, str], directory: Directory
+) -> VersionsDiff | Finding:
+    """A diff with ``@working`` on a side, read with no lock, so the checks a mutator's admission makes come before
+    and after the read: an interrupted write plan leaves files in its slots that are neither side of it, so a tree
+    with ``<W>/intent`` is ``write.interrupted``, never compared; and the site the read began at, the folder's
+    location ref and its recordable path, still holds after it, as named save rechecks it."""
+    unsettled = _unsettled(site)
+    if unsettled is not None:
+        return unsettled
     folder = directory()
     library = Library(Path(), None, {}) if folder is None else read_library(folder)
-    return Working(site.folder, library)
+    diff = _diff(site, names, working_at(site, library))
+    # a plan that began during the read explains whatever the read found, a refusal included
+    return _unsettled(site) or recheck_site(site.store, opened) or diff
+
+
+def _unsettled(site: PlanSite) -> Finding | None:
+    """``write.interrupted`` while an intent exists, or ``store.format_unknown`` for one this benchhand can't read,
+    as an error: the folder is mid-plan, and nothing in it is either side of the plan."""
+    pending = interrupted(site)
+    return None if pending is None else pending.model_copy(update={"severity": Severity.error})
 
 
 def _dumped(reasons: Sequence[Any]) -> list[dict[str, Any]]:

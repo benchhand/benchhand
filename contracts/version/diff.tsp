@@ -22,7 +22,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `version/diff.schema.json` moves from 0.1.0 to 0.2.0, a widening announced by the minor version while the contract is 0.x (bead `bhn-gp6tx.20`, M2.11b): `from` and `to` now take `@working`, the live project folder, as well as the name of a saved version, as design-v8.7 §8 has it in M2. `DiffRef` is the new type of both, a saved version's semver or `@working`. A `DiffSide` for `@working` holds `version` `@working` and no `version_commit`, so `version_commit` is now optional there; a saved version's side still holds both. The `@working` side is what a save of the folder would write now: its entity documents and the machine snapshots of the processes its parts need, read without a lock and without a write. A machine of the working project that doesn't resolve is left out of `machines`, with the warning `version.machine_not_compared`. The tool's title and description say so. Drafts, the geometry and text levels, and paging still come later. Migration note: every 0.1.0 instance is valid, and a consumer that reads `version_commit` reads it as optional.
+        `version/diff.schema.json` moves from 0.1.0 to 0.2.0, a widening announced by the minor version while the contract is 0.x (bead `bhn-gp6tx.20`, M2.11b): `from` and `to` now take `@working`, the live project folder, as well as the name of a saved version, as design-v8.7 §8 has it in M2. `DiffRef` is the new type of both, a saved version's semver or `@working`. `DiffSide` is now one of two shapes: `SavedDiffSide`, a saved version's semver with its required `version_commit`, as in 0.1.0, or `WorkingDiffSide`, `version` `@working` and nothing else, so a saved side with no commit and a working side with one are both refused. The `@working` side is what a save of the folder would write now: its entity documents and the machine snapshots of the processes its parts need, read without a lock and with no git write, from temporary trees only. A machine of the working project that doesn't resolve is left out of `machines`, with the warning `version.machine_not_compared`. `@working` against itself is read once, so its diff is empty. The tool's title and description say so. Drafts, the geometry and text levels, and paging still come later. Migration note: every 0.1.0 instance is valid, and a consumer that reads a side tells the two shapes apart by `version`.
         """,
     },
     #{
@@ -38,7 +38,7 @@ namespace Version.Diff;
 const versionDiffTool: Tool.Descriptor.ToolDescriptor = #{
   name: "version.diff",
   title: "Compare two versions",
-  description: "Compares two sides of the open project, from and to, each a saved version or `@working`, the project's files as they are now, unsaved edits included, at the entity level: each entity added or removed, each field of an entity both hold that changed, and each element of a field that is a vector of numbers on both sides, with the value each side holds and the bump reasons the version table gives the change. Also lists each field of a machine snapshot that differs, with the reason machine.changed. Reads the saved versions' trees and, for `@working`, the project's files and the machine library, takes no lock, and writes nothing. A machine of the working project that doesn't resolve is left out of the machine changes, with the warning version.machine_not_compared. A working project that a save would refuse, such as a file that isn't valid TOML, gives that finding and nothing is compared. A version this project hasn't saved is version.unknown, and a side whose entity documents or snapshots aren't what a save writes is version.entities_damaged or version.snapshot_damaged, with nothing compared.",
+  description: "Compares two sides of the open project, from and to, each a saved version or `@working`, the project's files as they are now, unsaved edits included, at the entity level: each entity added or removed, each field of an entity both hold that changed, and each element of a field that is a vector of numbers on both sides, with the value each side holds and the bump reasons the version table gives the change. Also lists each field of a machine snapshot that differs, with the reason machine.changed. Reads the saved versions' trees and, for `@working`, the project's files and the machine library, takes no lock, and makes no git write: the working side's loaders read from temporary trees only. `@working` against itself is read once, so its diff is empty. While an interrupted write plan is unfinished, a diff of `@working` is write.interrupted. A machine of the working project that doesn't resolve is left out of the machine changes, with the warning version.machine_not_compared. A working project that a save would refuse, such as a file that isn't valid TOML, gives that finding and nothing is compared. A version this project hasn't saved is version.unknown, and a side whose entity documents or snapshots aren't what a save writes is version.entities_damaged or version.snapshot_damaged, with nothing compared.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -80,10 +80,21 @@ model VersionDiffPayload {
   bump: Store.Manifest.ManifestBumpLevel | null;
 }
 
-/** One side of a diff: the saved version and its version commit, or `@working`, which is no commit and holds no version_commit */
-model DiffSide {
-  version: DiffRef;
-  version_commit?: Store.Intent.ObjectId;
+/** One side of a diff: a saved version with its version commit, or `@working`, which is no commit */
+union DiffSide {
+  SavedDiffSide,
+  WorkingDiffSide,
+}
+
+/** A saved version as a side of a diff: its semver and its version commit */
+model SavedDiffSide {
+  version: Store.Manifest.ManifestSemver;
+  version_commit: Store.Intent.ObjectId;
+}
+
+/** The live project folder as a side of a diff: `@working`, which is no commit, so it holds no version_commit */
+model WorkingDiffSide {
+  version: "@working";
 }
 
 /** What happened to an entity, a field or an element: added, removed or changed */

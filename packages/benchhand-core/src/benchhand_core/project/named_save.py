@@ -178,7 +178,6 @@ from benchhand_core.project.refs import (
 from benchhand_core.project.save_outcome import outcome_findings
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.suggest import (
-    DOCUMENT_CAP_BYTES,
     PREVIOUS_DAMAGED,
     Baseline,
     Suggestion,
@@ -191,8 +190,6 @@ from benchhand_core.project.toml import SAVE_INVALID
 from benchhand_core.project.ulid import is_ulid
 from benchhand_core.project.version_tree import GITIGNORE, VersionTree, case_clash, not_portable, version_tree
 from benchhand_core.project.versions import (
-    DOCUMENTS_BYTES_CAP,
-    DOCUMENTS_CAP,
     MANIFEST_CAP,
     TAGS,
     ElsewhereTag,
@@ -200,6 +197,7 @@ from benchhand_core.project.versions import (
     SavedVersions,
     VersionTag,
     baseline_of,
+    documents_past_caps,
     object_header,
     overlapping,
     project_versions,
@@ -1007,16 +1005,11 @@ def _suggestion_record(suggestion: Suggestion) -> SaveSuggestion:
 
 
 def _check_documents(documents: Mapping[str, bytes]) -> None:
-    """The entity documents within the caps their reader reads a version's with: in number, each, and in all."""
-    total = 0
-    for path, data in documents.items():
-        total += len(data)
-        if len(data) > DOCUMENT_CAP_BYTES:
-            raise _Refused(_too_large(path, len(data), DOCUMENT_CAP_BYTES))
-    if len(documents) > DOCUMENTS_CAP:
-        raise _Refused(_too_large("entity documents", len(documents), DOCUMENTS_CAP, unit="documents"))
-    if total > DOCUMENTS_BYTES_CAP:
-        raise _Refused(_too_large("entity documents", total, DOCUMENTS_BYTES_CAP))
+    """The entity documents within the caps their reader reads a version's with: each, in number, and in all."""
+    past = documents_past_caps(documents)
+    if past is not None:
+        what, size, cap, unit = past
+        raise _Refused(_too_large(what, size, cap, unit=unit))
 
 
 def _library(folder: Path | None) -> Library:

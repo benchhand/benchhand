@@ -16,11 +16,22 @@ direction: right
     "bump": "ManifestBumpLevel = major|minor|patch or null" { constraint: "req" }
   }
   "version_diff__DiffSide": {
-    class: owned
-    label: "DiffSide  «type»"
+    class: union
+    label: "DiffSide  «union»"
     shape: sql_table
-    "version": "DiffRef" { constraint: "req" }
-    "version_commit": "ObjectId"
+  }
+  "version_diff__SavedDiffSide": {
+    class: owned
+    label: "SavedDiffSide  «type»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "version_commit": "ObjectId" { constraint: "req" }
+  }
+  "version_diff__WorkingDiffSide": {
+    class: owned
+    label: "WorkingDiffSide  «type»"
+    shape: sql_table
+    "version": "const @working" { constraint: "req" }
   }
   "version_diff__EntityDiffChange": {
     class: owned
@@ -53,6 +64,8 @@ direction: right
   link: "../../store/manifest/manifest.svg"
 }
 
+"aggregate__version_diff__VersionDiffPayload"."version_diff__SavedDiffSide" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__DiffSide": { class: inheritance }
+"aggregate__version_diff__VersionDiffPayload"."version_diff__WorkingDiffSide" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__DiffSide": { class: inheritance }
 "aggregate__version_diff__VersionDiffPayload"."version_diff__VersionDiffPayload" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__DiffSide": "from, to [1]" { class: composition }
 "aggregate__version_diff__VersionDiffPayload"."version_diff__EntityDiffChange"."reasons" -> "stub__store_manifest__ManifestBumpReason": "reasons [0..*]" { class: association }
 "aggregate__version_diff__VersionDiffPayload"."version_diff__VersionDiffPayload"."changes" -> "aggregate__version_diff__VersionDiffPayload"."version_diff__EntityDiffChange": "changes [0..*]" { class: composition }

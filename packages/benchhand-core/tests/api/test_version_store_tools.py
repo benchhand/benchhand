@@ -16,6 +16,7 @@ from __future__ import annotations
 import errno
 import json
 import shutil
+import tomllib
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ import pygit2
 import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.validation import violations
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import (
@@ -42,7 +44,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.digest import arguments_digest
-from benchhand_core.project import pending_save, plan, refs
+from benchhand_core.project import pending_save, plan, refs, version_diff, versions
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
@@ -268,9 +270,10 @@ def test_after_a_machine_edit_the_diff_shows_the_snapshot_field_with_machine_cha
     assert world.version_tree("v0.1.0")[f"{VERSION_DIR}machines/fdm.json"] == snapshot
 
 
-def _disk(world: World) -> tuple[str, str, dict[str, tuple[int, int]]]:
-    """What a read must leave alone: the repository's loose-object count, its refs, and each project file's size and
-    modification time, apart from the audit log every call appends to."""
+def _disk(world: World) -> tuple[str, str, str, bytes, dict[str, tuple[int, int]]]:
+    """What a read must leave alone: the repository's loose-object count, every ref (branches, tags and benchhand's),
+    ``HEAD``, the index's bytes, and each project file's size and modification time, apart from the audit log every
+    call appends to."""
     files = {
         str(path.relative_to(world.root)): (path.stat().st_size, path.stat().st_mtime_ns)
         for path in sorted(world.root.rglob("*"))
@@ -278,7 +281,9 @@ def _disk(world: World) -> tuple[str, str, dict[str, tuple[int, int]]]:
         and ".git" not in path.relative_to(world.root).parts
         and ".benchhand/logs" not in path.relative_to(world.root).as_posix()
     }
-    return git(world.root, "count-objects", "-v"), _refs(world), files
+    head = (world.root / ".git" / "HEAD").read_text(encoding="utf-8")
+    index = (world.root / ".git" / "index").read_bytes()
+    return git(world.root, "count-objects", "-v"), git(world.root, "for-each-ref"), head, index, files
 
 
 def test_after_an_unsaved_parameter_edit_the_diff_against_working_shows_the_old_and_new_value(
@@ -400,6 +405,220 @@ def test_a_saved_version_the_project_has_not_saved_is_unknown_beside_working(wor
     result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
 
     assert (result["status"], _codes(result)) == ("error", ["version.unknown"])
+
+
+# --- the review's regressions (bead bhn-gp6tx.20, fix 1) ----------------------------------------------------------
+
+
+def _config(world: World) -> Path:
+    return world.root / "benchhand.toml"
+
+
+def _append_config(world: World, text: str) -> None:
+    config = _config(world)
+    config.write_text(f"{config.read_text(encoding='utf-8')}\n{text}", encoding="utf-8")
+
+
+@pytest.mark.parametrize("names", [("0.1.0", "@working"), ("@working", "0.1.0")], ids=["to", "from"])
+def test_a_saved_side_that_lost_its_snapshot_is_damaged_though_the_working_machine_does_not_resolve(
+    world: World, names: tuple[str, str]
+) -> None:
+    """The working machine doesn't resolve, so its comparison is left out; the saved side's snapshot is still
+    read and checked, so the lost one is damage, never no change (fix 1, P1 1)."""
+    _ok(world.save("the first bracket"))
+    drop_from_version(world.root, "v0.1.0", f"{VERSION_DIR}machines/fdm.json")
+    config = _config(world)
+    config.write_text(config.read_text(encoding="utf-8").replace('fdm = "h2d"', 'fdm = "nowhere"'))
+
+    result = world.call("version.diff", {"from": names[0], "to": names[1]})
+
+    assert (result["status"], _codes(result), "payload" in result) == (
+        "error",
+        ["version.snapshot_damaged"],
+        False,
+    )
+
+
+@pytest.mark.parametrize("target", ["missing", "spec.md"], ids=["dangling", "to-a-file"])
+def test_a_parts_folder_swapped_for_a_link_to_no_folder_is_refused_never_read_as_every_part_removed(
+    world: World, target: str
+) -> None:
+    _ok(world.save("the first bracket"))
+    (world.root / "parts").rename(world.root / "elsewhere")
+    (world.root / "parts").symlink_to(target)
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    assert (result["status"], _codes(result), "payload" in result) == (
+        "error",
+        ["record.path_refused"],
+        False,
+    )
+    assert result["findings"][0]["path"] == "parts"
+
+
+def test_a_diff_of_working_while_a_restore_is_interrupted_is_write_interrupted_and_changes_nothing(
+    world: World,
+) -> None:
+    """A restore killed with a file in its slot leaves a tree that is neither side of it: the live read is refused,
+    never compared, and the intent, refs, index and files stay as the kill left them (fix 1, P1 3)."""
+    _two_versions(world)
+    point = "displaced(parts/P-0001/part.toml)"
+    child = Child(world.root, restoring("0.1.0", new_ulid()), [point])
+    child.wait_for(point)
+    child.kill()
+    before = _disk(world)
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    assert (result["status"], _codes(result), "payload" in result) == ("error", ["write.interrupted"], False)
+    assert (intent_exists(world.root), _disk(world)) == (True, before)
+
+
+@pytest.mark.parametrize(
+    ("damage", "code"),
+    [("unlink", "record.missing"), ("link", "save.input_outside")],
+    ids=["missing", "a link"],
+)
+def test_a_declared_build_input_a_save_would_refuse_is_that_finding_against_working(
+    world: World, damage: str, code: str
+) -> None:
+    """``[build.inputs]`` names a font no entity holds: deleting it, or replacing it with a link, is what a save
+    refuses, so the diff gives that finding, never no change (fix 1, P1 4)."""
+    _append_config(world, '[build.inputs]\nfont = "assets/font.ttf"\n')
+    (world.root / "assets").mkdir()
+    font = world.root / "assets" / "font.ttf"
+    font.write_bytes(b"\x00\x01")
+    (world.root / "assets" / "other.ttf").write_bytes(b"\x00\x02")
+    _ok(world.save("the first bracket"))
+    font.unlink()
+    if damage == "link":
+        font.symlink_to("other.ttf")
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    assert (result["status"], _codes(result), "payload" in result) == ("error", [code], False)
+    assert result["findings"][0]["subject"] == "font"
+
+
+DECISION = (
+    '+++\nid = "DR-001"\ntitle = "Print the bracket"\nstatus = "proposed"\n+++\nThe bracket is printed.\n'
+)
+
+
+def _decisions(diff: dict[str, Any]) -> list[dict[str, Any]]:
+    return [change for change in diff["changes"] if change["kind"] == "decision"]
+
+
+def test_a_project_file_only_the_saved_config_makes_source_is_kept_against_working_as_the_next_save_keeps_it(
+    world: World,
+) -> None:
+    """``decisions/custom.md`` is source through ``[source] extra`` alone; with the rule dropped and the file as it
+    was, the next save still keeps it from the last version's rules, so the diff shows no decision removed, and the
+    saved-to-saved diff agrees (fix 1, P1 5)."""
+    config = _config(world)
+    plain = config.read_text(encoding="utf-8")
+    _append_config(world, '[source]\nextra = ["decisions/custom.md"]\n')
+    (world.root / "decisions").mkdir()
+    (world.root / "decisions" / "custom.md").write_text(DECISION, encoding="utf-8")
+    _ok(world.save("the first bracket"))
+    assert f"{VERSION_DIR}entities/decision/DR-001.json" in world.version_tree("v0.1.0")
+    config.write_text(plain, encoding="utf-8")
+
+    working = _ok(world.call("version.diff", {"from": "0.1.0", "to": "@working"}))
+
+    assert _decisions(working) == []
+    world.edit_part("width = 20.0", "width = 22.5")
+    _ok(world.save("a wider bracket"))
+    saved = _ok(world.call("version.diff", {"from": "0.1.0", "to": "0.1.1"}))
+    assert _decisions(saved) == []
+    assert f"{VERSION_DIR}entities/decision/DR-001.json" in world.version_tree("v0.1.1")
+
+
+def test_working_against_itself_is_read_once_and_has_no_change(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An editor write right after the first read can't make ``@working`` differ from itself (fix 1, P1 6)."""
+    _ok(world.save("the first bracket"))
+    real = version_diff.project_files
+    reads: list[object] = []
+
+    def editing(*arguments: Any) -> Any:
+        read = real(*arguments)
+        reads.append(read)
+        part = world.root / PART
+        part.write_text(
+            part.read_text(encoding="utf-8").replace("width = 20.0", "width = 22.5"), encoding="utf-8"
+        )
+        return read
+
+    monkeypatch.setattr(version_diff, "project_files", editing)
+
+    diff = _ok(world.call("version.diff", {"from": "@working", "to": "@working"}))
+
+    assert (len(reads), diff["changes"], diff["machines"], diff["reasons"], diff["bump"]) == (
+        1,
+        [],
+        [],
+        [],
+        None,
+    )
+    assert diff["from"] == diff["to"] == {"version": "@working"}
+
+
+def test_a_config_that_names_another_project_by_the_time_of_the_read_is_project_changed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``benchhand.toml`` is replaced by one with another project id between the open and the read: the read is
+    never credited to the opened project (fix 1, P1 7)."""
+    _ok(world.save("the first bracket"))
+    real = version_diff.project_files
+    project = BenchhandConfig.model_validate(
+        tomllib.loads(_config(world).read_text(encoding="utf-8"))
+    ).project
+    opened_id = None if project is None else project.id
+    assert opened_id is not None
+
+    def switching(*arguments: Any) -> Any:
+        config = _config(world)
+        config.write_text(config.read_text(encoding="utf-8").replace(opened_id, new_ulid()), encoding="utf-8")
+        return real(*arguments)
+
+    monkeypatch.setattr(version_diff, "project_files", switching)
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    assert (result["status"], _codes(result), "payload" in result) == ("error", ["project.changed"], False)
+
+
+def test_working_entity_documents_past_the_count_a_version_is_read_under_are_too_large(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The working side's entity documents are held to the caps a saved version's are read under (fix 1, P2)."""
+    monkeypatch.setattr(versions, "DOCUMENTS_CAP", 1)
+
+    result = world.call("version.diff", {"from": "@working", "to": "@working"})
+
+    assert (result["status"], _codes(result), "payload" in result) == ("error", ["record.too_large"], False)
+
+
+SIDE = "https://benchhand.dev/contracts/version/diff.schema.json#/$defs/DiffSide"
+
+
+@pytest.mark.parametrize(
+    ("side", "valid"),
+    [
+        ({"version": "0.1.0", "version_commit": "a" * 40}, True),
+        ({"version": "@working"}, True),
+        ({"version": "0.1.0"}, False),
+        ({"version": "@working", "version_commit": "a" * 40}, False),
+    ],
+    ids=["saved", "working", "saved-with-no-commit", "working-with-a-commit"],
+)
+def test_a_diff_side_is_a_saved_version_with_its_commit_or_working_with_none(
+    side: dict[str, str], valid: bool
+) -> None:
+    assert (violations(SIDE, side) == []) is valid
 
 
 def test_version_list_gives_each_version_with_its_message_and_bump_and_the_one_the_next_save_follows(

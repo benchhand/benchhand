@@ -160,14 +160,32 @@ Example:
 
 ### `DiffSide`
 
-One side of a diff: the saved version and its version commit, or `@working`, which is no commit and holds no version_commit
+One side of a diff: a saved version with its version commit, or `@working`, which is no commit
+
+Type: [`SavedDiffSide`](#saveddiffside) or [`WorkingDiffSide`](#workingdiffside)
+
+### `SavedDiffSide`
+
+A saved version as a side of a diff: its semver and its version commit
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `version` | [`DiffRef`](#diffref) | yes |  |
-| `version_commit` | [`ObjectId`](../store/intent.md#objectid) | no |  |
+| `version` | [`ManifestSemver`](../store/manifest.md#manifestsemver) | yes |  |
+| `version_commit` | [`ObjectId`](../store/intent.md#objectid) | yes |  |
+
+No other properties are allowed.
+
+### `WorkingDiffSide`
+
+The live project folder as a side of a diff: `@working`, which is no commit, so it holds no version_commit
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `version` | `"@working"` | yes |  |
 
 No other properties are allowed.
 

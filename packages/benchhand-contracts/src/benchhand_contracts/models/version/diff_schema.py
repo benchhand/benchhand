@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal
-from pydantic import ConfigDict, Field, StringConstraints
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 from enum import Enum
 from ..store import machine_snapshot_schema, manifest_schema
@@ -49,6 +49,18 @@ class VersionDiffInput(ContractModel):
     """
 
 
+class WorkingDiffSide(ContractModel):
+    """
+    The live project folder as a side of a diff: `@working`, which is no commit, so it holds no version_commit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Literal["@working"]
+
+
 class DiffOp(Enum):
     """
     What happened to an entity, a field or an element: added, removed or changed
@@ -59,16 +71,18 @@ class DiffOp(Enum):
     changed = "changed"
 
 
-class DiffSide(ContractModel):
-    """
-    One side of a diff: the saved version and its version commit, or `@working`, which is no commit and holds no version_commit
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    version: (
+class DiffRef(
+    RootModel[
+        Literal["@working"]
+        | Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+            ),
+        ]
+    ]
+):
+    root: (
         Literal["@working"]
         | Annotated[
             str,
@@ -80,7 +94,27 @@ class DiffSide(ContractModel):
     """
     A side of a diff, named: the semver of a saved version of the open project, or `@working`, the live project folder as a save of it would write it now
     """
-    version_commit: Annotated[str | None, Field(pattern="^[0-9a-f]{40}$")] = None
+
+
+class SavedDiffSide(ContractModel):
+    """
+    A saved version as a side of a diff: its semver and its version commit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[
+        str,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ]
+    """
+    A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+    """
+    version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     """
     A git object id: 40 lowercase hex digits
     """
@@ -131,8 +165,14 @@ class VersionDiffPayload(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    from_: Annotated[DiffSide, Field(alias="from")]
-    to: DiffSide
+    from_: Annotated[SavedDiffSide | WorkingDiffSide, Field(alias="from")]
+    """
+    One side of a diff: a saved version with its version commit, or `@working`, which is no commit
+    """
+    to: SavedDiffSide | WorkingDiffSide
+    """
+    One side of a diff: a saved version with its version commit, or `@working`, which is no commit
+    """
     changes: list[EntityDiffChange]
     machines: list[MachineDiffChange]
     reasons: list[manifest_schema.ManifestBumpReason]

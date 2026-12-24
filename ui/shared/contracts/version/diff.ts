@@ -6,6 +6,10 @@
  */
 export type DiffRef = string | "@working";
 /**
+ * One side of a diff: a saved version with its version commit, or `@working`, which is no commit
+ */
+export type DiffSide = SavedDiffSide | WorkingDiffSide;
+/**
  * What happened to an entity, a field or an element: added, removed or changed
  */
 export type DiffOp = "added" | "removed" | "changed";
@@ -35,14 +39,23 @@ export interface VersionDiffPayload {
   bump: ("major" | "minor" | "patch") | null;
 }
 /**
- * One side of a diff: the saved version and its version commit, or `@working`, which is no commit and holds no version_commit
+ * A saved version as a side of a diff: its semver and its version commit
  */
-export interface DiffSide {
-  version: DiffRef;
+export interface SavedDiffSide {
+  /**
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  version: string;
   /**
    * A git object id: 40 lowercase hex digits
    */
-  version_commit?: string;
+  version_commit: string;
+}
+/**
+ * The live project folder as a side of a diff: `@working`, which is no commit, so it holds no version_commit
+ */
+export interface WorkingDiffSide {
+  version: "@working";
 }
 /**
  * One change of the entity diff: the entity kind and key, the one field of an entity both sides hold that changed, absent for the entity whole, and the element index of a field that is a vector of numbers on both sides, absent for the field whole. before is absent for something added and after for something removed; otherwise each is the JSON value that side holds, the whole entity document for the entity whole. reasons are its bump reasons
