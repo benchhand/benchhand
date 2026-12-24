@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -552,6 +553,11 @@ def test_the_merge_queue_retries_every_shard_its_runner_or_time_limit_stopped(
         ([*first_run(g4=TIMEOUT), shard_job(4)], "one job for each"),
         (first_run(), "every shard passed"),
     ],
+)
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="the classify step runs only on ubuntu-latest (GNU tools and bash 5); macOS BSD tools and bash 3.2 "
+    "misclassify 3 of these cases, and ci.yml is managed, so its script can't be made portable here (bhn-39z12)",
 )
 def test_the_merge_queue_retries_nothing_unless_every_stopped_shard_was_an_infrastructure_failure(
     tmp_path: Path, jobs: list[dict[str, Any]], reason: str
