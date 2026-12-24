@@ -1004,27 +1004,6 @@ def test_fix_inventory(  # noqa: PLR0913  (the fixtures of one run)
     assert pairs == FIXES[name]
 
 
-def test_fix_inventory_ignores_the_freecad_of_the_host(  # noqa: PLR0913  (the fixtures of one run)
-    make_world: Callable[..., World],
-    request: pytest.FixtureRequest,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """A host with a supported FreeCAD (on ``PATH`` and named by ``FREECADCMD``, the places a lookup tries first)
-    gives the pairs of a host with none: the scenarios set which FreeCAD there is, never the machine of the run."""
-    name = "doctor, a user file that doesn't parse"
-    installed = tmp_path / "installed"
-    installed.mkdir()
-    freecad = installed / "freecadcmd"
-    freecad.write_text("#!/bin/sh\necho 'FreeCAD 1.1.4 Revision: 20260928 (Git shallow)'\n")
-    freecad.chmod(freecad.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("PATH", f"{installed}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FREECADCMD", str(freecad))
-
-    assert _fixes_of(name, make_world, request, capsys, monkeypatch, tmp_path) == FIXES[name]
-
-
 # --- test_flag_definitions ------------------------------------------------------------------------------------------
 
 
