@@ -601,20 +601,26 @@ class TestWriteAllowlist:
         case: tuple[Words, Row | None] = request.param
         return case
 
-    def test_write_allowlist(
+    def test_write_allowlist(  # noqa: PLR0913  (the fixtures of one run)
         self,
         case: tuple[Words, Row | None],
         make_world: Callable[..., World],
         request: pytest.FixtureRequest,
         capsys: pytest.CaptureFixture[str],
         private_user_state: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Each row, run on a snapshot of the scratch world and the home folder, exits with the code of the row and
-        changes no file but those FR-002 lets it write: the audit entry at its place, and what the row lists."""
+        changes no file but those FR-002 lets it write: the audit entry at its place, and what the row lists. The
+        host is the one the fix inventory runs on: its home, data folder and ``FREECADCMD`` are the test's own
+        (``private_user_state``), and a ``PATH`` with no FreeCAD, so a FreeCAD on the machine doesn't change the
+        outcome of ``setup`` and ``doctor``."""
         path, row = case
         if row is None:
             _rows(path)
             return
+        _controlled_path(tmp_path, monkeypatch)
         for needed, fixture in ((row.one_step, "one_step_setup"), (row.stdin, "served_empty")):
             if needed:
                 request.getfixturevalue(fixture)
@@ -936,19 +942,30 @@ FIXES = snapshot(
 another finding changes the pairs, so the snapshot fails until its change is approved."""
 
 
+def _controlled_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, with_host_tools: bool = True
+) -> Path:
+    """Make the ``PATH`` a folder of the test's own: the host's ``uv`` and ``git`` linked into it, unless
+    ``with_host_tools`` is false, and nothing else, so no FreeCAD on the host's ``PATH`` is found. Returns the folder."""
+    tools = tmp_path / "bare"
+    tools.mkdir()
+    host_path = os.environ["PATH"]
+    monkeypatch.setenv("PATH", str(tools))
+    if with_host_tools:
+        for name in ("uv", "git"):
+            if (found := shutil.which(name, path=host_path)) is not None:
+                (tools / name).symlink_to(found)
+    return tools
+
+
 def _prepare(scenario: Scenario, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the host of a scenario: the tools on its ``PATH``, its settings and its folder. A scenario that doesn't
     empty the ``PATH`` gets the host's ``uv`` and ``git`` on it and nothing else, and a home and a data folder of its
     own, so no FreeCAD of the machine the test runs on (one on ``PATH``, one in ``~/.local/bin``, one the user
     installed) changes the fixes."""
-    tools = tmp_path / "bare"
-    tools.mkdir()
-    host_path = os.environ["PATH"]
-    monkeypatch.setenv("PATH", str(tools))
-    if not (scenario.bare_path or scenario.broken_uv):
-        for name in ("uv", "git"):
-            if (found := shutil.which(name, path=host_path)) is not None:
-                (tools / name).symlink_to(found)
+    tools = _controlled_path(
+        tmp_path, monkeypatch, with_host_tools=not (scenario.bare_path or scenario.broken_uv)
+    )
     monkeypatch.setenv("HOME", str(world.root / "home"))
     monkeypatch.setenv("XDG_DATA_HOME", str(world.root / "data"))
     monkeypatch.delenv("FREECADCMD", raising=False)
