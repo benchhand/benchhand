@@ -26,6 +26,8 @@ JOBS: dict[str, Any] = CI["jobs"]
 GATED = ("lint", "hygiene", "package-contents", "tests", "shards", "wheels", "provider-conformance", "fuzz")
 # Planned only outside pull requests.
 FULL_ONLY = {"shards", "wheels"}
+# Planned on every event but the nightly one: the merge queue and a release candidate's run have checked it already.
+NOT_NIGHTLY = {"package-contents"}
 # Planned only when the heavy tier runs (docs/tooling.md); every other gated job runs on every event.
 HEAVY_ONLY = {"provider-conformance"}
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
@@ -140,9 +142,30 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
         if job in HEAVY_ONLY:
             expected = heavy
         else:
-            expected = event != "pull_request" or job not in FULL_ONLY
+            expected = (event != "pull_request" or job not in FULL_ONLY) and (
+                event != "schedule" or job not in NOT_NIGHTLY
+            )
         assert plan[job] is expected, (event, heavy, job)
     assert outputs["heavy"] == ("true" if heavy else "false")
+
+
+@pytest.mark.parametrize(
+    ("event", "planned"),
+    [
+        ("pull_request", True),
+        ("merge_group", True),
+        ("workflow_dispatch", True),
+        ("push", True),
+        ("schedule", False),
+    ],
+)
+def test_the_package_contents_check_runs_on_every_event_but_the_nightly_one(
+    tmp_path: Path, event: str, planned: bool
+) -> None:
+    # A candidate's run (push) needs the heavy tier, or its plan step fails.
+    plan = json.loads(run_plan(tmp_path, event, "true")["plan"])
+
+    assert plan["package-contents"] is planned
 
 
 @pytest.mark.parametrize(

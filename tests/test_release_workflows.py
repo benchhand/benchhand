@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1508,37 +1509,41 @@ def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> No
     assert step(PYPI, "verify")["env"]["RELEASE_ID"] == "${{ needs.release.outputs.id }}"
 
 
-def test_a_failed_package_check_fails_the_step_and_the_tool_gets_block_mode_and_no_pythonpath(
-    tmp_path: Path,
-) -> None:
-    """Runs the step's script, with its env block over the job's own, against a stand-in `uv` that records what the
-    tool would have got and exits 7 as a denied path does."""
-    check = step(PYPI, "package-contents")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "uv").write_text(
-        '#!/bin/sh\nprintf "%s\\n" "[$PYTHONPATH]" "$CIWF_MODE" "$CIWF_DIST_DIR" > "$OUT/seen"\nexit 7\n',
-        encoding="utf-8",
-    )
-    (bin_dir / "uv").chmod(0o755)
-    # The job's PYTHONPATH points at tools/release; the step's env block replaces it.
-    step_env = {k: v.replace("${{ github.workspace }}", str(tmp_path)) for k, v in check["env"].items()}
-    env = {
-        "PATH": f"{bin_dir}:/usr/bin:/bin",
-        "OUT": str(tmp_path),
-        "PYTHONPATH": "tools/release",
-        **step_env,
-    }
-    done = subprocess.run(  # noqa: S603
-        ["bash", "-eo", "pipefail", "-c", check["run"]],  # noqa: S607
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+CI_WORKFLOWS_PIN = "git+https://github.com/sjors-agentic/ci-workflows@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf"
 
-    assert done.returncode == 7, done.stdout + done.stderr
-    assert (tmp_path / "seen").read_text(encoding="utf-8").split() == ["[]", "block", f"{tmp_path}/dist"]
+
+def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_step_and_the_job() -> None:
+    """Reads the step's script and its place in the job instead of running it under bash (a bash subprocess made
+    this an integration test). A step's status is its last command's, and `set -e` stops it at any earlier failure,
+    so the check's exit code is the step's when the script is `set -euo pipefail` and one plain command: no
+    `|| true`, pipe or `;` after it. Nothing after the step runs past its failure unless it names `always()`,
+    `failure()` or `cancelled()`."""
+    check = step(PYPI, "package-contents")
+    commands = [shlex.split(line) for line in check["run"].replace("\\\n", " ").splitlines() if line.strip()]
+
+    assert commands == [
+        ["set", "-euo", "pipefail"],
+        [
+            *("uv", "tool", "run", "--python", "3.12", "--exclude-newer", "2026-12-21T00:00:00Z"),
+            *("--from", CI_WORKFLOWS_PIN, "python", "-m", "ciwf.package_contents", "dists"),
+        ],
+    ]
+    assert "continue-on-error" not in check
+    assert "if" not in check
+    assert "shell" not in check
+    after = steps(PYPI)[steps(PYPI).index(check) + 1 :]
+    assert [s.get("name") for s in after if "if" in s] == ["Upload to PyPI"]
+    assert next(s for s in after if "if" in s)["if"] == "steps.plan.outputs.upload == 'true'"
+
+
+def test_the_package_check_gets_block_mode_the_dist_directory_and_no_pythonpath() -> None:
+    # The job's own PYTHONPATH points at tools/release; the step's env block replaces it with an empty one.
+    assert PYPI["env"]["PYTHONPATH"] == "src/tools/release"
+    assert step(PYPI, "package-contents")["env"] == {
+        "PYTHONPATH": "",
+        "CIWF_MODE": "block",
+        "CIWF_DIST_DIR": "${{ github.workspace }}/dist",
+    }
 
 
 def test_the_pypi_job_uses_the_trusted_publishers_environment_and_oidc_with_no_token() -> None:

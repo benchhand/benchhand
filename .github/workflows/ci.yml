@@ -164,6 +164,10 @@ jobs:
             full=true
             wheels=true
           fi
+          # `package-contents` (about 23 s) runs on every event but the nightly one: a pull request, the merge queue and a
+          # release candidate build and check every project before anything lands or ships, and release.yml checks the
+          # files it uploads. A nightly run of an unchanged `main` would repeat the merge queue's check.
+          if [ "$EVENT" = schedule ]; then package=false; else package=true; fi
           if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
           echo "heavy tier: $heavy ($HEAVY_REASON)"
           # Only release-candidate.yml runs this workflow on a push: a tag push, through workflow_call.
@@ -172,7 +176,7 @@ jobs:
             exit 1
           fi
           groups=$(seq -s, 1 "$SPLITS")
-          plan='{"lint":true,"hygiene":true,"package-contents":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
+          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
           echo "$plan"
           {
             echo "plan=$plan"
