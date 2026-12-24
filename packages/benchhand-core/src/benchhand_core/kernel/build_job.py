@@ -82,6 +82,7 @@ report are later beads (M4.3, M3.6, M4.x)."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -91,6 +92,8 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.project.materials_schema import MaterialMechanical
+from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelName,
@@ -100,6 +103,7 @@ from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
+from benchhand_core.checks.fea import STIFFNESS, STRENGTH
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
     OUTPUT_MISSING,
@@ -134,6 +138,7 @@ from benchhand_core.kernel.build_stage import (
     provider_of,
     stage_outcome,
 )
+from benchhand_core.kernel.fea_stage import FeaPart, JobFiles, Solver, analyse, diagonal_of
 from benchhand_core.kernel.keys import EnvironmentKeys
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import part_key
@@ -164,6 +169,7 @@ from benchhand_core.project.job import (
     publish_in_job,
     write_receipt,
 )
+from benchhand_core.project.load import load_materials
 from benchhand_core.project.open import Opened
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
@@ -238,6 +244,11 @@ class _Rows:
     reused: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Each file a reused part's entry gave that no other row measures, by its role in the job directory: its part
     and the sha256 of the bytes the lookup verified. They are measured with the plan and listed in the receipt."""
+    analysis: dict[str, tuple[Path | None, float | None]] = field(default_factory=dict)
+    """What a static analysis reads of each part built or reused: its ``features.json`` in the job directory and
+    the diagonal of its build record's bounds, each None when the part has none."""
+    fea: list[CheckResult] | None = None
+    """The FEA checks' results, once the build ran its analysis; None when it dispatched none."""
 
     @property
     def assembly(self) -> str:
@@ -312,13 +323,18 @@ class BuildCall:
 
 
 def build_version(
-    opened: Opened, kernel: BuildKernel, call: BuildCall, keys: EnvironmentKeys | None = None
+    opened: Opened,
+    kernel: BuildKernel,
+    call: BuildCall,
+    keys: EnvironmentKeys | None = None,
+    solver: Solver | None = None,
 ) -> BuildDone | Finding:
     """Build ``call.version`` of the open project through a job directory: its parts on ``kernel``, each reused
     from the project's part cache when its key's entry verifies, then its assembly, its checks and its receipt.
     ``keys`` is spec 010's preflight accessor, which gives each kernel provider's runtime; with none, nothing is
-    reused. Gives the finding that stopped it before any part was asked, such as ``build.version_unknown``, or the
-    finished build."""
+    reused. ``solver`` is the static-analysis provider (:mod:`~benchhand_core.kernel.fea_stage`); with none, no load
+    case is solved and the FEA checks read ``check.not_built``. Gives the finding that stopped it before any part
+    was asked, such as ``build.version_unknown``, or the finished build."""
     job = open_job(opened, call.version, job_id=call.job_id)
     if isinstance(job, Finding):
         return job
@@ -342,7 +358,57 @@ def build_version(
             continue
         _run_stage(kernel, name, pns, built)
     _assemble(kernel, built, call)
+    if solver is not None:
+        _analyse(solver, built, record, call)
     return _finish(call, built, (record, flow), order)
+
+
+def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> None:
+    """Solve the load cases of each made part the build has the outputs of (:func:`fea_stage.analyse`)."""
+    job = built.job
+    parts = []
+    for pn, part in made_parts(record.parts):
+        if not part.load_case or built.rows.get(pn, {}).get("state") not in DONE or pn not in built.steps:
+            continue
+        features, diagonal = built.analysis.get(pn, (None, None))
+        parts.append(FeaPart(pn, part, job.folder / built.steps[pn][0], features, diagonal))
+    if not parts:
+        built.fea = []
+        return
+    loaded = load_materials(job.source)
+    materials = loaded.model.root if loaded.model is not None else {}
+
+    def mechanical(part: PartFile) -> MaterialMechanical | None:
+        entry = materials.get(part.material or "")
+        return None if entry is None else entry.mechanical
+
+    files = JobFiles(lambda relative: make_new_job_folder(job, relative), _publisher(job))
+    built.fea = analyse(solver, parts, mechanical, files=files, cancelled=call.cancelled).results
+
+
+def _publisher(job: Job) -> Callable[[str, bytes], Path | Finding]:
+    def publish(relative: str, data: bytes) -> Path | Finding:
+        try:
+            return publish_in_job(job, relative, data)
+        except FileExistsError:
+            return error("build.path_refused", relative, f"{relative} already holds a file", subject=PROJECT)
+
+    return publish
+
+
+def _analysis_inputs(pn: str, out_dir: Path, files: Mapping[str, VerifiedArtifact], built: _Rows) -> None:
+    """Keep what an analysis of ``pn`` reads: its features document where it was published, and the diagonal of
+    the bounds its verified build record gives."""
+    features = files.get("features")
+    record = files.get(RECORD_ROLE)
+    diagonal = None
+    if record is not None:
+        try:
+            metrics = json.loads(record.data).get("metrics") or {}
+            diagonal = diagonal_of(metrics.get("bounds_mm"))
+        except (ValueError, AttributeError, TypeError):
+            diagonal = None
+    built.analysis[pn] = (None if features is None else out_dir / features.name, diagonal)
 
 
 def _store_of(opened: Opened) -> Store | None:
@@ -466,6 +532,7 @@ def _record_reused(
     built.rows[pn] = {"pn": pn, "state": "reused"}
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256, "reused")
     built.kernels.add(name)
+    _analysis_inputs(pn, out_dir, reused.files, built)
     measured = built.steps[pn][0]
     for role, path in reused.paths.items():
         built.producers[path] = producer
@@ -559,6 +626,7 @@ def _ask_stage(
         else:
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
             _record_geometry(pn, (name, out_dir, outcome), built)
+            _analysis_inputs(pn, out_dir, outcome.files.get(pn, {}), built)
             if built.rows.get(pn, {}).get("state") == "built":
                 _record_built(pn, outcome, documents.get(pn), built)
 
@@ -683,6 +751,8 @@ def _finish(
     job = built.job
     record, flow = recorded
     expected = expected_set(CheckRegistry(), record, flow)
+    if built.fea is not None:
+        expected = expected.built(STRENGTH).built(STIFFNESS)
     plan = core_outputs(record.parts)
     taken = _measured(job, (*plan, *_scene_steps(built), *_reused_files(built), *_assembly_scene(built)))
     if isinstance(taken, Finding):
@@ -692,7 +762,7 @@ def _finish(
     _changed_assembly(taken, built)
     measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
-    matched = match(expected, [present])
+    matched = match(expected, [present, *(built.fea or [])])
     checks = BuildChecks.model_validate(
         {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
     )

@@ -1,0 +1,293 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The convergence study of a load case and its two checks, ``fea.strength`` and ``fea.stiffness`` (design-v8.7 §6
+Static analysis: Convergence, Strength eligibility, Results; §2 Requirements; M3.17, bead bhn-ni4ib.18).
+
+The solver provider solves one mesh size at a time (``solver/solve``, M3.16) and judges nothing. This module is the
+core's judgement of the levels a load case was solved at:
+
+- *Levels.* The first size is the part's bounding-box diagonal over 20, each next the last over 1.5, at most five
+  (:func:`level_sizes`). The zone keeps its size in millimetres at every level.
+- *Convergence.* A load case converges when the largest displacement and the largest von Mises stress outside the
+  zone each change by less than 3 % of the later value between the last two levels (:func:`change`). The finest
+  level's values are the reported ones. Five levels without that is ``fea.not_converged``.
+- *Strength eligibility [C-06].* A converged stress is strength evidence only when the region outside the zone is
+  not empty, keeps at least 10 % of the nodes on each of the two levels compared and at least 1,000 on the finest,
+  and its peak lies farther than one coarse element (the first level's size) beyond the zone's edge
+  (:func:`eligibility`). The peak's distance is the provider's ``peakClearanceMm``, a lower bound, so a stress
+  without it is never eligible. These are the reference's kept-region and boundary-peak rules
+  (``reference/skills/cad-analysis/tests/test_fea_stress.py``).
+- *Results* (:func:`results`). Only a converged report sets ``measured``: ``fea.stiffness`` passes with its
+  ``displacement`` in mm, and ``fea.strength``, when the stress is eligible and the material states
+  ``strength_mpa``, has the ``safety_factor``, the strength over the stress, and fails below 1. Every other report,
+  and a case that never reached a solve, gives both checks ``unknown`` with its code and no ``measured``. A
+  requirement's own limit judges each value (§2), so a pass here says only that the part holds the load.
+
+Each value's message, and the report, carries the model's label [C-31]. The report a check result holds is the
+``solver/analysis`` report itself, with the values per level."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final
+
+from benchhand_contracts.models.common.quantity_schema import Units
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultMeasured,
+    CheckResultMilestone,
+    CheckResultStatus,
+)
+from benchhand_contracts.models.solver.analysis_schema import AnalysisCode, AnalysisReport
+
+from benchhand_core.checks.expected import load_case_subject
+
+__all__ = [
+    "CRITERION_PCT",
+    "DEFAULT_EXCLUDE_MM",
+    "LABEL",
+    "MAX_LEVELS",
+    "STIFFNESS",
+    "STRENGTH",
+    "Level",
+    "Study",
+    "change",
+    "eligibility",
+    "level_sizes",
+    "results",
+    "unknown_results",
+]
+
+STRENGTH: Final = "fea.strength"
+STIFFNESS: Final = "fea.stiffness"
+LABEL: Final = "homogeneous solid model; infill and orientation not modelled"
+MAX_LEVELS: Final = 5
+FIRST_DIVISOR: Final = 20.0
+REFINE: Final = 1.5
+CRITERION_PCT: Final = 3.0
+DEFAULT_EXCLUDE_MM: Final = 5.0
+KEPT_SHARE: Final = 0.1
+KEPT_NODES: Final = 1000
+NOT_CONVERGED: Final = "fea.not_converged"
+INELIGIBLE: Final = "fea.strength_ineligible"
+MATERIAL_MISSING: Final = "fea.material_missing"
+
+
+def level_sizes(diagonal_mm: float) -> list[float]:
+    """The target element size of each level, coarsest first: the diagonal over 20, then each over 1.5."""
+    first = diagonal_mm / FIRST_DIVISOR
+    return [first / REFINE**index for index in range(MAX_LEVELS)]
+
+
+@dataclass(frozen=True)
+class Level:
+    """One level's solve: its size, the nodes, the largest displacement, the largest stress outside the zone (None
+    when no node lies outside it), the nodes outside the zone and the peak's clearance from the zone's faces."""
+
+    size_mm: float
+    nodes: int
+    max_displacement_mm: float
+    max_von_mises_mpa: float | None
+    nodes_outside_zone: int
+    peak_clearance_mm: float | None = None
+
+    def as_json(self, number: int) -> dict[str, object]:
+        return {
+            "level": number,
+            "size_mm": self.size_mm,
+            "nodes": self.nodes,
+            "max_displacement_mm": self.max_displacement_mm,
+            "max_von_mises_mpa": self.max_von_mises_mpa or 0.0,
+            "nodes_outside_zone": self.nodes_outside_zone,
+        }
+
+
+def _pct(before: float, after: float) -> float:
+    """The change from ``before`` to ``after`` in percent of ``after``; from a value to zero, 100."""
+    if after == before:
+        return 0.0
+    base = abs(after) if after != 0 else abs(before)
+    return abs(after - before) / base * 100.0
+
+
+def change(before: Level, after: Level) -> dict[str, float]:
+    """How much each tracked value changed from ``before`` to ``after``, in percent of the later one. A level with
+    no stress outside the zone tracks 0, so a region that empties or fills between levels never converges."""
+    return {
+        "displacement_pct": _pct(before.max_displacement_mm, after.max_displacement_mm),
+        "stress_pct": _pct(before.max_von_mises_mpa or 0.0, after.max_von_mises_mpa or 0.0),
+    }
+
+
+def _converged(levels: Sequence[Level]) -> bool:
+    if len(levels) < 2:
+        return False
+    found = change(levels[-2], levels[-1])
+    return found["displacement_pct"] < CRITERION_PCT and found["stress_pct"] < CRITERION_PCT
+
+
+def _share(level: Level) -> float:
+    return level.nodes_outside_zone / level.nodes if level.nodes else 0.0
+
+
+def eligibility(levels: Sequence[Level], exclude_mm: float) -> dict[str, object]:
+    """Whether the finest level's stress is strength evidence [C-06], with the share of its nodes outside the zone:
+    ``region_empty`` when none lies outside it, ``region_small`` below 10 % on either of the last two levels or
+    below 1,000 nodes on the finest, and ``peak_at_zone_edge`` when the peak's clearance, a lower bound, is within
+    one coarse element of the zone's edge or unknown."""
+    finest = levels[-1]
+    kept = _share(finest)
+    if finest.nodes_outside_zone == 0 or finest.max_von_mises_mpa is None:
+        return {"eligible": False, "reason": "region_empty", "kept_fraction": kept}
+    compared = levels[-2:]
+    if any(_share(each) < KEPT_SHARE for each in compared) or finest.nodes_outside_zone < KEPT_NODES:
+        return {"eligible": False, "reason": "region_small", "kept_fraction": kept}
+    edge = exclude_mm + levels[0].size_mm
+    if finest.peak_clearance_mm is None or finest.peak_clearance_mm <= edge:
+        return {"eligible": False, "reason": "peak_at_zone_edge", "kept_fraction": kept}
+    return {"eligible": True, "kept_fraction": kept}
+
+
+@dataclass
+class Study:
+    """The levels of one load case as they are solved: its part, its id, its zone, and the strength the safety
+    factor is judged against, or None when the material states none."""
+
+    part: str
+    load_case: str
+    exclude_mm: float
+    features: Sequence[str]
+    strength_mpa: float | None
+    levels: list[Level]
+
+    def done(self) -> bool:
+        """Whether the study can stop: converged, or the levels ran out."""
+        return _converged(self.levels) or len(self.levels) >= MAX_LEVELS
+
+    def _base(self) -> dict[str, object]:
+        value: dict[str, object] = {
+            "part": self.part,
+            "load_case": self.load_case,
+            "label": LABEL,
+            "levels": [each.as_json(number) for number, each in enumerate(self.levels, 1)],
+            "zone": {"exclude_mm": self.exclude_mm, "features": list(self.features)},
+        }
+        if len(self.levels) >= 2:
+            value["convergence"] = change(self.levels[-2], self.levels[-1])
+        return value
+
+    def failed(self, code: str) -> AnalysisReport:
+        """The report of a study a mesh, a run, a bound or a load check stopped, with ``code``."""
+        return AnalysisReport.model_validate({**self._base(), "status": "failed", "code": code})
+
+    def report(self, loads: Sequence[dict[str, object]], reaction_n: Sequence[float]) -> AnalysisReport:
+        """The report once :meth:`done`: converged, with the finest level's values, the loads and the reaction, or
+        ``fea.not_converged`` with the values per level and neither value."""
+        if not _converged(self.levels):
+            return AnalysisReport.model_validate(
+                {**self._base(), "status": "not_converged", "code": NOT_CONVERGED}
+            )
+        finest = self.levels[-1]
+        eligible = eligibility(self.levels, self.exclude_mm)
+        value = {
+            **self._base(),
+            "status": "converged",
+            "loads": list(loads),
+            "reaction_n": list(reaction_n),
+            "eligibility": eligible,
+            "displacement_mm": finest.max_displacement_mm,
+        }
+        stress = finest.max_von_mises_mpa
+        if eligible["eligible"] and self.strength_mpa is not None and stress:
+            value["safety_factor"] = self.strength_mpa / stress
+        return AnalysisReport.model_validate(value)
+
+
+def _result(
+    check: str, subject: str, status: CheckResultStatus, message: str, **fields: object
+) -> CheckResult:
+    """A result of ``check`` on ``subject``; ``fields`` may give its ``code``, the reason, its ``measured`` and its analysis
+    ``report``, which it holds as JSON."""
+    report = fields.get("report")
+    return CheckResult.model_validate(
+        {
+            "milestone": CheckResultMilestone.build,
+            "check": check,
+            "subject": subject,
+            "status": status,
+            "reason": getattr(fields.get("code"), "value", fields.get("code")),
+            "measured": fields.get("measured"),
+            "message": message,
+            "report": report.model_dump(mode="json", exclude_none=True)
+            if isinstance(report, AnalysisReport)
+            else None,
+        }
+    )
+
+
+def unknown_results(
+    pn: str, case: str, code: str | AnalysisCode, why: str, report: AnalysisReport | None = None
+) -> list[CheckResult]:
+    """Both checks of the case ``unknown`` with ``code``, a report's or one before any solve, saying ``why``, and no
+    ``measured``."""
+    subject = load_case_subject(pn, case)
+    message = f"{subject} has no measured value: {why}"[:4000]
+    unknown = CheckResultStatus.unknown
+    return [
+        _result(check, subject, unknown, message, code=code, report=report) for check in (STRENGTH, STIFFNESS)
+    ]
+
+
+def _levels_text(report: AnalysisReport) -> str:
+    return "; ".join(
+        f"level {each.level} at {each.size_mm:.4g} mm: {each.max_displacement_mm:.4g} mm, "
+        f"{each.max_von_mises_mpa:.4g} MPa"
+        for each in report.levels
+    )
+
+
+def results(report: AnalysisReport, strength_mpa: float | None) -> list[CheckResult]:
+    """``fea.strength`` and ``fea.stiffness`` of the case ``report`` is of. Only a converged report sets
+    ``measured``; any other gives both ``unknown`` with its code and its values per level."""
+    pn, case = report.part, report.load_case
+    if report.status.value != "converged" or report.displacement_mm is None:
+        why = f"the solve is {report.status.value} ({_levels_text(report) or 'no level ran'})"
+        return unknown_results(pn, case, report.code or NOT_CONVERGED, why, report)
+    subject = load_case_subject(pn, case)
+    stiffness = _result(
+        STIFFNESS,
+        subject,
+        CheckResultStatus.pass_,
+        f"{subject}: largest displacement {report.displacement_mm:.4g} mm, converged over "
+        f"{len(report.levels)} levels ({LABEL})",
+        measured=CheckResultMeasured(quantity="displacement", value=report.displacement_mm, unit=Units.mm),
+        report=report,
+    )
+    return [_strength(report, subject, strength_mpa), stiffness]
+
+
+def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) -> CheckResult:
+    finest = report.levels[-1]
+    unknown = CheckResultStatus.unknown
+    if strength_mpa is None:
+        message = f"{subject}: the material states no strength_mpa, so no safety factor is judged"
+        return _result(STRENGTH, subject, unknown, message, code=MATERIAL_MISSING, report=report)
+    eligible = report.eligibility
+    if report.safety_factor is None or eligible is None or not eligible.eligible:
+        why = eligible.reason.value if eligible is not None and eligible.reason is not None else "unknown"
+        message = (
+            f"{subject}: the converged stress of {finest.max_von_mises_mpa:.4g} MPa outside the "
+            f"{report.zone.exclude_mm:g} mm zone isn't strength evidence ({why}), so no safety factor is credited"
+        )
+        return _result(STRENGTH, subject, unknown, message, code=INELIGIBLE, report=report)
+    factor = report.safety_factor
+    status = CheckResultStatus.fail if factor < 1 else CheckResultStatus.pass_
+    message = (
+        f"{subject}: safety factor {factor:.4g}, {strength_mpa:g} MPa over the largest von Mises stress "
+        f"{finest.max_von_mises_mpa:.4g} MPa outside the {report.zone.exclude_mm:g} mm zone ({LABEL})"
+    )
+    measured = CheckResultMeasured(quantity="safety_factor", value=factor, unit=Units.dimensionless)
+    return _result(STRENGTH, subject, status, message, measured=measured, report=report)
