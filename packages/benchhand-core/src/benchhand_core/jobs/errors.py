@@ -23,6 +23,9 @@ confirmed, so the row records the supervisor it knew, and a seal waits until tha
 JOURNAL_UNAVAILABLE = "jobs.journal_unavailable"
 """The code of `JournalUnavailableRefusal`, and of the operations' answer for a journal that can't be used."""
 
+SHUTTING_DOWN = "jobs.shutting_down"
+"""The code of the ``refused`` answer to a job operation the job thread's queue closed on before it started."""
+
 
 class JobError(RuntimeError):
     """A job cannot be started, found, or asked to do what was requested."""
