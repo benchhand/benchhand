@@ -722,6 +722,22 @@ def test_a_unit_installed_into_a_build_that_never_reaches_the_product_is_never_i
     assert (twin["mount-frame"].status.value, twin[PRODUCT].status.value) == ("pass", "pass")
 
 
+def test_a_child_mounted_after_its_parent_never_reaches_the_product(tmp_path: Path) -> None:
+    """bhn-93boq: frame is mounted at the top before the unit is mounted into frame's build, so frame's install
+    carries only its plate: the unit's carrier and bearing land in frame's build after it has left, and never reach
+    the product. mount-frame fails sub_build_unfinished, a later inspect of the bearing fails part_absent, and the
+    product names the carrier and the bearing it never holds, never a pass."""
+    results = order(
+        project(tmp_path, steps(BENCH, SEAT_IN_UNIT, BENCH_FRAME, MOUNT_FRAME, UNIT_INTO_FRAME, LOOK), NESTED)
+    )
+    assert "assembly.sub_build_unfinished" in codes(results["mount-frame"])
+    assert "assembly.part_absent" in codes(results["look"])
+    assert findings(results[PRODUCT]) == [
+        ("fail", "assembly.never_installed", "TST-0102"),
+        ("fail", "assembly.never_installed", "TST-0103"),
+    ]
+
+
 def test_a_bare_unit_placed_in_the_main_build_beside_a_frame_still_installs(tmp_path: Path) -> None:
     """The twin of the case above: unit is placed at the top, so the bare unit is one instance of the main build's
     and every step passes."""

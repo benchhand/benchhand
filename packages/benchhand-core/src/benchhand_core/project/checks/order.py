@@ -75,7 +75,6 @@ from benchhand_core.record.rules.steps.model import (
     PRODUCT_ORDER,
     AssemblyOperation,
     AssemblyState,
-    Build,
     Operations,
     OperationsError,
     Problem,
@@ -373,18 +372,20 @@ def _stranded(
 ) -> list[Issue]:
     """A product ``assembly.never_installed`` per occurrence a sub-build puts in place that never reaches the
     product: in place in a sub-build at its end, but neither in the main build nor moved into it by the first install
-    of a sub-build whose unit reaches the main build, one install after another. The shared rule judges only what
-    floats in each build, so a unit built on the bench whose install names no instance would otherwise leave the
-    product passing. One that floats in its own build is the shared rule's already, and is left to it. ``where`` is
-    the assembly's path and each walked build's name in a message."""
+    of a sub-build that a main-build step makes. That install's ``moved`` snapshot already holds what a child unit
+    carried into the sub-build before it, so a child installed into it afterwards, or into a sub-build that never
+    reaches the main build, is never credited. The shared rule judges only what floats in each build, so a unit built
+    on the bench whose install names no instance would otherwise leave the product passing. One that floats in its
+    own build is the shared rule's already, and is left to it. ``where`` is the assembly's path and each walked
+    build's name in a message."""
     path, labels = where
     main = state.builds.get(None)
     subs = {key: build for key, build in state.builds.items() if key is not None}
-    receivers = {step.operation.id: step.build for step in state.steps}
+    into_main = {step.operation.id for step in state.steps if step.build is None}
     delivered = set(main.starting.own | main.installed) if main is not None else set()
-    for key, build in subs.items():
+    for build in subs.values():
         delivered |= build.starting.own - {build.base}
-        if _reaches(key, state.builds, receivers):
+        if build.unit_installs and build.unit_installs[0] in into_main:
             delivered |= build.moved
     stranded: dict[str, str] = {}
     for key, build in subs.items():
@@ -395,20 +396,6 @@ def _stranded(
         for ident, key in sorted(stranded.items())
         if ident in inventory.occurrences
     ]
-
-
-def _reaches(key: str, builds: Mapping[str | None, Build], receivers: Mapping[str, str | None]) -> bool:
-    """Whether the sub-build ``key``'s unit reaches the main build: its first install is a step of the main build,
-    or of a sub-build whose unit reaches it."""
-    at: str | None = key
-    seen: set[str] = set()
-    while at is not None:
-        build = builds.get(at)
-        if at in seen or build is None or not build.unit_installs or build.unit_installs[0] not in receivers:
-            return False
-        seen.add(at)
-        at = receivers[build.unit_installs[0]]
-    return True
 
 
 def _label(key: str, frame: Frame) -> str:
