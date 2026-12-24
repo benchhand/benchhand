@@ -228,6 +228,17 @@ def test_a_part_without_text_size_is_requested_without_it(tmp_path: Path) -> Non
     assert parameters["engraving"] == "LMP"
 
 
+def test_the_shade_s_integer_parameter_is_requested_as_an_integer_and_its_floats_as_floats(tmp_path: Path) -> None:
+    """LMP-0004's ``grip_flutes = 20`` is a TOML integer and its ``knuckle_r = 9.0`` a TOML float; the request keeps
+    each type, so the kernel gets ``20``, not ``20.0`` (bead bhn-ni4ib.43)."""
+    source = _source(tmp_path)
+
+    parameters = _request(part_stages(source, _inputs(source), tmp_path / "out"), "LMP-0004")["parameters"]
+
+    assert (type(parameters["grip_flutes"]), parameters["grip_flutes"]) == (int, 20)
+    assert (type(parameters["knuckle_r"]), parameters["knuckle_r"]) == (float, 9.0)
+
+
 def test_a_different_manufactured_state_is_requested_with_its_tolerance_and_its_file(tmp_path: Path) -> None:
     declared = (
         'model = "model.py"\nmanufacture = { relationship = "different", state = "flat", reason = "elastic_bending", '

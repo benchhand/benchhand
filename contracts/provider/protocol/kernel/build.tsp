@@ -103,12 +103,13 @@ model KernelPartRequest {
 @pattern("^[A-Za-z_][A-Za-z0-9_]*$")
 scalar KernelParameterName extends string;
 
-/** One parameter a model reads: a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is */
+/** One parameter a model reads: an integer, a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is. An integer stays an integer, as part.toml's TOML types it, so a model can count with it (`range(n)`); a number with a fraction or a decimal point, such as `20.0`, stays a number */
 union KernelParameter {
   float64,
   KernelParameterVector,
   KernelParameterText,
   boolean,
+  integer,
 }
 
 /** A vector of 1 to 1,000 numbers, in project units */
