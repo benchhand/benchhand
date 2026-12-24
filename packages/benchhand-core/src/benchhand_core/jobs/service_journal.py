@@ -25,7 +25,13 @@ from benchhand_core.jobs.journal import (
     UnverifiableEntry,
     confirms_start,
 )
-from benchhand_core.jobs.keys import JournalUnavailableRefusal, KeyConflict, KeyOutcome, key_outcome
+from benchhand_core.jobs.keys import (
+    IDEMPOTENCY_KEY_FIELD,
+    JournalUnavailableRefusal,
+    KeyConflict,
+    KeyOutcome,
+    key_outcome,
+)
 from benchhand_core.jobs.paths import JOBS_DATABASE
 from benchhand_core.jobs.specs import (
     JOB_ID_LENGTH,
@@ -44,10 +50,12 @@ if TYPE_CHECKING:
     from benchhand_core.jobs.service import JobService
 
 
-def _reap_if_full(self: JobService) -> None:
-    """At the running-job limit, reap the jobs that ended but weren't reaped yet, so they don't count. It runs
-    before the start transaction, which a reap's own journal write must not overlap."""
-    if len(self._running()) >= self._max_running_jobs:
+def _reap_before_start(self: JobService, start: JobStart) -> None:
+    """Reap the jobs that ended but weren't reaped yet: at the running-job limit, so they don't count, and before a
+    keyed start, so the claim it reads is an ended job's final row, never the `running` that no poll replaced: a
+    key whose job failed starts fresh, below the limit too (PR #1158 delta review, P2). It runs before the start
+    transaction, which a reap's own journal write must not overlap."""
+    if start.arguments.get(IDEMPOTENCY_KEY_FIELD) is not None or len(self._running()) >= self._max_running_jobs:
         self.reap()
 
 

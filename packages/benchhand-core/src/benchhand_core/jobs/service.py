@@ -323,7 +323,7 @@ class JobService:
                 if retried.status is JobStatus.failed and retried.error == LAUNCH_FAILED:
                     raise LaunchFailed(retried, None)
                 return retried, True
-            self._reap_if_full()
+            self._reap_before_start(start)
             job = self._queue(start)
             if job.entry.idempotency_key is None:
                 self._check_capacity()  # a keyed start is checked in its transaction, once its key resolves
@@ -337,7 +337,7 @@ class JobService:
         with self._locked():
             return _handle_of(job), False
 
-    _reap_if_full = service_journal._reap_if_full
+    _reap_before_start = service_journal._reap_before_start
     _check_capacity = service_journal._check_capacity
     _running = service_journal._running
     _unconfirmed_start_of = service_journal._unconfirmed_start_of
