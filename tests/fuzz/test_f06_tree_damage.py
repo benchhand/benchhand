@@ -86,6 +86,10 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     # decision cases run on a v8 project in packages/benchhand-core/tests/project/test_decision_write.py.
     "record.approve_decision": ExpectedOutcome("error", ("decision.no_project",)),
     "record.write_decision": ExpectedOutcome("error", ("decision.no_project",)),
+    # record.write_exploration writes explorations/ of a v8 project through the decision writes' site, so it ends in
+    # decision.no_project the same way; its damaged-folder cases run on a v8 project in
+    # packages/benchhand-core/tests/project/test_exploration_write.py.
+    "record.write_exploration": ExpectedOutcome("error", ("decision.no_project",)),
     # The two flow moves write benchhand.toml of a v8 project; the seed holds design/, the prototype's layout, so each
     # ends in the flow's no-project error before it reads a part file, a stamp or a lock, whatever is damaged. Their
     # editor and kill cases run on a v8 project in packages/benchhand-core/tests/flow/test_advisory_flow.py and
@@ -413,6 +417,7 @@ def test_only_the_built_non_admin_families_run_on_debug_today(
             "record.read",
             "record.validate",
             "record.write_decision",
+            "record.write_exploration",
         ),
         "result": ("result.retrieve",),
         "sdk": ("sdk.describe",),

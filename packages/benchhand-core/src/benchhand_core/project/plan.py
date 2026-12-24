@@ -127,6 +127,7 @@ from benchhand_core.project.load import DECISIONS_DIR
 from benchhand_core.project.onepath import goal_kept
 from benchhand_core.project.pause import pause
 from benchhand_core.project.pending_save import settle_pending
+from benchhand_core.project.plan_created import drop_witnesses, is_witnessed, witness
 from benchhand_core.project.plan_records import (
     PLAN_TOO_LARGE,
     RECORD_INVALID,
@@ -166,7 +167,7 @@ from benchhand_core.project.slots import (
     sync_nearest,
 )
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.storage.atomic import sync_fd, write_new_at
+from benchhand_core.storage.atomic import NewFileHooks, sync_fd, write_new_at
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
@@ -213,6 +214,7 @@ _RESULT_KIND = {
     PlanKind.exploration_round: Kind.exploration,
 }
 _ABSENT = "absent"
+_EVIDENCED = frozenset({PlanKind.decision_rename, PlanKind.exploration_round})
 _STOPS = frozenset({CONFLICT, CROSS_DEVICE, PATH_OUTSIDE})
 
 
@@ -385,6 +387,7 @@ def run_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
         return changed
     if not plan.steps:
         return _no_paths(site, plan)
+    drop_witnesses(site.folder)  # no intent is there, so no witness a kill left holds for any plan
     written = write_intent(site, _new_intent(site, plan), written=plan.written, kept=plan.kept)
     if isinstance(written, Finding):
         return written
@@ -393,6 +396,7 @@ def run_plan(site: PlanSite, plan: Plan) -> Replayed | Finding:
         return _replay(site, RESUME, plan.recheck, live=True)
     except _Unbegun as refused:  # nothing moved: the plan goes as if it never began
         delete_ref(site.store, site.state.ref("intent"), written)
+        drop_witnesses(site.folder)
         return refused.finding
     except _MovedAway as moved:
         return _settle_moved(site, moved.finding)
@@ -413,6 +417,7 @@ def _settle_moved(site: PlanSite, moved: Finding) -> Replayed | Finding:
     findings, stopped = _run_paths(site, (intent, entries), ABORT)
     if not stopped:
         delete_ref(site.store, site.state.ref("intent"), commit)
+        drop_witnesses(site.folder)
     return Replayed(RESUME, False, (moved, *findings))
 
 
@@ -849,6 +854,9 @@ def _steps(site: PlanSite, step: _Path) -> list[Finding]:
     own = _needs_evidence(step.intent, entry)
     if current.sha256 is None and own and not held:
         return _not_removed_here(step)
+    if _not_created_here(site, step, current):
+        why = "it holds the plan's bytes in a file the plan never put there, so it is kept"
+        return [_conflict(entry.path, why)]
     if current.sha256 == sides.goal_sha256:
         # An earlier run may have put the path there and failed before its folder sync: sync it before the
         # completion retires the intent, so no power loss brings the old entry back with no intent to undo it.
@@ -927,10 +935,10 @@ def _own_deletion(intent: PlanOwner, entry: PlanPath) -> bool:
 
 
 def _needs_evidence(intent: PlanOwner, entry: PlanPath) -> bool:
-    """Whether the path is a file a decision retitle found there, its old file or a document it rewrites, whose
-    absence counts as the plan's own only when a slot of the plan holds it. A restore keeps the general rule: an
-    absent path is filled."""
-    return intent.kind is PlanKind.decision_rename and entry.expect != _ABSENT
+    """Whether the path is a file a decision retitle or an exploration round found there, its old file or a file it
+    rewrites, whose absence counts as the plan's own only when a slot of the plan holds it: a round an editor moved
+    away is never recreated. A restore keeps the general rule: an absent path is filled."""
+    return intent.kind in _EVIDENCED and entry.expect != _ABSENT
 
 
 def _current(folder: Path, path: str, limit: int) -> Observed:
@@ -995,9 +1003,10 @@ def _displaced_other(slot: Slot) -> Finding:
 
 def _install(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> list[Finding]:
     """Step 4: the goal's bytes, created only, at the plan's mode, in the path's folder as the descriptor that
-    opened each folder above it, and made each missing one, with no link followed, holds it; then that folder is
-    checked to be still the one at the path (:func:`_still_in_place`). A file system with no no-replace rename
-    keeps the goal's other name beside the plan's slots, as ``write.goal_kept``."""
+    opened each folder above it, and made each missing one, with no link followed, holds it. That folder is
+    checked to be still the one at the path (:func:`_still_in_place`) right before the goal is published, so a
+    folder moved out of the project after it was opened gets nothing, and again after it. A file system with no
+    no-replace rename keeps the goal's other name beside the plan's slots, as ``write.goal_kept``."""
     blob = site.store.repo[pygit2.Oid(hex=sides.goal)]
     assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
     parts = PurePosixPath(path).parts
@@ -1006,13 +1015,12 @@ def _install(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> lis
             # every folder above the path is a real one, and each that holds one of them is synced
             assert folder_fd is not None  # each missing folder was made
             fault_point("folder.opened")
-            kept = write_new_at(
-                folder_fd,
-                site.folder / path,
-                blob.data,
-                mode=sides.goal_mode,
+            _still_in_place(site, parts, path, folder_fd)
+            hooks = NewFileHooks(
                 keep=lambda: retained_goal(site.folder, PlanRef(intent.plan_id), path),
+                before=_witness(site, intent, path, sides, folder_fd),
             )
+            kept = write_new_at(folder_fd, site.folder / path, blob.data, mode=sides.goal_mode, hooks=hooks)
             _still_in_place(site, parts, path, folder_fd)
     except FileExistsError:
         return [_conflict(path, "an editor created it before benchhand installed the goal, and it is kept")]
@@ -1022,6 +1030,31 @@ def _install(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> lis
         return [cross_device(path)]
     fault_point("installed")
     return [] if kept is None else [goal_kept(site.folder, path, kept)]
+
+
+def _witness(
+    site: PlanSite, intent: PlanOwner, path: str, sides: _Sides, folder_fd: int
+) -> Callable[[str], None] | None:
+    """The witness of a file an intent's resume creates where its plan expects none, which its abort needs to
+    remove it (:mod:`~benchhand_core.project.plan_created`); None for any other install."""
+    if not isinstance(intent, IntentRecord) or sides.direction != RESUME or sides.start != _ABSENT:
+        return None
+    return witness(site.folder, intent.plan_id, path, folder_fd)
+
+
+def _not_created_here(site: PlanSite, step: _Path, current: Observed) -> bool:
+    """Whether an abort meets the plan's bytes at a path its plan expects absent in a file the plan never
+    published there, such as a copy an editor made, or one a copy of the project folder made anew: the abort keeps
+    it as a conflict, so it never removes a file the plan didn't write, even one equal to its own."""
+    entry, sides = step.entry, step.sides
+    return (
+        sides.direction == ABORT
+        and entry.expect == _ABSENT
+        and isinstance(step.intent, IntentRecord)
+        and current.sha256 is not None
+        and current.sha256 == sides.start_sha256
+        and not is_witnessed(site.folder, step.intent.plan_id, entry.path, current.identity)
+    )
 
 
 def _still_in_place(site: PlanSite, parts: tuple[str, ...], path: str, folder_fd: int) -> None:
@@ -1181,6 +1214,7 @@ def _finish(
         sync_ref(site.store, head)  # an earlier run may have moved it and failed its B2
     pause("head.moved")
     delete_ref(site.store, site.state.ref("intent"), commit)
+    drop_witnesses(site.folder)
     return _reply(site, stored)
 
 

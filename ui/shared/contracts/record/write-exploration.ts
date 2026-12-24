@@ -2,7 +2,7 @@
 // Source: contracts/record/write-exploration.tsp
 
 /**
- * Provisional: the arguments of record.write_exploration (bead bhn-bn3w.9.28). op_id is the call's id: a retry with it returns the first reply. action create needs title and takes question and scale; add_round needs exploration and round and takes fates and sketches; update_round needs exploration, round, number and sha256 and takes sketches. Each action refuses the arguments only another action takes. The payload is RecordWriteExplorationPayload
+ * Provisional: the arguments of record.write_exploration (bead bhn-bn3w.9.28). op_id is the call's id: a retry with it of a write that completed returns the first reply, and a refused call stores none. action create needs title and takes question and scale; add_round needs exploration and round and takes fates and sketches; update_round needs exploration, round, number and sha256 and takes sketches. Each action refuses the arguments only another action takes. The payload is RecordWriteExplorationPayload
  */
 export type RecordWriteExplorationArguments = RecordWriteExplorationArguments1;
 /**

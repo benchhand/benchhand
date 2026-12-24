@@ -100,6 +100,12 @@ UNSEEDED = {
     ),
     "record.approve_decision": _DECISIONS,
     "record.write_decision": _DECISIONS,
+    "record.write_exploration": (
+        "it writes explorations/ of a v8 project, and the seeded project is the prototype's layout, so the call ends "
+        "in decision.no_project before any write; its editor-save and folder-move orderings run on a v8 project in "
+        "packages/benchhand-core/tests/project/test_exploration_write.py and its kills in "
+        "test_exploration_write_kills.py (bead bhn-bn3w.9.28)"
+    ),
     "flow.advance": _FLOW_MOVES,
     "flow.loop_back": _FLOW_MOVES,
     "version.restore": (

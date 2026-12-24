@@ -33,15 +33,20 @@ is written (``write.interrupted``).
   that name is taken, create-only, and the round names it.
 
 Every file written is judged by its contract before anything is written, so a call never leaves a file its loader
-refuses. ``explorations/`` or a folder of it that is a link is ``exploration.folder_linked``, as the save's check
+refuses, and the exploration as the call would leave it by the save's exploration checks
+(:mod:`~benchhand_core.project.exploration_judge`), so it never leaves a file of it they fail. Right before the
+first install the exploration's rounds are read again: a round an editor added after the one an update replaces is
+``exploration.round_closed``, and any other change, the previous round's included, is ``write.conflict``. A round
+file that isn't UTF-8 is refused, never rewritten. ``explorations/`` or a folder of it that is a link is ``exploration.folder_linked``, as the save's check
 calls it, and nothing is read or written through it. No write removes a file."""
 
 from __future__ import annotations
 
 import datetime
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -73,6 +78,7 @@ from benchhand_core.project.decision_write import (
     store_reply,
 )
 from benchhand_core.project.drafts import take_draft_held
+from benchhand_core.project.exploration_judge import candidate_refusal
 from benchhand_core.project.explorations import (
     EXPLORATION,
     EXPLORATIONS_DIR,
@@ -96,7 +102,7 @@ from benchhand_core.project.pause import pause
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, begin_held, interrupted
 from benchhand_core.project.plan import stored_reply as finished_reply
 from benchhand_core.project.plan_records import read_result
-from benchhand_core.project.read import TOML_CAP_BYTES, too_large_finding
+from benchhand_core.project.read import TOML_CAP_BYTES, decode, too_large_finding
 from benchhand_core.project.restore import process_umask
 from benchhand_core.project.slots import PathOutsideError, contained, observe_below
 from benchhand_core.project.source_read import LinkedFolder, Moved, TooLarge, Unreadable, load, project_root
@@ -292,8 +298,11 @@ def _read(call: DecisionSite, path: str, cap: int = TOML_CAP_BYTES) -> bytes | F
 
 
 def _parsed_round(path: str, data: bytes) -> tomlkit.TOMLDocument | Finding:
-    """The round file ``path`` as its contract judges it, kept as a document whose edits keep its comments."""
-    text = data.decode("utf-8", errors="replace")
+    """The round file ``path`` as its contract judges it, kept as a document whose edits keep its comments; bytes
+    that aren't UTF-8 are the loader's ``save.invalid``, so no byte of the user's is rewritten."""
+    text = decode(path, data)
+    if isinstance(text, Finding):
+        return text
     judged = judge(path, text, ROUND)
     if judged.model is None:
         return judged.findings[0]
@@ -443,7 +452,7 @@ def _sketches(
     ids: set[str],
 ) -> list[_Sketch] | Finding:
     """Each import read and named in ``sketches/``: ``exploration.sketch_concept`` for a concept the round lacks or
-    names twice; a name the folder holds takes the round suffix."""
+    names twice; a name the folder or an earlier import of the call holds takes the round suffix, then a count."""
     taken = _names(call, (EXPLORATIONS_DIR, folder.name, SKETCHES_DIR))
     if isinstance(taken, Finding):
         return taken
@@ -455,11 +464,20 @@ def _sketches(
         data = _source(call, each.from_)
         if isinstance(data, Finding):
             return data
-        name = f"{each.concept}.{_extension(data)}"
-        if name in taken:
-            name = f"{each.concept}-r{number:02d}.{_extension(data)}"
+        name = _free_name(each.concept, number, _extension(data), taken)
+        taken.append(name)  # no later import of the call takes it
         found.append(_Sketch(each.concept, f"{EXPLORATIONS_DIR}/{folder.name}/{SKETCHES_DIR}/{name}", data))
     return found
+
+
+def _free_name(concept: str, number: int, extension: str, taken: Sequence[str]) -> str:
+    """The first of ``<concept>``, ``<concept>-rNN`` and ``<concept>-rNN-<n>``, with ``extension``, that neither the
+    folder nor an earlier import of the call holds."""
+    names = (f"{concept}", f"{concept}-r{number:02d}")
+    for stem in (*names, *(f"{names[1]}-{count}" for count in range(2, len(taken) + 3))):
+        if f"{stem}.{extension}" not in taken:
+            return f"{stem}.{extension}"
+    raise AssertionError("one of more names than are taken is free")
 
 
 def _named(document: dict[str, Any], sketches: Sequence[_Sketch], folder: _Folder) -> dict[str, Any]:
@@ -482,11 +500,13 @@ def add_round(call: DecisionSite, new: NewRound) -> Written:
 
 @dataclass(frozen=True)
 class _File:
-    """A file the plan writes: its path, the bytes it holds now, None for none, and the bytes it gets."""
+    """A file the plan writes: its path, the bytes it holds now, None for none, and the bytes it gets; one the plan
+    only read, ``written`` false, keeps its bytes and is checked unchanged right before the first install."""
 
     path: str
     start: bytes | None
     goal: bytes
+    written: bool = True
 
 
 def _add_round(call: DecisionSite, new: NewRound) -> Written:
@@ -511,8 +531,14 @@ def _add_round(call: DecisionSite, new: NewRound) -> Written:
     data = _rendered(path, _named(document, sketches, folder), ROUND)
     if isinstance(data, Finding):
         return _refused(data)
-    files = [*(_File(sketch.path, None, sketch.data) for sketch in sketches), _File(path, None, data)]
-    return _planned(call, new.op_id, [*files, *previous])
+    files = [
+        *(_File(sketch.path, None, sketch.data) for sketch in sketches),
+        _File(path, None, data),
+        *previous,
+    ]
+    if (refused := _judged(call, folder, files)) is not None:
+        return _refused(refused)
+    return _planned(call, new.op_id, files, partial(_history, call, new.exploration, folder, number))
 
 
 def _fated(
@@ -540,7 +566,7 @@ def _fated(
         message = f"round {latest} leaves {', '.join(missing)} open; give each a fate, so no earlier round stays open"
         return error(FATE_MISSING, path, message, pointer="/fates")
     if not fates:
-        return []
+        return [_File(path, data, data, written=False)]  # the round the new one follows, checked unchanged
     for concept in concepts:
         if concept["id"] in given:
             _set_fate(concept, given[concept["id"]])
@@ -574,34 +600,17 @@ def _update_round(call: DecisionSite, change: RoundChange) -> Written:
     folder = _folder(call, change.exploration)
     if isinstance(folder, Finding):
         return _refused(folder)
-    path = folder.round_path(change.number)
-    if change.number not in folder.rounds:
-        return _refused(error(REFERENCE, path, f"{change.exploration} has no round {change.number}"))
-    if change.number != folder.rounds[-1]:
-        message = (
-            f"round {change.number} of {change.exploration} is history, since round {folder.rounds[-1]} follows "
-            "it; only the latest round is updated, so nothing was written"
-        )
-        return _refused(error(ROUND_CLOSED, path, message, pointer="/number"))
-    data = _read(call, path)
-    if isinstance(data, Finding):
-        return _refused(data)
-    if sha256_of(data) != change.sha256:
-        return _refused(conflict(path, ()))
-    current = _parsed_round(path, data)
-    if isinstance(current, Finding):
-        return _refused(current)
-    document = _round_document(change.number, str(current["date"]), change.round)
-    ids = {concept["id"] for concept in document["concepts"]}
-    sketches = _sketches(call, folder, change.number, change.sketches, ids)
-    if isinstance(sketches, Finding):
-        return _refused(sketches)
-    goal = _rendered(path, _named(document, sketches, folder), ROUND)
-    if isinstance(goal, Finding):
-        return _refused(goal)
+    planned = _updated(call, folder, change)
+    if isinstance(planned, Finding):
+        return _refused(planned)
+    files, sketches = planned
+    if (refused := _judged(call, folder, files)) is not None:
+        return _refused(refused)
+    history = partial(_history, call, change.exploration, folder, change.number)
     if sketches:
-        files = [*(_File(sketch.path, None, sketch.data) for sketch in sketches), _File(path, data, goal)]
-        return _planned(call, change.op_id, files)
+        return _planned(call, change.op_id, files, history)
+    goal = files[-1].goal
+    path = folder.round_path(change.number)
     reply = ExplorationReply(
         exploration=change.exploration,
         path=path,
@@ -610,14 +619,82 @@ def _update_round(call: DecisionSite, change: RoundChange) -> Written:
         written=[path],
         sha256=sha256_of(goal),
     )
-    write = OnePathWrite(path, change.sha256, goal, op_id=change.op_id, limit=TOML_CAP_BYTES, existing=True)
+    write = OnePathWrite(
+        path, change.sha256, goal, op_id=change.op_id, limit=TOML_CAP_BYTES, existing=True, recheck=history
+    )
     return _installed(call, write, reply)
+
+
+def _updated(
+    call: DecisionSite, folder: _Folder, change: RoundChange
+) -> tuple[list[_File], list[_Sketch]] | Finding:
+    """The files an update of the latest round writes, its sketches first and the round last, and the sketches;
+    ``exploration.round_closed`` for an earlier round, which is history."""
+    path = folder.round_path(change.number)
+    if change.number not in folder.rounds:
+        return error(REFERENCE, path, f"{change.exploration} has no round {change.number}")
+    if change.number != folder.rounds[-1]:
+        return _closed(change.exploration, change.number, folder.rounds[-1], path)
+    data = _read(call, path)
+    if isinstance(data, Finding):
+        return data
+    if sha256_of(data) != change.sha256:
+        return conflict(path, ())
+    current = _parsed_round(path, data)
+    if isinstance(current, Finding):
+        return current
+    document = _round_document(change.number, str(current["date"]), change.round)
+    ids = {concept["id"] for concept in document["concepts"]}
+    sketches = _sketches(call, folder, change.number, change.sketches, ids)
+    if isinstance(sketches, Finding):
+        return sketches
+    goal = _rendered(path, _named(document, sketches, folder), ROUND)
+    if isinstance(goal, Finding):
+        return goal
+    return [
+        *(_File(sketch.path, None, sketch.data) for sketch in sketches),
+        _File(path, data, goal),
+    ], sketches
+
+
+def _closed(exploration: str, number: int, latest: int, path: str) -> Finding:
+    message = (
+        f"round {number} of {exploration} is history, since round {latest} follows it; only the latest round is "
+        "updated, so nothing was written"
+    )
+    return error(ROUND_CLOSED, path, message, pointer="/number")
+
+
+def _history(call: DecisionSite, exploration: str, folder: _Folder, number: int) -> Finding | None:
+    """The check right before the install: the exploration's folder and its rounds are still the ones the call
+    read. A round an editor added after round ``number`` makes it history, ``exploration.round_closed``; any other
+    change is ``write.conflict``, and nothing is written."""
+    again = _folder(call, exploration)
+    if isinstance(again, Finding):
+        return again
+    if (again.name, again.rounds) == (folder.name, folder.rounds):
+        return None
+    if again.name == folder.name and again.rounds and again.rounds[-1] > number:
+        return _closed(exploration, number, again.rounds[-1], folder.round_path(number))
+    return conflict(folder.round_path(number), ())
+
+
+def _judged(call: DecisionSite, folder: _Folder, files: Sequence[_File]) -> Finding | None:
+    """The refusal of the save's exploration checks over the exploration as ``files`` would leave it
+    (:func:`~benchhand_core.project.exploration_judge.candidate_refusal`), before anything is written."""
+    entries = _names(call, (EXPLORATIONS_DIR, folder.name))
+    if isinstance(entries, Finding):
+        return entries
+    written = {file.path: file.goal for file in files if file.written}
+    return candidate_refusal(call.folder, folder.name, entries, written)
 
 
 # --- the write plan ----------------------------------------------------------------------------------------------
 
 
-def _planned(call: DecisionSite, op_id: str, files: Sequence[_File]) -> Written:
+def _planned(
+    call: DecisionSite, op_id: str, files: Sequence[_File], history: Callable[[], Finding | None]
+) -> Written:
     """Draft D, check that D holds each file as this call read it, make T, and run the plan
     ``exploration.round``: each new file created, each other one replaced."""
     drafted = take_draft_held(call.site.store, call.opened)
@@ -627,7 +704,7 @@ def _planned(call: DecisionSite, op_id: str, files: Sequence[_File]) -> Written:
     d = repo[drafted.head].peel(pygit2.Commit)
     steps: list[PlanStep] = []
     blobs: list[pygit2.Oid] = []
-    for file in files:
+    for file in (each for each in files if each.written):
         step = _step(call, repo, d, drafted.captured, file)
         if isinstance(step, Finding):
             return _refused(step)
@@ -642,7 +719,7 @@ def _planned(call: DecisionSite, op_id: str, files: Sequence[_File]) -> Written:
         t,
         steps,
         written=[t, *trees, *blobs],
-        recheck=lambda: _changed(call, files),
+        recheck=lambda: _changed(call, files) or history(),
     )
     return _answer(begin_held(call.site, plan))
 

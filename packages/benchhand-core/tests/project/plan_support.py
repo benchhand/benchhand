@@ -107,10 +107,28 @@ def begin(fixture: TwoPaths) -> Callable[[PlanSite], Replayed | Finding]:
 
 
 def copy(folder: Path, name: str) -> Path:
-    """A copy of the project folder, its git dir included, beside it."""
+    """A copy of the project folder, its git dir included, beside it (:func:`copy_linked`)."""
     target = folder.parent / name
-    shutil.copytree(folder, target, symlinks=True)
+    copy_linked(folder, target)
     return target
+
+
+def copy_linked(source: Path, target: Path) -> None:
+    """A copy of the folder ``source`` at ``target``, links copied as links, and each file with two names in the
+    folder still one file of two names, as a plan's witness of a file it created is (``plan_created``)."""
+    copied: dict[tuple[int, int], str] = {}
+
+    def copy_file(source: str, destination: str) -> str:
+        info = os.stat(source, follow_symlinks=False)
+        key = (info.st_dev, info.st_ino)
+        if info.st_nlink > 1 and key in copied:
+            os.link(copied[key], destination)
+            return destination
+        shutil.copy2(source, destination, follow_symlinks=False)
+        copied[key] = destination
+        return destination
+
+    shutil.copytree(source, target, symlinks=True, copy_function=copy_file)
 
 
 def files(folder: Path) -> dict[str, bytes | None]:

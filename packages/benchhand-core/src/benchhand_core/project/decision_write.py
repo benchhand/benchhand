@@ -217,10 +217,15 @@ def settled_run(call: DecisionSite, run: Callable[[], Written]) -> Written:
     lookup finds it, and one whose install didn't is rolled back; then a pending save is settled, as every mutator
     settles it (:func:`~benchhand_core.project.pending_save.settle_pending`). A plan the recovery can't read, or a
     settlement that refuses, refuses the call with nothing written; the recovery's warnings come first in the outcome. A held lock and a linked folder are
-    refused as :func:`guarded` says."""
+    refused as :func:`guarded` says. A handle whose folder moved, or became another worktree's, while the call
+    waited for the lock is refused before any recovery reads it (:func:`~benchhand_core.project.open.recheck_handle`,
+    as every other mutator checks it), so nothing is written through a folder no longer the project's."""
+    from benchhand_core.project.open import recheck_handle  # noqa: PLC0415 - open imports this module
 
     def locked_run() -> Written:
         with locked(call):
+            if (stale := recheck_handle(call.opened)) is not None:
+                return Written(None, (stale,))
             recovered = recover_one_path_writes(call.folder, completion=decision_recovery(call.site))
             if isinstance(recovered, Finding):
                 return Written(None, (recovered,))

@@ -11,6 +11,7 @@ after its first path is finished by ``--resume`` or ``--abort``, as a decision's
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -156,3 +157,101 @@ def test_a_round_plan_killed_after_its_first_path_is_finished_by_resume_or_abort
     assert isinstance(abort, Replayed) and abort.finished and abort.exploration is None
     assert (not (aborted / ROUND_2).exists(), _statuses(aborted)) == (True, ["open", "open"])
     assert not intent_exists(project.folder) and not intent_exists(aborted)
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+
+
+def test_an_abort_keeps_a_sketch_an_editor_copied_to_the_planned_name_with_the_plan_s_bytes(
+    project: Project,
+) -> None:
+    """Killed at ``intent.created``, before any path is installed; an editor copies the same image to the sketch's
+    planned name. The abort finds the plan's bytes there, but the plan never published that file, so it keeps the
+    editor's file with its bytes and mode as a conflict, and adds no round; once the file is moved aside the abort
+    finishes (PR #1243 review r1, P1)."""
+    created = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Harness anchor"})
+    assert created["status"] == "ok", created
+    (project.folder / "render.png").write_bytes(PNG)
+    arguments = {
+        "op_id": new_ulid(),
+        "action": "add_round",
+        "exploration": "EX-001",
+        "round": {"title": "First", "concepts": CONCEPTS},
+        "sketches": [{"concept": "knob", "from": "render.png"}],
+    }
+    _killed_at(project.folder, arguments, "intent.created")
+    sketch = project.folder / FOLDER / "sketches" / "knob.png"
+    sketch.parent.mkdir(exist_ok=True)
+    sketch.write_bytes(PNG)
+    sketch.chmod(0o600)
+
+    abort = replay(site_at(project.folder), ABORT)
+
+    assert isinstance(abort, Replayed) and not abort.finished, abort
+    assert [(each.code, each.path) for each in abort.findings] == [
+        ("write.conflict", f"{FOLDER}/sketches/knob.png")
+    ]
+    assert (sketch.read_bytes(), sketch.stat().st_mode & 0o777) == (PNG, 0o600)
+    assert not (project.folder / ROUND_1).exists()
+    moved = project.folder / "knob-aside.png"
+    sketch.rename(moved)
+    again = replay(site_at(project.folder), ABORT)
+    assert isinstance(again, Replayed) and again.finished, again
+    assert (moved.read_bytes(), not (project.folder / ROUND_1).exists()) == (PNG, True)
+    assert not intent_exists(project.folder)
+
+
+def test_an_abort_still_removes_a_sketch_the_plan_published(project: Project) -> None:
+    """Killed after the sketch is installed: the file there is the one the plan published, so the abort removes
+    it and adds no round."""
+    created = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Harness anchor"})
+    assert created["status"] == "ok", created
+    (project.folder / "render.png").write_bytes(PNG)
+    sketch = f"{FOLDER}/sketches/knob.png"
+    arguments = {
+        "op_id": new_ulid(),
+        "action": "add_round",
+        "exploration": "EX-001",
+        "round": {"title": "First", "concepts": CONCEPTS},
+        "sketches": [{"concept": "knob", "from": "render.png"}],
+    }
+    _killed_at(project.folder, arguments, f"installed({sketch})")
+    assert (project.folder / sketch).read_bytes() == PNG
+
+    abort = replay(site_at(project.folder), ABORT)
+
+    assert isinstance(abort, Replayed) and abort.finished, abort
+    assert not (project.folder / sketch).exists()
+    assert not (project.folder / ROUND_1).exists()
+    assert list((project.folder / ".benchhand" / "tmp").glob("created-*")) == []
+
+
+def test_an_update_killed_after_its_sketch_whose_round_an_editor_moved_is_never_recreated_on_resume(
+    project: Project,
+) -> None:
+    """Killed after the update's sketch is installed; an editor moves round 1 away. The resume finds the round it
+    rewrites gone, with no slot of the plan holding it, so it is a conflict: round 1 isn't recreated and the moved
+    bytes stay as they were (PR #1243 review r1, P1)."""
+    _round_1(project)
+    (project.folder / "render.png").write_bytes(PNG)
+    sha256 = hashlib.sha256((project.folder / ROUND_1).read_bytes()).hexdigest()
+    arguments = {
+        "op_id": new_ulid(),
+        "action": "update_round",
+        "exploration": "EX-001",
+        "number": 1,
+        "sha256": sha256,
+        "round": {"title": "First, drawn", "concepts": CONCEPTS},
+        "sketches": [{"concept": "knob", "from": "render.png"}],
+    }
+    _killed_at(project.folder, arguments, f"installed({FOLDER}/sketches/knob.png)")
+    moved = project.folder / "round-01.moved"
+    held = (project.folder / ROUND_1).read_bytes()
+    (project.folder / ROUND_1).rename(moved)
+
+    resumed = replay(site_at(project.folder), RESUME)
+
+    assert isinstance(resumed, Replayed) and not resumed.finished, resumed
+    assert [(each.code, each.path) for each in resumed.findings] == [("write.conflict", ROUND_1)]
+    assert not (project.folder / ROUND_1).exists()
+    assert moved.read_bytes() == held

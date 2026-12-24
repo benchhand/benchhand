@@ -20,8 +20,10 @@ from typing import Any
 
 import pygit2
 import pytest
+from benchhand_core.middleware import ServerSession
+from benchhand_core.project import decision_write
 from benchhand_core.project.ulid import new_ulid
-from git_support import plain_git
+from git_support import plain_git, repository
 
 from .decision_support import Inputs, Project, codes, files_of, open_project, server
 from .plan_support import intent_exists
@@ -415,6 +417,275 @@ def test_a_linked_exploration_folder_is_refused_for_a_round(project: Project, tm
 
     assert (result["status"], codes(result)) == ("refused", ["exploration.folder_linked"])
     assert list(outside.iterdir()) == []
+
+
+# --- a folder moved during a write (PR #1243 review r1, P0) ----------------------------------------------------
+
+
+def _nested(run: tuple[Inputs, Any], root: Path) -> Project:
+    """A project at ``hw/bracket`` in a new repository at ``root``, opened through the chain."""
+    inputs, chain = run
+    folder = repository(root) / "hw" / "bracket"
+    folder.mkdir(parents=True)
+    inputs.session.current = ServerSession()
+    project = Project(chain, inputs.session, folder)
+    arguments = {"folder": str(folder), "init": True, "adopt_repository": True}
+    assert (opened := project.call("project.open", arguments))["status"] == "ok", opened
+    return project
+
+
+def test_a_project_moved_aside_for_a_link_while_a_create_waits_for_the_lock_gets_nothing_written_outside(
+    run: tuple[Inputs, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The call resolves its site, then the project moves aside and a link to an empty folder outside the
+    repository takes its path before the lock is taken: the handle is checked again under the lock, so the call
+    is refused and nothing goes through the link."""
+    project = _nested(run, tmp_path / "repo")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    real = decision_write.hold_store_lock
+
+    def moved_first(*arguments: Any) -> Any:
+        project.folder.rename(project.folder.parent / "bracket-aside")
+        project.folder.symlink_to(outside, target_is_directory=True)
+        return real(*arguments)
+
+    monkeypatch.setattr(decision_write, "hold_store_lock", moved_first)
+
+    result = _write(project, action="create", title="Harness anchor")
+
+    assert (result["status"], codes(result)) == ("refused", ["project.stale_open"])
+    # the call's audit line is the chain's, written after the call, and no file of the tool's
+    written = [
+        path for path in outside.rglob("*") if path.is_file() and ".benchhand/logs" not in path.as_posix()
+    ]
+    assert written == []
+    assert not (project.folder.parent / "bracket-aside" / "explorations").exists()
+
+
+def test_an_exploration_folder_moved_out_of_the_project_as_a_round_opens_it_gets_no_round(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first round's install opens the exploration's folder, and an editor moves that folder out of the
+    project before the round is published: the folder is checked right before the publication, so the moved
+    folder gets no ``round-01.toml``. Fault injection at ``folder.opened``, where no pause point of the tool is."""
+    from benchhand_core.project import plan as plans
+
+    _created(project)
+    moved = tmp_path / "moved"
+    real = plans.pause
+
+    def editor_at(point: str) -> None:
+        if point == f"folder.opened({ROUND_1})":
+            (project.folder / FOLDER).rename(moved)
+        real(point)
+
+    monkeypatch.setattr(plans, "pause", editor_at)
+
+    result = _round(project, TWO_CONCEPTS)
+
+    assert result["status"] != "ok", result
+    assert not (moved / "round-01.toml").exists()
+    assert sorted(os.listdir(moved)) == ["exploration.toml"]
+
+
+# --- the save's exploration checks, before anything is written (PR #1243 review r1, P1) --------------------------
+
+
+def test_a_chosen_fate_for_a_round_with_no_decision_is_refused_and_writes_nothing(project: Project) -> None:
+    _first_round(project)
+    source = _image(project, "render.png", PNG)
+    before = files_of(project.folder)
+    fates = [{"id": "knob", "status": "chosen"}, {"id": "pawl", "status": "dropped", "reason": "Frost"}]
+
+    result = _round(project, ONE_CONCEPT, fates=fates, sketches=[{"concept": "knob", "from": source}])
+
+    assert (result["status"], codes(result)) == ("refused", ["exploration.chosen_without_decision"])
+    assert files_of(project.folder) == before
+    assert not (project.folder / ROUND_2).exists()
+    assert not (project.folder / FOLDER / "sketches").exists()
+
+
+_GRIP = [{"id": "grip", "label": "Grip", "weight": 1}]
+
+
+@pytest.mark.parametrize(
+    ("scale", "content", "code"),
+    [
+        (
+            2,
+            {
+                "title": "Scored",
+                "criteria": _GRIP,
+                "concepts": [{"id": "knob", "label": "Knob", "status": "open", "scores": {"grip": 3}}],
+            },
+            "exploration.score_range",
+        ),
+        (
+            None,
+            {
+                "title": "Twice",
+                "concepts": [
+                    {"id": "knob", "label": "Knob", "status": "open"},
+                    {"id": "knob", "label": "Knob again", "status": "open"},
+                ],
+            },
+            "exploration.duplicate_id",
+        ),
+        (
+            None,
+            {
+                "title": "Drawn",
+                "concepts": [
+                    {"id": "knob", "label": "Knob", "status": "open", "sketch": "sketches/missing.png"}
+                ],
+            },
+            "exploration.sketch_missing",
+        ),
+    ],
+    ids=["score-above-scale", "duplicate-concept", "missing-sketch"],
+)
+def test_a_round_the_save_s_exploration_checks_fail_is_refused_and_writes_nothing(
+    project: Project, scale: int | None, content: dict[str, Any], code: str
+) -> None:
+    created: dict[str, Any] = {"action": "create", "title": "Harness anchor"}
+    if scale is not None:
+        created["scale"] = scale
+    _ok(_write(project, **created))
+    before = files_of(project.folder)
+
+    result = _round(project, content)
+
+    assert (result["status"], codes(result)) == ("refused", [code])
+    assert files_of(project.folder) == before
+
+
+# --- round history rechecked at the install (PR #1243 review r1, P1) -------------------------------------------
+
+_ROUND_2_BY_HAND = """round = 2
+title = "An editor's round"
+date = "2026-12-24"
+
+[[concepts]]
+id = "knob"
+label = "Knob rocker"
+status = "open"
+"""
+
+
+def test_a_round_an_editor_adds_while_an_update_of_the_latest_runs_makes_it_round_closed(
+    project: Project,
+) -> None:
+    """The update reads round 1 as the latest; at the one-path write's ``classified`` an editor adds a valid round
+    2, so round 1 is history by the install: ``exploration.round_closed``, and round 1 keeps its bytes."""
+    from benchhand_core.project.faults import fault_hook
+
+    _first_round(project)
+    held = (project.folder / ROUND_1).read_bytes()
+
+    def editor_at(point: str) -> None:
+        if point == "classified":
+            (project.folder / ROUND_2).write_text(_ROUND_2_BY_HAND, encoding="utf-8")
+
+    with fault_hook(editor_at):
+        result = _write(
+            project,
+            action="update_round",
+            exploration="EX-001",
+            number=1,
+            sha256=_sha256(project, ROUND_1),
+            round=ONE_CONCEPT,
+        )
+
+    assert (result["status"], codes(result)) == ("refused", ["exploration.round_closed"])
+    assert (project.folder / ROUND_1).read_bytes() == held
+
+
+def test_a_closed_round_an_editor_opens_again_as_a_round_follows_it_is_a_conflict_and_adds_no_round(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 1 leaves no concept open, so the next round takes no fate; at ``plan.begin`` an editor opens its
+    concept again, so the round the call read is no longer there: ``write.conflict``, and no round 2."""
+    from benchhand_core.project import plan as plans
+
+    _created(project)
+    dropped = {
+        "title": "Dropped",
+        "concepts": [{"id": "knob", "label": "Knob", "status": "dropped", "reason": "Big"}],
+    }
+    _ok(_round(project, dropped))
+    reopened = (
+        (project.folder / ROUND_1)
+        .read_text(encoding="utf-8")
+        .replace('status = "dropped"', 'status = "open"')
+    )
+    real = plans.pause
+
+    def editor_at(point: str) -> None:
+        if point == "plan.begin":
+            (project.folder / ROUND_1).write_text(reopened, encoding="utf-8")
+        real(point)
+
+    monkeypatch.setattr(plans, "pause", editor_at)
+
+    result = _round(project, ONE_CONCEPT)
+
+    assert (result["status"], codes(result)) == ("refused", ["write.conflict"])
+    assert not (project.folder / ROUND_2).exists()
+    assert (project.folder / ROUND_1).read_text(encoding="utf-8") == reopened
+
+
+# --- bytes the tool didn't author (PR #1243 review r1, P1) -----------------------------------------------------
+
+
+def test_a_round_with_bytes_that_aren_t_utf_8_is_refused_and_kept_byte_for_byte(project: Project) -> None:
+    _first_round(project)
+    with (project.folder / ROUND_1).open("ab") as round_1:
+        round_1.write(b"# user note: \xff\n")
+    held = (project.folder / ROUND_1).read_bytes()
+    fates = [
+        {"id": "knob", "status": "dropped", "reason": "Too big"},
+        {"id": "pawl", "status": "dropped", "reason": "Frost"},
+    ]
+
+    result = _round(project, ONE_CONCEPT, fates=fates)
+
+    assert (result["status"], codes(result)) == ("refused", ["save.invalid"])
+    assert (project.folder / ROUND_1).read_bytes() == held
+    assert not (project.folder / ROUND_2).exists()
+
+
+# --- sketch names across the call (PR #1243 review r1, P2) -----------------------------------------------------
+
+
+def test_two_imports_whose_names_meet_each_get_a_name_of_their_own(project: Project) -> None:
+    _created(project)
+    _image(project, f"{FOLDER}/sketches/knob.png", PNG)
+    first = _image(project, "first.png", PNG + b"first")
+    second = _image(project, "second.png", PNG + b"second")
+    content = {
+        "title": "Both",
+        "concepts": [
+            {"id": "knob", "label": "Knob", "status": "open"},
+            {"id": "knob-r01", "label": "Knob, round one", "status": "open"},
+        ],
+    }
+    imports = [{"concept": "knob", "from": first}, {"concept": "knob-r01", "from": second}]
+
+    reply = _ok(_round(project, content, sketches=imports))
+
+    sketches = project.folder / FOLDER / "sketches"
+    assert reply["written"] == [
+        ROUND_1,
+        f"{FOLDER}/sketches/knob-r01-r01.png",
+        f"{FOLDER}/sketches/knob-r01.png",
+    ]
+    assert (sketches / "knob-r01.png").read_bytes() == PNG + b"first"
+    assert (sketches / "knob-r01-r01.png").read_bytes() == PNG + b"second"
+    assert [concept["sketch"] for concept in _toml(project, ROUND_1)["concepts"]] == [
+        "sketches/knob-r01.png",
+        "sketches/knob-r01-r01.png",
+    ]
 
 
 # --- the save --------------------------------------------------------------------------------------------------

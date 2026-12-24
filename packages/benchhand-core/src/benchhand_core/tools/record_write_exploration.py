@@ -8,7 +8,8 @@ bead bhn-bn3w.9.28, M6.10b) [C-17].
 It creates an exploration (:func:`~benchhand_core.project.exploration_write.create_exploration`), adds a round to it
 (:func:`~benchhand_core.project.exploration_write.add_round`) or updates its latest round
 (:func:`~benchhand_core.project.exploration_write.update_round`), and returns the file it wrote with every file of
-the call. A retry with the same ``op_id`` returns the first reply. A refusal of the arguments or of the files on
+the call. A retry with the same ``op_id`` of a write that completed returns its first reply; a refusal stores none,
+so its retry is judged again. A refusal of the arguments or of the files on
 disk is ``refused`` with its findings; a held lock, a record benchhand can't read, or a call with no project is an
 ``error``. Nothing is written by either."""
 
