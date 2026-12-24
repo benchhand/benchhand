@@ -16,6 +16,7 @@ changes between the review and the apply runs the real solver source beside it, 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -712,6 +713,66 @@ def test_setup_removes_the_staging_a_download_killed_after_its_rename_left(
     assert state(machine.managed_root / "1.1.4") == before
     assert [name for name in names(machine.managed_root) if name.startswith(STAGING_PREFIX)] == []
     assert SetupPlanner([download], None).plan(project).result.steps == []
+
+
+@dataclass
+class HoldsVersionLock:
+    """A source that, from its second plan on, holds the real version flock of ``version`` until ``release``: the
+    planning of the apply call, which comes after the review's, so another installer takes the lock after the plan
+    of the FreeCAD source."""
+
+    lock: Path
+    plans: int = 0
+    descriptor: int | None = None
+    name: str = "double.holder"
+
+    def plan(self, context: SetupContext) -> list[SetupStep]:
+        self.plans += 1
+        if self.plans == 2:
+            self.descriptor = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(self.descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return []
+
+    def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
+        raise AssertionError(step.id)
+
+    def release(self) -> None:
+        assert self.descriptor is not None
+        os.close(self.descriptor)
+        self.descriptor = None
+
+
+def test_setup_does_not_credit_staging_cleanup_when_the_version_lock_becomes_busy(
+    machine: Host, project: Path
+) -> None:
+    """Another installer taking the version lock after the plan is ordinary concurrency. The folder stays, and the
+    step is skipped with a reason naming it and the lock, never done; once the lock is free a rerun removes it."""
+    with pytest.MonkeyPatch.context() as killed:
+        killed.setattr(install, "_remove_owned", lambda folder, notes: None)
+        assert isinstance(
+            install_offered(machine, consent=True, versions=listing(), transport=Served()), Installed
+        )
+    [staging] = [name for name in names(machine.managed_root) if name.startswith(STAGING_PREFIX)]
+    before = state(machine.managed_root / staging)
+    served = Served()
+    download = FreecadDownloadSource(machine, versions=listing(), transport=served)
+    holder = HoldsVersionLock(machine.managed_root / ".1.1.4.lock")
+
+    busy = apply([download, holder], project)
+
+    [step] = busy.result.steps
+    assert (step.id, step.state.value) == (FREECAD_STAGING_STEP, "skipped")
+    assert step.skip_reason is not None
+    assert staging in step.skip_reason and ".1.1.4.lock" in step.skip_reason
+    assert state(machine.managed_root / staging) == before
+    assert served.opened == []
+
+    holder.release()
+    again = apply([download], project)
+
+    assert states(again) == [(FREECAD_STAGING_STEP, "done")]
+    assert [name for name in names(machine.managed_root) if name.startswith(STAGING_PREFIX)] == []
+    assert served.opened == []
 
 
 def test_a_machine_with_no_download_gets_the_manual_step_from_setup_and_doctor(

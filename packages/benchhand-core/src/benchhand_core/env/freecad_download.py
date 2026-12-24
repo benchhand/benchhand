@@ -53,6 +53,7 @@ from benchhand_core.env.setup import (
     StepDone,
     StepFailed,
     StepOutcome,
+    StepSkipped,
 )
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.install import (
@@ -79,6 +80,7 @@ FREECAD_STAGING_STEP = "freecad.staging"
 
 _KEY = "freecad.download.planned"
 _LIST_KEY = "freecad.versions.read"
+_STAGING_KEY = "freecad.staging.planned"
 _STAGING_FIX = "Remove the staging folder yourself; no install depends on it."
 _FIX = "Check the network and the managed FreeCAD folder, then run benchhand setup again."
 _ABSENT = "No supported FreeCAD was found, and drawings, assemblies and FEA need one."
@@ -160,8 +162,7 @@ class FreecadDownloadSource:
         if not isinstance(planned, _Planned) or step.id not in (FREECAD_DOWNLOAD_STEP, FREECAD_STAGING_STEP):
             raise ValueError(step.id)
         if step.id == FREECAD_STAGING_STEP:
-            left = remove_abandoned_staging(planned.host)
-            return StepFailed(STAGING_LEFT, _STAGING_FIX) if left else StepDone()
+            return _clear_staging(planned, context)
         result = install_offered(
             planned.host,
             consent=True,
@@ -179,6 +180,25 @@ class FreecadDownloadSource:
                     refused_sha256=finding.code == DOWNLOAD_DIGEST_MISMATCH,
                 )
         raise TypeError(type(result).__name__)
+
+
+def _clear_staging(planned: _Planned, context: SetupContext) -> StepOutcome:
+    """Remove the staging folders the plan named. One that another installer has locked since stays, so the step is
+    skipped naming it and the lock, never done; the next setup plans it again. Done is only when every one is gone."""
+    targets = context.state.get(_STAGING_KEY)
+    removal = remove_abandoned_staging(planned.host, targets if isinstance(targets, tuple) else ())
+    if removal.notes:
+        return StepFailed(STAGING_LEFT, _STAGING_FIX)
+    if removal.busy:
+        named = ", ".join(
+            f"{context.display(folder)} (version lock .{folder.name.split('-')[1]}.lock)"
+            for folder in removal.busy
+        )
+        return StepSkipped(
+            f"Another FreeCAD install holds the version lock, so the staging folder was left: {named}. "
+            "Run benchhand setup again when it has finished."
+        )
+    return StepDone()
 
 
 def shipped_versions(context: SetupContext) -> VersionList:
@@ -201,6 +221,7 @@ def _staging(host: Host, context: SetupContext) -> list[SetupStep]:
     left = abandoned_staging(host)
     if not left:
         return []
+    context.state[_STAGING_KEY] = tuple(left)
     named = ", ".join(context.display(folder) for folder in left)
     return [
         SetupStep.model_validate(

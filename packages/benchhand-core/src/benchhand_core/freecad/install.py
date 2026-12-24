@@ -50,7 +50,8 @@ install (FR-018): a version already installed is never replaced.
 A run killed after its rename and before it removed its staging leaves the archive in that folder beside a working
 install, which a later run of the step would clear, though setup runs none for a FreeCAD that works.
 ``abandoned_staging`` lists such folders without changing anything, for setup's plan, and
-``remove_abandoned_staging`` removes those whose version lock nobody holds, for its consented step.
+``remove_abandoned_staging`` removes the ones the plan named whose version lock nobody holds, for its consented
+step, and reports each that another installer has locked since.
 
 The default transport is spec 010's bounded HTTPS stream (``downloads.open_https``): each socket operation waits at
 most a second before the deadline is checked again, redirects are followed by hand, to ``https`` only, without reading
@@ -72,7 +73,7 @@ import secrets
 import shutil
 import stat
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -470,15 +471,29 @@ def abandoned_staging(host: Host) -> list[Path]:
     ]
 
 
-def remove_abandoned_staging(host: Host) -> tuple[Finding, ...]:
-    """Remove the staging folders under ``host``'s managed root whose version lock nobody holds, for setup's
-    consented step. It touches nothing else, an install included. The notes name each folder that was left."""
+@dataclass(frozen=True)
+class StagingRemoval:
+    """What removing the planned staging folders did: ``notes`` name each folder that couldn't be removed, and
+    ``busy`` each one that is still there because another installer holds its version lock."""
+
+    notes: tuple[Finding, ...]
+    busy: tuple[Path, ...]
+
+
+def remove_abandoned_staging(host: Host, targets: Sequence[Path]) -> StagingRemoval:
+    """Remove the staging folders ``targets``, those the plan named, whose version lock nobody holds, for setup's
+    consented step. The folders are not looked up again, so one that an installer has locked since the plan is
+    reported in ``busy``, never passed over. A target that is gone counts as removed. It touches nothing else, an
+    install included. A target that isn't a staging folder of the managed root is ignored."""
     notes: list[Finding] = []
-    for entry in abandoned_staging(host):
+    busy: list[Path] = []
+    for entry in targets:
         found = _STAGING.match(entry.name)
-        if found is not None:
-            _remove_if_free(entry, _lock_path(host.managed_root, found["version"]), notes)
-    return tuple(notes)
+        if found is None or entry.parent != host.managed_root or not os.path.lexists(entry):
+            continue
+        if not _remove_if_free(entry, _lock_path(host.managed_root, found["version"]), notes):
+            busy.append(entry)
+    return StagingRemoval(tuple(notes), tuple(busy))
 
 
 def _free(lock: Path) -> bool:
@@ -501,17 +516,19 @@ def _free(lock: Path) -> bool:
         os.close(descriptor)  # releases the lock it took
 
 
-def _remove_if_free(staging: Path, lock: Path, notes: list[Finding]) -> None:
-    """Remove ``staging`` when nobody holds its version's ``lock``. A lock that is a link or not a regular file
-    leaves it, with a note."""
+def _remove_if_free(staging: Path, lock: Path, notes: list[Finding]) -> bool:
+    """Remove ``staging`` when nobody holds its version's ``lock``; False when another installer holds it, which
+    leaves the folder. A lock that is a link or not a regular file leaves it, with a note."""
     try:
         descriptor = _open_lock(lock)
     except _NotALock:
         notes.append(_left(staging, f"its version lock {lock.name} is a link or not a regular file"))
-        return
+        return True
     try:
-        if _take(descriptor, time.monotonic()):
-            _remove_owned(staging, notes)
+        if not _take(descriptor, time.monotonic()):
+            return False
+        _remove_owned(staging, notes)
+        return True
     finally:
         os.close(descriptor)
 
