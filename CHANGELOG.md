@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0-rc.8](https://github.com/benchhand/benchhand/compare/rc/v0.3.0-rc.7...rc/v0.3.0-rc.8) (2026-12-24)
+
+
+### Features
+
+* **build:** reuse verified part-cache entries in a build job, with the receipt's part rows and their binding (m3.9) ([#1206](https://github.com/benchhand/benchhand/issues/1206)) ([d17e9b5](https://github.com/benchhand/benchhand/commit/d17e9b5a5bbed049f364b1e7609124d57dbaf683))
+* **flow:** read the newest version's credited build into the flow conditions (M3.8) ([#1213](https://github.com/benchhand/benchhand/issues/1213)) ([2979974](https://github.com/benchhand/benchhand/commit/2979974d378c99260f8295f24a498b58eeb3be2d))
+* **kernel:** measure each solid's box and pose into the part's build record (protocol 2.11.0) ([#1202](https://github.com/benchhand/benchhand/issues/1202)) ([4e192bc](https://github.com/benchhand/benchhand/commit/4e192bc43c1fe7f94b37401f97b73d10609391d6))
+
 ## [0.3.0-rc.7](https://github.com/benchhand/benchhand/compare/rc/v0.3.0-rc.6...rc/v0.3.0-rc.7) (2026-12-24)
 
 
