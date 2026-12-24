@@ -18,7 +18,8 @@ into the envelope:
 
 An id in neither memory nor the journal is an ``error`` with ``jobs.unknown_job``, and a job whose owner can't be
 checked from here an ``error`` with ``jobs.unverifiable``; every other refusal takes the status, finding and next
-actions the operation gives. A run with no job service refuses each call with ``jobs.journal_unavailable``."""
+actions the operation gives. A run with no job service, such as a command line call, answers each call with an ``error`` with
+``jobs.journal_unavailable``."""
 
 from __future__ import annotations
 
@@ -50,7 +51,7 @@ from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE
 from benchhand_core.middleware import CallState, Envelope, JobServicePort, JobServiceUnavailable, ToolBody
 from benchhand_core.record.finding import error
 
-__all__ = ["jobs_cancel_body", "jobs_result_body", "jobs_start_body", "jobs_status_body"]
+__all__ = ["jobs_cancel_body", "jobs_result_body", "jobs_start_body", "jobs_status_body", "refused_envelope"]
 
 _RERUN = "the job was interrupted when its server stopped; make the call that started it again"
 _RESULT = "the job already finished; read its kept result"
@@ -59,20 +60,26 @@ _NO_SERVICE = "this surface runs no job service, so no job can be started, follo
 
 def _unavailable(tool: str) -> Envelope:
     finding = error(JOURNAL_UNAVAILABLE, tool, _NO_SERVICE, subject=tool)
-    return build(ResultParts(status=EnvelopeStatus.refused, findings=[finding], reason=_NO_SERVICE))
+    return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+
+
+def refused_envelope(outcome: Refused) -> Envelope:
+    """The envelope of an operation's refusal: ``refused`` with its reason and the calls that go on, or ``error``
+    when it names none, since a refusal with no call to make is an error the user can't act on in a call."""
+    refused = outcome.status is EnvelopeStatus.refused and bool(outcome.next_actions)
+    parts = ResultParts(
+        status=EnvelopeStatus.refused if refused else EnvelopeStatus.error,
+        findings=[outcome.finding],
+        reason=outcome.finding.message if refused else None,
+        next_actions=list(outcome.next_actions),
+    )
+    return build(parts)
 
 
 def _not_answered(outcome: object) -> Envelope:
     """The envelope of an outcome that holds no answer: its finding, with the status and actions it names."""
     if isinstance(outcome, Refused):
-        reason = outcome.finding.message if outcome.status is EnvelopeStatus.refused else None
-        parts = ResultParts(
-            status=outcome.status,
-            findings=[outcome.finding],
-            reason=reason,
-            next_actions=list(outcome.next_actions),
-        )
-        return build(parts)
+        return refused_envelope(outcome)
     finding = outcome.finding  # type: ignore[attr-defined] - Unknown and Unverifiable
     return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
 

@@ -71,6 +71,11 @@ _DECISIONS = (
     "install and during the next open's recovery in test_decision_kills.py (bead bhn-gp6tx.13)"
 )
 UNSEEDED = {
+    "jobs.cancel": (
+        "it writes only the job journal, never a project file an editor saves, and the debug entry runs no job "
+        "service, so the call ends in jobs.journal_unavailable before any write; a cancel's own cases are in "
+        "packages/benchhand-core/tests/api/test_job_operations.py"
+    ),
     "machine.edit": (
         "it writes the user's machine library, outside the project, and the worker's host has no home folder, so the "
         "call ends in machine.library_unavailable before any write; the editor-save orderings run on the library in "

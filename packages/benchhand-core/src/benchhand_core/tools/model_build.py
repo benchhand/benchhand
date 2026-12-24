@@ -48,6 +48,7 @@ from benchhand_core.middleware import (
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import error
+from benchhand_core.tools.jobs_tools import refused_envelope
 from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
 
 __all__ = ["JOB_UNAVAILABLE", "model_build_body"]
@@ -85,7 +86,7 @@ class _Building:
             self._report.freeze()
         if isinstance(done, Finding):
             return _report({"findings": [done.to_wire()]}), WORK_FAILED
-        findings = [each.to_wire() for each in (*_part_errors(done), *done.findings)]
+        findings = [each.to_wire() for each in (*done.errors, *done.findings)]
         if done.failed:
             return _report({"payload": done.payload(), "findings": findings}), WORK_FAILED
         return _report({"payload": done.payload(), "findings": findings}), 0
@@ -102,20 +103,6 @@ class _Building:
 
 def _report(value: Mapping[str, Any]) -> bytes:
     return json.dumps(value).encode()
-
-
-def _part_errors(done: BuildDone) -> list[Finding]:
-    """An error for each part that didn't build, naming the part and why."""
-    found: list[Finding] = []
-    for row in done.rows:
-        state = row["state"]
-        if state == "failed":
-            reason = row["error"]
-            found.append(error(reason["code"], TOOL, f"{row['pn']}: {reason['message']}", subject=row["pn"]))
-        elif state != "built":
-            message = f"{row['pn']} was {state.replace('_', ' ')}, as the build stopped before it"
-            found.append(error("build.part_not_built", TOOL, message, subject=row["pn"]))
-    return found
 
 
 def _job_unavailable(arguments: Mapping[str, Any]) -> Envelope:
@@ -151,14 +138,7 @@ def _started(
     except JobServiceUnavailable:
         return _job_unavailable(call.arguments)
     if isinstance(outcome, Refused):
-        reason = outcome.finding.message if outcome.status is EnvelopeStatus.refused else None
-        parts = ResultParts(
-            status=outcome.status,
-            findings=[outcome.finding],
-            reason=reason,
-            next_actions=list(outcome.next_actions),
-        )
-        return build(parts)
+        return refused_envelope(outcome)
     return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
 
 

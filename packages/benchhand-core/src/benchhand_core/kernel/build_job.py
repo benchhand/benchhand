@@ -34,7 +34,7 @@ the process plugins and the report are later beads (M4.3, M3.3, M3.6, M4.x)."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -88,6 +88,7 @@ KERNEL_OUT = "kernel"
 PLAN_OUT = "plan"
 STEP_ROLE = "step"
 REPLY_INVALID = "kernel.reply_invalid"
+PART_NOT_BUILT = "build.part_not_built"
 _PARTS_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsOutput"
 _POLL_S = 0.25
 _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
@@ -202,13 +203,20 @@ class _Rows:
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
     producers: dict[str, str] = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
+    errors: dict[str, Finding] = field(default_factory=dict)
 
     def fail(self, pn: str, code: str, message: str) -> None:
-        self.rows[pn] = {
-            "pn": pn,
-            "state": "failed",
-            "error": {"code": code, "message": message[:_MESSAGE_MAX]},
-        }
+        """Record ``pn`` failed with ``code`` and ``message``, and the error the reply names it with."""
+        text = message[:_MESSAGE_MAX]
+        self.rows[pn] = {"pn": pn, "state": "failed", "error": {"code": code, "message": text}}
+        self.errors[pn] = error(code, KERNEL_OUT, f"{pn}: {text}"[:_MESSAGE_MAX], subject=pn)
+
+    def stop(self, pns: Iterable[str], state: str) -> None:
+        """Record each of ``pns`` ``cancelled`` or ``not_run``, as the build stopped before its kernel built it."""
+        for pn in pns:
+            self.rows[pn] = {"pn": pn, "state": state}
+            message = f"{pn} has no output: the build was cancelled or stopped before its kernel built it"
+            self.errors[pn] = error(PART_NOT_BUILT, KERNEL_OUT, message, subject=pn)
 
 
 @dataclass(frozen=True)
@@ -221,6 +229,8 @@ class BuildDone:
     rows: tuple[Mapping[str, Any], ...]
     checks: tuple[CheckResult, ...]
     findings: tuple[Finding, ...]
+    errors: tuple[Finding, ...] = ()
+    """An error for each part that didn't build, in part-number order, naming the part and why."""
 
     @property
     def failed(self) -> bool:
@@ -267,7 +277,7 @@ def build_version(opened: Opened, kernel: PartsKernel, call: BuildCall) -> Build
         return planned.findings[0] if planned.findings else _nothing_to_build(version)
     for name, stage in sorted(planned.stages.items(), key=lambda item: item[0].value):
         if cancelled():
-            built.rows.update({each.pn: {"pn": each.pn, "state": "not_run"} for each in stage.parts})
+            built.stop((each.pn for each in stage.parts), "not_run")
             continue
         _run_stage(kernel, name, [each.pn for each in stage.parts], built)
     return _finish(call.job_id, built, record, flow)
@@ -302,7 +312,7 @@ def _run_stage(kernel: PartsKernel, name: KernelName, pns: list[str], built: _Ro
         return
     reply = kernel.build_parts(name, out_dir, stage)
     if reply.output is None and built.cancelled():
-        built.rows.update({pn: {"pn": pn, "state": "cancelled"} for pn in pns})
+        built.stop(pns, "cancelled")
         return
     if reply.output is None:
         finding = reply.finding or error(REPLY_INVALID, reply.provider, "the kernel gave no parts output")
@@ -321,8 +331,10 @@ def _record_part(pn: str, result: Any, reply: KernelParts, built: _Rows) -> None
         return
     if result.status is not KernelPartStatus.pass_:
         found = result.error
-        code, message = (found.code, found.message) if found is not None else (REPLY_INVALID, f"{pn} failed")
-        built.fail(pn, code, message)
+        if found is None:
+            built.fail(pn, REPLY_INVALID, f"the reply of {reply.provider} fails {pn} with no error")
+        else:
+            built.fail(pn, found.code, found.message)
         return
     step = reply.artifacts.get(pn, {}).get(STEP_ROLE)
     if step is None:
@@ -361,7 +373,8 @@ def _finish(job_id: str, built: _Rows, record: Record, flow: Any) -> BuildDone |
         return receipt
     findings = [*built.findings, *_missing(matched.results)]
     rows = tuple(built.rows[pn] for pn in sorted(built.rows))
-    return BuildDone(job, job_id, rows, matched.results, tuple(findings))
+    errors = tuple(built.errors[pn] for pn in sorted(built.errors) if pn in built.rows)
+    return BuildDone(job, job_id, rows, matched.results, tuple(findings), errors)
 
 
 def _record(source: Path) -> tuple[Record, Any]:
