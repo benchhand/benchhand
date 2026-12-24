@@ -31,9 +31,9 @@ Then the rules of ADR-0021 that name parts and other steps, each a ``fail``:
   of the sub-build's unit, so it counts a reference within one instance of that unit: a part number placed once in
   the unit resolves though the unit is placed twice, and one placed twice in it is ambiguous. A reference with no
   occurrence in the unit is counted over the whole assembly. A unit that a place or joining step installs is
-  counted the same way, within one instance of the step's own sub-build's unit when that holds it, else over the
-  whole assembly: a unit held more than once there names no one instance to install, and one whose instances
-  can't be counted is ``operation.placements_unknown``. ``unit@placement`` names one placement of a unit
+  counted in the step's own build only, as ``unit@placement`` is, never over the whole assembly: a unit held more
+  than once there names no one instance to install, one held only in another build is
+  ``operation.reference_unknown``, and one whose instances can't be counted is ``operation.placements_unknown``. ``unit@placement`` names one placement of a unit
   (project/assembly 0.3.0, ``ProjectUnitPlacementRef``), as ``@`` and an occurrence id names one placed part: the
   placement is an occurrence that places the unit, names no part and sits in the step's own build
   (``placements.py``, the rule ``assembly_order`` shares), else ``operation.reference_unknown``; one whose build
@@ -230,12 +230,11 @@ class _Project:
         return _sum(self._view(ref, scope)[1])
 
     def unit_placements(self, unit: str, scope: str | None = None) -> int | None:
-        """How many instances the subassembly ``unit`` has, counted to ``MANY``, within one instance of the unit
-        ``scope`` when it holds one there, else over the whole assembly; ``None`` while that can't be counted."""
-        inside = self._inside(scope)
-        if inside is not None and unit != scope and inside.get(unit, 0) != 0:
-            return inside[unit]
-        return self.expansions.get(unit)
+        """How many instances the subassembly ``unit`` has in the build ``scope`` (``None`` for the main build),
+        counted to ``MANY``; ``None`` while that can't be counted. An instance in another build is never counted, as
+        ``unit@placement`` never names one."""
+        found = self.index.held(unit, scope)
+        return None if found is None else min(found, MANY)
 
     def unit_nameable(self, unit: str, scope: str | None = None) -> list[str]:
         """The placements of ``unit`` that a step of the build ``scope`` may name as ``unit@`` and the id."""
@@ -702,14 +701,28 @@ def _unit_unresolved(step: _Step, op: AssemblyOperation, count: int | None, fact
             "a container names no subassembly, or an occurrence that places one names a part too"
         )
         return _unknown_step(step, "operation.placements_unknown", message)
+    if count == 0:
+        return _fail(step, "operation.reference_unknown", _not_in_build(op, facts))
     message = (
-        f"{op.id} names part {op.part}, which its build holds {'more than once' if count else 'no instance of'} "
-        "as the assembly expands, so the step names no one instance of the unit to install"
+        f"{op.id} names part {op.part}, which its build holds more than once as the assembly expands, so the step "
+        "names no one instance of the unit to install"
     )
-    nameable = facts.unit_nameable(op.part, op.sub_build) if count else []
+    nameable = facts.unit_nameable(op.part, op.sub_build)
     if nameable:
         message += ": name one of " + _some([f"{op.part}@{each}" for each in nameable], "")
     return _fail(step, "operation.reference_ambiguous", message)
+
+
+def _not_in_build(op: AssemblyOperation, facts: _Project) -> str:
+    """Why a bare unit its own build holds no instance of installs none: where it sits instead."""
+    found = facts.index.elsewhere(op.part, op.sub_build)
+    where = " and ".join(
+        "the main build" if each is None else f"the build of the subassembly {each}" for each in found
+    )
+    return (
+        f"{op.id} names part {op.part}, which sits in {where}, not in the step's own build: install it with a step "
+        "of that build"
+    )
 
 
 def _how(ref: str, facts: _Project, scope: str | None) -> str:

@@ -792,6 +792,61 @@ def test_a_placement_resolves_only_in_the_steps_own_build(tmp_path: Path) -> Non
     ]
 
 
+ONE_ARM_ONE_HAND = {key: value for key, value in HANDS.items() if key not in ("arm_right", "hand_b")}
+"""HANDS with one arm, whose one hand_sub the arm holds: hand_sub is placed once in the whole assembly, in arm_sub."""
+
+
+def test_a_top_level_bare_unit_placed_only_inside_a_sub_build_is_not_in_the_steps_build(
+    tmp_path: Path,
+) -> None:
+    """bhn-93boq: hand_sub is placed once, inside arm_sub's build, so a top-level place of the bare hand_sub names
+    no instance of the main build's: it fails as hand_sub@hand_a does, with no fall back to the whole assembly."""
+    tables = {"subassembly": ARM_AND_HAND, "occurrence": ONE_ARM_ONE_HAND}
+    bare = steps_project(tmp_path, [step("place", part="hand_sub", retained_by=OPEN)], tables=tables)
+
+    assert operations(bare) == [("fail", "operation.reference_unknown", "step")]
+    assert messages(bare, "operation.reference_unknown") == [
+        "step names part hand_sub, which sits in the build of the subassembly arm_sub, not in the step's own "
+        "build: install it with a step of that build"
+    ]
+
+
+def test_a_bare_unit_placed_in_the_steps_own_sub_build_still_installs(tmp_path: Path) -> None:
+    """The twin of the case above: a step of arm_sub's sub-build installs the one hand_sub arm_sub holds."""
+    tables = {"subassembly": ARM_AND_HAND, "occurrence": ONE_ARM_ONE_HAND}
+    join = step("join", part="hand_sub", into="LMP-0004", sub_build="arm_sub")
+
+    assert operations(steps_project(tmp_path, [join], tables=tables)) == []
+
+
+def test_a_sub_build_bare_unit_placed_only_at_the_top_is_not_in_the_steps_build(tmp_path: Path) -> None:
+    """bhn-93boq: hand_sub is placed once, at the top, so a step of arm_sub's sub-build that installs the bare
+    hand_sub names no instance its own build holds: it fails rather than falling back to the whole assembly."""
+    occurrences = {
+        key: value for key, value in ONE_ARM_ONE_HAND.items() if key not in ("hand_a", "o-0010")
+    } | {"hand_top": {"sub": "hand_sub"}, "o-0010": {"pn": "LMP-0010", "parent": "hand_sub"}}
+    join = step("join", part="hand_sub", into="LMP-0004", sub_build="arm_sub")
+    root = steps_project(tmp_path, [join], tables={"subassembly": ARM_AND_HAND, "occurrence": occurrences})
+
+    assert operations(root) == [("fail", "operation.reference_unknown", "step")]
+    assert messages(root, "operation.reference_unknown") == [
+        "step names part hand_sub, which sits in the main build, not in the step's own build: install it with a "
+        "step of that build"
+    ]
+
+
+def test_a_top_level_bare_unit_no_occurrence_places_installs_from_the_main_build(tmp_path: Path) -> None:
+    """arm_sub is placed by no occurrence, so it nests in the top and is one instance of the main build's."""
+    occurrences = {key: value for key, value in REPEATED.items() if key not in ("arm_left", "arm_right")}
+    root = steps_project(
+        tmp_path,
+        [step("place", part="arm_sub", retained_by=OPEN)],
+        tables={"subassembly": {"arm_sub": {"title": "Arm"}}, "occurrence": occurrences},
+    )
+
+    assert operations(root) == []
+
+
 @pytest.mark.parametrize(
     ("part", "message"),
     [

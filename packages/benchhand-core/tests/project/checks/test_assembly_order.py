@@ -668,6 +668,28 @@ def test_a_top_level_step_gets_no_credit_for_a_placement_in_another_build(tmp_pa
     assert (mounted.status.value, codes(mounted)) == ("unknown", ["order.undecided"])
 
 
+def test_a_top_level_bare_unit_placed_only_inside_another_build_installs_nothing(tmp_path: Path) -> None:
+    """bhn-93boq: unit is placed once, by unit-a inside frame, so the bare unit names no instance of the main
+    build's: assembly_operations fails it and the order leaves the step undecided and says why, never a pass, as
+    for unit@unit-a."""
+    results = saved_checks(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT), FRAMED))
+    [operations] = results["assembly_operations"]
+    assert ("fail", "operation.reference_unknown", "mount-unit") in findings(operations)
+    [mounted] = [each for each in results["assembly_order"] if each.subject == "mount-unit"]
+    [found] = (mounted.report or {})["findings"]
+    assert (mounted.status.value, found["code"]) == ("unknown", "order.undecided")
+    assert found["message"] == (
+        "mount-unit names the unit unit, which its build holds no instance of: it sits in another build"
+    )
+
+
+def test_a_bare_unit_placed_in_the_main_build_beside_a_frame_still_installs(tmp_path: Path) -> None:
+    """The twin of the case above: unit is placed at the top, so the bare unit is one instance of the main build's
+    and every step passes."""
+    results = order(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT), PLACED_UNIT))
+    assert results["mount-unit"].status.value == "pass"
+
+
 def test_a_join_whose_part_names_no_occurrence_retains_nothing(tmp_path: Path) -> None:
     """bhn-la0f7: the bracket's join names unit@nowhere, so what it joins isn't known: it stays undecided, and the
     place it would retain is undecided too, never credited."""

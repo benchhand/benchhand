@@ -49,6 +49,8 @@ class Placements:
     by_unit: Mapping[str, tuple[str, ...]]
     parents: Mapping[str, Any]
     """Each subassembly that is a table -> its ``parent`` (``_TOP`` for none); another is absent."""
+    broken: frozenset[str]
+    """The subassemblies an occurrence places that names a part too: it places no one instance, and holds none."""
     stops: frozenset[str]
     """The subassemblies that hold an instance of their own: those an occurrence places and those a step builds."""
 
@@ -65,6 +67,11 @@ class Placements:
             units.add(sub)
             if isinstance(key, str) and "pn" not in entry:
                 placed[key] = (sub, entry.get("parent", _TOP))
+        broken = frozenset(
+            entry["sub"]
+            for entry in occurrences.values()
+            if isinstance(entry, Mapping) and isinstance(entry.get("sub"), str) and "pn" in entry
+        )
         by_unit: dict[str, list[str]] = {}
         for key, (sub, _) in placed.items():
             by_unit.setdefault(sub, []).append(key)
@@ -74,11 +81,14 @@ class Placements:
             if isinstance(key, str) and isinstance(value, Mapping)
         }
         stops = frozenset(units | {each for each in builds if each is not None})
-        return cls(placed, {unit: tuple(keys) for unit, keys in by_unit.items()}, parents, stops)
+        return cls(placed, {unit: tuple(keys) for unit, keys in by_unit.items()}, parents, broken, stops)
 
     def build_of(self, placement: str) -> str | None:
         """The build ``placement`` sits in: ``None`` for the main build, a subassembly id, or ``UNREAD``."""
-        container = self.placed[placement][1]
+        return self._build_from(self.placed[placement][1])
+
+    def _build_from(self, container: Any) -> str | None:
+        """The build a thing sits in whose container is ``container``: ``None``, a subassembly id, or ``UNREAD``."""
         seen: set[str] = set()
         while container is not _TOP:
             if not isinstance(container, str) or container not in self.parents or container in seen:
@@ -93,6 +103,27 @@ class Placements:
         """Whether ``unit@placement`` names one instance of ``unit`` for a step of the build ``scope``."""
         found = self.placed.get(placement)
         return found is not None and found[0] == unit and self.build_of(placement) == scope
+
+    def _builds_of(self, unit: str) -> list[str | None]:
+        """The build of each instance of ``unit``: each placement's, or, for a unit no occurrence places, the build of
+        its ``parent``, where it nests; ``UNREAD`` for one that can't be read, and once for each occurrence that
+        places it and names a part too."""
+        if unit in self.by_unit:
+            builds = [self.build_of(each) for each in self.by_unit[unit]]
+        else:
+            builds = [self._build_from(self.parents.get(unit, UNREAD))]
+        return builds + [UNREAD] if unit in self.broken else builds
+
+    def held(self, unit: str, scope: str | None) -> int | None:
+        """How many instances of ``unit`` the build ``scope`` holds. An instance in another build is never counted.
+        ``None`` while an instance can't be read, unless two are held already."""
+        builds = self._builds_of(unit)
+        here = builds.count(scope)
+        return None if UNREAD in builds and here < 2 else here
+
+    def elsewhere(self, unit: str, scope: str | None) -> list[str | None]:
+        """The builds other than ``scope`` that hold an instance of ``unit``, each once, in the order found."""
+        return list(dict.fromkeys(each for each in self._builds_of(unit) if each not in (scope, UNREAD)))
 
     def nameable(self, unit: str, scope: str | None) -> list[str]:
         """The placements of ``unit`` that a step of the build ``scope`` may name."""
