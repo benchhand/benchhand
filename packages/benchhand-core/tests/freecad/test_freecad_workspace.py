@@ -21,20 +21,25 @@ from benchhand_core.freecad.workspace import (
     CHECKOUT_PROVIDERS,
     CORE_PACKAGE,
     FLATMAT_MEMBERS,
+    INSTALLED_PROVIDERS,
+    KERNEL_PINS,
     TOPOPT_MEMBERS,
     WHEELS_FOLDER,
     WORKSPACE_MEMBERS,
     checkout_wheels,
     source_checkout,
     unpublished_pins,
+    uv_lock_with_wheelhouse_wheels,
     uv_lock_with_workspace_wheels,
 )
+from benchhand_core.providers.discovery import DiscoveredProvider, Source
 from benchhand_core.providers.environments.builder import (
     DEFAULT_INDEX,
     EnvironmentBuilder,
     EnvironmentBuildFailure,
 )
 from benchhand_core.providers.environments.lock import parse_resolved_set
+from benchhand_core.providers.host import _installed_locked
 from benchhand_core.providers.manifests import load_manifest
 
 CORE = Path(benchhand_core.__file__).resolve().parent
@@ -337,3 +342,161 @@ def test_each_checkout_providers_shipped_lock_gets_a_direct_pin_of_each_wheel_bu
     assert [line for line in text.splitlines() if line not in pins] == [
         line for line in lock.splitlines() if EMPTY not in line
     ]
+
+
+# ---- the kernel providers' locks on an installed host (bhn-qhi2r) ---------------------------------------------------
+
+KERNEL_MANIFESTS = REPO / "providers/kernel/manifests"
+RC = "0.3.0rc1"
+
+
+def stamped_kernel_lock(name: str) -> str:
+    """The shipped lock of the kernel provider ``name`` as a release stamps it: its placeholder pins at ``RC``."""
+    text = (KERNEL_MANIFESTS / "locks" / f"{name}.txt").read_text(encoding="utf-8")
+    return text.replace(f"==0.0.0 --hash=sha256:{EMPTY}", f"=={RC} --hash=sha256:{EMPTY}")
+
+
+def wheelhouse(root: Path, *, sums: bool = True) -> dict[str, str]:
+    """A wheelhouse at ``root`` with a stand-in wheel of each of ``KERNEL_PINS`` at ``RC`` and, with ``sums``, its
+    ``SHA256SUMS`` as the release writes it (``sha256sum -- *``); the sha256 of each wheel by distribution."""
+    root.mkdir()
+    digests: dict[str, str] = {}
+    for name in sorted(KERNEL_PINS):
+        wheel = root / f"{name.replace('-', '_')}-{RC}-py3-none-any.whl"
+        wheel.write_bytes(f"the wheel of {name}".encode())
+        digests[name] = sha(wheel.read_bytes())
+    (root / f"benchhand_kernel-{RC}.tar.gz").write_bytes(b"an sdist")
+    if sums:
+        lines = [f"{sha(path.read_bytes())}  {path.name}\n" for path in sorted(root.iterdir())]
+        (root / "SHA256SUMS").write_text("".join(lines), encoding="utf-8")
+    return digests
+
+
+def from_wheelhouse(lock: str, house: Path | None, tmp_path: Path) -> str:
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    return uv_lock_with_wheelhouse_wheels(
+        builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=house
+    )
+
+
+def test_each_installed_providers_entry_is_a_kernel_manifest_the_benchhand_kernel_wheel_ships() -> None:
+    assert {
+        name: (entry.distribution, str(entry.manifest)) for name, entry in INSTALLED_PROVIDERS.items()
+    } == {
+        "kernel-build123d": ("benchhand-kernel", "benchhand_kernel/manifests/kernel-build123d.toml"),
+        "kernel-cadquery": ("benchhand-kernel", "benchhand_kernel/manifests/kernel-cadquery.toml"),
+    }
+    for name, entry in INSTALLED_PROVIDERS.items():
+        manifest = load_manifest(KERNEL_MANIFESTS / entry.manifest.name)
+        lock = getattr(manifest.environment, "lock", None)
+        assert lock is not None
+        text = (KERNEL_MANIFESTS / lock.path).read_text(encoding="utf-8")
+        resolved = parse_resolved_set(text, default_index=DEFAULT_INDEX)
+        assert manifest.name == name
+        assert {d.name for d in resolved if d.sha256 == (EMPTY,)} == entry.pins == KERNEL_PINS
+
+
+@pytest.mark.parametrize("name", sorted(INSTALLED_PROVIDERS))
+def test_an_installed_kernel_lock_takes_each_placeholders_sha256_from_the_wheelhouse_and_keeps_every_other_line(
+    name: str, tmp_path: Path
+) -> None:
+    digests = wheelhouse(tmp_path / "house")
+    lock = stamped_kernel_lock(name)
+
+    filled = from_wheelhouse(lock, tmp_path / "house", tmp_path)
+
+    expected = lock
+    for pin, digest in digests.items():
+        expected = expected.replace(
+            f"{pin}=={RC} --hash=sha256:{EMPTY}\n", f"{pin}=={RC} --hash=sha256:{digest}\n"
+        )
+    assert filled == expected
+    assert filled.count("\n") == lock.count("\n")
+    resolved = {d.name: d for d in parse_resolved_set(filled, default_index=DEFAULT_INDEX)}
+    assert {pin: (resolved[pin].version, resolved[pin].sha256) for pin in KERNEL_PINS} == {
+        pin: (RC, (digest,)) for pin, digest in digests.items()
+    }
+    assert EMPTY not in filled
+    assert not (tmp_path / "cache").exists()  # nothing is built
+
+
+def test_an_installed_kernel_lock_with_no_wheelhouse_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(EnvironmentBuildFailure, match="no wheelhouse is set: set BENCHHAND_WHEELHOUSE"):
+        from_wheelhouse(stamped_kernel_lock("kernel-cadquery"), None, tmp_path)
+
+
+def test_a_wheelhouse_without_its_sha256sums_is_refused(tmp_path: Path) -> None:
+    wheelhouse(tmp_path / "house", sums=False)
+    with pytest.raises(EnvironmentBuildFailure, match="its SHA256SUMS can't be read"):
+        from_wheelhouse(stamped_kernel_lock("kernel-cadquery"), tmp_path / "house", tmp_path)
+
+
+def test_a_wheel_whose_sha256_its_sha256sums_doesnt_list_is_refused(tmp_path: Path) -> None:
+    wheelhouse(tmp_path / "house")
+    (tmp_path / "house" / f"benchhand_sdk-{RC}-py3-none-any.whl").write_bytes(b"another wheel")
+    with pytest.raises(
+        EnvironmentBuildFailure,
+        match=f"its benchhand_sdk-{RC}-py3-none-any.whl has sha256 {sha(b'another wheel')}",
+    ):
+        from_wheelhouse(stamped_kernel_lock("kernel-build123d"), tmp_path / "house", tmp_path)
+
+
+def test_a_placeholder_with_no_wheel_of_its_version_in_the_wheelhouse_is_refused(tmp_path: Path) -> None:
+    wheelhouse(tmp_path / "house")
+    (tmp_path / "house" / f"benchhand_kernel-{RC}-py3-none-any.whl").unlink()
+    with pytest.raises(EnvironmentBuildFailure, match=f"it holds 0 wheels of benchhand-kernel {RC}, not one"):
+        from_wheelhouse(stamped_kernel_lock("kernel-cadquery"), tmp_path / "house", tmp_path)
+
+
+def test_a_sha256sums_with_a_line_that_isnt_one_files_is_refused(tmp_path: Path) -> None:
+    wheelhouse(tmp_path / "house")
+    with (tmp_path / "house" / "SHA256SUMS").open("a", encoding="utf-8") as sums:
+        sums.write("not a sum\n")
+    with pytest.raises(EnvironmentBuildFailure, match="holds a line that isn't one file's"):
+        from_wheelhouse(stamped_kernel_lock("kernel-cadquery"), tmp_path / "house", tmp_path)
+
+
+def test_a_placeholder_pin_of_a_distribution_the_kernel_entry_doesnt_list_is_refused(tmp_path: Path) -> None:
+    wheelhouse(tmp_path / "house")
+    lock = f"benchhand-core=={RC} --hash=sha256:{EMPTY}\n" + stamped_kernel_lock("kernel-cadquery")
+    with pytest.raises(
+        EnvironmentBuildFailure,
+        match="pins benchhand-core at the unpublished placeholder, and only benchhand-contracts, benchhand-kernel, "
+        "benchhand-provider, benchhand-sdk are taken from the release's wheelhouse",
+    ):
+        from_wheelhouse(lock, tmp_path / "house", tmp_path)
+
+
+def test_an_installed_kernel_lock_that_differs_from_its_manifests_sha256_is_refused(tmp_path: Path) -> None:
+    wheelhouse(tmp_path / "house")
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure, match="but its manifest pins " + "0" * 64):
+        uv_lock_with_wheelhouse_wheels(
+            builder,
+            stamped_kernel_lock("kernel-cadquery"),
+            "0" * 64,
+            pins=KERNEL_PINS,
+            wheelhouse=tmp_path / "house",
+        )
+
+
+def test_only_the_manifest_the_installed_distribution_ships_has_its_lock_filled_and_a_copy_stays_the_users(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host fills the placeholders of the manifest at the installed distribution's own path; a copy of the same
+    manifest listed from anywhere else reaches the builder as it is."""
+    digests = wheelhouse(tmp_path / "house")
+    installed = (tmp_path / "site-packages/benchhand_kernel/manifests/kernel-cadquery.toml").resolve()
+    monkeypatch.setattr("benchhand_core.freecad.workspace.installed_manifest", lambda entry: installed)
+    manifest = load_manifest(KERNEL_MANIFESTS / "kernel-cadquery.toml")
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache", wheelhouse=tmp_path / "house")
+    lock = stamped_kernel_lock("kernel-cadquery")
+
+    def locked(path: Path) -> str | None:
+        provider = DiscoveredProvider(manifest, Source.SETTINGS, "providers.manifests", path)
+        return _installed_locked(provider, builder, lock, sha(lock.encode()))
+
+    filled = locked(installed)
+    assert filled is not None
+    assert f"benchhand-kernel=={RC} --hash=sha256:{digests['benchhand-kernel']}\n" in filled
+    assert locked(tmp_path / "copy" / "kernel-cadquery.toml") is None

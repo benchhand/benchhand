@@ -33,6 +33,17 @@ that a user lists stays theirs.
 built from the entry's member of that name, so the host launches the provider from its shipped manifest in a
 checkout. Only the empty file's sha256 marks a pin as unpublished: a pin at ``0.0.0`` with a real wheel's sha256 is
 a pin. A release's lock has real pins and none of those lines, and goes to the builder unchanged.
+
+The kernel providers' locks can't have real pins: they ship inside the ``benchhand-kernel`` wheel (spec 016, FR-063),
+so a lock can't hold that wheel's sha256. A release stamps their placeholder pins of benchhand's own distributions
+(``KERNEL_PINS``) at its version and keeps the empty file's sha256 (lead ruling of 2026-12-23, bhn-qhi2r). On an
+installed host, a provider ``INSTALLED_PROVIDERS`` names, found at the manifest that the installed distribution of
+the entry ships, has each of those pins replaced by ``uv_lock_with_wheelhouse_wheels``: the line keeps its name and
+version and takes the sha256 of the one wheel of that name and version in the release's wheelhouse
+(``BENCHHAND_WHEELHOUSE``), once that sha256 is the one the release's ``SHA256SUMS`` lists beside the wheels. Every
+other pin stays as it is. A placeholder pin of another distribution, one with no wheelhouse, no ``SHA256SUMS``, no
+such wheel or a wheel whose sha256 isn't the listed one is refused before anything is built. A copy of the manifest
+anywhere else stays the user's, placeholders and all.
 """
 
 from __future__ import annotations
@@ -44,9 +55,10 @@ import tempfile
 import threading
 import time
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from importlib import metadata
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from benchhand_core.freecad.lock import (
@@ -126,6 +138,39 @@ CHECKOUT_PROVIDERS: Mapping[str, CheckoutProvider] = MappingProxyType(
     }
 )
 """Each ``uv`` provider, by name, whose lock a source checkout's wheels may stand in for, and which of its pins."""
+
+
+@dataclass(frozen=True)
+class InstalledProvider:
+    """A ``uv`` provider whose manifest and lock ship inside its own distribution's wheel, so its lock pins that
+    wheel, and benchhand's own distributions it runs, at the placeholder sha256 (``INSTALLED_PROVIDERS``)."""
+
+    distribution: str
+    """The installed distribution that ships the manifest."""
+    manifest: PurePosixPath
+    """The manifest, relative to the distribution's install folder: the host rewrites the lock of no other
+    manifest of that name."""
+    pins: frozenset[str]
+    """The distributions the lock may pin at the placeholder. A placeholder pin of any other is refused."""
+
+
+KERNEL_PINS = frozenset({"benchhand-contracts", "benchhand-kernel", "benchhand-provider", "benchhand-sdk"})
+"""benchhand's own distributions each kernel provider's lock pins at the placeholder (``kernel_env.locks``): the
+provider, the protocol and contracts it speaks, and the SDK the part models import (spec 016, FR-043)."""
+INSTALLED_PROVIDERS: Mapping[str, InstalledProvider] = MappingProxyType(
+    {
+        name: InstalledProvider(
+            "benchhand-kernel", PurePosixPath("benchhand_kernel/manifests", f"{name}.toml"), KERNEL_PINS
+        )
+        for name in ("kernel-build123d", "kernel-cadquery")
+    }
+)
+"""Each ``uv`` provider, by name, whose lock's placeholder pins the release's wheelhouse fills on an installed
+host (lead ruling of 2026-12-23, bhn-qhi2r)."""
+SUMS_FILE = "SHA256SUMS"
+"""The release's asset that lists the sha256 of each of its files, beside them in the downloaded wheelhouse."""
+SUMS_CAP = 1 << 20
+"""A release's ``SHA256SUMS`` is a few kilobytes; a larger one is refused rather than read."""
 
 
 def source_checkout(
@@ -256,6 +301,76 @@ def uv_lock_with_workspace_wheels(  # noqa: PLR0913 - the lock and its digest, t
     ``EnvironmentBuildFailure`` for a lock that doesn't match its sha256, a placeholder pin of a distribution
     ``members`` doesn't list, one on a line that isn't of that form, one with no checkout, and a wheel that doesn't
     build or isn't at the pinned version."""
+    lines = _placeholder_lines(builder, lock, lock_sha256, members, "built from a source checkout")
+    if not lines:
+        return lock
+    pinned = ", ".join(sorted(_normalised(m["name"]) for m in lines))
+    if checkout is None:
+        raise EnvironmentBuildFailure(
+            f"the lock pins {pinned} at the unpublished placeholder, which only a source checkout's "
+            "workspace wheels replace, and benchhand doesn't run from one; a release's lock pins its own wheels",
+            state="finished",
+        )
+    wheels = _wheels_of(
+        builder, checkout, members, {_normalised(m["name"]): m["version"] for m in lines}, cancel
+    )
+    pins = "".join(f"{wheel.name} @ {wheel.path.as_uri()} --hash=sha256:{wheel.sha256}\n" for wheel in wheels)
+    return pins + _UNPUBLISHED_LINE.sub("", lock)
+
+
+def uv_lock_with_wheelhouse_wheels(
+    builder: EnvironmentBuilder,
+    lock: str,
+    lock_sha256: str,
+    *,
+    pins: Collection[str],
+    wheelhouse: Path | None,
+) -> str:
+    """``lock``, the lock text of a provider ``INSTALLED_PROVIDERS`` names, whose bytes must hash to ``lock_sha256``,
+    with each distribution of ``pins`` it pins at the unpublished placeholder given the sha256 of the one wheel of
+    that name and version in ``wheelhouse``, which must be the one the wheelhouse's ``SHA256SUMS`` lists for it.
+    Every other line is left as it is, and ``lock`` itself comes back when it pins nothing at the placeholder.
+    Raises ``EnvironmentBuildFailure`` for a lock that doesn't match its sha256, a placeholder pin of a distribution
+    ``pins`` doesn't list or on a line that isn't of that form, and for a placeholder with no wheelhouse, no
+    ``SHA256SUMS``, no one wheel of its name and version, or a wheel whose sha256 isn't the listed one."""
+    lines = _placeholder_lines(builder, lock, lock_sha256, pins, "taken from the release's wheelhouse")
+    if not lines:
+        return lock
+    if wheelhouse is None:
+        raise EnvironmentBuildFailure(
+            f"the lock pins {', '.join(sorted(_normalised(m['name']) for m in lines))} at the unpublished "
+            "placeholder, which only the release's own wheels replace, and no wheelhouse is set: set "
+            "BENCHHAND_WHEELHOUSE to the folder of the release's downloaded wheels and its SHA256SUMS",
+            state="finished",
+        )
+    listed = _listed_sums(wheelhouse)
+
+    def checked(line: re.Match[str]) -> str:
+        digest = _checked_wheel(wheelhouse, listed, line["name"], line["version"])
+        return f"{line['name']}=={line['version']} --hash=sha256:{digest}\n"
+
+    return _UNPUBLISHED_LINE.sub(checked, lock)
+
+
+def installed_manifest(entry: InstalledProvider) -> Path | None:
+    """The real path of the manifest ``entry``'s installed distribution ships, or None when the distribution isn't
+    installed or has no such file, as an editable install of the checkout has none."""
+    try:
+        distribution = metadata.distribution(entry.distribution)
+    except metadata.PackageNotFoundError:
+        return None
+    try:
+        return Path(str(distribution.locate_file(entry.manifest))).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+
+
+def _placeholder_lines(
+    builder: EnvironmentBuilder, lock: str, lock_sha256: str, members: Collection[str], where: str
+) -> list[re.Match[str]]:
+    """The placeholder lines of ``lock``, whose bytes must hash to ``lock_sha256``: none when it pins nothing at the
+    placeholder or can't be read (the builder refuses it with its own message), and otherwise one for each such
+    pin, each of a distribution of ``members``, which are ``where`` (the refusal's words)."""
     actual = hashlib.sha256(lock.encode("utf-8")).hexdigest()
     if actual != lock_sha256:
         raise EnvironmentBuildFailure(
@@ -265,42 +380,76 @@ def uv_lock_with_workspace_wheels(  # noqa: PLR0913 - the lock and its digest, t
     try:
         resolved = parse_resolved_set(lock, default_index=builder.default_index)
     except ResolvedSetError:
-        return lock  # the builder refuses a lock it can't read, with its own message
+        return []
     pinned = sorted(_normalised(d.name) for d in resolved if d.sha256 == (UNPUBLISHED_SHA256,))
     if not pinned:
-        return lock
+        return []
     lines = list(_UNPUBLISHED_LINE.finditer(lock))
-    root = _placeholder_checkout(pinned, members, len(lines), checkout)
-    wheels = _wheels_of(builder, root, members, {_normalised(m["name"]): m["version"] for m in lines}, cancel)
-    pins = "".join(f"{wheel.name} @ {wheel.path.as_uri()} --hash=sha256:{wheel.sha256}\n" for wheel in wheels)
-    return pins + _UNPUBLISHED_LINE.sub("", lock)
-
-
-def _placeholder_checkout(
-    pinned: list[str], members: Mapping[str, Path], lines: int, checkout: Path | None
-) -> Path:
-    """The ``checkout`` to build the placeholder pins ``pinned`` from, or the refusal of a pin that isn't of
-    ``members`` or isn't on a line of its own (``lines`` of the form), or of any with no checkout."""
     outside = [name for name in pinned if name not in members]
     if outside:
         raise EnvironmentBuildFailure(
             f"the lock pins {', '.join(outside)} at the unpublished placeholder, and only "
-            f"{', '.join(sorted(members))} are built from a source checkout for this provider",
+            f"{', '.join(sorted(members))} are {where} for this provider",
             state="finished",
         )
-    if lines != len(pinned):
+    if len(lines) != len(pinned):
         raise EnvironmentBuildFailure(
             f"the lock pins {', '.join(pinned)} at the unpublished placeholder, each of which must be a line of "
             "its own: <name>==<version> --hash=sha256:<the empty file's>",
             state="finished",
         )
-    if checkout is None:
-        raise EnvironmentBuildFailure(
-            f"the lock pins {', '.join(pinned)} at the unpublished placeholder, which only a source checkout's "
-            "workspace wheels replace, and benchhand doesn't run from one; a release's lock pins its own wheels",
-            state="finished",
+    return lines
+
+
+_SUMS_LINE = re.compile(r"(?P<sha256>[0-9a-f]{64}) [ *](?P<name>[^/\\]+)")
+
+
+def _listed_sums(wheelhouse: Path) -> dict[str, str]:
+    """Each file the wheelhouse's ``SHA256SUMS`` lists, by name, with its sha256. Refuses a list that is missing,
+    over ``SUMS_CAP``, not text, holds a line that isn't ``<sha256>  <name>`` or names one file twice."""
+    sums = wheelhouse / SUMS_FILE
+    try:
+        with sums.open("rb") as handle:
+            data = handle.read(SUMS_CAP + 1)
+        text = data.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise _wheelhouse_refusal(f"its {SUMS_FILE} can't be read ({error.__class__.__name__})") from None
+    if len(data) > SUMS_CAP:
+        raise _wheelhouse_refusal(f"its {SUMS_FILE} is over {SUMS_CAP} bytes")
+    listed: dict[str, str] = {}
+    for line in text.splitlines():
+        found = _SUMS_LINE.fullmatch(line)
+        if found is None or found["name"] in listed:
+            raise _wheelhouse_refusal(f"its {SUMS_FILE} holds a line that isn't one file's <sha256>  <name>")
+        listed[found["name"]] = found["sha256"]
+    return listed
+
+
+def _checked_wheel(wheelhouse: Path, listed: Mapping[str, str], name: str, version: str) -> str:
+    """The sha256 of the one wheel of ``name`` at ``version`` in ``wheelhouse``, which must be ``listed``'s for it."""
+    prefix = f"{_normalised(name).replace('-', '_')}-{version}-"
+    wheels = sorted(path for path in wheelhouse.glob(f"{prefix}*.whl") if path.is_file())
+    if len(wheels) != 1:
+        raise _wheelhouse_refusal(f"it holds {len(wheels)} wheels of {name} {version}, not one")
+    wheel = wheels[0]
+    try:
+        with wheel.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    except OSError as error:
+        raise _wheelhouse_refusal(f"its {wheel.name} can't be read ({error.__class__.__name__})") from None
+    if listed.get(wheel.name) != digest:
+        raise _wheelhouse_refusal(
+            f"its {wheel.name} has sha256 {digest}, which its {SUMS_FILE} doesn't list for it"
         )
-    return checkout
+    return digest
+
+
+def _wheelhouse_refusal(why: str) -> EnvironmentBuildFailure:
+    return EnvironmentBuildFailure(
+        f"the lock pins benchhand's own wheels at the unpublished placeholder, and the wheelhouse can't stand in "
+        f"for them: {why}; nothing was installed",
+        state="finished",
+    )
 
 
 def _wheels_of(
