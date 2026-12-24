@@ -49,7 +49,8 @@ def replay(  # noqa: PLR0913  (the two directions, plus the options every comman
     A write plan that a kill or a conflict left interrupted in this worktree blocks every benchhand write until
     then: --resume carries it to its target, --abort puts the files back. A file an editor changed since is kept
     and named, and the plan stays for another replay. Every file it moves aside is kept under
-    .benchhand/recovered/."""
+    .benchhand/recovered/. A named save that was interrupted is settled first, whichever flag is given, as every
+    benchhand write settles it: the flags choose the direction of the write plan only."""
     if resume == abort:
         raise typer.BadParameter("give exactly one of --resume and --abort", ctx=ctx)
     edge = ctx.find_object(Edge)

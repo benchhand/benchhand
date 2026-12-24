@@ -143,6 +143,7 @@ __all__ = [
     "handle_site",
     "inspect_project",
     "open_project",
+    "recheck_handle",
     "recheck_site",
     "sparse_refusal",
 ]
@@ -372,6 +373,17 @@ def recheck_site(store: Store, opened: Opened) -> Finding | None:
     if recorded != opened.project_path:
         return _moved(store, recorded, opened.folder).finding
     return None
+
+
+def recheck_handle(opened: Opened) -> Finding | None:
+    """The handle's site checked again by a mutator under the project lock, since a worktree may have moved while
+    it waited for the lock: still this worktree, at this path (:func:`handle_site`), and still opened here
+    (:func:`recheck_site`). None when it holds; the finding that refuses it otherwise, ``project.stale_open`` for
+    a folder that is now another worktree's."""
+    site = handle_site(opened)
+    if isinstance(site, Finding):
+        return site
+    return recheck_site(site.store, opened)
 
 
 def _displaced(examined: _Examined, *, init: bool) -> str | Refused | None:
@@ -756,7 +768,7 @@ def _copy_refusal(store: Store, examined: _Examined) -> Refused | None:
             f"an interrupted restore, named save or decision write of project {examined.project_id} is still "
             "pending, and no other folder is known to hold the project, so this folder isn't given a new id and "
             "nothing was written; finish it first under the project's own id: a restore or a named save with "
-            "--resume or --abort in the folder it names, a decision write by opening the project, moved back or "
+            "benchhand replay --resume or --abort in the folder it names, a decision write by opening the project, moved back or "
             "relocated here"
         )
         return Refused(_finding(PENDING_WORK, message))

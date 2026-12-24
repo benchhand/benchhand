@@ -62,8 +62,12 @@ resume; abort leaves it at ``from``), and the intent is deleted. A result, or a 
 that a replay finds in place is synced again first, since the run that wrote it may have failed its sync. A
 decision retitle's result holds the decision's reply in the direction the plan finished, read from the blob the
 plan installed, so a retry returns it without reading a commit that a later draft leaves unreachable. Once
-the result exists a replay only resumes: ``abort`` is ``write.result_recorded``, and ``resume`` finishes the
-stored reply [C-18]. A stored reply that another plan wrote is ``write.record_invalid``, and nothing moves.
+the result exists a replay only finishes it in the direction of its stored reply [C-18]: after a resume's result,
+``abort`` is ``write.result_recorded`` and ``resume`` finishes it; after an abort's result, which a replay with
+``--abort`` killed before its intent went leaves, ``resume`` is ``write.result_recorded`` and ``abort`` finishes it,
+so no replay reports the other direction than the one asked for. A stored reply that another plan wrote is
+``write.record_invalid``, and nothing moves. A replay syncs the intent again before it moves any path, since the run
+that created it may have failed its B2.
 ``resume`` refuses with ``write.checkout_changed`` when git's ``HEAD`` names another ref than the intent recorded,
 or is detached at another commit, whether or not the result exists; ``abort`` always runs [FI-4]. A replay whose
 project folder isn't the one the intent names is ``project.moved``, and nothing moves (design-v8.7 §1, Project
@@ -452,16 +456,33 @@ def _plan_path(step: PlanStep) -> dict[str, object]:
     }
 
 
-def replay(site: PlanSite, direction: str) -> Replayed | Finding:
+def replay(
+    site: PlanSite,
+    direction: str,
+    *,
+    check: Callable[[], Finding | None] | None = None,
+    settled: list[Finding] | None = None,
+) -> Replayed | Finding:
     """Finish the interrupted plan of ``<W>/intent`` in ``direction``, ``resume`` or ``abort``. With no intent the
-    call is ``write.not_interrupted``; an intent whose format this benchhand doesn't read is
-    ``store.format_unknown``, and nothing moves."""
+    call is ``write.not_interrupted``, once the B2 of the intent's delete has run again, since the run that deleted
+    it may have failed that barrier; an intent whose format this benchhand doesn't read is ``store.format_unknown``,
+    and nothing moves. ``check`` runs first under the project lock, and a finding it returns, such as
+    ``project.stale_open`` for a folder that became another worktree's while the call waited for the lock, refuses
+    the replay before anything is settled or moved. A pending named save is settled next, as every mutator settles
+    it, whichever the direction, and its findings are appended to ``settled`` when given. A failed B2 raises
+    :class:`~benchhand_core.project.refs.RefSyncError`."""
     if direction not in (RESUME, ABORT):
         raise ValueError(f"a plan replays as {RESUME} or {ABORT}, not {direction!r}")
     try:
         with _locked(site):
-            settled = settle_pending(site)
-            return settled if isinstance(settled, Finding) else _replay(site, direction)
+            if check is not None and (stale := check()) is not None:
+                return stale
+            pending = settle_pending(site)
+            if isinstance(pending, Finding):
+                return pending
+            if settled is not None:
+                settled.extend(pending)
+            return _replay(site, direction)
     except StorageBusyError as busy:
         return busy.finding()
 
@@ -488,6 +509,8 @@ def _replay(
 ) -> Replayed | Finding:
     found = read_intent(site)
     if found is None:
+        # An earlier run may have deleted it and failed its B2: sync the delete again before saying so.
+        sync_deleted(site.store, site.state.ref("intent"))
         return _finding(
             NOT_INTERRUPTED, "no write plan is interrupted in this worktree, so there is nothing to replay"
         )
@@ -499,17 +522,36 @@ def _replay(
     stored = read_result(site, intent.op_id)
     if isinstance(stored, Finding):
         return stored
-    if stored is not None and stored.plan_id != intent.plan_id:
-        return _not_this_plan(site, intent)
-    if stored is not None and direction == ABORT:
-        return _refuse_abort(intent)
-    if direction == RESUME and (changed := _checkout_changed(site, intent)) is not None:
-        return changed
+    refused = _refusal(site, intent, stored, direction)
+    if refused is not None:
+        return refused
+    if not live:
+        # The run that created the intent may have failed its B2: sync it before any path moves (design-v8.7 §5:
+        # the intent, its B2, then the paths), so no power loss takes the record of a partial edit.
+        sync_ref(site.store, site.state.ref("intent"))
     if stored is not None:
         # An earlier run may have created the result and failed its B2: sync it again before the intent goes.
         sync_ref(site.store, result_ref(site, intent.op_id))
         return _finish(site, commit, intent, stored)
     return _run_and_complete(site, (commit, intent), direction, recheck, live=live)
+
+
+def _refusal(
+    site: PlanSite, intent: IntentRecord, stored: ResultRecord | None, direction: str
+) -> Finding | None:
+    """What refuses a replay of ``intent`` in ``direction`` before anything moves: a stored result of another plan,
+    a stored reply in the other direction [C-18], or, for resume, a checkout change; None when the replay may
+    run."""
+    if stored is not None and stored.plan_id != intent.plan_id:
+        return _not_this_plan(site, intent)
+    recorded = (
+        stored.reply.direction.value if stored is not None and isinstance(stored.reply, PlanReply) else None
+    )
+    if recorded is not None and recorded != direction:
+        return _refuse_other(intent, recorded)
+    if direction == RESUME:
+        return _checkout_changed(site, intent)
+    return None
 
 
 def _run_and_complete(
@@ -629,10 +671,12 @@ def _elsewhere(site: PlanSite, intent: IntentRecord) -> Finding:
     return _finding(MOVED, message)
 
 
-def _refuse_abort(intent: IntentRecord) -> Finding:
+def _refuse_other(intent: IntentRecord, recorded: str) -> Finding:
+    """``write.result_recorded`` for a replay in the other direction than the reply the plan stored: the files are
+    already at that reply's side, so only a replay in its direction finishes it, and nothing was changed."""
     message = (
-        f"the {intent.kind.value} (op_id {intent.op_id}) already stored its reply, so it can only be finished: "
-        "replay it with --resume"
+        f"the {intent.kind.value} (op_id {intent.op_id}) already stored its {recorded} reply, so it can only be "
+        f"finished that way, and nothing was changed: run `benchhand replay --{recorded}`"
     )
     return _finding(RESULT_RECORDED, message)
 
@@ -798,7 +842,7 @@ def _conflict(path: str, why: str, slot: Slot | None = None) -> Finding:
     where = "" if slot is None else f"; the bytes benchhand displaced are kept in {slot.shown}"
     message = (
         f"{path} changed while the plan ran: {why}{where}. Move your file aside, or make it equal the start or the "
-        "goal, then replay with --resume or --abort"
+        "goal, then run `benchhand replay --resume` or `benchhand replay --abort`"
     )
     return _finding(CONFLICT, message, path=path)
 
@@ -1047,7 +1091,7 @@ def _checkout_changed(site: PlanSite, intent: IntentRecord) -> Finding | None:
         return None
     message = (
         f"git's HEAD names {_head_name(now)}, and the interrupted plan started on {_head_name(recorded)}; run git "
-        "switch back to it and replay with --resume, or replay with --abort"
+        "switch back to it and run `benchhand replay --resume`, or run `benchhand replay --abort`"
     )
     return _finding(CHECKOUT_CHANGED, message)
 

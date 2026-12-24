@@ -16,7 +16,7 @@ class Direction(Enum):
 
 class WriteReplayed(ContractModel):
     """
-    Provisional: what a replay of an interrupted write plan did, the payload of write.replay. direction is the one the caller chose. finished is true once the plan's intent is gone. to is the commit <W>/head names then, the plan's target after resume and its start after abort, and null while the plan stays interrupted, as after a write.conflict. The envelope's findings hold the conflicts and the slots it names
+    Provisional: what a replay of an interrupted write plan did, the payload of write.replay. direction is the one the caller chose. finished is true once the plan's intent is gone. to is the commit <W>/head names then, the plan's target after resume and its start after abort, and null while the plan stays interrupted, as after a write.conflict: a commit exactly when finished is true. The envelope's findings hold the conflicts and the slots it names
     """
 
     model_config = ConfigDict(

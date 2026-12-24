@@ -62,7 +62,7 @@ from pygit2.enums import FileMode
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, OWNER_FILE, STATE_FOLDER
 from benchhand_core.project import source_read
-from benchhand_core.project.open import Opened, handle_site, recheck_site
+from benchhand_core.project.open import Opened, handle_site, recheck_handle
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.versions import read_manifest, saved_versions, tree_prefix
 from benchhand_core.record.finding import error
@@ -186,7 +186,7 @@ def open_job(opened: Opened, version: str) -> Job | Finding:
         return refused
     job_id = new_ulid()
     with hold_store_lock(site.store.common_dir, opened.project_id):
-        again = _site_again(opened)
+        again = recheck_handle(opened)
         if again is not None:
             return again
         try:
@@ -194,15 +194,6 @@ def open_job(opened: Opened, version: str) -> Job | Finding:
         except _Refused as stopped:
             return stopped.finding
     return _stage(folders, repo, commit, manifest, opened)
-
-
-def _site_again(opened: Opened) -> Finding | None:
-    """The handle's site checked again under the store lock, since a worktree may have moved while the job waited
-    for it: still this worktree, at this path, and still opened here."""
-    site = handle_site(opened)
-    if isinstance(site, Finding):
-        return site
-    return recheck_site(site.store, opened)
 
 
 def _stage(
