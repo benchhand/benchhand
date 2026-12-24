@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/interfaces.schema.json",
+  "title": "ServeInterfaces",
+  "description": "Provisional: the body of GET /api/interfaces, from a saved version's interfaces.toml (design-v8.8-m6 §M6.1). A version with no interfaces.toml has no interfaces. The object is closed",
+  "x-route": "GET /api/interfaces",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "interfaces"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version whose interfaces.toml was read",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "interfaces": {
+      "description": "One entry per interface, ordered by id, at most 10,000",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/ServeInterface"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "0.2.0",
+      "interfaces": [
+        {
+          "id": "IF-001",
+          "interface": {
+            "kind": "fit",
+            "a": {
+              "occ": "base",
+              "feature": "bushing_bore",
+              "region": {
+                "min": [
+                  -5,
+                  -5,
+                  0
+                ],
+                "max": [
+                  5,
+                  5,
+                  12
+                ]
+              }
+            },
+            "b": {
+              "occ": "LMP-0008",
+              "feature": "outer_diameter"
+            },
+            "fit": {
+              "hole": "a",
+              "designation": "H7/p6"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ServeInterface": {
+      "description": "One interface, by its id",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "interface"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../project/interfaces.schema.json#/$defs/ProjectInterfaceId"
+        },
+        "interface": {
+          "$ref": "../project/interfaces.schema.json#/$defs/ProjectInterface"
+        }
+      }
+    }
+  }
+}

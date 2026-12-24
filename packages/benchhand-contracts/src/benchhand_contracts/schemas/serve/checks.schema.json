@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/checks.schema.json",
+  "title": "ServeChecks",
+  "description": "Provisional: the body of GET /api/checks/<V>, the check results of the version's kept build (design-v8.8-m6 §M6.1). checks is the build's checks.json, one result per expected pair after matching, so a pair with no result reads unknown with its reason, never pass. The body holds no counts: the rows are the only evidence, so a summary is derived from them, and the per-version counts are serve/versions'. Each result has its status, basis, reason, measured value and the check's own report detail, as process/check-result holds them; a typed per-result limit or findings list is not in a v8 check result, so the route gives none. A version with no kept build is serve/error's 404 with serve.not_built, never a body with no results. The object is closed",
+  "x-route": "GET /api/checks/<V>",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "build_commit",
+    "checks"
+  ],
+  "properties": {
+    "version": {
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "build_commit": {
+      "description": "The version's kept build, whose checks.json this is",
+      "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+    },
+    "checks": {
+      "$ref": "../store/checks.schema.json"
+    }
+  },
+  "examples": [
+    {
+      "version": "0.2.0",
+      "build_commit": "5555555555555555555555555555555555555555",
+      "checks": {
+        "format": "benchhand.checks/1",
+        "version_commit": "4444444444444444444444444444444444444444",
+        "checks": [
+          {
+            "milestone": "build",
+            "check": "mass_target",
+            "subject": "LMP-0004",
+            "status": "pass",
+            "basis": "generic",
+            "measured": {
+              "quantity": "mass",
+              "value": 60,
+              "unit": "g"
+            },
+            "message": "60 g, within 10 % of the 60 g target"
+          },
+          {
+            "milestone": "build",
+            "check": "readback",
+            "subject": "LMP-0004",
+            "status": "unknown",
+            "reason": "check.not_run",
+            "message": "no result for readback on LMP-0004"
+          }
+        ]
+      }
+    }
+  ]
+}

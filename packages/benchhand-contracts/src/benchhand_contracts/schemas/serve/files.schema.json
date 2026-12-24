@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/files.schema.json",
+  "title": "ServeFiles",
+  "description": "Provisional: the body of GET /api/files/<V>, the files of the version's tree, read from the version commit (design-v8.8-m6 §M6.1). The names and sizes only: the bytes come through the server's bounded file route. The object is closed",
+  "x-route": "GET /api/files/<V>",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "version_commit",
+    "files"
+  ],
+  "properties": {
+    "version": {
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "version_commit": {
+      "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+    },
+    "files": {
+      "description": "One entry per file of the tree, ordered by path, at most 100,000",
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/ServeFile"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "0.2.0",
+      "version_commit": "4444444444444444444444444444444444444444",
+      "files": [
+        {
+          "path": "benchhand.toml",
+          "size": 412
+        },
+        {
+          "path": "parts/LMP-0004/model.py",
+          "size": 2310
+        },
+        {
+          "path": "parts/LMP-0004/part.toml",
+          "size": 388
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ServeFile": {
+      "description": "One file of the version's tree",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "size"
+      ],
+      "properties": {
+        "path": {
+          "description": "Relative to the project folder, with / separators",
+          "$ref": "../common/finding.schema.json#/$defs/ProjectPath"
+        },
+        "size": {
+          "description": "In bytes",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

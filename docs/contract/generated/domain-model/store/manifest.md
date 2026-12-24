@@ -14,15 +14,36 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| ManifestBump | composition via `reasons` | ManifestBumpReason | 0..* |
 | manifest | composition via `previous` | LineEdge | 0..1 |
 | manifest | composition via `merged` | LineEdge | 0..1 |
-| ManifestBump | composition via `reasons` | ManifestBumpReason | 0..* |
 | manifest | composition via `bump` | ManifestBump | 0..1 |
 | manifest | composition via `parser` | Parser | 1 |
 | manifest | composition via `inputs` | VersionInput | 0..* |
 | manifest | composition via `parts` | PartRevision | 0..* |
 
 ## Types
+
+### `ManifestBumpReason`
+
+One change against previous and the bump it needs. ambiguous marks a case the agent asks the user about, such as semver.interface_part_touched
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | `string` | yes |  |
+| `bump` | `ManifestBumpLevel = major\|minor\|patch` | yes |  |
+| `subject` | `string` | no | The entity the change is to, by its key |
+| `ambiguous` | `const true` | no |  |
+
+### `ManifestBump`
+
+How the save named the version: the bump the entity diff against previous suggested, the bump the chosen version is, and the reasons for the suggestion
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `suggested` | `ManifestBumpLevel = major\|minor\|patch` | yes |  |
+| `chosen` | `ManifestBumpLevel = major\|minor\|patch` | yes |  |
+| `reasons` | `ManifestBumpReason[]` | yes |  |
 
 ### `manifest`
 
@@ -54,27 +75,6 @@ A line edge: a version by name and by the commit it is
 |---|---|---|---|
 | `version` | `ManifestSemver` | yes |  |
 | `version_commit` | `CommitId` | yes |  |
-
-### `ManifestBump`
-
-How the save named the version: the bump the entity diff against previous suggested, the bump the chosen version is, and the reasons for the suggestion
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `suggested` | `ManifestBumpLevel = major\|minor\|patch` | yes |  |
-| `chosen` | `ManifestBumpLevel = major\|minor\|patch` | yes |  |
-| `reasons` | `ManifestBumpReason[]` | yes |  |
-
-### `ManifestBumpReason`
-
-One change against previous and the bump it needs. ambiguous marks a case the agent asks the user about, such as semver.interface_part_touched
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `code` | `string` | yes |  |
-| `bump` | `ManifestBumpLevel = major\|minor\|patch` | yes |  |
-| `subject` | `string` | no | The entity the change is to, by its key |
-| `ambiguous` | `const true` | no |  |
 
 ### `Parser`
 

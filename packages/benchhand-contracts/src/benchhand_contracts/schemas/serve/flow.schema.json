@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/flow.schema.json",
+  "title": "ServeFlow",
+  "description": "Provisional: the body of GET /api/flow (design-v8.8-m6 §M6.1). stages and transitions are the flow in force, the project's flow.toml or the shipped flow where it has no [[stages]], in flow order; current is the project's current stage; conditions are the conditions out of current as flow.guide evaluated them in this read. A condition whose result is fail or unknown is unmet, and unknown is never shown as met. The object is closed",
+  "x-route": "GET /api/flow",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "current",
+    "stages",
+    "transitions",
+    "conditions"
+  ],
+  "properties": {
+    "current": {
+      "description": "The project's current stage, one of stages",
+      "$ref": "../project/flow.schema.json#/$defs/FlowName"
+    },
+    "stages": {
+      "description": "The stages in flow order, at most 256",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "$ref": "../project/flow.schema.json#/$defs/FlowFileStage"
+      }
+    },
+    "transitions": {
+      "description": "The transitions between stages, at most 1,024",
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "$ref": "../project/flow.schema.json#/$defs/FlowFileTransition"
+      }
+    },
+    "conditions": {
+      "description": "Each condition of each transition out of current, as flow.guide evaluated it, at most 1,024",
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "$ref": "../flow/guide.schema.json#/$defs/GuideCondition"
+      }
+    }
+  },
+  "examples": [
+    {
+      "current": "concept",
+      "stages": [
+        {
+          "id": "concept",
+          "title": "Concept",
+          "guides": {
+            "lead": "guides/concept.md"
+          },
+          "outputs": []
+        },
+        {
+          "id": "develop",
+          "title": "Develop and verify",
+          "guides": {
+            "lead": "guides/develop.md"
+          },
+          "outputs": [
+            "parts/*/part.toml"
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "from": "concept",
+          "to": "develop",
+          "when": [
+            {
+              "cel": "record.decisions.exists(d, d.status == 'accepted')",
+              "message": "No design decision is accepted yet",
+              "next": "Accept a decision with decision.approve"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "to": "develop",
+          "pointer": "/transitions/0/when/0",
+          "cel": "record.decisions.exists(d, d.status == 'accepted')",
+          "message": "No design decision is accepted yet",
+          "next": "Accept a decision with decision.approve",
+          "result": "fail"
+        }
+      ]
+    }
+  ]
+}

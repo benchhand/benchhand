@@ -643,6 +643,11 @@ disposition = "retire"
 reason = "selection contract; record/selection dropped"
 
 [[module]]
+path = "tests/test_serve_contracts.py"
+disposition = "keep"
+reason = "new v8 test module: the serve read API's route bodies and events (M6.1a, bhn-bn3w.9.31), and the bodies that would give false credit, such as a requirement credited without requirements_met or a compare answer with no kept build"
+
+[[module]]
 path = "tests/test_server_contracts.py"
 disposition = "port"
 bead = "M1.6"

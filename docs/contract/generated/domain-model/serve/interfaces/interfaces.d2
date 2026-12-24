@@ -1,0 +1,29 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_interfaces": {
+  class: aggregate
+  label: "interfaces"
+  "serve_interfaces": {
+    class: document
+    label: "interfaces  «document»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "interfaces": "ServeInterface[0..10000]" { constraint: "req" }
+  }
+  "serve_interfaces__ServeInterface": {
+    class: owned
+    label: "ServeInterface  «type»"
+    shape: sql_table
+    "id": "ProjectInterfaceId" { constraint: "req" }
+    "interface": "ProjectInterface" { constraint: "req" }
+  }
+}
+"stub__project_interfaces__ProjectInterface": {
+  class: stub
+  label: "ProjectInterface\n(project/interfaces)"
+  link: "../../project/interfaces/projectinterface.svg"
+}
+
+"aggregate__serve_interfaces"."serve_interfaces__ServeInterface"."interface" -> "stub__project_interfaces__ProjectInterface": "interface [1]" { class: association }
+"aggregate__serve_interfaces"."serve_interfaces"."interfaces" -> "aggregate__serve_interfaces"."serve_interfaces__ServeInterface": "interfaces [0..10000]" { class: composition }

@@ -1,0 +1,286 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/events.schema.json",
+  "title": "ServeEvent",
+  "description": "Provisional: the data of one message of GET /api/events, a Server-Sent Events stream (design-v8.8-m6 §M6.1 Events). Each message's event field is the data's type and its id field the event's place in the stream, so a client that reconnects with Last-Event-ID resumes after it; one whose id the stream no longer holds gets resync first. The stream's heartbeat is an SSE comment line, which carries no data. Exactly one event model matches",
+  "x-route": "GET /api/events (text/event-stream)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/VersionSavedEvent"
+    },
+    {
+      "$ref": "#/$defs/BuildQueuedEvent"
+    },
+    {
+      "$ref": "#/$defs/BuildStartedEvent"
+    },
+    {
+      "$ref": "#/$defs/BuildFinishedEvent"
+    },
+    {
+      "$ref": "#/$defs/BuildAttachedEvent"
+    },
+    {
+      "$ref": "#/$defs/BuildFailedEvent"
+    },
+    {
+      "$ref": "#/$defs/ReleaseComposedEvent"
+    },
+    {
+      "$ref": "#/$defs/FlowStageChangedEvent"
+    },
+    {
+      "$ref": "#/$defs/ResyncEvent"
+    }
+  ],
+  "examples": [
+    {
+      "type": "version.saved",
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "version_commit": "4444444444444444444444444444444444444444"
+    },
+    {
+      "type": "build.queued",
+      "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
+      "version": "0.2.0"
+    },
+    {
+      "type": "build.started",
+      "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
+      "version": "0.2.0"
+    },
+    {
+      "type": "build.finished",
+      "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
+      "version": "0.2.0"
+    },
+    {
+      "type": "build.attached",
+      "version": "0.2.0",
+      "build_commit": "5555555555555555555555555555555555555555"
+    },
+    {
+      "type": "build.failed",
+      "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
+      "version": "0.2.0",
+      "reason": "output.missing"
+    },
+    {
+      "type": "release.composed",
+      "version": "0.2.0",
+      "tag": "release/v0.2.0"
+    },
+    {
+      "type": "flow.stage_changed",
+      "from": "concept",
+      "to": "develop"
+    },
+    {
+      "type": "resync"
+    }
+  ],
+  "$defs": {
+    "VersionSavedEvent": {
+      "description": "A named save made a version: its tag points at its version commit",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "version",
+        "tag",
+        "version_commit"
+      ],
+      "properties": {
+        "type": {
+          "const": "version.saved"
+        },
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "tag": {
+          "$ref": "../store/pending-save.schema.json#/$defs/TagName"
+        },
+        "version_commit": {
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        }
+      }
+    },
+    "BuildQueuedEvent": {
+      "description": "A build of a version was queued as a job",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "job",
+        "version"
+      ],
+      "properties": {
+        "type": {
+          "const": "build.queued"
+        },
+        "job": {
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        }
+      }
+    },
+    "BuildStartedEvent": {
+      "description": "A queued build's job started",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "job",
+        "version"
+      ],
+      "properties": {
+        "type": {
+          "const": "build.started"
+        },
+        "job": {
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        }
+      }
+    },
+    "BuildFinishedEvent": {
+      "description": "A build's job finished with its outputs; build.attached follows when the build is kept",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "job",
+        "version"
+      ],
+      "properties": {
+        "type": {
+          "const": "build.finished"
+        },
+        "job": {
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        }
+      }
+    },
+    "BuildAttachedEvent": {
+      "description": "A finished build was attached as the version's kept build, <P>/builds/<V>",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "version",
+        "build_commit"
+      ],
+      "properties": {
+        "type": {
+          "const": "build.attached"
+        },
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "build_commit": {
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        }
+      }
+    },
+    "BuildFailedEvent": {
+      "description": "A build's job failed, or its build lacked a planned output and was recorded as failed; reason says why",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "job",
+        "version",
+        "reason"
+      ],
+      "properties": {
+        "type": {
+          "const": "build.failed"
+        },
+        "job": {
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "reason": {
+          "$ref": "../common/finding.schema.json#/$defs/FindingCode"
+        }
+      }
+    },
+    "ReleaseComposedEvent": {
+      "description": "A release of a version was composed: its release tag exists",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "version",
+        "tag"
+      ],
+      "properties": {
+        "type": {
+          "const": "release.composed"
+        },
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "tag": {
+          "description": "The release tag's name, release/ and the version's tag name, such as release/v0.2.0",
+          "type": "string",
+          "maxLength": 520,
+          "pattern": "^release/[^/\\u0000-\\u001f\\u007f]+$"
+        }
+      }
+    },
+    "FlowStageChangedEvent": {
+      "description": "The project's current flow stage changed: from is the stage before, null when there was none",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "type": {
+          "const": "flow.stage_changed"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "../project/flow.schema.json#/$defs/FlowName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "$ref": "../project/flow.schema.json#/$defs/FlowName"
+        }
+      }
+    },
+    "ResyncEvent": {
+      "description": "The client reconnected with a Last-Event-ID the stream no longer holds, or the stream lost events: read every route again",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "resync"
+        }
+      }
+    }
+  }
+}

@@ -62,6 +62,7 @@ import "./report/main.tsp";
 import "./rules/main.tsp";
 import "./sdk/main.tsp";
 import "./selection/main.tsp";
+import "./serve/main.tsp";
 import "./server/main.tsp";
 import "./solver/main.tsp";
 import "./store/main.tsp";

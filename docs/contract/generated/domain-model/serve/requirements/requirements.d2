@@ -1,0 +1,156 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_requirements": {
+  class: aggregate
+  label: "requirements"
+  "serve_requirements": {
+    class: document
+    label: "requirements  «document»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "build_commit": "CommitId or null" { constraint: "req" }
+    "requirements": "ServeRequirement[0..10000]" { constraint: "req" }
+  }
+  "serve_requirements__ServeRequirement": {
+    class: owned
+    label: "ServeRequirement  «type»"
+    shape: sql_table
+    "id": "ProjectRequirementId" { constraint: "req" }
+    "requirement": "ServeRequirementRecord" { constraint: "req" }
+    "pairs": "ServeVerifiedPair[]" { constraint: "req" }
+    "outcome": "ServeRequirementOutcome" { constraint: "req" }
+  }
+  "serve_requirements__ServeRequirementRecord": {
+    class: owned
+    label: "ServeRequirementRecord  «type»"
+    shape: sql_table
+    "text": "string" { constraint: "req" }
+    "rationale": "string"
+    "priority": "ProjectRequirementPriority = must|should|may" { constraint: "req" }
+    "status": "ProjectRequirementStatus = open|met|not-met"
+    "quantity": "string"
+    "limit": "ProjectRequirementLimit"
+    "criteria": "string"
+  }
+  "serve_requirements__ServeVerifiedPair": {
+    class: owned
+    label: "ServeVerifiedPair  «type»"
+    shape: sql_table
+    "check": "string" { constraint: "req" }
+    "subject": "string" { constraint: "req" }
+    "result": "check-result or null" { constraint: "req" }
+  }
+  "serve_requirements__ServeRequirementOutcome": {
+    class: union
+    label: "ServeRequirementOutcome  «abstract»"
+    shape: sql_table
+    "credit": "discriminator" { constraint: "req" }
+  }
+  "serve_requirements__ServeRequirementCredited": {
+    class: owned
+    label: "ServeRequirementCredited  «type»"
+    shape: sql_table
+    "credit": "const credited" { constraint: "req" }
+    "evaluation": "RequirementsMetPass" { constraint: "req" }
+  }
+  "serve_requirements__RequirementsMetPass": {
+    class: owned
+    label: "RequirementsMetPass  «type»"
+    shape: sql_table
+    "milestone": "const release" { constraint: "req" }
+    "check": "const requirements_met" { constraint: "req" }
+    "subject": "ProjectRequirementId" { constraint: "req" }
+    "status": "const pass" { constraint: "req" }
+    "basis": "CheckResultBasis = machine|calibrated|generic"
+    "reason": "FindingCode"
+    "measured": "CheckResultMeasured"
+    "message": "string" { constraint: "req" }
+    "report": "object"
+  }
+  "serve_requirements__ServeRequirementNotCredited": {
+    class: owned
+    label: "ServeRequirementNotCredited  «type»"
+    shape: sql_table
+    "credit": "const not_credited" { constraint: "req" }
+    "evaluation": "RequirementsMetFail" { constraint: "req" }
+  }
+  "serve_requirements__RequirementsMetFail": {
+    class: owned
+    label: "RequirementsMetFail  «type»"
+    shape: sql_table
+    "milestone": "const release" { constraint: "req" }
+    "check": "const requirements_met" { constraint: "req" }
+    "subject": "ProjectRequirementId" { constraint: "req" }
+    "status": "const fail" { constraint: "req" }
+    "basis": "CheckResultBasis = machine|calibrated|generic"
+    "reason": "FindingCode"
+    "measured": "CheckResultMeasured"
+    "message": "string" { constraint: "req" }
+    "report": "object"
+  }
+  "serve_requirements__ServeRequirementUnknown": {
+    class: owned
+    label: "ServeRequirementUnknown  «type»"
+    shape: sql_table
+    "credit": "const unknown" { constraint: "req" }
+    "reason": "FindingCode" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+    "evaluation": "RequirementsMetUnknown"
+  }
+  "serve_requirements__RequirementsMetUnknown": {
+    class: owned
+    label: "RequirementsMetUnknown  «type»"
+    shape: sql_table
+    "milestone": "const release" { constraint: "req" }
+    "check": "const requirements_met" { constraint: "req" }
+    "subject": "ProjectRequirementId" { constraint: "req" }
+    "status": "RequirementsMetUnknownStatus = unknown|warn" { constraint: "req" }
+    "basis": "CheckResultBasis = machine|calibrated|generic"
+    "reason": "FindingCode"
+    "measured": "CheckResultMeasured"
+    "message": "string" { constraint: "req" }
+    "report": "object"
+  }
+  "serve_requirements__ServeRequirementWaived": {
+    class: owned
+    label: "ServeRequirementWaived  «type»"
+    shape: sql_table
+    "credit": "const waived" { constraint: "req" }
+    "evaluation": "RequirementsMetUnknown" { constraint: "req" }
+    "waiver_reason": "string" { constraint: "req" }
+  }
+}
+"stub__process_check_result": {
+  class: stub
+  label: "check-result\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
+}
+"stub__process_check_result__CheckResultMeasured": {
+  class: stub
+  label: "CheckResultMeasured\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
+}
+"stub__project_requirements__ProjectRequirementLimit": {
+  class: stub
+  label: "ProjectRequirementLimit\n(project/requirements)"
+  link: "../../project/requirements/projectrequirement.svg"
+}
+
+"aggregate__serve_requirements"."serve_requirements__ServeRequirementCredited" -> "aggregate__serve_requirements"."serve_requirements__ServeRequirementOutcome": { class: inheritance }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirementNotCredited" -> "aggregate__serve_requirements"."serve_requirements__ServeRequirementOutcome": { class: inheritance }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirementUnknown" -> "aggregate__serve_requirements"."serve_requirements__ServeRequirementOutcome": { class: inheritance }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirementWaived" -> "aggregate__serve_requirements"."serve_requirements__ServeRequirementOutcome": { class: inheritance }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirementRecord"."limit" -> "stub__project_requirements__ProjectRequirementLimit": "limit [0..1]" { class: association }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirement"."requirement" -> "aggregate__serve_requirements"."serve_requirements__ServeRequirementRecord": "requirement [1]" { class: composition }
+"aggregate__serve_requirements"."serve_requirements__ServeVerifiedPair"."result" -> "stub__process_check_result": "result [0..1]" { class: association }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirement"."pairs" -> "aggregate__serve_requirements"."serve_requirements__ServeVerifiedPair": "pairs [0..*]" { class: composition }
+"aggregate__serve_requirements"."serve_requirements__RequirementsMetPass"."measured" -> "stub__process_check_result__CheckResultMeasured": "measured [0..1]" { class: association }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirementCredited"."evaluation" -> "aggregate__serve_requirements"."serve_requirements__RequirementsMetPass": "evaluation [1]" { class: composition }
+"aggregate__serve_requirements"."serve_requirements__RequirementsMetFail"."measured" -> "stub__process_check_result__CheckResultMeasured": "measured [0..1]" { class: association }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirementNotCredited"."evaluation" -> "aggregate__serve_requirements"."serve_requirements__RequirementsMetFail": "evaluation [1]" { class: composition }
+"aggregate__serve_requirements"."serve_requirements__RequirementsMetUnknown"."measured" -> "stub__process_check_result__CheckResultMeasured": "measured [0..1]" { class: association }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirementUnknown"."evaluation" -> "aggregate__serve_requirements"."serve_requirements__RequirementsMetUnknown": "evaluation [0..1]" { class: composition }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirementWaived"."evaluation" -> "aggregate__serve_requirements"."serve_requirements__RequirementsMetUnknown": "evaluation [1]" { class: composition }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirement"."outcome" -> "aggregate__serve_requirements"."serve_requirements__ServeRequirementOutcome": "outcome [1]" { class: composition }
+"aggregate__serve_requirements"."serve_requirements"."requirements" -> "aggregate__serve_requirements"."serve_requirements__ServeRequirement": "requirements [0..10000]" { class: composition }

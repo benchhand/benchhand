@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/versions.schema.json",
+  "title": "ServeVersions",
+  "description": "Provisional: the body of GET /api/versions, from version.list and each version's kept build (design-v8.8-m6 §M6.1). It reads the tags, manifests and build refs only, takes no lock, and writes nothing. The object is closed",
+  "x-route": "GET /api/versions",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "versions",
+    "previous"
+  ],
+  "properties": {
+    "versions": {
+      "description": "The saved versions in semver order, oldest first, at most the newest 10,000, as version.list lists them",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/ServeVersion"
+      }
+    },
+    "previous": {
+      "description": "The mainline version the next save follows, or null before the first",
+      "anyOf": [
+        {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "versions": [
+        {
+          "version": "0.1.0",
+          "tag": "v0.1.0",
+          "version_commit": "2222222222222222222222222222222222222222",
+          "previous": null,
+          "message": "The first lamp",
+          "author": "agent",
+          "created_at": "2026-12-23T10:00:00Z",
+          "summary": "The first lamp",
+          "build": {
+            "build_commit": "3333333333333333333333333333333333333333",
+            "counts": {
+              "pass": 40,
+              "fail": 0,
+              "warn": 1,
+              "unknown": 2,
+              "not_applicable": 3
+            }
+          }
+        },
+        {
+          "version": "0.2.0",
+          "tag": "v0.2.0",
+          "version_commit": "4444444444444444444444444444444444444444",
+          "previous": "0.1.0",
+          "message": "Thicken the head wall\n\nLMP-0004's wall goes from 1.6 to 2 mm.",
+          "author": "agent",
+          "created_at": "2026-12-23T10:05:00Z",
+          "bump": {
+            "suggested": "minor",
+            "chosen": "minor",
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "minor",
+                "subject": "LMP-0004/wall"
+              }
+            ]
+          },
+          "summary": "Thicken the head wall",
+          "build": null
+        }
+      ],
+      "previous": "0.2.0"
+    },
+    {
+      "versions": [],
+      "previous": null
+    }
+  ],
+  "$defs": {
+    "ServeVersion": {
+      "description": "One saved version, as version.list lists it, with summary, the first line of its message, and build, its kept build, or null when the version has no kept build. A version with no kept build has no check counts: it is not built, never a build that passed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "tag",
+        "version_commit",
+        "previous",
+        "message",
+        "author",
+        "created_at",
+        "summary",
+        "build"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "tag": {
+          "$ref": "../store/pending-save.schema.json#/$defs/TagName"
+        },
+        "version_commit": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "author": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestAuthor"
+        },
+        "created_at": {
+          "$ref": "../jobs/job.schema.json#/$defs/UtcTimestamp"
+        },
+        "bump": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestBump"
+        },
+        "summary": {
+          "description": "The first line of message",
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "pattern": "[\\n\\r]"
+          }
+        },
+        "build": {
+          "anyOf": [
+            {
+              "$ref": "shared.schema.json#/$defs/ServeBuild"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
