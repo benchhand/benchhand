@@ -17,6 +17,7 @@ from benchhand_core.record.rules.steps.build_rules import (
     UNKNOWN_CURE,
     UNKNOWN_HOLD,
     UNKNOWN_INTERFACE_END,
+    UNPLACED_RETAINER,
     UNREAD_INTERFACE_ENDS,
     _bench_problems,
     _Context,
@@ -283,6 +284,8 @@ def _place_doubt(step: StepState, context: _Context) -> str | None:
     op, facts = step.operation, context.facts
     if op.retained_by is None and not op.installs_unit and (facts is None or step.part not in facts.roles):
         return UNDECIDED_PLACE_ROLE
+    if isinstance(op.retained_by, tuple) and any(each in context.state.unplaced for each in op.retained_by):
+        return UNPLACED_RETAINER
     end = _interface_end(step, context)
     if end == "unread":
         return UNREAD_INTERFACE_ENDS

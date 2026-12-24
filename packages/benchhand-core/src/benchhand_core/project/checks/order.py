@@ -11,18 +11,20 @@ The rules are ``record/rules/assembly_steps.py``'s: ``sequence`` and ``check_ord
 - **The steps** are those of each ``assembly/<sub>.toml`` in name order, then of ``assembly.toml``
   (``project.assembly.in_sequence``), each read by the one step normalizer with ``ProjectOperation``'s rules, as
   ``assembly_operations`` reads them, once the record's admission check (``too_large``: FR-055's 2,000 steps and
-  10,000 ``retained_by`` ids) passes, before any is read. A ``unit@placement`` part whose placement places that unit
-  reads as the bare unit, the one instance the one-instance inventory holds; any other keeps its reference, which
-  resolves to no occurrence.
+  10,000 ``retained_by`` ids) passes, before any is read. A sub-build whose unit is placed more than once is walked
+  once per installed instance of it, and a unit install names the instance's build (``instances.py``):
+  ``unit@placement`` as ``placements.py`` resolves it for ``assembly_operations`` too, a bare unit only while its
+  build holds one instance. One that names no instance is undecided and moves or encloses nothing.
 - **The inventory** is one occurrence per expanded part instance, as ``kernel/scene.py`` expands the assembly,
-  each named ``@`` and its id, and a part number names the one occurrence that places it. An occurrence belongs to
-  the subassembly its ``parent`` names, so a ``bench`` unit owns that subassembly's occurrences.
+  each named ``@`` and its id, the occurrence's own while it has one instance, else its instance path, and a part
+  number names the one occurrence that places it. An occurrence belongs to the build of the subassembly its
+  ``parent`` names, so a ``bench`` unit owns that subassembly's occurrences; one in an instance of a sub-build that no
+  step installs, while another is installed, belongs to none.
 - **The facts** are the scene's effective roles, the ``existing`` parts, each joint's child (by instance path,
   once both ends resolve; a joint whose parent or child names no instance is dangling, so a unit-joining step that
-  verifies it fails), and the ends of
-  each interface of ``interfaces.toml`` (an occurrence id or a part number). An end is read only once it is a
-  string: one that isn't, a schema failure the save still records, names nothing, so the interface's ends are
-  unresolved.
+  verifies it fails), and the ends of each interface of ``interfaces.toml`` (an occurrence id, each of its instances,
+  or a part number). An end is read only once it is a string: one that isn't, a schema failure the save still
+  records, names nothing, so the interface's ends are unresolved.
 
 Each step gets one result, whose subject is its id, and the product one more, whose subject is ``PRODUCT``
 (``check_order``'s ``assembly.order@op:<id>`` and ``assembly.order@product``). No step id is ``PRODUCT``, since an id
@@ -31,25 +33,23 @@ result passes when the declared sequence is possible, each step judged in its ow
 ``check_order``); it fails with the rule's findings, and is ``unknown`` with ``order.undecided`` and the rule's
 reason when a fact it needs is open. A place whose ``retained_by`` is an open fact is ``unknown`` too, with the
 fact's reason: the field is complete (FR-017), but no step is known to hold the part. The product result's
-``assembly.never_installed`` names the part number of each occurrence no step installs. A step with
-``tool_access`` is ``unknown`` with ``access.reach_unknown``: a tool's reach is no fact the contract holds
+``assembly.never_installed`` names the part number of each occurrence no step installs, and points at the
+occurrence of an instance. A step with ``tool_access`` is ``unknown`` with ``access.reach_unknown``: a tool's reach is no fact the contract holds
 (``assembly.tsp``), and no geometric access check runs on a save. Only such a step's obstacles are counted, from
 the walk's shared snapshots.
 
 Never a pass on what isn't judged. Every result is ``unknown``, with a named reason, when the sequence can't be
 read as a whole (``order.steps_unread``: a step that breaks its kind's rules, or an ``operation`` that isn't an
 array of tables), when the steps pass the admission check (``assembly.too_large``), when the assembly or a part
-record it places doesn't load or the scene refuses it (``order.input_invalid``), when a subassembly placed more than
-once makes one occurrence two instances, which the rules' one-instance inventory can't hold
-(``order.instances_repeated``), and when the walk's states pass their fixed bound (``assembly.too_large``). A known
-failure stays one [C-09]: once the steps are read, a step whose predecessor comes after it fails whatever else is
+record it places doesn't load or the scene refuses it (``order.input_invalid``), when the sub-builds' steps, once per
+instance of their units, pass ``instances.MAX_WALKED``, and when the walk's states pass their fixed bound
+(``assembly.too_large``). A known failure stays one [C-09]: once the steps are read, a step whose predecessor comes after it fails whatever else is
 open, since that needs only the step ids and their order."""
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from benchhand_contracts import Finding
@@ -60,8 +60,10 @@ from benchhand_contracts.models.record.assembly_schema import Role
 
 from benchhand_core.kernel.scene import Built, SceneRefusedError, build_scene
 from benchhand_core.project.assembly import in_sequence
+from benchhand_core.project.checks.instances import Tree, Walk, walk
 from benchhand_core.project.checks.loaded import LoadedProject
-from benchhand_core.project.checks.operations import RULES, placed_unit
+from benchhand_core.project.checks.operations import RULES
+from benchhand_core.project.checks.placements import Placements
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, Issue, issue, result
 from benchhand_core.project.load import Loaded
 from benchhand_core.record.finding import pointer
@@ -114,6 +116,16 @@ class _Read:
 
 
 @dataclass(frozen=True)
+class _Scene:
+    """The expanded assembly: its model, the scene's instances, the part records and the instance tree."""
+
+    model: AssemblyFile
+    built: Built
+    parts: Mapping[str, PartFile]
+    tree: Tree
+
+
+@dataclass(frozen=True)
 class _Placed:
     """The inventory and facts the rules read."""
 
@@ -145,15 +157,19 @@ def _judged(project: LoadedProject) -> dict[str, list[Issue]]:
     read = _read(assembly)
     if read.operations is None:
         return _every(read, assembly.path, read.why or _steps_unread("the steps aren't read"))
-    placed = _placed(project)
-    if not isinstance(placed, _Placed):
-        return _every(read, assembly.path, placed, read.operations)
+    scene = _scene(project)
+    if not isinstance(scene, _Scene):
+        return _every(read, assembly.path, scene, read.operations)
+    operations = read.operations
+    builds = {op.sub_build for op in operations.items}
     try:
-        report = check_order(read.operations, placed.inventory, placed.facts)
-        reach = _reach(read.operations, placed)
+        walked = walk(operations, scene.tree, Placements.index(assembly.document, builds))
+        placed = _Placed(_inventory(scene, walked, project), _facts(scene, walked, project))
+        report = check_order(walked.operations, placed.inventory, placed.facts)
+        reach = _reach(walked.operations, placed)
     except OperationsError as refused:
-        return _every(read, assembly.path, _refused(refused), read.operations)
-    return _results(read, (assembly.path, read.operations), (report.outcomes, report.findings), reach)
+        return _every(read, assembly.path, _refused(refused), operations)
+    return _results(read, (assembly.path, walked), (report.outcomes, report.findings), reach)
 
 
 # --------------------------------------------------------------------------- the steps
@@ -175,18 +191,7 @@ def _read(assembly: Loaded[Any]) -> _Read:
         return _Read(places, None, _steps_unread(problems[0]))
     if not any(OPERATIONS in document for document in documents.values()):
         return _Read((), Operations("none", (), "the assembly holds no steps"), None)
-    return _Read(places, Operations("operations", _units(items, assembly.document)), None)
-
-
-def _units(items: list[AssemblyOperation], merged: Mapping[str, Any] | None) -> tuple[AssemblyOperation, ...]:
-    """The steps, each ``unit@placement`` whose placement places that unit read as the bare unit: the order rules
-    run only while every occurrence expands to one instance, so the unit is placed once and the placement names it.
-    One whose placement places no such unit keeps its reference, which the rules resolve to no occurrence."""
-    occurrences = _mapping((merged or {}).get("occurrence"))
-    return tuple(
-        replace(each, part=unit) if (unit := placed_unit(each.part, occurrences)) is not None else each
-        for each in items
-    )
+    return _Read(places, Operations("operations", tuple(items)), None)
 
 
 def _entries(documents: Mapping[str, Mapping[str, Any]]) -> tuple[list[tuple[_Place, Any]], list[str]]:
@@ -230,8 +235,8 @@ def _documents(assembly: Loaded[Any]) -> Mapping[str, Mapping[str, Any]]:
 # --------------------------------------------------------------------------- the inventory and the facts
 
 
-def _placed(project: LoadedProject) -> _Placed | Why:
-    """The inventory and facts of the expanded assembly, or why there are none."""
+def _scene(project: LoadedProject) -> _Scene | Why:
+    """The expanded assembly, or why there is none."""
     model = project.assembly.model
     parts = {pn: part.model for pn, part in project.parts.items() if isinstance(part.model, PartFile)}
     if not isinstance(model, AssemblyFile):
@@ -240,91 +245,91 @@ def _placed(project: LoadedProject) -> _Placed | Why:
         built = build_scene(ASSEMBLY_ORDER, model, parts)
     except SceneRefusedError as refused:
         return _input_invalid(f"the assembly can't be expanded ({refused}), so its occurrences aren't known")
-    counts = Counter(_occurrence(each.path) for each in built.instances)
-    twice = sorted(each for each, count in counts.items() if count > 1)
-    if twice:
-        message = (
-            f"the occurrence {twice[0]} expands to {counts[twice[0]]} instances, since a subassembly is placed "
-            "more than once, and the order rules hold one instance per occurrence"
+    tree = Tree.expand(model)
+    if sorted(leaf.path for leaf in tree.leaves) != sorted(each.path for each in built.instances):
+        return _input_invalid(
+            "the occurrence tree and the scene's instances differ, so the occurrences aren't known"
         )
-        return _instances_repeated(message)
-    return _Placed(_inventory(model, built, project), _facts(model, built, parts, project))
-
-
-def _occurrence(path: str) -> str:
-    return path.rsplit("/", 1)[-1]
+    return _Scene(model, built, parts, tree)
 
 
 def _mapping(value: Any) -> Mapping[Any, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _inventory(model: AssemblyFile, built: Built, project: LoadedProject) -> Inventory:
-    """One explicit occurrence per part instance, in the order the assembly files hold them, each in the
-    subassembly its ``parent`` names."""
-    pns = {_occurrence(each.path): each.pn for each in built.instances}
-    occurrences = model.occurrence or {}
-    subs = model.subassembly or {}
-    order = [*(key for key in occurrences if key in pns), *(key for key in pns if key not in occurrences)]
-    belongs = {}
-    for key in order:
-        entry = occurrences.get(key)
-        parent = None if entry is None else entry.parent
-        if parent is not None and parent in subs:
-            belongs[key] = parent
+def _inventory(scene: _Scene, walked: Walk, project: LoadedProject) -> Inventory:
+    """One explicit occurrence per part instance, in the order the assembly files hold the occurrences, each in the
+    build of the frame its ``parent`` opens: the walked sub-build's, the subassembly's while no step builds it, and
+    none in a frame of a sub-build that no step installs (``instances.py``)."""
+    tree = scene.tree
+    by_occurrence: dict[str, list[str]] = {}
+    belongs: dict[str, str] = {}
+    for leaf in tree.leaves:
+        ident = tree.ids[leaf.path]
+        by_occurrence.setdefault(leaf.occurrence, []).append(ident)
+        sub = tree.frames[leaf.frame].sub
+        key = walked.keys.get(leaf.frame)
+        if key is not None:
+            belongs[ident] = key
+        elif sub is not None and sub not in walked.builds:
+            belongs[ident] = sub
+    occurrences = scene.model.occurrence or {}
+    order = [
+        *(ident for key in occurrences for ident in by_occurrence.get(key, ())),
+        *(ident for key, found in by_occurrence.items() if key not in occurrences for ident in found),
+    ]
+    pns = {tree.ids[leaf.path]: leaf.pn for leaf in tree.leaves}
     return Inventory(
-        {key: Occurrence(key, pns[key], explicit=True) for key in order},
+        {ident: Occurrence(ident, pns[ident], explicit=True) for ident in order},
         frozenset(project.parts),
         subassembly_of=belongs,
     )
 
 
-def _facts(
-    model: AssemblyFile, built: Built, parts: Mapping[str, PartFile], project: LoadedProject
-) -> BuildFacts:
-    """The roles, existing parts, joint children and interface ends, by occurrence id. A joint is credited only once
-    both its ends name an instance: one whose parent or child names none is dangling."""
-    instances = {_occurrence(each.path): each for each in built.instances}
-    by_path = {each.path: key for key, each in instances.items()}
+def _facts(scene: _Scene, walked: Walk, project: LoadedProject) -> BuildFacts:
+    """The roles, existing parts, joint children and interface ends, by the walk's occurrence ids. A joint is
+    credited only once both its ends name an instance: one whose parent or child names none is dangling. Each walked
+    frame's build key is a subassembly of the walk."""
+    model, ids = scene.model, scene.tree.ids
+    instances = {ids[each.path]: each for each in scene.built.instances}
     existing = frozenset(
-        key for key, each in instances.items() if parts[each.pn].supply is PartSupply.existing
+        key for key, each in instances.items() if scene.parts[each.pn].supply is PartSupply.existing
     )
     joints = model.joint or {}
-    joined = {
-        ident: joint for ident, joint in joints.items() if {joint.parent, joint.child} <= by_path.keys()
-    }
-    children = {ident: by_path[joint.child] for ident, joint in joined.items()}
-    parents = {ident: by_path[joint.parent] for ident, joint in joined.items()}
+    joined = {ident: joint for ident, joint in joints.items() if {joint.parent, joint.child} <= ids.keys()}
+    named: dict[str, set[str]] = {}
+    for leaf in scene.tree.leaves:
+        named.setdefault(leaf.occurrence, set()).add(ids[leaf.path])
     return BuildFacts(
-        frozenset(model.subassembly or {}),
+        frozenset(model.subassembly or {}) | frozenset(walked.keys.values()),
         {key: Role(each.role.value) for key, each in instances.items()},
         existing,
-        children,
+        {ident: ids[joint.child] for ident, joint in joined.items()},
         frozenset(joints),
-        _interface_ends(project, instances.keys(), {each.pn for each in instances.values()}),
+        _interface_ends(project, named, {each.pn for each in instances.values()}),
         {key: each.pn for key, each in instances.items()},
-        dangling_joints=frozenset(joints.keys() - children.keys()),
-        joint_parents=parents,
+        dangling_joints=frozenset(joints.keys() - joined.keys()),
+        joint_parents={ident: ids[joint.parent] for ident, joint in joined.items()},
     )
 
 
 def _interface_ends(
-    project: LoadedProject, occurrences: Iterable[str], pns: set[str]
+    project: LoadedProject, known: Mapping[str, set[str]], pns: set[str]
 ) -> Mapping[str, InterfaceEnds] | None:
-    """Each interface id -> what its ends name: an occurrence id, or a part number some occurrence places. An end
-    that names neither, or isn't a string, leaves the interface unresolved; whether each end resolves is decided
-    before the ends that do are collected, so two ends that name one part are both resolved. ``None`` while
-    interfaces.toml isn't one readable document, so no end is judged."""
+    """Each interface id -> what its ends name: an occurrence id, each of whose instances is at that end, or a part
+    number some occurrence places. An end that names neither, or isn't a string, leaves the interface unresolved;
+    whether each end resolves is decided before the ends that do are collected, so two ends that name one part are
+    both resolved. ``None`` while interfaces.toml isn't one readable document, so no end is judged."""
     document = project.interfaces.document
     if document is None:
         return None
-    known = frozenset(occurrences)
     ends: dict[str, InterfaceEnds] = {}
     for ident, interface in document.items():
         named = [_mapping(_mapping(interface).get(side)).get("occ") for side in ("a", "b")]
         at = [each for each in named if isinstance(each, str) and each in known]
         by_pn = [each for each in named if isinstance(each, str) and each not in known and each in pns]
-        ends[str(ident)] = InterfaceEnds(frozenset(at), frozenset(by_pn), len(at) + len(by_pn) == len(named))
+        instances = frozenset(ident for each in at for ident in known[each])
+        ends[str(ident)] = InterfaceEnds(instances, frozenset(by_pn), len(at) + len(by_pn) == len(named))
     return ends
 
 
@@ -353,28 +358,59 @@ def _obstacles(step: StepState) -> int:
 
 def _results(
     read: _Read,
-    sequence_read: tuple[str, Operations],
+    sequence_read: tuple[str, Walk],
     report: tuple[Sequence[JsonDict], Sequence[JsonDict]],
     reach: Mapping[str, _Reach],
 ) -> dict[str, list[Issue]]:
-    path, operations = sequence_read
+    """Each authored step's issues, from the rows of each of its steps in the walk, and the product's."""
+    path, walked = sequence_read
     outcomes, findings = report
     rows = {row["obligation"]: row for row in outcomes}
     mine: dict[str, list[JsonDict]] = {}
     for each in findings:
         mine.setdefault(each["obligation"], []).append(each)
-    steps = {op.id: op for op in operations.items}
+    steps = {op.id: op for op in (read.operations.items if read.operations is not None else ())}
     judged: dict[str, list[Issue]] = {}
     for place in read.places:
-        obligation = _STEP + str(place.ident)
+        ident = str(place.ident)
         where = (place.subject, place.path, pointer(OPERATIONS, place.index))
-        issues = list(_row_issues(rows.get(obligation), mine.get(obligation, []), where))
-        issues.extend(_open_retention(steps.get(str(place.ident)), where))
-        issues.extend(_reach_issue(reach.get(str(place.ident)), where))
-        judged[place.subject] = issues
+        issues: list[Issue] = []
+        copies = walked.copies.get(ident, (ident,))
+        for each in copies:
+            obligation = _STEP + each
+            row = _doubted(rows.get(obligation), walked.doubts.get(each))
+            issues.extend(_row_issues(row, mine.get(obligation, []), where))
+        issues.extend(_open_retention(steps.get(ident), where))
+        issues.extend(_reach_issue(_reach_of(reach, copies), where))
+        judged[place.subject] = _distinct(issues)
     product = rows.get(PRODUCT_ORDER) or rows.get(_NO_STEPS)
     judged[PRODUCT] = list(_row_issues(product, mine.get(PRODUCT_ORDER, []), (PRODUCT, path, None)))
     return judged
+
+
+def _doubted(row: JsonDict | None, doubt: str | None) -> JsonDict | None:
+    """``row`` with the walk's reason a unit install names no one instance, while the rules leave it undecided."""
+    if row is None or doubt is None or row.get("outcome") != "unknown":
+        return row
+    return {**row, "uncertainty": doubt}
+
+
+def _reach_of(reach: Mapping[str, _Reach], copies: Sequence[str]) -> _Reach | None:
+    """The tools of a step and the most occurrences in place around any of its copies."""
+    found = [reach[each] for each in copies if each in reach]
+    return None if not found else _Reach(found[0].tools, max(each.obstacles for each in found))
+
+
+def _distinct(issues: list[Issue]) -> list[Issue]:
+    """``issues`` with each repeat of one, as the copies of a step may give, kept once, in order."""
+    seen: set[tuple[str, str, str, str | None]] = set()
+    kept: list[Issue] = []
+    for each in issues:
+        key = (each.status.value, each.finding.code, each.finding.message, each.finding.pointer)
+        if key not in seen:
+            seen.add(key)
+            kept.append(each)
+    return kept
 
 
 def _row_issues(
@@ -402,7 +438,7 @@ def _from_finding(found: JsonDict, subject: str, path: str, at: str | None) -> I
     text = f"{found['measured']['text']}: {found['remedy']}"
     named = _mapping(found.get("subject"))
     if subject == PRODUCT and isinstance(named.get("PN"), str):
-        occurrence = str(named.get("occurrence") or "").removeprefix("@")
+        occurrence = str(named.get("occurrence") or "").removeprefix("@").rsplit("/", 1)[-1]
         where = pointer("occurrence", occurrence) if occurrence else None
         return issue(FAIL, found["code"], path, f"{text} ({named['PN']})", pointer=where, subject=named["PN"])
     return issue(FAIL, found["code"], path, text, pointer=at, subject=subject)
@@ -476,13 +512,6 @@ def _input_invalid(problem: str) -> Why:
     message = f"the order isn't judged: {problem}"
     return lambda subject, path, at: issue(
         UNKNOWN, "order.input_invalid", path, message, pointer=at, subject=subject
-    )
-
-
-def _instances_repeated(problem: str) -> Why:
-    message = f"the order isn't judged: {problem}"
-    return lambda subject, path, at: issue(
-        UNKNOWN, "order.instances_repeated", path, message, pointer=at, subject=subject
     )
 
 

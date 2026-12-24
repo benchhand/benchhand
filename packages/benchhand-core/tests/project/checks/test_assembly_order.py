@@ -524,6 +524,142 @@ def test_a_unit_named_by_no_placement_of_it_installs_nothing_in_the_order(tmp_pa
     )
 
 
+TWO_UNITS = copy.deepcopy(PLACED_UNIT)
+TWO_UNITS["occurrences"]["unit-b"] = {"sub": "unit", "at": [100, 0, 0]}
+TWO_UNITS["tables"]["joint"]["j-2"] = {
+    "type": "fixed",
+    "parent": "housing",
+    "child": "unit-b/carrier",
+    **JOINT,
+}
+"""PLACED_UNIT placed twice at the top, by unit-a and unit-b, with j-2 joining unit-b's carrier to the housing."""
+MOUNT_A = {**MOUNT_UNIT, "id": "mount-a", "part": "unit@unit-a"}
+MOUNT_B = {**MOUNT_UNIT, "id": "mount-b", "part": "unit@unit-b", "verify_joint": "j-2"}
+
+
+def saved_checks(root: Path) -> dict[str, list[CheckResult]]:
+    """Every result of the project at ``root``, by check."""
+    found: dict[str, list[CheckResult]] = {}
+    for each in check_project(root):
+        found.setdefault(each.check, []).append(each)
+    return found
+
+
+def test_each_placement_of_a_unit_placed_twice_is_installed_and_judged_in_its_own_build(
+    tmp_path: Path,
+) -> None:
+    """bhn-la0f7: unit@unit-a and unit@unit-b each install one instance of unit, each through the joint whose child
+    is that instance's carrier, so every step, the product and assembly_operations pass: the unit's steps are walked
+    once per installed instance."""
+    root = project(tmp_path, steps(BENCH, SEAT_IN_UNIT, MOUNT_A, MOUNT_B), TWO_UNITS)
+    results = saved_checks(root)
+    assert {each.subject: each.status.value for each in results["assembly_order"]} == {
+        "bench-unit": "pass",
+        "seat-bearing": "pass",
+        "mount-a": "pass",
+        "mount-b": "pass",
+        PRODUCT: "pass",
+    }
+    assert [each.status.value for each in results["assembly_operations"]] == ["pass"]
+
+
+def test_a_placement_installed_twice_fails_and_leaves_the_other_instance_never_installed(
+    tmp_path: Path,
+) -> None:
+    """bhn-la0f7: both mounts name unit@unit-a, so the second installs that instance again, and unit-b's carrier and
+    bearing are never put in place: the product names each, pointing at its occurrence."""
+    again = {**MOUNT_A, "id": "mount-again"}
+    results = order(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, MOUNT_A, again), TWO_UNITS))
+    assert findings(results["mount-again"]) == [("fail", "assembly.installed_twice", "mount-again")]
+    assert results["mount-a"].status.value == "pass"
+    product = results[PRODUCT]
+    assert findings(product) == [
+        ("fail", "assembly.never_installed", "TST-0102"),
+        ("fail", "assembly.never_installed", "TST-0103"),
+    ]
+    found = (product.report or {})["findings"]
+    assert [each["pointer"] for each in found] == ["/occurrence/bearing", "/occurrence/carrier"]
+    assert all("@unit-b/" in each["message"] for each in found)
+
+
+def test_a_placement_installed_through_another_instances_joint_fails(tmp_path: Path) -> None:
+    """bhn-la0f7: mount-b installs unit@unit-b but verifies j-1, whose child is unit-a's carrier, not the base of
+    the instance it installs."""
+    wrong = {**MOUNT_B, "verify_joint": "j-1"}
+    results = order(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, MOUNT_A, wrong), TWO_UNITS))
+    assert findings(results["mount-b"]) == [("fail", "assembly.sub_build_joint_end", "mount-b")]
+    assert results["mount-a"].status.value == "pass"
+
+
+def test_a_placement_installed_into_an_enclosed_receiver_fails(tmp_path: Path) -> None:
+    """bhn-la0f7: once mount-a closes the housing, unit@unit-b can't be installed into it; its twin, the housing
+    left open, passes."""
+    closing = {**MOUNT_A, "closes": ["TST-0101"]}
+    closed = order(project(tmp_path / "closed", steps(BENCH, SEAT_IN_UNIT, closing, MOUNT_B), TWO_UNITS))
+    assert findings(closed["mount-b"]) == [("fail", "assembly.closed_before_install", "mount-b")]
+    assert closed["mount-a"].status.value == "pass"
+    open_ = order(project(tmp_path / "open", steps(BENCH, SEAT_IN_UNIT, MOUNT_A, MOUNT_B), TWO_UNITS))
+    assert open_["mount-b"].status.value == "pass"
+
+
+def test_a_bare_unit_placed_twice_installs_no_instance(tmp_path: Path) -> None:
+    """The bare unit names neither placement: the step is undecided, says why, and installs nothing, so neither
+    instance is in place."""
+    bare = {**MOUNT_A, "part": "unit"}
+    results = order(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, bare), TWO_UNITS))
+    [found] = (results["mount-a"].report or {})["findings"]
+    assert (results["mount-a"].status.value, found["code"]) == ("unknown", "order.undecided")
+    assert (
+        found["message"] == "mount-a names the unit unit, which its build holds 2 times: name one placement"
+    )
+
+
+def test_a_bare_unit_and_its_one_placement_install_it_twice(tmp_path: Path) -> None:
+    """unit is placed once, so unit and unit@unit-a name the same instance: the second install is a duplicate."""
+    alias = {**MOUNT_UNIT, "id": "mount-again", "part": "unit@unit-a"}
+    results = order(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT, alias), PLACED_UNIT))
+    assert findings(results["mount-again"]) == [("fail", "assembly.installed_twice", "mount-again")]
+    assert results["mount-unit"].status.value == "pass"
+
+
+FRAMED = copy.deepcopy(PLACED_UNIT)
+FRAMED["occurrences"]["frame-a"] = {"sub": "frame"}
+FRAMED["occurrences"]["unit-a"] = {"sub": "unit", "parent": "frame"}
+FRAMED["tables"]["subassembly"]["frame"] = {"title": "Frame"}
+FRAMED["tables"]["joint"]["j-1"]["child"] = "frame-a/unit-a/carrier"
+"""PLACED_UNIT with unit-a inside frame, which frame-a places: the placement sits in frame's build, not the top's."""
+
+
+def test_a_top_level_step_gets_no_credit_for_a_placement_in_another_build(tmp_path: Path) -> None:
+    """bhn-la0f7: unit@unit-a names a placement inside frame, so a top-level step installs no instance by it:
+    assembly_operations fails it and the order leaves it undecided, never a pass."""
+    mount = {**MOUNT_UNIT, "part": "unit@unit-a"}
+    results = saved_checks(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, mount), FRAMED))
+    [operations] = results["assembly_operations"]
+    assert ("fail", "operation.reference_unknown", "mount-unit") in findings(operations)
+    [mounted] = [each for each in results["assembly_order"] if each.subject == "mount-unit"]
+    assert (mounted.status.value, codes(mounted)) == ("unknown", ["order.undecided"])
+
+
+def test_a_join_whose_part_names_no_occurrence_retains_nothing(tmp_path: Path) -> None:
+    """bhn-la0f7: the bracket's join names unit@nowhere, so what it joins isn't known: it stays undecided, and the
+    place it would retain is undecided too, never credited."""
+    unresolved = {**BRACKET, "part": "unit@nowhere"}
+    results = order(project(tmp_path, steps(PLACE, unresolved), THREE))
+    assert codes(results["mount-bracket"]) == ["order.undecided"]
+    [found] = (results["place-bearing"].report or {})["findings"]
+    assert (results["place-bearing"].status.value, found["code"]) == ("unknown", "order.undecided")
+
+
+def test_a_join_whose_part_names_no_occurrence_encloses_nothing(tmp_path: Path) -> None:
+    """bhn-la0f7: the unresolved join's closes would enclose the housing, but it moves and encloses nothing, so the
+    bracket after it reaches the housing and passes."""
+    unresolved = {**BRACKET, "id": "join-nowhere", "part": "unit@nowhere", "closes": ["TST-0101"]}
+    results = order(project(tmp_path, steps(PLACE, unresolved, BRACKET), THREE))
+    assert codes(results["join-nowhere"]) == ["order.undecided"]
+    assert results["mount-bracket"].status.value == "pass"
+
+
 def test_a_hold_whose_duration_is_open_leaves_its_step_undecided(tmp_path: Path) -> None:
     """record test_assembly_steps_holds: a hold whose duration isn't a known positive time stays unknown (FR-025)."""
     hold = {
@@ -599,40 +735,38 @@ def test_a_step_whose_id_the_schema_refuses_as_product_takes_its_place_as_its_su
     assert {code for each in results.values() for code in codes(each)} == {"order.input_invalid"}
 
 
-def test_a_subassembly_placed_twice_leaves_every_result_unknown(tmp_path: Path) -> None:
-    placed = {
+TWICE = {
+    "occurrences": {
         "housing": {"pn": "TST-0101"},
         "bearing": {"pn": "TST-0102", "parent": "unit"},
         "left": {"sub": "unit"},
         "right": {"sub": "unit"},
-    }
-    tables = {"subassembly": {"unit": {"title": "Bearing unit"}}}
-    results = order(project(tmp_path, steps(SEAT), {"occurrences": placed, "tables": tables}))
+    },
+    "tables": {"subassembly": {"unit": {"title": "Bearing unit"}}},
+}
+
+
+def test_a_subassembly_placed_twice_is_walked_once_per_instance(tmp_path: Path) -> None:
+    """Each bearing is its own instance: a top-level step that names TST-0102 names two and is undecided, and no
+    step installs either, so the product names both."""
+    results = order(project(tmp_path, steps(SEAT), TWICE))
     assert {subject: codes(each) for subject, each in results.items()} == {
-        "seat-bearing": ["order.instances_repeated"],
-        PRODUCT: ["order.instances_repeated"],
+        "seat-bearing": ["order.undecided"],
+        PRODUCT: ["assembly.never_installed", "assembly.never_installed"],
     }
 
 
 def test_a_late_predecessor_fails_its_step_though_a_subassembly_is_placed_twice(tmp_path: Path) -> None:
     """A known failure stays one [C-09]: two looks at the housing, the first naming the second as its predecessor,
-    need no instance of the twice-placed unit, so the first fails while the rows that need one stay unknown."""
-    placed = {
-        "housing": {"pn": "TST-0101"},
-        "bearing": {"pn": "TST-0102", "parent": "unit"},
-        "left": {"sub": "unit"},
-        "right": {"sub": "unit"},
-    }
-    tables = {"subassembly": {"unit": {"title": "Bearing unit"}}}
+    beside a twice-placed unit whose bearings no step installs."""
     first = {**LOOK, "id": "look-housing", "part": "TST-0101", "predecessors": ["look-again"]}
     again = {**LOOK, "id": "look-again", "part": "TST-0101"}
-    results = order(project(tmp_path, steps(first, again), {"occurrences": placed, "tables": tables}))
+    results = order(project(tmp_path, steps(first, again), TWICE))
     assert {subject: codes(each) for subject, each in results.items()} == {
-        "look-housing": ["assembly.order_impossible", "order.instances_repeated"],
-        "look-again": ["order.instances_repeated"],
-        PRODUCT: ["order.instances_repeated"],
+        "look-housing": ["assembly.order_impossible"],
+        "look-again": [],
+        PRODUCT: ["assembly.never_installed", "assembly.never_installed"],
     }
-    assert results["look-housing"].status.value == "fail"
 
 
 @pytest.mark.parametrize("ident", ["fit-cover", None], ids=["repeated-id", "unparsed"])

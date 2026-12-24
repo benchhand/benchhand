@@ -52,10 +52,11 @@ def resolve_reference(inventory: Inventory, ref: str) -> Occurrence | str:
 
 
 def _resolved(
-    operations: Operations, inventory: Inventory | None, unresolved: dict[str, str]
+    operations: Operations, inventory: Inventory | None, unresolved: dict[str, str], unplaced: set[str]
 ) -> list[Resolved]:
     """Each step with its part, receiver and closed parts as occurrence ids; a reference the inventory cannot
-    resolve stands for itself, and its step's reason is kept in `unresolved`."""
+    resolve stands for itself, and its step's reason is kept in `unresolved`, and a step whose part is such a
+    reference in `unplaced`."""
 
     def resolve(ref: str, op: AssemblyOperation) -> str:
         if inventory is None:
@@ -66,10 +67,20 @@ def _resolved(
         unresolved.setdefault(op.id, found)
         return ref
 
+    def part(op: AssemblyOperation) -> str:
+        if op.names_unit or inventory is None:
+            return op.part
+        found = resolve_reference(inventory, op.part)
+        if isinstance(found, Occurrence):
+            return found.id
+        unresolved.setdefault(op.id, found)
+        unplaced.add(op.id)
+        return op.part
+
     return [
         (
             op,
-            op.part if op.names_unit else resolve(op.part, op),
+            part(op),
             None if op.into is None else resolve(op.into, op),
             tuple(resolve(ref, op) for ref in op.closes),
         )
@@ -316,12 +327,16 @@ class _Walked:
 
 
 def _walk(
-    resolved: list[Resolved], starting: Mapping[str | None, Present], existing: frozenset[str]
+    resolved: list[Resolved],
+    starting: Mapping[str | None, Present],
+    existing: frozenset[str],
+    unplaced: frozenset[str] = frozenset(),
 ) -> _Walked:
     """Each step with its own build's state just before it, in record order, and each build's final state. Each
     build starts from its own occurrences; the existing ones stay the one shared view, and a step shares the state of
-    the step before it in its build while that build hasn't changed. OperationsError `assembly.too_large` past
-    `MAX_STEP_STATE`."""
+    the step before it in its build while that build hasn't changed. A step of `unplaced`, whose part names no single
+    occurrence, changes no state: what it would put in place, take out or enclose isn't known, so it moves and
+    encloses nothing. OperationsError `assembly.too_large` past `MAX_STEP_STATE`."""
     run = _Run(
         {key: set(parts.own) for key, parts in starting.items()},
         {key: set(parts.removed) for key, parts in starting.items()},
@@ -334,7 +349,8 @@ def _walk(
         key = op.sub_build
         present, closed = run.snapshot(key)
         steps.append(StepState(op, part, into, closes, present, closed, key))
-        _advance(item, run)
+        if op.id not in unplaced:
+            _advance(item, run)
     return _Walked(tuple(steps), run)
 
 
@@ -379,7 +395,8 @@ def sequence(
     states would pass `MAX_STEP_STATE`, before the state that would pass it is made."""
     _inventory_within_budget(inventory)
     unresolved: dict[str, str] = {}
-    resolved = _resolved(operations, inventory, unresolved)
+    unplaced: set[str] = set()
+    resolved = _resolved(operations, inventory, unresolved, unplaced)
     owned = _by_build(resolved)
     keys = [key for key in owned if key is not None]
     groups = _groups(inventory, keys)
@@ -395,7 +412,7 @@ def sequence(
         key: _sub_base(owned[key], members[key], groups.get(key, ())) for key in keys
     }
     bases[None] = ground
-    walked = _walk(resolved, starting, existing)
+    walked = _walk(resolved, starting, existing, frozenset(unplaced))
     builds = _builds(owned, _Starts(members, bases, starting), walked)
     return AssemblyState(
         walked.steps,
@@ -406,6 +423,7 @@ def sequence(
         types.MappingProxyType(builds),
         types.MappingProxyType(claims),
         existing,
+        frozenset(unplaced),
     )
 
 

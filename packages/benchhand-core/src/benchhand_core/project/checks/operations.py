@@ -35,10 +35,10 @@ Then the rules of ADR-0021 that name parts and other steps, each a ``fail``:
   whole assembly: a unit held more than once there names no one instance to install, and one whose instances
   can't be counted is ``operation.placements_unknown``. ``unit@placement`` names one placement of a unit
   (project/assembly 0.3.0, ``ProjectUnitPlacementRef``), as ``@`` and an occurrence id names one placed part: the
-  placement is an occurrence that places the unit and names no part, else ``operation.reference_unknown``, and its
-  container is counted as a bare unit is, the same tree the scene expands, so a placement inside a subassembly that
-  the step's build holds twice is ``operation.reference_ambiguous`` too. A bare unit held more than once stays
-  refused, naming the placements that each resolve.
+  placement is an occurrence that places the unit, names no part and sits in the step's own build
+  (``placements.py``, the rule ``assembly_order`` shares), else ``operation.reference_unknown``; one whose build
+  can't be read is ``operation.placements_unknown``. A bare unit held more than once stays refused, naming the
+  placements that each resolve.
 - ``operation.placements_unknown``: a part number placed fewer than twice as far as it can be counted, with an
   occurrence in a subassembly whose instances can't be: on its way to the top, a container names no subassembly, or
   an occurrence that places one names a part too. It is ``unknown``, never a pass. The count reads the files as
@@ -80,6 +80,7 @@ from benchhand_contracts.validation import schema_at
 from benchhand_core.kernel.scene import SceneRefusedError, build_scene
 from benchhand_core.project.assembly import in_sequence
 from benchhand_core.project.checks.loaded import LoadedProject
+from benchhand_core.project.checks.placements import UNREAD, Placements, unit_reference
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, Issue, issue
 from benchhand_core.project.load import Loaded
 from benchhand_core.record.errors import described
@@ -179,7 +180,7 @@ class _Project:
     expansions: Mapping[str, int | None]
     within: Mapping[str, Mapping[str, int | None]]
     roles: _Roles | None
-    unit_placed: Mapping[str, tuple[str, Any]]
+    index: Placements
 
     def _inside(self, scope: str | None) -> Mapping[str, int | None] | None:
         return None if scope is None else self.within.get(scope)
@@ -236,25 +237,9 @@ class _Project:
             return inside[unit]
         return self.expansions.get(unit)
 
-    def placement_instances(self, placement: str, scope: str | None = None) -> int | None:
-        """How many instances the occurrence ``placement``, which places a unit, has, counted to ``MANY``: its
-        container's, within one instance of the unit ``scope`` when that holds the container, else over the whole
-        assembly, as the install of a bare unit counts it; ``None`` while that can't be counted."""
-        container = self.unit_placed[placement][1]
-        inside = self._inside(scope)
-        if inside is not None:
-            count = self._instances(container, inside)
-            if count != 0:
-                return count
-        return _count(container, self.expansions)
-
     def unit_nameable(self, unit: str, scope: str | None = None) -> list[str]:
-        """The placements of ``unit`` that each have one instance, so ``unit@`` and the id names it."""
-        return [
-            each
-            for each, (sub, _) in self.unit_placed.items()
-            if sub == unit and self.placement_instances(each, scope) == 1
-        ]
+        """The placements of ``unit`` that a step of the build ``scope`` may name as ``unit@`` and the id."""
+        return self.index.nameable(unit, scope)
 
     def ambiguous(self, ref: str, scope: str | None = None) -> bool:
         """Whether ``ref`` expands to more than one instance."""
@@ -407,43 +392,8 @@ def _facts(project: LoadedProject, merged: Mapping[str, Any], units: set[str | N
         _expansions(containers),
         {unit: _within(unit, containers) for unit in scopes},
         _roles(project, scopes),
-        _unit_placed(occurrences),
+        Placements.index(merged, units),
     )
-
-
-def _unit_placed(occurrences: Mapping[Any, Any]) -> Mapping[str, tuple[str, Any]]:
-    """The subassembly and the container of each occurrence that places a subassembly and names no part, by its
-    id: the placements a ``unit@placement`` reference may name. The container is the one ``_containers`` expands the
-    subassembly in, so a placement is counted as the install of a bare unit counts it."""
-    return {
-        key: (entry["sub"], entry.get("parent", _TOP))
-        for key, entry in occurrences.items()
-        if isinstance(key, str)
-        and isinstance(entry, Mapping)
-        and isinstance(entry.get("sub"), str)
-        and "pn" not in entry
-    }
-
-
-def unit_reference(op: AssemblyOperation) -> tuple[str, str | None] | None:
-    """The unit a step's ``part`` names and the placement that qualifies it: ``(unit, None)`` for a subassembly id,
-    ``(unit, placement)`` for ``unit@placement`` (project/assembly's ``ProjectUnitPlacementRef``), else ``None``: a
-    part number or an ``@`` and an occurrence id names a part."""
-    if op.names_unit:
-        return op.part, None
-    unit, at, placement = op.part.partition("@")
-    return (unit, placement) if unit and at and placement else None
-
-
-def placed_unit(part: str, occurrences: Mapping[Any, Any]) -> str | None:
-    """The unit ``part`` names when it is ``unit@placement`` and ``placement`` is an occurrence that places that
-    unit and names no part; ``None`` for anything else, so a placement that names no such occurrence is never read
-    as its unit."""
-    unit, at, placement = part.partition("@")
-    if not (unit and at and placement):
-        return None
-    found = _unit_placed(occurrences).get(placement)
-    return unit if found is not None and found[0] == unit else None
 
 
 def _within(unit: str, containers: Mapping[str, list[Any]]) -> Mapping[str, int | None]:
@@ -682,32 +632,33 @@ def _unit_issues(
 def _placement_issues(
     step: _Step, op: AssemblyOperation, named: tuple[str, str], facts: _Project
 ) -> Iterator[Issue]:
-    """Why ``unit@placement`` names no one instance: ``placement`` is no occurrence that places the unit, or its
-    container is counted, as the step's build holds it, more than once or not at all."""
+    """Why ``unit@placement`` names no one instance (``Placements``): ``placement`` is no occurrence that places the
+    unit, it sits in another build than the step's, or where it sits can't be read."""
     unit, placement = named
-    found = facts.unit_placed.get(placement)
+    index = facts.index
+    found = index.placed.get(placement)
     if found is None or found[0] != unit:
         yield _fail(step, "operation.reference_unknown", _no_placement(op, named, facts))
         return
-    count = facts.placement_instances(placement, op.sub_build)
-    if count is None:
+    build = index.build_of(placement)
+    if build == UNREAD:
         message = (
-            f"{op.id} names part {op.part}, whose placement {placement} sits in a subassembly whose instances "
-            "can't be counted: on its way to the top, a container names no subassembly, or an occurrence that "
-            "places one names a part too"
+            f"{op.id} names part {op.part}, whose placement {placement} sits in a subassembly that can't be read: "
+            "on its way to the top, a container names no subassembly, or a subassembly holds itself"
         )
         yield _unknown_step(step, "operation.placements_unknown", message)
-    elif count != 1:
+    elif build != op.sub_build:
+        where = "the main build" if build is None else f"the build of the subassembly {build}"
         message = (
-            f"{op.id} names part {op.part}, whose placement {placement} sits in a subassembly its build holds "
-            "more than once as the assembly expands, so the step names no one instance of the unit to install"
+            f"{op.id} names part {op.part}, whose placement {placement} sits in {where}, not in the step's own "
+            "build: install it with a step of that build"
         )
-        yield _fail(step, "operation.reference_ambiguous", message)
+        yield _fail(step, "operation.reference_unknown", message)
 
 
 def _no_placement(op: AssemblyOperation, named: tuple[str, str], facts: _Project) -> str:
     unit, placement = named
-    found = facts.unit_placed.get(placement)
+    found = facts.index.placed.get(placement)
     if found is not None:
         return f"{op.id} names part {op.part!r}, but the occurrence {placement} places {found[0]}, not {unit}"
     if placement in facts.both:

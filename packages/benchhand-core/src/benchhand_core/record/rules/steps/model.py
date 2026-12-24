@@ -361,6 +361,8 @@ class AssemblyState:
     claims: Mapping[str, tuple[str | None, ...]] = field(default_factory=dict)
     # The existing occurrences (FR-007): present from the start of every build, never a base or a member.
     existing: frozenset[str] = frozenset()
+    # The steps whose part names no single occurrence: they change no build state and retain nothing (bhn-la0f7).
+    unplaced: frozenset[str] = frozenset()
 
 
 Resolved = tuple[AssemblyOperation, str, str | None, tuple[str, ...]]

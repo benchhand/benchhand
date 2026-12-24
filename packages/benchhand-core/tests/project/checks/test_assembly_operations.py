@@ -775,19 +775,20 @@ def test_a_bare_unit_placed_twice_stays_refused_and_names_its_placements(tmp_pat
     assert message.endswith(": name one of arm_sub@arm_left, arm_sub@arm_right")
 
 
-def test_a_placement_in_a_unit_is_counted_within_one_instance_of_the_steps_build(tmp_path: Path) -> None:
+def test_a_placement_resolves_only_in_the_steps_own_build(tmp_path: Path) -> None:
     """hand_a sits in arm_sub, which is placed twice: a step of arm_sub's sub-build acts once per arm, so
-    hand_sub@hand_a names one hand there, while a top-level step names two and fails."""
+    hand_sub@hand_a names one hand there, while a top-level step names a placement in another build and fails,
+    with no fall back to the whole assembly."""
     tables = {"subassembly": ARM_AND_HAND, "occurrence": HANDS}
     inside = step("join", part="hand_sub@hand_a", into="LMP-0004", sub_build="arm_sub")
     at_top = step("join", part="hand_sub@hand_a", into="LMP-0003")
 
     assert operations(steps_project(tmp_path / "inside", [inside], tables=tables)) == []
     top = steps_project(tmp_path / "top", [at_top], tables=tables)
-    assert operations(top) == [("fail", "operation.reference_ambiguous", "step")]
-    assert messages(top, "operation.reference_ambiguous") == [
-        "step names part hand_sub@hand_a, whose placement hand_a sits in a subassembly its build holds more than "
-        "once as the assembly expands, so the step names no one instance of the unit to install"
+    assert operations(top) == [("fail", "operation.reference_unknown", "step")]
+    assert messages(top, "operation.reference_unknown") == [
+        "step names part hand_sub@hand_a, whose placement hand_a sits in the build of the subassembly arm_sub, not "
+        "in the step's own build: install it with a step of that build"
     ]
 
 
