@@ -344,6 +344,18 @@ tasks:
               uv run --all-packages --locked python -m cel_smoke "$dir" "$@"
         silent: true
 
+  # The compile tool's platform wheel (ADR-0020; bead bhn-mol-rk7c.6): build `benchhand-celcheck` from tools/celcheck/,
+  # install it with benchhand in a fresh environment that has no Go on PATH, and run `benchhand rules compile` on a
+  # synthetic policy provider and a host load of a sample project, against the repository build's bundles
+  # (tools/celcheck/wheel_smoke.py). It builds into a scratch folder and publishes nothing; CI's `celcheck-wheel` job
+  # runs it on each supported target.
+  celcheck-wheel:
+    desc: Build the benchhand-celcheck wheel and run the `rules compile` install smoke test from it.
+    cmds:
+      - task: _need
+        vars: {tool: go}
+      - uv run --no-project --python 3.12 python tools/celcheck/wheel_smoke.py
+
   # gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint
   # (tools/celcheck/.golangci.yml).
   lint-go:

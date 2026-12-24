@@ -230,7 +230,7 @@ A project of its own keeps its version from one release to the next until its fo
   - `benchhand-flatmat`: `providers/sheet-flatmat/pyproject.toml` still names `benchhand-sheet-flatmat`. The rename to `benchhand-flatmat` lands with #1080.
   - `benchhand-solver-calculix`: `providers/solver-calculix` lands with #1073.
   - `benchhand-topopt-scikit`: `providers/topopt-scikit` lands with #1043.
-  - `benchhand-celcheck`: the CEL compile tool in `tools/celcheck` is a Go program with no Python packaging and no build path yet. It needs a `pyproject.toml` there that builds its wheels.
+  - `benchhand-celcheck`: `tools/celcheck/pyproject.toml` builds the wheel for the building host's platform with a hatch hook, and CI's `celcheck-wheel` job installs and runs it (`task celcheck-wheel`). The release's wheel matrix, one wheel per supported target, and its upload are not built yet.
 - GitHub has no conditional publish. The release job reads the draft's assets and then publishes it, in two requests. Someone with write access who edits the draft's assets in between gets a published, immutable release without them. The readback after publication then fails the job, so nothing goes to PyPI, and a rerun refuses that release. Nothing in the workflow enforces a single writer: the maintainers agree that nobody but `release.yml` writes to a stable draft.
 - A filename PyPI once held and then deleted can't be uploaded again, and the JSON API doesn't list it. The plan sends it, and the uploader fails on it.
 - The build's artifacts are kept for 30 days. A rerun after that has no files to compare, so it fails.
@@ -239,7 +239,7 @@ A project of its own keeps its version from one release to the next until its fo
 
 These come with Phase 7. Each needs the `release` job, so the gate and the provenance rule cover it:
 
-- A wheel build for `benchhand-celcheck` (see [Known gaps](#known-gaps)).
+- The `benchhand-celcheck` wheel matrix and its publication (see [Known gaps](#known-gaps)).
 - GHCR: the OCI image, scanned with `trivy image` before the push.
 - The host packages of section 10 of the design plan.
 

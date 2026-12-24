@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The CEL compile tool as a platform wheel (ADR-0020, "The tool ships as a platform wheel"; spec 002, research R11;
+# spec 009, research R9). The wheel holds one file, the statically linked `benchhand-celcheck` executable, which
+# hatch_build.py compiles with the Go toolchain on the building host and installs into the environment's scripts
+# folder. spec 002's lookup (`benchhand_core.cel.compile.find_celcheck`) finds it through the distribution's file list.
+#
+# Its own uv project, outside the root workspace, at its own version: the version is the tool's `toolVersion`
+# (version.go), which the scope file pins as the checker of record, and `tools/celcheck/wheel_smoke.py` fails when
+# the two differ. CI's `celcheck-wheel` job builds the wheel on each supported target and installs it in a fresh
+# environment; it publishes nothing. Publishing, and the wheel matrix of a release, stay with distribution (Phase 7).
+[project]
+name = "benchhand-celcheck"
+version = "0.1.0"
+license = "MPL-2.0"
+license-files = ["LICENSE"]
+description = "The pinned cel-go compile tool that benchhand compiles its rule lists with."
+requires-python = ">=3.12"
+authors = [{ name = "Sjors Robroek" }]
+keywords = ["benchhand", "cel", "cel-go"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Go",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/benchhand/benchhand"
+Source = "https://github.com/benchhand/benchhand/tree/main/tools/celcheck"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+# No Python package: the wheel's one file is the executable the hook builds.
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+# The Go module, whole, so a wheel built from the sdist compiles the same tool.
+[tool.hatch.build.targets.sdist]
+include = ["*.go", "go.mod", "go.sum", "internal", "hatch_build.py", "LICENSE"]
+exclude = ["*_test.go", "internal/**/*_test.go"]
