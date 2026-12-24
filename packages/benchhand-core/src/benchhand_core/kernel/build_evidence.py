@@ -33,7 +33,7 @@ from typing import Any
 
 from benchhand_contracts import Finding, violations
 
-from benchhand_core.checks.outputs import PlannedOutput, measure
+from benchhand_core.checks.outputs import PlannedOutput, changed_since, measure
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.record.finding import error
@@ -107,8 +107,12 @@ def _project_id(root: Path | None) -> str:
 
 
 def _job_folder(root: Path, job_id: str) -> int:
-    """A descriptor of ``.benchhand/tmp/job-<job_id>/`` below ``root``, each folder opened with no link followed."""
-    fd = os.open(root, _ROOT)
+    """A descriptor of ``.benchhand/tmp/job-<job_id>/`` below ``root``, each folder opened with no link followed. A
+    root gone since the project was inspected is missing evidence too."""
+    try:
+        fd = os.open(root, _ROOT)
+    except OSError:
+        raise _Missing("its project folder can't be opened") from None
     try:
         for name in (*JOB_DIRS.split("/"), f"{JOB_DIR_PREFIX}{job_id}"):
             child = os.open(name, _FOLDER, dir_fd=fd)
@@ -177,8 +181,19 @@ def _check_folder(folder: int, expected: tuple[str, str, str]) -> dict[str, Any]
 
 
 def _check_outputs(folder: int, rows: list[dict[str, Any]]) -> None:
+    """Each output the receipt lists is the file it names, and every one of them is still the file measured once
+    all are measured, so outputs that never stood together, as a concurrent restore can leave, get no credit."""
     plan = [PlannedOutput(row["role"], row["subject"]) for row in rows]
-    for row, found in zip(rows, measure(plan, folder), strict=True):
-        measured = found.found
-        if measured is None or (measured["sha256"], measured["size"]) != (row["sha256"], row["size"]):
+    measured = measure(plan, folder)
+    for row, found in zip(rows, measured, strict=True):
+        if found.found is None or (found.found["sha256"], found.found["size"]) != (
+            row["sha256"],
+            row["size"],
+        ):
             raise _Missing(f"its output {row['role']} isn't the file its receipt names")
+    try:
+        changed = changed_since(measured, folder)
+    except OSError:
+        raise _Missing("its outputs can't be read again") from None
+    if changed:
+        raise _Missing(f"its output {changed[0]} changed while its outputs were read")

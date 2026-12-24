@@ -16,12 +16,13 @@ and its store hold now, writing nothing:
 - ``decisions``: each decision with its status as read (§5 Decisions): an approval that is missing or stale reads
   as ``proposed``;
 - ``version``: the newest mainline version of the project and the save checks of its ``checks.json``;
-- ``build``: the checks of the newest version's latest credited build, as M3.7 wrote them: the ``checks.json`` of
-  the newest ``model.build`` job the journal records as succeeded for that version's commit, read only once its job
-  directory holds its receipt, its checks and its outputs (:func:`~benchhand_core.kernel.build_evidence.credited_checks`).
-  The reader is the caller's (:data:`BuildChecks`), since only a tool body holds the job service: with none, before
-  the newest version is known, or with no credited build of it, ``build`` is left out, so a condition that reads it
-  is ``unknown``, with the reason, never met;
+- ``build``: the checks of the newest version's most recent ``model.build`` attempt, as M3.7 wrote them: the
+  ``checks.json`` of the attempt the job journal holds the newest committed row of, read only once that row says it
+  succeeded and its job directory holds its receipt, its checks and its outputs
+  (:mod:`benchhand_core.tools.build_facts`). The reader is the caller's (:data:`BuildChecks`), since only a tool body
+  holds the job service: with none, before the newest version is known, with a project moved since that version was
+  saved, or with an attempt that isn't credited, ``build`` is left out, so a condition that reads it is ``unknown``,
+  with the reason, never met. An older attempt never stands in;
 - ``rules.outputs.fidelity``: the shipped ``fidelity`` list's output at the stage; ``rules`` is unknown when it gives
   none, as for a flow with a stage of its own. A flow.toml that names rule
   lists of its own under ``[rules]`` makes ``rules`` unknown: those lists aren't read into ``rules.outputs`` yet,
@@ -99,9 +100,13 @@ BUILD_UNKNOWN = "it reads build, and no job journal is open here to credit a bui
 """Why a condition that reads ``build`` is unknown when the caller gives no reader of the builds, as a call with no
 job service does."""
 _BUILD_NO_VERSION = "it reads build, and the project's newest version isn't known, so neither is its build"
+_BUILD_MOVED = (
+    "it reads build, and the newest version {version} was saved with the project at {saved}, not at {now} where it "
+    "is now, so no build of it is read here"
+)
 BuildChecks = Callable[[Path, str, str], list[dict[str, Any]] | str]
 """Reads the build facts of the project in a folder: given the folder, the newest version's name and its commit, the
-checks of its latest credited build, each ``{check, subject, status}``, or why there is none to read."""
+checks of its most recent build attempt once credited, each ``{check, subject, status}``, or why there is none to read."""
 _VERSION_UNKNOWN = "it reads version, and the project has no named version whose save checks can be read"
 _VERSION_UNREAD = (
     "it reads version, and the project's tag {tag} holds no manifest benchhand reads, so its newest version "
@@ -240,7 +245,7 @@ def read_facts(
         unknown["build"] = _BUILD_NO_VERSION
     else:
         activation["version"], newest = version
-        _build(activation, unknown, builds, (folder, newest))
+        _build(activation, unknown, builds, (folder, project_path, newest))
     _drop_invalid(activation, unknown)
     typed = FlowConditionActivation.model_validate(activation).model_dump(mode="json", exclude_none=True)
     return FlowFacts(loaded, current, typed, unknown, fidelity)
@@ -396,13 +401,18 @@ def _build(
     activation: dict[str, Any],
     unknown: dict[str, str],
     builds: BuildChecks | None,
-    newest: tuple[Path, VersionTag],
+    newest: tuple[Path, str, VersionTag],
 ) -> None:
     """``build`` in ``activation``, the checks ``builds`` reads for the newest version ``newest`` of the project in
-    its folder; else why it is unknown, in place. An older version's build never stands in for the newest's."""
-    folder, tag = newest
+    its folder, at its path in the repository; else why it is unknown, in place. An older version's build never
+    stands in for the newest's, and a version saved where the project no longer is has no build here: its job
+    directories and journal were made at the other place, so whatever stands there now is no build of it."""
+    folder, project_path, tag = newest
     if builds is None or tag.commit is None:
         unknown["build"] = BUILD_UNKNOWN if builds is None else _BUILD_NO_VERSION
+        return
+    if tag.folder != project_path:
+        unknown["build"] = _BUILD_MOVED.format(version=tag.version, saved=tag.folder, now=project_path)
         return
     found = builds(folder, tag.version, str(tag.commit))
     if isinstance(found, str):

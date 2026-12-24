@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,12 +21,39 @@ from benchhand_contracts.models.jobs.job_schema import (
 )
 
 from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobUnverifiable, UnknownJob
+from benchhand_core.jobs.journal import UnverifiableEntry
 from benchhand_core.jobs.recovery import OwnerState
 from benchhand_core.jobs.recovery import rerun_call as recorded_rerun_call
 from benchhand_core.jobs.specs import TERMINAL, _answer, _handle, _handle_of, _Job
 
 if TYPE_CHECKING:
     from benchhand_core.jobs.service import JobService
+
+
+@dataclass(frozen=True)
+class Attempts:
+    """The newest jobs of one kind and starting argument (`newest_attempts`): the committed rows of the journal,
+    highest job id first, and the ids of this service's jobs of the same kind and argument, in memory, whose rows
+    may not be committed yet."""
+
+    committed: tuple[JobJournalEntry | UnverifiableEntry, ...]
+    in_session: tuple[str, ...]
+
+
+def newest_attempts(self: JobService, kind: str, argument: tuple[str, str], count: int) -> Attempts:
+    """The `count` committed rows of the highest job ids of `kind` whose starting call's argument `argument[0]` is
+    `argument[1]` (`JobJournal.newest_committed`), read from the journal file and never from memory or the queue, and
+    this service's jobs of that kind and argument. Nothing is written. Raises `JournalError` when the read fails,
+    `JournalUnavailable` when the journal is off."""
+    name, value = argument
+    with self._locked():
+        committed = self._journal.newest_committed(kind, argument, count)
+        in_session = tuple(
+            job_id
+            for job_id, job in self._jobs.items()
+            if job.entry.kind == kind and job.entry.arguments.get(name) == value
+        )
+    return Attempts(committed, in_session)
 
 
 def status(self: JobService, job_id: str) -> JobHandle:

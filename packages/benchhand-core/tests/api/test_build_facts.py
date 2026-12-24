@@ -6,26 +6,42 @@
 of a v8 server, with a real job service and the real provider host (design-v8.7 §5 Flow graph and §5 Build; §14
 M3.8; bead bhn-ni4ib.9).
 
-A condition of flow.toml that reads ``build`` sees M3.7's results for the newest version: the checks of the latest
-``model.build`` job the journal records as succeeded for its commit, read from its job directory once its receipt,
-its checks and its outputs hold. A build that is absent, of an older version, not credited by the journal, or whose
-evidence is gone leaves ``build`` out, so the condition is ``unknown`` with its reason, never met. The project is
-lamp-fdm, saved once, and its kernel the fixture provider of ``api/test_build_tools.py``, whose build gives
-``outputs_present`` a ``fail`` (no report or viewer), so every shipped build condition over a credited build reads
-``fail`` with no reason, and over no build ``unknown``."""
+A condition of flow.toml that reads ``build`` sees M3.7's results for the newest version: the ``checks.json`` of the
+newest version's most recent ``model.build`` attempt, chosen from the job journal, once its committed row says it
+succeeded and its job directory holds its receipt, its checks and its outputs. Anything else leaves ``build`` out, so
+the condition is ``unknown`` with a ``flow.condition_unmet`` warning, never met, and an older attempt never stands
+in: a newer attempt that failed or whose evidence is gone, a build the journal holds no committed success row for, a
+project that moved since the version was saved, two attempts with no order, and evidence that can't be read.
+
+The project is lamp-fdm, saved once, and its kernel the fixture provider of ``api/test_build_tools.py``, whose build
+gives ``outputs_present`` a ``fail`` (no report or viewer): the shipped build condition over a credited build reads
+``fail``. Most tests give the project a flow of its own, ``parts`` to ``detail`` over ``build.checks.size() > 0``,
+which a credited build passes, so each negative case is paired with that passing control."""
 
 from __future__ import annotations
 
+import errno
+import fcntl
+import hashlib
 import json
-from collections.abc import Iterator
+import os
+import shutil
+import sqlite3
+import tomllib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
+from benchhand_core.checks import outputs
 from benchhand_core.flow.advisory import read_facts
+from benchhand_core.jobs import service_journal
+from benchhand_core.kernel import build_evidence
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
-from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.open import Opened, handle_site, open_project
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.storage.lock import STORE_LOCK_FOLDER, STORE_LOCK_SUFFIX
 from benchhand_core.tools.build_facts import build_reader
 from kernel.test_build_job import FakeKernel
 from project.save_support import World, saved, world
@@ -34,7 +50,10 @@ from api.test_build_tools import KNUCKLE, Port, Server, make_server
 
 BUILT = 'build.checks.size() > 0 && build.checks.all(c, c.status == "pass")'
 """The shipped condition out of ``parts`` that reads the newest version's build."""
-NO_BUILD = "it reads build, and no build of the newest version {version} is credited: none succeeded with its evidence"
+CREDITED = "build.checks.size() > 0"
+"""The own flow's condition: pass over any credited build, unknown over none."""
+UNMET = [("warning", "model.build", "detail")]
+"""The one ``flow.condition_unmet`` warning of the own flow's condition that isn't met: severity, action, subject."""
 
 
 @pytest.fixture
@@ -51,10 +70,30 @@ def server(tmp_path: Path, lamp: World) -> Iterator[Server]:
         found.close()
 
 
-def _at(server: Server, stage: str) -> None:
-    """Put the project at ``stage`` and bind the server's session to it with ``project.open``."""
+def _own_flow(folder: Path, cel: str = CREDITED) -> None:
+    """A flow of the project's own: ``parts`` to ``detail`` when ``cel`` holds, else ``model.build`` to call."""
+    with (folder / "flow.toml").open("a", encoding="utf-8") as flow:
+        flow.write(
+            "".join(
+                f'\n[[stages]]\nid = "{each}"\ntitle = "{each.title()}"\nguides = {{}}\noutputs = []\n'
+                for each in ("parts", "detail")
+            )
+            + '\n[[transitions]]\nfrom = "parts"\nto = "detail"\n'
+            + f'\n[[transitions.when]]\ncel = {json.dumps(cel)}\nmessage = "no credited build"\nnext = "model.build"\n'
+        )
+
+
+def _at(server: Server, stage: str, own: str | None = None) -> None:
+    """Put the project at ``stage``, with a flow of its own over ``own`` when given, and bind the server's session to
+    it with ``project.open``."""
+    if own is not None:
+        _own_flow(server.folder, own)
     with (server.folder / "benchhand.toml").open("a", encoding="utf-8") as settings:
         settings.write(f'\n[flow]\nstage = "{stage}"\n')
+    _bind(server)
+
+
+def _bind(server: Server) -> None:
     opened = server.call("project.open", {"folder": str(server.folder)})
     assert opened["status"] == "ok", opened
 
@@ -70,6 +109,35 @@ def _build_condition(answer: dict[str, Any]) -> tuple[str, str | None]:
     found = [each for each in answer["payload"]["conditions"] if each["cel"] == BUILT]
     assert len(found) == 1, answer["payload"]["conditions"]
     return found[0]["result"], found[0].get("reason")
+
+
+def _own(answer: dict[str, Any], cel: str = CREDITED) -> tuple[str, list[tuple[str, str, str]]]:
+    """The own flow's condition result in an ``ok`` reply, and its ``flow.condition_unmet`` warnings."""
+    assert answer["status"] == "ok", answer
+    (found,) = [each for each in answer["payload"]["conditions"] if each["cel"] == cel]
+    unmet = [
+        (each["severity"], each["action"], each["subject"])
+        for each in answer.get("findings", [])
+        if each["code"] == "flow.condition_unmet"
+    ]
+    return found["result"], unmet
+
+
+def _guided(server: Server, cel: str = CREDITED) -> tuple[str, list[tuple[str, str, str]]]:
+    return _own(server.call("flow.guide", {}), cel)
+
+
+def _stage(folder: Path) -> str | None:
+    settings = tomllib.loads((folder / "benchhand.toml").read_text(encoding="utf-8"))
+    return settings.get("flow", {}).get("stage")
+
+
+def _unknown_on_both(server: Server) -> None:
+    """flow.guide and flow.advance both answer ``ok`` with the own condition unknown and its warning, and the
+    stage still moves."""
+    assert _guided(server) == ("unknown", UNMET)
+    assert _own(server.call("flow.advance", {"op_id": new_ulid(), "to": "detail"})) == ("unknown", UNMET)
+    assert _stage(server.folder) == "detail"
 
 
 def _checks(server: Server, job_id: str) -> list[dict[str, Any]]:
@@ -102,60 +170,330 @@ def test_a_condition_over_build_sees_the_checks_of_the_newest_version_s_latest_s
     assert "build" not in facts.unknown
 
 
-def test_a_newer_failed_build_of_the_newest_version_leaves_its_latest_succeeded_build_read(
-    server: Server,
-) -> None:
-    """Over 1 s: a build through a provider process; nightly."""
-    _built(server)
+def _failed_newer(server: Server) -> None:
     failed = server.build({"version": server.version, "kernel": "build123d"})
     assert server.finished(failed)["payload"]["status"] == "failed"
-    _at(server, "parts")
 
-    assert _build_condition(server.call("flow.guide", {})) == ("fail", None)
+
+def _output_gone(server: Server) -> None:
+    (server.job_dir(_built(server)) / "step" / "product.step").unlink()
+
+
+def _job_dir_gone(server: Server) -> None:
+    shutil.rmtree(server.job_dir(_built(server)))
+
+
+@pytest.mark.parametrize(
+    "newer",
+    [_failed_newer, _output_gone, _job_dir_gone],
+    ids=[
+        "a newer failed build",
+        "a newer build whose output is gone",
+        "a newer build whose job directory is gone",
+    ],
+)
+def test_a_newer_attempt_that_isn_t_credited_never_falls_back_to_an_older_credited_build(
+    server: Server, newer: Callable[[Server], None]
+) -> None:
+    """Over 1 s: two builds through a provider process; nightly. The first build is left intact (review r1 P1 1)."""
+    _at(server, "parts", CREDITED)
+    _built(server)
+    assert _guided(server) == ("pass", [])
+
+    newer(server)
+
+    _unknown_on_both(server)
 
 
 def test_a_build_of_an_older_version_never_stands_in_for_the_newest_version_s(
     server: Server, lamp: World
 ) -> None:
     """Over 1 s: a build through a provider process and a second save; nightly."""
+    _at(server, "parts", CREDITED)
     _built(server)
+    assert _guided(server) == ("pass", [])
     part = lamp.folder / KNUCKLE
     part.write_text(part.read_text().replace("knuckle_r = 9.0", "knuckle_r = 9.5"))
-    newest = saved(lamp.save("a larger knuckle")).version
-    _at(server, "parts")
+    saved(lamp.save("a larger knuckle"))
 
-    assert _build_condition(server.call("flow.guide", {})) == ("unknown", NO_BUILD.format(version=newest))
+    _unknown_on_both(server)
+
+
+def _database(server: Server) -> Path:
+    return server.folder / ".benchhand" / "jobs.sqlite"
+
+
+def test_a_build_whose_committed_success_row_is_gone_is_unknown_on_a_live_service(server: Server) -> None:
+    """Over 1 s: a build through a provider process; nightly. The service that ran the build still holds it in memory,
+    and its files are intact (review r1 P1 2)."""
+    _at(server, "parts", CREDITED)
+    job_id = _built(server)
+    assert _guided(server) == ("pass", [])
+    with sqlite3.connect(_database(server)) as journal:
+        assert journal.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,)).rowcount == 1
+
+    _unknown_on_both(server)
+
+
+def test_a_build_a_service_with_an_unreadable_journal_ran_is_unknown(server: Server) -> None:
+    """Over 1 s: a build through a provider process; nightly. An unkeyed build runs in memory only while the journal
+    is off, its files intact (review r1 P1 2)."""
+    _at(server, "parts", CREDITED)
+    server.close()
+    for suffix in ("", "-wal", "-shm"):
+        Path(f"{_database(server)}{suffix}").unlink(missing_ok=True)
+    with sqlite3.connect(_database(server)) as journal:
+        journal.execute(
+            "CREATE TABLE jobs (job_id TEXT PRIMARY KEY)"
+        )  # a schema mismatch turns the journal off
+    server.start()
+    _bind(server)
+    assert server.service is not None and server.service.journal_off_reason is not None
+    job_id = _built(server)
+    assert (server.job_dir(job_id) / "receipt.json").is_file()
+
+    _unknown_on_both(server)
+
+
+def test_a_project_moved_since_its_version_was_saved_reads_no_build_from_before_the_move(
+    tmp_path: Path,
+) -> None:
+    """Over 1 s: a save, a build through a provider process and a second server; nightly. The project's .benchhand
+    moves with it, so its journal and job directories do too (review r1 P1 3)."""
+    project = world(tmp_path, subfolder="hw/lamp", lamp=True)
+    version = saved(project.save("the lamp")).version
+    first = make_server(tmp_path, project, version)
+    try:
+        _at(first, "parts", CREDITED)
+        _built(first)
+        assert _guided(first) == ("pass", [])
+    finally:
+        first.close()
+    moved = project.folder.parent / "moved"
+    os.rename(project.folder, moved)
+    relocated = open_project(moved, relocate=True)
+    assert isinstance(relocated, Opened) and relocated.project_path == "hw/moved", relocated
+    fresh = Server(tmp_path, moved, version).start()
+    try:
+        _bind(fresh)
+        assert fresh.service is not None
+        facts = read_facts(
+            moved, relocated.project_id, relocated.project_path, "parts", build_reader(Port(fresh.service))
+        )
+
+        assert not isinstance(facts, list), facts
+        assert facts.activation["version"]["name"] == version
+        assert "build" not in facts.activation and "hw/lamp" in facts.unknown["build"]
+        _unknown_on_both(fresh)
+    finally:
+        fresh.close()
+
+
+def _rewrite_checks(server: Server, job_id: str, change: Callable[[dict[str, Any]], None]) -> None:
+    """Change the build's ``checks.json`` with ``change``, and its receipt's ``checks_sha256`` to match, so its
+    evidence still holds."""
+    folder = server.job_dir(job_id)
+    document = json.loads((folder / "checks.json").read_bytes())
+    change(document)
+    data = json.dumps(document).encode()
+    (folder / "checks.json").write_bytes(data)
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    receipt["checks_sha256"] = hashlib.sha256(data).hexdigest()
+    (folder / "receipt.json").write_text(json.dumps(receipt))
+
+
+def _outputs_pass(document: dict[str, Any]) -> None:
+    for row in document["checks"]:
+        if row["check"] == "outputs_present":
+            row["status"] = "pass"
+            row.pop("findings", None)
+
+
+def test_two_builds_started_in_the_same_millisecond_give_no_credit_to_either(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: two builds through a provider process; nightly. The older build's id sorts above the newer's within
+    their millisecond, and only the older's checks pass the condition (review r1 P1 4)."""
+    passes = 'build.checks.exists(c, c.check == "outputs_present" && c.status == "pass")'
+    made = new_ulid()[:10]
+    real = service_journal.new_ulid
+
+    def once(job_id: str) -> Callable[[], str]:
+        """The next parent job's id ``job_id``; every later id, its children's, is a real one."""
+        taken: list[str] = []
+
+        def made_id() -> str:
+            if taken:
+                return real()
+            taken.append(job_id)
+            return job_id
+
+        return made_id
+
+    _at(server, "parts", passes)
+    monkeypatch.setattr(service_journal, "new_ulid", once(f"{made}{'Z' * 16}"))
+    older = _built(server)
+    monkeypatch.setattr(service_journal, "new_ulid", once(f"{made}{'0' * 16}"))
+    newer = _built(server)
+    assert (older, newer) == (f"{made}{'Z' * 16}", f"{made}{'0' * 16}")
+    _rewrite_checks(server, older, _outputs_pass)
+
+    assert _guided(server, passes) == ("unknown", UNMET)
+
+
+def _two_outputs(server: Server, job_id: str) -> tuple[Path, Path]:
+    receipt = json.loads((server.job_dir(job_id) / "receipt.json").read_bytes())
+    first, second = (server.job_dir(job_id) / row["role"] for row in receipt["outputs"][:2])
+    return first, second
+
+
+def _raced[T](monkeypatch: pytest.MonkeyPatch, first: Path, second: Path) -> Callable[[Callable[[], T]], T]:
+    """Set ``second`` aside, and make a read of ``first`` unlink it and put ``second`` back exactly, so the two
+    receipt-listed outputs never stand together. Returns the runner of one call in that scene, which sets it again
+    once the call returned."""
+    aside, kept = second.with_name("second-aside"), first.with_name("first-kept")
+    os.rename(second, aside)
+    real = outputs._digest
+
+    def digest(fd: int, limit: int) -> tuple[str, int]:
+        if aside.exists() and first.exists() and os.fstat(fd).st_ino == first.stat().st_ino:
+            os.link(first, kept)
+            first.unlink()
+            os.rename(aside, second)
+        return real(fd, limit)
+
+    def run(call: Callable[[], T]) -> T:
+        try:
+            return call()
+        finally:
+            if kept.exists():
+                os.rename(kept, first)
+            if second.exists():
+                os.rename(second, aside)
+
+    monkeypatch.setattr(outputs, "_digest", digest)
+    return run
+
+
+def test_outputs_that_never_stood_together_give_no_credit(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: a build through a provider process; nightly. An ordinary concurrent restore removes the first output
+    once it is opened and restores the second before it is: the shared check measures each one as its receipt names
+    it, and still gives no credit (review r1 P1 5)."""
+    _at(server, "parts", CREDITED)
+    job_id = _built(server)
+    assert _guided(server) == ("pass", [])
+    run = _raced(monkeypatch, *_two_outputs(server, job_id))
+
+    result = run(lambda: server.call("jobs.result", {"job_id": job_id}))
+    guided = run(lambda: _guided(server))
+
+    assert (result["status"], [each["code"] for each in result.get("findings", [])]) == (
+        "error",
+        ["build.evidence_missing"],
+    ), result
+    assert guided == ("unknown", UNMET)
+
+
+def test_a_kept_result_nested_past_the_decoder_s_limit_is_unknown_never_an_error(server: Server) -> None:
+    """Over 1 s: a build through a provider process; nightly. The kept result is under its byte cap (review r1 P1
+    6)."""
+    _at(server, "parts", CREDITED)
+    job_id = _built(server)
+    assert _guided(server) == ("pass", [])
+    kept = server.folder / ".benchhand" / "logs" / "jobs" / f"{job_id}.result.json"
+    kept.write_bytes(b'{"payload":' + b"[" * 200_000 + b"]" * 200_000 + b"}")
+
+    _unknown_on_both(server)
+
+
+def test_a_project_folder_gone_at_the_evidence_read_is_unknown_never_an_error(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: a build through a provider process; nightly. The folder is inspected as a project, then its open for
+    the job directory finds it gone (review r1 P1 6)."""
+    _at(server, "parts", CREDITED)
+    _built(server)
+    assert _guided(server) == ("pass", [])
+    real_open, real_folder = os.open, build_evidence._job_folder
+
+    def gone(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if kwargs.get("dir_fd") is None and Path(path) == server.folder:
+            raise FileNotFoundError(errno.ENOENT, "gone")
+        return real_open(path, flags, *args, **kwargs)
+
+    def job_folder(root: Path, job_id: str) -> int:
+        monkeypatch.setattr(os, "open", gone)
+        try:
+            return real_folder(root, job_id)
+        finally:
+            monkeypatch.setattr(os, "open", real_open)
+
+    monkeypatch.setattr(build_evidence, "_job_folder", job_folder)
+
+    assert _guided(server) == ("unknown", UNMET)
 
 
 def test_a_succeeded_build_whose_evidence_is_gone_is_unknown_never_met(server: Server) -> None:
     """Over 1 s: a build through a provider process; nightly."""
+    _at(server, "parts", CREDITED)
     job_id = _built(server)
+    assert _guided(server) == ("pass", [])
     (server.job_dir(job_id) / "step" / "product.step").unlink()
-    _at(server, "parts")
 
-    result, reason = _build_condition(server.call("flow.guide", {}))
-
-    assert result == "unknown"
-    assert reason == (
-        f"it reads build, and no build of the newest version {server.version} is credited: the build job {job_id} "
-        "is credited with no build: its output step/product.step isn't the file its receipt names"
-    )
+    assert _guided(server) == ("unknown", UNMET)
 
 
 def test_a_receipt_the_journal_records_no_succeeded_build_for_is_no_build(server: Server) -> None:
-    """A job directory with a whole build that no ``model.build`` job of the journal made, as a crash before the
-    journal's final write leaves one: no build is read from it."""
+    """Over 1 s: a direct build; nightly. A job directory with a whole build that no ``model.build`` job of the
+    journal made, as a crash before the journal's final write leaves one: no build is read from it."""
     opened = open_project(server.folder)
     assert isinstance(opened, Opened), opened
     done = build_version(opened, FakeKernel(), BuildCall(server.version, new_ulid()))
     assert isinstance(done, BuildDone) and not done.failed, done
     assert (done.job.folder / "receipt.json").is_file()
-    _at(server, "parts")
+    _at(server, "parts", CREDITED)
 
-    assert _build_condition(server.call("flow.guide", {})) == (
-        "unknown",
-        NO_BUILD.format(version=server.version),
-    )
+    assert _guided(server) == ("unknown", UNMET)
+
+
+def _store_lock(server: Server) -> Path:
+    opened = open_project(server.folder)
+    assert isinstance(opened, Opened), opened
+    site = handle_site(opened)
+    assert not isinstance(site, Finding), site
+    return site.store.common_dir / STORE_LOCK_FOLDER / f"{opened.project_id}{STORE_LOCK_SUFFIX}"
+
+
+def test_flow_advance_starts_the_job_service_before_it_takes_the_store_lock(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lazily started job service may take the store lock at its start, to remove a stale job directory, so
+    flow.advance reaches it before the move takes that lock, never inside it (review r1 P2 7)."""
+    _at(server, "parts", CREDITED)
+    lock = _store_lock(server)
+    free: list[bool] = []
+    real = Port.run
+
+    def run[T](self: Port, operation: Callable[[Any], T], /) -> T:
+        if not free:
+            with lock.open("a+b") as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    free.append(False)
+                else:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+                    free.append(True)
+        return real(self, operation)
+
+    monkeypatch.setattr(Port, "run", run)
+
+    advanced = server.call("flow.advance", {"op_id": new_ulid(), "to": "detail"})
+
+    assert advanced["status"] == "ok", advanced
+    assert free == [True]
 
 
 def test_a_build_at_concept_runs_and_no_reply_refuses_anything_for_a_condition(server: Server) -> None:

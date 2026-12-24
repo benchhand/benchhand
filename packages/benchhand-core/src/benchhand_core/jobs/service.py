@@ -39,7 +39,7 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntry, JobStatus, ProcessIdentity
 from benchhand_contracts.models.jobs.tools_schema import JobResult
@@ -530,6 +530,7 @@ class JobService:
     _asked = service_reads._asked
     list_jobs = service_reads.list_jobs
     own_row = service_reads.own_row
+    newest_attempts = service_reads.newest_attempts
 
     def result(self, job_id: str) -> Path:
         """The result file of a job that succeeded and wrote it. A file over ``RESULT_MAX_BYTES`` is refused with
@@ -576,6 +577,18 @@ class JobService:
         with self._locked():
             job, entry = self._asked(job_id)
             handle = _handle_of(job) if job is not None else _handle(entry)
+        kept = self.kept_of(entry)
+        # The handle names the kept file it was read from (data-model.md, JobHandle), in session and after a restart.
+        return JobResult(
+            job=handle.model_copy(update={"result_path": str(self._kept_path(job_id))}), result=kept
+        )
+
+    def kept_of(self, entry: JobJournalEntry) -> dict[str, Any]:
+        """The result the service kept for the job whose entry is ``entry``, judged by that entry alone, as
+        ``kept_result`` reads it: ``entry`` may be a committed row read from the journal, so nothing in memory
+        stands in for it. Raises what ``kept_result`` raises for a job that isn't finished or whose kept result is
+        over the cap or can't be read."""
+        job_id = entry.job_id
         if entry.status not in FINISHED_STATUSES:
             rerun = rerun_call(entry) if entry.status is JobStatus.interrupted else None
             raise NotFinalised(job_id, entry.status, rerun)
@@ -586,13 +599,9 @@ class JobService:
         try:
             if entry.result_path is None:
                 raise _Unreadable("wasn't written when the job finished")
-            kept = _kept_object(_kept_bytes(self._kept_path(job_id), job_id))
+            return _kept_object(_kept_bytes(self._kept_path(job_id), job_id))
         except _Unreadable as unreadable:
             raise ResultMissing(job_id, str(unreadable), _recovery_call(entry)) from None
-        # The handle names the kept file it was read from (data-model.md, JobHandle), in session and after a restart.
-        return JobResult(
-            job=handle.model_copy(update={"result_path": str(self._kept_path(job_id))}), result=kept
-        )
 
     report_progress = service_reads.report_progress
 

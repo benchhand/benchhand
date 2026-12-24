@@ -9,9 +9,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from benchhand_core.middleware import CallState, Envelope
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
-from benchhand_core.tools.build_facts import build_reader
+from benchhand_core.tools.build_facts import build_reader, open_jobs
 from benchhand_core.tools.flow_guide import flow_guide_body
 from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.flow_moves import flow_advance_body, flow_loop_back_body
@@ -32,8 +33,19 @@ loads the hybrid profile, and the flow-migration flag gates the tool."""
 
 def _flow_advance(inputs: RunInputs) -> ToolBody:
     """``flow.advance``: the stage moves along a transition whatever its conditions say (design-v8.7 §5 Flow graph),
-    on the project the run's session bound."""
-    return built_factory(lambda: flow_advance_body(inputs.session, build_reader(inputs.jobs)))(inputs)
+    on the project the run's session bound. The run's job service starts before the move takes the store lock, which
+    its start may take too, so the reply's build facts never wait for it."""
+
+    def made() -> ToolBody:
+        advance = flow_advance_body(inputs.session, build_reader(inputs.jobs))
+
+        def body(call: CallState) -> Envelope:
+            open_jobs(inputs.jobs)
+            return advance(call)
+
+        return body
+
+    return built_factory(made)(inputs)
 
 
 def _flow_loop_back(inputs: RunInputs) -> ToolBody:

@@ -461,6 +461,21 @@ def _row_at(connection: sqlite3.Connection, rowid: int) -> tuple[Any, ...]:
     ).fetchone()
 
 
+def _newest_of(connection: sqlite3.Connection, kind: str, argument: tuple[str, str], count: int) -> list[Any]:
+    """The rows of the newest ``count`` job ids, highest first, whose entry is of ``kind`` with ``argument``, a name
+    and its value, or whose entry isn't JSON, so that it may be one. The CASE reads an entry as JSON only once
+    ``json_valid`` takes it."""
+    name, value = argument
+    return connection.execute(
+        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
+        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs"
+        " WHERE CASE WHEN json_valid(entry)"
+        " THEN json_extract(entry, '$.kind') IS ? AND json_extract(entry, ?) IS ? ELSE 1 END"
+        " ORDER BY job_id DESC LIMIT ?",
+        (kind, f"$.arguments.{json.dumps(name)}", value, count),
+    ).fetchall()
+
+
 def _unfinished_rows(connection: sqlite3.Connection) -> list[tuple[Any, ...]]:
     return connection.execute(
         "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
@@ -772,6 +787,16 @@ class JobJournal:
             raise JournalError("the journal's connection is still inside a transaction")
         row = self._run(partial(_row, job_id=job_id))
         return None if row is None else _verified(row)
+
+    def newest_committed(
+        self, kind: str, argument: tuple[str, str], count: int
+    ) -> tuple[JobJournalEntry | UnverifiableEntry, ...]:
+        """The committed rows of the ``count`` highest job ids whose entry is of ``kind`` and whose starting call's
+        argument ``argument[0]`` is ``argument[1]``, highest first, each read as `reread` reads a row: never from the
+        queue, and writing nothing. A row whose entry isn't JSON may be one, so it is among them, unverifiable.
+        Raises `JournalError` when the read fails, `JournalUnavailable` when the journal is off."""
+        rows = self._run(partial(_newest_of, kind=kind, argument=argument, count=count))
+        return tuple(_verified(row) for row in rows)
 
     def prune(self) -> Pruning:
         """Delete the finished rows whose `finishedAt` is older than `journal_retention_days`, then the oldest

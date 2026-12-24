@@ -336,6 +336,7 @@ def test_a_flow_condition_over_build_reads_the_build_the_server_s_own_job_servic
 
     assert before == (
         "unknown",
-        f"it reads build, and no build of the newest version {version} is credited: none succeeded with its evidence",
+        f"it reads build, and no build of the newest version {version} is credited: the job journal holds no "
+        "model.build of it",
     )
     assert _build_condition(server) == ("fail", None)
