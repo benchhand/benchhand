@@ -48,14 +48,14 @@ import secrets
 import shutil
 import socket
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pygit2
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.job_owner_schema import JobOwnerRecord
-from benchhand_contracts.models.store.manifest_schema import VersionManifest
+from benchhand_contracts.models.store.manifest_schema import PartRevision, VersionManifest
 from benchhand_contracts.models.store.receipt_schema import BuildReceipt
 from pygit2.enums import FileMode
 
@@ -150,6 +150,8 @@ class Job:
     findings: tuple[Finding, ...] = ()
     project_id: str = ""
     """The project the version is of, as its manifest and the handle both name it."""
+    revisions: Mapping[str, PartRevision] = field(default_factory=dict)
+    """Each part's revision, as the version's manifest records it: the report's BOM rows name them."""
 
 
 class _Refused(Exception):
@@ -255,6 +257,7 @@ def _stage(
         (info.st_dev, info.st_ino),
         skipped,
         opened.project_id,
+        dict(manifest.parts),
     )
 
 

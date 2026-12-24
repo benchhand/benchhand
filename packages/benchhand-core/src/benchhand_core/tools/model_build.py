@@ -15,7 +15,7 @@ providers of the run's provider host, and reports the files it opens to its own 
 it ends, so the chain's finaliser stamps the job's result from it once (spec 011, FR-062).
 
 The job's output is a success report, the ``BuildPayload`` with the build's warnings, such as ``output.missing`` for
-the report and the viewer, when every part built. A part that failed, was cancelled or wasn't run makes it a failure
+the environment lock, when every part built and, for a version with an assembly, its assembly, viewer and report. A part that failed, was cancelled or wasn't run makes it a failure
 report: the same payload with an error per part that says why. A build stopped before any part was asked, such as
 ``build.version_unknown``, is a failure report of that finding alone. A cancel the job service accepts stops the
 build before its next kernel stage, and cancels the request of the stage in flight.

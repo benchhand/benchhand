@@ -186,7 +186,19 @@ def _cut_glbs() -> dict[str, bytes]:
         "with a JSON chunk past the end": glb[:12] + struct.pack("<II", len(glb), 0x4E4F534A) + glb[20:],
         "with a first chunk that isn't JSON": glb[:16] + struct.pack("<I", 0x004E4942) + glb[20:],
         "with a JSON chunk that isn't JSON": glb[:20] + b"x" * json_length + glb[20 + json_length :],
+        # PR #1199 review r1 (P1): the outer length is the file's own, and the binary chunk declares more than it holds
+        "with a binary chunk past the end": _with_bin_length(glb, json_length, 8),
+        "with a buffer past its binary chunk": _with_bin_length(glb, json_length, -8, outer=-8),
     }
+
+
+def _with_bin_length(glb: bytes, json_length: int, more: int, *, outer: int = 0) -> bytes:
+    """``glb`` with its binary chunk's declared length ``more`` bytes over its own, and ``outer`` bytes cut from its
+    end with the outer length declared to match, so only the chunk is wrong."""
+    at = 20 + json_length
+    length = int.from_bytes(glb[at : at + 4], "little")
+    body = glb[12:at] + struct.pack("<I", length + more) + glb[at + 4 : len(glb) + outer]
+    return glb[:8] + struct.pack("<I", 12 + len(body)) + body
 
 
 @pytest.mark.parametrize("glb", _cut_glbs().values(), ids=_cut_glbs().keys())
