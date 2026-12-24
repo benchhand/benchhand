@@ -1,0 +1,25 @@
+...@../../classes
+direction: right
+
+"flow_advance": {
+  class: document
+  label: "advance  «document»"
+  shape: sql_table
+  "op_id": "OpUlid" { constraint: "req" }
+  "to": "FlowName" { constraint: "req" }
+}
+"flow_advance__FlowAdvancePayload": {
+  class: owned
+  label: "FlowAdvancePayload  «type»"
+  shape: sql_table
+  "from": "FlowName" { constraint: "req" }
+  "stage": "FlowName" { constraint: "req" }
+  "conditions": "GuideCondition[]" { constraint: "req" }
+}
+"stub__flow_guide__GuideCondition": {
+  class: stub
+  label: "GuideCondition\n(flow/guide)"
+  link: "../guide/guidepayload.svg"
+}
+
+"flow_advance__FlowAdvancePayload"."conditions" -> "stub__flow_guide__GuideCondition": "conditions [0..*]" { class: association }

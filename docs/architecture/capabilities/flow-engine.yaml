@@ -271,20 +271,35 @@ tools:
   - name: flow.advance
     capability: flow-engine
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: flow/advance.schema.json
+    output: flow/advance.schema.json#/$defs/FlowAdvancePayload
     envelope: sync
     gate: none
     phase: 3
-    status: dropped
+    status: planned
     source:
-      kind: catalogue
-      ref: c7q.2, the stage CLI
-    implied_by:
-      - docs/design-plan.md#5-flow-engine-and-rules-d14
-    note: The owner dropped it on 2026-11-27 for flow.transition
-      (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The interpreter is the normal writer of
-      flow.stage; the prototype agent wrote it by hand.
+      kind: contract
+      ref: contracts/flow/advance.tsp#flowAdvanceTool
+    note: Moves [flow] stage in benchhand.toml along a transition out of the
+      current stage whatever its conditions say, as a one-path write; the reply
+      lists each condition (design-v8.7 §5 Flow graph; O3; M3.8; bead
+      bhn-ni4ib.38). It replaces flow.transition, which v8's advisory flow
+      retires.
+  - name: flow.loop_back
+    capability: flow-engine
+    access: write
+    input: flow/loop-back.schema.json
+    output: flow/loop-back.schema.json#/$defs/FlowLoopBackPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/flow/loop-back.tsp#flowLoopBackTool
+    note: Moves [flow] stage back to an earlier stage and writes a proposed
+      decision with the reason, in one write plan with a retry by op_id
+      (design-v8.7 §5 Flow graph, Loop back; O3; M3.8; bead bhn-ni4ib.38).
   - name: flow.transition
     capability: flow-engine
     access: write
@@ -293,13 +308,14 @@ tools:
     envelope: sync
     gate: none
     phase: 3
-    status: planned
+    status: dropped
     source:
       kind: contract
       ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
-    note: The one tool that moves the flow, flow.transition {to?, version?,
-      decision?, approval?, listing_sha256?}. Its request is
-      TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and FR-003).
+    note: v8's advisory flow (design-v8.7 §5 Flow graph; O3) has no gate to
+      pass, so flow.advance and flow.loop_back move the stage instead. Its
+      request was TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and
+      FR-003).
   - name: flow.gate_packet
     capability: gate-packet
     access: read

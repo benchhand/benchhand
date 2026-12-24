@@ -102,6 +102,14 @@ export interface GuideProjectPayload {
    * The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061)
    */
   open_gates: GateState[];
+  /**
+   * Each condition of each transition out of the current stage, as this call evaluated it. Absent for reference guidance
+   */
+  conditions?: GuideCondition[];
+  /**
+   * The form-check fidelity that the fidelity rule list gives the current stage. Absent for reference guidance
+   */
+  fidelity?: "F0" | "F1" | "F2" | "F3";
 }
 /**
  * Provisional: the state of one flow gate. The object is closed
@@ -119,6 +127,33 @@ export interface GateState {
    * The version the state is on, when there is one
    */
   version?: string;
+}
+/**
+ * One condition of a transition out of the current stage, as one call evaluated it (design-v8.7 §5 Flow graph). result is pass, fail, or unknown when the condition reads a fact the project doesn't have yet, such as build before a build of the newest version exists, or its evaluation gave no value; reason says why. A fail or unknown condition comes with a flow.condition_unmet warning and never refuses anything. The object is closed
+ */
+export interface GuideCondition {
+  /**
+   * The stage the transition leads to
+   */
+  to: string;
+  /**
+   * The condition's place in the flow it came from, /transitions/<n>/when/<m>: the project's flow.toml, or the shipped flow when flow.toml has no [[stages]]
+   */
+  pointer: string;
+  cel: string;
+  /**
+   * What the condition says while it fails or is unknown
+   */
+  message: string;
+  /**
+   * The action that meets it
+   */
+  next: string;
+  result: "pass" | "fail" | "unknown";
+  /**
+   * Why the result is unknown: the absent fact it reads, or that the evaluation gave no value
+   */
+  reason?: string;
 }
 /**
  * The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed

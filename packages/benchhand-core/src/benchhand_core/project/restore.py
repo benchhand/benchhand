@@ -84,6 +84,7 @@ __all__ = [
     "PATH_UNSUPPORTED",
     "RESULT_MAX_AGE_DAYS",
     "VERSION_UNKNOWN",
+    "process_umask",
     "restore_version",
 ]
 
@@ -278,7 +279,7 @@ def _planned(
 def _steps(captured: Captured, target: _Target) -> list[PlanStep] | Finding:
     """A step for each captured path whose blob differs from the version's, in path order, with paths relative to
     the project folder. A path of T's tree that T's manifest doesn't list is left alone."""
-    umask = _umask()
+    umask = process_umask()
     steps: list[PlanStep] = []
     for path, file in captured.files.items():
         step = _step(path.removeprefix(target.prefix), file, target, umask)
@@ -376,7 +377,7 @@ def _blob_entry(tree: pygit2.Tree, path: str) -> pygit2.Object | None:
     return None if entry.filemode not in (FileMode.BLOB, FileMode.BLOB_EXECUTABLE, FileMode.LINK) else entry
 
 
-def _umask() -> int:
+def process_umask() -> int:
     """The process umask. Python reads it only by setting it, so it is narrowed for that instant and put back."""
     current = os.umask(_NARROW_UMASK)
     os.umask(current)

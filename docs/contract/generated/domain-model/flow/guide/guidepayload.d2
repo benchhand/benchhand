@@ -4,6 +4,18 @@ direction: right
 "aggregate__flow_guide__GuidePayload": {
   class: aggregate
   label: "GuidePayload"
+  "flow_guide__GuideCondition": {
+    class: owned
+    label: "GuideCondition  «type»"
+    shape: sql_table
+    "to": "FlowName" { constraint: "req" }
+    "pointer": "string" { constraint: "req" }
+    "cel": "string" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+    "next": "string" { constraint: "req" }
+    "result": "enum pass|fail|unknown" { constraint: "req" }
+    "reason": "string"
+  }
   "flow_guide__GuideTool": {
     class: owned
     label: "GuideTool  «type»"
@@ -29,6 +41,8 @@ direction: right
     "steps": "string" { constraint: "req" }
     "tools": "GuideTool[]" { constraint: "req" }
     "open_gates": "gate-state[]" { constraint: "req" }
+    "conditions": "GuideCondition[]"
+    "fidelity": "enum F0|F1|F2|F3"
   }
   "flow_guide__GuideNoProjectPayload": {
     class: owned
@@ -51,4 +65,5 @@ direction: right
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideNoProjectPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."tools" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideTool": "tools [0..*]" { class: composition }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."open_gates" -> "stub__flow_gate_state": "open_gates [0..*]" { class: association }
+"aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."conditions" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideCondition": "conditions [0..*]" { class: composition }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideNoProjectPayload"."tools" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideTool": "tools [0..*]" { class: composition }
