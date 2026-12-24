@@ -2,10 +2,12 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The part cache's store, lookup and verification (design-v8.7 §9 Part cache, §14 M3.9; bead bhn-ni4ib.39).
+"""The part cache's store, lookup, verification and eviction (design-v8.7 §9 Part cache, §14 M3.9 and M3.10; beads
+bhn-ni4ib.39 and bhn-ni4ib.11).
 
 Entries are stored and read in a real repository's common dir, ``<C>/part-cache/<key>/``. A hit is used only when
-every byte it gives verifies against the sha256 and size its entry records; any mismatch is a miss, never credit."""
+every byte it gives verifies against the sha256 and size its entry records; any mismatch is a miss, never credit. A
+kill stops a forked store with ``SIGKILL`` at a named pause point (WB27, WB28)."""
 
 from __future__ import annotations
 
@@ -13,6 +15,8 @@ import dataclasses
 import hashlib
 import json
 import os
+import signal
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -21,18 +25,24 @@ import pygit2
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_core.kernel import reuse
 from benchhand_core.kernel.part_cache import (
     ENTRY_DAMAGED,
     CachedOutput,
+    Evicted,
     Hit,
     KernelResult,
     Miss,
     PartCache,
+    evict,
     lookup,
     store,
 )
 from benchhand_core.kernel.part_key import part_key
+from benchhand_core.project.faults import fault_hook
+from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.store import Store, find_store
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.inside import LinkedFolderError
 
 ENTRY = "https://benchhand.dev/contracts/store/part-cache-entry.schema.json"
@@ -61,12 +71,17 @@ def _document(**changes: Any) -> PartKeyDocument:
 
 
 def _result(
-    document: PartKeyDocument | None = None, *, valid: bool = True, step: bytes = STEP, glb: bytes = GLB
+    document: PartKeyDocument | None = None,
+    *,
+    valid: bool = True,
+    step: bytes = STEP,
+    glb: bytes = GLB,
+    measurements: bytes = MEASUREMENTS,
 ) -> KernelResult:
     return KernelResult(
         document=document or _document(),
         outputs=(CachedOutput("step", "part.step", step), CachedOutput("glb", "part.glb", glb)),
-        measurements=MEASUREMENTS,
+        measurements=measurements,
         readback_valid=valid,
         solids_match=True,
         version_commit=COMMIT,
@@ -233,7 +248,7 @@ def test_a_store_over_a_damaged_entry_replaces_it_and_over_a_sound_one_keeps_it(
     assert isinstance(replaced, Hit)
     assert replaced.outputs[0][1] == STEP
 
-    assert store(cache, _result(step=STEP + b"another build\n")).outcome == "kept"
+    assert store(cache, _result()).outcome == "kept"
     kept = lookup(cache, _document())
     assert isinstance(kept, Hit)
     assert kept.outputs[0][1] == STEP
@@ -332,3 +347,323 @@ def test_a_result_whose_outputs_arent_the_planned_roles_is_refused(cache: PartCa
 
     with pytest.raises(ValueError, match="holds the roles glb, step"):
         store(cache, missing_glb)
+
+
+OTHER: dict[str, Callable[[], KernelResult]] = {
+    "equal outputs and other measurements": lambda: _result(measurements=b'{"volume_mm3": 13.0}'),
+    "another STEP and equal measurements": lambda: _result(step=STEP + b"another build\n"),
+}
+
+
+@pytest.mark.parametrize("other", OTHER.values(), ids=OTHER.keys())
+def test_a_second_store_of_a_key_with_other_results_keeps_the_first_entry_and_marks_it_not_reusable(
+    cache: PartCache, other: Callable[[], KernelResult]
+) -> None:
+    key = store(cache, _result()).key
+
+    second = store(cache, other())
+
+    assert (second.key, second.outcome) == (key, "conflict")
+    entry = json.loads((cache.folder / key / "entry.json").read_bytes())
+    assert violations(ENTRY, entry) == []
+    assert entry["reusable"] is False
+    assert (cache.folder / key / "outputs/part.step").read_bytes() == STEP
+    assert (cache.folder / key / "measurements.json").read_bytes() == MEASUREMENTS
+    assert lookup(cache, _document()) == Miss()
+    assert store(cache, _result()).outcome == "kept"
+    assert lookup(cache, _document()) == Miss()
+    assert sorted(os.listdir(cache.folder)) == [key]
+
+
+def test_a_second_store_of_a_key_with_equal_results_keeps_the_first_entry_reusable(cache: PartCache) -> None:
+    key = store(cache, _result()).key
+    before = (cache.folder / key / "entry.json").read_bytes()
+
+    assert store(cache, _result()).outcome == "kept"
+
+    assert (cache.folder / key / "entry.json").read_bytes() == before
+    assert isinstance(lookup(cache, _document()), Hit)
+
+
+def _keyed(n: int, pn: str = "LMP-0004") -> PartKeyDocument:
+    """The key document of the ``n``-th version of ``pn``'s model."""
+    return _document(
+        pn=pn, request={**DOCUMENT["request"], "pn": pn}, files={f"parts/{pn}/model.py": f"{n:064x}"}
+    )
+
+
+def _aged(folder: Path, day: int) -> None:
+    """Record the entry of ``folder`` stored on day ``day`` of December 2026."""
+    _rewrite_entry(folder, _set("at", f"2026-12-{day:02d}T08:00:00.000Z"))
+
+
+def test_eviction_keeps_the_five_newest_entries_of_each_part_number(cache: PartCache) -> None:
+    keys = [store(cache, _result(_keyed(n))).key for n in range(7)]
+    for n, key in enumerate(keys):
+        _aged(cache.folder / key, 20 - n)  # the first stored is the newest: the order is by at
+    lone = store(cache, _result(_keyed(0, "LMP-0001"))).key
+    _aged(cache.folder / lone, 1)
+
+    assert evict(cache, ["LMP-0001"]) == Evicted()
+    evicted = evict(cache)
+
+    assert (evicted.count, evicted.entries) == (2, tuple(sorted(keys[5:])))
+    assert sorted(os.listdir(cache.folder)) == sorted([*keys[:5], lone])
+    assert all(isinstance(lookup(cache, _keyed(n)), Hit) for n in range(5))
+    assert evict(cache).count == 0
+
+
+def test_a_damaged_entry_is_evicted_whatever_its_age(cache: PartCache) -> None:
+    keys = [store(cache, _result(_keyed(n))).key for n in range(3)]
+    for n, key in enumerate(keys):
+        _aged(cache.folder / key, 10 + n)
+    _overwrite_step(cache.folder / keys[2])  # the newest
+    garbled = store(cache, _result(_keyed(0, "LMP-0001"))).key
+    _garble_entry(cache.folder / garbled)  # whose part number no longer reads
+
+    evicted = evict(cache, ["LMP-0004"])
+
+    assert (evicted.count, evicted.entries) == (2, tuple(sorted([keys[2], garbled])))
+    assert sorted(os.listdir(cache.folder)) == sorted(keys[:2])
+
+
+def _killed_store(
+    cache: PartCache, tmp_path: Path, point: str, run: Callable[[], object] | None = None
+) -> None:
+    """Run ``run``, by default a store of :func:`_result`, in a forked child and kill it with ``SIGKILL`` at the
+    pause point ``point``."""
+    pauses = tmp_path / f"pauses-{new_ulid()}"
+    pauses.mkdir()
+    pid = os.fork()
+    if pid == 0:  # the child: store, and leave without any of pytest's cleanup
+        try:
+            os.environ[PAUSE_DIR] = str(pauses)
+            os.environ[PAUSE_AT] = point
+            if run is None:
+                store(cache, _result())
+            else:
+                run()
+        finally:
+            os._exit(0)
+    ready = signal_file(pauses, point, "ready")
+    while not ready.exists():
+        done, _ = os.waitpid(pid, os.WNOHANG)
+        assert not done, f"the store left before {point}"
+        time.sleep(0.005)
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+
+
+def test_wb27_a_store_killed_before_its_rename_leaves_no_entry_and_gc_sweeps_its_folder(
+    cache: PartCache, tmp_path: Path
+) -> None:
+    _killed_store(cache, tmp_path, "cache.entry_written(LMP-0004)")
+    (left,) = os.listdir(cache.folder)
+    assert left.startswith(".store-")
+
+    assert lookup(cache, _document()) == Miss()
+    assert evict(cache, ["LMP-0004"]) == Evicted()  # a build's eviction sweeps nothing
+    key = store(cache, _result()).key
+    swept = evict(cache)
+
+    assert (swept.swept, swept.count) == ((left,), 0)
+    assert os.listdir(cache.folder) == [key]
+    assert isinstance(lookup(cache, _document()), Hit)
+
+
+def test_wb28_a_store_killed_after_its_rename_leaves_a_complete_entry(
+    cache: PartCache, tmp_path: Path
+) -> None:
+    _killed_store(cache, tmp_path, "cache.renamed(LMP-0004)")
+
+    found = lookup(cache, _document())
+
+    assert isinstance(found, Hit)
+    assert [data for _, data in found.outputs] == [STEP, GLB]
+    assert os.listdir(cache.folder) == [part_key(_document())]
+    assert evict(cache) == Evicted()
+
+
+def test_gc_leaves_the_temporary_folder_of_a_store_that_runs(cache: PartCache) -> None:
+    seen: list[Evicted] = []
+
+    def during(point: str) -> None:
+        if point == "cache.entry_written(LMP-0004)":
+            seen.append(evict(cache))
+
+    with fault_hook(during):
+        stored = store(cache, _result())
+
+    assert seen == [Evicted()]
+    assert stored.outcome == "stored"
+    assert isinstance(lookup(cache, _document()), Hit)
+
+
+def test_wb30_an_entry_evicted_while_a_lookup_reads_it_is_a_miss(cache: PartCache) -> None:
+    key = store(cache, _result()).key
+    seen: list[Evicted] = []
+
+    def during(point: str) -> None:
+        if point == "cache.reading(LMP-0004)":
+            seen.append(evict(cache, keep=0))
+
+    with fault_hook(during):
+        found = lookup(cache, _document())
+
+    assert seen == [Evicted((key,))]
+    assert isinstance(found, Miss)
+    assert found.finding is not None
+    assert found.finding.code == ENTRY_DAMAGED
+    assert os.listdir(cache.folder) == []
+
+
+OTHER_MEASUREMENTS = b'{"volume_mm3": 13.0}'
+
+
+def test_an_entry_marked_not_reusable_while_a_lookup_verifies_it_is_a_miss(cache: PartCache) -> None:
+    store(cache, _result())
+    seen: list[str] = []
+
+    def during(point: str) -> None:
+        if point == "cache.verifying(LMP-0004)":  # entry.json read reusable, its files not yet hashed
+            seen.append(store(cache, _result(measurements=OTHER_MEASUREMENTS)).outcome)
+
+    with fault_hook(during):
+        found = lookup(cache, _document())
+
+    assert seen == ["conflict"]
+    assert found == Miss()
+    assert lookup(cache, _document()) == Miss()
+
+
+def test_a_conflict_record_synced_before_a_lookups_final_reread_is_a_miss(
+    cache: PartCache, tmp_path: Path
+) -> None:
+    store(cache, _result())
+    other = _result(measurements=OTHER_MEASUREMENTS)
+    seen: list[str] = []
+
+    def during(point: str) -> None:
+        if point == "cache.rechecking(LMP-0004)":  # files verified, entry.json not yet read again
+            _killed_store(cache, tmp_path, "cache.conflict_pending(LMP-0004)", lambda: store(cache, other))
+            seen.append(point)
+
+    with fault_hook(during):
+        found = lookup(cache, _document())
+
+    assert seen == ["cache.rechecking(LMP-0004)"]
+    assert found == Miss()
+
+
+def test_a_conflict_marked_whole_while_a_lookup_reads_its_entry_again_is_a_miss(cache: PartCache) -> None:
+    store(cache, _result())
+    seen: list[str] = []
+
+    def during(point: str) -> None:
+        if point == "cache.rechecked(LMP-0004)":  # entry.json read again, the record not yet checked again
+            seen.append(store(cache, _result(measurements=OTHER_MEASUREMENTS)).outcome)
+
+    with fault_hook(during):
+        found = lookup(cache, _document())
+
+    assert seen == ["conflict"]
+    assert found == Miss()
+
+
+def test_a_store_killed_while_it_marks_a_conflict_leaves_a_miss_through_a_sweep_and_a_later_store(
+    cache: PartCache, tmp_path: Path
+) -> None:
+    key = store(cache, _result()).key
+    other = _result(measurements=OTHER_MEASUREMENTS)
+    _killed_store(cache, tmp_path, "cache.conflict_pending(LMP-0004)", lambda: store(cache, other))
+
+    assert lookup(cache, _document()) == Miss()
+    swept = evict(cache)  # the killed store's folder, which held its results
+    assert (swept.count, len(swept.swept), swept.failed) == (0, 1, ())
+    assert lookup(cache, _document()) == Miss()
+    assert store(cache, _result()).outcome == "kept"
+    assert lookup(cache, _document()) == Miss()
+
+    folder = cache.folder / key
+    assert json.loads((folder / "entry.json").read_bytes())["reusable"] is False
+    assert (folder / "outputs/part.step").read_bytes() == STEP
+    assert (folder / "measurements.json").read_bytes() == MEASUREMENTS
+    assert not (folder / ".conflict.json").exists()
+    assert os.listdir(cache.folder) == [key]
+
+
+def test_an_eviction_killed_after_its_first_unlink_leaves_a_plain_miss_and_a_folder_gc_sweeps(
+    cache: PartCache, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = store(cache, _result()).key
+    unlink = os.unlink
+
+    def run() -> None:  # in the child: pause once eviction removed its first file
+        def unlinked(*args: Any, **kwargs: Any) -> None:
+            unlink(*args, **kwargs)
+            pause("unlinked")
+
+        monkeypatch.setattr(os, "unlink", unlinked)
+        evict(cache, keep=0)
+
+    _killed_store(cache, tmp_path, "unlinked", run)
+
+    (left,) = os.listdir(cache.folder)
+    assert left.startswith(".evict-")
+    assert not (cache.folder / key).exists()
+    assert lookup(cache, _document()) == Miss()
+    assert evict(cache, ["LMP-0004"]) == Evicted(swept=(left,))
+    assert os.listdir(cache.folder) == []
+
+
+def test_a_damaged_entry_marked_not_reusable_is_evicted_and_spares_a_sound_older_one(
+    cache: PartCache,
+) -> None:
+    keys = [store(cache, _result(_keyed(n))).key for n in range(6)]
+    for n, key in enumerate(keys):
+        _aged(cache.folder / key, 10 + n)
+    assert store(cache, _result(_keyed(5), measurements=OTHER_MEASUREMENTS)).outcome == "conflict"
+    _remove_step(cache.folder / keys[5])  # the newest
+
+    evicted = evict(cache, ["LMP-0004"])
+
+    assert evicted.entries == (keys[5],)
+    assert sorted(os.listdir(cache.folder)) == sorted(keys[:5])
+
+
+@pytest.mark.parametrize(
+    "at", ["2026-12-31T23:59:60.000Z", "2026-02-30T08:00:00.000Z"], ids=["a leap second", "30 February"]
+)
+def test_an_entry_whose_at_names_no_instant_is_evicted_as_damaged_and_never_stops_a_build(
+    cache: PartCache, at: str
+) -> None:
+    keys = [store(cache, _result(_keyed(n))).key for n in range(2)]
+    _rewrite_entry(cache.folder / keys[0], _set("at", at))
+    assert violations(ENTRY, json.loads((cache.folder / keys[0] / "entry.json").read_bytes())) == []
+
+    assert reuse.evicted(cache, ["LMP-0004"]) is None  # the build's eviction
+
+    assert os.listdir(cache.folder) == [keys[1]]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root removes a file from a folder it may not write")
+def test_an_eviction_that_cant_remove_a_folder_whole_counts_what_left_the_key_and_reports_the_rest(
+    cache: PartCache,
+) -> None:
+    key = store(cache, _result()).key
+    (cache.folder / key / "outputs").chmod(0o500)
+    try:
+        evicted = evict(cache, keep=0)
+        (hidden,) = os.listdir(cache.folder)
+        failed = reuse.evicted(cache, ["LMP-0004"])
+    finally:
+        for each in cache.folder.glob("*/outputs"):
+            each.chmod(0o700)
+
+    assert hidden.startswith(".evict-")
+    assert evicted == Evicted(entries=(key,), failed=(hidden,))
+    assert lookup(cache, _document()) == Miss()
+    assert failed is not None
+    assert (failed.code, failed.severity.value) == ("cache.evict_failed", "warning")
+    assert evict(cache, ["LMP-0004"]) == Evicted(swept=(hidden,))
+    assert os.listdir(cache.folder) == []

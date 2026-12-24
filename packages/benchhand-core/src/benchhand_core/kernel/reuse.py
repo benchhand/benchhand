@@ -20,9 +20,12 @@ doesn't satisfy, or can't be shown to, refuses the part, hit or miss. Then
 - a miss is built, and :func:`stored` stores what its kernel gave once the host verified it: every role of its key
   document and its build record, which must validate against ``record/part-build`` as its raw JSON, name the part,
   list exactly the STEP, GLB and manufacturing STEP the host verified, and read back valid with the solids the
-  request declared. A store that fails is ``cache.store_failed`` (warning), and the build goes on. A part whose
+  request declared. A store that fails is ``cache.store_failed`` (warning), and the build goes on. A store that finds
+  the key's entry holding other outputs or measurements is ``cache.store_conflict`` (warning): the entry is kept,
+  marked not reusable, and this build uses its own results [C-41]. A part whose
   staged inputs changed while its kernel built it (:func:`source_changed`) is ``cache.source_changed`` (warning) and
-  is stored under no key.
+  is stored under no key. Once every stage ran, :func:`evicted` evicts the entries of each part number the build
+  stored past the newest five (design-v8.7 §9 Eviction).
 
 No process plugin runs in a build job yet, so the key holds no plugin and no plugin role, and an entry holds the
 kernel's results alone; a part with a ``[[load_case]]`` or of the ``sheet`` process has no key, as no solver or sheet
@@ -58,6 +61,7 @@ from benchhand_core.kernel.part_cache import (
     Hit,
     KernelResult,
     PartCache,
+    evict,
     store,
 )
 from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, KeyInputs, key_document, part_key
@@ -72,12 +76,15 @@ from benchhand_core.storage.lock import StorageBusyError
 
 __all__ = [
     "CODE_DISTRIBUTION",
+    "EVICT_FAILED",
     "RECORD_ROLE",
     "SOURCE_CHANGED",
+    "STORE_CONFLICT",
     "STORE_FAILED",
     "PartReuse",
     "Reused",
     "bound_key",
+    "evicted",
     "header_refusal",
     "part_reuse",
     "place",
@@ -92,6 +99,8 @@ CODE_DISTRIBUTION: Final = "benchhand-kernel"
 CORE_DISTRIBUTION: Final = "benchhand-core"
 """The distribution of the core, which writes the request and converts the results: its version is keyed."""
 STORE_FAILED: Final = "cache.store_failed"
+STORE_CONFLICT: Final = "cache.store_conflict"
+EVICT_FAILED: Final = "cache.evict_failed"
 SOURCE_CHANGED: Final = "cache.source_changed"
 RECORD_ROLE: Final = "part-build"
 """The role the kernel lists a part's build record under: the entry's ``measurements.json``."""
@@ -323,13 +332,44 @@ def stored(
     outputs = [CachedOutput(role, Path(files[role].name).name, files[role].data) for role in document.outputs]
     result = KernelResult(document, outputs, record.data, True, True, *made_by)
     try:
-        store(cache, result)
+        outcome = store(cache, result).outcome
     except (OSError, StorageBusyError, ValueError) as failure:
         message = (
             f"{document.pn} built, but its part-cache entry couldn't be stored ({type(failure).__name__}), "
             "so a later build builds it again"
         )
         return warning(STORE_FAILED, "part-cache", message, subject=document.pn)
+    if outcome == "conflict":
+        message = (
+            f"{document.pn} built, and its key's part-cache entry, stored first by another build, holds other "
+            "outputs or measurements: that entry is kept and marked not reusable, so a later build builds the "
+            "part, and this build uses its own results"
+        )
+        return warning(STORE_CONFLICT, f"part-cache/{part_key(document)}", message, subject=document.pn)
+    return None
+
+
+def evicted(cache: PartCache, pns: Collection[str]) -> Finding | None:
+    """Evict the entries of each of ``pns``, the part numbers a build stored, past the newest five, and each
+    damaged one (:func:`~benchhand_core.kernel.part_cache.evict`). ``cache.evict_failed`` (warning) when the
+    eviction fails, or leaves a folder it couldn't remove whole: the cache holds more until a later eviction, and
+    the build goes on."""
+    if not pns:
+        return None
+    try:
+        failed = evict(cache, pns).failed
+    except (OSError, StorageBusyError) as failure:
+        message = (
+            f"the part cache's entries of {', '.join(sorted(pns))} couldn't be evicted "
+            f"({type(failure).__name__}), so it holds more than five of a part number until the next eviction"
+        )
+        return warning(EVICT_FAILED, "part-cache", message)
+    if failed:
+        message = (
+            f"the part cache's eviction of {', '.join(sorted(pns))} couldn't remove {', '.join(failed)} whole, "
+            "so the cache holds those bytes until a later eviction removes them"
+        )
+        return warning(EVICT_FAILED, "part-cache", message)
     return None
 
 
