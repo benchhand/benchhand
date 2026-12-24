@@ -17,11 +17,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentExportInput,
     CadAppDocumentExportOutput,
 )
+from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_core.freecad.document_tree import (
     BOUND_BOX_TOLERANCE_MM,
     DocumentTreeError,
+    MeasuredSolids,
     bound_boxes_agree,
     expected_document_tree,
+    measured_solids,
 )
 from benchhand_core.kernel.scene import Built, build_scene
 
@@ -522,3 +525,83 @@ def test_a_scene_that_refers_to_what_it_doesnt_list_or_turns_about_no_axis_has_n
 ) -> None:
     with pytest.raises(DocumentTreeError, match=mentions):
         structure(scene(**change), SOLIDS)
+
+
+SHIFTED_POSE = [1.0, 0.0, 0.0, 50.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+
+def build_record(
+    pn: str, solids: int, per_solid: list[dict[str, Any]] | None, **readback: bool
+) -> PartBuildRecord:
+    """A part's build record of ``solids`` solids, with the kernel's ``per_solid`` measures or none, and a
+    read-back that is valid with the declared solids unless ``readback`` says otherwise."""
+    metrics: dict[str, Any] = {
+        "volume_mm3": 1000.0,
+        "solids": solids,
+        "faces": 6,
+        "bounds_mm": {"min": [0.0, 0.0, 0.0], "max": [10.0, 10.0, 15.0]},
+    }
+    if per_solid is not None:
+        metrics["per_solid"] = per_solid
+    return PartBuildRecord.model_validate(
+        {
+            "pn": pn,
+            "kernel": {"name": "cadquery", "version": "2.5.2"},
+            "outputs": [{"path": f"parts/{pn}.glb", "sha256": "0" * 64}],
+            "metrics": metrics,
+            "readback": {"valid": True, "solids_match": True, "agreement": "agree"} | readback,
+            "glb": {"faces": 6, "edges_node": 1},
+            "warnings": [],
+        }
+    )
+
+
+def test_the_build_records_give_each_solid_its_box_and_pose_so_the_tree_checks_the_geometry() -> None:
+    """bhn-hdcaj.35: the kernel's ``per_solid`` of each record is what the tree takes, and the tree has a box on
+    every solid, so it isn't ``structure_only``."""
+    records = {
+        "LMP-0001": build_record(
+            "LMP-0001", 2, [{"bounds_mm": BOX, "pose": IDENTITY}, {"bounds_mm": RAISED, "pose": SHIFTED_POSE}]
+        ),
+        "LMP-0004": build_record("LMP-0004", 1, [{"bounds_mm": BOX, "pose": IDENTITY}]),
+    }
+
+    measured = measured_solids(records)
+    tree = expected_document_tree(scene(), *measured)
+
+    assert measured == MeasuredSolids(
+        {"LMP-0001": 2, "LMP-0004": 1},
+        {"LMP-0001": [IDENTITY, SHIFTED_POSE], "LMP-0004": [IDENTITY]},
+        {"LMP-0001": [BOX, RAISED], "LMP-0004": [BOX]},
+    )
+    assert solid_boxes(tree) == {"LMP-0001 solid 1": BOX, "LMP-0001 solid 2": RAISED, "LMP-0004 solid": BOX}
+    assert solid_placements(tree)["LMP-0001 solid 2"] == SHIFTED_POSE
+
+
+@pytest.mark.parametrize(
+    ("record", "reason"),
+    [
+        (build_record("LMP-0001", 1, None), "measures no solid"),
+        (build_record("LMP-0001", 2, [{"bounds_mm": BOX, "pose": IDENTITY}]), "has 2 solids and measures 1"),
+        (build_record("LMP-0004", 1, [{"bounds_mm": BOX, "pose": IDENTITY}]), "is the record of LMP-0004"),
+    ],
+    ids=["older-provider", "count-differs", "another-part"],
+)
+def test_a_record_without_a_measure_for_each_of_its_solids_gives_no_measured_solids(
+    record: PartBuildRecord, reason: str
+) -> None:
+    """A record from a provider before protocol 2.11.0, one whose measures don't number its solids, or another
+    part's, gives no boxes, so no tree stands in for one that checks the geometry."""
+    with pytest.raises(DocumentTreeError, match=reason):
+        measured_solids({"LMP-0001": record})
+
+
+@pytest.mark.parametrize("failed", ["valid", "solids_match"])
+def test_a_record_whose_readback_failed_gives_no_measured_solids(failed: str) -> None:
+    """A read-back that isn't valid, or found other than the solids the build required, measured a STEP that isn't
+    the part: its one box would make a tree that a one-solid document of a two-solid part matches. Cache reuse
+    refuses the same record (``keys.stands_in``)."""
+    record = build_record("LMP-0001", 1, [{"bounds_mm": BOX, "pose": IDENTITY}], **{failed: False})
+
+    with pytest.raises(DocumentTreeError, match="read-back"):
+        measured_solids({"LMP-0001": record})

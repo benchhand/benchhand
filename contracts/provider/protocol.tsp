@@ -45,6 +45,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.11.0",
+      note: """
+        `provider/protocol.schema.json` 2.11.0 has `kernel/build` measure each solid of a part (design-v8.7 §22, O26; bead `bhn-hdcaj.35`). The `PartBuildRecord` that a passing part's `record` names is `record/part-build` 0.3.0, and its `metrics.per_solid` holds one entry for each solid of the STEP file the kernel wrote, in the order OCC's reader gives them: the box of the solid's geometry in the part's frame, in mm, and its pose, a 4×4 row-major matrix. Both kernels measure it from the written file, so the core's expected document tree (M4.18) holds a box for every solid that is independent of FreeCAD's readback, and no longer only its structure. The schema of the hook bodies is unchanged and the wire protocol version stays 1. A part of more than 1,000 solids has no `per_solid`.\n
+        Migration note: a request or result that 2.9.0 accepted still validates. A record from a kernel provider before 2.11.0 has no `per_solid`, and the core builds no expected tree that checks the geometry from it: rebuild the part with a 2.11.0 provider.
+        """,
+    },
+    #{
       version: "2.10.0",
       note: """
         `provider/protocol.schema.json` 2.10.0 gives `SolverMeshOutput` the optional `quality`, a `SolverMeshQuality` of the volume elements' mean ratio, its `worst` and its `mean`, each from 0 to 1 (design-v8.7 §6 Static analysis; M3.15, bead `bhn-ni4ib.16`). `solver-calculix` serves `solver/mesh` and reports it, so two runs of one request can be compared by their counts, groups and quality. `SolverMeshInput`'s description names the two other refusals of a run, `fea.mesh_failed` for a mesh gmsh refuses and `fea.load_unapplied` for a loaded group on whose faces no volume element has a face, each a `fail` with no `output`, that a feature with a witness on no face or on several resolves to none, and that the provider refuses an output path that resolves to an input or to the other output.
@@ -187,7 +194,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.10.0")
+@extension("x-version", "2.11.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

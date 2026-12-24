@@ -163,6 +163,45 @@ def bounds_of(shape: Any) -> Bounds:
     return (low.X(), low.Y(), low.Z()), (high.X(), high.Y(), high.Z())
 
 
+@dataclass(frozen=True)
+class SolidMeasure:
+    """One solid of a shape: the box of its geometry, ``[xmin, ymin, zmin, xmax, ymax, zmax]`` in mm in the shape's
+    frame, and its location there as a 4×4 row-major matrix."""
+
+    bounds_mm: tuple[float, ...]
+    pose: tuple[float, ...]
+
+
+def geometry_bounds_of(shape: Any) -> tuple[float, ...]:
+    """The box of ``shape``'s geometry alone, ``[xmin, ymin, zmin, xmax, ymax, zmax]`` in mm: no triangulation and
+    no shape tolerance, as FreeCAD's ``optimalBoundingBox(False, False)`` reads it, so a mesh made of the shape
+    since doesn't move it."""
+    from OCP.Bnd import Bnd_Box  # noqa: PLC0415
+    from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
+
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    low, high = box.CornerMin(), box.CornerMax()
+    return (low.X(), low.Y(), low.Z(), high.X(), high.Y(), high.Z())
+
+
+def pose_of(shape: Any) -> tuple[float, ...]:
+    """``shape``'s location as a 4×4 row-major matrix."""
+    moved = shape.Location().Transformation()
+    rows = [moved.Value(row, column) for row in (1, 2, 3) for column in (1, 2, 3, 4)]
+    return (*rows, 0.0, 0.0, 0.0, 1.0)
+
+
+def solid_measures(shape: Any) -> tuple[SolidMeasure, ...]:
+    """Each solid of ``shape``, in the order ``TopExp.MapShapes_s`` gives them (FreeCAD's ``Shape.Solids`` order):
+    its geometry's box and its pose."""
+    from OCP.TopAbs import TopAbs_SOLID  # noqa: PLC0415
+
+    found = _sub_shapes(shape, TopAbs_SOLID)
+    solids = [found.FindKey(number) for number in range(1, found.Extent() + 1)]
+    return tuple(SolidMeasure(geometry_bounds_of(solid), pose_of(solid)) for solid in solids)
+
+
 def mass_of(shape: Any) -> Mass:
     """The volume of ``shape`` and its centre of mass."""
     from OCP.BRepGProp import BRepGProp  # noqa: PLC0415

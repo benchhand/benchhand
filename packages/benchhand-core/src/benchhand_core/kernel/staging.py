@@ -30,7 +30,9 @@ build made, so a failed build leaves nothing and no ``build.json``; a folder tha
 left alone, because that is the publication point (FR-071). No provider writes into the record, staging or
 ``.benchhand/sealed/`` (FR-055): this module is the only writer of a staged build.
 
-The host fills in each record's ``part_key``. It checks that the record names the staged outputs it was given, each
+The host fills in each record's ``part_key``. It reads the record as strict JSON that the published
+``record/part-build`` schema accepts before the model reads it, so a boolean in a number's place or an explicit null
+is refused, not coerced or dropped. It checks that the record names the staged outputs it was given, each
 with its sha256, and refuses one that doesn't, or whose report passes its byte bound. The record is written as
 canonical JSON (RFC 8785), so the same inputs give the same record bytes whatever the worker count and whether the
 part was built or reused (FR-019). ``build.json`` keeps its job id and completion time, which differ between jobs,
@@ -50,11 +52,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Final
 
+from benchhand_contracts import violations
 from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from pydantic import ValidationError
 
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.middleware.parse import ArgumentBounds, ArgumentsRefused, parse_arguments
 from benchhand_core.providers.artifacts import VerifiedArtifact, relative_parts
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.kernel_reply import KERNEL_REPLY_TOO_LARGE, MAX_FILE_BYTES
@@ -68,6 +72,9 @@ KERNEL_RECORD_REFUSED = "kernel.record_refused"
 
 REPORT_MAX_BYTES: Final = 102_400
 """The most bytes of a record's ``report``, as canonical JSON (``PartBuildRecord``, ``x-max-bytes``)."""
+RECORD_SCHEMA: Final = "https://benchhand.dev/contracts/record/part-build.schema.json"
+_RECORD_BOUNDS: Final = ArgumentBounds(max_bytes=MAX_FILE_BYTES, max_depth=64)
+"""A record is read as strict JSON within the kernel's bound of one file and 64 levels deep."""
 
 STEP, GLB, MANUFACTURE_STEP, PART_BUILD = "step", "glb", "manufacture-step", "part-build"
 PRODUCT_STEP, SCENE_STEP, PRODUCT_GLB, SCENE_GLB = "product-step", "scene-step", "product-glb", "scene-glb"
@@ -262,16 +269,28 @@ def part_output_paths(pn: str, *, manufacture: bool = False) -> tuple[str, ...]:
     return tuple(_part_paths(pn, roles).values())
 
 
+def _parsed_record(part: BuiltPart) -> PartBuildRecord:
+    """The part's record, once its bytes are strict JSON that the published ``record/part-build`` schema accepts,
+    read with no coercion. The schema refuses what the model would coerce or drop: a boolean where a number goes,
+    such as in a solid's box or pose, and an explicit null where a field may only be absent."""
+    raw = part.artifacts[PART_BUILD].data
+    refused = KernelStagingError(KERNEL_RECORD_REFUSED, f"the record of {part.pn} breaks its contract")
+    try:
+        value = parse_arguments(raw, _RECORD_BOUNDS)
+    except ArgumentsRefused as error:
+        raise refused from error
+    if violations(RECORD_SCHEMA, value):
+        raise refused
+    try:
+        return PartBuildRecord.model_validate_json(raw, strict=True)
+    except ValidationError as error:
+        raise refused from error
+
+
 def _record(part: BuiltPart, paths: Mapping[str, str]) -> bytes:
     """The part's record as canonical JSON, with the host's part key, once it is checked to name the staged
     outputs."""
-    raw = part.artifacts[PART_BUILD].data
-    try:
-        record = PartBuildRecord.model_validate_json(raw)
-    except ValidationError as error:
-        raise KernelStagingError(
-            KERNEL_RECORD_REFUSED, f"the record of {part.pn} breaks its contract"
-        ) from error
+    record = _parsed_record(part)
     if record.pn != part.pn:
         raise KernelStagingError(KERNEL_RECORD_REFUSED, f"the record of {part.pn} names the part {record.pn}")
     listed = {output.path: output.sha256 for output in record.outputs}

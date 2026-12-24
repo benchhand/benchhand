@@ -315,6 +315,52 @@ def test_a_part_with_a_record_that_breaks_its_contract_is_refused(layout: Projec
     assert raised.value.code == KERNEL_RECORD_REFUSED
 
 
+IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+BOX = [0.0, 0.0, 0.0, 20.0, 10.0, 6.0]
+
+
+def measured_part(**measured: Any) -> BuiltPart:
+    """``LMP-0001`` with its record's ``metrics`` holding ``measured`` as well: its one solid's ``per_solid``."""
+    metrics = record_document("LMP-0001", b"", b"")["metrics"] | measured
+    return built_part("LMP-0001", metrics=metrics)
+
+
+@pytest.mark.parametrize(
+    "per_solid",
+    [
+        [{"bounds_mm": [0, 0, 0, True, 10, 6], "pose": IDENTITY}],
+        [{"bounds_mm": BOX, "pose": [True, *IDENTITY[1:]]}],
+        None,
+    ],
+    ids=["bool-in-box", "bool-in-pose", "explicit-null"],
+)
+def test_a_record_the_published_schema_refuses_is_refused_and_stages_nothing(
+    layout: ProjectLayout, per_solid: Any
+) -> None:
+    """The generated model would read ``true`` as 1.0 and drop an explicit null; the published schema refuses
+    both, so the record is refused before the model reads it, and no coordinate a provider bug wrote is staged."""
+    with pytest.raises(KernelStagingError, match="breaks its contract") as raised:
+        stage_build(layout, "build-01", contents(measured_part(per_solid=per_solid)))
+
+    assert raised.value.code == KERNEL_RECORD_REFUSED
+    assert not layout.staging.exists()
+
+
+def test_a_record_with_each_solids_box_and_pose_or_without_them_stages(layout: ProjectLayout) -> None:
+    """The schema check refuses no record it accepts: one that measures its solid stages with the measure, and one
+    that leaves ``per_solid`` out, as a kernel provider before protocol 2.11.0 does, stages without it."""
+    per_solid = [{"bounds_mm": BOX, "pose": IDENTITY}]
+    stage_build(layout, "build-01", contents(measured_part(per_solid=per_solid)), completed_at=FIXED)
+    stage_build(layout, "build-02", contents(measured_part()), completed_at=FIXED)
+
+    staged = [
+        json.loads((layout.staged_build(job) / "build" / "parts/LMP-0001.build.json").read_bytes())["metrics"]
+        for job in ("build-01", "build-02")
+    ]
+    assert staged[0]["per_solid"] == per_solid
+    assert "per_solid" not in staged[1]
+
+
 def test_a_part_built_twice_or_missing_an_artifact_is_refused(layout: ProjectLayout) -> None:
     part = built_part("LMP-0001")
     short = BuiltPart(
