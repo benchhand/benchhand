@@ -556,7 +556,7 @@ export type SolverVec31 = [number, number, number];
  */
 export type SolverVec32 = [number, number, number];
 /**
- * fea.load_mismatch: a force's resultant or the reaction is off, a force is too small to check, or a nonzero force moved nothing
+ * fea.load_mismatch: what ccx took of a force or the reaction is off, a force is too small for ccx's printed total to check, or a nonzero force moved nothing
  */
 export type SolverSolveCode = "fea.load_mismatch";
 /**
@@ -4651,7 +4651,8 @@ export interface SolverDensityOutput {
  * physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from
  * the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the
  * reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that
- * aren't of this deck: of another mesh, material, load, step or increment, cut short, or with a node twice.
+ * aren't of this deck: of another mesh, material, load, step or increment, with any result block of another
+ * increment than the rest, cut short, or with a node twice.
  * It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that
  * names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the
  * mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of
@@ -4688,7 +4689,7 @@ export interface SolverSolveInput {
    */
   forces: [SolverSolveForce, ...SolverSolveForce[]];
   /**
-   * The distance in mm from the faces of the held and loaded groups, each measured by its own curved surface, within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5
+   * The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound
    */
   excludeMm: number;
 }
@@ -4738,7 +4739,7 @@ export interface SolverSolveOutput {
    */
   maxVonMisesMpa?: number;
   /**
-   * The nodes farther than `excludeMm` from every face of the held and loaded groups
+   * The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)
    */
   nodesOutsideZone: number;
 }

@@ -6,12 +6,16 @@
 not read (design-v8.7 §6 Static analysis: the zone keeps its size in millimetres, because a fully held face gives a
 stress singularity at its edge that never converges).
 
-A node's distance from the zone's faces is its distance from the nearest of the flat triangles that stand for them
-(``deck.face_triangles``): a linear face itself, and a second-order face as triangles through points of its own
-curved surface, its six nodes among them, so every node of a face is in its zone. A node at ``excludeMm`` or nearer
-is in the zone. The triangles are kept in a bounding-box tree, each box grown by ``excludeMm``, whose size depends
-only on the number of triangles: a node is measured only against the triangles of the leaves whose boxes hold it,
-and a triangle whose bounding sphere settles the question is not measured at all.
+The faces are measured by flat triangles (``deck.face_triangles``): a linear face itself, and a second-order face as
+triangles through points of its own curved surface, its six nodes among them, each with a bound on how far any of
+its points lies from that surface (``deck.chord_bound``). A node is in the zone when it lies within ``excludeMm`` of
+a triangle's corner, a point of the surface, or within ``excludeMm`` less the triangle's bound of the triangle
+itself. Either way the surface is within ``excludeMm`` of the node, so a node the surface puts outside the zone is
+always kept: the zone can be smaller than the true one, by at most twice the bound, never larger. Every node of a
+face is in its zone, and a flat face's triangles have no bound to take off. A node at the distance or nearer is in
+the zone. The triangles are kept in a bounding-box tree, each box grown by ``excludeMm``, whose size depends only on
+the number of triangles: a node is measured only against the triangles of the leaves whose boxes hold it, and a
+triangle whose bounding sphere settles the question is not measured at all.
 """
 
 from __future__ import annotations
@@ -61,14 +65,15 @@ def distance_squared(p: Vec, a: Vec, b: Vec, c: Vec) -> float:
 @dataclass(frozen=True, slots=True)
 class _Triangle:
     corners: tuple[Vec, Vec, Vec]
+    bound: float
     centre: Vec
     radius: float
 
 
-def _triangle(corners: tuple[Vec, Vec, Vec]) -> _Triangle:
+def _triangle(corners: tuple[Vec, Vec, Vec], bound: float) -> _Triangle:
     centre = tuple(math.fsum(point[i] for point in corners) / 3 for i in range(3))
     radius = max(math.dist(centre, point) for point in corners)
-    return _Triangle(corners, (centre[0], centre[1], centre[2]), radius)
+    return _Triangle(corners, bound, (centre[0], centre[1], centre[2]), radius)
 
 
 LEAF = 8
@@ -110,21 +115,26 @@ def _tree(triangles: list[_Triangle], distance: float) -> _Box:
 
 
 class Zone:
-    """The points within ``distance`` of any of ``triangles``."""
+    """The points within ``distance`` of a corner of any of ``triangles``, each given with its bound, or within
+    ``distance`` less that bound of the triangle itself."""
 
-    def __init__(self, triangles: Iterable[tuple[Vec, Vec, Vec]], distance: float) -> None:
+    def __init__(self, triangles: Iterable[tuple[tuple[Vec, Vec, Vec], float]], distance: float) -> None:
         self._distance = distance
-        self._squared = distance * distance
-        found = [_triangle(corners) for corners in triangles]
+        found = [_triangle(corners, bound) for corners, bound in triangles]
         self._root = _tree(found, distance) if found else None
 
     def _near(self, point: Vec, triangle: _Triangle) -> bool:
         centre = math.dist(point, triangle.centre)
         if centre - triangle.radius > self._distance:
             return False
-        if centre + triangle.radius <= self._distance:
+        if any(math.dist(point, corner) <= self._distance for corner in triangle.corners):
             return True
-        return distance_squared(point, *triangle.corners) <= self._squared
+        reach = self._distance - triangle.bound
+        if reach < 0:
+            return False
+        if centre + triangle.radius <= reach:
+            return True
+        return distance_squared(point, *triangle.corners) <= reach * reach
 
     def holds(self, point: Vec) -> bool:
         """Whether ``point`` lies within the zone's distance of one of its triangles."""

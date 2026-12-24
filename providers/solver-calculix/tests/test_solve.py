@@ -276,6 +276,60 @@ def test_a_curved_second_order_face_gets_its_consistent_nodal_loads_and_keeps_it
     assert output["maxVonMisesMpa"] == 4.0
 
 
+def _midpoint(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
+    return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
+
+
+ON_THE_CHORD = (0.125, 0.25, -0.015625)
+"""A point of the first strip's flat triangles on the patch z = -u²/2, the chord z = -u/8, but more than 2 µm from
+the patch itself: within 2 µm of it in x, the patch is over 7.5 µm away in z."""
+INNER = {11: ON_THE_CHORD, 12: (0.2, 0.3, -0.3), 13: (0.15, 0.4, -0.3), 14: (0.25, 0.35, -0.2)}
+INNER_MIDS = {15: (11, 12), 16: (12, 13), 17: (13, 11), 18: (14, 11), 19: (14, 13), 20: (14, 12)}
+BULGING = {
+    1: (0.0, 0.0, 0.0),
+    2: (1.0, 0.0, -0.5),
+    3: (0.0, 1.0, 0.0),
+    4: (0.3, 0.3, -1.0),
+    5: (0.5, 0.0, -0.125),
+    6: (0.5, 0.5, -0.125),
+    7: (0.0, 0.5, 0.0),
+    8: (0.15, 0.15, -0.5),
+    9: (0.15, 0.65, -0.5),
+    10: (0.65, 0.15, -0.75),
+    **INNER,
+    **{node: _midpoint(INNER[a], INNER[b]) for node, (a, b) in INNER_MIDS.items()},
+}
+"""``CURVED`` with its patch bent the other way, z = -u²/2, so that its flat triangles lie inside the volume, and a
+second tetrahedron, element 12, inside the first, whose corner node 11 is ``ON_THE_CHORD``, 0.11 mm from the held
+face."""
+BULGING_MESH = Mesh(
+    BULGING,
+    [[11, *range(1, 11)], [12, *range(11, 21)]],
+    11,
+    {1: ([2], [[1, 1, 2, 3, 5, 6, 7]]), 2: ([1], [[2, 1, 3, 4, 7, 9, 8]])},
+)
+
+
+def test_a_node_on_a_curved_face_s_flat_triangles_but_outside_the_zone_of_its_surface_has_its_stress_read(
+    setup: tuple[Kit, Path, Path],
+) -> None:
+    """The review's patch: with a 2 µm zone, node 11 lies on the flat triangles that stand for the loaded face, but
+    farther than 2 µm from the face, so its 100 MPa is the peak. The other nodes outside the zone, node 10 and the
+    rest of element 12, carry at most 4 MPa."""
+    kit, work, path = setup
+    stress = {str(n): [1.0, 0, 0, 0, 0, 0] for n in BULGING} | {
+        "10": [4.0, 0, 0, 0, 0, 0],
+        "11": [100.0, 0, 0, 0, 0, 0],
+    }
+    ccx_stand_in(path, stress=stress, displacement={}, totals="balanced")
+    groups = map_of(BULGING_MESH, CURVED_GROUPS)
+    result = call_solve(kit, work, mesh_bytes=BULGING_MESH.text(), group_map=groups, excludeMm=0.002)
+    output = result["result"]["output"]
+    assert "code" not in output, result["result"]["coverage"]
+    assert output["maxVonMisesMpa"] == 100.0
+    assert output["nodesOutsideZone"] == 11
+
+
 def test_a_solver_that_drops_the_load_is_unknown_with_fea_load_mismatch_and_neither_value(
     setup: tuple[Kit, Path, Path],
 ) -> None:
@@ -310,7 +364,8 @@ THREE_TETRAHEDRA = Mesh(
     [
         (
             5e-7,
-            "group 3's force, [0.0, 0.0, -5e-07] N, is too small beside the others for ccx's total to check it",
+            "group 3's force, [0.0, 0.0, -5e-07] N, is too small beside the loads its nodes share for ccx's total to "
+            "check it",
         ),
         (1e-4, "ccx's resultant at group 3's nodes is zero, under its force [0.0, 0.0, -0.0001] N"),
     ],
@@ -386,8 +441,55 @@ def test_faces_that_share_nodes_with_another_load_or_the_support_are_checked_aga
     assert output["maxDisplacementMm"] == 2.0
 
 
+@pytest.mark.parametrize(
+    ("small", "drop", "why"),
+    [
+        (
+            1e-4,
+            [2],
+            "group 3's force, [0.0, 0.0001, 0.0] N, is too small beside the loads its nodes share for ccx's total to "
+            "check it",
+        ),
+        (
+            0.005,
+            [2],
+            "ccx's resultant at group 3's nodes, [0.0, 0.0, -6.66667] N, less the other forces' loads there, "
+            "[0.0, 0.0, -6.66667] N, is not its own force's load there, [0.0, 0.005, 0.0] N, within 0.1%",
+        ),
+        (0.005, [], None),
+    ],
+    ids=["dropped-past-the-printed-digits", "dropped", "kept"],
+)
+def test_a_small_force_on_an_edge_a_large_one_shares_is_checked_on_its_own(
+    setup: tuple[Kit, Path, Path], small: float, drop: list[int], why: str | None
+) -> None:
+    """The review's case: 10 N down on group 2 and a small force along Y on group 3, whose face shares the edge 4 5
+    with group 2's, so a third of each of the 10 N's shares lands on group 3's nodes. A ccx that drops the Y loads
+    is a mismatch: 0.1 % of the deck's loads at group 3's nodes, 6.7 mN, exceeds the whole small force, but 0.1 % of
+    that force alone doesn't. At 0.1 mN, its 0.1 % is below the last of ccx's seven printed digits of the 6.7 N total,
+    so ccx can't show it was taken, whether it was or not. At 5 mN, kept, it checks."""
+    kit, work, path = setup
+    groups = [*GROUP_MAP["groups"], group(3, "loaded", [4, 5, 7], [9])]
+    forces = [{"group": 2, "forceN": [0, 0, -10]}, {"group": 3, "forceN": [0, small, 0]}]
+    ccx_stand_in(path, totals="balanced", drop=drop)
+    mesh = SHARED_EDGE
+    result = call_solve(kit, work, mesh_bytes=mesh.text(), group_map=map_of(mesh, groups), forces=forces)[
+        "result"
+    ]
+    output = result["output"]
+    if why is None:
+        assert "code" not in output, result["coverage"]
+        assert output["maxDisplacementMm"] == 2.0
+        return
+    assert result["coverage"]["reason"] == f"fea.load_mismatch: {why}"
+    assert output["code"] == "fea.load_mismatch"
+    assert "maxDisplacementMm" not in output
+    assert "maxVonMisesMpa" not in output
+
+
 def _balance(force: tuple[float, float, float], printed: tuple[float, float, float]) -> Balance:
-    return Balance([Target(2, force, "LOAD2", force, math.dist(force, (0, 0, 0)))], "HELD", printed, 25_000.0)
+    target = Target(2, force, "LOAD2", force, force, (0.0, 0.0, 0.0), math.dist(force, (0, 0, 0)))
+    return Balance([target], "HELD", printed, 25_000.0)
 
 
 @pytest.mark.parametrize(
@@ -410,7 +512,8 @@ def test_a_moving_result_or_a_case_with_no_force_is_no_load_mismatch() -> None:
     balance = _balance((0.0, 0.0, -25_000.0), (0.0, 0.0, 25_000.0))
     printed = {"HELD": (0.0, 0.0, 25_000.0), "LOAD2": (0.0, 0.0, -25_000.0)}
     assert load_mismatch(balance, printed, 0.0065, 41.0) is None
-    still = Balance([Target(2, (0.0, 0.0, 0.0), "LOAD2", (0.0, 0.0, 0.0), 0.0)], "HELD", (0.0, 0.0, 0.0), 0.0)
+    nothing = (0.0, 0.0, 0.0)
+    still = Balance([Target(2, nothing, "LOAD2", nothing, nothing, nothing, 0.0)], "HELD", nothing, 0.0)
     assert load_mismatch(still, {"HELD": (0.0, 0.0, 0.0), "LOAD2": (0.0, 0.0, 0.0)}, 0.0, 0.0) is None
 
 
@@ -517,7 +620,7 @@ def test_a_loaded_group_whose_every_node_is_held_is_refused(tmp_path: Path) -> N
 
 def test_a_node_within_the_zone_s_distance_of_a_triangle_is_in_it_and_one_past_it_is_not() -> None:
     triangle = ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0))
-    zone = Zone([triangle], 5.0)
+    zone = Zone([(triangle, 0.0)], 5.0)
     assert zone.holds((2.0, 2.0, 4.999))
     assert not zone.holds((2.0, 2.0, 5.001))
     assert zone.holds((-2.999, -4.0, 0.0))
@@ -533,7 +636,7 @@ def test_a_zone_far_smaller_than_its_triangles_is_built_from_the_triangles_alone
         ((0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (0.0, 100.0, 0.0)),
         ((0.0, 0.0, 0.0), (0.0, 0.0, 100.0), (0.0, 100.0, 0.0)),
     ]
-    zone = Zone(triangles, 1e-3)
+    zone = Zone([(triangle, 0.0) for triangle in triangles], 1e-3)
     assert zone.holds((30.0, 30.0, 0.0009))
     assert not zone.holds((30.0, 30.0, 0.0011))
     assert zone.holds((0.0009, 50.0, 50.0))

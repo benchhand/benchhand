@@ -13,11 +13,14 @@ line within ``MAX_LINE``:
   the six digits it prints, and its element block (``3C``) each element once, of the deck's type and with its nodes
   in ccx's order. Then the result blocks: each a ``1PSTEP`` record of its block number, increment and step, a
   ``100CL`` record of its time, node count and step, a ``-4`` record of its name and component count, that many
-  ``-5`` records, and one ``-1`` row per node, closed by ``-3``. The ``DISP`` block (three displacements per node, in
-  mm) and the ``STRESS`` block (six stress components per node, in MPa, which ccx extrapolates from the integration
-  points and averages over the elements at the node) must each be given once, of the deck's one step, at its end
-  (time 1), of one increment, and with one finite row for each node of the deck and no other. The file must end with
-  its ``9999`` record. A row is `` -1``, the node in 10 columns and each value in 12.
+  ``-5`` records, and one ``-1`` row per node, closed by ``-3``. Every block must be of one and the same increment,
+  of the deck's one step, at its end (time 1), and each given once, so a block of a later increment or another step,
+  even one the provider doesn't use, refuses the file. The ``DISP`` block (three displacements per node, in mm) and
+  the ``STRESS`` block (six stress components per node, in MPa, which ccx extrapolates from the integration points
+  and averages over the elements at the node) must hold one finite row for each node of the deck and no other.
+  Another block, such as ``ERROR``, must hold the rows its ``100CL`` record counts, each of a node of the deck once,
+  with as many finite values in each row, no more than its ``-5`` records declare. The file must end with its
+  ``9999`` record. A row is `` -1``, the node in 10 columns and each value in 12.
 - ``job.dat``, the printed totals: one ``S T E P`` header, of step 1, and one ``INCREMENT`` header, that of the
   ``.frd`` blocks, then, for each set the deck asks for and no other, once, the line ``total force (fx,fy,fz) for
   set NAME and time T``, at the ``.frd`` blocks' time, and the three totals on the next line with a value. The sets'
@@ -283,19 +286,30 @@ class _Frd:
         for _ in range(declared):
             if not _closed(self.lines, name).startswith(" -5"):
                 raise self.lines.fail(f"has a {name} block without the -5 records it declares")
-        if name not in WIDTHS:
-            self._skip(name)
-            return
-        if name in self.blocks:
+        if name in self.at:
             raise self.lines.fail(f"gives the {name} block twice")
+        self.at[name] = at
+        if name not in WIDTHS:
+            self._other(name, declared, count)
+            return
         if declared != COMPONENTS[name] or count != len(self.expected.nodes):
             raise self.lines.fail(f"has a {name} block of {declared} components and {count} nodes")
-        self.at[name] = at
         self.blocks[name] = self._rows(name)
 
-    def _skip(self, name: str) -> None:
-        while _closed(self.lines, name).rstrip() != " -3":
-            pass
+    def _other(self, name: str, declared: int, count: int) -> None:
+        """Read a block the provider doesn't use, such as ``ERROR``: its ``count`` rows, each of a node of the deck
+        once and of one to ``declared`` finite values, as many in each row."""
+        seen: set[int] = set()
+        widths: set[int] = set()
+        while (line := _closed(self.lines, name)).rstrip() != " -3":
+            width = (len(line.rstrip()) - NODE_COLUMNS[1]) // VALUE_WIDTH
+            node, _ = _row(line, width, self.lines)
+            if not 1 <= width <= declared or node not in self.expected.nodes or node in seen:
+                raise self.lines.fail(f"has a {name} block whose rows aren't the ones it declares")
+            seen.add(node)
+            widths.add(width)
+        if len(seen) != count or len(widths) > 1:
+            raise self.lines.fail(f"has a {name} block whose rows aren't the ones it declares")
 
     def _rows(self, name: str) -> dict[int, tuple[float, ...]]:
         rows: dict[int, tuple[float, ...]] = {}
@@ -322,8 +336,10 @@ class _Frd:
             if name not in self.blocks:
                 raise self.lines.fail(f"has no {name} block")
         at = self.at["DISP"]
-        if self.at["STRESS"] != at or at.step != 1 or abs(at.time - END_TIME) > 1e-9:
-            raise self.lines.fail("has no DISP and STRESS of one increment at the end of the deck's one step")
+        if any(other != at for other in self.at.values()) or at.step != 1 or abs(at.time - END_TIME) > 1e-9:
+            raise self.lines.fail(
+                "doesn't give every result block of one increment at the end of the deck's one step"
+            )
         return Fields(self.blocks["DISP"], self.blocks["STRESS"], at)
 
 

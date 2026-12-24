@@ -11,7 +11,8 @@ settings' ``deck``, adds its arguments to ``log`` as one JSON line, and writes `
 deck it was given (:func:`results`): the deck's material, nodes and elements, the ``DISP`` and ``STRESS`` blocks of
 ``displacement`` and ``stress`` by node, each of step 1 and increment 1 at time 1, the ``ERROR`` block, the ``9999``
 record, and ``totals`` by set, each under the deck's own set name that is the key or begins with the key and ``_``,
-or, when ``totals`` is ``balanced``, what ccx gives for the deck's own loads (:func:`balanced`).
+or, when ``totals`` is ``balanced``, what ccx gives for the deck's own loads (:func:`balanced`), but for the
+``*CLOAD`` lines in the directions listed in ``drop``, which it leaves out, as a ccx that dropped them would.
 The records' columns are those of a ccx 2.23 run. A block named in ``omit`` isn't written. With ``replay`` set it
 writes those two texts instead, and with ``refuse`` set it prints an ``*ERROR`` line and exits 201.
 """
@@ -57,7 +58,7 @@ def _option(deck: Deck, section: str, options: dict[str, str]) -> str:
     return ""
 
 
-def _data(deck: Deck, section: str, named: str, words: list[str]) -> None:
+def _data(deck: Deck, section: str, named: str, words: list[str], dropped: tuple[int, ...] = ()) -> None:
     if section == "*NODE":
         deck.nodes[int(words[0])] = [float(value) for value in words[1:]]
     elif section == "*ELEMENT":
@@ -66,11 +67,12 @@ def _data(deck: Deck, section: str, named: str, words: list[str]) -> None:
         deck.sets[named].append(int(words[0]))
     elif section == "*BOUNDARY":
         deck.held.append(words[0].upper())
-    elif section == "*CLOAD":
+    elif section == "*CLOAD" and int(words[1]) not in dropped:
         deck.loads.setdefault(int(words[0]), [0.0, 0.0, 0.0])[int(words[1]) - 1] += float(words[2])
 
 
-def read_deck(text: str) -> Deck:
+def read_deck(text: str, dropped: tuple[int, ...] = ()) -> Deck:
+    """What a run of ``text`` echoes, its ``*CLOAD`` lines in the directions ``dropped`` left out."""
     found, section, named = Deck(), "", ""
     for line in text.splitlines():
         words = [word.strip() for word in line.split(",")]
@@ -80,7 +82,7 @@ def read_deck(text: str) -> Deck:
             section = words[0].upper()
             named = _option(found, section, dict(word.split("=", 1) for word in words[1:] if "=" in word))
         else:
-            _data(found, section, named, words)
+            _data(found, section, named, words, dropped)
     return found
 
 
@@ -176,7 +178,7 @@ def dat(deck: Deck, totals: dict[str, list[float]]) -> str:
 
 def results(text: str, settings: dict[str, Any]) -> tuple[str, str]:
     """The ``.frd`` and ``.dat`` texts the stand-in writes for the deck ``text`` with ``settings``."""
-    deck = read_deck(text)
+    deck = read_deck(text, tuple(settings.get("drop", ())))
     given = settings["totals"]
     return frd(deck, settings), dat(deck, balanced(deck) if given == "balanced" else given)
 

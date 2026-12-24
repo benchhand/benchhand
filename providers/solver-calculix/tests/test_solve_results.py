@@ -7,7 +7,8 @@
 Each case starts from the pair of files the stand-in ccx (``ccx_stand_in.py``) writes for the deck of ``BEAM``'s
 request, in a ccx 2.23 run's records and columns, changes one thing in it, and has the stand-in write that pair
 instead. A pair cut short, of another step, increment, time, mesh, material or deck, with a node twice, one the deck
-lacks, a value that isn't finite, or past its cap for the deck, is ``fea.solver_failed`` with no output; the pair
+lacks, a value that isn't finite, or past its cap for the deck, or with a block of a later increment, even one the
+provider doesn't use, is ``fea.solver_failed`` with no output; the pair
 as written is solved.
 """
 
@@ -68,6 +69,13 @@ def _stress_step(lines: list[str]) -> None:
     )
 
 
+def _a_later_error_block(lines: list[str]) -> None:
+    """The review's case: the trailing ``ERROR`` block, its rows as they are, of increment 2 at time 2 in step 1."""
+    start, _ = _block(lines, "ERROR")
+    lines[start] = f"    1PSTEP{3:>25}{2:>12}{1:>12}"
+    lines[start + 1] = lines[start + 1].replace(" 1.000000000 ", " 2.000000000 ")
+
+
 def _nan_at_the_last_node(lines: list[str]) -> None:
     _, end = _block(lines, "STRESS")
     lines[end - 1] = lines[end - 1][:13] + f"{'NaN':>12}" * 6
@@ -98,7 +106,9 @@ def _dat_time(frd: str, dat: str) -> tuple[str, str]:
     return frd, dat.replace("and time  0.1000000E+01", "and time  0.5000000E+00")
 
 
-ONE_INCREMENT = "ccx's .frd file has no DISP and STRESS of one increment at the end of the deck's one step"
+ONE_INCREMENT = (
+    "ccx's .frd file doesn't give every result block of one increment at the end of the deck's one step"
+)
 
 
 @pytest.mark.parametrize(
@@ -107,6 +117,7 @@ ONE_INCREMENT = "ccx's .frd file has no DISP and STRESS of one increment at the 
         (_frd(_cut_after_the_last_stress_row), "ccx's .frd file ends inside its STRESS block"),
         (_frd(_stress_increment), ONE_INCREMENT),
         (_frd(_stress_step), ONE_INCREMENT),
+        (_frd(_a_later_error_block), ONE_INCREMENT),
         (_dat_time, "ccx's .dat file prints a total at another time than the .frd file's"),
         (_frd(_nan_at_the_last_node), "ccx's .frd file gives a value that isn't a finite number"),
         (
@@ -124,6 +135,7 @@ ONE_INCREMENT = "ccx's .frd file has no DISP and STRESS of one increment at the 
         "cut-after-the-last-stress-row",
         "stress-of-another-increment",
         "stress-of-another-step",
+        "a-later-error-block",
         "totals-at-another-time",
         "nan-at-the-last-node",
         "a-node-twice",

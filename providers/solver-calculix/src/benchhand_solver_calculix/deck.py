@@ -55,7 +55,7 @@ GAUSS_POINTS = 6
 36 points, exact for a polynomial of degree 10, and within rounding of a curved face's integrals."""
 SPLIT = 4
 """A second-order face is measured by the zone as ``SPLIT``² flat triangles through points of its own surface, its
-six nodes among them."""
+six nodes among them, each with a bound on how far it lies from the surface (:func:`chord_bound`)."""
 
 Vec = tuple[float, float, float]
 EDGE_MID = {frozenset(edge): 4 + i for i, edge in enumerate(EDGES_OF_TETRAHEDRON)}
@@ -78,6 +78,15 @@ class Face:
     @property
     def nodes(self) -> tuple[int, ...]:
         return (*self.corners, *self.mids)
+
+
+@dataclass(frozen=True)
+class Chord:
+    """A flat triangle that stands for a face, or a piece of it, in the zone, and ``bound``, how far at most any of
+    its points lies from the face's own surface. Its corners lie on that surface."""
+
+    corners: tuple[Vec, Vec, Vec]
+    bound: float
 
 
 @dataclass(frozen=True)
@@ -285,24 +294,47 @@ def shares(faces: list[Face], coordinates: Mapping[int, Vec]) -> dict[int, float
     return {node: share for node, share in summed.items() if share != 0}
 
 
-def face_triangles(face: Face, coordinates: Mapping[int, Vec]) -> list[tuple[Vec, Vec, Vec]]:
-    """The flat triangles the zone measures ``face`` by: a linear face itself, and a second-order one as ``SPLIT``²
-    triangles through points of its own surface, its corners and mid-side nodes among them."""
+def _sagitta(a: tuple[float, float], b: tuple[float, float], points: list[Vec]) -> float:
+    """How far the face's surface at the middle of the parameter edge ``a, b`` lies from the chord between the
+    surface's points at ``a`` and ``b``."""
+    ends = (_combine(_shape(*a)[0], points), _combine(_shape(*b)[0], points))
+    middle = _combine(_shape((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)[0], points)
+    return math.dist(middle, tuple((ends[0][i] + ends[1][i]) / 2 for i in range(3)))
+
+
+def chord_bound(corners: tuple[tuple[float, float], ...], points: list[Vec]) -> float:
+    """A bound on how far any point of the flat triangle through the surface's points at the parameter points
+    ``corners`` lies from the second-order face of ``points``. The surface less the flat triangle is a quadratic that
+    is zero at the corners: at barycentric ``λ`` it is ``-½ Σ λᵢλⱼ Dᵢⱼ``, with ``Dᵢⱼ`` its second derivative along
+    the edge ``i, j``, which is eight times that edge's sagitta ``sᵢⱼ``. Since ``Σ λᵢλⱼ ≤ 1/3`` and each ``λᵢλⱼ ≤
+    1/4``, the distance is at most ``4/3 · max sᵢⱼ`` and at most ``Σ sᵢⱼ``."""
+    pairs = ((0, 1), (1, 2), (2, 0))
+    sagittas = [_sagitta(corners[i], corners[j], points) for i, j in pairs]
+    return min(4 / 3 * max(sagittas), math.fsum(sagittas))
+
+
+def face_triangles(face: Face, coordinates: Mapping[int, Vec]) -> list[Chord]:
+    """The flat triangles the zone measures ``face`` by, each with its bound on how far it lies from the face: a
+    linear face itself, at 0, and a second-order one as ``SPLIT``² triangles through points of its own surface, its
+    corners and mid-side nodes among them, each at its :func:`chord_bound`."""
     points = [coordinates[node] for node in face.nodes]
     if not face.mids:
-        return [(points[0], points[1], points[2])]
-    grid = {
-        (i, j): _combine(_shape(i / SPLIT, j / SPLIT)[0], points)
-        for i in range(SPLIT + 1)
-        for j in range(SPLIT + 1 - i)
-    }
-    triangles: list[tuple[Vec, Vec, Vec]] = []
+        return [Chord((points[0], points[1], points[2]), 0.0)]
+    grid = {(i, j): (i / SPLIT, j / SPLIT) for i in range(SPLIT + 1) for j in range(SPLIT + 1 - i)}
+    on_face = {key: _combine(_shape(*at)[0], points) for key, at in grid.items()}
+    cells: list[tuple[tuple[int, int], ...]] = []
     for i in range(SPLIT):
         for j in range(SPLIT - i):
-            triangles.append((grid[(i, j)], grid[(i + 1, j)], grid[(i, j + 1)]))
+            cells.append(((i, j), (i + 1, j), (i, j + 1)))
             if i + j < SPLIT - 1:
-                triangles.append((grid[(i + 1, j)], grid[(i + 1, j + 1)], grid[(i, j + 1)]))
-    return triangles
+                cells.append(((i + 1, j), (i + 1, j + 1), (i, j + 1)))
+    return [
+        Chord(
+            (on_face[cell[0]], on_face[cell[1]], on_face[cell[2]]),
+            chord_bound(tuple(grid[key] for key in cell), points),
+        )
+        for cell in cells
+    ]
 
 
 def nodal_loads(loads: Iterable[Load]) -> dict[int, Vec]:

@@ -35,7 +35,7 @@ import pytest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_solver_calculix.catalogue import CCX, GMSH
 from benchhand_solver_calculix.locate import Place, locate
-from benchhand_solver_calculix.msh import parse
+from benchhand_solver_calculix.msh import Msh, parse
 from conftest import FEATURES, LEVELS_MM, mesh_input, provider_kit, stand_in
 
 BUNDLE_ONLY = "BENCHHAND_TEST_GMSH_FROM_FREECAD"
@@ -171,7 +171,7 @@ def test_the_reaction_and_the_resultant_each_equal_the_applied_10_n_within_a_ten
 
 DROPPING = """
 import os, sys
-real = {real!r}
+real, axes = {real!r}, {axes!r}
 if "-i" in sys.argv:
     path = sys.argv[sys.argv.index("-i") + 1] + ".inp"
     kept, loads = [], False
@@ -180,14 +180,14 @@ if "-i" in sys.argv:
             loads = True
         elif line.startswith("*"):
             loads = False
-        elif loads:
+        elif loads and (axes is None or int(line.split(",")[1]) in axes):
             continue
         kept.append(line)
     open(path, "w", encoding="ascii").write("\\n".join(kept) + "\\n")
 os.execv(real, [real, *sys.argv[1:]])
 """
 """The reference's dropped load (``test_fea_static.py``, a zero result under a nonzero load): a ccx that removes the
-deck's ``*CLOAD`` lines and then runs the real ccx on it."""
+deck's ``*CLOAD`` lines, or only those in the directions ``axes``, and then runs the real ccx on it."""
 
 
 def test_a_ccx_that_drops_the_load_is_unknown_with_fea_load_mismatch_and_no_value(tmp_path: Path) -> None:
@@ -196,7 +196,7 @@ def test_a_ccx_that_drops_the_load_is_unknown_with_fea_load_mismatch_and_no_valu
     with kit.ready() as (session, _):
         folder = mesh_once(kit, session, LEVELS_MM[0])
     dropping = tmp_path / "dropping"
-    stand_in(dropping, "ccx", DROPPING.format(real=str(REAL[CCX.name])))
+    stand_in(dropping, "ccx", DROPPING.format(real=str(REAL[CCX.name]), axes=None))
     result = solves_on(_kit(tmp_path / "solve", dropping), solve_input(folder, BEAM, 5.0))
     assert result["coverage"]["status"] == "unknown"
     assert result["coverage"]["reason"].startswith("fea.load_mismatch: ccx's resultant at group 2's nodes")
@@ -244,20 +244,28 @@ def _with_top(folder: Path) -> Path:
     return path
 
 
+def _shares(mesh: Msh, group: int) -> dict[int, float]:
+    """Each node's share of a uniform traction on ``group``'s triangles of the linear ``mesh``: a third of its
+    triangle's share of the group's area at each corner, summed by node, worked out here from the mesh's own
+    triangles."""
+    rows = [row for block in mesh.of_physical(2, group) for row in block.rows]
+    areas = [_area(*[mesh.nodes[node] for node in row[1:4]]) for row in rows]
+    shares: dict[int, float] = {}
+    for row, area in zip(rows, areas, strict=True):
+        for node in row[1:4]:
+            shares[node] = shares.get(node, 0.0) + area / sum(areas) / 3
+    return shares
+
+
 def _summed_loads(mesh_path: Path) -> dict[int, list[float]]:
-    """The nodal loads of ``SHARED_FORCES`` on the linear mesh at ``mesh_path``, each a third of its triangle's share
-    of its group's area at each corner, summed by node, worked out here from the mesh's own triangles."""
+    """The nodal loads of ``SHARED_FORCES`` on the linear mesh at ``mesh_path``, summed by node."""
     mesh = parse(mesh_path.read_bytes())
     loads: dict[int, list[float]] = {}
     for force in SHARED_FORCES:
-        rows = [row for block in mesh.of_physical(2, force["group"]) for row in block.rows]
-        corners = [[mesh.nodes[node] for node in row[1:4]] for row in rows]
-        areas = [_area(*points) for points in corners]
-        for row, area in zip(rows, areas, strict=True):
-            for node in row[1:4]:
-                total = loads.setdefault(node, [0.0, 0.0, 0.0])
-                for i in range(3):
-                    total[i] += force["forceN"][i] * area / sum(areas) / 3
+        for node, share in _shares(mesh, force["group"]).items():
+            total = loads.setdefault(node, [0.0, 0.0, 0.0])
+            for i in range(3):
+                total[i] += force["forceN"][i] * share
     return loads
 
 
@@ -288,14 +296,9 @@ def _largest_displacement(frd: Path) -> float:
     return max(rows)
 
 
-def test_two_differently_loaded_faces_that_share_an_edge_solve_as_the_deck_of_their_summed_nodal_loads(
-    tmp_path: Path,
-) -> None:
-    """The fea-beam's loaded end and its top face share the edge at x = 100, z = 5, and the top face shares the edge
-    at x = 0 with the held end. The solve's loads check, and it gives what ccx gives for a deck of the same mesh
-    with the two forces' nodal loads, worked out here, summed by node."""
-    tools = _tools()
-    kit = _kit(tmp_path / "mesh", tools)
+def _mesh_with_top(tmp_path: Path) -> Path:
+    """Mesh the fea-beam with its top face as group 3, linear, at the coarsest level; the folder of its mesh."""
+    kit = _kit(tmp_path / "mesh", _tools())
     features = _with_top(tmp_path)
     with kit.ready() as (session, _):
         out: list[Path] = []
@@ -306,7 +309,16 @@ def test_two_differently_loaded_faces_that_share_an_edge_solve_as_the_deck_of_th
 
         meshed = _call(kit, session, "solver/mesh", fields)
         assert meshed["coverage"]["status"] == "unknown", meshed["coverage"]
-    folder = out[0]
+    return out[0]
+
+
+def test_two_differently_loaded_faces_that_share_an_edge_solve_as_the_deck_of_their_summed_nodal_loads(
+    tmp_path: Path,
+) -> None:
+    """The fea-beam's loaded end and its top face share the edge at x = 100, z = 5, and the top face shares the edge
+    at x = 0 with the held end. The solve's loads check, and it gives what ccx gives for a deck of the same mesh
+    with the two forces' nodal loads, worked out here, summed by node."""
+    folder = _mesh_with_top(tmp_path)
     capturing, copy = tmp_path / "capturing", tmp_path / "deck.inp"
     stand_in(capturing, "ccx", CAPTURING.format(real=str(REAL[CCX.name]), copy=str(copy)))
     request = {**solve_input(folder, BEAM, 5.0), "forces": SHARED_FORCES}
@@ -332,3 +344,31 @@ def test_two_differently_loaded_faces_that_share_an_edge_solve_as_the_deck_of_th
     )
     assert done.returncode == 0, done.stdout[-2000:]
     assert output["maxDisplacementMm"] == pytest.approx(_largest_displacement(plain / "job.frd"), rel=1e-4)
+
+
+def test_a_small_force_ccx_dropped_beside_a_large_one_on_a_shared_edge_is_a_load_mismatch(
+    tmp_path: Path,
+) -> None:
+    """The review's case on the real ccx: 10 N down on the loaded end and a force along Y on the top face, which
+    shares the edge x = 100, z = 5 with it. The Y force is three quarters of 0.1 % of the end's loads on the top's
+    nodes, so a check scaled by every load at those nodes would miss it. The deck solves with its loads checked,
+    and a ccx that drops only the Y ``*CLOAD`` lines is ``fea.load_mismatch`` with neither value."""
+    folder = _mesh_with_top(tmp_path)
+    mesh = parse((folder / "beam.msh").read_bytes())
+    end, top = _shares(mesh, 2), _shares(mesh, 3)
+    free = set(top) - set(_shares(mesh, 1))
+    shared = math.fsum(end.get(node, 0.0) for node in free)
+    small = 0.75 * 1e-3 * 10.0 * shared / math.fsum(top[node] for node in free)
+    forces = [{"group": 2, "forceN": [0.0, 0.0, -10.0]}, {"group": 3, "forceN": [0.0, small, 0.0]}]
+    request = {**solve_input(folder, BEAM, 5.0), "forces": forces}
+    kept = solves_on(_kit(tmp_path / "kept", _tools()), request)
+    assert "code" not in kept["output"], kept["coverage"]
+    assert kept["output"]["maxDisplacementMm"] > 0
+    dropping = tmp_path / "dropping"
+    stand_in(dropping, "ccx", DROPPING.format(real=str(REAL[CCX.name]), axes=[2]))
+    result = solves_on(_kit(tmp_path / "dropped", dropping), request)
+    assert result["coverage"]["reason"].startswith("fea.load_mismatch: ccx's resultant at group 3's nodes")
+    output = result["output"]
+    assert output["code"] == "fea.load_mismatch"
+    assert "maxDisplacementMm" not in output
+    assert "maxVonMisesMpa" not in output

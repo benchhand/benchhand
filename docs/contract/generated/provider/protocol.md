@@ -6358,7 +6358,8 @@ of each face's own shape, summed by node over every force. A group's faces are t
 physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from
 the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the
 reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that
-aren't of this deck: of another mesh, material, load, step or increment, cut short, or with a node twice.
+aren't of this deck: of another mesh, material, load, step or increment, with any result block of another
+increment than the rest, cut short, or with a node twice.
 It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that
 names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the
 mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of
@@ -6376,7 +6377,7 @@ Type: object
 | `material` | [`SolverElasticMaterial`](#solverelasticmaterial) | yes |  |
 | `held` | array of [`SolverGroupId`](#solvergroupid) | yes | The groups whose nodes are fixed in every direction. At least one, or the part is free to move `minItems: 1`, `maxItems: 64` |
 | `forces` | array of [`SolverSolveForce`](#solversolveforce) | yes | The forces of the load case, one per loaded group `minItems: 1`, `maxItems: 64` |
-| `excludeMm` | number | yes | The distance in mm from the faces of the held and loaded groups, each measured by its own curved surface, within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5 `exclusiveMinimum: 0` |
+| `excludeMm` | number | yes | The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound `exclusiveMinimum: 0` |
 
 No other properties are allowed.
 
@@ -6475,12 +6476,13 @@ Example:
 ### `SolverSolveOutput`
 
 What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.
-The loads check first (design-v8.7 §6, C-05). Each loaded group's resultant must lie within 0.1 % of the deck's
-loads at the same nodes, and never be zero under a nonzero force; the reaction must balance the deck's loads at
-the nodes that aren't held within 0.1 % of the sum of the forces' magnitudes. A solve that fails either check, or
-whose force is too small beside the others to check, or that gives no displacement or no stress under a nonzero
-force, as a solver that drops the loads does, has the code `fea.load_mismatch` and neither value, so no check can
-take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress
+The loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's
+loads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be
+zero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 %
+of the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven
+printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that
+gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code
+`fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress
 over the nodes outside the zone when any node lies outside it.
 
 Type: object
@@ -6494,7 +6496,7 @@ Type: object
 | `reactionN` | [`SolverVec3`](#solvervec3) | yes | The sum of the forces ccx gives at the held nodes in N, which balances the deck's loads at the nodes that aren't held when the solve kept its loads |
 | `maxDisplacementMm` | number | no | The largest displacement of any node in mm `minimum: 0` |
 | `maxVonMisesMpa` | number | no | The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes `minimum: 0` |
-| `nodesOutsideZone` | integer | yes | The nodes farther than `excludeMm` from every face of the held and loaded groups `minimum: 0` |
+| `nodesOutsideZone` | integer | yes | The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`) `minimum: 0` |
 
 No other properties are allowed.
 
@@ -6639,7 +6641,7 @@ Example:
 
 ### `SolverSolveCode`
 
-fea.load_mismatch: a force's resultant or the reaction is off, a force is too small to check, or a nonzero force moved nothing
+fea.load_mismatch: what ccx took of a force or the reaction is off, a force is too small for ccx's printed total to check, or a nonzero force moved nothing
 
 Type: one of `"fea.load_mismatch"`
 

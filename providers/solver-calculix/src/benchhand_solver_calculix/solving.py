@@ -17,7 +17,8 @@ with an :class:`InputError` or a :class:`DeckError`:
   each one volume element's face, or whose nodes and elements in the map aren't those of its faces;
 - a loaded group whose every node is held, so its force goes straight into the support.
 
-It then makes the deck. A group's faces carry its loads and make its part of the zone (``zone``).
+It then makes the deck. A group's faces carry its loads and make its part of the zone (``zone``), which is never
+larger than the true one: a curved face's flat triangles are taken in by how far they may lie from it.
 
 ``solve`` writes the deck as ``job.inp`` in a scratch folder under ``outDir``, which is removed after, and runs ccx
 on it once through ``runs.run_tool``, single-threaded, with the scratch folder as its working folder, ``HOME`` and
@@ -26,16 +27,19 @@ can't be read or aren't this deck's (``results``), is ``fea.solver_failed``; one
 ``fea.timeout``. Each is a :class:`Refused`.
 
 Then the loads are checked (design-v8.7 §6, C-05) against the deck, whose loads at a node are the sum of every
-force's share there, since two loaded groups may share the nodes of an edge:
+force's share there, since two loaded groups may share the nodes of an edge. Each force is checked on its own:
 
-- each loaded group's total, ccx's sum of the forces at its nodes that aren't held, must lie within 0.1 % of the
-  deck's loads at those nodes, of the sum of their magnitudes, and a nonzero force's total may never be zero;
+- ccx's total at each loaded group's nodes that aren't held, less the deck's loads of the other forces there, is
+  what it took of that group's own force. It must lie within 0.1 % of the force's own loads at those nodes, of the
+  sum of their magnitudes, so a large force on a shared edge can't widen a small force's tolerance, and a nonzero
+  force's total may never be zero;
 - the reaction, ccx's total at the held nodes, must balance the deck's loads at the nodes that aren't held within
   0.1 % of the sum of the forces' magnitudes. A load at a held node goes straight into the support, and ccx leaves it
   out of its total there;
 - each tolerance also allows for the seven digits ccx prints of a total, and for ``NOISE_SHARE`` of the sum of the
-  forces' magnitudes, what a direct solve leaves at a node no force loads. A nonzero force too small beside the
-  others for 0.1 % of it to exceed that is not checked, and is a mismatch;
+  forces' magnitudes, what a direct solve leaves at a node no force loads. A nonzero force whose 0.1 % doesn't
+  exceed that, as when a far larger force shares its nodes and fills the printed digits of their total, or whose own
+  loads there sum to no more than its tolerance, can't be told apart from no force at all, and is a mismatch;
 - a nonzero force that leaves every displacement or every stress at zero fails too.
 
 A solve that fails a check has the code ``fea.load_mismatch`` and neither value. One that passes has the largest
@@ -108,13 +112,16 @@ GROUP_MAP = "SolverGroupMap"
 
 @dataclass(frozen=True)
 class Target:
-    """What ccx's total at one loaded group's nodes that aren't held must be: the deck's loads there, from every
-    force, and the sum of their magnitudes, which scales the tolerance."""
+    """What ccx's total at one loaded group's nodes that aren't held must be: ``expected``, the deck's loads there
+    from every force, of which ``others`` are the other forces' and ``own`` the group's own force's, and ``scale``,
+    the sum of the magnitudes of its own loads there, which scales its tolerance."""
 
     group: int
     force: Vec
     set_name: str
     expected: Vec
+    own: Vec
+    others: Vec
     scale: float
 
 
@@ -229,6 +236,10 @@ def _faces(mesh: Msh, volume: Volume, chosen: list[dict[str, Any]]) -> dict[int,
     return found
 
 
+def _sub(a: Vec, b: Vec) -> Vec:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
 def _sum(vectors: list[Vec]) -> Vec:
     return (
         math.fsum(v[0] for v in vectors),
@@ -237,21 +248,36 @@ def _sum(vectors: list[Vec]) -> Vec:
     )
 
 
+def _own(load: Load) -> dict[int, Vec]:
+    """The deck's loads of ``load``'s force alone at its group's nodes that aren't held."""
+    x, y, z = load.force
+    return {
+        node: (x * load.shares[node], y * load.shares[node], z * load.shares[node])
+        for node in load.free
+        if node in load.shares
+    }
+
+
+def _target(made: Deck, load: Load, nodal: Mapping[int, Vec]) -> Target:
+    own = _own(load)
+    total = [nodal[node] for node in load.free if node in nodal]
+    others = [_sub(nodal[node], own.get(node, (0.0, 0.0, 0.0))) for node in load.free if node in nodal]
+    return Target(
+        group=load.group,
+        force=load.force,
+        set_name=made.names.load(load.group),
+        expected=_sum(total),
+        own=_sum(list(own.values())),
+        others=_sum(others),
+        scale=math.fsum(magnitude(value) for value in own.values()),
+    )
+
+
 def _balance(made: Deck, loads: list[Load], held: frozenset[int]) -> Balance:
     nodal = nodal_loads(loads)
-    targets = [
-        Target(
-            group=load.group,
-            force=load.force,
-            set_name=made.names.load(load.group),
-            expected=_sum([nodal[node] for node in load.free if node in nodal]),
-            scale=math.fsum(magnitude(nodal[node]) for node in load.free if node in nodal),
-        )
-        for load in loads
-    ]
     free = _sum([value for node, value in nodal.items() if node not in held])
     return Balance(
-        targets=targets,
+        targets=[_target(made, load, nodal) for load in loads],
         held=made.names.held,
         reaction=(-free[0], -free[1], -free[2]),
         scale=math.fsum(magnitude(load.force) for load in loads),
@@ -287,10 +313,10 @@ def prepare(request: dict[str, Any]) -> Problem:
     loads = _loads(mesh, faces, forces, held)
     made = deck(mesh, volume, request["material"], held, loads)
     triangles = [
-        triangle
+        (chord.corners, chord.bound)
         for group in (*held_groups, *loaded)
         for face in faces[group["id"]]
-        for triangle in face_triangles(face, mesh.nodes)
+        for chord in face_triangles(face, mesh.nodes)
     ]
     expected = Expected(
         nodes={node: mesh.nodes[node] for node in volume.nodes},
@@ -400,22 +426,28 @@ def _off(value: Vec, wanted: Vec) -> float:
     return magnitude(value[i] - wanted[i] for i in range(3))
 
 
-def _tolerance(scale: float, printed: Vec, noise: float) -> float:
-    return LOAD_TOLERANCE * scale + PRINTED * math.fsum(abs(value) for value in printed) + noise
+def _resolution(printed: Vec, noise: float) -> float:
+    """How far a total ccx printed may be off what it took: its seven printed digits and a direct solve's noise."""
+    return PRINTED * math.fsum(abs(value) for value in printed) + noise
 
 
 def _target_mismatch(target: Target, printed: Vec, noise: float) -> str | None:
-    if magnitude(target.force) > 0 and LOAD_TOLERANCE * magnitude(target.force) <= noise:
+    loaded = magnitude(target.force) > 0
+    resolution = _resolution(printed, noise)
+    tolerance = LOAD_TOLERANCE * target.scale + resolution
+    if loaded and (LOAD_TOLERANCE * target.scale <= resolution or magnitude(target.own) <= tolerance):
         return (
-            f"group {target.group}'s force, {_shown(target.force)} N, is too small beside the others for ccx's "
-            "total to check it"
+            f"group {target.group}'s force, {_shown(target.force)} N, is too small beside the loads its nodes share "
+            "for ccx's total to check it"
         )
-    if magnitude(target.force) > 0 and printed == (0.0, 0.0, 0.0):
+    if loaded and printed == (0.0, 0.0, 0.0):
         return f"ccx's resultant at group {target.group}'s nodes is zero, under its force {_shown(target.force)} N"
-    if _off(printed, target.expected) > _tolerance(target.scale, printed, noise):
+    taken = _sub(printed, target.others)
+    if _off(taken, target.own) > tolerance:
         return (
-            f"ccx's resultant at group {target.group}'s nodes, {_shown(printed)} N, is not the deck's load there, "
-            f"{_shown(target.expected)} N, within {LOAD_TOLERANCE:.1%}"
+            f"ccx's resultant at group {target.group}'s nodes, {_shown(printed)} N, less the other forces' loads "
+            f"there, {_shown(target.others)} N, is not its own force's load there, {_shown(target.own)} N, within "
+            f"{LOAD_TOLERANCE:.1%}"
         )
     return None
 
@@ -423,15 +455,15 @@ def _target_mismatch(target: Target, printed: Vec, noise: float) -> str | None:
 def load_mismatch(
     balance: Balance, printed: Mapping[str, Vec], displacement: float, stress: float
 ) -> str | None:
-    """Why the loads don't check, or None when each loaded group's total and the reaction do and a nonzero force
-    moved the part."""
+    """Why the loads don't check, or None when what ccx took of each force at its group's nodes, and the reaction,
+    do and a nonzero force moved the part."""
     noise = NOISE_SHARE * balance.scale
     for target in balance.targets:
         found = _target_mismatch(target, printed[target.set_name], noise)
         if found is not None:
             return found
     reaction = printed[balance.held]
-    if _off(reaction, balance.reaction) > _tolerance(balance.scale, reaction, noise):
+    if _off(reaction, balance.reaction) > LOAD_TOLERANCE * balance.scale + _resolution(reaction, noise):
         applied = (-balance.reaction[0], -balance.reaction[1], -balance.reaction[2])
         return (
             f"ccx's reaction at the held nodes, {_shown(reaction)} N, doesn't balance the deck's loads off them, "
