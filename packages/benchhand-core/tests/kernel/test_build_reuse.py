@@ -34,12 +34,13 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
     KernelPartRequest,
 )
+from benchhand_contracts.models.store.part_cache_entry_schema import PartCacheEntry
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_core.kernel import build_evidence as evidence
 from benchhand_core.kernel import build_job, part_key
 from benchhand_core.kernel.build_evidence import build_evidence
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
-from benchhand_core.kernel.part_cache import Evicted, PartCache, evict
+from benchhand_core.kernel.part_cache import CachedOutput, Evicted, KernelResult, PartCache, evict, store
 from benchhand_core.kernel.part_key import part_key as key_of
 from benchhand_core.kernel.reuse import reused_paths
 from benchhand_core.project import job as job_module
@@ -1022,6 +1023,37 @@ def test_wb30_an_entry_evicted_while_a_build_checks_it_is_built_again_and_the_bu
     assert [each.subject for each in done.findings if each.code == "cache.entry_damaged"] == ["LMP-0001"]
     assert [entry["made_by"]["job"] for entry in _entries(project)["LMP-0001"]] == [done.job_id]
     assert _files(first.job.folder) == kept
+
+
+def _contender(folder: Path) -> KernelResult:
+    """The results of the entry in ``folder`` with other measurements, as another build of its key gives them."""
+    entry = PartCacheEntry.model_validate_json((folder / "entry.json").read_bytes(), strict=True)
+    outputs = [
+        CachedOutput(row.role, Path(row.path).name, (folder / row.path).read_bytes()) for row in entry.outputs
+    ]
+    commit = entry.made_by.version_commit
+    return KernelResult(entry.key_document, outputs, b'{"other": true}', True, True, commit, new_ulid())
+
+
+def test_an_entry_marked_not_reusable_while_a_build_verifies_it_is_built_again(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    first, _ = _build(project, version, parts=["LMP-0001"])
+    folder = _cache(project) / _rows(first)["LMP-0001"]["key"]
+    cache = _part_cache(project)
+    seen: list[str] = []
+
+    def during(point: str) -> None:
+        if point == "cache.verifying(LMP-0001)":  # entry.json read reusable, its files not yet hashed
+            seen.append(store(cache, _contender(folder)).outcome)
+
+    with fault_hook(during):
+        done, kernel = _build(project, version, parts=["LMP-0001"])
+
+    assert seen == ["conflict"]
+    assert kernel.parts == ["LMP-0001"]
+    assert _states(done) == {"LMP-0001": "built"}
+    assert _rows(done)["LMP-0001"]["source"] == "built"
 
 
 def _other_volume(pn: str, record: dict[str, Any]) -> None:

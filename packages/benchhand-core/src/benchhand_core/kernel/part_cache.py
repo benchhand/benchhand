@@ -22,23 +22,33 @@ link, or isn't a folder, gives a lookup a miss with ``cache.entry_damaged`` and 
   output and ``measurements.json`` be a regular file of the entry, checked by type and recorded size before it is
   opened (with ``O_NONBLOCK``, so a FIFO can't stall it) and read with no link followed, with its recorded size
   and sha256. A key with no entry is a plain miss. Any other failure is a miss with ``cache.entry_damaged``
-  (info), never credit and never an exception: an entry removed or rewritten while it is read fails the check. A
-  hit gives exactly the bytes it hashed, so the caller copies those bytes and no others.
+  (info), never credit and never an exception: an entry removed or rewritten while it is read fails the check. An
+  entry that holds a pending conflict record (``.conflict.json``) is a plain miss. Once its files verify, the key
+  must still name the folder read, with the same ``entry.json`` and still no pending record, else it is a plain
+  miss: a store that marks it not reusable while it is read leaves no hit. A hit gives exactly the bytes it
+  hashed, so the caller copies those bytes and no others.
 - :func:`store` writes a part's verified kernel results to a temporary folder ``.store-<ulid>`` in ``part-cache/``,
   each file synced, then renames it into place under the project's store lock, never over anything there, and
   syncs ``part-cache/``. The temporary folder is made under the lock and holds the store's ``flock`` until the
   store ends, so :func:`evict` tells a crashed store's folder, which no process holds, from a live one. An entry
   already in place that reads back sound is kept. With the same output digests and ``measurements_sha256``, the
-  store is dropped and reports nothing; with others, the kept entry is marked ``reusable: false`` and the store
-  reports ``conflict`` [C-41], so later builds of that key build the part. An entry marked not reusable is kept. A
+  store is dropped and reports nothing; with others, the store first writes the pending conflict record, synced,
+  then marks the kept entry ``reusable: false`` and removes the record, and reports ``conflict`` [C-41], so later
+  builds of that key build the part. A store killed between the two leaves the record, so the entry is a miss, and
+  the next store of the key finishes the mark. An entry marked not reusable is kept, with its files. A
   damaged one is renamed aside, replaced and removed. The caller stores only a part whose kernel outputs it
   verified; a failed kernel run is never stored.
 - :func:`evict` keeps the 5 newest entries of each part number by ``at``, and removes the rest and every damaged
-  entry, under the store lock. Over the whole cache it also removes a temporary folder a crashed store left. A
-  lookup that loses its entry meanwhile fails its check and misses.
+  entry, under the store lock: one whose files don't verify, reusable or not, or whose ``at`` names no instant.
+  Each is first renamed to ``.evict-<ulid>``, out of the key namespace, then removed, so a killed eviction leaves
+  a plain miss and a folder a later eviction sweeps. Over the whole cache it also removes a temporary folder a
+  crashed store left. It counts an entry once it left its key, and reports each folder it couldn't remove whole.
+  A lookup that loses its entry before its files verify misses; one that verified them first keeps the bytes it
+  read, which are the entry's.
 
-The pause points ``cache.reading(<pn>)``, ``cache.entry_written(<pn>)`` and ``cache.renamed(<pn>)`` serve the
-fault tests (design-v8.7 §14, WB27, WB28 and WB30).
+The pause points ``cache.reading(<pn>)``, ``cache.verifying(<pn>)``, ``cache.entry_written(<pn>)``,
+``cache.conflict_pending(<pn>)`` and ``cache.renamed(<pn>)`` serve the fault tests (design-v8.7 §14, WB27, WB28
+and WB30).
 
 Not here: large outputs in ``<C>/large/`` (decision 42 isn't on main, so every output is held in the entry), and
 the ``benchhand gc`` command that runs :func:`evict` over the whole cache."""
@@ -104,6 +114,11 @@ KEEP: Final = 5
 """The entries of one part number eviction keeps, the newest by ``at`` (design-v8.7 §9 Eviction) [E]."""
 STORE_PREFIX: Final = ".store-"
 DISPLACED_PREFIX: Final = ".displaced-"
+EVICT_PREFIX: Final = ".evict-"
+"""The name an evicted entry's folder is renamed to, out of the key namespace, before it is removed."""
+CONFLICT_FILE: Final = ".conflict.json"
+"""The pending conflict record in an entry's folder: the other store's entry, marked not reusable, written and
+synced before the entry's ``entry.json`` is marked and removed once it is. While it is there the entry is a miss."""
 ENTRY_CAP: Final = 64 << 20
 """The most bytes of an ``entry.json`` read: 64 MiB, room for a key document of 100,000 files."""
 ENTRY_DEPTH: Final = 64
@@ -190,11 +205,15 @@ class Stored:
 
 @dataclass(frozen=True)
 class Evicted:
-    """What an eviction removed: the key of each entry, damaged or past its part number's newest :data:`KEEP`, and
-    the name of each temporary folder a crashed store left."""
+    """What an eviction did: ``entries``, the key of each entry, damaged or past its part number's newest
+    :data:`KEEP`, that left the key namespace; ``swept``, the name of each folder left by a crashed store or
+    eviction that it removed; and ``failed``, each folder it couldn't remove whole: an evicted entry's under its
+    :data:`EVICT_PREFIX` name, one it found left, either swept by a later eviction, or an entry it couldn't move
+    out, under its key and not evicted."""
 
     entries: tuple[str, ...] = ()
     swept: tuple[str, ...] = ()
+    failed: tuple[str, ...] = ()
 
     @property
     def count(self) -> int:
@@ -228,14 +247,14 @@ def lookup(cache: PartCache, document: PartKeyDocument) -> Hit | Miss:
     if root is None:
         return Miss()
     try:
-        return _lookup_in(root, key, document, reading=f"cache.reading({document.pn})")
+        return _lookup_in(root, key, document, crossing=True)
     finally:
         os.close(root)
 
 
-def _lookup_in(root: int, key: str, document: PartKeyDocument, *, reading: str | None = None) -> Hit | Miss:
-    """The verified entry of ``key`` in the open ``root``; ``reading`` names the point crossed once its folder is
-    open, before it is checked."""
+def _lookup_in(root: int, key: str, document: PartKeyDocument, *, crossing: bool = False) -> Hit | Miss:
+    """The verified entry of ``key`` in the open ``root``. With ``crossing``, the points ``cache.reading(<pn>)``,
+    once its folder is open, and ``cache.verifying(<pn>)``, once its ``entry.json`` reads reusable, are crossed."""
     try:
         folder = os.open(key, _FOLDER, dir_fd=root)
     except FileNotFoundError:
@@ -243,9 +262,9 @@ def _lookup_in(root: int, key: str, document: PartKeyDocument, *, reading: str |
     except OSError as failure:
         return _damaged(document.pn, key, f"its folder can't be opened ({failure.strerror})")
     try:
-        if reading is not None:
-            _cross(reading)
-        return _verified(folder, key, document)
+        if crossing:
+            _cross(f"cache.reading({document.pn})")
+        return _verified(root, folder, key, document, crossing=crossing)
     except FileNotFoundError as failure:
         return _damaged(document.pn, key, f"{failure.filename or 'a file'} is missing")
     except (_Damaged, ValidationError, OSError) as failure:
@@ -269,14 +288,65 @@ def _damaged(pn: str, key: str, why: str) -> Miss:
     return Miss(info(ENTRY_DAMAGED, f"{CACHE_DIR}/{key}", message, subject=pn))
 
 
-def _verified(folder: int, key: str, document: PartKeyDocument) -> Hit | Miss:
-    entry = _entry_of(_read(folder, ENTRY_FILE, None, ENTRY_CAP))
-    _check_entry(entry, key, document)
-    if not entry.reusable:
+def _verified(root: int, folder: int, key: str, document: PartKeyDocument, *, crossing: bool) -> Hit | Miss:
+    """The entry of the open ``folder``, ``key``'s in the open ``root``, when it reads reusable with no pending
+    conflict record, its files verify, and then ``key`` still names that folder with the same ``entry.json`` and
+    still no pending record: a store that marks it not reusable meanwhile, or an eviction that moves it, gives a
+    miss. A plain miss when it isn't reusable, else ``_Damaged`` or an ``OSError``."""
+    data, entry = _entry_in(folder, key, document)
+    if not entry.reusable or _pending(folder):
         return Miss()
+    if crossing:
+        _cross(f"cache.verifying({document.pn})")
+    hit = _payloads(folder, entry)
+    if not _still_published(root, folder, key, data):
+        return Miss()
+    return hit
+
+
+def _entry_in(folder: int, key: str, document: PartKeyDocument) -> tuple[bytes, PartCacheEntry]:
+    """The bytes of the open entry ``folder``'s ``entry.json`` and the entry they hold, checked as ``document``'s
+    entry of ``key``, reusable or not, else ``_Damaged``."""
+    data = _read(folder, ENTRY_FILE, None, ENTRY_CAP)
+    entry = _entry_of(data)
+    _check_entry(entry, key, document)
+    return data, entry
+
+
+def _payloads(folder: int, entry: PartCacheEntry) -> Hit:
+    """``entry``'s outputs and ``measurements.json`` in the open ``folder``, each its recorded size and sha256, else
+    ``_Damaged``. Reusable or not: eviction checks an entry's files whatever its ``reusable``."""
     measurements = _read_as(folder, MEASUREMENTS_FILE, entry.measurements_sha256, None)
     outputs = tuple((row, _read_as(folder, row.path, row.sha256, row.size)) for row in entry.outputs)
     return Hit(entry, outputs, measurements)
+
+
+def _pending(folder: int) -> bool:
+    """Whether the open entry ``folder`` holds a pending conflict record, which a store writes before it marks the
+    entry not reusable; anything at its name, or a name that can't be checked, counts, so it fails closed."""
+    try:
+        os.stat(CONFLICT_FILE, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _still_published(root: int, folder: int, key: str, data: bytes) -> bool:
+    """Whether ``key`` in the open ``root`` still names the open ``folder``, its ``entry.json`` still holds ``data``
+    and it holds no pending conflict record. A file that can't be read raises as the lookup's other reads do."""
+    try:
+        published = os.open(key, _FOLDER, dir_fd=root)
+    except FileNotFoundError:
+        return False
+    try:
+        first, now = os.fstat(folder), os.fstat(published)
+        if (first.st_dev, first.st_ino) != (now.st_dev, now.st_ino) or _pending(published):
+            return False
+        return _read(published, ENTRY_FILE, None, ENTRY_CAP) == data
+    finally:
+        os.close(published)
 
 
 def _entry_of(data: bytes) -> PartCacheEntry:
@@ -463,11 +533,13 @@ def _place(root: int, temporary: str, entry: PartCacheEntry, document: PartKeyDo
     key = entry.key
     if _published(root, temporary, key):
         return "stored"
+    if _finished_pending(root, key, document):
+        return "kept"
     found = _lookup_in(root, key, document)
     if isinstance(found, Hit):
         if _results(found.entry) == _results(entry):
             return "kept"
-        _mark_unreusable(root, found.entry)
+        _mark_unreusable(root, found.entry, entry)
         return "conflict"
     if found.finding is None:
         return "kept"
@@ -484,15 +556,53 @@ def _results(entry: PartCacheEntry) -> tuple[dict[str, str], str]:
     return {row.role: row.sha256 for row in entry.outputs}, entry.measurements_sha256
 
 
-def _mark_unreusable(root: int, entry: PartCacheEntry) -> None:
-    """Replace the ``entry.json`` of ``entry``'s folder in the open ``root`` with one marked ``reusable: false``: a
-    synced new file renamed over it, then the folder synced, so a reader finds the old or the new one whole."""
+def _mark_unreusable(root: int, entry: PartCacheEntry, other: PartCacheEntry) -> None:
+    """Mark the entry of ``entry``'s folder in the open ``root`` not reusable, ``other`` being the store's own entry
+    with other results: first the pending conflict record, ``other`` marked not reusable, synced with the folder, so
+    from then on the entry is a miss whatever stops the store; then :func:`_finish`. A store killed between the two
+    leaves the record, and the next store of the key finishes the mark."""
     folder = os.open(entry.key, _FOLDER, dir_fd=root)
     try:
-        temporary = f".{ENTRY_FILE}.{new_ulid()}"
-        write_new_at(folder, Path(temporary), _entry_bytes(entry.model_copy(update={"reusable": False})))
-        os.replace(temporary, ENTRY_FILE, src_dir_fd=folder, dst_dir_fd=folder)
-        sync_fd(folder)
+        if not _pending(folder):
+            write_new_at(
+                folder, Path(CONFLICT_FILE), _entry_bytes(other.model_copy(update={"reusable": False}))
+            )
+        _cross(f"cache.conflict_pending({entry.pn})")
+        _finish(folder, entry)
+    finally:
+        os.close(folder)
+
+
+def _finish(folder: int, entry: PartCacheEntry) -> None:
+    """Replace the ``entry.json`` of the open ``folder`` with ``entry`` marked ``reusable: false``, a synced new
+    file renamed over it and the folder synced, so a reader finds the old or the new one whole; then remove the
+    pending conflict record and sync the folder again."""
+    temporary = f".{ENTRY_FILE}.{new_ulid()}"
+    write_new_at(folder, Path(temporary), _entry_bytes(entry.model_copy(update={"reusable": False})))
+    os.replace(temporary, ENTRY_FILE, src_dir_fd=folder, dst_dir_fd=folder)
+    sync_fd(folder)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(CONFLICT_FILE, dir_fd=folder)
+    sync_fd(folder)
+
+
+def _finished_pending(root: int, key: str, document: PartKeyDocument) -> bool:
+    """Whether the entry of ``key`` in the open ``root`` holds a pending conflict record, which a killed store
+    left: then the mark is finished when its ``entry.json`` reads, and left pending, still a miss, when it doesn't.
+    Under the store lock."""
+    try:
+        folder = os.open(key, _FOLDER, dir_fd=root)
+    except OSError:
+        return False  # the lookup that follows tells what is there
+    try:
+        if not _pending(folder):
+            return False
+        try:
+            _, entry = _entry_in(folder, key, document)
+        except (_Damaged, ValidationError, OSError):
+            return True
+        _finish(folder, entry)
+        return True
     finally:
         os.close(folder)
 
@@ -509,17 +619,21 @@ class _Surveyed:
 def evict(cache: PartCache, pns: Collection[str] | None = None, keep: int = KEEP) -> Evicted:
     """Evict entries, under the store lock: of each part number of ``pns``, or of every one when None, each damaged
     entry whatever its age and each past the ``keep`` newest by ``at``, then by the job that made it. An entry
-    folder whose ``entry.json`` doesn't read is damaged and removed whatever its part number. Over the whole cache,
-    each temporary folder of a store that no process holds, which a crash left, is removed too. Nothing is removed
-    when ``part-cache/`` doesn't exist. ``LinkedFolderError`` when a folder on the way to it is a link,
-    ``StorageBusyError`` when the store lock isn't free in time."""
+    folder whose ``entry.json`` doesn't read, or whose ``at`` names no instant, is damaged and removed whatever its
+    part number; an entry's files are checked whatever its ``reusable``. Each evicted entry is first renamed to an
+    :data:`EVICT_PREFIX` name, out of the key namespace, and the root synced, then removed, so an eviction killed
+    while it removes leaves a miss, never a partial entry at its key. Every eviction also removes each
+    :data:`EVICT_PREFIX` folder an earlier one left, and over the whole cache each temporary folder of a store that
+    no process holds, which a crash left. Nothing is removed when ``part-cache/`` doesn't exist.
+    ``LinkedFolderError`` when a folder on the way to it is a link, ``StorageBusyError`` when the store lock isn't
+    free in time."""
     root = cache.open(create=False)
     if root is None:
         return Evicted()
     try:
         with hold_store_lock(cache.common_dir, cache.project_id):
             found = _evict_in(root, pns, keep)
-        if found.entries or found.swept:
+        if found.entries or found.swept or found.failed:
             sync_fd(root)
         return found
     finally:
@@ -528,7 +642,9 @@ def evict(cache: PartCache, pns: Collection[str] | None = None, keep: int = KEEP
 
 def _evict_in(root: int, pns: Collection[str] | None, keep: int) -> Evicted:
     names = sorted(os.listdir(root))
-    swept = tuple(name for name in names if pns is None and _abandoned(root, name))
+    left = [
+        name for name in names if name.startswith(EVICT_PREFIX) or (pns is None and _abandoned(root, name))
+    ]
     damaged: list[str] = []
     ages: dict[str, list[tuple[tuple[datetime, str], str]]] = {}
     for surveyed in _surveys(root, names, pns):
@@ -537,10 +653,32 @@ def _evict_in(root: int, pns: Collection[str] | None, keep: int) -> Evicted:
         else:
             ages.setdefault(surveyed.pn, []).append((surveyed.at, surveyed.name))
     past = [name for rows in ages.values() for _, name in sorted(rows, reverse=True)[keep:]]
-    entries = tuple(sorted({*damaged, *past}))
-    for name in (*swept, *entries):
-        _remove_at(root, name)
-    return Evicted(entries, swept)
+    moved, failed = _moved_out(root, sorted({*damaged, *past}))
+    swept: list[str] = []
+    for name in left:
+        (swept if _remove_at(root, name) else failed).append(name)
+    failed.extend(hidden for _, hidden in moved if not _remove_at(root, hidden))
+    return Evicted(tuple(key for key, _ in moved), tuple(swept), tuple(failed))
+
+
+def _moved_out(root: int, keys: Sequence[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    """Rename each entry folder of ``keys`` in the open ``root`` to a new :data:`EVICT_PREFIX` name, then sync
+    ``root``: each key with its new name, and each key that couldn't be renamed, which stays and isn't evicted."""
+    moved: list[tuple[str, str]] = []
+    failed: list[str] = []
+    for key in keys:
+        hidden = f"{EVICT_PREFIX}{new_ulid()}"
+        try:
+            os.rename(key, hidden, src_dir_fd=root, dst_dir_fd=root)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            failed.append(key)
+            continue
+        moved.append((key, hidden))
+    if moved:
+        sync_fd(root)
+    return moved, failed
 
 
 def _surveys(root: int, names: Sequence[str], pns: Collection[str] | None) -> Iterator[_Surveyed]:
@@ -553,8 +691,8 @@ def _surveys(root: int, names: Sequence[str], pns: Collection[str] | None) -> It
 
 def _survey(root: int, name: str, pns: Collection[str] | None) -> _Surveyed | None:
     """The entry folder ``name`` of the open ``root``: damaged when its ``entry.json`` doesn't read or, for a part
-    number eviction covers, the entry fails the lookup check against its own key document; None for another part
-    number's entry."""
+    number eviction covers, the entry isn't its own key document's or its files don't verify, whatever its
+    ``reusable``, or its ``at`` names no instant; None for another part number's entry."""
     try:
         folder = os.open(name, _FOLDER, dir_fd=root)
     except FileNotFoundError:
@@ -563,16 +701,16 @@ def _survey(root: int, name: str, pns: Collection[str] | None) -> _Surveyed | No
         return _Surveyed(name)
     try:
         entry = _entry_of(_read(folder, ENTRY_FILE, None, ENTRY_CAP))
-    except (_Damaged, ValidationError, OSError):
+        if pns is not None and entry.pn not in pns:
+            return None
+        _check_entry(entry, name, entry.key_document)
+        _payloads(folder, entry)
+        at = datetime.fromisoformat(entry.at)  # the schema takes a :60 second and a 30 February
+    except (_Damaged, ValueError, OSError):  # ValidationError is a ValueError
         return _Surveyed(name)
     finally:
         os.close(folder)
-    if pns is not None and entry.pn not in pns:
-        return None
-    checked = _lookup_in(root, name, entry.key_document)
-    if isinstance(checked, Miss) and checked.finding is not None:
-        return _Surveyed(name)
-    return _Surveyed(name, entry.pn, (datetime.fromisoformat(entry.at), entry.made_by.job))
+    return _Surveyed(name, entry.pn, (at, entry.made_by.job))
 
 
 def _abandoned(root: int, name: str) -> bool:
@@ -611,15 +749,28 @@ def _published(root: int, temporary: str, key: str) -> bool:
     return False
 
 
-def _remove_at(root: int, name: str) -> None:
+def _remove_at(root: int, name: str) -> bool:
     """Remove ``name`` in the open ``root``: a folder and what it holds, never through a link, or anything else
-    by its own name; gone is fine."""
+    by its own name. Whether it is gone: a name already gone is, and one whose removal failed in part isn't."""
     try:
         mode = os.stat(name, dir_fd=root, follow_symlinks=False).st_mode
     except FileNotFoundError:
-        return
-    if stat.S_ISDIR(mode):
-        shutil.rmtree(name, dir_fd=root, ignore_errors=True)
-    else:
-        with contextlib.suppress(FileNotFoundError):
+        return True
+    except OSError:
+        return False
+    failures: list[BaseException] = []
+
+    def failed(_function: object, _path: object, failure: BaseException) -> None:
+        if not isinstance(failure, FileNotFoundError):
+            failures.append(failure)
+
+    try:
+        if stat.S_ISDIR(mode):
+            shutil.rmtree(name, dir_fd=root, onexc=failed)
+        else:
             os.unlink(name, dir_fd=root)
+    except FileNotFoundError:
+        pass
+    except OSError as failure:
+        failures.append(failure)
+    return not failures

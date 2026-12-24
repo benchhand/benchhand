@@ -352,15 +352,22 @@ def stored(
 def evicted(cache: PartCache, pns: Collection[str]) -> Finding | None:
     """Evict the entries of each of ``pns``, the part numbers a build stored, past the newest five, and each
     damaged one (:func:`~benchhand_core.kernel.part_cache.evict`). ``cache.evict_failed`` (warning) when the
-    eviction fails: the cache holds more entries until the next one, and the build goes on."""
+    eviction fails, or leaves a folder it couldn't remove whole: the cache holds more until a later eviction, and
+    the build goes on."""
     if not pns:
         return None
     try:
-        evict(cache, pns)
+        failed = evict(cache, pns).failed
     except (OSError, StorageBusyError) as failure:
         message = (
             f"the part cache's entries of {', '.join(sorted(pns))} couldn't be evicted "
             f"({type(failure).__name__}), so it holds more than five of a part number until the next eviction"
+        )
+        return warning(EVICT_FAILED, "part-cache", message)
+    if failed:
+        message = (
+            f"the part cache's eviction of {', '.join(sorted(pns))} couldn't remove {', '.join(failed)} whole, "
+            "so the cache holds those bytes until a later eviction removes them"
         )
         return warning(EVICT_FAILED, "part-cache", message)
     return None
