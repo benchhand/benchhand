@@ -36,6 +36,7 @@ dev = [
   "pytest-timeout==2.4.0",
   "pytest-codspeed==5.1.0",        # the CodSpeed benchmarks in tests/benchmarks (docs/testing.md)
   "pytest-socket==0.7.0",
+  "inline-snapshot==0.38.0",
 ]
 
 [tool.ruff]
