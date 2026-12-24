@@ -135,7 +135,6 @@ from benchhand_core.project.entities import Unrepresentable, is_project_file, pr
 from benchhand_core.project.explorations import (
     SketchJudge,
     captured_sketch,
-    explorations_recorded,
     is_exploration_container,
 )
 from benchhand_core.project.git_locks import (
@@ -815,14 +814,14 @@ class _Save:
     ) -> tuple[dict[str, ResolvedMachine], list[Finding], tuple[CheckResult, ...]]:
         """The machines the project uses and the save checks, both over the captured project files. A captured link
         among them, or at ``explorations`` or a folder of it, is a link there too, so the checks never read through
-        it. When the run records explorations, each sketch a round names is judged from its captured blob, its size
-        read before any byte and one at a time, so no sketch enters the view."""
+        it. Each sketch a round names is judged from its captured blob, its size read before any byte and one at a
+        time, so no sketch enters the view."""
         files = {path: source[path] for path in source if is_project_file(path)}
         links = frozenset(path for path in source.links if path in files or is_exploration_container(path))
         files.update((path, b"") for path in links - files.keys())
         machines: dict[str, ResolvedMachine] = {}
         findings: list[Finding] = list(self.library.findings)
-        judge = self._sketches(source) if explorations_recorded() else None
+        judge = self._sketches(source)
         with project_view(files, links) as root:
             if isinstance(root, Unrepresentable):
                 raise _Refused(root.findings[0])

@@ -20,7 +20,3 @@ flags:
     state: ENABLED
     variants: {"on": true, "off": false}
     defaultVariant: "off"
-  explorations:
-    state: ENABLED
-    variants: {"on": true, "off": false}
-    defaultVariant: "off"

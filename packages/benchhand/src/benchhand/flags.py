@@ -54,15 +54,7 @@ KERNEL_TOOLS = BooleanFlag(
 the end-to-end build of lamp-arm through MCP passes, then removed (spec 016, plan.md, Closing). sdk.describe isn't
 gated."""
 
-# remove_by is provisional, as the other flags' are: M6.10c shows explorations on the Design page.
-EXPLORATIONS = BooleanFlag(
-    key="explorations", default=False, kind="release", owner="sjors", remove_by=date(2027, 6, 30)
-)
-"""Exploration history in the record (bead bhn-bn3w.9.27, M6.10a): a draft or save captures a new folder of
-``explorations/``, and the save checks judge them. Off, a folder a version already holds is still captured as it
-is, so turning it off loses nothing recorded. Off until M6.10b writes explorations and M6.10c shows them."""
-
-FLAGS = (FLOW_MIGRATION, JOBS_START, KERNEL_TOOLS, EXPLORATIONS)
+FLAGS = (FLOW_MIGRATION, JOBS_START, KERNEL_TOOLS)
 
 
 @dataclass(frozen=True)

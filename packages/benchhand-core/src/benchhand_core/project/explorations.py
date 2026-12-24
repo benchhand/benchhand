@@ -7,23 +7,18 @@
 
 - **The files.** ``exploration.toml`` (contract ``project/exploration``) and one ``round-NN.toml`` per round
   (``project/exploration-round``) are project files a loader reads. Any ``round-*.toml`` of a folder is one, so a
-  misnamed round is judged, never left out: its key is what its name holds, and the ``schema`` check fails it with
-  ``exploration.round_number``. The concepts' images are ``sketches/<name>.png``, ``.jpg``, ``.jpeg`` or ``.webp``
+  misnamed round is judged, never left out, and the ``schema`` check fails it with ``exploration.round_number``. The concepts' images are ``sketches/<name>.png``, ``.jpg``, ``.jpeg`` or ``.webp``
   in the same folder: source, not project files.
 - **Keys.** The folder's name gives the key: ``EX-nnn`` for a folder named ``EX-nnn`` or ``EX-nnn-<slug>``, and the
   whole name for any other, which the ``schema`` check fails with ``exploration.folder_name``. A round is
-  ``<key>/<NN>``.
+  ``<key>/<NN>``, and a misnamed one ``<key>/round-<what its name holds>`` (:func:`round_key`).
 - **Sketches** are read with no link followed, at most :data:`SKETCH_CAP_BYTES` of each, and judged by their first
   bytes: a PNG, JPEG or WebP signature. SVG is never one, as it can carry script. A judge (:data:`SketchJudge`)
   reads one sketch at a time and keeps only its verdict: :func:`on_disk` over a folder, and
   :func:`captured_sketch` over a capture's blobs, whose size it reads before any byte.
 - **Totals** are never stored. :func:`concept_total` derives one from a concept's scores, and a concept that lacks
   any criterion's score has none: it is incomplete, never a total that counts the gap as 0. Nor has a round whose
-  criteria hold an id twice.
-- **Rollout.** Explorations are recorded only when the run turns them on (the ``explorations`` flag, decided by the
-  CLI and passed in with :func:`record_explorations`); off is the default. Off, a capture takes no folder of
-  ``explorations/`` that the trees it builds on don't hold yet, and the save checks skip explorations, so a folder a
-  version already holds is still captured as it is on disk and nothing recorded is lost."""
+  criteria hold an id twice."""
 
 from __future__ import annotations
 
@@ -112,6 +107,13 @@ def round_number(number: str) -> int | None:
     return int(number) if _ROUND_NUMBER.match(number) else None
 
 
+def round_key(key: str, number: str) -> str:
+    """The key of the round ``round-<number>.toml`` of the exploration ``key``: ``<key>/NN`` for a round named
+    ``round-NN.toml``, and ``<key>/round-<number>`` for a misnamed one, so ``round-.toml`` or ``round-..toml``
+    still gives a key that names a document, and the ``schema`` check, not the save, refuses it."""
+    return f"{key}/{number}" if round_number(number) is not None else f"{key}/round-{number}"
+
+
 def round_file(folder: str, number: str) -> str:
     return f"{EXPLORATIONS_DIR}/{folder}/round-{number}.toml"
 
@@ -149,21 +151,6 @@ def is_exploration_container(relative: str) -> bool:
     is never listed through."""
     parts = relative.split("/")
     return parts[0] == EXPLORATIONS_DIR and len(parts) <= 2
-
-
-class _Rollout:
-    """Whether this run records explorations, as the CLI decided the ``explorations`` flag; off unless it says."""
-
-    recorded = False
-
-
-def record_explorations(enabled: bool) -> None:
-    """Record explorations in this run, or not: the CLI's decision of the ``explorations`` flag, made once."""
-    _Rollout.recorded = enabled
-
-
-def explorations_recorded() -> bool:
-    return _Rollout.recorded
 
 
 SketchJudge = Callable[[str], "str | None"]
@@ -317,7 +304,6 @@ __all__ = [
     "captured_sketch",
     "concept_total",
     "exploration_path",
-    "explorations_recorded",
     "folder_key",
     "folder_named",
     "is_exploration_container",
@@ -326,8 +312,8 @@ __all__ = [
     "is_sketch_path",
     "load_exploration",
     "on_disk",
-    "record_explorations",
     "repeated",
+    "round_key",
     "round_number",
     "sketch_digests",
     "sketch_names",

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,6 @@ from benchhand_core.project.explorations import (
     concept_total,
     load_exploration,
     on_disk,
-    record_explorations,
 )
 from benchhand_core.project.manifest import (
     DerivedVersion,
@@ -54,14 +53,6 @@ from .checks.support import edit, findings, orderable_lamp, save_checks
 from .save_support import World, saved, world
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
-
-
-@pytest.fixture(autouse=True)
-def recorded() -> Iterator[None]:
-    """The run records explorations, as the CLI's ``explorations`` flag on decides."""
-    record_explorations(True)
-    yield
-    record_explorations(False)
 
 
 FOLDER = "explorations/EX-001-harness-anchor"
@@ -424,6 +415,8 @@ _COST_TWICE = _CRITERION + '\n[[criteria]]\nid = "cost"\nlabel = "Price"\nweight
 
 Finding = tuple[str, str, str]
 OTHER: dict[str, list[Finding]] = {
+    "round-number-differs": [("unknown", "references.input_invalid", ROUND_2)],
+    "round-number-integral-float": [("unknown", "references.input_invalid", ROUND_2)],
     "round-file-misnamed": [("unknown", "references.input_invalid", f"{FOLDER}/round-2.toml")],
     "round-file-unnumbered": [("unknown", "references.input_invalid", f"{FOLDER}/round-.toml")],
     "round-number-skipped": [
@@ -433,8 +426,8 @@ OTHER: dict[str, list[Finding]] = {
     "criterion-twice": [("unknown", "references.input_invalid", ROUND_1)],
     "concept-twice": [("unknown", "references.input_invalid", ROUND_2)],
 }
-"""What the other check finds beside a case's finding, by case: a misnamed round, or one that holds an id twice,
-leaves its exploration unjudged, and with round 2 missing, round 1's carry and merge have no next round."""
+"""What the other check finds beside a case's finding, by case: a misnamed round, one whose ``round`` isn't its
+name's, or one that holds an id twice, leaves its exploration unjudged, and with round 2 missing, round 1's carry and merge have no next round."""
 
 CASES: list[tuple[str, Edit, str, Finding]] = [
     (
@@ -459,7 +452,7 @@ CASES: list[tuple[str, Edit, str, Finding]] = [
         "round-file-unnumbered",
         _beside("round-.toml"),
         "schema",
-        ("fail", "exploration.round_number", "EX-001/"),
+        ("fail", "exploration.round_number", "EX-001/round-"),
     ),
     (
         "criterion-twice",
@@ -477,7 +470,7 @@ CASES: list[tuple[str, Edit, str, Finding]] = [
         "round-file-misnamed",
         _rename(ROUND_2, f"{FOLDER}/round-2.toml"),
         "schema",
-        ("fail", "exploration.round_number", "EX-001/2"),
+        ("fail", "exploration.round_number", "EX-001/round-2"),
     ),
     (
         "score-above-scale",
@@ -701,20 +694,71 @@ def _listed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return seen
 
 
+def _link_folder(project: Path, outside: Path) -> str:
+    (project / "explorations").mkdir()
+    os.symlink(outside / FOLDER, project / FOLDER)
+    return FOLDER
+
+
+def _link_root(project: Path, outside: Path) -> str:
+    os.symlink(outside / "explorations", project / "explorations")
+    return "explorations"
+
+
+def _link_ignored_folder(project: Path, outside: Path) -> str:
+    ignore = project / ".gitignore"
+    ignore.write_text((ignore.read_text() if ignore.exists() else "") + f"{FOLDER}\n")
+    return _link_folder(project, outside)
+
+
+@pytest.mark.parametrize(
+    "link", [_link_folder, _link_root, _link_ignored_folder], ids=["folder", "root", "ignored-folder"]
+)
 def test_a_linked_exploration_folder_fails_the_first_save_s_checks_and_is_never_listed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link: Callable[[Path, Path], str]
 ) -> None:
-    outside = explored(tmp_path / "outside") / FOLDER
+    """Review r2 (P0 4): a link at ``explorations`` itself, or one a rule ignores, is judged as a linked folder is,
+    never left out so the checks pass over what it holds."""
+    outside = explored(tmp_path / "outside")
     bracket = world(tmp_path)
-    (bracket.folder / "explorations").mkdir()
-    os.symlink(outside, bracket.folder / FOLDER)
+    path = link(bracket.folder, outside)
     listed = _listed(monkeypatch)
 
     version = saved(bracket.save())
 
-    assert _check_findings(version, "schema") == [("fail", "exploration.folder_linked", FOLDER)]
-    assert _check_findings(version, "references") == [("unknown", "references.input_invalid", FOLDER)]
-    assert str(outside.resolve()) not in listed
+    assert _check_findings(version, "schema") == [("fail", "exploration.folder_linked", path)]
+    assert _check_findings(version, "references") == [("unknown", "references.input_invalid", path)]
+    assert not {str((outside / FOLDER).resolve()), str((outside / "explorations").resolve())} & set(listed)
+
+
+def test_a_round_file_with_no_number_is_saved_and_judged_as_the_live_check_judges_it(tmp_path: Path) -> None:
+    """Review r2 (P0 5): ``round-.toml`` beside the valid rounds keeps a key that names a document, so the save
+    retains it and its ``schema`` finding is the live check's, never a refused save."""
+    bracket = _bracket(tmp_path)
+    unnumbered = f"{FOLDER}/round-.toml"
+    _write(bracket.folder, unnumbered, ROUND_2_TEXT)
+
+    version = saved(bracket.save())
+
+    assert _held(_tree(bracket, version.version_commit), unnumbered) == ROUND_2_TEXT.encode()
+    assert ("fail", "exploration.round_number", "EX-001/round-") in _check_findings(version, "schema")
+    assert findings(save_checks(bracket.folder)["schema"]) == _check_findings(version, "schema")
+
+
+def test_a_round_whose_number_differs_from_its_name_is_never_credited_by_references(tmp_path: Path) -> None:
+    """Review r2 (P0 5): round 02 that says ``round = 3.0`` fails schema at ``/round``, and round 01's carry and
+    merge, whose targets only that file holds, are never judged against it as round 02."""
+    bracket = _bracket(tmp_path)
+    edit(bracket.folder, ROUND_2, "round = 2", "round = 3.0")
+
+    version = saved(bracket.save())
+
+    schema = next(each for each in version.checks if each.check == "schema")
+    references = next(each for each in version.checks if each.check == "references")
+    assert [each["pointer"] for each in (schema.report or {})["findings"]] == ["/round"]
+    assert schema.status.value == "fail"
+    assert references.status.value != "pass"
+    assert ("unknown", "references.input_invalid", ROUND_2) in findings(references)
 
 
 _BUDGET = 512 * 1024
@@ -769,23 +813,3 @@ def test_many_sketches_are_saved_and_compared_without_holding_them_at_once(
     assert _check_findings(version, "references") == [("fail", "exploration.sketch_too_large", "EX-001/11")]
     assert viewed and max(viewed) < _BUDGET
     assert isinstance(diffed, VersionsDiff), diffed
-
-
-def test_a_run_that_does_not_record_explorations_takes_no_new_folder_and_keeps_one_a_version_holds(
-    tmp_path: Path,
-) -> None:
-    bracket = _bracket(tmp_path)
-    first = saved(bracket.save())
-    later = "explorations/EX-002-cable-path"
-    _write(bracket.folder, f"{later}/exploration.toml", EXPLORATION_TEXT.replace("EX-001", "EX-002"))
-    edit(bracket.folder, ROUND_2, 'reason = "Two parts more"', 'reason = "Two more parts"')
-    record_explorations(False)
-
-    drafted = take_draft(bracket.open())
-
-    assert isinstance(drafted, Drafted), drafted
-    assert drafted.draft is not None
-    tree = _tree(bracket, drafted.draft)
-    assert _held(tree, f"{later}/exploration.toml") is None
-    assert _held(tree, ROUND_2) == (bracket.folder / ROUND_2).read_bytes()
-    assert _held(_tree(bracket, first.version_commit), SKETCH) == PNG

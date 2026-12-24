@@ -95,7 +95,6 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.parse import ArgumentBounds, ArgumentsRefused, parse_arguments
 from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
-from benchhand_core.project.explorations import record_explorations
 from benchhand_core.project.job_service import project_job_service
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import (
@@ -115,7 +114,7 @@ from platformdirs import user_config_path
 from typer.core import TyperGroup
 
 from benchhand.cli.output import NO_PROVIDER, print_envelope
-from benchhand.flags import EXPLORATIONS, FLAGS, FlagDecisions, decide, file_provider
+from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.server.caller import CallingClient, new_session_id
 from benchhand.server.jobs_port import BUILD_TOOL, ChainBuilds, ServerRuntime, SessionHosts, SessionJobs
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
@@ -759,7 +758,6 @@ def build_edge(
     of the command that runs (``Invocation.command``): one in ``V8_COMMANDS`` binds a v8 project too."""
     state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
-    record_explorations(EXPLORATIONS.key in decisions.enabled)
     server_rule = tuple(command) in SERVER_RULE_COMMANDS
     v8 = server_rule or tuple(command) in V8_COMMANDS
     project, session = _session(given, host, server=server, v8=v8, server_rule=server_rule)

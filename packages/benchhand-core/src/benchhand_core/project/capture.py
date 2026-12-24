@@ -15,11 +15,9 @@ bead bhn-gp6tx.4).
   ``explorations/*/exploration.toml`` and ``round-*.toml``, ``assembly/*.toml``, each part's ``part.toml``,
   ``model.py`` or STEP, the rule lists and the ``[build.inputs]`` files, and each sketch a captured round names that
   the walk lists. *Glob matches* add ``lib/**``, ``assets/**``, ``explorations/**`` (its other files) and the
-  ``[source] extra`` globs. A run that doesn't record explorations
-  (:func:`~benchhand_core.project.explorations.explorations_recorded`) takes no folder of ``explorations/`` that no
-  tree of the path set holds yet, and still takes one a tree holds. ``.benchhand/``,
-  ``exports/``, a nested ``.git`` and OS or editor junk (:func:`~benchhand_core.record.ignore.is_junk`) are never
-  source.
+  ``[source] extra`` globs. A link at ``explorations`` or a folder of it is a named path too, whatever the globs
+  and ignore rules say, so the save checks see it and never credit what it holds. ``.benchhand/``, ``exports/``,
+  a nested ``.git`` and OS or editor junk (:func:`~benchhand_core.record.ignore.is_junk`) are never source.
 - **Ignore rules [INV-10].** A named path is captured whatever the repository's ignore rules say, and each one a
   rule hides is a ``save.source_ignored`` warning. A glob match that a rule hides is left out, one H holds
   included: it is recorded as absent, unread. libgit2 answers (``Repository.path_is_ignored``), so no system git
@@ -73,7 +71,7 @@ from benchhand_core.project.explorations import (
     EXPLORATIONS_DIR,
     SKETCHES_DIR,
     exploration_path,
-    explorations_recorded,
+    is_exploration_container,
     is_sketch_path,
     sketch_names,
 )
@@ -354,12 +352,6 @@ class _Capture:
         self.prefix = prefix
         self.head_paths = tuple(sorted({path for tree in trees for path in _in_head(tree, prefix)}))
         self.head_rules = tuple(_head_rules(tree, prefix) for tree in trees)
-        self.held = frozenset(_exploration_key(path) for path in self.head_paths if _explored(path))
-
-    def recorded(self, path: str) -> bool:
-        """Whether ``path`` may be source in this run: any path when the run records explorations, and else one
-        outside ``explorations/`` or in a folder of it that a tree of the path set already holds."""
-        return explorations_recorded() or not _explored(path) or _exploration_key(path) in self.held
 
     def attempt(self) -> Captured:
         """Read ``benchhand.toml``, if the project folder lists that exact name, once and take the rules from the
@@ -396,9 +388,9 @@ class _Capture:
         named: set[str] = set()
         matched: set[str] = set()
         for path in listing.files:
-            if not self.recorded(path):
-                continue
-            if any(r.named(path) for r in rules):
+            if any(r.named(path) for r in rules) or (
+                path in listing.links and is_exploration_container(path)
+            ):
                 named.add(path)
             elif any(r.glob_matched(path) for r in rules) and not self.repo.path_is_ignored(
                 self.prefix + path
@@ -430,7 +422,7 @@ class _Capture:
         to_read: set[str] = set()
         absent: set[str] = set()
         for path in self.head_paths:
-            named = any(r.named(path) for r in rules)
+            named = any(r.named(path) for r in rules) or is_exploration_container(path)
             if path in source.paths() or not (named or any(r.glob_matched(path) for r in rules)):
                 continue
             hidden = not named and self.repo.path_is_ignored(self.prefix + path)
@@ -551,7 +543,7 @@ class _Reading(_Capture):
     def _source(self, rules: tuple[SourceRules, ...]) -> tuple[_Source, _Listing]:
         source, listing = super()._source(rules)
         for path in sorted(listing.links):  # a link, whatever it points to, is never entered
-            if self.recorded(path) and any(r.may_hold_named(path) for r in rules):
+            if any(r.may_hold_named(path) for r in rules):
                 raise _Refused(_link_refused(path, "a folder of project files"))
         named = frozenset(path for path in source.named if _wanted(path, rules))
         matched = frozenset(path for path in source.matched if _wanted(path, rules))
@@ -604,15 +596,6 @@ def _wanted(path: str, rules: tuple[SourceRules, ...]) -> bool:
     """Whether a read of the project files reads ``path``: a project file, a sketch, whose digest a round's entity
     holds, or a ``[build.inputs]`` file."""
     return is_project_file(path) or is_sketch_path(path) or any(path in r.inputs for r in rules)
-
-
-def _explored(path: str) -> bool:
-    return path.split("/")[0] == EXPLORATIONS_DIR
-
-
-def _exploration_key(path: str) -> str:
-    """The folder of ``explorations/`` that ``path`` lies in, or the file of it that ``path`` is."""
-    return "/".join(path.split("/")[:2])
 
 
 def _round_sketches(root: int, path: str) -> list[str]:

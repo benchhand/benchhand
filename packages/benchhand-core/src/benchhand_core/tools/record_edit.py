@@ -62,7 +62,6 @@ from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.project.assembly import ASSEMBLY_DIR, assembly_sources, is_assembly_file
 from benchhand_core.project.capture import source_rules
 from benchhand_core.project.entities import Unrepresentable, derive_entities, is_project_file
-from benchhand_core.project.explorations import explorations_recorded, is_exploration_file
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.load import DECISIONS_DIR
 from benchhand_core.project.onepath import CONFLICT, OnePathResult, OnePathWrite, sha256_of, write_one_path
@@ -96,10 +95,6 @@ _NO_CONTRACT = (
     "record.edit doesn't change it and nothing was written"
 )
 _NO_CONTRACT_ACTION = "Edit the file with your own editor."
-_NOT_RECORDED = (
-    "is a file of an exploration, which this run doesn't record (the explorations flag is off), so record.edit "
-    "doesn't change it and nothing was written"
-)
 _GONE = (
     "no longer exists, so nothing was written: record.edit changes only a file that exists, and your own editor "
     "creates a new one"
@@ -126,8 +121,6 @@ def _unsupported(path: str) -> Finding | None:
         return error(UNSUPPORTED, path, _DECISION, action=_DECISION_ACTION)
     if not is_project_file(path):
         return error(UNSUPPORTED, path, _NO_CONTRACT, action=_NO_CONTRACT_ACTION)
-    if is_exploration_file(path) and not explorations_recorded():
-        return error(UNSUPPORTED, path, _NOT_RECORDED, action=_NO_CONTRACT_ACTION)
     return None
 
 

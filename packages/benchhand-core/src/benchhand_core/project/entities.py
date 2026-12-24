@@ -61,6 +61,7 @@ from benchhand_core.project.explorations import (
     exploration_path,
     folder_key,
     is_exploration_file,
+    round_key,
     sketch_digests,
 )
 from benchhand_core.project.load import (
@@ -493,7 +494,7 @@ def _derive_exploration(
     collector: Collector, path: str, document: dict[str, Any], digest: Callable[[str], str | None]
 ) -> None:
     """An ``exploration.toml`` as the ``exploration`` entity of its folder's key, and a ``round-NN.toml`` as the
-    ``round`` entity ``<key>/<NN>``, its concepts inline and ``sketches`` beside them: the sha256 of each sketch it
+    ``round`` entity ``<key>/<NN>`` (a misnamed one's key as :func:`round_key` gives it), its concepts inline and ``sketches`` beside them: the sha256 of each sketch it
     names that the capture holds."""
     found = exploration_path(path)
     if found is None:
@@ -503,9 +504,9 @@ def _derive_exploration(
     if number is None:
         collector.add(Entity("exploration", key, envelope("exploration", key, document)), path, ())
         return
-    round_key = f"{key}/{number}"
-    built = envelope("round", round_key, document, sketches=sketch_digests(folder, document, digest))
-    collector.add(Entity("round", round_key, built), path, ())
+    keyed = round_key(key, number)
+    built = envelope("round", keyed, document, sketches=sketch_digests(folder, document, digest))
+    collector.add(Entity("round", keyed, built), path, ())
 
 
 def _with_ids(value: Any, *names: str) -> bool:

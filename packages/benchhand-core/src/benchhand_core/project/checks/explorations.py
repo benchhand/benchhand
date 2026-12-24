@@ -18,7 +18,7 @@ names the concept, with a pointer to it. No check here credits anything: an expl
   of at most 2 MiB inside the folder; ``chosen`` needs the round's decision. A ``carried`` concept that the next
   numbered round doesn't hold, an earlier round that still holds an ``open`` one, and a ``chosen`` one whose decision isn't
   accepted with a valid approval are warnings. An exploration with a file that breaks its contract, a misnamed
-  round or an id held twice isn't judged here, nor is a folder that is a link: each is ``unknown`` with
+  round, a round whose ``round`` isn't its file name's or an id held twice isn't judged here, nor is a folder that is a link: each is ``unknown`` with
   ``references.input_invalid``, never a pass over a round that wasn't read."""
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ from benchhand_core.project.explorations import (
     folder_key,
     folder_named,
     repeated,
+    round_key,
     round_number,
 )
 from benchhand_core.project.load import Loaded
@@ -85,7 +86,7 @@ def _numbering_issues(exploration: LoadedExploration) -> Iterator[Issue]:
     number no file holds. The ``round`` is the one the contract reads, so ``3.0`` is round 3, as the schema has it."""
     expected = 1
     for number, loaded in exploration.rounds:
-        key = f"{exploration.key}/{number}"
+        key = round_key(exploration.key, number)
         found = round_number(number)
         if found is None:
             message = f"{loaded.path} isn't named round-NN.toml with NN from 01 to 99"
@@ -108,7 +109,7 @@ def _numbering_issues(exploration: LoadedExploration) -> Iterator[Issue]:
 def _duplicate_issues(exploration: LoadedExploration) -> Iterator[Issue]:
     """Each criterion or concept of a round whose id an earlier one of the round holds."""
     for number, loaded in exploration.rounds:
-        model, key = loaded.model, f"{exploration.key}/{number}"
+        model, key = loaded.model, round_key(exploration.key, number)
         if model is None:
             continue
         for field, what, ids in (
@@ -134,7 +135,7 @@ def _score_range_issues(exploration: LoadedExploration) -> Iterator[Issue]:
                         f"the exploration's scale of 0 to {scale}"
                     )
                     at = pointer("concepts", index, "scores", criterion)
-                    key = f"{exploration.key}/{number}"
+                    key = round_key(exploration.key, number)
                     yield issue(
                         FAIL, "exploration.score_range", loaded.path, message, pointer=at, subject=key
                     )
@@ -208,13 +209,14 @@ def exploration_references_issues(project: LoadedProject) -> Iterator[Issue]:
 
 def _read_rounds(exploration: LoadedExploration) -> tuple[_Round, ...] | None:
     """The rounds in order, or ``None`` when a file of the exploration breaks its contract, a round's file name
-    gives no number or a round holds an id twice, so the order or the concepts the names depend on aren't known."""
+    gives no number or another than its ``round``, or a round holds an id twice, so the order or the concepts the
+    names depend on aren't known."""
     if exploration.file.model is None or any(
         _unread_round(number, loaded) for number, loaded in exploration.rounds
     ):
         return None
     numbered = sorted(
-        (found, _Round(loaded.path, f"{exploration.key}/{number}", found, loaded.model))
+        (found, _Round(loaded.path, round_key(exploration.key, number), found, loaded.model))
         for number, loaded in exploration.rounds
         if loaded.model is not None and (found := round_number(number)) is not None
     )
@@ -223,7 +225,7 @@ def _read_rounds(exploration: LoadedExploration) -> tuple[_Round, ...] | None:
 
 def _unread_round(number: str, loaded: Loaded[RoundFile]) -> bool:
     model = loaded.model
-    if model is None or round_number(number) is None:
+    if model is None or round_number(number) is None or model.round != round_number(number):
         return True
     criteria = [criterion.id for criterion in model.criteria or ()]
     return bool(repeated(criteria) or repeated([concept.id for concept in model.concepts]))
@@ -239,8 +241,8 @@ def _unread(exploration: LoadedExploration) -> Iterator[Issue]:
 
 def _input_invalid(path: str) -> Issue:
     message = (
-        f"{path} breaks its contract, isn't named round-NN.toml or holds an id twice, so what its exploration "
-        "names isn't checked"
+        f"{path} breaks its contract, isn't named round-NN.toml, says another round than its name or holds an id "
+        "twice, so what its exploration names isn't checked"
     )
     return issue(UNKNOWN, "references.input_invalid", path, message, subject=path)
 

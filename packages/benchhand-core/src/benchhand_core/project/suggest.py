@@ -106,7 +106,7 @@ from pydantic import TypeAdapter, ValidationError
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.entities import is_project_file
 from benchhand_core.project.entity_documents import HINTS
-from benchhand_core.project.explorations import EXPLORATIONS_DIR, exploration_path, folder_key
+from benchhand_core.project.explorations import EXPLORATIONS_DIR, exploration_path, folder_key, round_key
 from benchhand_core.project.manifest import ENTITIES_DIR, DerivedVersion
 from benchhand_core.project.placement import Fit, Placements, Sources, placements
 from benchhand_core.project.settings import CONFIG_FILE
@@ -1147,7 +1147,9 @@ def _file(reasons: _Reasons, touched: _Touched, path: str) -> None:
     place = exploration_path(path)
     if place is not None:
         folder, number = place
-        reasons.add(_EXPLORATION, folder_key(folder) if number is None else f"{folder_key(folder)}/{number}")
+        reasons.add(
+            _EXPLORATION, folder_key(folder) if number is None else round_key(folder_key(folder), number)
+        )
     elif path == CONFIG_FILE:
         reasons.add(_SETTINGS, path)
     elif path == "spec.md":
