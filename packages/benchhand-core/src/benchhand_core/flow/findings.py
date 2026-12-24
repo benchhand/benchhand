@@ -137,7 +137,7 @@ OBLIGATION_NOT_DUE = "flow.obligation.not_due"
 OBLIGATION_CONCEPT_OVERLAY = "flow.obligation.concept_overlay"
 OBLIGATION_ACCEPTANCE_REFUSED = "flow.obligation.acceptance_refused"
 
-# flow/advisory.py, flow/moves.py: the advisory flow engine (design-v8.7 §5 Flow graph)
+# flow/advisory.py, project/stage_moves.py: the advisory flow engine (design-v8.7 §5 Flow graph)
 CONDITION_UNMET = "flow.condition_unmet"
 NO_TRANSITION = "flow.no_transition"
 REASON_MISSING = "flow.reason_missing"

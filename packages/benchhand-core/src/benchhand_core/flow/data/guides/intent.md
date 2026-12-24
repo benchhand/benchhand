@@ -75,7 +75,7 @@ Equipment profiles describe the supplied equipment, stock, operators, tools and 
 
 The intent gate is a single human gate. Present the comparison, the recommendation, the evidence gaps and the open questions.
 
-If the gate asks you to check with the user, ask the user. Only the user's explicit approval passes the gate. Record the user's own words with `record.write_decision`, then call `flow.advance`. If the gate does not ask, call `flow.advance` yourself and give your reason in chat. Then move on.
+If the gate asks you to check with the user, ask the user. Only the user's explicit approval passes the gate. Record the user's own words with `record.write_decision`, then call `flow.advance`. If the gate does not ask, record your choice as a design decision and give your reason in chat, then call `flow.advance` yourself and move on.
 
 When the gate asks and you cannot ask, or the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, keep the gate open, leave the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval. Never infer approval from silence, a preview, an agent verdict or a release artifact.
 

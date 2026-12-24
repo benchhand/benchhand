@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A ``flow.loop_back`` stopped after each path of its write plan in a real process (design-v8.7 §5 Flow graph,
+Loop back; §14 M3.8; bead bhn-ni4ib.38).
+
+A child forks from the test, builds the server's chain, opens a copy of lamp-fdm at ``layout`` and runs one
+``flow.loop_back`` with a pause point armed (:mod:`benchhand_core.project.pause`). The test stops it there with
+``SIGKILL``, which runs no cleanup. ``--resume`` in one copy and ``--abort`` in another each leave both files of the
+plan, the decision and ``benchhand.toml``, at one side: the decision present and the stage at ``specify``, or no
+decision and the stage at ``layout``."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import time
+import tomllib
+import traceback
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
+from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
+from benchhand_core.project.ulid import new_ulid
+from git_support import lamp, plain_git, repository
+from project.decision_support import Inputs, Project, server
+from project.plan_support import copy, site_at
+
+pytestmark = pytest.mark.usefixtures(plain_git.__name__)
+
+_WAIT_SECONDS = 20.0
+DECISION = "decisions/DR-001-loop-back-from-layout-to-specify.md"
+SETTINGS = "benchhand.toml"
+
+
+@pytest.fixture(scope="module")
+def run() -> tuple[Inputs, Any]:
+    return server()
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    """A copy of lamp-fdm at ``layout`` in a repository, opened once so its store exists."""
+    project = repository(lamp(tmp_path / "lamp"))
+    with (project / SETTINGS).open("a", encoding="utf-8") as settings:
+        settings.write('\n[flow]\nstage = "layout"\n')
+    assert isinstance(open_project(project, init=True, adopt_repository=True), Opened)
+    return project
+
+
+def _killed_at(folder: Path, point: str) -> None:
+    """Run one ``flow.loop_back`` in a forked child with ``point`` armed, and kill it there."""
+    pauses = folder.parent / f"pauses-{new_ulid()}"
+    pauses.mkdir()
+    outcome = pauses / "outcome.json"
+    arguments = {"op_id": new_ulid(), "stage": "specify", "reason": "The pivot needs a requirement"}
+    pid = os.fork()
+    if pid == 0:  # the child: run, write the reply, and leave without any of pytest's cleanup
+        status = 0
+        try:
+            os.environ[PAUSE_DIR], os.environ[PAUSE_AT] = str(pauses), point
+            inputs, chain = server()
+            child = Project(chain, inputs.session, folder)
+            assert child.call("project.open", {"folder": str(folder)})["status"] == "ok"
+            outcome.write_text(json.dumps(child.call("flow.loop_back", arguments)))
+        except BaseException:
+            outcome.write_text(json.dumps({"error": traceback.format_exc()}))
+            status = 1
+        finally:
+            os._exit(status)
+    ready = signal_file(pauses, point, "ready")
+    deadline = time.monotonic() + _WAIT_SECONDS
+    while not ready.exists():
+        done, _ = os.waitpid(pid, os.WNOHANG)
+        assert not done, f"the child left before {point}: {outcome.read_text()}"
+        assert time.monotonic() < deadline, f"the child never reached {point}"
+        time.sleep(0.002)
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    shutil.rmtree(pauses)
+
+
+def _stage(folder: Path) -> str | None:
+    return tomllib.loads((folder / SETTINGS).read_text(encoding="utf-8")).get("flow", {}).get("stage")
+
+
+def _decisions(folder: Path) -> list[str]:
+    held = folder / "decisions"
+    return sorted(path.name for path in held.iterdir()) if held.is_dir() else []
+
+
+@pytest.mark.parametrize("point", [f"installed({DECISION})", f"installed({SETTINGS})"])
+def test_a_loop_back_killed_after_each_path_ends_with_both_files_at_one_side(folder: Path, point: str) -> None:
+    _killed_at(folder, point)
+    resumed, aborted = copy(folder, "resume"), copy(folder, "abort")
+    for each in (resumed, aborted):
+        opened = open_project(each)
+        assert isinstance(opened, Opened), opened
+        assert [finding.code for finding in opened.findings] == ["write.interrupted"]
+
+    resume = replay(site_at(resumed), RESUME)
+    abort = replay(site_at(aborted), ABORT)
+
+    assert isinstance(resume, Replayed) and resume.finished and resume.findings == ()
+    assert isinstance(abort, Replayed) and abort.finished and abort.findings == ()
+    assert (_stage(resumed), _decisions(resumed), resume.stage) == ("specify", [Path(DECISION).name], "specify")
+    assert resume.decision is not None and resume.decision.status.value == "proposed"
+    assert (_stage(aborted), _decisions(aborted), abort.stage) == ("layout", [], "layout")

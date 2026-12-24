@@ -116,12 +116,11 @@ class Condition:
             code=CONDITION_UNMET,
             severity=Severity.warning,
             subject=self.to,
-            message=self.message,
+            message=f"{self.message}",
             action=self.next,
         )
-        if (
-            not self.own
-        ):  # a place in the shipped flow is no place in the project; the payload's pointer names it
+        # A place in the shipped flow is no place in the project; the payload's pointer names it.
+        if not self.own:
             return unmet
         return unmet.model_copy(update={"path": FLOW_FILE, "pointer": f"{self.pointer}/cel"})
 

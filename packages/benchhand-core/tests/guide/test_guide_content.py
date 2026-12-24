@@ -610,9 +610,6 @@ def test_a_guide_that_waits_for_approval_gives_the_path_for_a_gate_that_does_not
     [
         ("intent", "the-intent-gate"),
         ("concept", "the-variant-gate"),
-        ("parts", "the-parts-gate"),
-        ("detail", "the-detail-gate"),
-        ("analysis", "the-analysis-gate"),
     ],
 )
 def test_the_gate_section_gives_both_paths(
@@ -838,7 +835,7 @@ def test_the_variant_unit_lists_its_own_scene_tools_only(shipped_guides: dict[st
     assert tools != []
     assert all(tool.startswith("concept.") for tool in tools), tools
     lead = rendered_fragments(SHIPPED, shipped_guides, ("concept",))["concept/lead"]
-    assert {"flow.transition", "flow.gate_packet", "record.write_decision"} <= set(listed_tools(lead))
+    assert {"flow.advance", "flow.loop_back", "record.write_decision"} <= set(listed_tools(lead))
     assert "layout.from_concept" not in listed_tools(lead)
     assert {"preview.serve", "preview.stop"} <= set(listed_tools(lead))
 
@@ -935,16 +932,27 @@ def test_the_no_project_guide_gives_the_bind_and_create_steps() -> None:
     assert "no arguments. It reports the project" in text
 
 
-def test_the_gate_decision_is_recorded_by_the_transition_not_by_write_decision() -> None:
-    """Flow contract, "Gate decisions": flow.transition takes the approval and writes the gate decision itself."""
+def test_the_flow_notes_name_the_advisory_moves_and_the_proposed_decision() -> None:
+    """design-v8.7 §5 Flow graph [C-29]: flow.advance moves whatever the conditions say, flow.loop_back records its
+    reason as a proposed decision, and only the user's approval accepts a decision."""
     notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
-    transition = one_line(notes["flow.transition"])
-    assert "pass the user's approval" in transition
-    assert "records the gate decision itself" in transition
-    assert "and the decision is recorded" not in transition
+    assert "flow.transition" not in notes and "flow.gate_packet" not in notes
+    assert "It moves the stage whatever the conditions say" in one_line(notes["flow.advance"])
+    assert "It writes the reason as a proposed decision with the stage change" in one_line(
+        notes["flow.loop_back"]
+    )
     write_decision = one_line(notes["record.write_decision"])
     assert "design decision" in write_decision
-    assert "Do not use it to record a gate approval" in write_decision
+    assert (
+        "only the user's approval, through `record.approve_decision`, accepts or rejects it" in write_decision
+    )
+
+
+def test_no_guide_names_a_retired_flow_tool(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    """design-v8.7 §14 M3.8, Guides [C-29]: the guides name the v8 flow tools, not flow.transition or
+    flow.gate_packet."""
+    text = guide_text(shipped_guides, stage)
+    assert "flow.transition" not in text and "flow.gate_packet" not in text
 
 
 @pytest.mark.parametrize("guide", ["intent.md", "concept.md"])
@@ -958,9 +966,9 @@ def test_a_stage_guide_has_the_gate_recorded_by_the_transition_after_its_inputs(
     if guide == "intent.md":
         # Spec 013: the user chooses the route, so the selection is recorded only after the explicit approval.
         approves = text.index("Only after the user explicitly approves, record the selection decision")
-        assert text.index("ask the user to choose a route") < approves < text.index("`flow.transition`")
+        assert text.index("ask the user to choose a route") < approves < text.index("`flow.advance`")
     else:
-        assert text.index("export the handoff for layout and check it") < text.index("`flow.transition`")
+        assert text.index("export the handoff for layout and check it") < text.index("`flow.advance`")
 
 
 # --- the gate order of the analysis, critique, reconcile, design-freeze and release guides ---------------------------
@@ -1005,10 +1013,10 @@ def test_the_analysis_guide_passes_the_provisional_gate_after_the_fast_checks_an
 ) -> None:
     text = lead_prose(shipped_guides, "analysis")
     fast = text.index("Run the fast checks of the version with `checks.run`")
-    provisional = text.index("call `flow.transition` with the version")
+    provisional = text.index("call `flow.guide` to see what the move out of this stage still needs")
     full = text.index("Run the full check on the same version")
-    asks = text.index("ask the user to approve the analysis")
-    human = text.index("Call `flow.transition` with the approval")
+    asks = text.index("ask whether the analysis is right")
+    human = text.index("Otherwise call `flow.advance` to move on")
     assert fast < provisional < full < asks < human
 
 
@@ -1032,14 +1040,6 @@ def test_the_analysis_guide_needs_the_interval_acceptance_in_every_approval_mode
     assert asks < answered < records < text.index("The flow finds that decision in the record")
     assert "cite it in the approval" not in text
     assert "so do not put it in the approval" in text
-    # The no-ask transition follows flow.yaml's either/or: no unproved interval, or a same-version acceptance.
-    no_ask = text[text.index("If the gate does not ask, make the transition yourself") :]
-    assert "no interval is left unproved or unaccepted" not in no_ask
-    assert re.search(
-        r"either no interval is left unproved or the user accepted the unproved intervals in a design decision on the"
-        r" same version",
-        no_ask,
-    )
 
 
 def test_the_release_guide_lists_the_check_runner_it_calls(shipped_guides: dict[str, dict[str, str]]) -> None:
@@ -1053,7 +1053,7 @@ def test_the_critique_guide_moves_on_only_when_both_verdicts_are_in(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     text = lead_prose(shipped_guides, "critique")
-    assert text.index("When both verdicts are in, call `flow.transition`") > text.index(
+    assert text.index("When both verdicts are in, call `flow.advance`") > text.index(
         "Keep the verdict of each reviewer"
     )
 
@@ -1068,7 +1068,7 @@ def test_the_reconcile_guide_writes_and_stages_the_dispositions_before_it_stamps
     staged = text.index("Finish and stage every record write first: the dispositions and their decisions")
     stamp = text.index("stamp the record with the recheck stamp through `checks.run`")
     verify = text.index("`recheck.verify`")
-    transition = text.index("Call `flow.transition` to move to the design freeze")
+    transition = text.index("call `flow.advance` to move to the design freeze")
     assert dispositions < staged < stamp < verify < transition
     assert "Before you commit a change to the record, run `recheck.verify`" not in text
     assert text.index("ask the user first, and record the decision with the user's words only after") > 0
@@ -1101,7 +1101,7 @@ def test_the_reconcile_guide_has_an_empty_findings_list_recorded_when_both_revie
     text = lead_prose(shipped_guides, "reconcile")
     assert "When both reviews returned no findings, record an explicit empty findings list" in text
     assert text.index("record an explicit empty findings list") < text.index(
-        "Call `flow.transition` to move to the design freeze"
+        "call `flow.advance` to move to the design freeze"
     )
 
 
@@ -1114,52 +1114,25 @@ def test_the_design_freeze_guide_seals_binds_the_evidence_and_digests_before_it_
     seal = text.index("`version.seal`")
     bound = text.index("Bind the required evidence to that exact seal")
     digest = text.index("`evidence.digest`")
-    packet = text.index("`flow.gate_packet`")
-    asks = text.index("Ask the user to approve the freeze")
-    transition = text.index("`flow.transition`")
+    packet = text.index("Call `flow.guide` to see what the move to the release still needs")
+    asks = text.index("Ask the user whether the design is ready for release")
+    transition = text.index("`flow.advance`")
     assert seal < bound < digest < packet < asks < transition
     assert "naming the sealed version" in text[bound:digest]
     # FR-044: without a named version the digest takes the latest seal, so the digest step itself names it.
     assert "naming the same sealed version" in text[digest:packet]
-    assert "Only after the user explicitly approves" in text
+    assert "Only after the user agrees" in text
 
 
 def test_the_release_guide_asks_before_the_transition_and_runs_the_release_checks_after_it(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     text = lead_prose(shipped_guides, "release")
-    packet = text.index("`flow.gate_packet`")
+    lacks = text.index("Call `flow.guide` to see what the release still lacks")
     asks = text.index("Ask the user to approve the release")
-    transition = text.index("`flow.transition`")
     after = text.index("After the approval, run `checks.run` for the frozen version")
-    assert packet < asks < transition < after
-    assert "Only after the user explicitly approves" in text
-
-
-def test_the_release_guide_names_the_inputs_of_the_release_step_and_shows_the_blockers_first(
-    shipped_guides: dict[str, dict[str, str]],
-) -> None:
-    """Spec 001 FR-057: the release step names the frozen version and carries the approval. Specs 001 FR-057 and
-    012 FR-001 disagree on the request's decision field, so the guide takes the call's inputs from the engine's
-    release next action instead of building them; the gate refuses a release whose freeze or evidence is not
-    current."""
-    text = lead_prose(shipped_guides, "release")
-    packet = text.index("`flow.gate_packet`")
-    blockers = text.index("It shows the release blockers before you ask")
-    asks = text.index("Ask the user to approve the release")
-    call = text.index("call `flow.transition` with the release action that the engine offers")
-    assert packet < blockers < asks < call
-    step = text[call : text.index("After the approval")]
-    assert "the frozen `version` from the design freeze" in step
-    assert "Take the rest of the call's inputs from it and do not build them yourself" in step
-    # FR-057 promises the release action on the stage-check refusal, not in the gate packet: no packet source, and
-    # a stop when the engine offers none.
-    assert "next action of the gate packet" not in text
-    assert "If the engine offers no release action" in step and "keep the gate open and stop" in step
-    assert "gate `release`, status `approved`" not in text
-    assert (
-        "the current freeze of the version and the evidence that the profile requires" in text[blockers:asks]
-    )
+    assert lacks < asks < after
+    assert "The release approval is the one step that waits for the user" in text
 
 
 def test_the_release_guide_lists_no_tool_the_rule_list_selects(
@@ -1265,11 +1238,11 @@ def test_the_layout_guide_builds_the_skeleton_after_the_variant_and_asks_before_
             "Record each part with `record.add_part`",
             "List every assumption that `layout.from_concept` wrote",
             "run its fast checks with `checks.run`",
-            "call `flow.transition` with the version",
-            "Run the full check on the same version",
-            "read the gate with `flow.gate_packet`",
-            "ask the user to approve the layout",
-            "Only after the user explicitly approves, call `flow.transition` with the gate action that the engine offers",
+            "call `flow.guide` to see what each condition of the move out of this stage says",
+            "Build the same version with `model.build`",
+            "prepare the summary for the user",
+            "ask whether the layout is right",
+            "Otherwise call `flow.advance` to move on",
         ),
     )
     assert "does not work before the variant gate has passed" in text
@@ -1292,9 +1265,7 @@ def test_the_layout_guide_lays_out_each_clearance_at_its_minimum_plus_the_margin
 
 
 HUMAN_TRANSITION = {
-    "layout": "Only after the user explicitly approves, call `flow.transition` with the gate action that the engine offers",
-    "parts": "Call `flow.transition` with the gate action that the engine offers",
-    "detail": "Call `flow.transition` with the gate action that the engine offers",
+    stage_name: "Otherwise call `flow.advance` to move on" for stage_name in ("layout", "parts", "detail")
 }
 INTERVAL_ORDER = (
     "Ask the user which",
@@ -1347,12 +1318,12 @@ def test_the_parts_guide_dispatches_accepts_builds_and_passes_the_provisional_ga
             "Accept a part delivery only when its scratch build passed",
             "Merge only the accepted deliveries",
             "build one integrated version and run its fast checks with `checks.run`",
-            "call `flow.transition` with the version",
+            "call `flow.guide` to see what each condition of the move out of this stage says",
             "Run the full check on the same version, and start the light review beside it",
             "Dispatch a `cad-mech-reviewer` and a `cad-dfm-reviewer`, read-only and in parallel",
-            "read the gate with `flow.gate_packet`",
-            "ask the user to approve the parts",
-            "Call `flow.transition` with the gate action that the engine offers",
+            "prepare the summary for the user",
+            "ask whether the parts are right",
+            "Otherwise call `flow.advance` to move on",
         ),
     )
     assert "The full check counts as done only after both reviews have returned" in text
@@ -1367,10 +1338,7 @@ def test_the_parts_gate_waits_for_both_light_reviews_and_has_a_major_finding_voi
     text = lead_prose(shipped_guides, "parts")
     gate = text[text.index("The parts gate runs in three steps") :]
     assert "only after the full check passed, after both light reviews returned" in gate
-    no_ask = gate[gate.index("If the gate does not ask, make the transition yourself") :]
-    assert "both light reviews returned, no review finding is major" in no_ask
-    assert "A failing full check, a major finding of a light review" in gate
-    assert "The flow records a void that a check or a review causes" in gate
+    assert "When the work of an earlier stage has to change, call `flow.loop_back`" in gate
 
 
 def test_the_parts_guide_keeps_the_light_review_to_its_scope_and_gives_both_reviewers_one_fragment(
@@ -1401,14 +1369,12 @@ def test_the_detail_guide_records_the_fits_then_builds_and_draws_in_the_full_che
             "Merge only the accepted deliveries",
             "Record each fit on its interface with `record.add_interface`",
             "build one integrated version and run its fast checks with `checks.run`",
-            "call `flow.transition` with the version",
+            "call `flow.guide` to see what each condition of the move out of this stage says",
             "Run the full check on the same version with `checks.run`. It draws and publishes the drawing of every part",
-            "ask the user to approve the detail",
-            "Call `flow.transition` with the gate action that the engine offers",
+            "ask whether the detail is right",
+            "Otherwise call `flow.advance` to move on",
         ),
     )
-    no_ask = text[text.index("If the gate does not ask, make the transition yourself") :]
-    assert "every drawing is published" in no_ask
     assert "at most three made parts" in text
 
 
@@ -1425,7 +1391,7 @@ def test_the_bom_stage_has_no_gate_and_moves_on_once_the_bill_of_materials_is_re
             "Reconcile each row against the part record and the built version",
             "with `record.add_bom_row`",
             "Run the bill of materials check on the built version with `checks.run`",
-            "When the check passes, call `flow.transition` to move to the analysis",
+            "When the check passes, call `flow.advance` to move to the analysis",
         ),
     )
     assert "This stage has no gate" in text
@@ -1433,54 +1399,6 @@ def test_the_bom_stage_has_no_gate_and_moves_on_once_the_bill_of_materials_is_re
     assert "flow.gate_packet" not in listed_tools(
         rendered_fragments(SHIPPED, shipped_guides, ("bom",))["bom/lead"]
     )
-
-
-@pytest.mark.parametrize("stage_name", ("layout", "parts", "detail"))
-def test_a_human_gate_guide_takes_the_transition_inputs_from_the_offered_action(
-    stage_name: str, shipped_guides: dict[str, dict[str, str]]
-) -> None:
-    """docs/contract/flow.md names a `provisional` input that spec 012 does not define, so the guide builds neither
-    the approval nor the void by hand: it takes the inputs from the action the engine offers, adds the user's words,
-    and stops when none is offered. The release guide follows the same rule (bhn-9kpa)."""
-    text = lead_prose(shipped_guides, stage_name)
-    approval = text[text.index(HUMAN_TRANSITION[stage_name]) :]
-    approval = approval[: approval.index("The transition records the gate decision")]
-    assert_in_order(
-        approval,
-        (
-            "the gate action that the engine offers",
-            "pass the approval with the channel, who approved and their words",
-            "Take the rest of the call's inputs from it and do not build them yourself",
-            "If the engine offers no such action, tell the user that the call is not available yet",
-            "keep the gate open and stop",
-        ),
-    )
-    if stage_name == "layout":
-        # spec 001 FR-068, FR-069, FR-034: the approach is a commitment, which counts only under the project owner's
-        # explicit approval, channel `chat`.
-        assert_in_order(
-            text[text.index("Present the packet") :],
-            (
-                "only the project owner's explicit approval in chat counts",
-                "Approval by an app, or by anyone but the project owner, does not count",
-                "Only after the user explicitly approves, call `flow.transition` with the gate action that the engine offers",
-                "For this gate the channel is `chat` and who approved is the project owner",
-            ),
-        )
-    void = text[text.index("For a change the user names") :]
-    void = void[: void.index("Rebuild a fixed version")]
-    assert_in_order(
-        void,
-        (
-            "call `flow.transition` with the void action that the engine offers",
-            "pass the user's words as the approval",
-            "do not build them yourself",
-            "If the engine offers no void action",
-            "keep the gate open and stop",
-        ),
-    )
-    assert "cite the provisional decision" not in text
-    assert "as a void" not in text
 
 
 def test_the_layout_guide_lets_the_parts_stage_start_provisionally_with_its_inputs_open(

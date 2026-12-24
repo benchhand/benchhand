@@ -225,7 +225,7 @@ def test_advance_to_a_stage_no_transition_from_the_current_one_names_is_no_trans
 def test_advance_over_a_benchhand_toml_an_editor_saved_is_a_conflict_and_keeps_the_editor_s_bytes(
     emptied: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from benchhand_core.flow import moves
+    from benchhand_core.project import stage_moves as moves
 
     settings = emptied.folder / "benchhand.toml"
     edited = settings.read_bytes() + b"# an editor's line\n"

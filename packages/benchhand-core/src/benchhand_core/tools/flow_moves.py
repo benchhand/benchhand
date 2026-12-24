@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The bodies of ``flow.advance`` and ``flow.loop_back`` on the v8 layout (design-v8.7 §5 Flow graph; O3; M3.8;
-bead bhn-ni4ib.38), over :mod:`~benchhand_core.flow.moves`.
+bead bhn-ni4ib.38), over :mod:`~benchhand_core.project.stage_moves`.
 
 A move that ran is ``ok`` with its payload and its warnings, ``flow.condition_unmet`` among them: no condition
 refuses anything. A refusal of the call, such as ``flow.no_transition``, ``flow.not_earlier``,
@@ -22,13 +22,18 @@ from benchhand_contracts.models.flow.advance_schema import FlowAdvanceArguments
 from benchhand_contracts.models.flow.loop_back_schema import FlowLoopBackArguments
 
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.flow.moves import LoopBack, Moved, advance, loop_back
+from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ToolBody
-from benchhand_core.tools.record_write_decision import NO_PROJECT, decision_site
+from benchhand_core.project.decision_write import DecisionSite
+from benchhand_core.project.settings import CONFIG_FILE
+from benchhand_core.project.stage_moves import LoopBack, Moved, advance, loop_back
+from benchhand_core.record.finding import error
+from benchhand_core.tools.record_write_decision import decision_site
 
 __all__ = ["flow_advance_body", "flow_loop_back_body"]
 
 _GUIDE = "flow.guide"
+_NO_PROJECT = "the call names no open project, so there is no benchhand.toml whose stage could move"
 _REFUSED = "The stage didn't move; the finding says why"
 _AGAIN = "See the stage and the transitions out of it, then call again"
 _ERROR_CODES = frozenset(
@@ -45,6 +50,11 @@ _ERROR_CODES = frozenset(
     }
 )
 """The codes of a result that is no refusal of the call: it can't run, or benchhand can't read its own record."""
+
+
+def _site(call: CallState) -> DecisionSite | Finding:
+    site = decision_site(call.context.project_root)
+    return error(NO_PROJECT, CONFIG_FILE, _NO_PROJECT) if isinstance(site, Finding) else site
 
 
 def _answer(moved: Moved) -> Envelope:
@@ -69,7 +79,7 @@ def flow_advance_body() -> ToolBody:
         arguments = call.input
         if not isinstance(arguments, FlowAdvanceArguments):
             raise TypeError("flow.advance runs only on its validated arguments")
-        site = decision_site(call.context.project_root)
+        site = _site(call)
         if isinstance(site, Finding):
             return _failed([site])
         return _answer(advance(site, arguments.op_id, arguments.to))
@@ -85,7 +95,7 @@ def flow_loop_back_body(today: Callable[[], datetime.date] = datetime.date.today
         arguments = call.input
         if not isinstance(arguments, FlowLoopBackArguments):
             raise TypeError("flow.loop_back runs only on its validated arguments")
-        site = decision_site(call.context.project_root)
+        site = _site(call)
         if isinstance(site, Finding):
             return _failed([site])
         move = LoopBack(arguments.op_id, arguments.stage, arguments.reason, today())
