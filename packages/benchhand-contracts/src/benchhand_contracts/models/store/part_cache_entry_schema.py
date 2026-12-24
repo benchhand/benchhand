@@ -8,6 +8,7 @@ from pydantic import ConfigDict, Field
 from . import part_key_schema
 from typing import Annotated, Literal
 from ..common import finding_schema
+from ..solver import analysis_schema
 
 
 class PartCacheReadback(ContractModel):
@@ -119,4 +120,8 @@ class PartCacheEntry(ContractModel):
     ]
     """
     When the entry was stored
+    """
+    analyses: Annotated[list[analysis_schema.AnalysisReport] | None, Field(max_length=64)] = None
+    """
+    The solver report of each load case of the part, in the part's order, for a part whose key document holds the solver's environment key. Each is the solve its key names: the part's geometry, its load cases and material, and the solver's binaries
     """

@@ -928,7 +928,7 @@ def test_a_build_that_reuses_cached_parts_publishes_its_viewer_and_report_and_jo
     monkeypatch.setattr(
         model_build,
         "build_version",
-        lambda opened, _host, call, _keys: real(opened, kernel, call, Accessor()),
+        lambda opened, _host, call, _keys, solver: real(opened, kernel, call, Accessor(), solver),
     )
     project, _ = lamp
     server = make_server(tmp_path, *lamp)

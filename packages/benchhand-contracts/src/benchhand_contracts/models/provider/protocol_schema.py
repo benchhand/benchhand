@@ -3402,9 +3402,9 @@ class SolverMeshInput(ContractModel):
     """
     The element order: 1 for linear tetrahedra, 2 for second-order ones
     """
-    groups: Annotated[list[SolverGroupRequest], Field(max_length=64, min_length=1)]
+    groups: Annotated[list[SolverGroupRequest], Field(max_length=128, min_length=1)]
     """
-    The groups to mark, one per feature and role. At least one
+    The groups to mark, one per feature and role. At least one, and at most 128: a load case may hold 64 features and load 64 more (`project/part` `LoadCase`)
     """
     mesh: Annotated[str, Field(min_length=2, pattern="^/")]
     """
@@ -3439,7 +3439,7 @@ class SolverMeshOutput(ContractModel):
     """
     The volume elements of the mesh
     """
-    groups: Annotated[list[SolverGroupCount], Field(max_length=64, min_length=1)]
+    groups: Annotated[list[SolverGroupCount], Field(max_length=128, min_length=1)]
     """
     One count per requested group, in the request's order
     """
@@ -3465,7 +3465,7 @@ class SolverGroupMap(ContractModel):
     """
     The digest of the mesh file the map belongs to
     """
-    groups: Annotated[list[SolverGroup], Field(max_length=64, min_length=1)]
+    groups: Annotated[list[SolverGroup], Field(max_length=128, min_length=1)]
 
 
 class SolverDensityCase(ContractModel):
@@ -3559,6 +3559,10 @@ class SolverSolveOutput(ContractModel):
     """
     The CalculiX version that solved the deck
     """
+    solved_sha256: Annotated[str | None, Field(alias="solvedSha256", pattern="^[0-9a-f]{64}$")] = None
+    """
+    The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it
+    """
     nodes: Annotated[int, Field(ge=1)]
     """
     The nodes of the mesh's volume elements, which the deck holds
@@ -3582,6 +3586,10 @@ class SolverSolveOutput(ContractModel):
     max_von_mises_mpa: Annotated[float | None, Field(alias="maxVonMisesMpa", ge=0.0)] = None
     """
     The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes
+    """
+    peak_clearance_mm: Annotated[float | None, Field(alias="peakClearanceMm", ge=0.0)] = None
+    """
+    A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06)
     """
     nodes_outside_zone: Annotated[int, Field(alias="nodesOutsideZone", ge=0)]
     """

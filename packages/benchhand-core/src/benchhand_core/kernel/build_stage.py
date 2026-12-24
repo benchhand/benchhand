@@ -138,15 +138,22 @@ class HostPartsKernel:
             return _failed(name, outcome)
         return replace(parts_of(name, outcome), refused=refused)
 
-    def request(self, name: str, out_dir: Path, stage: Mapping[str, Any]) -> HookOutcome | ProviderFailure:
-        """One ``kernel/build`` request of the stage ``stage``, as JSON, on the provider ``name``, writing below
-        ``out_dir``: the hook's outcome, or the failure that kept the request from being sent."""
-        outcome = self._send(name, out_dir, lambda _features: stage)
+    def request(
+        self, name: str, out_dir: Path, stage: Mapping[str, Any], method: str = "kernel/build"
+    ) -> HookOutcome | ProviderFailure:
+        """One ``method`` request, ``kernel/build`` by default, with the input ``stage``, as JSON, on the provider
+        ``name``, writing below ``out_dir``: the hook's outcome, or the failure that kept the request from being
+        sent."""
+        outcome = self._send(name, out_dir, lambda _features: stage, method)
         assert outcome is not None  # a stage given whole is always sent
         return outcome
 
     def _send(
-        self, name: str, out_dir: Path, sendable: Callable[[frozenset[str]], Mapping[str, Any] | None]
+        self,
+        name: str,
+        out_dir: Path,
+        sendable: Callable[[frozenset[str]], Mapping[str, Any] | None],
+        method: str = "kernel/build",
     ) -> HookOutcome | ProviderFailure | None:
         """:meth:`request` of the stage ``sendable`` gives for the provider's negotiated features, once the lease
         has them; None, with nothing sent, when it gives none."""
@@ -166,7 +173,7 @@ class HostPartsKernel:
                 "outDir": str(out_dir),
                 "input": dict(stage),
             }
-            pending = lease.call("kernel/build", params)
+            pending = lease.call(method, params)
             outcome = self._wait(pending)
         self._host.record_uses(self._report.context.call_id, pending.uses)
         for use in pending.uses:

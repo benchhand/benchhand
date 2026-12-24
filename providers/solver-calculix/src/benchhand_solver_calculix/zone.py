@@ -16,6 +16,10 @@ face is in its zone, and a flat face's triangles have no bound to take off. A no
 the zone. The triangles are kept in a bounding-box tree, each box grown by ``excludeMm``, whose size depends only on
 the number of triangles: a node is measured only against the triangles of the leaves whose boxes hold it, and a
 triangle whose bounding sphere settles the question is not measured at all.
+
+The peak's clearance (:meth:`Zone.clearance`) is the other side of the same bound: the least distance from a point
+to a triangle less that triangle's bound, so the true distance to the surface is never smaller. The core reads it
+to tell a stress peak at the zone's edge from one inside the part (design-v8.7 §6, C-06).
 """
 
 from __future__ import annotations
@@ -135,6 +139,19 @@ class Zone:
         if centre + triangle.radius <= reach:
             return True
         return distance_squared(point, *triangle.corners) <= reach * reach
+
+    def clearance(self, point: Vec) -> float:
+        """A lower bound on the distance of ``point`` from the surface the triangles measure: the least distance
+        to a triangle less its bound, and never below 0. Each triangle lies within its bound of the surface, so the
+        surface is never nearer than this. It measures every triangle, so it is for a few points, such as a peak."""
+        stack = [self._root] if self._root is not None else []
+        found = math.inf
+        while stack:
+            box = stack.pop()
+            stack.extend(box.children)
+            for triangle in box.triangles:
+                found = min(found, math.sqrt(distance_squared(point, *triangle.corners)) - triangle.bound)
+        return max(0.0, found) if math.isfinite(found) else 0.0
 
     def holds(self, point: Vec) -> bool:
         """Whether ``point`` lies within the zone's distance of one of its triangles."""
