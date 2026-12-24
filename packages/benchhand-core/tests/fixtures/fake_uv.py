@@ -18,7 +18,8 @@ the test's interpreter. The variables, each naming a command as ``venv``, ``pyth
   argument that names a regular file at that moment, so a test sees what a temporary file held;
 - ``FAKE_UV_PYTHON_MARK``: a file that stands for a managed CPython: while it is absent, ``python find`` ends
   with uv's status 2 and message for no matching interpreter, and ``python install`` creates it and ends with
-  status 0, running nothing; once it exists, ``python find`` runs the real one.
+  status 0, running nothing; once it exists, ``python find`` runs the real one. With ``FAKE_UV_NOISE`` and
+  ``FAKE_UV_HOLD`` naming ``python install``, that install writes its noise and sleeps before it creates the file.
 """
 
 from __future__ import annotations
@@ -75,6 +76,10 @@ def python_mark() -> None:
         sys.stderr.write(f"error: No interpreter found for Python {ARGUMENTS[-1]} in managed installations\n")
         sys.exit(2)
     if NAME == "python install":
+        if chosen("FAKE_UV_NOISE"):
+            noise()
+        if chosen("FAKE_UV_HOLD"):
+            time.sleep(60)
         with open(mark, "w", encoding="utf-8") as handle:
             handle.write("installed\n")
         sys.stderr.write("Installed Python 3.12 (stand-in)\n")
