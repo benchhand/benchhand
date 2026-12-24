@@ -15,21 +15,27 @@ each step, the counts of the tests' JUnit report, the result with each reason it
 - ``lockSha256``: the sha256 of the shipped provider's ``requirements.lock`` bytes;
 - ``suiteRevision``: the same digest over ``SUITE_PATHS``, the suite this workflow runs.
 
+The tests write two JUnit reports, one for the root workspace's cases and one for ``solver/mesh`` with the bundle's
+gmsh, which runs in the solver provider's own uv project; ``--junit`` is given once for each, and the counts and
+cases are those of both.
+
 A digest is the SHA-256 of the lines ``<sha256 of the file's bytes>  <repository-relative path>``, one for each file
 Git tracks under its paths, sorted by path, each ending in a newline: what ``git ls-files -z -- <paths> | sort -z |
 xargs -0 sha256sum | sha256sum`` prints under ``LC_ALL=C``. The paths stand in for ``tests/freecad_compat/inputs.toml``
 until the compatibility suite lands it (``bhn-marll``); the gate job that reads the records is ``bhn-i3l0f``.
 
-The result is ``pass`` only when both steps, ``install`` and ``tests``, are given and succeeded, the shipped lock
+The result is ``pass`` only when the three steps, ``install``, ``tests`` and ``mesh``, are given and succeeded, the shipped lock
 matches its manifest's sha256, the platform is the leg's, the JUnit report holds no failure, error or skip (a skipped
 FreeCAD test is no evidence), and each case of ``REQUIRED_CASES`` is in it and passed: the version, lookup, import and
-template checks, the export and read-back through the host's hand-off, and the same export through a stamped
-candidate's installed host, whose FreeCAD build takes benchhand's own pins from the downloaded wheel folder. A green
-run of other tests is no evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner,
+template checks, the export and read-back through the host's hand-off, the same export through a stamped
+candidate's installed host, whose FreeCAD build takes benchhand's own pins from the downloaded wheel folder, the
+bundle's gmsh and ccx, and ``solver/mesh`` on the fea-beam with the bundle's gmsh. A green run of other tests is no
+evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner,
 added to the step summary; 2 for bad arguments.
 
 Usage: ``python tools/ci/freecad_evidence.py --version 1.1.4 --platform linux-x86_64 --junit freecad-tests.xml
---step install=success --step tests=success --out evidence.json``.
+--junit freecad-mesh-tests.xml --step install=success --step tests=success --step mesh=success --out
+evidence.json``.
 """
 
 from __future__ import annotations
@@ -58,18 +64,23 @@ RUNTIME_PATHS = (
     "packages/benchhand-contracts",
     "contracts",
     "providers/freecad",
+    "providers/solver-calculix/src",
+    "providers/solver-calculix/uv.lock",
     "uv.lock",
     WORKFLOW,
 )
 """What the host runtime is, as research R10 lists it: the FreeCAD code with its version list, spec 010's launcher and
 environment builder, the provider SDK, the contracts and their sources, the limit registry, the provider with its
-lock, the workspace lock and this workflow."""
+lock, the solver provider that meshes with the bundle's gmsh, with its lock, the workspace lock and this workflow."""
 SUITE_PATHS = (
     "providers/freecad/tests/test_base_cases_freecad.py",
     "providers/freecad/tests/test_document_export_freecad.py",
     "providers/freecad/tests/test_solver_tools_freecad.py",
     "tests/test_solver_calculix_host.py",
     "tests/test_release_freecad.py",
+    "providers/solver-calculix/tests/test_mesh_gmsh.py",
+    "providers/solver-calculix/tests/conftest.py",
+    "providers/solver-calculix/tests/fixtures/fea-beam",
     "providers/freecad/tests/freecad_stand_in.py",
     "tests/_rc_wheels.py",
     "tools/ci/install_freecad.py",
@@ -77,15 +88,18 @@ SUITE_PATHS = (
     WORKFLOW,
 )
 """The suite the workflow runs: the base cases, the document export and read-back case, that export from an installed
-candidate, the gmsh and CalculiX of the bundle, and the steps around them."""
-REQUIRED_STEPS = ("install", "tests")
-"""The steps a leg has to give, each ``success``: the pinned archive's install, and the tests run on it."""
+candidate, the gmsh and CalculiX of the bundle, ``solver/mesh`` with that gmsh on the fea-beam, and the steps around
+them."""
+REQUIRED_STEPS = ("install", "tests", "mesh")
+"""The steps a leg has to give, each ``success``: the pinned archive's install, the tests run on it, and
+``solver/mesh`` with its gmsh."""
 BASE_CASES = "test_base_cases_freecad"
 EXPORT_CASES = "test_document_export_freecad"
 CANDIDATE_CASES = "test_release_freecad"
 SOLVER_CASES = "test_solver_tools_freecad"
 SOLVER_HOST_CASES = "test_solver_calculix_host"
 SOLVER_TOOLS = ("ccx", "gmsh")
+MESH_CASES = "test_mesh_gmsh"
 REQUIRED_CASES = (
     (BASE_CASES, "test_the_list_pins_an_archive_of_the_candidate_for_this_platform"),
     (BASE_CASES, "test_the_lookup_reads_exactly_the_version_and_follows_its_status"),
@@ -111,10 +125,22 @@ REQUIRED_CASES = (
         SOLVER_HOST_CASES,
         "test_the_checkout_cli_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad",
     ),
+    *(
+        (MESH_CASES, case)
+        for case in (
+            "test_the_fea_beam_meshes_at_each_of_the_five_levels_and_each_level_has_more_nodes_than_the_last",
+            "test_fixed_and_the_force_resolve_to_the_two_end_faces_and_each_holds_every_node_of_its_face",
+            "test_two_runs_give_the_same_counts_groups_and_quality_and_each_map_names_its_mesh_s_digest",
+            "test_a_step_gmsh_can_t_read_is_fea_mesh_failed",
+            "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output[off-the-end-face]",
+            "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output[on-the-end-face-s-edge]",
+        )
+    ),
 )
-"""The cases a pass needs, as (test module, test function, with its parameter): each in the JUnit report and passed.
+"""The cases a pass needs, as (test module, test function, with its parameter): each in the JUnit reports and passed.
 Counts alone would let a base-only run, or any other green tests, qualify a leg without the host's export and
-read-back, or without the bundle's gmsh and ccx started, by setup and through the real provider host."""
+read-back, without the bundle's gmsh and ccx started, by setup and through the real provider host, or without a mesh
+by that gmsh."""
 
 
 def digest(root: Path, paths: tuple[str, ...]) -> str:
@@ -143,13 +169,16 @@ class TestCounts:
     skipped: int
 
 
-def junit_suites(path: Path) -> list[ElementTree.Element] | None:
-    """The test suites of the JUnit report at ``path``, or None when there is none or it can't be read."""
-    try:
-        root = ElementTree.parse(path).getroot()  # noqa: S314 - the report this job's pytest wrote
-    except (OSError, ElementTree.ParseError):
-        return None
-    return [root] if root.tag == "testsuite" else root.findall("testsuite")
+def junit_suites(paths: list[Path]) -> list[ElementTree.Element] | None:
+    """The test suites of the JUnit reports at ``paths``, or None when one is missing or can't be read."""
+    suites: list[ElementTree.Element] = []
+    for path in paths:
+        try:
+            root = ElementTree.parse(path).getroot()  # noqa: S314 - the report this job's pytest wrote
+        except (OSError, ElementTree.ParseError):
+            return None
+        suites += [root] if root.tag == "testsuite" else root.findall("testsuite")
+    return suites
 
 
 def junit_cases(suites: list[ElementTree.Element]) -> dict[tuple[str, str], str]:
@@ -280,7 +309,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Write a FreeCAD qualification leg's evidence record.")
     parser.add_argument("--version", required=True)
     parser.add_argument("--platform", required=True)
-    parser.add_argument("--junit", type=Path, required=True)
+    parser.add_argument(
+        "--junit", type=Path, action="append", required=True, help="once for each JUnit report"
+    )
     parser.add_argument(
         "--step", action="append", default=[], help="<name>=<outcome>, as steps.<id>.outcome gives"
     )

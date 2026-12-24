@@ -8,8 +8,10 @@ The STEP and ``features.json`` are what the kernel writes for ``tests/fixtures/f
 The five sizes are the convergence levels of that beam: its bounding box's diagonal, 100.995 mm, over 20 at level 1,
 then each level's size over 1.5 (``solver/analysis``, ``AnalysisLevel``). The cases need a gmsh of an accepted version,
 which the provider's own lookup finds in a managed FreeCAD install or on this process's ``PATH``; a host with none
-skips them, as the pull request's runners do. They take about 6 s, nearly all of it gmsh meshing the finest level
-twice, so they run where a real gmsh is: ``freecad-qualification.yml`` and a developer's machine.
+skips them, as the pull request's runners do. ``freecad-qualification.yml`` sets ``BENCHHAND_TEST_GMSH_FROM_FREECAD``
+so that they take only the managed install's gmsh and fail without it. They take about 15 s, nearly all of it gmsh
+meshing the five levels and the finest level twice, so they run where a real gmsh is: ``freecad-qualification.yml``
+and a developer's machine.
 """
 
 from __future__ import annotations
@@ -23,26 +25,37 @@ from typing import Any
 import pytest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_solver_calculix.catalogue import GMSH
-from benchhand_solver_calculix.locate import locate
+from benchhand_solver_calculix.locate import Place, locate
 from benchhand_solver_calculix.msh import TETRAHEDRA, parse
-from conftest import GROUPS, mesh_input, provider_kit
+from conftest import FEATURES, GROUPS, mesh_input, provider_kit
 
 LEVELS_MM = (5.0498, 3.3665, 2.2443, 1.4962, 0.9975)
 
 
+BUNDLE_ONLY = "BENCHHAND_TEST_GMSH_FROM_FREECAD"
+"""Set to 1, as ``freecad-qualification.yml`` does, the cases take only the gmsh of a managed FreeCAD install, and
+fail rather than skip without it: a gmsh on ``PATH`` is no evidence of the bundle's."""
+
+
 def _real_gmsh() -> Path | None:
     found = locate(os.environ, Path.cwd())
-    return next((item.executable for item in found.found if item.tool is GMSH), None)
+    wanted = {Place.freecad} if os.environ.get(BUNDLE_ONLY) == "1" else set(Place)
+    return next((item.executable for item in found.found if item.tool is GMSH and item.place in wanted), None)
 
 
 REAL = _real_gmsh()
-pytestmark = pytest.mark.skipif(REAL is None, reason="needs a gmsh of a version the provider accepts")
+pytestmark = pytest.mark.skipif(
+    REAL is None and os.environ.get(BUNDLE_ONLY) != "1",
+    reason="needs a gmsh of a version the provider accepts",
+)
 
 
 @pytest.fixture
 def kit(tmp_path: Path) -> Kit:
     """The provider with the real gmsh's folder as the whole of ``PATH`` and no FreeCAD install."""
-    assert REAL is not None
+    assert REAL is not None, (
+        f"{BUNDLE_ONLY}=1 and no managed FreeCAD install holds a gmsh the provider accepts"
+    )
     root = tmp_path / "freecad"
     root.mkdir()
     return provider_kit(tmp_path, REAL.parent, root)
@@ -115,3 +128,30 @@ def test_a_step_gmsh_can_t_read_is_fea_mesh_failed(kit: Kit, tmp_path: Path) -> 
     assert result["coverage"]["status"] == "fail"
     assert result["coverage"]["reason"].startswith("fea.mesh_failed: gmsh refused to mesh the STEP: Error")
     assert result["artifacts"] == []
+
+
+@pytest.mark.parametrize(
+    ("witness", "where"),
+    [([99.5, 0.0, 0.0], "no face"), ([100.0, 5.0, 0.0], "2 faces, an edge or a corner they share,")],
+    ids=["off-the-end-face", "on-the-end-face-s-edge"],
+)
+def test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output(
+    kit: Kit, tmp_path: Path, witness: list[float], where: str
+) -> None:
+    """The review's points (PR #1185, round 1), with the load end's normal kept: 0.5 mm inside the end face, which
+    the nearest triangle within a quarter of the element size took for it, and on the edge it shares with the side
+    at y = 5, which the normal took for the end face. Neither is on exactly one face of the STEP."""
+    document = json.loads(FEATURES.read_text(encoding="utf-8"))
+    [part] = document["parts"].values()
+    part["features"]["load_end"]["locator"]["patches"][0]["point_mm"] = witness
+    moved = tmp_path / "features.json"
+    moved.write_text(json.dumps(document), encoding="utf-8")
+    [(result, out_dir)] = _calls(kit, [{"sizeMm": LEVELS_MM[0], "features": moved}])
+    assert result["coverage"] == {
+        "status": "fail",
+        "reason": "fea.feature_unknown: feature load_end of the part's features.json resolves to no face of the STEP: "
+        f"its witness point {witness} lies on {where} within 1e-06 mm",
+    }
+    assert result["artifacts"] == []
+    assert result.get("output") is None
+    assert list(out_dir.iterdir()) == []

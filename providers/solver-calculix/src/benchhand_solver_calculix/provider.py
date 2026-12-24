@@ -19,9 +19,12 @@ What this provider does so far:
 - Its ``solver/mesh`` hook meshes a STEP with gmsh at the requested size and order and marks each requested
   feature's faces, resolved through the part's ``features.json``, as a group (``meshing``, ``faces``). It returns
   the mesh and its group map as artifacts, and its counts and quality as ``SolverMeshOutput``. It is never ``pass``:
-  a mesh judges nothing. A feature it can't resolve, a mesh gmsh refuses and a loaded group with no node are
-  ``fail`` with no output (``fea.feature_unknown``, ``fea.mesh_failed``, ``fea.load_unapplied``). It needs gmsh
-  alone.
+  a mesh judges nothing. A feature it can't resolve, a mesh gmsh refuses and a loaded group that no volume element
+  has a face on are ``fail`` with no output (``fea.feature_unknown``, ``fea.mesh_failed``, ``fea.load_unapplied``).
+  Before gmsh starts it refuses with ``invalid-params`` a STEP or ``features.json`` it can't read within its bound
+  (``inputs``), and a ``mesh`` or ``groupMap`` that resolves, through any link of its folders, to the STEP, to the
+  features file or to the other output, so a request never writes over its input or over the mesh it describes. It
+  needs gmsh alone.
 
 Every run of a tool goes through ``runs.run_tool``: bounded in time and output, single-threaded, its process group
 ended. A run past its time bound is ``fea.timeout``.
@@ -49,7 +52,8 @@ from benchhand_provider import (
 
 from benchhand_solver_calculix import __version__
 from benchhand_solver_calculix.catalogue import GMSH
-from benchhand_solver_calculix.faces import FeaturesError, read_features
+from benchhand_solver_calculix.faces import read_features
+from benchhand_solver_calculix.inputs import InputError, read_step
 from benchhand_solver_calculix.key import environment_key
 from benchhand_solver_calculix.locate import Found, Located, locate
 from benchhand_solver_calculix.meshing import Gmsh, Meshed, Refused, as_json, mesh
@@ -155,6 +159,30 @@ def _destination(out_dir: str, path: str, field: str) -> str:
     return name
 
 
+def _entry(path: Path) -> Path:
+    """The directory entry a write to ``path`` replaces: its folder resolved through every link, and its name."""
+    return Path(os.path.realpath(path.parent)) / path.name
+
+
+def _check_outputs(request: dict[str, Any], out_dir: str, names: tuple[str, str]) -> None:
+    """Refuse, with ``invalid-params``, a ``mesh`` and ``groupMap`` that resolve to one file or one inside the other,
+    either of them that is a folder, and either that resolves to the request's STEP or features file, by that file's
+    own name or the file a link of that name points at, or to a path inside it: the provider would write over an
+    input, or over the mesh it had just described, or fail after the first write."""
+    mesh, group_map = (_entry(Path(out_dir, name)) for name in names)
+    if mesh == group_map or mesh in group_map.parents or group_map in mesh.parents:
+        raise _invalid("the input's mesh and groupMap name one file, or one inside the other")
+    outputs = {"mesh": mesh, "groupMap": group_map}
+    if folder := next((name for name, output in outputs.items() if output.is_dir()), None):
+        raise _invalid(f"the input's {folder} names a folder")
+    for field in ("step", "features"):
+        given = Path(request[field])
+        inputs = (_entry(given), Path(os.path.realpath(given)))
+        for name, output in outputs.items():
+            if any(output == found or found in output.parents for found in inputs):
+                raise _invalid(f"the input's {name} names its {field} file, which the provider reads")
+
+
 def _gmsh(located: Located, ctx: Context) -> Gmsh | HookResultBase:
     """How to run the gmsh the lookup found, or the ``unknown`` result of a lookup that found none."""
     found = next((item for item in located.found if item.tool is GMSH), None)
@@ -196,17 +224,17 @@ def mesh_hook(params: HookParamsBase, ctx: Context) -> HookResultBase:
     request = _checked_input(params)
     mesh_name = _destination(params.out_dir, request["mesh"], "mesh")
     map_name = _destination(params.out_dir, request["groupMap"], "groupMap")
-    if mesh_name == map_name:
-        raise _invalid("the input's mesh and groupMap name one file")
+    _check_outputs(request, params.out_dir, (mesh_name, map_name))
     try:
         features = read_features(request["features"])
-    except FeaturesError as error:
+        step = read_step(request["step"])
+    except InputError as error:
         raise _invalid(str(error)) from None
     located = _located(os.environ, params.out_dir, ctx)
     gmsh = _gmsh(located, ctx)
     if isinstance(gmsh, HookResultBase):
         return gmsh
-    meshed = mesh(request, features, gmsh, Path(params.out_dir))
+    meshed = mesh(request, features, step, gmsh, Path(params.out_dir))
     if isinstance(meshed, Refused):
         return _refused(meshed)
     version = next(item.version for item in located.found if item.tool is GMSH)

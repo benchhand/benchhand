@@ -5,24 +5,32 @@
 """One ``solver/mesh`` run: a STEP to tetrahedra at a given size, with each requested feature's faces as a group
 (design-v8.7 §6 Static analysis; M3.15).
 
-gmsh runs twice, in a scratch folder under ``outDir`` that is removed after, each run through ``runs.run_tool``:
+The provider reads the request's STEP once, within its bound (``inputs``), and stages those bytes as ``part.step``
+in a scratch folder under ``outDir`` that is removed after. gmsh then runs twice on that copy, never on the caller's
+file, each run through ``runs.run_tool`` with the scratch folder as its working folder, its ``HOME`` and its
+``TMPDIR``:
 
-1. A surface mesh of the STEP at the requested size, which ``faces`` resolves each requested feature against: a
-   feature the part's ``features.json`` lacks, or whose witnesses resolve to no surface, stops the run with
-   ``fea.feature_unknown`` before the volume is meshed.
-2. The volume mesh at the same size and the requested order, with one physical surface per group, its id the gmsh
-   physical tag, and one physical volume of every volume, written as MSH 4.1 ASCII.
+1. The face query (``faces``): gmsh reads the copy into OpenCASCADE and, for each witness point of each requested
+   feature, ranks the STEP's trimmed faces by their distance from it. A feature the part's ``features.json`` lacks,
+   or a witness on no face or on more than one, stops the run with ``fea.feature_unknown`` before anything is
+   meshed.
+2. The volume mesh of the same copy, read the same way, at the requested size and order, with one physical surface
+   per group, its id the gmsh physical tag, holding the faces the query found, and one physical volume of every
+   volume, written as MSH 4.1 ASCII.
 
-gmsh numbers the STEP's surfaces the same way in both runs, as it reads one file with the same options. Each run is
-single-threaded (``-nt 1``), so two runs of one request on one gmsh give the same mesh, byte for byte, and so the same
-counts, groups and quality.
+gmsh gives a STEP's faces the same tags each time it reads the same bytes in the same way, so the faces of the
+query are those of the mesh. A STEP saved again while the request runs changes neither run, since both read the
+copy. Each run is single-threaded (``-nt 1``), so two runs of one request on one gmsh give the same mesh, byte for
+byte, and so the same counts, groups and quality.
 
 A run that gmsh ends with a non-zero exit, that writes an ``Error`` line, or whose mesh holds no volume element or a
-volume element of another order than the request's, is ``fea.mesh_failed``. A ``loaded`` group whose faces hold no
-node of the mesh is ``fea.load_unapplied``: its force would reach nothing. Each is a :class:`Refused` with no output.
+volume element of another order than the request's, is ``fea.mesh_failed``. A group is taken from the volume
+elements, the ones a solve uses: it holds the elements that have a face on one of its faces' triangles, and the
+nodes of those element faces, mid-side nodes too. A ``loaded`` group that holds no element is ``fea.load_unapplied``:
+no node of the volume carries its force. Each is a :class:`Refused` with no output.
 
-A group holds the nodes of its faces' triangles, mid-side nodes too, and the volume elements with a face on them. The
-group map records the sha256 of the mesh bytes it belongs to, which are the bytes the provider returns.
+The mesh is read once, within ``MAX_MESH_BYTES``, and the bytes parsed are the bytes returned: the group map records
+their sha256.
 """
 
 from __future__ import annotations
@@ -37,7 +45,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from benchhand_solver_calculix.faces import Patch, Surface, resolve, surfaces
+from benchhand_solver_calculix.faces import (
+    ANSWER_FILE,
+    MAX_ANSWER_BYTES,
+    WITNESS_TOLERANCE_MM,
+    AnswerError,
+    Vec,
+    faces_of,
+    query_script,
+)
+from benchhand_solver_calculix.inputs import InputError, read_regular
 from benchhand_solver_calculix.msh import MAX_MESH_BYTES, TETRAHEDRA, TRIANGLES, Msh, MshError, parse
 from benchhand_solver_calculix.runs import RunBounds, ToolRunFailed, run_tool
 
@@ -46,10 +63,19 @@ MESH_FAILED = "fea.mesh_failed"
 LOAD_UNAPPLIED = "fea.load_unapplied"
 MESH_BOUNDS = RunBounds(timeout_s=600.0, max_output_bytes=1024 * 1024)
 """What one gmsh run may use: ten minutes, and its warnings and errors (``-v 2``) up to 1 MiB."""
+STAGED_STEP = "part.step"
+"""The name of the staged copy of the request's STEP in the scratch folder."""
 VOLUME_GROUP = 1
 """The physical tag of the volume: physical tags are numbered per dimension, so it is apart from the groups'."""
 TETRAHEDRON_OF_ORDER = {1: TETRAHEDRA[0], 2: TETRAHEDRA[1]}
 FACES_OF_TETRAHEDRON = ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3))
+"""The corners of each face of a tetrahedron, by their place among its first four nodes."""
+EDGES_OF_TETRAHEDRON = ((0, 1), (1, 2), (2, 0), (3, 0), (3, 2), (3, 1))
+"""gmsh's order of a tetrahedron's edges: the mid-side node of edge ``i`` of a second-order one is its node 4 + i."""
+MIDS_OF_FACE = {
+    face: tuple(4 + i for i, (a, b) in enumerate(EDGES_OF_TETRAHEDRON) if a in face and b in face)
+    for face in FACES_OF_TETRAHEDRON
+}
 
 
 @dataclass(frozen=True)
@@ -105,24 +131,15 @@ class Gmsh:
     environ: Mapping[str, str]
     check: Callable[[], None]
 
-    def run(self, arguments: list[str], cwd: Path, output: Path) -> Msh | Refused:
-        """The mesh gmsh writes at ``output`` for ``arguments``, or why there is none."""
+    def run(self, arguments: list[str], scratch: Path) -> Refused | None:
+        """Run gmsh on ``arguments`` in ``scratch``, which is its ``HOME`` and ``TMPDIR`` too, so the files it keeps
+        of its own stay there. None when it ran clean, or why it didn't."""
+        environ = {**self.environ, "HOME": str(scratch), "TMPDIR": str(scratch)}
         try:
             done = run_tool(
-                [
-                    str(self.executable),
-                    *arguments,
-                    "-nt",
-                    "1",
-                    "-v",
-                    "2",
-                    "-format",
-                    "msh41",
-                    "-o",
-                    str(output),
-                ],
-                cwd=cwd,
-                environ=self.environ,
+                [str(self.executable), *arguments, "-nt", "1", "-v", "2"],
+                cwd=scratch,
+                environ=environ,
                 bounds=MESH_BOUNDS,
                 check=self.check,
             )
@@ -133,29 +150,31 @@ class Gmsh:
         if done.returncode != 0 or errors:
             said = errors[0] if errors else f"it exited with {done.returncode}"
             return Refused(MESH_FAILED, f"gmsh refused to mesh the STEP: {said[:500]}")
-        return read_mesh(output)
+        return None
 
 
-def read_mesh(path: Path) -> Msh | Refused:
+def read_mesh(path: Path) -> tuple[bytes, Msh] | Refused:
+    """The bytes of the mesh at ``path``, read once within ``MAX_MESH_BYTES``, and what they hold."""
     try:
-        with path.open("rb") as stream:
-            body = stream.read(MAX_MESH_BYTES + 1)
-        return parse(body)
-    except OSError as error:
-        return Refused(MESH_FAILED, f"gmsh wrote no mesh: {error.strerror}")
+        body = read_regular(str(path), MAX_MESH_BYTES, "gmsh's mesh")
+        return body, parse(body)
+    except InputError as error:
+        return Refused(MESH_FAILED, f"gmsh wrote no mesh the provider can read: {error}")
     except MshError as error:
         return Refused(MESH_FAILED, f"gmsh wrote a mesh the provider can't read: {error}")
 
 
 def mesh(
-    request: dict[str, Any], features: dict[str, tuple[Patch, ...]], gmsh: Gmsh, out_dir: Path
+    request: dict[str, Any], features: dict[str, tuple[Vec, ...]], step: bytes, gmsh: Gmsh, out_dir: Path
 ) -> Meshed | Refused:
-    """Mesh the request's STEP and mark its groups, in a scratch folder under ``out_dir`` that is removed after."""
+    """Mesh ``step``, the bytes of the request's STEP, and mark its groups, in a scratch folder under ``out_dir``
+    that is removed after."""
     unknown = [group["feature"] for group in request["groups"] if group["feature"] not in features]
     if unknown:
         return Refused(FEATURE_UNKNOWN, f"the part's features.json has no feature {unknown[0]}")
     scratch = Path(tempfile.mkdtemp(prefix=".solver-mesh-", dir=out_dir))
     try:
+        (scratch / STAGED_STEP).write_bytes(step)
         return _mesh(request, features, gmsh, scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -166,52 +185,75 @@ def _sizes(size_mm: float) -> list[str]:
 
 
 def _mesh(
-    request: dict[str, Any], features: dict[str, tuple[Patch, ...]], gmsh: Gmsh, scratch: Path
+    request: dict[str, Any], features: dict[str, tuple[Vec, ...]], gmsh: Gmsh, scratch: Path
 ) -> Meshed | Refused:
-    step, size = request["step"], float(request["sizeMm"])
-    surface = gmsh.run([step, "-2", *_sizes(size), "-save_all"], scratch, scratch / "surface.msh")
-    if isinstance(surface, Refused):
-        return surface
-    tags = _resolved(request["groups"], features, surfaces(surface), size)
+    tags = _resolved(request["groups"], features, gmsh, scratch)
     if isinstance(tags, Refused):
         return tags
-    script = scratch / "groups.geo"
-    script.write_text(_physical_groups(request["groups"], tags), encoding="ascii")
+    script = scratch / "volume.geo"
+    script.write_text(_volume_script(request["groups"], tags), encoding="utf-8")
     order = int(request["order"])
     output = scratch / "volume.msh"
-    volume = gmsh.run([step, str(script), "-3", "-order", str(order), *_sizes(size)], scratch, output)
-    if isinstance(volume, Refused):
-        return volume
-    return _meshed(output.read_bytes(), volume, request["groups"], tags, order)
+    arguments = [str(script), "-3", "-order", str(order), *_sizes(float(request["sizeMm"]))]
+    refused = gmsh.run([*arguments, "-format", "msh41", "-o", str(output)], scratch)
+    if refused is not None:
+        return refused
+    read = read_mesh(output)
+    if isinstance(read, Refused):
+        return read
+    return _meshed(*read, request["groups"], tags, order)
+
+
+def _answer(points: list[Vec], gmsh: Gmsh, scratch: Path) -> list[frozenset[int]] | Refused:
+    """The faces of the staged STEP within the tolerance of each of ``points``, by gmsh's face query."""
+    script = scratch / "faces.geo"
+    script.write_text(query_script(STAGED_STEP, points), encoding="utf-8")
+    refused = gmsh.run([str(script), "-parse_and_exit"], scratch)
+    if refused is not None:
+        return refused
+    try:
+        text = read_regular(str(scratch / ANSWER_FILE), MAX_ANSWER_BYTES, "gmsh's face query answer")
+        return faces_of(text.decode("ascii"), len(points))
+    except (InputError, AnswerError, UnicodeDecodeError) as error:
+        return Refused(
+            MESH_FAILED, f"gmsh's face query of the STEP gave no answer the provider can read: {error}"
+        )
 
 
 def _resolved(
-    groups: list[dict[str, Any]],
-    features: dict[str, tuple[Patch, ...]],
-    faces: dict[int, Surface],
-    size: float,
+    groups: list[dict[str, Any]], features: dict[str, tuple[Vec, ...]], gmsh: Gmsh, scratch: Path
 ) -> dict[str, frozenset[int]] | Refused:
-    """The surface tags of each feature the groups name, or ``fea.feature_unknown`` for the first that resolves to
-    none."""
+    """The surface tags of each feature the groups name, or ``fea.feature_unknown`` for the first with a witness on
+    no face or on more than one."""
+    names = list(dict.fromkeys(group["feature"] for group in groups))
+    points = [point for name in names for point in features[name]]
+    answer = _answer(points, gmsh, scratch)
+    if isinstance(answer, Refused):
+        return answer
     tags: dict[str, frozenset[int]] = {}
-    for name in dict.fromkeys(group["feature"] for group in groups):
-        found = resolve(features[name], faces, size)
-        if found is None:
-            return Refused(
-                FEATURE_UNKNOWN,
-                f"feature {name} of the part's features.json resolves to no face of the STEP: a witness point of it "
-                "lies on no surface gmsh meshed, or on two",
-            )
-        tags[name] = found
+    found = iter(zip(points, answer, strict=True))
+    for name in names:
+        faces: set[int] = set()
+        for point, on in (next(found) for _ in features[name]):
+            if len(on) != 1:
+                where = "no face" if not on else f"{len(on)} faces, an edge or a corner they share,"
+                return Refused(
+                    FEATURE_UNKNOWN,
+                    f"feature {name} of the part's features.json resolves to no face of the STEP: its witness point "
+                    f"{list(point)} lies on {where} within {WITNESS_TOLERANCE_MM:g} mm",
+                )
+            faces |= on
+        tags[name] = frozenset(faces)
     return tags
 
 
-def _physical_groups(groups: list[dict[str, Any]], tags: dict[str, frozenset[int]]) -> str:
+def _volume_script(groups: list[dict[str, Any]], tags: dict[str, frozenset[int]]) -> str:
     lines = [
         f"Physical Surface({group['id']}) = {{{', '.join(str(tag) for tag in sorted(tags[group['feature']]))}}};"
         for group in groups
     ]
-    return "\n".join([*lines, f"Physical Volume({VOLUME_GROUP}) = Volume{{:}};", ""])
+    head = ['SetFactory("OpenCASCADE");', f'Merge "{STAGED_STEP}";']
+    return "\n".join([*head, *lines, f"Physical Volume({VOLUME_GROUP}) = Volume{{:}};", ""])
 
 
 def _meshed(
@@ -224,12 +266,15 @@ def _meshed(
             MESH_FAILED,
             f"gmsh wrote no volume of tetrahedra of order {order}: the STEP may hold no closed solid",
         )
-    marked = tuple(_group(group, volume, tags[group["feature"]], tetrahedra) for group in groups)
-    unloaded = next((group for group in marked if group.role == "loaded" and not group.nodes), None)
+    triangles = {group["id"]: _triangles(volume, tags[group["feature"]]) for group in groups}
+    owners = _owners(tetrahedra, frozenset().union(*triangles.values()))
+    marked = tuple(_group(group, triangles[group["id"]], owners) for group in groups)
+    unloaded = next((group for group in marked if group.role == "loaded" and not group.elements), None)
     if unloaded is not None:
         return Refused(
             LOAD_UNAPPLIED,
-            f"the faces of feature {unloaded.feature}, which group {unloaded.id} loads, hold no node of the mesh",
+            f"the faces of feature {unloaded.feature}, which group {unloaded.id} loads, hold no node of a volume "
+            "element of the mesh",
         )
     nodes = {node for row in tetrahedra for node in row[1:]}
     return Meshed(
@@ -242,27 +287,44 @@ def _meshed(
     )
 
 
-def _group(
-    group: dict[str, Any], volume: Msh, surface_tags: frozenset[int], tetrahedra: list[tuple[int, ...]]
-) -> Group:
-    triangles = [
-        row
+def _triangles(volume: Msh, surface_tags: frozenset[int]) -> frozenset[frozenset[int]]:
+    """The corners of each triangle on the surfaces ``surface_tags``."""
+    return frozenset(
+        frozenset(row[1:4])
         for block in volume.of_dim(2)
         if block.entity in surface_tags and block.kind in TRIANGLES
         for row in block.rows
-    ]
-    faces = {frozenset(row[1:4]) for row in triangles}
-    owners = {
-        row[0]
-        for row in tetrahedra
-        if any(frozenset((row[1 + a], row[1 + b], row[1 + c])) in faces for a, b, c in FACES_OF_TETRAHEDRON)
-    }
+    )
+
+
+def _owners(
+    tetrahedra: list[tuple[int, ...]], wanted: frozenset[frozenset[int]]
+) -> dict[frozenset[int], list[tuple[int, tuple[int, ...]]]]:
+    """For each of the ``wanted`` triangles that is a face of a volume element, each such element's tag and the nodes
+    of that face of it, its corners and, for a second-order element, its mid-side nodes."""
+    owners: dict[frozenset[int], list[tuple[int, tuple[int, ...]]]] = {}
+    for row in tetrahedra:
+        nodes = row[1:]
+        for face in FACES_OF_TETRAHEDRON:
+            corners = frozenset(nodes[i] for i in face)
+            if corners in wanted:
+                mids = tuple(nodes[i] for i in MIDS_OF_FACE[face]) if len(nodes) > 4 else ()
+                owners.setdefault(corners, []).append((row[0], (*corners, *mids)))
+    return owners
+
+
+def _group(
+    group: dict[str, Any],
+    triangles: frozenset[frozenset[int]],
+    owners: dict[frozenset[int], list[tuple[int, tuple[int, ...]]]],
+) -> Group:
+    held = [owner for corners in triangles for owner in owners.get(corners, ())]
     return Group(
         id=group["id"],
         role=group["role"],
         feature=group["feature"],
-        nodes=tuple(sorted({node for row in triangles for node in row[1:]})),
-        elements=tuple(sorted(owners)),
+        nodes=tuple(sorted({node for _, nodes in held for node in nodes})),
+        elements=tuple(sorted({element for element, _ in held})),
     )
 
 

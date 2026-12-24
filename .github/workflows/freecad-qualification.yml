@@ -23,6 +23,8 @@ name: freecad-qualification
 # - runs the gmsh and CalculiX that the bundle ships beside `freecadcmd` (providers/freecad/tests/test_solver_tools_freecad.py
 #   and the last case of tests/test_solver_calculix_host.py): each starts with nothing but PATH, reports the version the
 #   solver provider accepts, and the provider finds both in the managed install through the real host (bead bhn-u9dh5);
+# - runs solver/mesh on the fea-beam with that gmsh, and no other (providers/solver-calculix/tests/test_mesh_gmsh.py,
+#   in the provider's own uv project, with its own JUnit report; M3.15);
 # - writes its evidence record (tools/ci/freecad_evidence.py) and uploads it as the artifact
 #   `freecad-evidence-<platform>`: the result, and the key of FR-049, the archive's sha256, the runtime digest, the
 #   lock's sha256 and the suite revision. The leg fails unless every step succeeded and no test failed or skipped.
@@ -90,22 +92,27 @@ jobs:
           providers/freecad/tests/test_solver_tools_freecad.py
           tests/test_solver_calculix_host.py
       # The solver provider's own uv project, outside the root workspace: solver/mesh on the fea-beam with the gmsh the
-      # managed install ships (M3.15). The provider's lookup finds it there, and the cases skip without it.
+      # managed install ships (M3.15). BENCHHAND_TEST_GMSH_FROM_FREECAD=1 makes the cases take only that gmsh, never one
+      # on PATH, and fail without it; the evidence step requires each case passed in this report.
       - name: solver/mesh with the bundle's gmsh
+        id: mesh
         if: steps.install.outcome == 'success'
         run: >-
           uv run --project providers/solver-calculix --locked pytest -p no:cacheprovider -rs
-          providers/solver-calculix/tests/test_mesh_gmsh.py
+          --junitxml=freecad-mesh-tests.xml providers/solver-calculix/tests/test_mesh_gmsh.py
+        env:
+          BENCHHAND_TEST_GMSH_FROM_FREECAD: "1"
       - name: The evidence record
         if: always()
         run: >-
           uv run python tools/ci/freecad_evidence.py --version "$FREECAD_VERSION" --platform "$MATRIX_PLATFORM"
-          --junit freecad-tests.xml --step "install=$INSTALL_OUTCOME" --step "tests=$TESTS_OUTCOME"
-          --out "freecad-evidence-$MATRIX_PLATFORM.json"
+          --junit freecad-tests.xml --junit freecad-mesh-tests.xml --step "install=$INSTALL_OUTCOME"
+          --step "tests=$TESTS_OUTCOME" --step "mesh=$MESH_OUTCOME" --out "freecad-evidence-$MATRIX_PLATFORM.json"
         env:
           MATRIX_PLATFORM: ${{ matrix.platform }}
           INSTALL_OUTCOME: ${{ steps.install.outcome }}
           TESTS_OUTCOME: ${{ steps.tests.outcome }}
+          MESH_OUTCOME: ${{ steps.mesh.outcome }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -113,4 +120,5 @@ jobs:
           path: |
             freecad-evidence-${{ matrix.platform }}.json
             freecad-tests.xml
+            freecad-mesh-tests.xml
           if-no-files-found: error
