@@ -9,3 +9,5 @@ The record loads and validates (`tests/test_sheet_record.py`). `model.py` is the
 measure (M3.24 and M3.25). It draws each bend as an inner and an outer arc about one centre, and the cadquery kernel
 suite builds it and reads back the bends, the wall, the hole and the four reliefs
 (`providers/kernel/tests/kernel/test_sheet_bracket.py`).
+
+The model takes two more parameters for M3.25's variants: `hole_x`, the hole's centre along the base, and `relief_into_base`, which `false` turns into reliefs that cut only the flange and the bend. A `flange_height` equal to the bend's outer radius is a flange with no straight part. The press brake's die is flatmat's V12 (a 1.2 mm shoulder), so the sheet plugin sends it to flatmat as a catalogue tool.
