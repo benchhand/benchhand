@@ -89,6 +89,18 @@ class BuildReceipt(ContractModel):
         title="BuildReceipt",
         populate_by_name=True,
     )
+    job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    """
+    The build job that wrote the receipt: its job directory is job-<job_id>, and its BuildPayload names the same id
+    """
+    project_id: Annotated[str, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")]
+    """
+    The project the version is of, the ULID of benchhand.toml [project] id
+    """
+    checks_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the checks.json bytes the build published before this receipt
+    """
     recipe: BuildRecipe
     expected: Annotated[list[ReceiptExpected], Field(max_length=100000)]
     """

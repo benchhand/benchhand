@@ -7,7 +7,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from types import MappingProxyType
 
 from benchhand_core.kernel.link import HostLink
@@ -36,10 +37,12 @@ def _kernel_tool(tool: str) -> BodyFactory:
 
 def _model_build(inputs: RunInputs) -> ToolBody:
     """``model.build`` of a saved version, as a job of the run's job service on the kernel providers of the run's
-    provider host, the ``providers`` of the edge's inputs (design-v8.7 §5 Build; bead bhn-ni4ib.8)."""
+    provider host, the ``providers`` of the edge's inputs, or, for a server whose session ``project.open`` bound
+    after start, the host its ``provider_hosts`` makes for that project (design-v8.7 §5 Build; bead bhn-ni4ib.8)."""
     host = getattr(inputs, "providers", None)
     found = host if isinstance(host, ProviderHost) else None
-    return built_factory(lambda: model_build_body(jobs=inputs.jobs, host=found))(inputs)
+    hosts: Callable[[Path], ProviderHost | None] | None = getattr(inputs, "provider_hosts", None)
+    return built_factory(lambda: model_build_body(jobs=inputs.jobs, host=found, hosts=hosts))(inputs)
 
 
 # STUB(bhn-ktmb): each not-built body lands with its K-block.

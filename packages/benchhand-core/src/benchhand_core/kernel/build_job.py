@@ -8,25 +8,40 @@ bhn-ni4ib.8).
 :func:`build_version` is the work of one build job:
 
 1. :func:`~benchhand_core.project.job.open_job` resolves the version to its commit V once and, under the project
-   lock, creates ``.benchhand/tmp/job-<ulid>/`` with its owner record, then materialises V's source into it from
-   git blobs, ``[build.inputs]`` included. Nothing reads the working tree after this.
+   lock, creates ``.benchhand/tmp/job-<job_id>/`` with its owner record, ``job_id`` being the job service's id of
+   this job, so the payload's ``job_id`` names the directory that holds its receipt. It then materialises V's
+   source into it from git blobs, ``[build.inputs]`` included, read in the folder V's tag records. Nothing reads
+   the working tree after this.
 2. :func:`~benchhand_core.kernel.part_plan.part_stages` gives each kernel its ``parts`` stage over the staged source.
-   Each kernel's request has its own fresh output folder, ``kernel/<kernel>/`` in the job directory, because the host
-   refuses a folder that holds a file the reply doesn't list.
-3. Each stage goes to its kernel provider (:class:`PartsKernel`). A part passes only with its STEP artifact, verified
-   by the host's sha256; that STEP is published as the build tree's role ``step/<pn>.step``. A part the kernel
-   failed, a part refused before dispatch, and every part of a stage whose call failed is ``failed`` with the code
-   and message that say why; a build cancelled between stages leaves the rest ``not_run``.
+   The request is checked before any stage is sent: each part it names must be a part of V with a model, and the
+   kernel it names, when it names one, must be every such part's (spec 016 FR-008). A part that fails either is
+   failed with ``build.part_unknown`` or ``kernel.kernel_mismatch``, nothing is dispatched and the others are
+   ``not_run``. The rows follow the request's order, or part-number order for a build of every part.
+3. Each kernel's request has its own fresh output folder, ``kernel/<kernel>/`` in the job directory, with a folder
+   per part, each made from the job directory with no link followed. Each stage goes to its kernel provider
+   (:class:`~benchhand_core.kernel.build_stage.PartsKernel`), and
+   :func:`~benchhand_core.kernel.build_stage.stage_outcome` accounts for every part by the reply: a part is built
+   only with one passing row and a non-empty STEP that is the host's verified artifact at exactly the destination
+   this job planned. A made part's STEP is published as the build tree's role ``step/<pn>.step``. A part the
+   kernel failed, a part refused before dispatch and every part of a stage whose call failed is ``failed`` with
+   the code and message that say why; a build cancelled between stages leaves the rest ``not_run``.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
-   core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present`` over the job
-   directory, matched (:func:`~benchhand_core.checks.matching.match`) so each expected pair has exactly one result.
-   A check this build doesn't run yet, such as ``readback``, or a process with no plugin dispatched here, reads
-   ``unknown`` with its reason, never ``pass``. The outputs no bead builds yet, the report, the viewer and the product
-   STEP, are ``output.missing``. ``checks.json`` (``store/checks``) holds the matched results.
-5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built: the recipe,
-   the expected pairs and each planned output that holds bytes, with its sha256, size and producer. So a job
-   directory with a receipt has its checks and its outputs, and a job that failed a part, was cancelled or was
-   killed before it has none: a job is credited only from its own receipt (ADR-0026).
+   core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present``, matched
+   (:func:`~benchhand_core.checks.matching.match`) so each expected pair has exactly one result. The outputs are
+   measured once (:func:`~benchhand_core.checks.outputs.measure`), contained, bounded and with no link followed,
+   and that one measurement makes both ``outputs_present`` and the receipt's outputs. A made part's published STEP
+   must still be its kernel's verified bytes there, else the part fails with ``build.output_changed``. A check
+   this build doesn't run yet, such as ``readback``, or a process with no plugin dispatched here, reads ``unknown``
+   with its reason, never ``pass``. The outputs no bead builds yet, the report, the viewer and the product STEP,
+   are ``output.missing``. ``checks.json`` (``store/checks``) holds the matched results.
+5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built: the job's
+   and the project's ids, the sha256 of the ``checks.json`` bytes, the recipe, the expected pairs and each planned
+   output that holds bytes, with its sha256, size and producer. Just before it, the build asks the job's commit
+   gate (``ThreadWork.settle``): a cancel the job service accepted first stops the build with ``build.cancelled``,
+   and no receipt. An output that is no longer the file measured, removed or replaced since, fails the build with
+   ``build.output_changed``, and no receipt. So a job directory with a receipt has its checks and its outputs, and
+   a job that failed a part, was cancelled or was killed before it has none: a job is credited only from its own
+   receipt (ADR-0026), which :mod:`benchhand_core.kernel.build_evidence` checks again before any credit.
 
 Every file goes through :func:`~benchhand_core.project.job.publish_in_job`: create-only, whole or not at all, below
 the job directory opened again from the project folder with no link followed. Attach, the product and scene trees,
@@ -34,52 +49,67 @@ the process plugins and the report are later beads (M4.3, M3.3, M3.6, M4.x)."""
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
-from benchhand_contracts import Finding, violations
+from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
-from benchhand_contracts.models.provider.protocol_schema import (
-    KernelBuildPartsInput,
-    KernelBuildPartsOutput,
-    KernelName,
-    KernelPartStatus,
-)
+from benchhand_contracts.models.provider.protocol_schema import KernelBuildPartsInput, KernelName
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
     OUTPUT_MISSING,
+    Measured,
     PlannedOutput,
+    changed_since,
     core_outputs,
-    measured_outputs,
+    measure,
     outputs_present,
+)
+from benchhand_core.kernel.build_stage import (
+    REPLY_INVALID,
+    STEP_ROLE,
+    HostPartsKernel,
+    KernelParts,
+    PartsKernel,
+    provider_of,
+    stage_outcome,
 )
 from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.middleware.step import ToolReport
 from benchhand_core.project.checks.loaded import load_project
-from benchhand_core.project.job import Job, open_job, publish_in_job, write_receipt
+from benchhand_core.project.job import (
+    Job,
+    make_job_folder,
+    open_job,
+    open_job_folder,
+    publish_in_job,
+    write_receipt,
+)
 from benchhand_core.project.open import Opened
-from benchhand_core.providers import ProviderFailure, ProviderHost
-from benchhand_core.providers.artifacts import VerifiedArtifact
-from benchhand_core.providers.calls import HookOutcome
-from benchhand_core.providers.findings import failure_finding
 from benchhand_core.record.finding import error, warning
 
 __all__ = [
+    "BUILD_CANCELLED",
     "CHECKS_FILE",
     "CORE_PRODUCER",
+    "KERNEL_MISMATCH",
+    "OUTPUT_CHANGED",
+    "PART_UNKNOWN",
     "BuildCall",
     "BuildDone",
     "HostPartsKernel",
     "KernelParts",
     "PartsKernel",
     "build_version",
+    "provider_of",
 ]
 
 CHECKS_FILE = "checks.json"
@@ -87,115 +117,21 @@ CHECKS_FORMAT = "benchhand.checks/1"
 CORE_PRODUCER = "benchhand"
 KERNEL_OUT = "kernel"
 PLAN_OUT = "plan"
-STEP_ROLE = "step"
-REPLY_INVALID = "kernel.reply_invalid"
 PART_NOT_BUILT = "build.part_not_built"
-_PARTS_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsOutput"
-_POLL_S = 0.25
+PART_UNKNOWN = "build.part_unknown"
+KERNEL_MISMATCH = "kernel.kernel_mismatch"
+OUTPUT_CHANGED = "build.output_changed"
+BUILD_CANCELLED = "build.cancelled"
 _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 """A part number, as the kernel protocol's ``KernelPartNumber`` has it."""
 _MESSAGE_MAX = 4000
 
 
-@dataclass(frozen=True)
-class KernelParts:
-    """What one kernel's ``parts`` stage came to: the ``provider`` that answered, the validated ``output``, each
-    part's verified artifacts by part number and role, and the ``finding`` of a call that gave no usable output."""
-
-    provider: str
-    output: KernelBuildPartsOutput | None = None
-    artifacts: Mapping[str, Mapping[str, VerifiedArtifact]] = field(default_factory=dict)
-    finding: Finding | None = None
-
-
-class PartsKernel(Protocol):
-    """The way a build job reaches a kernel provider's ``kernel/build`` hook."""
-
-    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
-        """One ``kernel/build`` request of ``stage`` on the provider of ``kernel``, writing below ``out_dir``."""
-        ...
-
-
-def provider_of(kernel: KernelName) -> str:
-    """The kernel provider that builds on ``kernel``: ``kernel-build123d`` or ``kernel-cadquery``."""
-    return f"kernel-{kernel.value}"
-
-
-class HostPartsKernel:
-    """:class:`PartsKernel` over spec 010's provider host: the provider of the stage's kernel, its files opened
-    through the job's ``report``, one lease for the one request, and a wait that ends only with the reply or with
-    ``cancelled``, which cancels the request."""
-
-    def __init__(self, host: ProviderHost, report: ToolReport, cancelled: Callable[[], bool]) -> None:
-        self._host = host
-        self._report = report
-        self._cancelled = cancelled
-
-    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
-        name = provider_of(kernel)
-        try:
-            opened = self._host.open_inputs(self._report, [name])
-        except ProviderFailure as failure:
-            return _failed(name, failure)
-        lease = self._host.lease(name, report=self._report, inputs=opened)
-        if lease.failure is not None:
-            return _failed(name, lease.failure)
-        params = {
-            "projectRoot": str(self._host.project_root),
-            "outDir": str(out_dir),
-            "input": stage.model_dump(mode="json", by_alias=True, exclude_none=True),
-        }
-        with lease:
-            pending = lease.call("kernel/build", params)
-            outcome = self._wait(pending)
-        self._host.record_uses(self._report.context.call_id, pending.uses)
-        for use in pending.uses:
-            self._report.provider(use.name)
-        return parts_of(name, outcome)
-
-    def _wait(self, pending: Any) -> HookOutcome:
-        while True:
-            try:
-                return pending.result(_POLL_S)
-            except TimeoutError:
-                if self._cancelled():
-                    pending.cancel()
-                    return pending.result(None)
-
-
-def _failed(name: str, failure: ProviderFailure) -> KernelParts:
-    return KernelParts(name, finding=failure_finding(failure, name, "kernel", "build"))
-
-
-def parts_of(name: str, outcome: HookOutcome) -> KernelParts:
-    """The stage's result from the hook's ``outcome``: its output, checked against the generated JSON Schema before
-    the model reads it, and the verified artifacts by part number and role; or the finding of a failed call or of
-    an output that breaks its contract."""
-    if outcome.failure is not None:
-        return _failed(name, outcome.failure)
-    raw: Any = (outcome.result or {}).get("output")
-    if raw is None or violations(_PARTS_OUTPUT, raw):
-        message = f"the kernel/build reply of {name} has no parts output its contract accepts"
-        return KernelParts(name, finding=error(REPLY_INVALID, name, message, subject=name))
-    output = KernelBuildPartsOutput.model_validate(raw)
-    artifacts: dict[str, dict[str, VerifiedArtifact]] = {}
-    for artifact in outcome.artifacts:
-        pn = _artifact_part(artifact.name)
-        if pn is not None:
-            artifacts.setdefault(pn, {})[artifact.role] = artifact
-    return KernelParts(name, output, artifacts)
-
-
-def _artifact_part(name: str) -> str | None:
-    """The part number of an artifact at ``parts/<pn>/<file>`` below the request's folder."""
-    parts = name.split("/")
-    return parts[1] if len(parts) == 3 and parts[0] == "parts" else None
-
-
 @dataclass
 class _Rows:
     """One build's job directory and staged inputs, each requested part's row, by part number, the producer of
-    each STEP role the build published, and the findings its reply carries."""
+    each STEP role the build published, the verified sha256 of each published STEP, and the findings its reply
+    carries."""
 
     job: Job
     inputs: Mapping[str, StagedFile]
@@ -203,6 +139,7 @@ class _Rows:
     made: frozenset[str]
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
     producers: dict[str, str] = field(default_factory=dict)
+    steps: dict[str, str] = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
     errors: dict[str, Finding] = field(default_factory=dict)
 
@@ -222,7 +159,7 @@ class _Rows:
 
 @dataclass(frozen=True)
 class BuildDone:
-    """A finished build job: its job directory, its part rows in part-number order, the matched check results
+    """A finished build job: its job directory, its part rows in request order, the matched check results
     ``checks.json`` holds, and the findings the reply carries."""
 
     job: Job
@@ -231,12 +168,17 @@ class BuildDone:
     checks: tuple[CheckResult, ...]
     findings: tuple[Finding, ...]
     errors: tuple[Finding, ...] = ()
-    """An error for each part that didn't build, in part-number order, naming the part and why."""
+    """An error for each part that didn't build, in the rows' order, naming the part and why, and the error of a
+    build stopped before its receipt."""
+    stopped: bool = False
+    """True when the build published no receipt for a reason beyond its rows: a cancel accepted before the receipt,
+    or an output changed since it was measured."""
 
     @property
     def failed(self) -> bool:
-        """True when a part didn't build: the job ends in an error that carries the same payload."""
-        return any(row["state"] != "built" for row in self.rows)
+        """True when a part didn't build or the build was stopped before its receipt: the job ends in an error that
+        carries the same payload."""
+        return self.stopped or any(row["state"] != "built" for row in self.rows)
 
     def payload(self) -> dict[str, Any]:
         """The ``model/build`` ``BuildPayload`` of the build."""
@@ -251,37 +193,43 @@ class BuildDone:
 
 @dataclass(frozen=True)
 class BuildCall:
-    """What one build job builds: the saved ``version``, the job's id ``job_id``, which the payload names, the
-    ``parts`` asked, None for every part, and ``cancelled``, which the job asks between stages."""
+    """What one build job builds: the saved ``version``, the job's id ``job_id``, which names its job directory and
+    which the payload names, the ``parts`` asked in their order, None for every part, the ``kernel`` the request
+    names, ``cancelled``, which the job asks between stages, and ``settle``, the job's commit gate, asked just
+    before the receipt: False when a cancel was accepted first."""
 
     version: str
     job_id: str
-    parts: Collection[str] | None = None
+    parts: Sequence[str] | None = None
     cancelled: Callable[[], bool] = lambda: False
+    kernel: KernelName | None = None
+    settle: Callable[[], bool] = lambda: True
 
 
 def build_version(opened: Opened, kernel: PartsKernel, call: BuildCall) -> BuildDone | Finding:
     """Build ``call.version`` of the open project through a job directory: its parts on ``kernel``, then its checks
     and its receipt. Gives the finding that stopped it before any part was asked, such as ``build.version_unknown``,
     or the finished build."""
-    version, parts, cancelled = call.version, call.parts, call.cancelled
-    job = open_job(opened, version)
+    job = open_job(opened, call.version, job_id=call.job_id)
     if isinstance(job, Finding):
         return job
     inputs = {name: StagedFile(staged.path, staged.sha256) for name, staged in job.inputs.items()}
-    planned = part_stages(job.source, inputs, job.folder / PLAN_OUT, parts=parts)
+    planned = part_stages(job.source, inputs, job.folder / PLAN_OUT, parts=call.parts, make_folders=False)
     record, flow = _record(job.source)
     made = frozenset(pn for pn, _ in made_parts(record.parts))
-    built = _Rows(job, inputs, cancelled, made, findings=list(job.findings))
+    built = _Rows(job, inputs, call.cancelled, made, findings=list(job.findings))
     _refused(planned, built)
+    refused = _request_refused(planned, call, built)
+    order = list(call.parts) if call.parts is not None else None
     if not built.rows and not planned.stages:
-        return planned.findings[0] if planned.findings else _nothing_to_build(version)
+        return planned.findings[0] if planned.findings else _nothing_to_build(call.version)
     for name, stage in sorted(planned.stages.items(), key=lambda item: item[0].value):
-        if cancelled():
-            built.stop((each.pn for each in stage.parts), "not_run")
+        pns = [each.pn for each in stage.parts]
+        if refused or call.cancelled():
+            built.stop((pn for pn in pns if pn not in built.rows), "not_run")
             continue
-        _run_stage(kernel, name, [each.pn for each in stage.parts], built)
-    return _finish(call.job_id, built, record, flow)
+        _run_stage(kernel, name, pns, built)
+    return _finish(call, built, (record, flow), order)
 
 
 def _nothing_to_build(version: str) -> Finding:
@@ -302,15 +250,61 @@ def _is_part(subject: str) -> bool:
     return _PART_NUMBER.fullmatch(subject) is not None
 
 
+def _request_refused(planned: PartStages, call: BuildCall, built: _Rows) -> bool:
+    """Fail each part the request names that the version can't build, and each part whose kernel isn't the one
+    the request names (FR-008), before anything is dispatched. True when the request is refused so: then no stage
+    is sent."""
+    staged = {each.pn: name for name, stage in planned.stages.items() for each in stage.parts}
+    refused = False
+    for pn in call.parts or ():
+        if pn not in staged and pn not in built.rows:
+            message = f"the version {call.version} holds no part {pn} with a model to build"
+            built.fail(pn, PART_UNKNOWN, message)
+            refused = True
+    if call.kernel is not None:
+        for pn, name in sorted(staged.items()):
+            if name is not call.kernel:
+                message = f"{pn}'s model builds on {name.value}, and the request names {call.kernel.value}"
+                built.fail(pn, KERNEL_MISMATCH, message)
+                refused = True
+    return refused
+
+
 def _run_stage(kernel: PartsKernel, name: KernelName, pns: list[str], built: _Rows) -> None:
     """Ask ``name``'s provider for the parts ``pns``, in a fresh output folder of its own, and record each part."""
-    out_dir = built.job.folder / KERNEL_OUT / name.value
-    out_dir.mkdir(parents=True)
-    stage = part_stages(built.job.source, built.inputs, out_dir, parts=pns).stages.get(name)
+    out_dir = _stage_folder(built.job, name, pns)
+    if isinstance(out_dir, Finding):
+        for pn in pns:
+            built.fail(pn, out_dir.code, out_dir.message)
+        return
+    stage = part_stages(built.job.source, built.inputs, out_dir, parts=pns, make_folders=False).stages.get(
+        name
+    )
     if stage is None:
         for pn in pns:
             built.fail(pn, "build.request_invalid", f"{pn} could no longer be asked of {name.value}")
         return
+    _ask_stage(kernel, name, (out_dir, stage), built)
+
+
+def _stage_folder(job: Job, name: KernelName, pns: Sequence[str]) -> Path | Finding:
+    """The stage's output folder ``kernel/<kernel>/`` and each part's folder in it, made from the job directory
+    with no link followed."""
+    folder = make_job_folder(job, f"{KERNEL_OUT}/{name.value}")
+    for pn in pns:
+        if isinstance(folder, Finding):
+            break
+        made = make_job_folder(job, f"{KERNEL_OUT}/{name.value}/parts/{pn}")
+        if isinstance(made, Finding):
+            return made
+    return folder
+
+
+def _ask_stage(
+    kernel: PartsKernel, name: KernelName, asked: tuple[Path, KernelBuildPartsInput], built: _Rows
+) -> None:
+    out_dir, stage = asked
+    pns = [each.pn for each in stage.parts]
     reply = kernel.build_parts(name, out_dir, stage)
     if reply.output is None and built.cancelled():
         built.stop(pns, "cancelled")
@@ -321,62 +315,128 @@ def _run_stage(kernel: PartsKernel, name: KernelName, pns: list[str], built: _Ro
         for pn in pns:
             built.fail(pn, finding.code, finding.message)
         return
-    answered = {each.pn: each for each in reply.output.parts}
+    outcome = stage_outcome(out_dir, stage, reply)
     for pn in pns:
-        _record_part(pn, answered.get(pn), reply, built)
-
-
-def _record_part(pn: str, result: Any, reply: KernelParts, built: _Rows) -> None:
-    if result is None:
-        built.fail(pn, REPLY_INVALID, f"the reply of {reply.provider} has no row for {pn}")
-        return
-    if result.status is not KernelPartStatus.pass_:
-        found = result.error
-        if found is None:
-            built.fail(pn, REPLY_INVALID, f"the reply of {reply.provider} fails {pn} with no error")
+        failure = outcome.failed.get(pn)
+        if failure is not None:
+            built.fail(pn, failure.code, failure.message)
         else:
-            built.fail(pn, found.code, found.message)
-        return
-    step = reply.artifacts.get(pn, {}).get(STEP_ROLE)
-    if step is None:
-        built.fail(pn, REPLY_INVALID, f"the reply of {reply.provider} passes {pn} with no verified STEP file")
-        return
-    if (
-        pn not in built.made
-    ):  # its STEP stays in the kernel's folder: the plan has a role only for a made part
+            _record_part(pn, outcome.steps[pn].data, reply.provider, built)
+            built.steps.setdefault(pn, outcome.steps[pn].sha256)
+
+
+def _record_part(pn: str, data: bytes, provider: str, built: _Rows) -> None:
+    """Record ``pn`` built from its verified STEP ``data``, published as its role when it is a made part; a part
+    of the scene keeps its STEP in the kernel's folder, since the plan has a role only for a made part."""
+    if pn not in built.made:
         built.rows[pn] = {"pn": pn, "state": "built"}
         return
-    published = publish_in_job(built.job, f"{STEP_ROLE}/{pn}.step", step.data)
+    role = f"{STEP_ROLE}/{pn}.step"
+    published = publish_in_job(built.job, role, data)
     if isinstance(published, Finding):
         built.fail(pn, published.code, published.message)
         return
-    built.producers[f"{STEP_ROLE}/{pn}.step"] = reply.provider
+    built.producers[role] = provider
     built.rows[pn] = {"pn": pn, "state": "built"}
 
 
-def _finish(job_id: str, built: _Rows, record: Record, flow: Any) -> BuildDone | Finding:
-    """The checks and the receipt of the parts ``built``: ``checks.json``, then ``receipt.json`` last."""
+def _finish(
+    call: BuildCall, built: _Rows, recorded: tuple[Record, Any], order: Sequence[str] | None
+) -> BuildDone | Finding:
+    """The checks and the receipt of the parts ``built``: one measurement of the outputs, ``checks.json`` from it,
+    then ``receipt.json`` last, from the same measurement."""
     job = built.job
+    record, flow = recorded
     expected = expected_set(CheckRegistry(), record, flow)
     plan = core_outputs(record.parts)
-    matched = match(expected, [outputs_present(plan, job.folder)])
+    measured = _measured(job, plan)
+    if isinstance(measured, Finding):
+        return measured
+    _changed_steps(measured, built)
+    matched = match(expected, [outputs_present(plan, None, measured=measured)])
     checks = BuildChecks.model_validate(
         {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
     )
-    document = checks.model_dump(mode="json", by_alias=True, exclude_none=True)
-    written = publish_in_job(job, CHECKS_FILE, canonical_json(document))
+    data = canonical_json(checks.model_dump(mode="json", by_alias=True, exclude_none=True))
+    written = publish_in_job(job, CHECKS_FILE, data)
     if isinstance(written, Finding):
         return written
+    stopped = None
     if all(row["state"] == "built" for row in built.rows.values()):  # only a whole build gets its receipt
-        receipt = write_receipt(
-            job, expected=_pairs(expected), outputs=_outputs(plan, job.folder, built.producers)
-        )
-        if isinstance(receipt, Finding):
-            return receipt
+        stopped = _receipt(call, job, (expected, measured, data), built.producers)
+        if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
+            return stopped
     findings = [*built.findings, *_missing(matched.results)]
-    rows = tuple(built.rows[pn] for pn in sorted(built.rows))
-    errors = tuple(built.errors[pn] for pn in sorted(built.errors) if pn in built.rows)
-    return BuildDone(job, job_id, rows, matched.results, tuple(findings), errors)
+    rows = tuple(built.rows[pn] for pn in _ordered(built.rows, order))
+    errors = [built.errors[pn] for pn in _ordered(built.rows, order) if pn in built.errors]
+    if stopped is not None:
+        errors.append(stopped)
+    return BuildDone(
+        job, call.job_id, rows, matched.results, tuple(findings), tuple(errors), stopped is not None
+    )
+
+
+def _ordered(rows: Mapping[str, Any], order: Sequence[str] | None) -> list[str]:
+    """The part numbers of ``rows`` in the request's ``order``, or in part-number order for a build of every part;
+    a row the request didn't name, such as none, goes last."""
+    if order is None:
+        return sorted(rows)
+    return [pn for pn in order if pn in rows] + sorted(pn for pn in rows if pn not in order)
+
+
+def _measured(job: Job, plan: Sequence[PlannedOutput]) -> tuple[Measured, ...] | Finding:
+    """The one measurement of the build's planned outputs, below the job directory opened again."""
+    fd = open_job_folder(job)
+    if isinstance(fd, Finding):
+        return fd
+    try:
+        return measure(plan, fd)
+    finally:
+        os.close(fd)
+
+
+def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
+    """Fail each built part whose published STEP the measurement found missing or other than its kernel's verified
+    bytes: a part is never built from a STEP that isn't the one its kernel gave."""
+    found = {each.output.role: each.found for each in measured}
+    for pn, sha256 in sorted(built.steps.items()):
+        role = f"{STEP_ROLE}/{pn}.step"
+        if pn not in built.made or built.rows.get(pn, {}).get("state") != "built":
+            continue
+        row = found.get(role)
+        if row is None or row.get("sha256") != sha256:
+            built.fail(pn, OUTPUT_CHANGED, f"{role} isn't the verified STEP its kernel gave any more")
+
+
+def _receipt(
+    call: BuildCall,
+    job: Job,
+    measured: tuple[ExpectedSet, Sequence[Measured], bytes],
+    producers: Mapping[str, str],
+) -> Finding | None:
+    """Publish the receipt from the one measurement, after the commit gate: None once it is published, the
+    error of a build stopped first, or ``build.path_refused`` when the job's folder isn't its own any more."""
+    expected, outputs, checks = measured
+    root = open_job_folder(job)
+    if isinstance(root, Finding):
+        return root
+    try:
+        changed = changed_since(outputs, root)
+    finally:
+        os.close(root)
+    if changed:
+        message = f"{changed[0]} was removed or replaced after the build measured it, so it has no receipt"
+        return error(OUTPUT_CHANGED, changed[0], message[:_MESSAGE_MAX], subject="project")
+    if not call.settle():
+        message = "the build was cancelled before its receipt was published, so it has none"
+        return error(BUILD_CANCELLED, KERNEL_OUT, message, subject="project")
+    receipt = write_receipt(
+        job,
+        checks_sha256=hashlib.sha256(checks).hexdigest(),
+        expected=_pairs(expected),
+        outputs=_outputs(outputs, producers),
+    )
+    return receipt if isinstance(receipt, Finding) else None
 
 
 def _record(source: Path) -> tuple[Record, Any]:
@@ -389,14 +449,12 @@ def _pairs(expected: ExpectedSet) -> list[tuple[str, str]]:
     return [pair.key for pair in expected.pairs]
 
 
-def _outputs(
-    plan: Sequence[PlannedOutput], root: Path, producers: Mapping[str, str]
-) -> list[dict[str, object]]:
+def _outputs(measured: Sequence[Measured], producers: Mapping[str, str]) -> list[dict[str, object]]:
     """Each planned output with bytes as a receipt row, with the provider that wrote it or the core."""
     return [
-        {**found, "producer": producers.get(output.role, CORE_PRODUCER)}
-        for output, found in measured_outputs(plan, root)
-        if found is not None
+        {**each.found, "producer": producers.get(each.output.role, CORE_PRODUCER)}
+        for each in measured
+        if each.found is not None
     ]
 
 

@@ -7,3 +7,9 @@ path = "packages/benchhand/tests/api/test_provider_cli.py"
 disposition = "port"
 bead = "M5.7a"
 reason = "provider.cli and provider.cli_admin through the chain stay; the stamp assertions go"
+
+[[module]]
+path = "packages/benchhand/tests/api/test_server_build.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "new v8 test module, which turns kernel-tools on in a copy of flags.yaml: model.build, jobs.status and jobs.result through benchhand mcp's own job service and provider host, and the version an open after a restart builds once (bhn-ni4ib.8); the flags.yaml edit changes to flags.json"

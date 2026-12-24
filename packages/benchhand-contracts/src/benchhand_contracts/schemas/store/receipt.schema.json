@@ -8,11 +8,27 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "job_id",
+    "project_id",
+    "checks_sha256",
     "recipe",
     "expected",
     "outputs"
   ],
   "properties": {
+    "job_id": {
+      "description": "The build job that wrote the receipt: its job directory is job-<job_id>, and its BuildPayload names the same id",
+      "$ref": "../jobs/job.schema.json#/$defs/JobId"
+    },
+    "project_id": {
+      "description": "The project the version is of, the ULID of benchhand.toml [project] id",
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "checks_sha256": {
+      "description": "The sha256 of the checks.json bytes the build published before this receipt",
+      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+    },
     "recipe": {
       "$ref": "#/$defs/BuildRecipe"
     },
@@ -35,6 +51,9 @@
   },
   "examples": [
     {
+      "job_id": "01JH0000000000000000000001",
+      "project_id": "01JH0000000000000000000000",
+      "checks_sha256": "4c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d",
       "recipe": {
         "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
         "inputs": {

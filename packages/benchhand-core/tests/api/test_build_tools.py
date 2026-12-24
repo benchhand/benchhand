@@ -8,15 +8,21 @@ bhn-ni4ib.8).
 
 The project is lamp-fdm, saved once. Its kernel is ``kernel-cadquery``, a fixture provider
 (``fixtures/fake_kernel_provider.py``) whose ``kernel/build`` writes a fixed STEP, GLB, features file and build record
-per part, listed under their roles. The build is followed with ``jobs.status`` and read with ``jobs.result``, and
-its job directory is read back."""
+per part, listed under their roles, or a reply wrong in one named way. The build is followed with ``jobs.status``
+and read with ``jobs.result``, and its job directory is found by the job id the call returned, never by a glob.
+A restart is a new job service and chain over the same folder, as a new server is. The run through ``benchhand
+mcp``'s own wiring, with nothing injected, is ``packages/benchhand/tests/api/test_server_build.py``."""
 
 from __future__ import annotations
 
 import json
+import select
+import shutil
+import subprocess
 import sys
+import threading
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +30,16 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.jobs import JobService
+from benchhand_core.kernel import build_job
+from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Surface
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.discovery import discover
+from benchhand_core.tools import thread_work
+from git_support import git
+from kernel.test_build_job import FakeKernel
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 from project.save_support import World, saved, world
 from wait_support import poll
@@ -34,9 +47,13 @@ from wait_support import poll
 from api.test_provider_discovery import listed, write_manifest
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
+TESTS = Path(__file__).resolve().parents[1]
+SEARCH = [str(TESTS), str(TESTS.parents[2] / "tools" / "pytest_env")]
+"""Where a child interpreter finds this module and the test helpers it imports, as pytest's ``pythonpath`` does."""
 PROVIDER = "kernel-cadquery"
 MADE = ("LMP-0001", "LMP-0004")
 WAIT_SECONDS = 60.0
+KNUCKLE = "parts/LMP-0004/part.toml"
 
 
 @dataclass(frozen=True)
@@ -44,15 +61,6 @@ class HostInputs(Inputs):
     """A run's inputs with the provider host the kernel tools bind."""
 
     providers: ProviderHost | None = None
-
-
-@dataclass
-class Server:
-    """One v8 server over the saved lamp: its chain and its call context."""
-
-    call: Callable[[str, dict[str, Any]], dict[str, Any]]
-    folder: Path
-    version: str
 
 
 def _paths(tmp_path: Path) -> ConfigPaths:
@@ -63,17 +71,17 @@ def _paths(tmp_path: Path) -> ConfigPaths:
     )
 
 
-def _host(tmp_path: Path, folder: Path) -> ProviderHost:
+def _host(tmp_path: Path, folder: Path, wrong: str | None) -> ProviderHost:
+    command = (sys.executable, str(FIXTURE), PROVIDER, *(() if wrong is None else (wrong,)))
     write_manifest(
         tmp_path / "user" / "kernel",
         PROVIDER,
         hooks=(("kernel", "inspect"), ("kernel", "export"), ("kernel", "build")),
-        command=(sys.executable, str(FIXTURE), PROVIDER),
+        command=command,
     )
     (tmp_path / "user" / "benchhand.toml").write_text(listed("kernel/benchhand-provider.toml"))
     for name in ("site", "builtin", "home"):
-        (tmp_path / name).mkdir()
-    paths = _paths(tmp_path)
+        (tmp_path / name).mkdir(exist_ok=True)
     roots = InputRoots(
         project=folder,
         user_config=tmp_path / "user",
@@ -81,7 +89,7 @@ def _host(tmp_path: Path, folder: Path) -> ProviderHost:
         provider=(tmp_path / "site",),
     )
     return ProviderHost(
-        load_config(paths),
+        load_config(_paths(tmp_path)),
         project_root=folder,
         builtin_root=tmp_path / "builtin",
         roots=[tmp_path / "site"],
@@ -97,67 +105,125 @@ class Port:
         return operation(self.service)
 
 
-@pytest.fixture
-def server(tmp_path: Path) -> Iterator[Server]:
-    project: World = world(tmp_path, lamp=True)
-    version = saved(project.save("the lamp")).version
-    folder = project.folder
-    host = _host(tmp_path, folder)
-    service = JobService(folder, grace_seconds=0.5)
-    inputs = HostInputs(project_root=folder, session=ServerSession(), jobs=Port(service), providers=host)
-    _registry, chain = build_chain(
-        inputs,
-        defined_flags=SHIPPED_FLAGS,
-        enabled_flags=("kernel-tools", "jobs-start"),
-        slots=ChainSlots(providers=host),
-    )
-    found = discover(
-        load_config(_paths(tmp_path)), builtin_root=tmp_path / "builtin", roots=[tmp_path / "site"]
-    )
-    packages = found.packages
+@dataclass
+class Server:
+    """One v8 server over a saved lamp, made again by ``restart``: its chain over a job service and a provider
+    host of its own."""
 
-    def call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        context = CallContext(
-            project_root=folder,
-            session_id="session",
-            call_id=f"call-{tool}",
-            benchhand_version="0.0.0",
-            surface=Surface.mcp,
-            user_config_root=tmp_path / "user",
-            package_roots=(tmp_path / "builtin",),
-            provider_roots=packages,
+    tmp_path: Path
+    folder: Path
+    version: str
+    wrong: str | None = None
+    service: JobService | None = None
+    host: ProviderHost | None = None
+    _call: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None
+    closed: list[Any] = field(default_factory=list)
+
+    def start(self) -> Server:
+        self.host = _host(self.tmp_path, self.folder, self.wrong)
+        self.service = JobService(self.folder, grace_seconds=0.5)
+        inputs = HostInputs(
+            project_root=self.folder, session=ServerSession(), jobs=Port(self.service), providers=self.host
         )
-        result = chain.call(tool, json.dumps(arguments).encode(), context)
-        return result.model_dump(mode="json", exclude_none=True)
+        _registry, chain = build_chain(
+            inputs,
+            defined_flags=SHIPPED_FLAGS,
+            enabled_flags=("kernel-tools", "jobs-start"),
+            slots=ChainSlots(providers=self.host),
+        )
+        found = discover(
+            load_config(_paths(self.tmp_path)),
+            builtin_root=self.tmp_path / "builtin",
+            roots=[self.tmp_path / "site"],
+        )
+        packages = found.packages
 
+        def call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            context = CallContext(
+                project_root=self.folder,
+                session_id="session",
+                call_id=f"call-{tool}-{new_ulid()}",
+                benchhand_version="0.0.0",
+                surface=Surface.mcp,
+                user_config_root=self.tmp_path / "user",
+                package_roots=(self.tmp_path / "builtin",),
+                provider_roots=packages,
+            )
+            result = chain.call(tool, json.dumps(arguments).encode(), context)
+            return result.model_dump(mode="json", exclude_none=True)
+
+        self._call = call
+        return self
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        assert self._call is not None
+        return self._call(tool, arguments)
+
+    def close(self) -> None:
+        if self.service is not None:
+            self.service.close()
+        if self.host is not None:
+            self.host.close()
+        self.service = self.host = self._call = None
+
+    def restart(self) -> None:
+        """End this server's job service and host, and start new ones over the same folder."""
+        self.close()
+        self.start()
+
+    def job_dir(self, job_id: str) -> Path:
+        """The job directory the job id names."""
+        return self.folder / ".benchhand" / "tmp" / f"job-{job_id}"
+
+    def build(self, arguments: dict[str, Any]) -> str:
+        """Start a build of ``arguments`` and give its job id once it is pending."""
+        started = self.call("model.build", arguments)
+        assert (started["status"], started.get("findings", [])) == ("pending", []), started
+        return str(started["job"]["job_id"])
+
+    def finished(self, job_id: str) -> dict[str, Any]:
+        """The job's ``jobs.status`` answer once it left queued and running."""
+        answers: list[dict[str, Any]] = []
+
+        def ended() -> bool:
+            answers.append(self.call("jobs.status", {"job_id": job_id}))
+            payload = answers[-1].get("payload")
+            return payload is None or payload["status"] not in ("queued", "running")
+
+        assert poll(ended, WAIT_SECONDS), answers[-1]
+        return answers[-1]
+
+
+def make_server(tmp_path: Path, project: World, version: str, wrong: str | None = None) -> Server:
+    """A started server over the saved ``project``, whose kernel's reply is wrong in the way ``wrong`` names."""
+    return Server(tmp_path, project.folder, version, wrong).start()
+
+
+@pytest.fixture
+def lamp(tmp_path: Path) -> tuple[World, str]:
+    project: World = world(tmp_path, lamp=True)
+    return project, saved(project.save("the lamp")).version
+
+
+@pytest.fixture
+def server(tmp_path: Path, lamp: tuple[World, str]) -> Iterator[Server]:
+    found = make_server(tmp_path, *lamp)
     try:
-        yield Server(call, folder, version)
+        yield found
     finally:
-        service.close()
-        host.close()
+        found.close()
 
 
-def _finished(server: Server, job_id: str) -> dict[str, Any]:
-    """The job's handle once it left queued and running."""
-    handles: list[dict[str, Any]] = []
-
-    def ended() -> bool:
-        handles.append(server.call("jobs.status", {"job_id": job_id}))
-        assert "payload" in handles[-1], handles[-1]["findings"][0]["message"]
-        return handles[-1]["payload"]["status"] not in ("queued", "running")
-
-    assert poll(ended, WAIT_SECONDS), handles[-1]
-    return handles[-1]
+def _codes(answer: dict[str, Any]) -> list[str]:
+    return [each["code"] for each in answer.get("findings", [])]
 
 
 def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_tools(server: Server) -> None:
     """Over 1 s: it starts a provider process. PR tier because it is the one run of model.build, jobs.status and
     jobs.result through the chain, the job service and the provider host together (M3.7's end to end)."""
-    started = server.call("model.build", {"version": server.version})
-    assert (started["status"], [f["code"] for f in started.get("findings", [])]) == ("pending", []), started
-    job_id = started["job"]["job_id"]
+    job_id = server.build({"version": server.version})
 
-    status = _finished(server, job_id)
+    status = server.finished(job_id)
     result = server.call("jobs.result", {"job_id": job_id})
 
     assert status["payload"]["status"] == "succeeded", result
@@ -167,10 +233,10 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     assert (payload["job_id"], payload["version"], payload["assembly"]) == (job_id, server.version, "not_run")
     assert {row["state"] for row in payload["parts"]} == {"built"}
     assert [f["code"] for f in kept["findings"]] == ["output.missing"], kept["findings"]
-    (job,) = sorted((server.folder / ".benchhand" / "tmp").glob("job-*"))
+    job = server.job_dir(job_id)
     receipt = json.loads((job / "receipt.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/store/receipt.schema.json", receipt) == []
-    assert receipt["recipe"]["version_commit"] == payload["version_commit"]
+    assert (receipt["job_id"], receipt["recipe"]["version_commit"]) == (job_id, payload["version_commit"])
     assert [(row["role"], row["producer"]) for row in receipt["outputs"]] == [
         (f"step/{pn}.step", PROVIDER) for pn in MADE
     ]
@@ -185,27 +251,297 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
 
 def test_a_version_the_project_never_saved_fails_its_job_with_build_version_unknown(server: Server) -> None:
     """Over 1 s only by the job's thread; PR tier because it is the job's failure report through the chain."""
-    started = server.call("model.build", {"version": "9.9.9"})
-    job_id = started["job"]["job_id"]
+    job_id = server.build({"version": "9.9.9"})
 
-    status = _finished(server, job_id)
+    status = server.finished(job_id)
     kept = server.call("jobs.result", {"job_id": job_id})["payload"]["result"]
 
     assert status["payload"]["status"] == "failed"
     assert [f["code"] for f in kept["findings"]][:1] == ["build.version_unknown"]
-    assert list((server.folder / ".benchhand" / "tmp").glob("job-*")) == []
+    assert not server.job_dir(job_id).exists()
 
 
 def test_jobs_status_of_an_id_no_job_has_is_jobs_unknown_job(server: Server) -> None:
     answer = server.call("jobs.status", {"job_id": "job-unknown"})
 
-    assert (answer["status"], [f["code"] for f in answer["findings"]]) == ("error", ["jobs.unknown_job"])
+    assert (answer["status"], _codes(answer)) == ("error", ["jobs.unknown_job"])
 
 
 def test_jobs_start_refuses_the_build_kind_which_only_its_own_tool_starts(server: Server) -> None:
     answer = server.call("jobs.start", {"kind": "model/build", "arguments": {"version": server.version}})
 
-    assert (answer["status"], [f["code"] for f in answer["findings"]]) == (
-        "refused",
-        ["jobs.kind_requires_own_tool"],
+    assert (answer["status"], _codes(answer)) == ("refused", ["jobs.kind_requires_own_tool"])
+
+
+# ---- the build evidence a success is credited from (PR #1151 review r1, P1: one job identity) -------------------
+
+
+@dataclass
+class Built:
+    """Three finished builds of the lamp: ``first`` and ``again`` of its first version, ``second`` of its second."""
+
+    server: Server
+    first: str
+    second: str
+    again: str
+    tmp_path: Path
+    project: World
+
+
+@pytest.fixture
+def built(tmp_path: Path, lamp: tuple[World, str], server: Server) -> Built:
+    project, _ = lamp
+    first = server.build({"version": server.version})
+    assert server.finished(first)["payload"]["status"] == "succeeded"
+    part = project.folder / KNUCKLE
+    part.write_text(part.read_text().replace("knuckle_r = 9.0", "knuckle_r = 9.5"))
+    second_version = saved(project.save("a larger knuckle")).version
+    second = server.build({"version": second_version})
+    again = server.build({"version": server.version})
+    for job_id in (second, again):
+        assert server.finished(job_id)["payload"]["status"] == "succeeded"
+    return Built(server, first, second, again, tmp_path, project)
+
+
+def _swap(left: Path, right: Path) -> None:
+    aside = left.with_name("aside")
+    left.rename(aside)
+    right.rename(left)
+    aside.rename(right)
+
+
+def _sibling_job(built: Built) -> Path:
+    """The job directory of a build of the first version in a linked worktree of the same repository."""
+    sibling = built.tmp_path / "sibling"
+    git(built.project.root, "worktree", "add", "-q", "--detach", str(sibling))
+    opened = open_project(sibling)
+    assert isinstance(opened, Opened), opened
+    done = build_version(opened, FakeKernel(), BuildCall(built.server.version, new_ulid()))
+    assert isinstance(done, BuildDone) and not done.failed, done
+    return done.job.folder
+
+
+def _damage(case: str, built: Built) -> tuple[list[str], list[str]]:
+    """Damage the first build's job directory as ``case`` says: the builds now credited with no evidence, and the
+    builds still whole."""
+    server = built.server
+    first, second, again = (server.job_dir(each) for each in (built.first, built.second, built.again))
+    if case == "missing receipt":
+        (first / "receipt.json").unlink()
+        return [built.first], [built.second, built.again]
+    if case == "swapped receipts":
+        _swap(first / "receipt.json", second / "receipt.json")
+        return [built.first, built.second], [built.again]
+    if case == "a second same-version job's receipt":
+        (first / "receipt.json").unlink()
+        shutil.copy(again / "receipt.json", first / "receipt.json")
+        return [built.first], [built.second, built.again]
+    if case == "stale checks":
+        (first / "checks.json").unlink()
+        shutil.copy(second / "checks.json", first / "checks.json")
+        return [built.first], [built.second, built.again]
+    assert case == "staging copied from a sibling worktree"
+    sibling = _sibling_job(built)
+    shutil.rmtree(first)
+    shutil.copytree(sibling, first)
+    return [built.first], [built.second, built.again]
+
+
+def _credited(server: Server, job_id: str) -> bool:
+    """Whether both jobs.status and jobs.result credit the build ``job_id`` with a success; each answer is checked to
+    be either a whole success or ``build.evidence_missing``."""
+    status = server.call("jobs.status", {"job_id": job_id})
+    result = server.call("jobs.result", {"job_id": job_id})
+    answers = [(status["status"], _codes(status)), (result["status"], _codes(result))]
+    if answers == [("ok", []), ("ok", [])]:
+        assert status["payload"]["status"] == "succeeded"
+        assert result["payload"]["result"]["payload"]["job_id"] == job_id
+        return True
+    assert answers == [("error", ["build.evidence_missing"])] * 2, answers
+    return False
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing receipt",
+        "swapped receipts",
+        "a second same-version job's receipt",
+        "stale checks",
+        "staging copied from a sibling worktree",
+    ],
+)
+def test_a_build_is_credited_only_from_its_own_receipt_checks_and_outputs(built: Built, case: str) -> None:
+    """PR #1151 review r1 (P1): each build's job directory is the one its returned job id names, and a success is
+    credited only while that directory holds the receipt of that job and project, the checks it names and its
+    outputs. Before and after a restart, a damaged build is never credited and a whole one still is.
+
+    Over 1 s: three builds through a provider process. PR tier because it is the guard against crediting a build
+    from a journal row alone."""
+    damaged, whole = _damage(case, built)
+    for _ in ("before the restart", "after it"):
+        assert [_credited(built.server, each) for each in damaged] == [False] * len(damaged)
+        assert [_credited(built.server, each) for each in whole] == [True] * len(whole)
+        built.server.restart()
+
+
+# ---- a cancel accepted before the receipt, and a kill after it (PR #1151 review r1, P1) -------------------------
+
+
+def test_a_cancel_accepted_after_the_checks_and_before_the_receipt_leaves_no_receipt(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The build is held after it published ``checks.json``; ``jobs.cancel`` is accepted, then the build goes on.
+    It asks the commit gate before its receipt, finds the cancel, and publishes none: the job is cancelled with an
+    error result."""
+    reached, release = threading.Event(), threading.Event()
+    publish, accept = build_job.publish_in_job, thread_work.ThreadWork.accept_cancel
+
+    def held(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            reached.set()
+            release.wait(WAIT_SECONDS)
+        return published
+
+    def accepted(work: thread_work.ThreadWork) -> bool:
+        taken = accept(work)
+        release.set()
+        return taken
+
+    monkeypatch.setattr(build_job, "publish_in_job", held)
+    monkeypatch.setattr(thread_work.ThreadWork, "accept_cancel", accepted)
+    job_id = server.build({"version": server.version})
+    assert reached.wait(WAIT_SECONDS)
+
+    cancelled = server.call("jobs.cancel", {"job_id": job_id})
+    result = server.call("jobs.result", {"job_id": job_id})
+
+    assert (cancelled["status"], cancelled["payload"]["status"]) == ("ok", "cancelled"), cancelled
+    assert result["payload"]["result"]["status"] == "error", result
+    assert "build.cancelled" in _codes(result["payload"]["result"])
+    assert (server.job_dir(job_id) / "checks.json").is_file()
+    assert not (server.job_dir(job_id) / "receipt.json").exists()
+
+
+KILLED = """
+import json, sys, time
+from pathlib import Path
+sys.path[:0] = json.loads(sys.argv[1])
+from api.test_build_tools import Server
+from benchhand_core.kernel import build_job
+tmp_path, folder, version = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+real = build_job.write_receipt
+def paused(*args, **kwargs):
+    published = real(*args, **kwargs)
+    print("receipt", flush=True)
+    time.sleep(600)
+    return published
+build_job.write_receipt = paused
+server = Server(tmp_path, folder, version).start()
+started = server.call("model.build", {"version": version})
+print(started["job"]["job_id"], flush=True)
+time.sleep(600)
+"""
+
+
+def test_a_server_killed_after_the_receipt_and_before_the_journal_s_final_write_credits_no_build(
+    tmp_path: Path, lamp: tuple[World, str], pids: Any
+) -> None:
+    """A server child publishes the build's receipt and is killed with SIGKILL before it writes the job's final
+    status. A new server finds the job ``interrupted`` with no result to deliver, and credits nothing from the
+    receipt alone. About 2 s: a child interpreter and a provider process."""
+    project, version = lamp
+    child = subprocess.Popen(
+        [sys.executable, "-c", KILLED, json.dumps(SEARCH), str(tmp_path), str(project.folder), version],
+        stdout=subprocess.PIPE,
+        text=True,
     )
+    pids.known.append(child.pid)
+    lines: list[str] = []
+    try:
+        assert child.stdout is not None
+        while len(lines) < 2:
+            ready, _, _ = select.select([child.stdout], [], [], WAIT_SECONDS)
+            assert ready, f"the server child reported {lines} in time"
+            lines.append(child.stdout.readline().strip())
+    finally:
+        child.kill()
+        child.wait(WAIT_SECONDS)
+    (job_id,) = [line for line in lines if line != "receipt"]
+    assert "receipt" in lines
+    server = Server(tmp_path, project.folder, version).start()
+    try:
+        status = server.call("jobs.status", {"job_id": job_id})
+        result = server.call("jobs.result", {"job_id": job_id})
+    finally:
+        server.close()
+
+    assert (server.job_dir(job_id) / "receipt.json").is_file()
+    assert (status["status"], status["payload"]["status"]) == ("ok", "interrupted"), status
+    assert result["status"] != "ok" and "payload" not in result, result
+
+
+# ---- the request's identity (PR #1151 review r1, P1: FR-008 and every requested part) ---------------------------
+
+
+def _failed_build(server: Server, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    job_id = server.build(arguments)
+    assert server.finished(job_id)["payload"]["status"] == "failed"
+    return job_id, server.call("jobs.result", {"job_id": job_id})["payload"]["result"]
+
+
+def test_a_build_on_another_kernel_than_the_parts_dispatches_nothing_and_has_no_receipt(
+    server: Server,
+) -> None:
+    """The lamp's parts build on CadQuery; a request for build123d fails each with ``kernel.kernel_mismatch``
+    before any kernel is asked (FR-008): no kernel folder is made, and no receipt published."""
+    job_id, kept = _failed_build(server, {"version": server.version, "kernel": "build123d"})
+
+    assert {row["state"] for row in kept["payload"]["parts"]} == {"failed"}
+    assert {row["error"]["code"] for row in kept["payload"]["parts"]} == {"kernel.kernel_mismatch"}
+    assert not (server.job_dir(job_id) / "kernel").exists()
+    assert not (server.job_dir(job_id) / "receipt.json").exists()
+
+
+def test_a_build_that_names_a_part_the_version_doesnt_hold_fails_with_a_row_for_each_part(
+    server: Server,
+) -> None:
+    job_id, kept = _failed_build(server, {"version": server.version, "parts": ["LMP-0001", "LMP-9999"]})
+
+    assert [(row["pn"], row["state"]) for row in kept["payload"]["parts"]] == [
+        ("LMP-0001", "not_run"),
+        ("LMP-9999", "failed"),
+    ]
+    assert kept["payload"]["parts"][1]["error"]["code"] == "build.part_unknown"
+    assert "LMP-9999" in kept["payload"]["parts"][1]["error"]["message"]
+    assert not (server.job_dir(job_id) / "kernel").exists()
+    assert not (server.job_dir(job_id) / "receipt.json").exists()
+
+
+# ---- the provider's reply (PR #1151 review r1, P1: a STEP is the part's output) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("wrong", "code"),
+    [
+        ("empty-step", "kernel.reply_invalid"),
+        ("step-elsewhere", "kernel.artifact_unmatched"),
+        ("two-rows", "kernel.reply_invalid"),
+    ],
+)
+def test_a_reply_whose_step_isn_t_the_part_s_planned_output_builds_no_part(
+    tmp_path: Path, lamp: tuple[World, str], wrong: str, code: str
+) -> None:
+    """Through the real host: a STEP with no bytes, a STEP listed at another name in the part's folder, and a
+    failing row beside a passing one each fail the build, with no receipt. Over 1 s: a provider process."""
+    server = make_server(tmp_path, *lamp, wrong=wrong)
+    try:
+        job_id, kept = _failed_build(server, {"version": server.version})
+    finally:
+        server.close()
+
+    assert {row["state"] for row in kept["payload"]["parts"]} == {"failed"}
+    assert code in {row["error"]["code"] for row in kept["payload"]["parts"]}
+    assert not (server.job_dir(job_id) / "step").exists()
+    assert not (server.job_dir(job_id) / "receipt.json").exists()

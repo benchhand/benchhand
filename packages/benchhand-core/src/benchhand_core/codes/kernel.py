@@ -12,13 +12,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "build.cancelled": "a build job's cancel was accepted before its receipt was published, so the job directory holds no receipt and the build gets no credit",
+    "build.evidence_missing": "a finished build's job directory doesn't hold the receipt of that job and project, the checks its receipt names, or the outputs it lists, so the build gets no credit",
     "build.font_conflict": "a part binds font_path to another font than the first its kernel's stage pins, so the part isn't sent",
     "build.input_mismatch": "a [build.inputs] file isn't staged as the version's source with the sha256 its manifest lists, or isn't a bounded regular file, so no job is made from it",
     "build.input_unbound": "a part binds a model parameter to an input that its job doesn't stage below its source from the version's [build.inputs], so the part isn't sent",
     "build.job_unavailable": "a build runs only as a job, and the surface that was called runs no job service",
     "build.kernel_unknown": "a part builds on a kernel no kernel provider builds, so the part isn't sent",
     "build.link_skipped": "a version holds a link, which a job never materialises, so a model that opens it fails",
+    "build.output_changed": "a build's published output is gone, or isn't the bytes the build measured or its kernel's verified reply gave, so the build gets no receipt",
     "build.part_not_built": "a build was cancelled or stopped before it asked a part's kernel, so the part has no output",
+    "build.part_unknown": "a build request names a part its version doesn't hold, or one with no model to build, so nothing is dispatched and the build gets no receipt",
     "build.path_refused": "a job's .benchhand or tmp folder is a link, its directory was replaced, a tree entry names no file of its folder, a model is outside its part's folder or the source passes the job's bounds, so nothing is written through it",
     "build.recipe_invalid": "a version's [build.inputs] can't be recorded in a build's receipt, such as more inputs than a recipe holds, so no job is made",
     "build.request_invalid": "a part's request passes the kernel protocol's bounds, such as its count of parameters, so the part isn't sent",

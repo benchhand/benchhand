@@ -24,6 +24,9 @@ Relationships in diagram 1:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `job_id` | `JobId` | yes | The build job that wrote the receipt: its job directory is job-\<job_id>, and its BuildPayload names the same id |
+| `project_id` | `string` | yes | The project the version is of, the ULID of benchhand.toml [project] id |
+| `checks_sha256` | `Sha256` | yes | The sha256 of the checks.json bytes the build published before this receipt |
 | `recipe` | `BuildRecipe` | yes |  |
 | `expected` | `ReceiptExpected[0..100000]` | yes | Each pair of the build's expected set, in its order, at most 100,000 |
 | `outputs` | `ReceiptOutput[0..100000]` | yes | Each planned output that holds bytes, in the plan's order, at most 100,000 |

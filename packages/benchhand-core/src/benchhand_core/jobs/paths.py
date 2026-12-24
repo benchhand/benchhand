@@ -38,6 +38,8 @@ JOB_DIRS = f"{STATE_FOLDER}/tmp"
 JOB_DIR_PREFIX = "job-"
 OWNER_FILE = "owner.json"
 """A job directory's ``store/job-owner`` record: the process that owns it."""
+RECEIPT_FILE = "receipt.json"
+"""A build job's ``store/receipt``, published last: the job directory holds a whole build."""
 
 
 def job_logs(root: Path) -> Path:

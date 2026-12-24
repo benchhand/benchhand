@@ -60,10 +60,10 @@ from benchhand_contracts.models.store.receipt_schema import BuildReceipt
 from pygit2.enums import FileMode
 
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, OWNER_FILE, STATE_FOLDER
+from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, OWNER_FILE, RECEIPT_FILE, STATE_FOLDER
 from benchhand_core.project import source_read
 from benchhand_core.project.open import Opened, handle_site, recheck_site
-from benchhand_core.project.ulid import new_ulid
+from benchhand_core.project.ulid import is_ulid, new_ulid
 from benchhand_core.project.versions import read_manifest, saved_versions, tree_prefix
 from benchhand_core.record.finding import error
 from benchhand_core.storage.atomic import rename_new_at
@@ -80,7 +80,9 @@ __all__ = [
     "VERSION_UNKNOWN",
     "Job",
     "StagedInput",
+    "make_job_folder",
     "open_job",
+    "open_job_folder",
     "publish_in_job",
     "write_receipt",
 ]
@@ -91,7 +93,6 @@ JOBS_AT = JOB_DIRS
 """Where the job directories are, below the project folder: local state, git-ignored (design-v8.7 §1)."""
 JOB_PREFIX = JOB_DIR_PREFIX
 SOURCE_DIR = "source"
-RECEIPT_FILE = "receipt.json"
 GITIGNORE = ".gitignore"
 VERSION_DOCS = ".benchhand/version"
 """The version's own documents, materialised with its source: the manifest, the machine snapshots, the entities."""
@@ -138,6 +139,8 @@ class Job:
     inputs: Mapping[str, StagedInput]
     identity: tuple[int, int]
     findings: tuple[Finding, ...] = ()
+    project_id: str = ""
+    """The project the version is of, as its manifest and the handle both name it."""
 
 
 class _Refused(Exception):
@@ -166,26 +169,35 @@ class _Folders:
             self.close()
 
 
-def open_job(opened: Opened, version: str) -> Job | Finding:
+def open_job(opened: Opened, version: str, *, job_id: str | None = None) -> Job | Finding:
     """The job directory of a build of ``version`` (its name, or its tag's name) of the project ``opened``, with V's
-    source materialised in it. A handle whose folder is now another worktree's is ``project.stale_open``; a version
-    this project didn't save is ``build.version_unknown``; a ``.benchhand`` or ``tmp`` folder that is a link or a
-    tree entry that names no file of its folder is ``build.path_refused``; a staged input whose bytes aren't the
-    manifest's is ``build.input_mismatch``. A store lock held past its wait raises ``StorageBusyError``."""
+    source materialised in it, named ``job-<job_id>``: the job service's id of the job that builds it, or a new
+    ULID. A handle whose folder is now another worktree's is ``project.stale_open``; a version this project didn't
+    save is ``build.version_unknown``; a ``.benchhand`` or ``tmp`` folder that is a link or a tree entry that names
+    no file of its folder is ``build.path_refused``; a staged input whose bytes aren't the manifest's is
+    ``build.input_mismatch``. A store lock held past its wait raises ``StorageBusyError``, and a ``job_id`` that
+    isn't a ULID raises ``ValueError``: the stale sweep judges only a ``job-<ulid>`` folder.
+
+    The version's manifest and source are read in the folder its tag records, the one ``saved_versions`` judged the
+    tag by, never the project's folder now: after a rename, that path may hold another project's files at V, or
+    nothing. A manifest there that isn't this project's is ``build.version_unknown``."""
+    job_id = new_ulid() if job_id is None else job_id
+    if not is_ulid(job_id):
+        raise ValueError("a job directory is named by a ULID")
     site = handle_site(opened)
     if isinstance(site, Finding):
         return site
     repo = site.store.repo
-    commit = _version_commit(repo, opened, version)
-    if isinstance(commit, Finding):
-        return commit
-    manifest = read_manifest(repo, commit, opened.project_path)
-    if manifest is None:
-        return _version_unknown(version, "its commit holds no manifest a named save writes")
+    tag = _version_tag(repo, opened, version)
+    if isinstance(tag, Finding):
+        return tag
+    commit, folder = tag
+    manifest = read_manifest(repo, commit, folder)
+    if manifest is None or manifest.project_id != opened.project_id or manifest.project != folder:
+        return _version_unknown(version, "its commit holds no manifest of this project a named save writes")
     refused = _recipe_refusal(manifest, commit)
     if refused is not None:
         return refused
-    job_id = new_ulid()
     with hold_store_lock(site.store.common_dir, opened.project_id):
         again = _site_again(opened)
         if again is not None:
@@ -194,7 +206,7 @@ def open_job(opened: Opened, version: str) -> Job | Finding:
             folders = _create_job_folder(opened.folder, job_id)
         except _Refused as stopped:
             return stopped.finding
-    return _stage(folders, repo, commit, manifest, opened)
+    return _stage(folders, repo, (commit, folder), manifest, opened)
 
 
 def _site_again(opened: Opened) -> Finding | None:
@@ -207,13 +219,19 @@ def _site_again(opened: Opened) -> Finding | None:
 
 
 def _stage(
-    folders: _Folders, repo: pygit2.Repository, commit: pygit2.Oid, manifest: VersionManifest, opened: Opened
+    folders: _Folders,
+    repo: pygit2.Repository,
+    version: tuple[pygit2.Oid, str],
+    manifest: VersionManifest,
+    opened: Opened,
 ) -> Job | Finding:
-    """Materialise V's source in the new job directory and stage its inputs; on any failure the directory goes."""
+    """Materialise V's source, from ``version``'s commit and the folder its tag records, in the new job directory
+    and stage its inputs; on any failure the directory goes."""
+    commit, recorded = version
     try:
         source = _source_folder(folders.job)
         try:
-            skipped = _materialise(repo, commit, opened.project_path, source, manifest)
+            skipped = _materialise(repo, commit, recorded, source, manifest)
             staged = _staged_inputs(source, manifest)
         finally:
             os.close(source)
@@ -236,22 +254,28 @@ def _stage(
         inputs,
         (info.st_dev, info.st_ino),
         skipped,
+        opened.project_id,
     )
 
 
 def write_receipt(
     job: Job,
     *,
+    checks_sha256: str,
     expected: Sequence[tuple[str, str]] = (),
     outputs: Sequence[Mapping[str, object]] = (),
 ) -> Path | Finding:
-    """Publish ``receipt.json`` in the job directory, create-only: the recipe's version commit and the sha256 of
-    each staged input by name, the build's ``expected`` (check, subject) pairs and its ``outputs``, each a
-    ``ReceiptOutput`` (``store/receipt``). Gives its path, or ``build.path_refused`` when the job's folder is no
-    longer the directory the job made, so nothing is written through a replacement. A receipt the job holds already
-    raises ``FileExistsError``."""
+    """Publish ``receipt.json`` in the job directory, create-only: the job's id and its project's, the sha256 of the
+    ``checks.json`` bytes the build published, the recipe's version commit and the sha256 of each staged input by
+    name, the build's ``expected`` (check, subject) pairs and its ``outputs``, each a ``ReceiptOutput``
+    (``store/receipt``). Gives its path, or ``build.path_refused`` when the job's folder is no longer the directory
+    the job made, so nothing is written through a replacement. A receipt the job holds already raises
+    ``FileExistsError``."""
     receipt = BuildReceipt.model_validate(
         {
+            "job_id": job.job_id,
+            "project_id": job.project_id,
+            "checks_sha256": checks_sha256,
             "recipe": {
                 "version_commit": str(job.version_commit),
                 "inputs": {name: staged.sha256 for name, staged in sorted(job.inputs.items())},
@@ -272,20 +296,52 @@ def publish_in_job(job: Job, relative: str, data: bytes) -> Path | Finding:
     the way is a link. A file already at ``relative`` raises ``FileExistsError``."""
     *folders, name = relative.split("/")
     try:
-        fd = _job_folder_again(job)
+        fd = _folder_below(job, folders, relative)
     except _Refused as stopped:
         return stopped.finding
     try:
-        for each in folders:
-            child = _folder_in(fd, _entry_name(each, relative), relative, create=True)
-            os.close(fd)
-            fd = child
         _publish(fd, _entry_name(name, relative), data)
     except _Refused as stopped:
         return stopped.finding
     finally:
         os.close(fd)
     return job.folder / relative
+
+
+def make_job_folder(job: Job, relative: str) -> Path | Finding:
+    """Make the folder ``relative``, a ``/``-separated path below the job directory, and each folder on the way,
+    each made and opened from the one above it with no link followed, so nothing is made through a link. Gives its
+    path, or ``build.path_refused`` when the job's folder is no longer the directory the job made or a folder on
+    the way is a link or no folder."""
+    try:
+        os.close(_folder_below(job, relative.split("/"), relative))
+    except _Refused as stopped:
+        return stopped.finding
+    return job.folder / relative
+
+
+def open_job_folder(job: Job) -> int | Finding:
+    """A descriptor of the job's directory, opened from its project folder with no link followed, when it is the
+    very directory the job made; ``build.path_refused`` otherwise. The caller closes it."""
+    try:
+        return _job_folder_again(job)
+    except _Refused as stopped:
+        return stopped.finding
+
+
+def _folder_below(job: Job, folders: Sequence[str], shown: str) -> int:
+    """A descriptor of the folder ``folders`` names below the job directory, each made when missing and opened
+    from the one above it with no link followed."""
+    fd = _job_folder_again(job)
+    try:
+        for each in folders:
+            child = _folder_in(fd, _entry_name(each, shown), shown, create=True)
+            os.close(fd)
+            fd = child
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def _job_folder_again(job: Job) -> int:
@@ -320,20 +376,24 @@ def _version_unknown(version: str, why: str) -> Finding:
     )
 
 
-def _version_commit(repo: pygit2.Repository, opened: Opened, version: str) -> pygit2.Oid | Finding:
-    """The commit of this project's version ``version``, by its name or its tag's."""
+def _version_tag(repo: pygit2.Repository, opened: Opened, version: str) -> tuple[pygit2.Oid, str] | Finding:
+    """The commit of this project's version ``version``, by its name or its tag's, and the project folder its tag
+    records, in which ``saved_versions`` found the version's manifest."""
     saved = saved_versions(repo, opened.project_id, opened.project_path)
     found = [tag for tag in saved.tags if version in (tag.version, tag.name)]
     if len(found) != 1 or found[0].commit is None:
         why = "this project saved no version of that name" if not found else "more than one tag names it"
         return _version_unknown(version, why)
-    return found[0].commit
+    return found[0].commit, found[0].folder
 
 
 def _recipe_refusal(manifest: VersionManifest, commit: pygit2.Oid) -> Finding | None:
     """``build.recipe_invalid`` when the receipt couldn't record the manifest's inputs, such as more of them than a
     recipe holds, so no job is made that could never get its receipt."""
     recipe = {
+        "job_id": new_ulid(),
+        "project_id": manifest.project_id,
+        "checks_sha256": "0" * 64,
         "recipe": {
             "version_commit": str(commit),
             "inputs": {n: e.sha256 for n, e in manifest.inputs.items()},

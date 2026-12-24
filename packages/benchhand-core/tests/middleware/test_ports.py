@@ -136,6 +136,7 @@ def test_the_ports_import_no_contract_model() -> None:
     assert sorted(imported) == [
         "__future__",
         "benchhand_core.jobs.service",
+        "benchhand_core.middleware.step",
         "collections.abc",
         "dataclasses",
         "os",

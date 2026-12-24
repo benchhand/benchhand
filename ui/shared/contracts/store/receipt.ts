@@ -5,6 +5,18 @@
  * Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)
  */
 export interface BuildReceipt {
+  /**
+   * The build job that wrote the receipt: its job directory is job-<job_id>, and its BuildPayload names the same id
+   */
+  job_id: string;
+  /**
+   * The project the version is of, the ULID of benchhand.toml [project] id
+   */
+  project_id: string;
+  /**
+   * The sha256 of the checks.json bytes the build published before this receipt
+   */
+  checks_sha256: string;
   recipe: BuildRecipe;
   /**
    * Each pair of the build's expected set, in its order, at most 100,000

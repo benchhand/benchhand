@@ -9,6 +9,8 @@ like the run's configuration. The edge's state stays out of ``CallContext``, who
 - ``ProjectSession``: the session's project binding, which ``project.open`` reads and sets.
 - ``JobServicePort``: the process's job service. Each operation runs on the job thread that owns the service and its
   journal connection, so an SQLite connection is never used outside the thread that opened it (research R4).
+- ``QueuedBuilds``: the runner of the versions Open queues (design-v8.7 §5 Open step 5). ``project.open`` hands it
+  the queue once the open has released the project lock, and it starts a ``model.build`` job for each version.
 
 ``OneShotSession`` and ``NoJobService`` serve a run of one command, the command line's and ``debug call``'s
 (spec 014, FR-019). That run's project is the one resolved at start, nothing binds after it, and no job thread
@@ -28,7 +30,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from benchhand_core.jobs.service import JobService
+    from benchhand_core.middleware.step import CallContext
 
 
 @dataclass(frozen=True)
@@ -151,6 +156,22 @@ class ServerSession:
     def v8_layout(self) -> bool:
         """True: the server binds only a v8 project, at start or through the v8 ``project.open``."""
         return True
+
+
+class QueuedBuilds(Protocol):
+    """The runner of the versions Open queues for a build (design-v8.7 §5 Open step 5, Build)."""
+
+    def dispatch(self, context: CallContext, root: Path, versions: Sequence[str]) -> None:
+        """Start a build job of each of ``versions`` of the project at ``root``, as calls from ``context``'s session.
+        It never raises: a build that can't start stays queued, and the next open queues it again."""
+        ...
+
+
+class NoQueuedBuilds:
+    """The runner of a run with no job thread: nothing is dispatched, and every queued version stays queued."""
+
+    def dispatch(self, context: CallContext, root: Path, versions: Sequence[str]) -> None:
+        return None
 
 
 class NoJobService:

@@ -21,12 +21,13 @@ import pytest
 from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
 from benchhand_core.project import named_save
 from benchhand_core.project.drafts import Drafted, take_draft
+from benchhand_core.project.job import Job, open_job
 from benchhand_core.project.named_save import Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from git_support import git, plain_git
 
-from .save_support import BRACKET, World, saved, stopped, tags, world
+from .save_support import BRACKET, World, branched, saved, stopped, tags, world
 
 __all__ = ["plain_git"]
 
@@ -463,3 +464,67 @@ def test_a_retry_of_this_projects_tag_made_again_on_another_commit_credits_no_ve
     expected = "git.sparse_checkout" if refused_before else "save.result_stale"
     assert _retried(bracket.open(), bracket, op_id, sparse=sparse) == (expected, False)
     assert tags(bracket.root) == ["v0.1.0"]
+
+
+# ---- a build of an old version after a rename (PR #1151 review r1, P1: a moved project) --------------------------
+
+
+def _job_of(opened: Opened, version: str) -> Job:
+    job = open_job(opened, version)
+    assert isinstance(job, Job), job
+    return job
+
+
+def test_an_old_version_builds_from_the_folder_its_tag_records_after_a_rename(bracket: World) -> None:
+    """The version saved in ``hw/a`` is built after a branch renamed the folder to ``hw/b``, which held nothing at
+    that version: the job materialises the version's source from the folder its tag records."""
+    first = _save(bracket.open(), bracket)
+    moved = _renamed(bracket, spec=None)
+
+    job = _job_of(moved, first.version)
+
+    assert (job.source / "spec.md").read_bytes() == b"A bracket.\n"
+    assert (job.source / "parts" / "P-0001" / "model.py").read_bytes() == b"# the bracket's model\n"
+    assert job.project_id == moved.project_id
+
+
+def test_an_old_version_never_builds_the_source_of_another_project_at_the_path_it_holds_now(
+    tmp_path: Path,
+) -> None:
+    """Project B is saved at ``hw/b``, then project A at ``hw/a`` on the same branch, so A's commit holds both
+    manifests: each save moves the branch. A linked worktree moves B away and A to ``hw/b``. A's old version is built from ``hw/a``, A's own
+    folder at that version: its staged source is A's, never B's, though the path ``hw/b`` held B's then."""
+    other: World = branched(tmp_path, subfolder="hw/b")
+    _save(other.open(), other)
+    folder = other.root / "hw" / "a"
+    for path, text in BRACKET.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(text)
+    (folder / "spec.md").write_text("A second bracket.\n")
+    (folder / "benchhand.toml").write_text(
+        BRACKET["benchhand.toml"] + '\n[git]\ntag_prefix = "a"\nbranch = "always"\n'
+    )
+    part = folder / "parts" / "P-0001" / "part.toml"
+    part.write_text(part.read_text().replace("width = 20.0", "width = 30.0"))
+    own = open_project(folder, init=True, adopt_repository=True)
+    assert isinstance(own, Opened), own
+    other.git("add", "-A")
+    other.git("commit", "-qm", "a second project")
+    version = _save(own, other)
+    held = _manifest(other, version, "hw/b")
+    assert held["project_id"] != own.project_id  # A's commit holds B's manifest at hw/b
+    linked = other.root.parent / "linked"
+    other.git("worktree", "add", "-q", "-b", "moved", str(linked))
+    git(linked, "mv", "hw/b", "hw/c")
+    git(linked, "mv", "hw/a", "hw/b")
+    git(linked, "commit", "-qm", "move the projects")
+    moved = open_project(linked / "hw" / "b", adopt_repository=True)
+    assert isinstance(moved, Opened) and moved.project_id == own.project_id, moved
+
+    job = _job_of(moved, version.version)
+
+    assert (job.source / "spec.md").read_bytes() == b"A second bracket.\n"
+    assert b"width = 30.0" in (job.source / "parts" / "P-0001" / "part.toml").read_bytes()
+    manifest = json.loads((job.source / ".benchhand" / "version" / "manifest.json").read_bytes())
+    assert (manifest["project_id"], manifest["project"]) == (own.project_id, "hw/a")
+    assert job.project_id == own.project_id

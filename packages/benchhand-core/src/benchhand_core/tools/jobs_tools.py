@@ -16,6 +16,11 @@ into the envelope:
   host registers, none in this release, so every kind is ``jobs.unknown_kind`` or, for a kind only its own tool
   starts, such as ``model/build``, ``jobs.kind_requires_own_tool``.
 
+A succeeded ``model/build`` job is credited only from its evidence: each of the three reads checks, with
+:func:`~benchhand_core.kernel.build_evidence.build_evidence`, that its job directory holds the receipt and the checks
+of that job and the outputs the receipt names, and answers ``error`` with ``build.evidence_missing`` when it
+doesn't, so a journal row alone never reads as a built version.
+
 An id in neither memory nor the journal is an ``error`` with ``jobs.unknown_job``, and a job whose owner can't be
 checked from here an ``error`` with ``jobs.unverifiable``; every other refusal takes the status, finding and next
 actions the operation gives. A run with no job service, such as a command line call, answers each call with an ``error`` with
@@ -26,9 +31,10 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
-from benchhand_contracts.models.jobs.job_schema import JobStatus
+from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
 from benchhand_contracts.models.jobs.tools_schema import (
     JobCancelInput,
+    JobResult,
     JobResultInput,
     JobStartInput,
     JobStatusInput,
@@ -48,6 +54,8 @@ from benchhand_core.jobs import (
     start_kind_job,
 )
 from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE
+from benchhand_core.kernel.build_evidence import build_evidence
+from benchhand_core.kernel.jobs import PARENT_KIND
 from benchhand_core.middleware import CallState, Envelope, JobServicePort, JobServiceUnavailable, ToolBody
 from benchhand_core.record.finding import error
 
@@ -84,15 +92,37 @@ def _not_answered(outcome: object) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
 
 
-def _handle(outcome: object) -> Envelope:
+def _uncredited(
+    call: CallState, jobs: JobServicePort, handle: JobHandle, kept: JobResult | None
+) -> Envelope | None:
+    """The ``error`` of a succeeded build whose job directory doesn't hold its evidence, None for any other job and
+    for a build whose evidence holds. ``kept`` is the job's kept result when the caller read it already."""
+    if handle.kind != PARENT_KIND or handle.status is not JobStatus.succeeded:
+        return None
+    if kept is None:
+        try:
+            delivered = jobs.run(lambda service: job_result(service, handle.job_id))
+        except JobServiceUnavailable:
+            delivered = None
+        kept = delivered.payload if isinstance(delivered, Delivered) else None
+    finding = build_evidence(call.context.project_root, handle.job_id, None if kept is None else kept.result)
+    if finding is None:
+        return None
+    return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+
+
+def _handle(outcome: object, call: CallState, jobs: JobServicePort) -> Envelope:
     if not isinstance(outcome, Answered):
         return _not_answered(outcome)
+    uncredited = _uncredited(call, jobs, outcome.handle, None)
+    if uncredited is not None:
+        return uncredited
     actions = []
     if outcome.rerun_call is not None:
-        call = outcome.rerun_call
+        rerun = outcome.rerun_call
         actions.append(
             EnvelopeNextAction(
-                tool=call.tool, arguments=dict(call.arguments), reason=_RERUN, needs_user=False
+                tool=rerun.tool, arguments=dict(rerun.arguments), reason=_RERUN, needs_user=False
             )
         )
     payload = outcome.handle.model_dump(mode="json", by_alias=True, exclude_unset=True)
@@ -114,7 +144,7 @@ def jobs_status_body(*, jobs: JobServicePort) -> ToolBody:
         if not isinstance(arguments, JobStatusInput):
             raise TypeError("jobs.status runs only on its validated arguments")
         outcome = _on_service("jobs.status", jobs, lambda service: job_status(service, arguments.job_id))
-        return outcome if isinstance(outcome, Envelope) else _handle(outcome)
+        return outcome if isinstance(outcome, Envelope) else _handle(outcome, call, jobs)
 
     return body
 
@@ -127,7 +157,7 @@ def jobs_cancel_body(*, jobs: JobServicePort) -> ToolBody:
         if not isinstance(arguments, JobCancelInput):
             raise TypeError("jobs.cancel runs only on its validated arguments")
         outcome = _on_service("jobs.cancel", jobs, lambda service: cancel_job(service, arguments.job_id))
-        return outcome if isinstance(outcome, Envelope) else _handle(outcome)
+        return outcome if isinstance(outcome, Envelope) else _handle(outcome, call, jobs)
 
     return body
 
@@ -144,6 +174,9 @@ def jobs_result_body(*, jobs: JobServicePort) -> ToolBody:
             return outcome
         if not isinstance(outcome, Delivered):
             return _not_answered(outcome)
+        uncredited = _uncredited(call, jobs, outcome.payload.job, outcome.payload)
+        if uncredited is not None:
+            return uncredited
         payload = outcome.payload.model_dump(mode="json", by_alias=True, exclude_unset=True)
         return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
 

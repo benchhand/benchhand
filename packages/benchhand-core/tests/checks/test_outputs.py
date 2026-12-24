@@ -97,12 +97,18 @@ def test_a_build_whose_step_for_one_part_is_removed_fails_outputs_present_with_o
 def around_open(
     monkeypatch: pytest.MonkeyPatch, role: Path, before: Callable[[], None], after: Callable[[], None]
 ) -> None:
-    """Runs ``before`` just before the check opens ``role`` and ``after`` just after, whichever open it calls."""
+    """Runs ``before`` just before the check opens ``role`` and ``after`` just after, whichever open it calls: by
+    its path, or by its name in its folder's descriptor, as the contained read opens it."""
     real = {"os": os.open, "io": io.open}
+
+    def at_role(path: Any, kwargs: dict[str, Any]) -> bool:
+        if isinstance(path, int):
+            return False
+        return Path(path) == role or (kwargs.get("dir_fd") is not None and path == role.name)
 
     def hooked(kind: str) -> Callable[..., Any]:
         def call(path: Any, *args: Any, **kwargs: Any) -> Any:
-            if isinstance(path, int) or Path(path) != role:
+            if not at_role(path, kwargs):
                 return real[kind](path, *args, **kwargs)
             before()
             try:

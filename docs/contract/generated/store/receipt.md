@@ -13,6 +13,9 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
+| `job_id` | [`JobId`](../jobs/job.md#jobid) | yes | The build job that wrote the receipt: its job directory is job-\<job_id>, and its BuildPayload names the same id |
+| `project_id` | string | yes | The project the version is of, the ULID of benchhand.toml [project] id `pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"` |
+| `checks_sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The sha256 of the checks.json bytes the build published before this receipt |
 | `recipe` | [`BuildRecipe`](#buildrecipe) | yes |  |
 | `expected` | array of [`ReceiptExpected`](#receiptexpected) | yes | Each pair of the build's expected set, in its order, at most 100,000 `maxItems: 100000` |
 | `outputs` | array of [`ReceiptOutput`](#receiptoutput) | yes | Each planned output that holds bytes, in the plan's order, at most 100,000 `maxItems: 100000` |
@@ -23,6 +26,9 @@ Example:
 
 ```json
 {
+  "job_id": "01JH0000000000000000000001",
+  "project_id": "01JH0000000000000000000000",
+  "checks_sha256": "4c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d",
   "recipe": {
     "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
     "inputs": {

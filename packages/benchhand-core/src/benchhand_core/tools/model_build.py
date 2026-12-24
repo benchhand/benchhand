@@ -25,7 +25,8 @@ from __future__ import annotations
 
 import contextvars
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from benchhand_contracts import Finding
@@ -96,8 +97,15 @@ class _Building:
             message = "this run has no provider host, so no kernel provider can build the parts"
             return error("provider.unselected", TOOL, message, subject=TOOL)
         kernel = HostPartsKernel(self._host, self._report, work.cancel.is_set)
-        parts = list(self._arguments.parts) if self._arguments.parts else None
-        call = BuildCall(self._arguments.version, job_id, parts, work.cancel.is_set)
+        arguments = self._arguments
+        call = BuildCall(
+            arguments.version,
+            job_id,
+            list(arguments.parts) if arguments.parts else None,
+            work.cancel.is_set,
+            kernel=arguments.kernel,
+            settle=work.settle,
+        )
         return build_version(self._opened, kernel, call)
 
 
@@ -142,8 +150,15 @@ def _started(
     return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
 
 
-def model_build_body(*, jobs: JobServicePort, host: ProviderHost | None) -> ToolBody:
-    """The body of ``model.build`` over the run's job service ``jobs`` and provider host ``host``."""
+def model_build_body(
+    *,
+    jobs: JobServicePort,
+    host: ProviderHost | None,
+    hosts: Callable[[Path], ProviderHost | None] | None = None,
+) -> ToolBody:
+    """The body of ``model.build`` over the run's job service ``jobs`` and provider host ``host``. A server whose
+    session ``project.open`` bound after start has no host of the start: ``hosts`` gives the host of the bound
+    project, made once."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -157,6 +172,7 @@ def model_build_body(*, jobs: JobServicePort, host: ProviderHost | None) -> Tool
         opened = inspect_project(root)
         if not isinstance(opened, Opened):
             return build(ResultParts(status=EnvelopeStatus.error, findings=[opened.finding]))
-        return _started(call, opened, arguments, host, jobs)
+        found = host if host is not None or hosts is None else hosts(opened.folder)
+        return _started(call, opened, arguments, found, jobs)
 
     return body

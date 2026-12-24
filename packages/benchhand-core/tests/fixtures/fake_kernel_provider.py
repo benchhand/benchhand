@@ -11,7 +11,10 @@ and a model with its build item) whose model metadata, says ``<format> of <pn>``
 the part's STEP, whose text is ``STEP of <pn>``, its GLB, features and build record at the request's destinations
 and lists each under its role, except a part whose parameters hold ``fail = true``, which fails with
 ``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). It reads no geometry: what a test checks is that the request
-reached it as the host built it. The provider's name is its first argument, ``kernel-build123d`` when it has none."""
+reached it as the host built it. The provider's name is its first argument, ``kernel-build123d`` when it has none.
+Its second argument, when given, is a way its ``kernel/build`` reply is wrong, for the host's checks of it:
+``empty-step``, each STEP with no bytes; ``step-elsewhere``, each STEP written and listed at another name in the
+part's folder; ``two-rows``, a failing row beside each passing one."""
 
 from __future__ import annotations
 
@@ -74,6 +77,7 @@ def _mesh(fmt: str, text: str) -> bytes:
 
 
 NAME = sys.argv[1] if len(sys.argv) > 1 else "kernel-build123d"
+WRONG = sys.argv[2] if len(sys.argv) > 2 else None
 provider = Provider(
     NAME,
     "1.0.0",
@@ -136,15 +140,21 @@ def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
             error = {"code": "kernel.model_failed", "message": f"{pn}'s model raised"}
             rows.append({"pn": pn, "status": "fail", "error": error, "warnings": []})
             continue
-        files = {"step": step_text(pn), "glb": b"glTF of " + pn.encode(), "features": b'{"parts":{}}'}
+        step = b"" if WRONG == "empty-step" else step_text(pn)
+        files = {"step": step, "glb": b"glTF of " + pn.encode(), "features": b'{"parts":{}}'}
         for role, media in _ROLES:
             name = Path(outputs[role]).relative_to(ctx.out_dir).as_posix()
+            if role == "step" and WRONG == "step-elsewhere":
+                name = name.replace("part.step", "other.step")
             artifacts.append(ctx.write_artifact(name, files[role], media, role))
         record = Path(outputs["record"]).relative_to(ctx.out_dir).as_posix()
         artifacts.append(
             ctx.write_artifact(record, json.dumps({"pn": pn}).encode(), "application/json", "part-build")
         )
         rows.append({"pn": pn, "status": "pass", "warnings": [], "record": record})
+        if WRONG == "two-rows":
+            error = {"code": "kernel.model_failed", "message": f"{pn}'s model raised"}
+            rows.append({"pn": pn, "status": "fail", "error": error, "warnings": []})
     kernel = {**KERNEL, "name": NAME.removeprefix("kernel-")}
     output = {"stage": "parts", "kernel": kernel, "parts": rows}
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=output)

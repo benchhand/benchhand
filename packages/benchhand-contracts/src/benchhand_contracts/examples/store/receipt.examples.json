@@ -5,6 +5,9 @@
       "schema_id": "https://benchhand.dev/contracts/store/receipt.schema.json",
       "valid": [
         {
+          "job_id": "01JH0000000000000000000001",
+          "project_id": "01JH0000000000000000000000",
+          "checks_sha256": "4c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d",
           "recipe": {
             "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
             "inputs": {
@@ -36,8 +39,16 @@
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/recipe",
+          "pointer": "/job_id",
           "instance": {
+            "project_id": "01JH0000000000000000000000",
+            "checks_sha256": "4c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d",
+            "recipe": {
+              "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "inputs": {
+                "font": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+              }
+            },
             "expected": [
               {
                 "check": "readback",
@@ -64,6 +75,9 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
+            "job_id": "01JH0000000000000000000001",
+            "project_id": "01JH0000000000000000000000",
+            "checks_sha256": "4c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d",
             "recipe": {
               "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
               "inputs": {
@@ -95,11 +109,17 @@
         {
           "example": 0,
           "mutation": "wrong-type",
-          "pointer": "/recipe",
+          "pointer": "/job_id",
           "instance": {
-            "recipe": [
-              "not-an-object"
-            ],
+            "job_id": 12345,
+            "project_id": "01JH0000000000000000000000",
+            "checks_sha256": "4c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d",
+            "recipe": {
+              "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "inputs": {
+                "font": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+              }
+            },
             "expected": [
               {
                 "check": "readback",

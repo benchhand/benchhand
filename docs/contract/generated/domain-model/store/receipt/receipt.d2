@@ -8,6 +8,9 @@ direction: right
     class: document
     label: "receipt  «document»"
     shape: sql_table
+    "job_id": "JobId" { constraint: "req" }
+    "project_id": "string" { constraint: "req" }
+    "checks_sha256": "Sha256" { constraint: "req" }
     "recipe": "BuildRecipe" { constraint: "req" }
     "expected": "ReceiptExpected[0..100000]" { constraint: "req" }
     "outputs": "ReceiptOutput[0..100000]" { constraint: "req" }

@@ -26,11 +26,11 @@ import re
 import shutil
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib.metadata import version
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import benchhand_core
 import typer
@@ -65,9 +65,11 @@ from benchhand_core.middleware import (
     JobServicePort,
     NamedRoot,
     NoJobService,
+    NoQueuedBuilds,
     OneShotSession,
     ProjectBinding,
     ProjectSession,
+    QueuedBuilds,
     RegistryRefused,
     ServerSession,
     Surface,
@@ -76,6 +78,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.project.job_service import project_job_service
 from benchhand_core.providers import InputRoots, ProviderHost, builtin, discovery
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root, wheelhouse_root
@@ -85,9 +88,11 @@ from platformdirs import user_config_path
 from typer.core import TyperGroup
 
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
+from benchhand.server.jobs_port import BUILD_TOOL, ChainBuilds, ServerRuntime, SessionHosts, SessionJobs
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
 if TYPE_CHECKING:
+    from benchhand_core.jobs.service import JobService
     from openfeature.provider import FeatureProvider
 
     # Typer bundles its own Click; ``typer.main.get_command`` gives its objects.
@@ -230,8 +235,9 @@ class EdgeInputs:
     ``record.yaml_max_bytes`` the run resolved, which the wiring puts in force around each built body.
 
     ``session`` is the run's one-shot session, bound at start to the project the run resolved, or never, and
-    ``bind`` changes nothing after start (spec 014, FR-019). ``jobs`` is the job port of a run with no job thread,
-    which refuses every operation (``STUB(bhn-3ca0.1)``: the job thread port lands with the job bodies)."""
+    ``bind`` changes nothing after start (spec 014, FR-019). ``jobs`` is the run's job port: for ``benchhand mcp``,
+    the job service of the session's bound project on its job thread, and for a command, one that refuses every
+    operation. ``builds`` is the runner of the versions an open queues, which a command doesn't run."""
 
     flags: FlagDecisions
     config_files: tuple[ConfigRead, ...]
@@ -251,6 +257,10 @@ class EdgeInputs:
     providers: ProviderHost | None = None
     """The run's provider host, whose inspection the CLI mounts the providers' subcommands from and whose lease
     each of them takes (spec 010, FR-051, FR-052). None outside a project: no provider subcommand is mounted."""
+    provider_hosts: Callable[[Path], ProviderHost | None] | None = None
+    """For a server started with no project, the provider host of the project ``project.open`` binds, made once;
+    None otherwise."""
+    builds: QueuedBuilds = field(default_factory=NoQueuedBuilds)
     reserved_names: frozenset[str] = frozenset()
     """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
     manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
@@ -317,6 +327,26 @@ class Edge:
     session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
     """The run's project binding, the one the tool bodies were bound over: a ``OneShotSession`` for a command, and
     for ``benchhand mcp`` a ``ServerSession``, which ``project.open`` may bind after start."""
+    runtime: ServerRuntime | None = None
+    """``benchhand mcp``'s job thread, its provider host of a project bound after start and its build runner, which
+    ``close`` ends; None for a command."""
+
+    def close(self) -> None:
+        """End what the run still holds: the server's job thread and later provider host, then the start's host."""
+        try:
+            if self.runtime is not None:
+                self.runtime.close()
+        finally:
+            if self.providers is not None:
+                self.providers.close()
+
+    def provider_roots_of(self, root: Path | None) -> tuple[Path, ...]:
+        """The ``provider`` root's folders of a call on the project ``root``: the start's host's, or, for a server
+        whose session ``project.open`` bound after start, those of that project's host."""
+        if self.providers is not None or self.runtime is None or root is None:
+            return self.provider_roots
+        host = self.runtime.hosts(root)
+        return () if host is None else host.input_roots.provider
 
     @property
     def provider_roots(self) -> tuple[Path, ...]:
@@ -561,6 +591,7 @@ def build_edge(
     )
     roots = InputRoots(project=project, user_config=user_config_root, package=package_roots)
     providers = _provider_host(loaded, roots, host, limits)
+    runtime = _runtime(session, (paths, roots, host), limits) if server else None
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -574,8 +605,16 @@ def build_edge(
         session=session,
         providers=providers,
         reserved_names=_core_commands(),
+        **_runtime_inputs(runtime, providers),
     )
-    registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
+    try:
+        registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
+    except EdgeFailed:
+        if runtime is not None:
+            runtime.close()
+        raise
+    if runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
+        runtime.builds.chain = chain  # with model.build off, an open dispatches nothing
     return Edge(
         flags=decisions,
         loaded=loaded,
@@ -591,7 +630,45 @@ def build_edge(
         benchhand_version=version(APP_NAME),
         providers=providers,
         session=session,
+        runtime=runtime,
     )
+
+
+def _runtime(
+    session: ProjectSession, start: tuple[ConfigPaths, InputRoots, Host], limits: ResolvedLimits
+) -> ServerRuntime:
+    """``benchhand mcp``'s job port over the session's bound project, the provider host of a project bound after
+    start, over that project's configuration, and the runner of the versions an open queues (design-v8.7 §5 Build,
+    Open step 5). The job service opens on the first job operation, with the limits ``jobs.log_max_bytes`` and
+    ``jobs.max_running_jobs`` the run resolved."""
+    paths, roots, host = start
+
+    def value(name: str) -> int | None:
+        found = limits.values.get(name)
+        return None if found is None else found.value
+
+    def open_service(root: Path) -> JobService:
+        return project_job_service(
+            root, log_max_bytes=value("jobs.log_max_bytes"), max_running_jobs=value("jobs.max_running_jobs")
+        )
+
+    def make_host(root: Path) -> ProviderHost | None:
+        bound = ConfigPaths(user_file=paths.user_file, project_file=root / CONFIG_FILE, home=paths.home)
+        loaded = load_config(bound, limit_paths=REGISTRY.key_paths())
+        return _provider_host(loaded, replace(roots, project=root), host, limits)
+
+    return ServerRuntime(SessionJobs(session, open_service), SessionHosts(make_host), ChainBuilds())
+
+
+def _runtime_inputs(runtime: ServerRuntime | None, providers: ProviderHost | None) -> dict[str, Any]:
+    """The edge inputs a server's runtime supplies: its job port, its build runner and, when the start made no
+    provider host, its maker of the bound project's host."""
+    if runtime is None:
+        return {}
+    found: dict[str, Any] = {"jobs": runtime.jobs, "builds": runtime.builds}
+    if providers is None:
+        found["provider_hosts"] = runtime.hosts
+    return found
 
 
 def _core_commands() -> frozenset[str]:

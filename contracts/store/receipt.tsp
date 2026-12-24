@@ -8,6 +8,7 @@
 // rows come with M3.9.
 
 import "@typespec/json-schema";
+import "../jobs/job.tsp";
 import "../provider/protocol.tsp";
 import "./manifest.tsp";
 
@@ -21,7 +22,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `store/receipt.schema.json` moves from 0.1.0 to 0.2.0, a breaking change, announced by the minor version while the contract is 0.x (design-v8.7 §3 Build tree; M3.7, bead `bhn-ni4ib.8`). `BuildReceipt` gains the required `expected`, each pair of the build's expected set as a `ReceiptExpected` (`check`, `subject`), in the expected set's order, and the required `outputs`, each planned output that holds bytes as a `ReceiptOutput`: its `role`, the output's path in the build tree, its `subject`, the `sha256` and `size` of one read of the file, and its `producer`, the provider that wrote it or `benchhand` for the core. A planned role with no bytes has no row: `checks.json` names it with `output.missing`. Migration note: a reader of a 0.1.0 receipt finds no `expected` or `outputs`; no build wrote one outside its job directory, so none is kept.
+        `store/receipt.schema.json` moves from 0.1.0 to 0.2.0, a breaking change, announced by the minor version while the contract is 0.x (design-v8.7 §3 Build tree; M3.7, bead `bhn-ni4ib.8`). `BuildReceipt` gains the required `job_id`, the build job that wrote it, whose job directory is `job-<job_id>` and whose `BuildPayload` names the same id, the required `project_id`, the project the version is of, and the required `checks_sha256`, the sha256 of the `checks.json` bytes the build published just before it, so a reader credits a build only from a receipt of that job, that project and those checks. It gains the required `expected`, each pair of the build's expected set as a `ReceiptExpected` (`check`, `subject`), in the expected set's order, and the required `outputs`, each planned output that holds bytes as a `ReceiptOutput`: its `role`, the output's path in the build tree, its `subject`, the `sha256` and `size` of one read of the file, and its `producer`, the provider that wrote it or `benchhand` for the core. A planned role with no bytes has no row: `checks.json` names it with `output.missing`. Migration note: a reader of a 0.1.0 receipt finds no `expected` or `outputs`; no build wrote one outside its job directory, so none is kept.
         """,
     },
     #{
@@ -40,6 +41,16 @@ namespace Store.Receipt;
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model BuildReceipt {
+  /** The build job that wrote the receipt: its job directory is job-<job_id>, and its BuildPayload names the same id */
+  job_id: Jobs.Job.JobId;
+
+  /** The project the version is of, the ULID of benchhand.toml [project] id */
+  @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
+  project_id: string;
+
+  /** The sha256 of the checks.json bytes the build published before this receipt */
+  checks_sha256: Provider.Protocol.Sha256;
+
   recipe: BuildRecipe;
 
   /** Each pair of the build's expected set, in its order, at most 100,000 */
@@ -99,6 +110,9 @@ model BuildRecipe {
 @@example(
   BuildReceipt,
   #{
+    job_id: "01JH0000000000000000000001",
+    project_id: "01JH0000000000000000000000",
+    checks_sha256: "4c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d",
     recipe: #{
       version_commit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
       inputs: #{
