@@ -785,6 +785,57 @@ def _other_step(pn: str, record: dict[str, Any]) -> None:
         record["outputs"][0]["sha256"] = "0" * 64
 
 
+SWITCHED = "LMP-0004"
+
+
+def _switch_model(job: job_module.Job) -> None:
+    """Select ``alternate.py`` in the staged ``part.toml`` of :data:`SWITCHED`, atomically, as an editor saves it."""
+    staged = job.source / "parts" / SWITCHED / "part.toml"
+    text = staged.read_text()
+    assert 'model = "model.py"' in text
+    written = staged.with_name("part.toml.new")
+    written.write_text(text.replace('model = "model.py"', 'model = "alternate.py"', 1))
+    os.replace(written, staged)
+
+
+def test_a_model_switched_in_the_staged_record_after_dispatch_is_pinned_is_never_keyed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-justified: the part cache is shared and outlives the job, so an entry keyed by one script that holds
+    another's geometry credits the wrong STEP in every later build of a version that selects it (design-v8.7 §9
+    Store); nightly is too late."""
+    project = _lamp(tmp_path)
+    folder = project.folder / "parts" / SWITCHED
+    (folder / "alternate.py").write_text((folder / "model.py").read_text() + "\nALTERNATE = True\n")
+    config = project.folder / "benchhand.toml"
+    config.write_text(f'{config.read_text()}\n[source]\nextra = ["parts/*/alternate.py"]\n')
+    first_version = _save(project, "0.1.0")
+    staged = build_job._stage_folder
+
+    def switched(job: job_module.Job, name: KernelName, pns: list[str]) -> object:
+        if SWITCHED in pns:
+            _switch_model(job)
+        return staged(job, name, pns)
+
+    monkeypatch.setattr(build_job, "_stage_folder", switched)
+    first, kernel = _run(project, first_version, parts=[SWITCHED])
+    monkeypatch.undo()
+    ((sent,),) = [stage.parts for stage in kernel.sent]
+    assert Path(sent.model).name == "model.py"
+    _edit(folder / "part.toml", 'model = "model.py"', 'model = "alternate.py"')
+    version = _save(project, "0.2.0")
+
+    done, _ = _build(project, version)
+    with _evicted(project):
+        cold, _ = _build(project, version)
+
+    assert _credit(project, done) is None
+    assert _step(done, SWITCHED) == _step(cold, SWITCHED)
+    assert _states(done)[SWITCHED] == "built"
+    unkeyed = [each.subject for each in first.findings if each.code == "kernel.reuse_unkeyed"]
+    assert (unkeyed, "key" in _rows(first)[SWITCHED]) == ([SWITCHED], False)
+
+
 def _readback_one(pn: str, record: dict[str, Any]) -> None:
     if pn == "LMP-0004":
         record["readback"]["valid"] = 1

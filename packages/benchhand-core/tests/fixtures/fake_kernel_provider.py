@@ -21,7 +21,8 @@ Its second argument, when given, is a way its ``kernel/build`` reply is wrong, f
 part's folder; ``two-rows``, a failing row beside each passing one. Its ``assemble`` reply is otherwise whole but
 wrong in one way: ``assemble-coverage-fail`` and ``assemble-coverage-unknown``, that coverage;
 ``assemble-stale-sha256``, a product STEP written with other bytes than the ones its output's sha256 names, as when
-the file is replaced between the worker's result and the artifact list. It lists ``integer-parameters``, as a
+the file is replaced between the worker's result and the artifact list; ``assemble-short-bin``, a product GLB whose
+binary chunk runs past its end. It lists ``integer-parameters``, as a
 kernel provider built for protocol schema 2.9.0 does, except with the second argument ``outdated``, which lists
 none, as an older provider (bead bhn-ni4ib.43)."""
 
@@ -200,8 +201,39 @@ _ASSEMBLE_COVERAGE = {
 
 
 def assembled_text(key: str, model: str) -> bytes:
-    """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text."""
-    return f"{key} of {model}\n".encode()
+    """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text, and for the product GLB
+    a whole GLB 2.0 file of one triangle, read from its binary chunk, whose JSON names that text, so the build
+    renders its viewer page. With ``assemble-short-bin`` the GLB's binary chunk declares more bytes than it holds,
+    its outer length still the file's own."""
+    text = f"{key} of {model}\n"
+    if key != "productGlb":
+        return text.encode()
+    blob = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    document = {
+        "asset": {"version": "2.0"},
+        "extras": {"of": text},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": model, "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0, 0, 0],
+                "max": [1, 1, 0],
+            }
+        ],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(blob)}],
+        "buffers": [{"byteLength": len(blob)}],
+    }
+    data = json.dumps(document).encode()
+    data += b" " * (-len(data) % 4)
+    declared = len(blob) + (64 if WRONG == "assemble-short-bin" else 0)
+    body = struct.pack("<I", len(data)) + b"JSON" + data + struct.pack("<I", declared) + b"BIN\0" + blob
+    return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
 
 
 def assemble(stage: dict[str, Any], ctx: Context) -> HookResultBase:
