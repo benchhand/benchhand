@@ -2481,6 +2481,7 @@ What a `solver/solve` result carries in `output`: what one ccx run gave back, wh
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `ccxVersion` | `string` | yes | The CalculiX version that solved the deck |
+| `solvedSha256` | `Sha256` | no | The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it |
 | `nodes` | `integer` | yes | The nodes of the mesh's volume elements, which the deck holds |
 | `code` | `SolverSolveCode = fea.load_mismatch` | no | Present only when the loads don't check |
 | `forces` | `SolverForceCheck[1..64]` | yes | One check per force, in the request's order |

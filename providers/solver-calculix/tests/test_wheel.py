@@ -22,6 +22,7 @@ SOURCE_FILES = {
     "benchhand_solver_calculix/deck.py",
     "benchhand_solver_calculix/destinations.py",
     "benchhand_solver_calculix/faces.py",
+    "benchhand_solver_calculix/identity.py",
     "benchhand_solver_calculix/inputs.py",
     "benchhand_solver_calculix/key.py",
     "benchhand_solver_calculix/locate.py",

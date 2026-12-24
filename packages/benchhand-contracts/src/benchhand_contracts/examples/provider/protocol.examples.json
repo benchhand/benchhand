@@ -15194,6 +15194,7 @@
       "valid": [
         {
           "ccxVersion": "2.23",
+          "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
           "nodes": 75246,
           "forces": [
             {
@@ -15227,6 +15228,7 @@
         },
         {
           "ccxVersion": "2.23",
+          "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
           "nodes": 75246,
           "code": "fea.load_mismatch",
           "forces": [
@@ -15263,6 +15265,7 @@
           "mutation": "remove-property",
           "pointer": "/ccxVersion",
           "instance": {
+            "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
             "nodes": 75246,
             "forces": [
               {
@@ -15301,6 +15304,7 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "ccxVersion": "2.23",
+            "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
             "nodes": 75246,
             "forces": [
               {
@@ -15340,6 +15344,7 @@
           "pointer": "/ccxVersion",
           "instance": {
             "ccxVersion": 12345,
+            "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
             "nodes": 75246,
             "forces": [
               {
@@ -15377,6 +15382,7 @@
           "mutation": "remove-property",
           "pointer": "/ccxVersion",
           "instance": {
+            "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
             "nodes": 75246,
             "code": "fea.load_mismatch",
             "forces": [
@@ -15413,6 +15419,7 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "ccxVersion": "2.23",
+            "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
             "nodes": 75246,
             "code": "fea.load_mismatch",
             "forces": [
@@ -15450,6 +15457,7 @@
           "pointer": "/ccxVersion",
           "instance": {
             "ccxVersion": 12345,
+            "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
             "nodes": 75246,
             "code": "fea.load_mismatch",
             "forces": [

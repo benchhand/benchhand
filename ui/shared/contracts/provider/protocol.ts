@@ -4715,6 +4715,10 @@ export interface SolverSolveOutput {
    */
   ccxVersion: string;
   /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  solvedSha256?: string;
+  /**
    * The nodes of the mesh's volume elements, which the deck holds
    */
   nodes: number;

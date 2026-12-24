@@ -18,6 +18,7 @@ direction: right
     label: "SolverSolveOutput  «type»"
     shape: sql_table
     "ccxVersion": "string" { constraint: "req" }
+    "solvedSha256": "Sha256"
     "nodes": "integer" { constraint: "req" }
     "code": "SolverSolveCode = fea.load_mismatch"
     "forces": "SolverForceCheck[1..64]" { constraint: "req" }

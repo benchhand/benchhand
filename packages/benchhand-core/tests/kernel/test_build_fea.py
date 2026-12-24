@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +33,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_core.checks.fea import LABEL
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
+from benchhand_core.kernel.fea_stage import solved_sha256
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import PinnedDistribution, Preflight
 from benchhand_core.providers.artifacts import VerifiedArtifact
@@ -115,6 +117,28 @@ def solved(  # noqa: PLR0913 - one level's values, each keyword-only
     return output
 
 
+def identity(input: Mapping[str, Any]) -> str:
+    """The ``solvedSha256`` of a solve of ``input``, worked out as the protocol defines it and as the provider does,
+    from the bytes of the mesh and the group map the request names."""
+
+    def numbers(*values: float) -> bytes:
+        return b"".join(struct.pack(">d", float(value) + 0.0) for value in values)
+
+    material, held, forces = input["material"], input["held"], input["forces"]
+    data = [
+        b"benchhand.solver-solve/1\n",
+        hashlib.sha256(Path(input["mesh"]).read_bytes()).digest(),
+        hashlib.sha256(Path(input["groupMap"]).read_bytes()).digest(),
+        numbers(material["eMpa"], material["nu"]),
+        struct.pack(">I", len(held)),
+        *(struct.pack(">I", group) for group in held),
+        struct.pack(">I", len(forces)),
+        *(struct.pack(">I", force["group"]) + numbers(*force["forceN"]) for force in forces),
+        numbers(input["excludeMm"]),
+    ]
+    return hashlib.sha256(b"".join(data)).hexdigest()
+
+
 @dataclass
 class FakeSolver:
     """Answers each ``solver/mesh`` with a mesh of the level's size and its group map, unless ``mesh_reason`` names
@@ -123,7 +147,9 @@ class FakeSolver:
     host failure of that diagnostic. ``same_mesh`` gives one mesh's bytes at every size. Its probe gives ``key``,
     then ``later_key`` from the second probe on, when one is set; ``on_probe`` and ``on_solve`` run before the
     probe and each solve answer, with the count of such calls so far and the call's folder. ``features`` keeps the
-    bytes of the features document each mesh request named."""
+    bytes of the features document each mesh request named. Each solve reply names the identity of the request it
+    answers, unless ``replay`` maps its solve's number to an earlier one's, whose reply it gives again as it was, or
+    ``unbound`` holds its number, when it names none."""
 
     levels: Sequence[dict[str, Any] | str] = ()
     mesh_reason: str | None = None
@@ -134,7 +160,10 @@ class FakeSolver:
     failure: str | None = None
     on_probe: Callable[[int, Path], None] | None = None
     on_solve: Callable[[int, Path], None] | None = None
+    replay: Mapping[int, int] = field(default_factory=dict)
+    unbound: frozenset[int] = frozenset()
     calls: list[tuple[str, Path, Mapping[str, Any]]] = field(default_factory=list)
+    replies: dict[int, dict[str, Any]] = field(default_factory=dict)
     features: list[bytes] = field(default_factory=list)
     probes: int = 0
 
@@ -157,10 +186,15 @@ class FakeSolver:
             self.on_solve(self.solves(), out_dir)
         if self.failure is not None:
             return host_failure(self.failure, "the hook solver/solve passed its deadline of 1800 s")
-        reply = self.levels[self.solves() - 1]
+        count = self.solves()
+        reply = self.levels[count - 1]
         if isinstance(reply, str):
             return HookOutcome("unknown", reply, {"coverage": {"status": "unknown"}})
-        return HookOutcome("unknown", "one solve judges nothing", {"output": reply})
+        stamped = reply if count in self.unbound else {"solvedSha256": identity(input), **reply}
+        if count in self.replay:
+            stamped = self.replies[self.replay[count]]
+        self.replies[count] = stamped
+        return HookOutcome("unknown", "one solve judges nothing", {"output": stamped})
 
     def _mesh(self, out_dir: Path, input: Mapping[str, Any]) -> HookOutcome:
         self.features.append(Path(input["features"]).read_bytes())
@@ -170,7 +204,7 @@ class FakeSolver:
         output = {"gmshVersion": "4.15.0", "order": 2, "nodes": 100, "elements": 40, "groups": groups}
         size = b"" if self.same_mesh else f"$Size\n{input['sizeMm']!r}\n".encode()
         mesh = _artifact(out_dir, input["mesh"], "mesh", b"$MeshFormat\n4.1 0 8\n$EndMeshFormat\n" + size)
-        group_map = _artifact(out_dir, input["groupMap"], "group-map", b'{"groups": []}')
+        group_map = _artifact(out_dir, input["groupMap"], "group-map", json.dumps(input["groups"]).encode())
         return HookOutcome("unknown", "a mesh judges nothing", {"output": output}, (mesh, group_map))
 
     def solves(self) -> int:
@@ -298,6 +332,8 @@ def test_a_stress_that_grows_at_every_level_is_not_converged_with_the_values_per
         (FakeSolver(missing=True), "fea.solver_missing"),
         (FakeSolver(failure=PROVIDER_TIMEOUT), "fea.timeout"),
         (FakeSolver([{**solved(2.0, None), "peakClearanceMm": 40.0}]), "fea.solver_failed"),
+        (FakeSolver([{**solved(2.0), "solvedSha256": "0" * 64}]), "fea.solver_failed"),
+        (FakeSolver([solved(2.0)], unbound=frozenset({1})), "fea.solver_failed"),
     ],
     ids=[
         "ccx-exits-1",
@@ -309,6 +345,8 @@ def test_a_stress_that_grows_at_every_level_is_not_converged_with_the_values_per
         "no-provider",
         "host-deadline",
         "clearance-without-stress",
+        "another-request-s-identity",
+        "no-identity",
     ],
 )
 def test_a_solve_that_fails_leaves_both_checks_unknown_with_its_code_and_no_measured(
@@ -691,3 +729,58 @@ def test_the_largest_load_case_the_record_allows_gives_a_mesh_request_the_protoc
     (method, _, request) = solver.calls[0]
     assert (method, len(request["groups"])) == ("solver/mesh", 128)
     assert contract.check("SolverMeshInput", dict(request)) == []
+
+
+def test_the_core_works_out_a_solve_s_identity_as_the_provider_does() -> None:
+    request = {
+        "meshSha256": "11" * 32,
+        "material": {"eMpa": 2000.0, "nu": 0.35},
+        "held": [1],
+        "forces": [{"group": 2, "forceN": [0.0, -0.0, -10.0]}],
+        "excludeMm": 5.0,
+    }
+    # providers/solver-calculix/tests/test_solve.py's IDENTITY, the provider's digest of the same solve
+    assert (
+        solved_sha256(request, "22" * 32)
+        == "e00a75f7872007aaa05f8a60fa9b07af2e3e2af85be95704b6b2bed1fcf6cb37"
+    )
+
+
+def test_a_reply_replayed_from_the_first_mesh_for_the_second_is_no_level_and_its_part_is_stored_under_no_key(
+    tmp_path: Path,
+) -> None:
+    project, version = beam(tmp_path)
+    replayed = FakeSolver(CONVERGING, key="tools-1", replay={2: 1})  # level 1's reply, for level 2's mesh
+
+    first, found = _cached_build(project, version, replayed)
+
+    assert (_states(first), replayed.solves()) == (["built"], 2)
+    _unmeasured(found, "fea.solver_failed")
+    assert (found["fea.stiffness"].report or {})["status"] == "failed"
+    again = FakeSolver(CONVERGING, key="tools-1")
+    later, clean = _cached_build(project, _spec_only(project), again)
+    assert (_states(later), again.solves()) == (["built"], 3)
+    assert clean["fea.stiffness"].status.value == "pass"
+
+
+SIDE = '[[load_case]]\nid = "side"\nfixed = ["fixed_end"]\nforces = [{ feature = "top", n = [0.0, 0.0, -10.0] }]\n'
+"""A second load case of the beam: the tip's -10 N, held the same way, on another face."""
+
+
+def test_a_case_s_replies_replayed_for_another_case_with_the_same_force_on_another_face_are_no_levels(
+    tmp_path: Path,
+) -> None:
+    project, version = beam(tmp_path, part=lambda text: f"{text}\n{SIDE}")
+    replayed = FakeSolver([*CONVERGING, *CONVERGING], key="tools-1", replay={4: 1, 5: 2, 6: 3})
+
+    first, tip = _cached_build(project, version, replayed)
+    side = {each.check: each for each in first.checks if each.subject == "BEAM-0001/side"}
+
+    solves = [each[2] for each in replayed.calls if each[0] == "solver/solve"]
+    assert (solves[0]["held"], solves[0]["forces"]) == (solves[3]["held"], solves[3]["forces"])
+    assert (tip["fea.stiffness"].status.value, tip["fea.strength"].status.value) == ("pass", "pass")
+    _unmeasured(side, "fea.solver_failed")
+    assert replayed.solves() == 4
+    again = FakeSolver([*CONVERGING, *CONVERGING], key="tools-1")
+    later, _ = _cached_build(project, _spec_only(project), again)
+    assert (_states(later), again.solves()) == (["built"], 6)

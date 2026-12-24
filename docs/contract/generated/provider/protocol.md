@@ -6490,6 +6490,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `ccxVersion` | string | yes | The CalculiX version that solved the deck `minLength: 1`, `maxLength: 32` |
+| `solvedSha256` | [`Sha256`](#sha256) | no | The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it |
 | `nodes` | integer | yes | The nodes of the mesh's volume elements, which the deck holds `minimum: 1` |
 | `code` | [`SolverSolveCode`](#solversolvecode) | no | Present only when the loads don't check |
 | `forces` | array of [`SolverForceCheck`](#solverforcecheck) | yes | One check per force, in the request's order `minItems: 1`, `maxItems: 64` |
@@ -6572,6 +6573,7 @@ Example:
 ```json
 {
   "ccxVersion": "2.23",
+  "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
   "nodes": 75246,
   "forces": [
     {
@@ -6610,6 +6612,7 @@ Example:
 ```json
 {
   "ccxVersion": "2.23",
+  "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
   "nodes": 75246,
   "code": "fea.load_mismatch",
   "forces": [

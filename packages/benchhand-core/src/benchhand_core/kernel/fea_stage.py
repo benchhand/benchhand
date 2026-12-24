@@ -28,9 +28,12 @@ five levels. A hook's ``fail`` or a reply with no output stops it with the code 
 ``fea.*`` codes of :data:`CODES`, or ``fea.solver_failed``. A provider that can't be started, or that doesn't declare
 the hook, is ``fea.solver_missing``; a hook that passes its deadline is ``fea.timeout``. A solve whose loads don't
 check is ``fea.load_mismatch``, and so is one whose reply isn't of the request's loads: its force checks must be the
-request's forces, in order, each of the group and with the ``appliedN`` it sent. A solve that gives a peak's
-clearance with no stress is ``fea.solver_failed``, and so is a level whose gmsh or ccx version isn't the first
-level's: the levels of one study are solved by one tool installation. Each stop is a report of ``status: failed``,
+request's forces, in order, each of the group and with the ``appliedN`` it sent. Before any of that, a solve reply
+must name the identity of the request it answers (:func:`solved_sha256`), worked out here from the core's own copies
+of the mesh and the group map and the material, held groups, forces and ``excludeMm`` it sent: a reply with none, or
+with another, as a reply replayed from another level or another case is, is ``fea.solver_failed``. A solve that
+gives a peak's clearance with no stress is ``fea.solver_failed``, and so is a level whose gmsh or ccx version isn't
+the first level's: the levels of one study are solved by one tool installation. Each stop is a report of ``status: failed``,
 and both checks of the case are ``unknown`` with that code and no ``measured``. A cancel between levels stops the
 stage: the cases left get no result, so they read ``check.not_run``."""
 
@@ -38,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import struct
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,11 +84,14 @@ __all__ = [
     "JobFiles",
     "Solver",
     "analyse",
+    "solved_sha256",
     "solver_key",
     "tools_changed_results",
 ]
 
 SOLVER: Final = "solver-calculix"
+SOLVED_HEAD: Final = b"benchhand.solver-solve/1\n"
+"""The line a solve's identity starts with (``SolverSolveOutput`` ``solvedSha256``)."""
 SOLVER_DISTRIBUTION: Final = "benchhand-solver-calculix"
 """The distribution the solver provider's code ships as: its runtime key covers it only with its wheel's sha256."""
 CLI_RUN: Final = "cli/run"
@@ -200,6 +207,29 @@ def solver_key(runtime_key: str | None, tools_key: str | None) -> str | None:
     if runtime_key is None or tools_key is None:
         return None
     return hashlib.sha256(canonical_json({"provider": runtime_key, "tools": tools_key})).hexdigest()
+
+
+def _count(value: int) -> bytes:
+    return struct.pack(">I", value)
+
+
+def _numbers(values: Sequence[float]) -> bytes:
+    return b"".join(struct.pack(">d", float(value) + 0.0) for value in values)
+
+
+def solved_sha256(solve_input: Mapping[str, Any], group_map_sha256: str) -> str:
+    """The identity a ``solver/solve`` reply to ``solve_input`` must name (``SolverSolveOutput`` ``solvedSha256``):
+    the sha256 of the protocol's bytes of its mesh's digest, the digest ``group_map_sha256`` of its group map, its
+    material, its held groups, its forces and its ``excludeMm``, with each count and id a 4-byte big-endian unsigned
+    integer and each number an 8-byte big-endian IEEE 754 double, -0 as 0."""
+    material, held, forces = solve_input["material"], solve_input["held"], solve_input["forces"]
+    parts = [SOLVED_HEAD, bytes.fromhex(solve_input["meshSha256"]), bytes.fromhex(group_map_sha256)]
+    parts.append(_numbers((material["eMpa"], material["nu"])))
+    parts.append(_count(len(held)) + b"".join(_count(group) for group in held))
+    parts.append(_count(len(forces)))
+    parts.extend(_count(force["group"]) + _numbers(force["forceN"]) for force in forces)
+    parts.append(_numbers((solve_input["excludeMm"],)))
+    return hashlib.sha256(b"".join(parts)).hexdigest()
 
 
 def tools_changed_results(pn: str, part: PartFile) -> list[CheckResult]:
@@ -397,13 +427,18 @@ def _level(
     solve_input = {
         "mesh": str(mesh[0]),
         "meshSha256": mesh[1],
-        "groupMap": str(group_map),
+        "groupMap": str(group_map[0]),
         "material": {"eMpa": material.e_mpa, "nu": material.nu},
         "held": held,
         "forces": forces,
         "excludeMm": exclude,
     }
     output, _ = _output(solver.call(SOLVE, solve_dir, solve_input), SOLVE, "SolverSolveOutput")
+    if output.get("solvedSha256") != solved_sha256(solve_input, group_map[1]):
+        why = (
+            "its solvedSha256 isn't the identity of the mesh, group map, material, loads and zone it was sent"
+        )
+        raise _Stop(SOLVER_FAILED, f"the solve at level {number} answered another request: {why}")
     if output.get("code") is not None:
         raise _Stop(LOAD_MISMATCH, f"the solve at level {number} didn't keep its loads")
     if "peakClearanceMm" in output and "maxVonMisesMpa" not in output:
@@ -475,9 +510,11 @@ def _output(
     return raw, outcome.artifacts
 
 
-def _copies(artifacts: Sequence[Any], folders: JobFiles, base: str) -> tuple[tuple[Path, str], Path]:
-    """The core's own copies of the verified mesh and group map, published below ``base``: the mesh's path with
-    its sha256, and the group map's path. A reply without both, each once, is ``fea.solver_failed``."""
+def _copies(
+    artifacts: Sequence[Any], folders: JobFiles, base: str
+) -> tuple[tuple[Path, str], tuple[Path, str]]:
+    """The core's own copies of the verified mesh and group map, published below ``base``: each one's path with
+    the sha256 of the bytes published there. A reply without both, each once, is ``fea.solver_failed``."""
     by_role: dict[str, Any] = {}
     for artifact in artifacts:
         if artifact.role in by_role:
@@ -492,7 +529,10 @@ def _copies(artifacts: Sequence[Any], folders: JobFiles, base: str) -> tuple[tup
         if isinstance(published, Finding):
             raise _Stop(SOLVER_FAILED, published.message)
         paths.append(published)
-    return (paths[0], hashlib.sha256(mesh.data).hexdigest()), paths[1]
+    return (paths[0], hashlib.sha256(mesh.data).hexdigest()), (
+        paths[1],
+        hashlib.sha256(group_map.data).hexdigest(),
+    )
 
 
 def _loads(case: LoadCase, solved: Mapping[str, Any]) -> list[dict[str, Any]]:
