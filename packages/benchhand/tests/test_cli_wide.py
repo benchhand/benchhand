@@ -30,6 +30,7 @@ from __future__ import annotations
 import fnmatch
 import io
 import json
+import os
 import re
 import shutil
 import stat
@@ -935,11 +936,21 @@ another finding changes the pairs, so the snapshot fails until its change is app
 
 
 def _prepare(scenario: Scenario, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make the host of a scenario: the tools on its ``PATH``, its settings and its folder."""
+    """Make the host of a scenario: the tools on its ``PATH``, its settings and its folder. A scenario that doesn't
+    empty the ``PATH`` gets the host's ``uv`` and ``git`` on it and nothing else, and a home and a data folder of its
+    own, so no FreeCAD of the machine the test runs on (one on ``PATH``, one in ``~/.local/bin``, one the user
+    installed) changes the fixes."""
     tools = tmp_path / "bare"
-    if scenario.bare_path or scenario.broken_uv:
-        tools.mkdir()
-        monkeypatch.setenv("PATH", str(tools))
+    tools.mkdir()
+    host_path = os.environ["PATH"]
+    monkeypatch.setenv("PATH", str(tools))
+    if not (scenario.bare_path or scenario.broken_uv):
+        for name in ("uv", "git"):
+            if (found := shutil.which(name, path=host_path)) is not None:
+                (tools / name).symlink_to(found)
+    monkeypatch.setenv("HOME", str(world.root / "home"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(world.root / "data"))
+    monkeypatch.delenv("FREECADCMD", raising=False)
     if scenario.broken_uv:
         uv = tools / "uv"
         uv.write_text("#!/bin/sh\nexit 1\n")
@@ -953,6 +964,27 @@ def _prepare(scenario: Scenario, world: World, tmp_path: Path, monkeypatch: pyte
         monkeypatch.chdir(outside)
 
 
+def _fixes_of(  # noqa: PLR0913  (the fixtures of one run)
+    name: str,
+    make_world: Callable[..., World],
+    request: pytest.FixtureRequest,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> list[Pair]:
+    """The sorted (finding, fix) pairs the envelope of scenario ``name`` holds, on a host that ``_prepare`` made."""
+    scenario = SCENARIOS[name]
+    monkeypatch.setattr(celcompile, "_installed", lambda: None)
+    monkeypatch.delenv(celcompile.ENVIRONMENT_VARIABLE, raising=False)
+    world = make_world()
+    _prepare(scenario, world, tmp_path, monkeypatch)
+    if scenario.no_registry:
+        request.getfixturevalue("no_registry")
+
+    envelope = run_main([*scenario.argv, "--json"], capsys).envelope()
+    return sorted(_fixes_in(envelope))
+
+
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_fix_inventory(  # noqa: PLR0913  (the fixtures of one run)
     name: str,
@@ -964,21 +996,33 @@ def test_fix_inventory(  # noqa: PLR0913  (the fixtures of one run)
 ) -> None:
     """The (finding, fix) pairs the scenario makes a command emit are the approved ones, none names mise, and each
     command a fix tells the user to run is one the app accepts."""
-    scenario = SCENARIOS[name]
-    monkeypatch.setattr(celcompile, "_installed", lambda: None)
-    monkeypatch.delenv(celcompile.ENVIRONMENT_VARIABLE, raising=False)
-    world = make_world()
-    _prepare(scenario, world, tmp_path, monkeypatch)
-    if scenario.no_registry:
-        request.getfixturevalue("no_registry")
+    pairs = _fixes_of(name, make_world, request, capsys, monkeypatch, tmp_path)
 
-    envelope = run_main([*scenario.argv, "--json"], capsys).envelope()
-
-    pairs = sorted(_fixes_in(envelope))
     assert pairs, "the scenario emits no fix, so it checks nothing"
     assert [pair for pair in pairs if _mentions_mise(pair[1])] == []
     assert [pair for pair in pairs if _unrunnable(pair[1])] == []
     assert pairs == FIXES[name]
+
+
+def test_fix_inventory_ignores_the_freecad_of_the_host(  # noqa: PLR0913  (the fixtures of one run)
+    make_world: Callable[..., World],
+    request: pytest.FixtureRequest,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A host with a supported FreeCAD (on ``PATH`` and named by ``FREECADCMD``, the places a lookup tries first)
+    gives the pairs of a host with none: the scenarios set which FreeCAD there is, never the machine of the run."""
+    name = "doctor, a user file that doesn't parse"
+    installed = tmp_path / "installed"
+    installed.mkdir()
+    freecad = installed / "freecadcmd"
+    freecad.write_text("#!/bin/sh\necho 'FreeCAD 1.1.4 Revision: 20260928 (Git shallow)'\n")
+    freecad.chmod(freecad.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{installed}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FREECADCMD", str(freecad))
+
+    assert _fixes_of(name, make_world, request, capsys, monkeypatch, tmp_path) == FIXES[name]
 
 
 # --- test_flag_definitions ------------------------------------------------------------------------------------------
