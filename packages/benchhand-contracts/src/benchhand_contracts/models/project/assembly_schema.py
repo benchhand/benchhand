@@ -82,6 +82,19 @@ class Units(Enum):
     m = "m"
 
 
+class ProjectSourcedFigure(ContractModel):
+    """
+    A figure and where it comes from, such as a bench measurement or a datasheet. Both are required. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    value: Annotated[float, Field(ge=0.0)]
+    source: Annotated[str, Field(min_length=1)]
+
+
 class ProjectSubassembly(ContractModel):
     """
     A subassembly
@@ -252,6 +265,52 @@ class ProjectRetainingSteps(
     """
 
 
+class ProjectMotionPayload(ContractModel):
+    """
+    A point mass on an occurrence. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    occurrence: Annotated[str, Field(min_length=1)]
+    """
+    The instance path of the occurrence that carries it
+    """
+    mass_g: Annotated[float, Field(gt=0.0)]
+    """
+    The mass in grams
+    """
+    at: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Where it sits, in the occurrence's frame, in project units
+    """
+
+
+class ProjectMotionJoint(ContractModel):
+    """
+    One joint's figures in a motion case. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    start: float | None = None
+    """
+    The pose the joint starts at: degrees for a revolute joint, project units for a prismatic one. Omitted, its nominal
+    """
+    friction_nm: ProjectSourcedFigure | None = None
+    """
+    The joint's friction: a torque in N m for a revolute joint, a force in N for a prismatic one
+    """
+    damping: ProjectSourcedFigure | None = None
+    """
+    The joint's viscous damping: N m s/rad for a revolute joint, N s/m for a prismatic one. Omitted, none, which only lets a held joint drift further
+    """
+
+
 class ProjectJoint(ContractModel):
     """
     A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel
@@ -378,6 +437,46 @@ class ProjectCure(ContractModel):
         common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
         Field(discriminator="status"),
     ] = None
+
+
+class ProjectMotionCase(ContractModel):
+    """
+    One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A motion case's id: lower case, digits, _ and -, starting with a letter
+    """
+    held: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]],
+        Field(max_length=64, min_length=1),
+    ]
+    """
+    The joints whose drift the case measures, each a revolute or prismatic joint of the assembly
+    """
+    gravity_m_s2: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Gravity [x, y, z] in m/s^2, in the frame of the top assembly
+    """
+    duration_s: Annotated[float, Field(gt=0.0, le=3600.0)]
+    """
+    How long the case runs, in seconds
+    """
+    payload: Annotated[list[ProjectMotionPayload] | None, Field(max_length=64)] = None
+    """
+    The masses the case adds to the scene, such as a load the head carries
+    """
+    joint: (
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectMotionJoint] | None
+    ) = None
+    """
+    The case's figures for each joint, by joint id
+    """
 
 
 class ProjectOperation(ContractModel):
@@ -550,4 +649,8 @@ class AssemblyFile(ContractModel):
     operation: list[ProjectOperation] | None = None
     """
     The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it
+    """
+    motion_case: Annotated[list[ProjectMotionCase] | None, Field(max_length=64)] = None
+    """
+    The motion cases, each a dynamics run whose held joints must keep their pose under gravity (design-v8.8 M6.9). They live in one assembly file: two files that both hold motion_case collide
     """

@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `project/assembly.schema.json` 0.4.0 adds the motion cases, `[[motion_case]]`, an array of `ProjectMotionCase` tables (design-v8.8 M6.9a; O29 (c); bead `bhn-bn3w.9.24`). A case has an `id`, the `held` joints, `gravity_m_s2`, `duration_s`, the `payload` masses, each `mass_g` at a point `at` on an occurrence, and per joint a `ProjectMotionJoint`: its `start` pose and its `friction_nm` and `damping`, each a `ProjectSourcedFigure` whose `value` and `source` are both required. The `motion.hold` check measures each held joint's drift over the case. The new property is optional, so the change is additive. Migration note: none.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `project/assembly.schema.json` 0.3.0 lets a step's `part` name one placement of a sub-build's unit, `unit@placement-id`, a `ProjectUnitPlacementRef` (design-v8.7 §2, Assembly operations; owner decision of 2026-12-24; bead `bhn-la0f7`). The unit is a subassembly id and the placement the id of an occurrence that places it, so a design that places one sub-build twice at one level, two arms on one base, installs each arm in its own step, as an `@` and an occurrence id names one placed part. A bare subassembly id still names the unit, and the `assembly_operations` save check still refuses it when the step's build holds the unit more than once. The new branch of `part` is additive: a value that 0.2.0 accepted is still accepted, and none of them holds `@` after its first character. Migration note: none.
@@ -46,7 +52,7 @@ namespace Project.Assembly;
 /** Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2) */
 @summary("AssemblyFile")
 @id("https://benchhand.dev/contracts/project/assembly.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model AssemblyFile {
   /** The subassemblies, by id */
@@ -67,6 +73,10 @@ model AssemblyFile {
 
   /** The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it */
   operation?: ProjectOperation[];
+
+  /** The motion cases, each a dynamics run whose held joints must keep their pose under gravity (design-v8.8 M6.9). They live in one assembly file: two files that both hold motion_case collide */
+  @maxItems(64)
+  motion_case?: ProjectMotionCase[];
 }
 
 /** What an occurrence is to the product: product is built and ships, kit ships with it, context is checked against and never ships, and tooling is used to build it and never ships (design-v8.3 §2) */
@@ -480,6 +490,97 @@ model ProjectCure {
 @minItems(1)
 @uniqueItems
 model ProjectRetainingSteps is Project.Shared.ProjectEntityId[];
+
+/** A motion case's id: lower case, digits, _ and -, starting with a letter */
+@pattern("^[a-z][a-z0-9_-]*$")
+scalar ProjectMotionCaseId extends string;
+
+/** One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed */
+model ProjectMotionCase {
+  id: ProjectMotionCaseId;
+
+  /** The joints whose drift the case measures, each a revolute or prismatic joint of the assembly */
+  @minItems(1)
+  @maxItems(64)
+  @uniqueItems
+  held: Project.Shared.ProjectEntityId[];
+
+  /** Gravity [x, y, z] in m/s^2, in the frame of the top assembly */
+  gravity_m_s2: Project.Shared.ProjectVec3;
+
+  /** How long the case runs, in seconds */
+  @minValueExclusive(0)
+  @maxValue(3600)
+  duration_s: float64;
+
+  /** The masses the case adds to the scene, such as a load the head carries */
+  @maxItems(64)
+  payload?: ProjectMotionPayload[];
+
+  /** The case's figures for each joint, by joint id */
+  @extension("propertyNames", Project.Shared.ProjectEntityId)
+  joint?: Record<ProjectMotionJoint>;
+}
+
+/** A point mass on an occurrence. The object is closed */
+model ProjectMotionPayload {
+  /** The instance path of the occurrence that carries it */
+  @minLength(1)
+  occurrence: string;
+
+  /** The mass in grams */
+  @minValueExclusive(0)
+  mass_g: float64;
+
+  /** Where it sits, in the occurrence's frame, in project units */
+  at: Project.Shared.ProjectVec3;
+}
+
+/** One joint's figures in a motion case. The object is closed */
+model ProjectMotionJoint {
+  /** The pose the joint starts at: degrees for a revolute joint, project units for a prismatic one. Omitted, its nominal */
+  start?: float64;
+
+  /** The joint's friction: a torque in N m for a revolute joint, a force in N for a prismatic one */
+  friction_nm?: ProjectSourcedFigure;
+
+  /** The joint's viscous damping: N m s/rad for a revolute joint, N s/m for a prismatic one. Omitted, none, which only lets a held joint drift further */
+  damping?: ProjectSourcedFigure;
+}
+
+/** A figure and where it comes from, such as a bench measurement or a datasheet. Both are required. The object is closed */
+model ProjectSourcedFigure {
+  @minValue(0)
+  value: float64;
+
+  @minLength(1)
+  source: string;
+}
+
+@@example(
+  AssemblyFile,
+  #{
+    motion_case: #[
+      #{
+        id: "head-reach",
+        held: #["j-003"],
+        gravity_m_s2: #[0, 0, -9.81],
+        duration_s: 2,
+        payload: #[#{ occurrence: "head", mass_g: 800, at: #[0, 0, 30] }],
+        joint: #{
+          `j-003`: #{
+            start: 90,
+            friction_nm: #{
+              value: 0.6,
+              source: "torque gauge on the built joint, 2026-12-20",
+            },
+            damping: #{ value: 0.01, source: "estimate" },
+          },
+        },
+      }
+    ],
+  }
+);
 
 @@example(
   AssemblyFile,

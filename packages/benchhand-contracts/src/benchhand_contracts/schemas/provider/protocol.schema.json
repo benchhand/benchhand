@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.12.0",
+  "x-version": "2.13.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -85,6 +85,7 @@
         "kernel",
         "cad-app",
         "solver",
+        "dynamics",
         "collision",
         "renderer",
         "viewer",
@@ -9090,6 +9091,309 @@
         "fea.load_mismatch"
       ]
     },
+    "DynamicsHoldParams": {
+      "$ref": "#/$defs/HookParamsBase"
+    },
+    "DynamicsHoldResult": {
+      "$ref": "#/$defs/HookResultBase"
+    },
+    "DynamicsHoldInput": {
+      "description": "What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record,\nas the host reads it from the version's snapshot. The scene starts with each joint at its `start`, and every\njoint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the provider measures how\nfar each held joint drifts from its start. The provider reads no project file. The host sends a case only when\nevery held joint has a friction figure, and it checks `input` against this definition before it sends it",
+      "type": "object",
+      "properties": {
+        "case": {
+          "description": "The motion case's id, as the record has it",
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "joints": {
+          "description": "Every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DynamicsJoint"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "gravity_m_s2": {
+          "description": "Gravity [x, y, z] in m/s^2, in the frame of the top assembly",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "duration_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 3600
+        },
+        "payloads": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/DynamicsPayload"
+          }
+        }
+      },
+      "required": [
+        "case",
+        "joints",
+        "gravity_m_s2",
+        "duration_s",
+        "payloads"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "case": "hold-open",
+          "joints": [
+            {
+              "joint": "j-001",
+              "type": "revolute",
+              "parent": "fixed",
+              "child": "moving",
+              "axis": [
+                1,
+                0,
+                0
+              ],
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "nominal": 0,
+              "range": [
+                -45,
+                90
+              ],
+              "start": 90,
+              "held": true,
+              "friction_nm": 0.2,
+              "damping": 0.01
+            }
+          ],
+          "gravity_m_s2": [
+            0,
+            0,
+            -9.81
+          ],
+          "duration_s": 1,
+          "payloads": [
+            {
+              "occurrence": "moving",
+              "mass_g": 50,
+              "at": [
+                0,
+                0,
+                20
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "DynamicsJoint": {
+      "description": "One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint always has `friction_nm`",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "type": {
+          "$ref": "#/$defs/KernelSweepJointType"
+        },
+        "parent": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "child": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "nominal": {
+          "type": "number"
+        },
+        "range": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "start": {
+          "type": "number"
+        },
+        "held": {
+          "type": "boolean"
+        },
+        "friction_nm": {
+          "description": "A torque in N m for a revolute joint, a force in N for a prismatic one",
+          "type": "number",
+          "minimum": 0
+        },
+        "damping": {
+          "description": "N m s/rad for a revolute joint, N s/m for a prismatic one",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "joint",
+        "type",
+        "parent",
+        "child",
+        "axis",
+        "origin",
+        "nominal",
+        "range",
+        "start",
+        "held"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-001",
+          "type": "revolute",
+          "parent": "fixed",
+          "child": "moving",
+          "axis": [
+            1,
+            0,
+            0
+          ],
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "nominal": 0,
+          "range": [
+            -45,
+            90
+          ],
+          "start": 0,
+          "held": false
+        }
+      ]
+    },
+    "DynamicsPayload": {
+      "description": "A point mass in grams, at `at` in the frame of the occurrence `occurrence`, in mm",
+      "type": "object",
+      "properties": {
+        "occurrence": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "mass_g": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "required": [
+        "occurrence",
+        "mass_g",
+        "at"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "occurrence": "moving",
+          "mass_g": 50,
+          "at": [
+            0,
+            0,
+            20
+          ]
+        }
+      ]
+    },
+    "DynamicsHoldOutput": {
+      "description": "What a `dynamics/hold` result carries in `output`: the case it ran and one drift for each held joint, in the request's joint order. A drift is a measurement and never a verdict: the host judges it against the requirement's limit",
+      "type": "object",
+      "properties": {
+        "case": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "drift": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DynamicsDrift"
+          },
+          "maxItems": 64,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "case",
+        "drift"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "case": "hold-open",
+          "drift": [
+            {
+              "joint": "j-001",
+              "unit": "deg",
+              "value": 0.5
+            }
+          ]
+        }
+      ]
+    },
+    "DynamicsDrift": {
+      "description": "How far a held joint moved from its start over the case: the largest distance from `start` it reached, in degrees for a revolute joint and mm for a prismatic one",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/KernelSlug"
+        },
+        "unit": {
+          "$ref": "#/$defs/KernelSweepUnit"
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "joint",
+        "unit",
+        "value"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "joint": "j-001",
+          "unit": "deg",
+          "value": 0.5
+        }
+      ]
+    },
     "CollisionCheckParams": {
       "$ref": "#/$defs/HookParamsBase"
     },
@@ -9243,6 +9547,7 @@
         "solver/solve",
         "solver/mesh",
         "solver/density",
+        "dynamics/hold",
         "collision/check",
         "collision/sweep",
         "renderer/render",
