@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from benchhand_contracts.models.process.sheet_schema import SheetDie, SheetPunch
 
-__all__ = ["DIES", "PUNCHES", "flatmat_names"]
+__all__ = ["DIES", "PUNCHES", "flatmat_names", "mismatches"]
 
 Punch = tuple[float, float, float, float, float, float | None]
 Die = tuple[float, float, float]
@@ -68,3 +68,19 @@ def flatmat_names(punch: SheetPunch, die: SheetDie) -> tuple[str, str] | None:
     """The catalogue names of the machine's ``punch`` and ``die``, or None when either isn't a catalogue tool."""
     names = (_punch_name(punch), _die_name(die))
     return None if names[0] is None or names[1] is None else (names[0], names[1])
+
+
+def mismatches(punch: SheetPunch, die: SheetDie) -> list[str]:
+    """Each of ``punch`` and ``die`` that matches no catalogue tool, with the figures that were compared."""
+    found = []
+    if _punch_name(punch) is None:
+        found.append(
+            f"the punch {punch.name} ({punch.height_mm:g} mm high, {punch.tip_angle_deg:g}°, tip radius "
+            f"{punch.tip_radius_mm:g} mm) is no tool of flatmat's catalogue"
+        )
+    if _die_name(die) is None:
+        found.append(
+            f"the die {die.name} (V {die.v_mm:g} mm, {die.angle_deg:g}°, shoulder radius {die.shoulder_radius_mm:g} "
+            "mm) is no tool of flatmat's catalogue"
+        )
+    return found

@@ -14,7 +14,9 @@ for that part into the build tree. An output for any other role, or a second one
 is returned as ``unplanned``, which ``outputs_present`` fails with ``output.unplanned``. A planned role the plugin
 returns nothing for holds no bytes, so ``outputs_present`` fails it with ``output.missing``. A plugin with a second
 round of measurements (:class:`~benchhand_core.process.plugin.MeasuresFurther`) is asked for it once the first has
-run, and an output request that carries its own ``content`` is written as it is.
+run, and an output request that carries its own ``content`` is written as it is. Every output is written contained
+below the build tree, create-only and whole: a role, or a folder on its way, that is a link or already taken is
+refused with ``build.path_refused`` and not credited.
 
 A plugin's result counts only for an expected pair that plugin owns: the part it was run for and a check of its
 family that the expected set holds for that part, of the pair's milestone. Any other result, such as one for a core
@@ -28,6 +30,7 @@ Hints, a machine or a material of another model than the plugin's is refused bef
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -50,6 +53,8 @@ from benchhand_core.process.plugin import (
 )
 from benchhand_core.process.registry import ProcessRegistry, resolved_material, typed
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.storage.atomic import write_new_at
+from benchhand_core.storage.inside import LinkedFolderError, open_folder_below
 
 __all__ = [
     "PROCESS_RESULT_UNEXPECTED",
@@ -62,6 +67,7 @@ __all__ = [
 ]
 
 PROCESS_RESULT_UNEXPECTED = "process.result_unexpected"
+PATH_REFUSED = "build.path_refused"
 
 Measure = Callable[[Part, Sequence[MeasureRequest]], PartMeasurements]
 Produce = Callable[[Part, OutputRequest], bytes]
@@ -215,10 +221,36 @@ def _unexpected(plugin: ProcessPlugin, part: Part, found: CheckResult) -> Findin
     return Finding.model_validate(fields)
 
 
-def _write(root: Path, role: str, data: bytes) -> None:
-    target = root / role
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
+def _write(root: Path, role: str, data: bytes) -> Finding | None:
+    """Publish ``data`` at ``role`` below the build tree ``root``, contained, whole or not at all: each folder on the
+    way opened from the one above it with no link followed and made when missing, and the file created by a synced
+    temporary renamed with no replace (:func:`~benchhand_core.storage.atomic.write_new_at`). ``build.path_refused``
+    when a folder on the way is a link or no folder, or anything stands at ``role`` already, a link included: nothing
+    is written through it and the role isn't credited."""
+    *folders, name = role.split("/")
+    try:
+        fd = open_folder_below(root, folders, create=True)
+    except LinkedFolderError:
+        return _refused(role, "has a folder on its way that is a link or no folder")
+    if fd is None:  # made when missing, so only a folder removed meanwhile
+        return _refused(role, "has a folder on its way that is gone")
+    try:
+        write_new_at(fd, Path(role), data)
+    except FileExistsError:
+        return _refused(role, f"already holds something at {name}")
+    finally:
+        os.close(fd)
+    return None
+
+
+def _refused(role: str, why: str) -> Finding:
+    fields = {
+        "code": PATH_REFUSED,
+        "severity": Severity.error,
+        "subject": role,
+        "message": f"the build output {role} {why}, so nothing is written through it",
+    }
+    return Finding.model_validate(fields)
 
 
 def _bytes(context: BuildContext, part: Part, request: OutputRequest) -> bytes:
@@ -265,7 +297,10 @@ def _run_part(plugin: ProcessPlugin, part: Part, into: _Run) -> None:
             into.unplanned.append(output)
             continue
         pending.discard(request.role)
-        _write(into.root, request.role, _bytes(context, part, request))
+        refused = _write(into.root, request.role, _bytes(context, part, request))
+        if refused is not None:
+            into.findings.append(refused)
+            continue
         into.outputs.append(output)
     into.bom[part.pn] = dict(plugin.bom_columns(part, material, machine, measured))
     into.parts[plugin.id].append(part)

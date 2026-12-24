@@ -35,7 +35,7 @@ from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, P
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import BuildContext, DispatchPlan, planned_outputs, run_processes
 from benchhand_core.record.units import UNIT_INCOMPARABLE, Unknown
-from checks_support import build_list, lamp_flow, lamp_parts
+from checks_support import build_list, fresh_tree, lamp_flow, lamp_parts
 from pydantic import BaseModel
 
 PLUGIN = FdmPlugin()
@@ -109,7 +109,7 @@ def ran(
     context = build_context(found, using)
     if materials:
         context = BuildContext(context.measure, context.produce, context.machines, materials)
-    done = run_processes(registry, parts, context, root, plan)
+    done = run_processes(registry, parts, context, fresh_tree(root), plan)
     assert done.findings == ()
     return {(each.check, each.subject): each for each in done.results}, done
 

@@ -177,9 +177,9 @@ class SheetBend(ContractModel):
     """
     A scalar K, or for a din row k. Its range follows the convention: ansi from 0 to 1, din from 0 to 2
     """
-    k_by_r_over_t: Annotated[list[SheetKPoint] | None, Field(min_length=1)] = None
+    k_by_r_over_t: Annotated[list[SheetKPoint] | None, Field(max_length=64, min_length=1)] = None
     """
-    K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t
+    K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t; at most 64 points, the most a cad-app/unfold kTable takes
     """
     source: SheetSource
 

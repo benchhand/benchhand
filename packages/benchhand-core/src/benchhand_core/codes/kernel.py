@@ -24,7 +24,7 @@ CODES: Mapping[str, str] = {
     "build.output_changed": "a build's published output is gone, or isn't the bytes the build measured or its kernel's verified reply gave, so the build gets no receipt",
     "build.part_not_built": "a build was cancelled or stopped before it asked a part's kernel, so the part has no output",
     "build.part_unknown": "a build request names a part its version doesn't hold, or one with no model to build, so nothing is dispatched and the build gets no receipt",
-    "build.path_refused": "a job's .benchhand or tmp folder is a link, its directory was replaced, a tree entry names no file of its folder, a model is outside its part's folder or the source passes the job's bounds, so nothing is written through it",
+    "build.path_refused": "a job's .benchhand or tmp folder is a link, its directory was replaced, a tree entry names no file of its folder, a model is outside its part's folder, the source passes the job's bounds, or a process plugin's output role or a folder on its way is a link or already taken, so nothing is written through it",
     "build.receipt_too_large": "a build's receipt is past the bytes its credit check reads, such as one with many parts that each key a large lib/, so it isn't published and the build has no receipt",
     "build.recipe_invalid": "a version's [build.inputs] can't be recorded in a build's receipt, such as more inputs than a recipe holds, so no job is made",
     "build.request_invalid": "a part's request passes the kernel protocol's bounds, such as its count of parameters, so the part isn't sent",

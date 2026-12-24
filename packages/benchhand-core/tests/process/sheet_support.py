@@ -5,6 +5,10 @@
 """Shared setup of the sheet plugin's tests: the ``sheet-bracket`` and ``sheet-box`` fixtures through the production
 loaders, the press brake ``brake-a`` with the changes a case makes to it, and the unfolds of ``sheet_unfolds.json``.
 
+The fixtures' ``brake-a`` is design-v8.7 §7's, whose ``v12`` has a 1.5 mm shoulder: no die of flatmat's catalogue, whose
+V12 has 1.2 mm. A case is made on ``brake-a`` with that catalogue die (``CATALOGUE_DIE``) unless it says otherwise, so
+its bends are searched against tools flatmat knows; ``bracket-fixture-brake`` keeps the fixture's own die.
+
 ``sheet_unfolds.json`` holds the answers of the real ``sheet-flatmat`` provider: for each folded part the request of the
 plugin's first round (a DIN 6935 ``probe``) and each case's second, with the reply to it, as ``cad-app/unfold`` gives
 it (``coverage`` and ``output``). ``providers/sheet-flatmat/tests/test_plugin_recordings.py`` unfolds the same parts
@@ -39,17 +43,22 @@ COUPON = {
     "k": 0.84,
     "source": {"kind": "coupon", "ref": "three 90° coupons", "date": "2026-12-20"},
 }
+CATALOGUE_DIE = {"name": "v12", "v_mm": 12, "angle_deg": 88, "shoulder_radius_mm": 1.2}
+"""``brake-a``'s v12 as flatmat's catalogue V12 has it, with its 1.2 mm shoulder."""
 
 
 @dataclass(frozen=True)
 class Case:
     """A folded part, in a fixture, with the press brake it is made on: ``brake`` gives the fields of ``brake-a`` the
-    case changes, a ``None`` removing one, and ``bends`` the rows of its bend table."""
+    case changes, a ``None`` removing one, ``bends`` the rows of its bend table, ``catalogue`` whether its v12 is
+    flatmat's catalogue die, and ``thickness`` the sheet the probe measures."""
 
     step: str
     fixture: str = "sheet-bracket"
     brake: Mapping[str, Any] = field(default_factory=dict)
     bends: Sequence[Mapping[str, Any]] = (COUPON,)
+    catalogue: bool = True
+    thickness: float = 2.0
 
 
 CASES = {
@@ -61,8 +70,12 @@ CASES = {
     "bracket-hole1": Case("BRK-0001-hole1.step"),
     "bracket-norelief": Case("BRK-0001-norelief.step"),
     "bracket-sharp": Case("sharp-bracket"),
-    "box": Case("BOX-0001.step", fixture="sheet-box", bends=()),
+    "box": Case("BOX-0001.step", fixture="sheet-box", bends=(), thickness=1.5),
+    "bracket-fixture-brake": Case("BRK-0001.step", catalogue=False),
+    "zigzag": Case("zigzag", thickness=1.5),
 }
+"""``zigzag`` is the provider's 24-bend strip (``providers/sheet-flatmat/tests/parts.py``, ``SLOW_SEARCH``) under the
+bracket's part file: its bend-order search runs to flatmat's 2,000 nodes."""
 
 
 def part_of(fixture: str) -> Part:
@@ -84,6 +97,8 @@ def machine_of(case: Case) -> SheetMachine:
     """``brake-a`` of the fixture with the case's changes."""
     fields = tomllib.loads((FIXTURES / case.fixture / "machines.toml").read_text(encoding="utf-8"))[BRAKE]
     fields = {**fields, **case.brake, "bends": list(case.bends)}
+    if case.catalogue:
+        fields["dies"] = [CATALOGUE_DIE if each["name"] == "v12" else each for each in fields["dies"]]
     return SheetMachine.model_validate({name: value for name, value in fields.items() if value is not None})
 
 
@@ -117,16 +132,24 @@ def measure_with(case_name: str) -> Any:
     return measure
 
 
+def probe_reply(thickness: float) -> dict[str, Any]:
+    """A probe's reply that measured ``thickness`` mm sheet, as the plugin reads it; its other figures are no part's."""
+    output = {
+        "thickness": thickness,
+        "flatSize": {"x": 1.0, "y": 1.0},
+        "flatArea": 1.0,
+        "bends": [],
+        "warnings": [],
+    }
+    return {"coverage": {"status": "pass"}, "output": output}
+
+
 def requests_of(plugin: SheetPlugin, case_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """The probe's and the second unfold's arguments the plugin gives ``case_name``, from a probe that measured the
-    fixtures' 2 mm sheet."""
+    case's sheet."""
     case = CASES[case_name]
     part = part_of(case.fixture)
-    thickness = 1.5 if case.fixture == "sheet-box" else 2.0
-    probe = {
-        "coverage": {"status": "pass"},
-        "output": {"thickness": thickness, "flatSize": {"x": 1.0, "y": 1.0}, "flatArea": 1.0, "bends": []},
-    }
+    probe = probe_reply(case.thickness)
     (first,) = plugin.measurements(part, None)
     (second,) = plugin.measurements_after(
         part, None, material_of(case.fixture), machine_of(case), {"probe": probe}

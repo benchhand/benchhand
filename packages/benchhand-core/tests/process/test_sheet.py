@@ -12,12 +12,13 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Mapping, Sequence
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts.models.process.check_result_schema import CheckResult
-from benchhand_contracts.models.process.sheet_schema import SheetMachine
+from benchhand_contracts.models.process.sheet_schema import SheetBend, SheetMachine
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_core.checks.expected import ExpectedSet, Record, expected_set
 from benchhand_core.checks.matching import match
@@ -33,11 +34,22 @@ from benchhand_core.process.run import (
     run_processes,
 )
 from benchhand_core.process.sheet import SheetPlugin
+from benchhand_core.process.sheet.unfold import KChoice, arguments
 from benchhand_core.project.checks.requirements import requirement_issues
-from checks_support import build_list
+from checks_support import build_list, fresh_tree
+from pydantic import ValidationError
 
 from process import sheet_support
-from process.sheet_support import CASES, machine_of, material_of, measure_with, part_of, reply_of, row
+from process.sheet_support import (
+    CASES,
+    machine_of,
+    material_of,
+    measure_with,
+    part_of,
+    probe_reply,
+    reply_of,
+    row,
+)
 
 CHECKS = ["unfold", "k_factor", "min_flange", "hole_to_bend", "bend_relief", "bend_sequence", "other_rules"]
 
@@ -66,15 +78,20 @@ def expect(case: str, plugin: SheetPlugin) -> ExpectedSet:
 
 
 def ran(
-    case: str, root: Path, plugin: SheetPlugin | None = None, measure: Any = None
+    case: str,
+    root: Path,
+    measure: Any = None,
+    machine: SheetMachine | None = None,
+    part: Part | None = None,
 ) -> tuple[dict[str, CheckResult], ProcessRun, DispatchPlan]:
-    """The plugin run over the case's part: its results by check, the run and the plan."""
-    plugin = plugin or SheetPlugin()
-    part = part_of(CASES[case].fixture)
+    """The plugin run over the case's part, or ``part``, in a fresh build tree at ``root``: its results by check, the
+    run and the plan."""
+    plugin = SheetPlugin()
+    part = part or part_of(CASES[case].fixture)
     parts = {part.pn: part.file}
     registry = ProcessRegistry.of(plugin)
     plan = DispatchPlan(expect(case, plugin), planned_outputs(registry, parts))
-    done = run_processes(registry, parts, context(case, measure), root, plan)
+    done = run_processes(registry, parts, context(case, measure, machine), fresh_tree(root), plan)
     assert done.findings == ()
     return {each.check.split(".")[1]: each for each in done.results}, done, plan
 
@@ -201,12 +218,21 @@ def test_a_box_no_bend_order_clears_fails_bend_sequence_naming_each_collision(tm
     ]
 
 
-def test_with_the_node_limit_lowered_to_1_the_box_is_unknown_with_bend_search_limit(tmp_path: Path) -> None:
-    sequence = results("box", tmp_path, plugin=SheetPlugin(node_limit=1))["bend_sequence"]
+def test_a_search_flatmat_cut_short_at_its_node_limit_is_unknown_with_bend_search_limit(
+    tmp_path: Path,
+) -> None:
+    """The zigzag's reply is flatmat's real search, recorded through the provider, which ran to its fixed 2,000 nodes
+    and placed no order; the plugin judges it by that limit, which the hook doesn't take, so it offers no other one
+    that would read a capped search as exhausted or a finished one as capped."""
+    with pytest.raises(TypeError):
+        SheetPlugin(node_limit=1)  # type: ignore[call-arg]
+    sequence = results("zigzag", tmp_path)["bend_sequence"]
     assert (sequence.status.value, sequence.reason) == ("unknown", "bend.search_limit")
+    assert sequence.report is not None and sequence.report["nodes"] == 2000
     assert sequence.message == (
-        "flatmat's search stopped at 3 nodes without an order, so none isn't ruled out"
+        "flatmat's search stopped at 2000 nodes without an order, so none isn't ruled out"
     )
+    assert results("box", tmp_path)["bend_sequence"].report["nodes"] == 3  # type: ignore[index]
 
 
 def test_a_sharp_bend_with_an_assumed_radius_makes_the_unfold_and_every_bend_check_unknown(
@@ -314,12 +340,12 @@ def test_the_run_writes_the_dxf_and_the_bend_document_it_planned(tmp_path: Path)
     ]
     assert done.unplanned == ()
     written = json.loads((tmp_path / "cut/BRK-0001.dxf").read_text())
-    assert (written["operation"], written["provider"], written["artifact"], written["kFactor"]) == (
-        "unfold",
-        "sheet-flatmat",
-        "dxf",
-        0.42,
-    )
+    assert written == {
+        "operation": "unfold",
+        "provider": "sheet-flatmat",
+        "artifact": "dxf",
+        "measurement": "unfold",
+    }
     bends = json.loads((tmp_path / "cut/BRK-0001.bends.json").read_text())
     assert (bends["part"], bends["thickness_mm"], bends["flat_size_mm"], bends["flat_area_mm2"]) == (
         "BRK-0001",
@@ -370,7 +396,8 @@ def test_the_tonnage_rule_of_a_brake_with_a_capacity_gets_its_result(tmp_path: P
     found = results("bracket-coupon", tmp_path)["other_rules"]
     assert (found.status.value, found.reason) == ("pass", None)
     assert found.message == (
-        "the largest bend force is 5.2398 kN of the press brake's 400 kN, and flatmat's other rules find no fault"
+        "the largest bend force is 5.2398 kN of the press brake's 400 kN; every bend line fits the press brake's "
+        "1250 mm bed; flatmat's other rules find no fault"
     )
     assert found.basis is not None and found.basis.value == "machine"
 
@@ -378,23 +405,24 @@ def test_the_tonnage_rule_of_a_brake_with_a_capacity_gets_its_result(tmp_path: P
 def test_a_brake_without_max_force_kn_leaves_other_rules_unknown_naming_the_field(tmp_path: Path) -> None:
     found = results("bracket-no-force", tmp_path)["other_rules"]
     assert (found.status.value, found.reason) == ("unknown", "limit.missing")
-    assert found.message == "DFM_TONNAGE didn't run: it needs max_force_kn"
+    assert found.message == (
+        "DFM_TONNAGE didn't run: it needs max_force_kn; every bend line fits the press brake's 1250 mm bed"
+    )
 
 
 def test_a_part_that_exceeds_the_brakes_capacity_fails_other_rules(tmp_path: Path) -> None:
     found = results("bracket-weak-brake", tmp_path)["other_rules"]
     assert (found.status.value, found.reason) == ("fail", None)
-    assert found.message == "bend 1: 5 kN > machine 2 kN; bend 2: 5 kN > machine 2 kN"
+    assert found.message == (
+        "bend 1: 5 kN > machine 2 kN; bend 2: 5 kN > machine 2 kN; every bend line fits the press brake's 1250 mm bed"
+    )
 
 
 def test_a_tool_flatmat_lacks_gets_no_bend_order_and_no_tool_rules(tmp_path: Path) -> None:
     machine = machine_of(CASES["bracket-coupon"]).model_copy(deep=True)
     machine.punches[0] = machine.punches[0].model_copy(update={"tip_radius_mm": 1.0})
     part, plugin = part_of("sheet-bracket"), SheetPlugin()
-    probe = {
-        "coverage": {"status": "pass"},
-        "output": {"thickness": 2.0, "flatSize": {"x": 1, "y": 1}, "flatArea": 1, "bends": []},
-    }
+    probe = probe_reply(2.0)
     (second,) = plugin.measurements_after(part, None, material_of("sheet-bracket"), machine, {"probe": probe})
     check = second.arguments["check"]
     assert "tooling" not in check and "sequence" not in check
@@ -427,10 +455,7 @@ def test_the_brakes_rule_overrides_are_asked_of_flatmat_and_make_the_basis_machi
         }
     )
     part, plugin = part_of("sheet-bracket"), SheetPlugin()
-    probe = {
-        "coverage": {"status": "pass"},
-        "output": {"thickness": 2.0, "flatSize": {"x": 1, "y": 1}, "flatArea": 1, "bends": []},
-    }
+    probe = probe_reply(2.0)
     (second,) = plugin.measurements_after(part, None, material_of("sheet-bracket"), machine, {"probe": probe})
     assert second.arguments["check"]["ruleOverrides"] == {"minFlangeV": 0.3}
 
@@ -449,3 +474,254 @@ def test_the_recorded_replies_are_the_ones_the_cases_read() -> None:
     assert sorted(document["unfolds"]) == sorted(CASES)
     assert reply_of(document["unfolds"]["bracket-coupon"])["output"]["kModel"] == "K=0.42"
     assert row().k == 0.84
+
+
+def test_other_rules_cannot_pass_without_bed_length_evidence(tmp_path: Path) -> None:
+    """C-11: flatmat runs no rule against the press brake's bed, so a bed that is missing, or shorter than the longest
+    bend line the flat pattern can hold, leaves ``sheet.other_rules`` unknown, the tonnage still in its message."""
+    machine = machine_of(CASES["bracket-coupon"])
+    omitted = results(
+        "bracket-coupon", tmp_path / "omitted", machine=machine.model_copy(update={"bed_length_mm": None})
+    )
+    found = omitted["other_rules"]
+    assert (found.status.value, found.reason) == ("unknown", "limit.missing")
+    assert found.message == (
+        "the bend-length rule didn't run on BRK-0001: it needs bed_length_mm; the largest bend force is 5.2398 kN of "
+        "the press brake's 400 kN"
+    )
+    short = results(
+        "bracket-coupon", tmp_path / "short", machine=machine.model_copy(update={"bed_length_mm": 1.0})
+    )
+    found = short["other_rules"]
+    assert (found.status.value, found.reason) == ("unknown", "measurement.missing")
+    assert found.message.startswith(
+        "the press brake's 1 mm bed is shorter than BRK-0001's 78.9 mm flat diagonal"
+    )
+
+
+def _wider_die(machine: SheetMachine) -> SheetMachine:
+    """``machine`` with its v12 swapped for a wider die of the same name that matches no catalogue die."""
+    wider = machine.dies[0].model_copy(update={"v_mm": 16.0, "shoulder_radius_mm": 1.5})
+    return machine.model_copy(update={"dies": [wider]})
+
+
+@pytest.mark.parametrize("brake", ["fixture", "wider"])
+def test_unmatched_die_cannot_credit_a_rule_using_its_v(tmp_path: Path, brake: str) -> None:
+    """The fixture's own brake, \u00a77's v12 with its 1.5 mm shoulder, and a wider die flatmat lacks both reach flatmat
+    with no tooling, which then takes V from the thickness. The reply is flatmat's real one to that request; the V it
+    judged by is no evidence about the die, so the two V-dependent checks and the tonnage stay unknown, naming the
+    mismatch."""
+    machine = machine_of(CASES["bracket-fixture-brake"])
+    if brake == "wider":
+        machine = _wider_die(machine)
+    found = results("bracket-fixture-brake", tmp_path, machine=machine)
+    for name in ("min_flange", "hole_to_bend"):
+        assert (found[name].status.value, found[name].reason) == ("unknown", "bend.tooling_missing")
+    shown = (
+        "V 12 mm, 88\u00b0, shoulder radius 1.5 mm"
+        if brake == "fixture"
+        else "V 16 mm, 88\u00b0, shoulder radius 1.5 mm"
+    )
+    assert f"the die v12 ({shown}) is no tool of flatmat's catalogue" in found["min_flange"].message
+    other = found["other_rules"]
+    assert other.status.value == "unknown"
+    assert "DFM_TONNAGE doesn't settle the press brake's 400 kN" in other.message
+    assert "largest bend force" not in other.message
+    assert (found["bend_sequence"].status.value, found["bend_sequence"].reason) == (
+        "unknown",
+        "bend.tooling_missing",
+    )
+    assert found["bend_relief"].status.value == "pass"
+
+
+def test_the_catalogue_die_is_a_case_of_its_own_that_reaches_flatmat_as_its_tools() -> None:
+    """The positive case beside the fixture's own brake: with the 1.2 mm shoulder of flatmat's V12, the tools go."""
+    plugin, document = SheetPlugin(), sheet_support.recorded()
+    assert document["unfolds"]["bracket-coupon"]["input"]["check"]["tooling"] == {
+        "punch": "straight_88",
+        "die": "V12",
+    }
+    assert "tooling" not in document["unfolds"]["bracket-fixture-brake"]["input"]["check"]
+    _, second = sheet_support.requests_of(plugin, "bracket-fixture-brake")
+    assert "tooling" not in second["check"]
+
+
+def test_formed_feature_near_a_bend_fails_hole_to_bend(tmp_path: Path) -> None:
+    def formed(unfolded: dict[str, Any]) -> None:
+        unfolded["output"]["check"]["findings"].append(
+            {
+                "code": "DFM_FORM_NEAR_BEND",
+                "severity": "warning",
+                "message": "louver 1.20 mm from the tangent line of bend 1; needs 6.00",
+                "bend": 1,
+                "at": [10.0, 5.0],
+            }
+        )
+
+    found = results("bracket-coupon", tmp_path, measure=altered("bracket-coupon", formed))
+    assert found["hole_to_bend"].status.value == "fail"
+    assert "bend 1" in found["hole_to_bend"].message
+    assert found["hole_to_bend"].report == {"findings": [{"code": "DFM_FORM_NEAR_BEND", "bend": 1}]}
+    assert (found["other_rules"].status.value, found["other_rules"].reason) == ("pass", None)
+    assert "louver" not in found["other_rules"].message
+
+
+def test_an_info_finding_of_a_claimed_rule_goes_in_the_message_and_does_not_fail(tmp_path: Path) -> None:
+    def noted(unfolded: dict[str, Any]) -> None:
+        unfolded["output"]["check"]["findings"].append(
+            {"code": "DFM_FORM_NEAR_BEND", "severity": "info", "message": "a dimple near bend 2", "bend": 2}
+        )
+
+    found = results("bracket-coupon", tmp_path, measure=altered("bracket-coupon", noted))["hole_to_bend"]
+    assert (found.status.value, found.message) == (
+        "pass",
+        "flatmat finds no hole to bend fault in BRK-0001; flatmat notes: a dimple near bend 2",
+    )
+
+
+def _thickness(unfolded: dict[str, Any]) -> None:
+    unfolded["output"]["thickness"] = 1.8
+
+
+def _bend_k(unfolded: dict[str, Any]) -> None:
+    unfolded["output"]["bends"][0]["kFactor"] = 0.44
+
+
+def _no_warnings(unfolded: dict[str, Any]) -> None:
+    del unfolded["output"]["warnings"]
+
+
+def _null_warnings(unfolded: dict[str, Any]) -> None:
+    unfolded["output"]["warnings"] = None
+
+
+@pytest.mark.parametrize(
+    ("change", "unfold"),
+    [
+        (_thickness, ("unknown", "unfold.unproven")),
+        (_bend_k, ("unknown", "unfold.unproven")),
+        (_no_warnings, ("unknown", "measurement.missing")),
+        (_null_warnings, ("unknown", "measurement.missing")),
+    ],
+)
+def test_unfold_evidence_must_match_the_selected_bend_row(
+    tmp_path: Path, change: Any, unfold: tuple[str, str]
+) -> None:
+    """The probe measured 2.0 mm and chose the coupon row's K 0.42; a second unfold of other sheet, of another K, or
+    with no warnings list earns neither a calibrated K nor a cut pair, and never raises."""
+    found, done, plan = ran("bracket-coupon", tmp_path, measure=altered("bracket-coupon", change))
+    assert states(found, ["unfold"]) == [unfold]
+    assert found["k_factor"].status.value != "pass"
+    assert done.outputs == ()
+    sheet = tuple(output for output in plan.outputs if output.process == "sheet")
+    assert outputs_present(sheet, tmp_path).report == {
+        "missing": ["cut/BRK-0001.dxf", "cut/BRK-0001.bends.json"]
+    }
+
+
+def test_the_k_row_is_chosen_by_the_measured_sheet_not_the_authored_one(tmp_path: Path) -> None:
+    authored = part_of("sheet-bracket")
+    parameters = {**(authored.file.parameters or {}), "thickness": 3.0}
+    part = Part(authored.pn, authored.file.model_copy(update={"parameters": parameters}))
+    found = results("bracket-coupon", tmp_path, part=part)
+    assert (
+        found["k_factor"].status.value,
+        found["k_factor"].basis.value if found["k_factor"].basis else None,
+    ) == (
+        "pass",
+        "calibrated",
+    )
+
+
+@pytest.mark.parametrize("diagnostic_dxf", [True, False])
+def test_failed_final_dxf_readback_leaves_the_cut_pair_missing(tmp_path: Path, diagnostic_dxf: bool) -> None:
+    """A good probe, then a second unfold whose DXF readback failed: the provider keeps its output, and its DXF for
+    diagnosis or none past its budget. Neither file of the cut pair is asked for or written."""
+
+    def failed(unfolded: dict[str, Any]) -> None:
+        problem = {"code": "outline-scaled", "message": "the outline is 1.001 times the flat pattern"}
+        unfolded["coverage"] = {
+            "status": "fail",
+            "reason": "the DXF's readback disagrees with the flat pattern",
+        }
+        unfolded["output"]["readback"] = {"agrees": False, "problems": [problem]}
+        if diagnostic_dxf:
+            unfolded["artifacts"] = [{"role": "dxf", "path": "flat/part.dxf"}]
+
+    asked: list[OutputRequest] = []
+
+    def produce_and_note(part: Part, request: OutputRequest) -> bytes:
+        asked.append(request)
+        return produce(part, request)
+
+    found = CASES["bracket-coupon"]
+    part = part_of(found.fixture)
+    parts = {part.pn: part.file}
+    registry = ProcessRegistry.of(SheetPlugin())
+    plan = DispatchPlan(expect("bracket-coupon", SheetPlugin()), planned_outputs(registry, parts))
+    build = BuildContext(
+        altered("bracket-coupon", failed),
+        produce_and_note,
+        machines={"sheet": machine_of(found)},
+        materials={part.pn: material_of(found.fixture)},
+    )
+    done = run_processes(registry, parts, build, tmp_path, plan)
+    assert (asked, done.outputs, done.findings) == ([], (), ())
+    sheet = tuple(output for output in plan.outputs if output.process == "sheet")
+    checked = outputs_present(sheet, tmp_path)
+    assert (checked.status.value, checked.report) == (
+        "fail",
+        {"missing": ["cut/BRK-0001.dxf", "cut/BRK-0001.bends.json"]},
+    )
+
+
+@pytest.mark.parametrize("linked", ["cut", "cut/BRK-0001.bends.json"])
+def test_inline_bends_output_does_not_overwrite_through_a_symlink(tmp_path: Path, linked: str) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = b"another job's bend table\n"
+    for name in ("BRK-0001.bends.json", "BRK-0001.dxf"):
+        (outside / name).write_bytes(sentinel)
+    root = tmp_path / "job"
+    (root / "cut").mkdir(parents=True)
+    if linked == "cut":
+        (root / "cut").rmdir()
+        (root / "cut").symlink_to(outside, target_is_directory=True)
+    else:
+        (root / linked).symlink_to(outside / "BRK-0001.bends.json")
+    found = CASES["bracket-coupon"]
+    part = part_of(found.fixture)
+    parts = {part.pn: part.file}
+    registry = ProcessRegistry.of(SheetPlugin())
+    plan = DispatchPlan(expect("bracket-coupon", SheetPlugin()), planned_outputs(registry, parts))
+    done = run_processes(registry, parts, context("bracket-coupon"), root, plan)
+    assert [(outside / name).read_bytes() for name in ("BRK-0001.bends.json", "BRK-0001.dxf")] == [
+        sentinel
+    ] * 2
+    assert "cut/BRK-0001.bends.json" not in [output.role for output in done.outputs]
+    assert {each.code for each in done.findings} == {"build.path_refused"}
+    sheet = tuple(output for output in plan.outputs if output.process == "sheet")
+    checked = outputs_present(sheet, root)
+    assert checked.status.value == "fail"
+    assert checked.report is not None and "cut/BRK-0001.bends.json" in checked.report["missing"]
+
+
+def test_a_k_table_the_record_holds_is_one_the_hook_takes_whole() -> None:
+    """The record's bound on a row's K table and the hook's on ``kTable`` are one figure, both generated from TypeSpec,
+    so the plugin never truncates a calibration table: a 65-point row is refused, and a 64-point one goes whole."""
+    schemas = resources.files("benchhand_contracts") / "schemas"
+    sheet = json.loads((schemas / "process" / "sheet.schema.json").read_text(encoding="utf-8"))
+    protocol = json.loads((schemas / "provider" / "protocol.schema.json").read_text(encoding="utf-8"))
+    record = sheet["$defs"]["SheetBend"]["properties"]["k_by_r_over_t"]["maxItems"]
+    hook = protocol["$defs"]["CadAppUnfoldInput"]["properties"]["kTable"]["maxItems"]
+    assert record == hook == 64
+    table = {name: value for name, value in sheet_support.COUPON.items() if name != "k"}
+    with pytest.raises(ValidationError):
+        SheetBend.model_validate(
+            {**table, "k_by_r_over_t": [{"r_over_t": n / 8, "k": 0.8} for n in range(65)]}
+        )
+    whole = SheetBend.model_validate(
+        {**table, "k_by_r_over_t": [{"r_over_t": n / 8, "k": 0.8} for n in range(64)]}
+    )
+    found = arguments(part_of("sheet-bracket"), None, None, None, KChoice(whole, "the row"))
+    assert len(found["kTable"]) == 64

@@ -143,7 +143,9 @@ def dispatch(
     """Plans ``parts`` before dispatch, as a build does, then runs the plugins against that plan."""
     expected = expected_set(registry.check_registry(), Record(parts, None), build_list("readback", "fdm.*"))
     plan = DispatchPlan(expected, planned_outputs(registry, parts))
-    return Dispatched(plan, run_processes(registry, parts, context or Kernel().context(), root, plan))
+    root.mkdir(parents=True, exist_ok=True)
+    run = run_processes(registry, parts, context or Kernel().context(), root, plan)
+    return Dispatched(plan, run)
 
 
 def cnc_link_parts() -> dict[str, PartFile]:

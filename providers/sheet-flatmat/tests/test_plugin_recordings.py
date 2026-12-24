@@ -6,7 +6,10 @@
 request the plugin makes for it, must give the reply that ``packages/benchhand-core/tests/process/sheet_unfolds.json``
 holds. The plugin's tests hand the plugin those recorded replies, so this is what holds them to flatmat's own answers.
 A flatmat bump that changes one fails here; ``BENCHHAND_RECORD_UNFOLDS=1`` rewrites the replies, to be read in the diff
-before they are kept. The same file holds the plugin's copy of flatmat's tool catalogue equal to the installed one."""
+before they are kept. The same file holds the plugin's copy of flatmat's tool catalogue equal to the installed one.
+
+The ``zigzag`` case's bend-order search runs to flatmat's 2,000 nodes, about 15 s: it is the real search the plugin's
+``bend.search_limit`` result rests on, and the suite runs in the heavy tier (``test_kit_cases.py``)."""
 
 from __future__ import annotations
 
@@ -19,7 +22,7 @@ from typing import Any
 import pytest
 from conftest import calls
 from flatmat.tooling import DIES, PUNCHES
-from parts import Part, folded, write_step
+from parts import SLOW_SEARCH, Part, folded, write_step
 
 REPO = Path(__file__).resolve().parents[3]
 RECORDED = REPO / "packages/benchhand-core/tests/process/sheet_unfolds.json"
@@ -33,6 +36,8 @@ TOLERANCE = 1e-4
 def _step(name: str, folder: Path) -> str:
     if name == "sharp-bracket":
         return str(write_step(folded(SHARP), folder / "sharp-bracket.step"))
+    if name == "zigzag":
+        return str(write_step(folded(SLOW_SEARCH), folder / "zigzag.step"))
     return str(FIXTURES / name)
 
 

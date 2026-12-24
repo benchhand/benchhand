@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from benchhand_contracts.models.process.sheet_schema import (
@@ -31,9 +31,10 @@ from benchhand_contracts.models.process.sheet_schema import (
     SheetMaterial,
     SheetRules,
 )
+from benchhand_provider import contract
 
 from benchhand_core.process.plugin import MeasureRequest, Part, PartMeasurements
-from benchhand_core.process.sheet.bend_table import row_k, select_bend
+from benchhand_core.process.sheet.bend_table import row_k, select_bend, thickness_steps
 from benchhand_core.process.sheet.tooling import flatmat_names
 
 __all__ = [
@@ -47,6 +48,8 @@ __all__ = [
     "Unfold",
     "arguments",
     "final",
+    "hinted_tools",
+    "judged",
     "k_choice",
     "probe_request",
     "read",
@@ -62,7 +65,12 @@ AIR_RADIUS_PCT = 0.16
 """The air-bent inner radius over the die's V that flatmat's rules assume. A material's sheet table doesn't state it, so
 this is flatmat's own figure for steel, and it only decides whether a bend's radius is one the die gives."""
 SEARCH_NODE_LIMIT = 2000
-"""flatmat's limit on the bend-order search's nodes: a search that ends at it was cut short, not exhausted."""
+"""flatmat's fixed limit on the bend-order search's nodes, which the hook doesn't take: a search that ends at it was
+cut short, not exhausted."""
+OUTPUT_DEFINITION = "CadAppUnfoldOutput"
+K_TOLERANCE = 2e-6
+"""How far a bend's K may lie from the K asked for: the hook rounds each figure to 6 decimal places."""
+K_EXTRAPOLATED = "K_EXTRAPOLATED"
 _STATUSES = frozenset({"pass", "unknown", "fail"})
 _CAMEL_FIELDS = {
     "min_flange_v": "minFlangeV",
@@ -86,13 +94,16 @@ class Unfold:
     status: str
     reason: str | None
     output: Mapping[str, Any] | None
+    inconsistent: str | None = None
+    """Why the result contradicts the probe or the K it was asked for, None when it doesn't."""
 
     @property
     def passed(self) -> bool:
-        """Whether the unfold is a verified one: a pass with an output that has no warning and a DXF that agrees. The
-        host already holds a pass to this, and the plugin doesn't take it on trust."""
+        """Whether the unfold is a verified one: a pass with an output that has no warning, a DXF that agrees, and
+        nothing that contradicts the probe or the K asked for. The host already holds a pass to the first two, and
+        the plugin doesn't take it on trust."""
         output = self.output
-        if self.status != "pass" or output is None or output.get("warnings"):
+        if self.status != "pass" or output is None or output["warnings"] or self.inconsistent is not None:
             return False
         readback = output.get("readback")
         return isinstance(readback, Mapping) and readback.get("agrees") is True
@@ -108,7 +119,9 @@ class KChoice:
 
 
 def read(measured: PartMeasurements, key: str) -> Unfold | None:
-    """The result ``measured`` holds under ``key``, None when it holds none of the hook's shape."""
+    """The result ``measured`` holds under ``key``, None when it holds none of the hook's shape: an ``output`` is read
+    as ``CadAppUnfoldOutput`` reads it, unknown fields dropped, and one that breaks it or holds a number that isn't
+    finite is no result, so a missing or null ``warnings`` is never read as no warnings."""
     found = measured.get(key)
     if not isinstance(found, Mapping):
         return None
@@ -116,29 +129,31 @@ def read(measured: PartMeasurements, key: str) -> Unfold | None:
     if not isinstance(coverage, Mapping) or coverage.get("status") not in _STATUSES:
         return None
     output = found.get("output")
-    if output is not None and not _output_shaped(output):
-        return None
+    if output is not None:
+        output = _received(output)
+        if output is None:
+            return None
     reason = coverage.get("reason")
     return Unfold(coverage["status"], reason if isinstance(reason, str) else None, output)
 
 
-def _number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+def _received(output: Any) -> Mapping[str, Any] | None:
+    """``output`` as the generated ``CadAppUnfoldOutput`` receives it, None when it breaks the definition or holds a
+    number that isn't finite, which a JSON Schema can't refuse."""
+    if not isinstance(output, Mapping):
+        return None
+    kept, violations = contract.receive(OUTPUT_DEFINITION, dict(output))
+    return kept if not violations and _finite(kept) else None
 
 
-def _output_shaped(output: Any) -> bool:
-    """Whether ``output`` holds the figures the plugin reads, each a finite number or a list."""
-    if not isinstance(output, Mapping) or not isinstance(output.get("bends"), list):
-        return False
-    size = output.get("flatSize")
-    return (
-        _number(output.get("thickness"))
-        and output["thickness"] > 0
-        and _number(output.get("flatArea"))
-        and isinstance(size, Mapping)
-        and _number(size.get("x"))
-        and _number(size.get("y"))
-    )
+def _finite(value: Any) -> bool:
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, Mapping):
+        return all(_finite(each) for each in value.values())
+    if isinstance(value, list):
+        return all(_finite(each) for each in value)
+    return True
 
 
 def final(measured: PartMeasurements) -> Unfold | None:
@@ -148,6 +163,56 @@ def final(measured: PartMeasurements) -> Unfold | None:
     if probe is None or probe.output is None:
         return probe
     return read(measured, UNFOLD)
+
+
+def judged(unfolded: Unfold, probe_thickness: float, choice: KChoice) -> Unfold:
+    """``unfolded``, the second round's, marked ``inconsistent`` when it contradicts the probe the K was chosen by: a
+    thickness that keys to another step of the bend table than the probe's, or a bend developed with another K
+    than the one ``choice`` asked for."""
+    output = unfolded.output
+    if output is None:
+        return unfolded
+    why = _thickness_differs(output["thickness"], probe_thickness) or _k_differs(output, choice.row)
+    return unfolded if why is None else replace(unfolded, inconsistent=why)
+
+
+def _thickness_differs(measured: float, probe: float) -> str | None:
+    try:
+        same = thickness_steps(measured) == thickness_steps(probe)
+    except ValueError:
+        same = False
+    if same:
+        return None
+    return f"the unfold measured {measured:g} mm sheet and the probe that chose its K {probe:g} mm"
+
+
+def _k_differs(output: Mapping[str, Any], row: SheetBend | None) -> str | None:
+    """Why a bend's K isn't the row's, None when each is; DIN 6935's K is flatmat's own and not checked here."""
+    if row is None:
+        return None
+    found = row_k(row)
+    warned = any(each["code"] == K_EXTRAPOLATED for each in output["warnings"])
+    for bend in output["bends"]:
+        if found.scalar is not None:
+            wanted: float | None = found.scalar
+        else:
+            wanted = _table_k(sorted(found.by_r_over_t), bend["innerRadius"] / output["thickness"])
+        if wanted is None and warned:
+            continue
+        if wanted is None or abs(bend["kFactor"] - wanted) > K_TOLERANCE:
+            asked = "none on the row's table" if wanted is None else f"{wanted:g}"
+            return f"bend {bend.get('id', '?')} was developed with K {bend['kFactor']:g}, and the row asks {asked}"
+    return None
+
+
+def _table_k(rows: Sequence[tuple[float, float]], r_over_t: float) -> float | None:
+    """K at ``r_over_t`` on the table, linear between rows as flatmat takes it; None outside the table."""
+    if not rows or r_over_t < rows[0][0] or r_over_t > rows[-1][0]:
+        return None
+    for (r0, k0), (r1, k1) in zip(rows, rows[1:], strict=False):
+        if r0 <= r_over_t <= r1:
+            return k0 + (k1 - k0) * (r_over_t - r0) / (r1 - r0)
+    return rows[-1][1]
 
 
 def probe_request() -> MeasureRequest:
@@ -198,12 +263,16 @@ def _tool(found: Sequence[Any], name: str) -> Any:
     return next((each for each in found if each.name == name), None)
 
 
+def hinted_tools(machine: SheetMachine | None, hints: SheetHints | None) -> tuple[Any, Any]:
+    """The machine's punch and die the hints name, each None when the machine has none of that name."""
+    if machine is None or hints is None:
+        return None, None
+    return _tool(machine.punches, hints.punch), _tool(machine.dies, hints.die)
+
+
 def tools_of(machine: SheetMachine | None, hints: SheetHints | None) -> tuple[str, str] | None:
     """The catalogue names of the hinted punch and die of ``machine``, None when either is missing or isn't one."""
-    if machine is None or hints is None:
-        return None
-    punch = _tool(machine.punches, hints.punch)
-    die = _tool(machine.dies, hints.die)
+    punch, die = hinted_tools(machine, hints)
     return None if punch is None or die is None else flatmat_names(punch, die)
 
 

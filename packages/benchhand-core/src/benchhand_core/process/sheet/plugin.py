@@ -7,11 +7,13 @@
 It expects the seven ``sheet.*`` checks of every sheet part, plans ``cut/<PN>.dxf`` and ``cut/<PN>.bends.json``
 before dispatch, and measures through the ``sheet-flatmat`` provider in two rounds (:mod:`benchhand_core.process.sheet.unfold`):
 a DIN 6935 unfold for the thickness, then the unfold with the bend table's K, the tools and the rules. It gives the
-DXF as a request of the provider's hook, writes the bend document itself from what the unfold measured, and gives BOM
-columns and a report section. No check of the plugin establishes a quantity, so a requirement that names one of them
-has no quantity to be verified by (:mod:`benchhand_core.project.checks.requirements`).
+DXF as the ``dxf`` artifact of that second unfold, which the provider's host verified, named by its measurement key;
+it writes the bend document itself from what the unfold measured, and gives BOM columns and a report section. Neither
+file comes from an unfold that isn't a verified pass. No check of the plugin establishes a quantity, so a requirement
+that names one of them has no quantity to be verified by (:mod:`benchhand_core.project.checks.requirements`).
 
-``node_limit`` is flatmat's limit on the bend-order search: a search that ends at it was cut short."""
+The bend-order search's node limit is flatmat's own, 2,000 nodes, which the hook doesn't take: a search that ends at
+it was cut short."""
 
 from __future__ import annotations
 
@@ -71,7 +73,6 @@ class SheetPlugin:
     hints_model: type[BaseModel] = SheetHints
     builtin_materials: Mapping[str, BaseModel] = field(default_factory=lambda: dict(BUILTIN_MATERIALS))
     establishes: Mapping[str, Sequence[str]] = field(default_factory=dict)
-    node_limit: int = flat.SEARCH_NODE_LIMIT
 
     def expected(self, part: Part) -> Sequence[str]:
         return [name for name, _ in _CHECKS]
@@ -113,6 +114,8 @@ class SheetPlugin:
         probe = flat.read(measured, flat.PROBE)
         thickness = probe.output["thickness"] if probe is not None and probe.output is not None else None
         choice = None if thickness is None else self._choice(part, machine, thickness)
+        if unfolded is not None and thickness is not None and choice is not None:
+            unfolded = flat.judged(unfolded, thickness, choice)
         return checks.Inputs(
             part,
             _typed(material, SheetMaterial),
@@ -120,7 +123,6 @@ class SheetPlugin:
             _hints(part),
             unfolded,
             choice,
-            self.node_limit,
         )
 
     def check(
@@ -132,13 +134,21 @@ class SheetPlugin:
     def outputs(
         self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
     ) -> Sequence[OutputRequest]:
+        """The cut pair, only from a verified second unfold: its DXF is that call's own ``dxf`` artifact, which the
+        request names by the measurement's key, never a new call's, and the bend document is written from that
+        call's bends. An unfold that isn't a pass, such as one whose readback failed and that kept its DXF for
+        diagnosis, gives neither, so ``outputs_present`` reports both missing."""
         inputs = self._inputs(part, material, machine, measured)
         unfolded = inputs.unfold
-        if unfolded is None or unfolded.output is None or inputs.choice is None:
+        if unfolded is None or unfolded.output is None or not unfolded.passed or inputs.choice is None:
             return []
-        found = flat.arguments(part, inputs.material, inputs.machine, inputs.hints, inputs.choice)
         return [
-            OutputRequest(dxf_role(part.pn), flat.OPERATION, {"artifact": "dxf", **found}, flat.PROVIDER),
+            OutputRequest(
+                dxf_role(part.pn),
+                flat.OPERATION,
+                {"artifact": "dxf", "measurement": flat.UNFOLD},
+                flat.PROVIDER,
+            ),
             OutputRequest(
                 bends_role(part.pn),
                 flat.OPERATION,

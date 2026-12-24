@@ -18,7 +18,7 @@ Relationships in diagram 1:
 | SheetMachine | composition via `dies` | SheetDie | 1..* |
 | SheetRules | composition via `source` | SheetSource | 1 |
 | SheetMachine | composition via `rules` | SheetRules | 0..1 |
-| SheetBend | composition via `k_by_r_over_t` | SheetKPoint | 0..* |
+| SheetBend | composition via `k_by_r_over_t` | SheetKPoint | 0..64 |
 | SheetBend | composition via `source` | SheetSource | 1 |
 | SheetMachine | composition via `bends` | SheetBend | 0..* |
 | MachineLibraryEntry (config/machine-library) | inheritance (the source is the parent) | SheetMachine | — |
@@ -51,7 +51,7 @@ One row of a press brake's bend table: the material, the thickness to 0.01 mm, t
 | `die` | `SheetToolName` | yes | The die, by its name in the entry |
 | `convention` | `SheetConvention = ansi\|din` | yes |  |
 | `k` | `number` | no | A scalar K, or for a din row k. Its range follows the convention: ansi from 0 to 1, din from 0 to 2 |
-| `k_by_r_over_t` | `SheetKPoint[1..*]` | no | K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t |
+| `k_by_r_over_t` | `SheetKPoint[1..64]` | no | K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t; at most 64 points, the most a cad-app/unfold kTable takes |
 | `source` | `SheetSource` | yes |  |
 
 ### `SheetKPoint`

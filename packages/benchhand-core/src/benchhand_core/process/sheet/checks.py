@@ -18,6 +18,7 @@ when its rule is there."""
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -39,7 +40,8 @@ from benchhand_contracts.models.process.sheet_schema import (
 from benchhand_core.checks.mass import LIMIT_MISSING, MEASUREMENT_MISSING
 from benchhand_core.process.outcome import MACHINE_MISSING, Step, finish, ok, unknown
 from benchhand_core.process.plugin import Part
-from benchhand_core.process.sheet.unfold import KChoice, Unfold
+from benchhand_core.process.sheet.tooling import mismatches
+from benchhand_core.process.sheet.unfold import SEARCH_NODE_LIMIT, KChoice, Unfold, hinted_tools, tools_of
 
 __all__ = [
     "BEND_RELIEF",
@@ -86,7 +88,7 @@ _RULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     # check: flatmat's finding codes, and the machine's rule figures that bound them
     MIN_FLANGE: (("DFM_FLANGE_TOO_SHORT",), ("min_flange_v", "min_flange_t", "flange_fraction")),
     HOLE_TO_BEND: (
-        ("DFM_HOLE_NEAR_BEND", "DFM_CUT_IN_BEND_ZONE"),
+        ("DFM_HOLE_NEAR_BEND", "DFM_CUT_IN_BEND_ZONE", "DFM_FORM_NEAR_BEND"),
         ("hole_to_bend_t", "hole_to_bend_v"),
     ),
     BEND_RELIEF: (
@@ -95,6 +97,13 @@ _RULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
 }
 _CLAIMED = frozenset(code for codes, _ in _RULES.values() for code in codes) | {TOOL_COLLISION}
+_V_CODES = frozenset(
+    {"DFM_FLANGE_TOO_SHORT", "DFM_HOLE_NEAR_BEND", "DFM_TONNAGE", "DFM_RADIUS_NOT_AIR_BENDABLE"}
+)
+"""flatmat's findings judged by the die's V, which flatmat takes from the thickness when it isn't given the tools."""
+_V_TOLERANCE = 1e-6
+_BED_MARGIN = 1e-6
+"""The flat size is rounded to 6 decimal places, so its diagonal is taken this much longer."""
 _NEEDS = {
     "check.maxForceKn": "max_force_kn",
     "check.tooling": "a punch and a die that flatmat's catalogue holds",
@@ -105,8 +114,7 @@ _NEEDS = {
 @dataclass(frozen=True)
 class Inputs:
     """What a check reads: the ``part``, its resolved ``material`` and ``machine``, its ``hints``, the ``unfold`` the
-    checks judge (None when a result is missing), how the K was ``choice``-d, and the ``node_limit`` at which flatmat's
-    bend-order search is cut short."""
+    checks judge (None when a result is missing), and how the K was ``choice``-d."""
 
     part: Part
     material: SheetMaterial | None
@@ -114,7 +122,6 @@ class Inputs:
     hints: SheetHints | None
     unfold: Unfold | None
     choice: KChoice | None
-    node_limit: int
 
     @property
     def block(self) -> Mapping[str, Any] | None:
@@ -173,6 +180,9 @@ def unfold_check(i: Inputs) -> CheckResult:
             f"{pn} isn't unfolded: the sheet provider is too old for the K and checks the plugin asks for"
         )
         return finish(pn, UNFOLD, [unknown(message, PROVIDER_OUTDATED)])
+    if unfolded.inconsistent is not None:
+        message = f"{pn}'s unfold isn't verified: {unfolded.inconsistent}"
+        return finish(pn, UNFOLD, [unknown(message, UNFOLD_UNPROVEN)])
     if not unfolded.passed or output is None:
         codes = ", ".join(each["code"] for each in (output or {}).get("warnings", ())) or "none"
         message = f"{pn}'s unfold isn't verified (status {unfolded.status}; flatmat's warnings: {codes})"
@@ -240,26 +250,67 @@ def _basis(i: Inputs, figures: Sequence[str]) -> CheckResultBasis:
 
 
 def _rule(i: Inputs, check: str) -> CheckResult:
+    """A rule check: a warning of its codes fails naming the bend, an info goes in the message. A finding judged by a
+    V flatmat took from the thickness, not the die, is no evidence either way, so the check is then unknown unless a
+    finding V doesn't decide fails it."""
     codes, figures = _RULES[check]
     if (gated := _gate(i, check) or _no_block(i, check)) is not None:
         return gated
     block = i.block or {}
     basis = _basis(i, figures)
     pn = i.part.pn
-    skipped = [each for each in block["notRun"] if each["code"] in codes]
     found = _findings(block, codes)
-    if found:
-        messages = _unique([_named(each) for each in found])
+    notes = _notes(found)
+    judged = any(code in _V_CODES for code in codes)
+    unheld = _v_unheld(i, block, f"{check} isn't judged for {pn}: ", notes, basis) if judged else None
+    failing = [
+        each
+        for each in found
+        if each["severity"] != "info" and (unheld is None or each["code"] not in _V_CODES)
+    ]
+    if failing:
+        messages = _unique([_named(each) for each in failing])
         report: dict[str, object] = {
-            "findings": [{"code": each["code"], "bend": each.get("bend")} for each in found]
+            "findings": [{"code": each["code"], "bend": each.get("bend")} for each in failing]
         }
         return finish(pn, check, [Step(CheckResultStatus.fail, "; ".join(messages), basis)], report)
+    if unheld is not None:
+        return finish(pn, check, [unheld])
+    skipped = [each for each in block["notRun"] if each["code"] in codes]
     if skipped:
-        message = f"flatmat didn't run {', '.join(each['code'] for each in skipped)} on {pn}"
+        message = f"flatmat didn't run {', '.join(each['code'] for each in skipped)} on {pn}{notes}"
         return finish(pn, check, [unknown(message, MEASUREMENT_MISSING, basis)])
-    return finish(
-        pn, check, [ok(f"flatmat finds no {check.split('.')[1].replace('_', ' ')} fault in {pn}", basis)]
-    )
+    name = check.split(".")[1].replace("_", " ")
+    return finish(pn, check, [ok(f"flatmat finds no {name} fault in {pn}{notes}", basis)])
+
+
+def _notes(found: Sequence[Mapping[str, Any]]) -> str:
+    """flatmat's info findings, for the message: only a warning fails (design-v8.7 §6, Limits and basis)."""
+    infos = _unique([_named(each) for each in found if each["severity"] == "info"])
+    return f"; flatmat notes: {'; '.join(infos)}" if infos else ""
+
+
+def _v_unheld(
+    i: Inputs, block: Mapping[str, Any], lead: str = "", tail: str = "", basis: CheckResultBasis | None = None
+) -> Step | None:
+    """The ``unknown`` step, its message ``lead`` and ``tail`` round the reason, when the V flatmat judged by isn't the
+    selected die's: no press brake, no hints, tools flatmat wasn't given, or a V in the reply that isn't the die's.
+    None when it is the die's."""
+    estimated = f"so flatmat judged by a V of {block['dieV']:g} mm it took from the thickness"
+    if i.machine is None:
+        return unknown(f"{lead}the project has no press brake, {estimated}{tail}", MACHINE_MISSING, basis)
+    if i.hints is None:
+        message = f"{lead}the part has no [hints.sheet] naming its die, {estimated}{tail}"
+        return unknown(message, HINTS_MISSING, basis)
+    if tools_of(i.machine, i.hints) is None:
+        return unknown(f"{lead}{_why_no_plan(i)}, {estimated}, not the die's{tail}", TOOLING_MISSING, basis)
+    _, die = hinted_tools(i.machine, i.hints)
+    used = [block["dieV"], *(each["dieV"] for each in block["bends"])]
+    if all(abs(each - die.v_mm) <= _V_TOLERANCE for each in used):
+        return None
+    shown = ", ".join(_unique([f"{each:g}" for each in used]))
+    message = f"{lead}flatmat judged by a V of {shown} mm, not the die {die.name}'s {die.v_mm:g} mm{tail}"
+    return unknown(message, TOOLING_MISSING, basis)
 
 
 def min_flange(i: Inputs) -> CheckResult:
@@ -307,7 +358,7 @@ def _sequence_step(i: Inputs, plan: Mapping[str, Any]) -> tuple[Step, dict[str, 
         return unknown(message, SEQUENCE_UNPROVEN), report
     collisions = [_collision_text(each) for each in plan["collisions"]]
     report["collisions"] = list(plan["collisions"])
-    if plan["nodes"] >= i.node_limit:
+    if plan["nodes"] >= SEARCH_NODE_LIMIT:
         message = (
             f"flatmat's search stopped at {plan['nodes']} nodes without an order, so none isn't ruled out"
         )
@@ -342,13 +393,25 @@ def _why_no_plan(i: Inputs) -> str:
         return "the project has no press brake"
     if i.hints is None:
         return "the part has no [hints.sheet] naming its punch and die"
-    return f"the punch {i.hints.punch} and die {i.hints.die} aren't tools flatmat's catalogue holds"
+    punch, die = hinted_tools(i.machine, i.hints)
+    missing = [
+        f"the press brake has no {kind} {name}"
+        for kind, name, tool in (("punch", i.hints.punch, punch), ("die", i.hints.die, die))
+        if tool is None
+    ]
+    if missing or punch is None or die is None:
+        return " and ".join(missing)
+    return " and ".join(mismatches(punch, die))
 
 
 def _rule_steps(i: Inputs, block: Mapping[str, Any]) -> list[Step]:
+    """A step per finding the other checks don't claim and per rule flatmat didn't run. A finding judged by a V that
+    isn't the die's is left out, and the tonnage against the press brake's capacity is then unknown."""
+    force = i.machine.max_force_kn if i.machine is not None else None
+    unheld = _v_unheld(i, block, f"DFM_TONNAGE doesn't settle the press brake's {force or 0:g} kN: ")
     steps: list[Step] = []
     for each in block["findings"]:
-        if each["code"] in _CLAIMED:
+        if each["code"] in _CLAIMED or (unheld is not None and each["code"] in _V_CODES):
             continue
         status = CheckResultStatus.warn if each["severity"] == "info" else CheckResultStatus.fail
         steps.append(Step(status, _named(each), _other_basis(i)))
@@ -356,7 +419,29 @@ def _rule_steps(i: Inputs, block: Mapping[str, Any]) -> list[Step]:
         if each["code"] == TOOL_COLLISION:
             continue
         steps.append(_not_run(each))
+    if unheld is not None and force is not None:
+        steps.append(unheld)
     return steps
+
+
+def _bed_step(i: Inputs) -> Step | None:
+    """The bend-length rule against the press brake's ``bed_length_mm``, which flatmat doesn't run: unknown naming the
+    field when it is missing, unknown when the bed is shorter than the flat pattern's diagonal, the longest a bend line
+    in it can be, since no bend line's own length is measured, and a pass when every bend line fits the bed."""
+    if i.machine is None:
+        return None
+    pn, bed = i.part.pn, i.machine.bed_length_mm
+    if bed is None:
+        return unknown(f"the bend-length rule didn't run on {pn}: it needs bed_length_mm", LIMIT_MISSING)
+    size = _output(i)["flatSize"]
+    reach = math.hypot(size["x"], size["y"]) + _BED_MARGIN
+    if bed >= reach:
+        return ok(f"every bend line fits the press brake's {bed:g} mm bed", CheckResultBasis.machine)
+    message = (
+        f"the press brake's {bed:g} mm bed is shorter than {pn}'s {reach:.1f} mm flat diagonal, and no bend line's "
+        "length is measured against it"
+    )
+    return unknown(message, MEASUREMENT_MISSING)
 
 
 def _not_run(found: Mapping[str, Any]) -> Step:
@@ -376,17 +461,24 @@ def _other_basis(i: Inputs) -> CheckResultBasis:
     return CheckResultBasis.machine if held else CheckResultBasis.generic
 
 
-def _tonnage_text(i: Inputs, block: Mapping[str, Any]) -> str:
+def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
+    """The tonnage flatmat judged, as a pass to show beside the other steps: None when it isn't a judgement of the
+    press brake's capacity, as when the rule didn't run, found a fault, or used a V that isn't the die's."""
     forces = [each["forceKn"] for each in block["bends"]]
-    limit = i.machine.max_force_kn if i.machine is not None else None
-    if not forces or limit is None:
-        return "flatmat's other rules find no fault"
-    return f"the largest bend force is {max(forces):g} kN of the press brake's {limit:g} kN, and flatmat's other rules find no fault"
+    machine = i.machine
+    judged = {each["code"] for each in (*block["findings"], *block["notRun"])}
+    if not forces or machine is None or machine.max_force_kn is None or "DFM_TONNAGE" in judged:
+        return None
+    if _v_unheld(i, block) is not None:
+        return None
+    message = f"the largest bend force is {max(forces):g} kN of the press brake's {machine.max_force_kn:g} kN"
+    return ok(message, CheckResultBasis.machine)
 
 
 def other_rules(i: Inputs) -> CheckResult:
-    """Judge flatmat's remaining rules, tonnage against the press brake's ``max_force_kn`` among them: a finding fails,
-    an advisory warns, and a rule that lacked its input is unknown naming it."""
+    """Judge flatmat's remaining rules, tonnage against the press brake's ``max_force_kn`` and the bend length against
+    its ``bed_length_mm`` among them: a finding fails, an advisory warns, and a rule that lacked its input is unknown
+    naming it [C-11]. The tonnage and the bed that were judged stay in the message whatever the result."""
     pn = i.part.pn
     if (gated := _gate(i, OTHER_RULES) or _no_block(i, OTHER_RULES)) is not None:
         return gated
@@ -396,6 +488,9 @@ def other_rules(i: Inputs) -> CheckResult:
         steps.append(
             unknown(f"the project has no press brake, so {pn}'s tonnage isn't judged", MACHINE_MISSING)
         )
+    judged = [step for step in (_tonnage_step(i, block), _bed_step(i)) if step is not None]
+    steps += [step for step in judged if step.status is not CheckResultStatus.pass_]
+    passes = [step for step in judged if step.status is CheckResultStatus.pass_]
     if not steps:
-        steps.append(ok(_tonnage_text(i, block), _other_basis(i)))
-    return finish(pn, OTHER_RULES, steps)
+        passes.append(ok("flatmat's other rules find no fault", _other_basis(i)))
+    return finish(pn, OTHER_RULES, [*steps, *passes])

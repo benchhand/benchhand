@@ -219,9 +219,10 @@
           "maximum": 2
         },
         "k_by_r_over_t": {
-          "description": "K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t",
+          "description": "K by the inner radius over the thickness, each point in the row's convention, with distinct r_over_t; at most 64 points, the most a cad-app/unfold kTable takes",
           "type": "array",
           "minItems": 1,
+          "maxItems": 64,
           "items": {
             "$ref": "#/$defs/process.sheet.SheetKPoint"
           }

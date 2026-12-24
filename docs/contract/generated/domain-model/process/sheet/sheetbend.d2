@@ -14,7 +14,7 @@ direction: right
     "die": "SheetToolName" { constraint: "req" }
     "convention": "SheetConvention = ansi|din" { constraint: "req" }
     "k": "number"
-    "k_by_r_over_t": "SheetKPoint[1..*]"
+    "k_by_r_over_t": "SheetKPoint[1..64]"
     "source": "SheetSource" { constraint: "req" }
   }
   "process_sheet__SheetKPoint": {
@@ -155,7 +155,7 @@ direction: right
 "process_sheet__SheetMachine"."dies" -> "process_sheet__SheetDie": "dies [1..*]" { class: composition }
 "process_sheet__SheetRules"."source" -> "process_sheet__SheetSource": "source [1]" { class: composition }
 "process_sheet__SheetMachine"."rules" -> "process_sheet__SheetRules": "rules [0..1]" { class: composition }
-"aggregate__process_sheet__SheetBend"."process_sheet__SheetBend"."k_by_r_over_t" -> "aggregate__process_sheet__SheetBend"."process_sheet__SheetKPoint": "k_by_r_over_t [0..*]" { class: composition }
+"aggregate__process_sheet__SheetBend"."process_sheet__SheetBend"."k_by_r_over_t" -> "aggregate__process_sheet__SheetBend"."process_sheet__SheetKPoint": "k_by_r_over_t [0..64]" { class: composition }
 "aggregate__process_sheet__SheetBend"."process_sheet__SheetBend"."source" -> "process_sheet__SheetSource": "source [1]" { class: composition }
 "process_sheet__SheetMachine"."bends" -> "aggregate__process_sheet__SheetBend"."process_sheet__SheetBend": "bends [0..*]" { class: composition }
 "process_sheet__SheetMachineFields"."punches" -> "process_sheet__SheetPunch": "punches [1..*]" { class: composition }

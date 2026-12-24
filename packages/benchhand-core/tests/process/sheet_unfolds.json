@@ -312,6 +312,296 @@
      ]
     }
    }
+  },
+  "zigzag": {
+   "input": {
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 3,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 4,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 5,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 6,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 7,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 8,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 9,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 10,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 11,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 12,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 13,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 14,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 15,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 16,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 17,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 18,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 19,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 20,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 21,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 22,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 23,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 24,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      }
+     ],
+     "flatArea": 22997.079392,
+     "flatSize": {
+      "x": 574.926985,
+      "y": 40.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 1.5,
+     "warnings": []
+    }
+   }
   }
  },
  "unfolds": {
@@ -755,6 +1045,109 @@
       "y": 30.0
      },
      "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 2.0,
+     "warnings": []
+    }
+   },
+   "step": "BRK-0001.step"
+  },
+  "bracket-fixture-brake": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0
+    },
+    "kFactor": 0.42
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 4.461062,
+       "bendDeduction": 3.538938,
+       "direction": "up",
+       "id": 2,
+       "innerRadius": 2.0,
+       "kFactor": 0.42,
+       "kind": "bend",
+       "outsideSetback": 4.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         40.0,
+         20.0
+        ],
+        "forceKn": 5.2398,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         20.0,
+         40.0
+        ],
+        "forceKn": 5.2398,
+        "id": 2,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [],
+      "material": "dc01",
+      "notRun": [
+       {
+        "code": "DFM_TOOL_ANGLE",
+        "needs": "check.tooling"
+       },
+       {
+        "code": "DFM_TOOL_LENGTH",
+        "needs": "check.tooling"
+       },
+       {
+        "code": "DFM_TOOL_COLLISION",
+        "needs": "check.sequence"
+       }
+      ]
+     },
+     "flatArea": 2027.622991,
+     "flatSize": {
+      "x": 72.922123,
+      "y": 30.0
+     },
+     "kModel": "K=0.42",
      "readback": {
       "agrees": true,
       "problems": []
@@ -1600,6 +1993,993 @@
     }
    },
    "step": "BRK-0001.step"
+  },
+  "zigzag": {
+   "input": {
+    "check": {
+     "material": {
+      "airRadiusPct": 0.16,
+      "hemAllowed": true,
+      "minROverT": 0.5,
+      "minROverTAlongGrain": 1.0,
+      "name": "dc01",
+      "rmMpa": 410.0
+     },
+     "maxForceKn": 400.0,
+     "sequence": true,
+     "tooling": {
+      "die": "V12",
+      "punch": "straight_88"
+     }
+    },
+    "kStandard": "din6935"
+   },
+   "reply": {
+    "coverage": {
+     "status": "pass"
+    },
+    "output": {
+     "bends": [
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 1,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 2,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 3,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 4,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 5,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 6,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 7,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 8,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 9,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 10,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 11,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 12,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 13,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 14,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 15,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 16,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 17,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 18,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 19,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 20,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 21,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 22,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "up",
+       "id": 23,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      },
+      {
+       "angle": 90.0,
+       "bendAllowance": 3.121958,
+       "bendDeduction": 2.878042,
+       "direction": "down",
+       "id": 24,
+       "innerRadius": 1.5,
+       "kFactor": 0.325,
+       "kind": "bend",
+       "outsideSetback": 3.0
+      }
+     ],
+     "check": {
+      "bends": [
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         23.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 1,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 2,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 3,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 4,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 5,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 6,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 7,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 8,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 9,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 10,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 11,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 12,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 13,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 14,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 15,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 16,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 17,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 18,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 19,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 20,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 21,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 22,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         26.0
+        ],
+        "forceKn": 4.3665,
+        "id": 23,
+        "minFlange": 8.4
+       },
+       {
+        "airRadius": 1.92,
+        "dieV": 12.0,
+        "flanges": [
+         26.0,
+         23.0
+        ],
+        "forceKn": 4.3665,
+        "id": 24,
+        "minFlange": 8.4
+       }
+      ],
+      "dieV": 12.0,
+      "findings": [
+       {
+        "at": [
+         21.561,
+         0.0
+        ],
+        "bend": 1,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 1 and 3 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         44.6829,
+         0.0
+        ],
+        "bend": 2,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 2 and 4 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         67.8049,
+         0.0
+        ],
+        "bend": 3,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 3 and 5 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         90.9269,
+         0.0
+        ],
+        "bend": 4,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 4 and 6 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         114.0488,
+         0.0
+        ],
+        "bend": 5,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 5 and 7 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         137.1708,
+         0.0
+        ],
+        "bend": 6,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 6 and 8 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         160.2927,
+         0.0
+        ],
+        "bend": 7,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 7 and 9 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         183.4147,
+         0.0
+        ],
+        "bend": 8,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 8 and 10 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         206.5366,
+         0.0
+        ],
+        "bend": 9,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 9 and 11 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         229.6586,
+         0.0
+        ],
+        "bend": 10,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 10 and 12 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         252.7806,
+         0.0
+        ],
+        "bend": 11,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 11 and 13 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         275.9025,
+         0.0
+        ],
+        "bend": 12,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 12 and 14 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         299.0245,
+         0.0
+        ],
+        "bend": 13,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 13 and 15 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         322.1464,
+         0.0
+        ],
+        "bend": 14,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 14 and 16 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         345.2684,
+         0.0
+        ],
+        "bend": 15,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 15 and 17 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         368.3903,
+         0.0
+        ],
+        "bend": 16,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 16 and 18 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         391.5123,
+         0.0
+        ],
+        "bend": 17,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 17 and 19 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         414.6343,
+         0.0
+        ],
+        "bend": 18,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 18 and 20 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         437.7562,
+         0.0
+        ],
+        "bend": 19,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 19 and 21 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         460.8782,
+         0.0
+        ],
+        "bend": 20,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 20 and 22 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         484.0001,
+         0.0
+        ],
+        "bend": 21,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 21 and 23 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         507.1221,
+         0.0
+        ],
+        "bend": 22,
+        "code": "DFM_U_CHANNEL",
+        "message": "bends 22 and 24 form a U: base 49.1 mm < 2 \u00d7 flange 26.0 mm (gooseneck punch?)",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         379.951,
+         20.0
+        ],
+        "bend": 13,
+        "code": "DFM_TOOL_COLLISION",
+        "message": "bend 13 after bends 14: the part hits the lower beam at 5\u00b0",
+        "severity": "warning"
+       },
+       {
+        "at": [
+         148.732,
+         20.0
+        ],
+        "bend": 14,
+        "code": "DFM_TOOL_COLLISION",
+        "message": "bend 14 after bends 13: the part hits the lower beam at 5\u00b0",
+        "severity": "warning"
+       }
+      ],
+      "material": "dc01",
+      "notRun": [],
+      "sequence": {
+       "collisions": [
+        {
+         "angleDeg": 4.736842,
+         "at": [
+          379.951,
+          20.0
+         ],
+         "bend": 13,
+         "done": [
+          14
+         ],
+         "tool": "beam"
+        },
+        {
+         "angleDeg": 4.736842,
+         "at": [
+          148.732,
+          20.0
+         ],
+         "bend": 14,
+         "done": [
+          13
+         ],
+         "tool": "beam"
+        }
+       ],
+       "feasible": false,
+       "nodes": 2000,
+       "order": [
+        24,
+        1,
+        23,
+        2,
+        22,
+        3,
+        21,
+        4,
+        20,
+        5,
+        19,
+        6,
+        18,
+        7,
+        17,
+        8,
+        16,
+        9,
+        10,
+        11,
+        15,
+        12
+       ],
+       "steps": [
+        {
+         "bend": 24,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 1,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 23,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 2,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 22,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 3,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 21,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 4,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 20,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 5,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 19,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 6,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 18,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 7,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 17,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 8,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 16,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 9,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 10,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 11,
+         "flip": true,
+         "turned": false
+        },
+        {
+         "bend": 15,
+         "flip": false,
+         "turned": false
+        },
+        {
+         "bend": 12,
+         "flip": true,
+         "turned": false
+        }
+       ],
+       "unchecked": []
+      }
+     },
+     "flatArea": 22997.079392,
+     "flatSize": {
+      "x": 574.926985,
+      "y": 40.0
+     },
+     "kModel": "DIN 6935",
+     "readback": {
+      "agrees": true,
+      "problems": []
+     },
+     "thickness": 1.5,
+     "warnings": []
+    }
+   },
+   "step": "zigzag"
   }
  }
 }
