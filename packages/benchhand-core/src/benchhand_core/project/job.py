@@ -256,11 +256,13 @@ def write_receipt(
     checks_sha256: str,
     expected: Sequence[tuple[str, str]] = (),
     outputs: Sequence[Mapping[str, object]] = (),
+    parts: Sequence[Mapping[str, object]] = (),
 ) -> Path | Finding:
     """Publish ``receipt.json`` in the job directory, create-only: the job's id and its project's, the sha256 of the
     ``checks.json`` bytes the build published, the recipe's version commit and the sha256 of each staged input by
-    name, the build's ``expected`` (check, subject) pairs and its ``outputs``, each a ``ReceiptOutput``
-    (``store/receipt``). Gives its path, or ``build.path_refused`` when the job's folder is no longer the directory
+    name, the build's ``expected`` (check, subject) pairs, its ``outputs``, each a ``ReceiptOutput``, and its
+    ``parts``, each a ``ReceiptPart`` (``store/receipt``). The JSON keeps each number's type and sign, ``3.0`` and
+    ``-0.0`` as written, so a part row's key document reads back with its key. Gives its path, or ``build.path_refused`` when the job's folder is no longer the directory
     the job made, so nothing is written through a replacement. A receipt the job holds already raises
     ``FileExistsError``."""
     receipt = BuildReceipt.model_validate(
@@ -274,9 +276,11 @@ def write_receipt(
             },
             "expected": [{"check": check, "subject": subject} for check, subject in expected],
             "outputs": [dict(each) for each in outputs],
+            "parts": [dict(each) for each in parts],
         }
     )
-    data = json.dumps(receipt.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode() + b"\n"
+    dumped = receipt.model_dump(mode="json", by_alias=True, exclude_none=True)
+    data = json.dumps(dumped, sort_keys=True, separators=(",", ":"), allow_nan=False).encode() + b"\n"
     published = publish_in_job(job, RECEIPT_FILE, data)
     return published if isinstance(published, Finding) else job.folder / RECEIPT_FILE
 
@@ -424,6 +428,7 @@ def _recipe_refusal(manifest: VersionManifest, commit: pygit2.Oid) -> Finding | 
         },
         "expected": [],
         "outputs": [],
+        "parts": [],
     }
     found = violations(_RECEIPT, recipe)
     if not found:

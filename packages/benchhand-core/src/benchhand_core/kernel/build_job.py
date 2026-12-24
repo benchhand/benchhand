@@ -26,6 +26,12 @@ bhn-ni4ib.8).
    part's stays in its kernel's folder, ``kernel/<kernel>/parts/<pn>/part.step``, its evidence. A part the
    kernel failed, a part refused before dispatch and every part of a stage whose call failed is ``failed`` with
    the code and message that say why; a build cancelled between stages leaves the rest ``not_run``.
+2a. Reuse (:mod:`~benchhand_core.kernel.reuse`; design-v8.7 §9 Part cache, M3.9): before a stage is sent, each of
+   its parts whose key's part-cache entry verifies is ``reused``: the entry's bytes are published where its
+   request names them, its STEP as a built part's is, and no kernel sees it. A stage whose parts are all reused
+   isn't sent. Each part its kernel built with a key is stored once the host verified its outputs, whatever the
+   rest of the build does. The receipt's ``parts`` rows name each part's source and, for a part with a key, the
+   key and its key document, which :mod:`~benchhand_core.kernel.build_evidence` binds to the version again.
 3a. The assembly (:mod:`~benchhand_core.kernel.assemble_stage`): a build of every part that built them all, of a
    version with an assembly, in ``assembly.toml`` or split into ``assembly/*.toml`` as its loader reads it, sends
    one ``assemble`` stage, in its own new folder ``assemble/``, made with nothing at its name before, with the
@@ -85,6 +91,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildPartsInput, KernelName
 from benchhand_contracts.models.store.checks_schema import BuildChecks
+from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
 from benchhand_core.checks.matching import match
@@ -111,6 +118,7 @@ from benchhand_core.kernel.assemble_stage import (
     assembling_kernel,
 )
 from benchhand_core.kernel.build_stage import (
+    GLB_ROLE,
     REPLY_INVALID,
     STEP_ROLE,
     HostPartsKernel,
@@ -120,7 +128,11 @@ from benchhand_core.kernel.build_stage import (
     provider_of,
     stage_outcome,
 )
+from benchhand_core.kernel.keys import EnvironmentKeys
+from benchhand_core.kernel.part_cache import Hit, lookup
+from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
+from benchhand_core.kernel.reuse import RECORD_ROLE, PartReuse, Reused, part_reuse, place, producer_of, stored
 from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.middleware.digest import canonical_json
@@ -137,6 +149,7 @@ from benchhand_core.project.job import (
     write_receipt,
 )
 from benchhand_core.project.open import Opened
+from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import error, warning
 
@@ -173,6 +186,8 @@ SOURCE_CHANGED = "build.source_changed"
 _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 """A part number, as the kernel protocol's ``KernelPartNumber`` has it."""
 _MESSAGE_MAX = 4000
+DONE = frozenset({"built", "reused"})
+"""The states of a part this build has the outputs of: built by its kernel, or reused from a part-cache entry."""
 
 
 @dataclass
@@ -200,6 +215,10 @@ class _Rows:
     the product files where they are published, the scene files where the stage wrote them."""
     assembly_error: Finding | None = None
     """The error that stopped the ``assemble`` stage, or a file of it changed since it was verified."""
+    reuse: PartReuse | None = None
+    """What the build reuses and stores parts with, or None when it reuses nothing."""
+    parts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """The receipt's row of each part built or reused, by part number (``store/receipt`` ``ReceiptPart``)."""
 
     @property
     def assembly(self) -> str:
@@ -244,7 +263,7 @@ class BuildDone:
     def failed(self) -> bool:
         """True when a part didn't build or the build was stopped before its receipt: the job ends in an error that
         carries the same payload."""
-        return self.stopped or any(row["state"] != "built" for row in self.rows)
+        return self.stopped or any(row["state"] not in DONE for row in self.rows)
 
     def payload(self) -> dict[str, Any]:
         """The ``model/build`` ``BuildPayload`` of the build."""
@@ -272,10 +291,14 @@ class BuildCall:
     settle: Callable[[], bool] = lambda: True
 
 
-def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> BuildDone | Finding:
-    """Build ``call.version`` of the open project through a job directory: its parts on ``kernel``, then its
-    assembly, its checks and its receipt. Gives the finding that stopped it before any part was asked, such as
-    ``build.version_unknown``, or the finished build."""
+def build_version(
+    opened: Opened, kernel: BuildKernel, call: BuildCall, keys: EnvironmentKeys | None = None
+) -> BuildDone | Finding:
+    """Build ``call.version`` of the open project through a job directory: its parts on ``kernel``, each reused
+    from the project's part cache when its key's entry verifies, then its assembly, its checks and its receipt.
+    ``keys`` is spec 010's preflight accessor, which gives each kernel provider's runtime; with none, nothing is
+    reused. Gives the finding that stopped it before any part was asked, such as ``build.version_unknown``, or the
+    finished build."""
     job = open_job(opened, call.version, job_id=call.job_id)
     if isinstance(job, Finding):
         return job
@@ -285,6 +308,8 @@ def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> Build
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     sources = assembly_sources(job.source)
     built = _Rows(job, inputs, call.cancelled, made, sources, findings=list(job.findings))
+    built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys())
+    built.findings.extend(unkeyed)
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
     order = list(call.parts) if call.parts is not None else None
@@ -298,6 +323,11 @@ def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> Build
         _run_stage(kernel, name, pns, built)
     _assemble(kernel, built, call)
     return _finish(call, built, (record, flow), order)
+
+
+def _store_of(opened: Opened) -> Store | None:
+    found = find_store(opened.folder)
+    return found if isinstance(found, Store) else None
 
 
 def _nothing_to_build(version: str) -> Finding:
@@ -352,7 +382,82 @@ def _run_stage(kernel: PartsKernel, name: KernelName, pns: list[str], built: _Ro
         for pn in pns:
             built.fail(pn, "build.request_invalid", f"{pn} could no longer be asked of {name.value}")
         return
-    _ask_stage(kernel, name, (out_dir, stage), built)
+    documents = _reused(name, out_dir, stage, built)
+    missed = [each for each in stage.parts if each.pn not in built.rows]
+    if missed:
+        asked = stage.model_copy(update={"parts": missed, "workers": min(stage.workers, len(missed))})
+        _ask_stage(kernel, name, (out_dir, asked), built, documents)
+
+
+def _reused(
+    name: KernelName, out_dir: Path, stage: KernelBuildPartsInput, built: _Rows
+) -> dict[str, PartKeyDocument]:
+    """Reuse each part of ``stage`` whose key's part-cache entry verifies, its files published where its request
+    names them, and give the key document of each other part with a key, which its build is stored under."""
+    documents: dict[str, PartKeyDocument] = {}
+    if built.reuse is None:
+        return documents
+    for request in stage.parts:
+        document = built.reuse.document(built.job.source, request)
+        if document is None:
+            continue
+        found = lookup(built.reuse.cache, document)
+        if isinstance(found, Hit):
+            placed = place(built.job, out_dir, request, found)
+            if isinstance(placed, Reused):
+                _record_reused(request.pn, (name, out_dir, placed), document, built)
+                continue
+            if isinstance(placed, Finding):
+                built.fail(request.pn, placed.code, placed.message)
+                continue
+        elif found.finding is not None:
+            built.findings.append(found.finding)
+        documents[request.pn] = document
+    return documents
+
+
+def _record_reused(
+    pn: str, placed: tuple[KernelName, Path, Reused], document: PartKeyDocument, built: _Rows
+) -> None:
+    """Record ``pn`` reused from its entry: its STEP published as a built part's is, its geometry kept for the
+    ``assemble`` stage and its receipt row naming the entry."""
+    name, out_dir, reused = placed
+    producer = producer_of(reused.key)
+    step, glb = reused.files[STEP_ROLE], reused.files[GLB_ROLE]
+    _record_part(pn, (name, step), producer, built)
+    if built.rows.get(pn, {}).get("state") != "built":
+        return
+    built.rows[pn] = {"pn": pn, "state": "reused"}
+    built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256, "reused")
+    built.kernels.add(name)
+    built.parts[pn] = {
+        "pn": pn,
+        "source": "reused",
+        "key": reused.key,
+        "key_document": _dumped(document),
+        "entry": producer,
+        "measurements_sha256": reused.files[RECORD_ROLE].sha256,
+    }
+
+
+def _dumped(document: PartKeyDocument) -> dict[str, Any]:
+    return document.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def _record_built(pn: str, outcome: StageOutcome, document: PartKeyDocument | None, built: _Rows) -> None:
+    """The receipt row of ``pn``, built by its kernel, and its store in the part cache when it has a key."""
+    files = outcome.files.get(pn, {})
+    record = files.get(RECORD_ROLE)
+    row: dict[str, Any] = {"pn": pn, "source": "built"}
+    if record is not None:
+        row["measurements_sha256"] = record.sha256
+    if document is not None and built.reuse is not None:
+        row["key"] = part_key(document)
+        row["key_document"] = _dumped(document)
+        failed = stored(built.reuse.cache, document, files, (str(built.job.version_commit), built.job.job_id))
+        if failed is not None:
+            built.findings.append(failed)
+    built.parts[pn] = row
 
 
 def _stage_folder(job: Job, name: KernelName, pns: Sequence[str]) -> Path | Finding:
@@ -369,7 +474,11 @@ def _stage_folder(job: Job, name: KernelName, pns: Sequence[str]) -> Path | Find
 
 
 def _ask_stage(
-    kernel: PartsKernel, name: KernelName, asked: tuple[Path, KernelBuildPartsInput], built: _Rows
+    kernel: PartsKernel,
+    name: KernelName,
+    asked: tuple[Path, KernelBuildPartsInput],
+    built: _Rows,
+    documents: Mapping[str, PartKeyDocument],
 ) -> None:
     out_dir, stage = asked
     pns = [each.pn for each in stage.parts]
@@ -391,6 +500,8 @@ def _ask_stage(
         else:
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
             _record_geometry(pn, (name, out_dir, outcome), built)
+            if built.rows.get(pn, {}).get("state") == "built":
+                _record_built(pn, outcome, documents.get(pn), built)
 
 
 def _record_geometry(pn: str, staged: tuple[KernelName, Path, StageOutcome], built: _Rows) -> None:
@@ -410,7 +521,7 @@ def _assemble(kernel: BuildKernel, built: _Rows, call: BuildCall) -> None:
     and its assembly is ``not_run``; so is a version with no assembly file at all, ``assembly.toml`` or any
     ``assembly/*.toml``, as the build read them with its record, before any part ran."""
     rows = built.rows.values()
-    if call.parts is not None or not rows or any(row["state"] != "built" for row in rows):
+    if call.parts is not None or not rows or any(row["state"] not in DONE for row in rows):
         return
     if built.assembly_source == {}:
         return
@@ -530,7 +641,7 @@ def _finish(
     if isinstance(written, Finding):
         return written
     stopped = None
-    whole = built.assembly_error is None and all(row["state"] == "built" for row in built.rows.values())
+    whole = built.assembly_error is None and all(row["state"] in DONE for row in built.rows.values())
     if whole:  # only a whole build gets its receipt
         stopped = _receipt(call, job, (expected, measured, data), built)
         if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
@@ -599,7 +710,7 @@ def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
     part is never built from a STEP that isn't the one its kernel gave."""
     found = {each.output.role: each.found for each in measured}
     for pn, (role, sha256) in sorted(built.steps.items()):
-        if built.rows.get(pn, {}).get("state") != "built":
+        if built.rows.get(pn, {}).get("state") not in DONE:
             continue
         row = found.get(role)
         if row is None or row.get("sha256") != sha256:
@@ -666,6 +777,7 @@ def _receipt(
         checks_sha256=hashlib.sha256(checks).hexdigest(),
         expected=_pairs(expected),
         outputs=_outputs(outputs, built.producers),
+        parts=[built.parts[pn] for pn in sorted(built.parts) if built.rows.get(pn, {}).get("state") in DONE],
     )
     return receipt if isinstance(receipt, Finding) else None
 

@@ -14,6 +14,7 @@ direction: right
     "recipe": "BuildRecipe" { constraint: "req" }
     "expected": "ReceiptExpected[0..100000]" { constraint: "req" }
     "outputs": "ReceiptOutput[0..100000]" { constraint: "req" }
+    "parts": "ReceiptPart[0..5000]" { constraint: "req" }
   }
   "store_receipt__BuildRecipe": {
     class: owned
@@ -39,8 +40,26 @@ direction: right
     "size": "integer" { constraint: "req" }
     "producer": "string" { constraint: "req" }
   }
+  "store_receipt__ReceiptPart": {
+    class: owned
+    label: "ReceiptPart  «type»"
+    shape: sql_table
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "source": "enum built|reused" { constraint: "req" }
+    "key": "Sha256"
+    "key_document": "part-key"
+    "entry": "string"
+    "measurements_sha256": "Sha256"
+  }
+}
+"stub__store_part_key": {
+  class: stub
+  label: "part-key\n(store/part-key)"
+  link: "../part-key/part-key.svg"
 }
 
 "aggregate__store_receipt"."store_receipt"."recipe" -> "aggregate__store_receipt"."store_receipt__BuildRecipe": "recipe [1]" { class: composition }
 "aggregate__store_receipt"."store_receipt"."expected" -> "aggregate__store_receipt"."store_receipt__ReceiptExpected": "expected [0..100000]" { class: composition }
 "aggregate__store_receipt"."store_receipt"."outputs" -> "aggregate__store_receipt"."store_receipt__ReceiptOutput": "outputs [0..100000]" { class: composition }
+"aggregate__store_receipt"."store_receipt__ReceiptPart"."key_document" -> "stub__store_part_key": "key_document [0..1]" { class: association }
+"aggregate__store_receipt"."store_receipt"."parts" -> "aggregate__store_receipt"."store_receipt__ReceiptPart": "parts [0..5000]" { class: composition }

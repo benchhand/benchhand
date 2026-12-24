@@ -13,9 +13,15 @@ project folder, with no link followed and every read bounded:
 - its ``receipt.json``, a regular file the ``store/receipt`` schema accepts, that names this job, this project and
   the version commit the kept payload names;
 - its ``checks.json``, whose bytes hash to the receipt's ``checks_sha256`` and which names the same version commit;
-- each output the receipt lists, a regular file at its role that hashes to its ``sha256`` and ``size``.
+- each output the receipt lists, a regular file at its role that hashes to its ``sha256`` and ``size``;
+- each part row with a key bound to the version (design-v8.7 §9 Part cache, Binding; M3.9): its key is its key
+  document's, and :func:`~benchhand_core.kernel.reuse.bound_key` recomputes it from the job's staged source, the
+  ``[build.inputs]`` the version's manifest lists with the sha256 the receipt records, and the environment keys the
+  row holds. No part-cache entry and no provider is read, so an evicted entry or a host with no provider installed
+  changes nothing.
 
-Anything else is ``build.evidence_missing``, which names what is missing, and the build gets no credit. This is a
+Anything else is ``build.evidence_missing``, which names what is missing, or ``build.reuse_unbound`` for a part row
+whose key the version no longer gives, and the build gets no credit. This is a
 build's own check: spec 004's kept-result read of any other kind still doesn't hash anything again (spec 004)."""
 
 from __future__ import annotations
@@ -30,15 +36,22 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.store.manifest_schema import VersionManifest
+from pydantic import ValidationError
 
 from benchhand_core.checks.outputs import PlannedOutput, measure
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE
+from benchhand_core.kernel.part_plan import StagedFile
+from benchhand_core.kernel.reuse import bound_key
+from benchhand_core.project.job import SOURCE_DIR
+from benchhand_core.project.manifest import MANIFEST_FILE
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.record.finding import error
 
-__all__ = ["EVIDENCE_MISSING", "build_evidence"]
+__all__ = ["EVIDENCE_MISSING", "REUSE_UNBOUND", "build_evidence"]
 
 EVIDENCE_MISSING = "build.evidence_missing"
+REUSE_UNBOUND = "build.reuse_unbound"
 CHECKS_FILE = "checks.json"
 DOCUMENT_MAX_BYTES = 64 << 20
 """The most bytes of a receipt or ``checks.json`` read: 64 MiB, past the largest either contract holds."""
@@ -53,9 +66,10 @@ _ACTION = "Build the version again with model.build."
 class _Missing(Exception):
     """The evidence doesn't hold: ``why`` says what is missing."""
 
-    def __init__(self, why: str) -> None:
+    def __init__(self, why: str, code: str = EVIDENCE_MISSING) -> None:
         super().__init__(why)
         self.why = why
+        self.code = code
 
 
 def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | None) -> Finding | None:
@@ -68,12 +82,13 @@ def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | Non
         assert root is not None  # _project_id refuses no root
         folder = _job_folder(root, job_id)
         try:
-            _check_folder(folder, (job_id, project_id, commit))
+            receipt = _check_folder(folder, (job_id, project_id, commit))
         finally:
             os.close(folder)
+        _check_parts(root / shown / SOURCE_DIR, receipt)
     except _Missing as missing:
         message = f"the build job {job_id} is credited with no build: {missing.why}"
-        return error(EVIDENCE_MISSING, shown, message[:4000], subject=job_id, action=_ACTION)
+        return error(missing.code, shown, message[:4000], subject=job_id, action=_ACTION)
     return None
 
 
@@ -143,7 +158,7 @@ def _document(data: bytes, schema: str, name: str) -> dict[str, Any]:
     return found
 
 
-def _check_folder(folder: int, expected: tuple[str, str, str]) -> None:
+def _check_folder(folder: int, expected: tuple[str, str, str]) -> dict[str, Any]:
     """The receipt, the checks and the outputs in the open job directory ``folder``, against the job's id, the
     project's and the reported version commit."""
     job_id, project_id, commit = expected
@@ -160,6 +175,40 @@ def _check_folder(folder: int, expected: tuple[str, str, str]) -> None:
     if _document(checks, _CHECKS, CHECKS_FILE).get("version_commit") != commit:
         raise _Missing(f"its {CHECKS_FILE} names another version commit")
     _check_outputs(folder, receipt["outputs"])
+    return receipt
+
+
+def _check_parts(source: Path, receipt: Mapping[str, Any]) -> None:
+    """Each part row with a key bound to the version's staged ``source`` (the module's rules)."""
+    keyed = [row for row in receipt["parts"] if "key" in row]
+    if not keyed:
+        return
+    inputs = _staged_inputs(source, receipt["recipe"]["inputs"])
+    for row in keyed:
+        if not bound_key(source, row, inputs):
+            why = f"its part row {row['pn']} names a key the version's source and the row don't give"
+            raise _Missing(why, REUSE_UNBOUND)
+
+
+def _staged_inputs(source: Path, recorded: Mapping[str, str]) -> dict[str, StagedFile]:
+    """Each ``[build.inputs]`` file the version's manifest lists, at its staged path, with the sha256 the receipt
+    records; ``_Missing`` when the manifest doesn't read or lists other inputs than the receipt."""
+    try:
+        manifest = VersionManifest.model_validate_json(_bounded(source / MANIFEST_FILE))
+    except (OSError, ValidationError):
+        raise _Missing(f"its staged {MANIFEST_FILE} can't be read") from None
+    if set(manifest.inputs) != set(recorded):
+        raise _Missing(f"its staged {MANIFEST_FILE} lists other inputs than its receipt")
+    return {name: StagedFile(source / entry.path, recorded[name]) for name, entry in manifest.inputs.items()}
+
+
+def _bounded(path: Path) -> bytes:
+    """The bytes of the regular file ``path``, its last component opened with no link followed, within the bound."""
+    with os.fdopen(os.open(path, _FILE), "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > DOCUMENT_MAX_BYTES:
+            raise OSError(errno.EINVAL, "not a regular file within the bound")
+        return file.read(DOCUMENT_MAX_BYTES + 1)
 
 
 def _check_outputs(folder: int, rows: list[dict[str, Any]]) -> None:

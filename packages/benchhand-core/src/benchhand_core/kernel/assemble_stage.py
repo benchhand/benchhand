@@ -160,6 +160,8 @@ class PartFiles:
     step_sha256: str
     glb: Path
     glb_sha256: str
+    source: str = "built"
+    """``built`` when its kernel built it in this build, ``reused`` when its files came from a part-cache entry."""
 
 
 def _leaf_parts(node: Mapping[str, Any]) -> Iterator[str]:
@@ -195,7 +197,7 @@ def assemble_request(
             "pn": pn,
             "step": {"path": str(geometry[pn].step), "sha256": geometry[pn].step_sha256},
             "glb": {"path": str(geometry[pn].glb), "sha256": geometry[pn].glb_sha256},
-            "source": "built",
+            "source": geometry[pn].source,
         }
         for pn in named
     ]

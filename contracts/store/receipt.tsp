@@ -4,13 +4,15 @@
 
 // A build's receipt, receipt.json in its job directory and later in its build tree (design-v8.7 §3 Build tree; M3.1,
 // bead bhn-ni4ib.1). M3.1 writes the recipe's version commit and inputs, the sha256 of each [build.inputs] file as
-// the job staged it. M3.7 (bead bhn-ni4ib.8) adds the expected set and the outputs; the runtime, options and part
-// rows come with M3.9.
+// the job staged it. M3.7 (bead bhn-ni4ib.8) adds the expected set and the outputs, and M3.9 (bead bhn-ni4ib.10)
+// the part rows; the runtime and options come later.
 
 import "@typespec/json-schema";
 import "../jobs/job.tsp";
+import "../project/shared.tsp";
 import "../provider/protocol.tsp";
 import "./manifest.tsp";
+import "./part-key.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -19,6 +21,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.3.0",
+      note: """
+        `store/receipt.schema.json` moves from 0.2.0 to 0.3.0, a breaking change, announced by the minor version while the contract is 0.x (design-v8.7 §3 Build tree, §9 Part cache; M3.9, bead `bhn-ni4ib.10`). `BuildReceipt` gains the required `parts`, one `ReceiptPart` for each part the build built or reused, in part-number order: its `pn`, its `source`, `built` when its kernel built it in this build or `reused` when its outputs came from a part-cache entry, and, for a part with a key, its `key`, its whole `key_document` (`store/part-key`), so the key recomputes from the version's source and the row after the entry is evicted and with no provider installed, and the `measurements_sha256` of the part's build record the build consumed. A reused row also names its `entry`, `part-cache/<key>`. A `ReceiptOutput`'s `producer` may name that entry, `part-cache/<key>`, for an output a reused part's entry gave. Migration note: a reader of a 0.2.0 receipt finds no `parts`; no build wrote one outside its job directory, so none is kept.
+        """,
+    },
     #{
       version: "0.2.0",
       note: """
@@ -38,7 +46,7 @@ namespace Store.Receipt;
 /** Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree) */
 @summary("BuildReceipt")
 @id("https://benchhand.dev/contracts/store/receipt.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model BuildReceipt {
   /** The build job that wrote the receipt: its job directory is job-<job_id>, and its BuildPayload names the same id */
@@ -60,6 +68,31 @@ model BuildReceipt {
   /** Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000 */
   @maxItems(100000)
   outputs: ReceiptOutput[];
+
+  /** One row for each part the build built or reused, in part-number order, at most 5,000 */
+  @maxItems(5000)
+  parts: ReceiptPart[];
+}
+
+/** One part a build built or reused: where its outputs came from and, for a part with a key, the key and its whole key document, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed (design-v8.7 §9 Part cache, Binding). The object is closed */
+model ReceiptPart {
+  pn: Project.Shared.ProjectPartNumber;
+
+  /** built: its kernel built it in this build. reused: its outputs came from the part-cache entry this row names */
+  source: "built" | "reused";
+
+  /** The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key, which is never reused */
+  key?: Provider.Protocol.Sha256;
+
+  /** The part's whole key document, present exactly when key is */
+  key_document?: Store.PartKey.PartKeyDocument;
+
+  /** The part-cache entry a reused part's outputs came from, part-cache/<key> */
+  @pattern("^part-cache/[0-9a-f]{64}$")
+  entry?: string;
+
+  /** The sha256 of the part's build record, the measurements the build consumed */
+  measurements_sha256?: Provider.Protocol.Sha256;
 }
 
 /** One (check, subject) pair the build expects exactly one result for. The object is closed */
@@ -91,9 +124,9 @@ model ReceiptOutput {
   @maxValue(9007199254740991)
   size: integer;
 
-  /** The provider that wrote the file, such as kernel-build123d, or benchhand for the core */
-  @pattern("^[a-z][a-z0-9-]*$")
-  @maxLength(64)
+  /** The provider that wrote the file, such as kernel-build123d, benchhand for the core, or part-cache/<key> for an output a reused part's part-cache entry gave */
+  @pattern("^([a-z][a-z0-9-]{0,63}|part-cache/[0-9a-f]{64})$")
+  @maxLength(75)
   producer: string;
 }
 
@@ -132,5 +165,6 @@ model BuildRecipe {
         producer: "kernel-build123d",
       }
     ],
+    parts: #[#{ pn: "LMP-0001", source: "built" }],
   }
 );

@@ -14,4 +14,5 @@ from collections.abc import Mapping
 CODES: Mapping[str, str] = {
     "cache.dir_not_absolute": "BENCHHAND_CACHE_DIR isn't an absolute path, so it names no cache folder",
     "cache.entry_damaged": "a part-cache entry of a part's key is unreadable, isn't the entry of that key document, or holds an output or measurements.json that is missing or no longer its recorded sha256 and size, so the part is built again",
+    "cache.store_failed": "a part a build built couldn't be stored in the part cache, such as when a folder on the way is a link or the store lock wasn't free in time, so a later build builds it again; the build itself goes on",
 }

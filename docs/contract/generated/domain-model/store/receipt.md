@@ -17,6 +17,10 @@ Relationships in diagram 1:
 | receipt | composition via `recipe` | BuildRecipe | 1 |
 | receipt | composition via `expected` | ReceiptExpected | 0..100000 |
 | receipt | composition via `outputs` | ReceiptOutput | 0..100000 |
+| ReceiptPart | association via `key_document` | part-key (store/part-key) | 0..1 |
+| receipt | composition via `parts` | ReceiptPart | 0..5000 |
+
+Types of other contracts, drawn as stubs: [`store/part-key`](part-key.md).
 
 ## Types
 
@@ -30,6 +34,7 @@ Relationships in diagram 1:
 | `recipe` | `BuildRecipe` | yes |  |
 | `expected` | `ReceiptExpected[0..100000]` | yes | Each pair of the build's expected set, in its order, at most 100,000 |
 | `outputs` | `ReceiptOutput[0..100000]` | yes | Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000 |
+| `parts` | `ReceiptPart[0..5000]` | yes | One row for each part the build built or reused, in part-number order, at most 5,000 |
 
 ### `BuildRecipe`
 
@@ -59,4 +64,17 @@ One output a build wrote: its role, the path in the build tree, what it belongs 
 | `subject` | `string` | yes | The part number or project the output belongs to |
 | `sha256` | `Sha256` | yes |  |
 | `size` | `integer` | yes | The file's size in bytes, 1 or more: a role with no bytes isn't an output |
-| `producer` | `string` | yes | The provider that wrote the file, such as kernel-build123d, or benchhand for the core |
+| `producer` | `string` | yes | The provider that wrote the file, such as kernel-build123d, benchhand for the core, or part-cache/\<key> for an output a reused part's part-cache entry gave |
+
+### `ReceiptPart`
+
+One part a build built or reused: where its outputs came from and, for a part with a key, the key and its whole key document, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed (design-v8.7 §9 Part cache, Binding). The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `ProjectPartNumber` | yes |  |
+| `source` | `enum built\|reused` | yes | built: its kernel built it in this build. reused: its outputs came from the part-cache entry this row names |
+| `key` | `Sha256` | no | The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key, which is never reused |
+| `key_document` | `part-key` | no | The part's whole key document, present exactly when key is |
+| `entry` | `string` | no | The part-cache entry a reused part's outputs came from, part-cache/\<key> |
+| `measurements_sha256` | `Sha256` | no | The sha256 of the part's build record, the measurements the build consumed |

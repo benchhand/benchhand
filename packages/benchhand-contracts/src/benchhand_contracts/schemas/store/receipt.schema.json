@@ -4,7 +4,7 @@
   "title": "BuildReceipt",
   "description": "Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,7 +13,8 @@
     "checks_sha256",
     "recipe",
     "expected",
-    "outputs"
+    "outputs",
+    "parts"
   ],
   "properties": {
     "job_id": {
@@ -47,6 +48,14 @@
       "items": {
         "$ref": "#/$defs/ReceiptOutput"
       }
+    },
+    "parts": {
+      "description": "One row for each part the build built or reused, in part-number order, at most 5,000",
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "$ref": "#/$defs/ReceiptPart"
+      }
     }
   },
   "examples": [
@@ -78,10 +87,54 @@
           "size": 48211,
           "producer": "kernel-build123d"
         }
+      ],
+      "parts": [
+        {
+          "pn": "LMP-0001",
+          "source": "built"
+        }
       ]
     }
   ],
   "$defs": {
+    "ReceiptPart": {
+      "description": "One part a build built or reused: where its outputs came from and, for a part with a key, the key and its whole key document, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed (design-v8.7 §9 Part cache, Binding). The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "source"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "source": {
+          "description": "built: its kernel built it in this build. reused: its outputs came from the part-cache entry this row names",
+          "enum": [
+            "built",
+            "reused"
+          ]
+        },
+        "key": {
+          "description": "The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key, which is never reused",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "key_document": {
+          "description": "The part's whole key document, present exactly when key is",
+          "$ref": "part-key.schema.json"
+        },
+        "entry": {
+          "description": "The part-cache entry a reused part's outputs came from, part-cache/<key>",
+          "type": "string",
+          "pattern": "^part-cache/[0-9a-f]{64}$"
+        },
+        "measurements_sha256": {
+          "description": "The sha256 of the part's build record, the measurements the build consumed",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        }
+      }
+    },
     "ReceiptExpected": {
       "description": "One (check, subject) pair the build expects exactly one result for. The object is closed",
       "type": "object",
@@ -136,10 +189,10 @@
           "maximum": 9007199254740991
         },
         "producer": {
-          "description": "The provider that wrote the file, such as kernel-build123d, or benchhand for the core",
+          "description": "The provider that wrote the file, such as kernel-build123d, benchhand for the core, or part-cache/<key> for an output a reused part's part-cache entry gave",
           "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-z][a-z0-9-]*$"
+          "maxLength": 75,
+          "pattern": "^([a-z][a-z0-9-]{0,63}|part-cache/[0-9a-f]{64})$"
         }
       }
     },

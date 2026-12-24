@@ -236,10 +236,13 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     payload = kept["payload"]
     assert (payload["job_id"], payload["version"], payload["assembly"]) == (job_id, server.version, "built")
     assert {row["state"] for row in payload["parts"]} == {"built"}
-    assert [f["code"] for f in kept["findings"]] == ["output.missing"], kept["findings"]
+    # The workspace installs the kernel provider from its folder, with no wheel sha256, so its runtime has no key.
+    codes = [(f["code"], f.get("subject")) for f in kept["findings"]]
+    assert codes == [("output.missing", "project"), ("kernel.reuse_unkeyed", "kernel-cadquery")], codes
     job = server.job_dir(job_id)
     receipt = json.loads((job / "receipt.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/store/receipt.schema.json", receipt) == []
+    assert {(row["source"], "key" in row) for row in receipt["parts"]} == {("built", False)}
     assert (receipt["job_id"], receipt["recipe"]["version_commit"]) == (job_id, payload["version_commit"])
     assert [(row["role"], row["producer"]) for row in receipt["outputs"]] == [
         *((f"step/{pn}.step", PROVIDER) for pn in MADE),

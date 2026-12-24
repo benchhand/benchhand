@@ -226,7 +226,7 @@ def test_the_report_and_the_viewer_are_output_missing_and_no_check_reads_pass(
     assert [each["status"] for each in checks if each["status"] == "pass"] == []
     readback = [each["reason"] for each in checks if each["check"] == "readback"]
     assert readback == ["check.not_run"] * len(MADE)
-    assert [finding.code for finding in done.findings] == ["output.missing"]
+    assert [finding.code for finding in done.findings] == ["kernel.reuse_unkeyed", "output.missing"]
 
 
 def test_a_part_the_kernel_fails_is_failed_with_its_code_and_has_no_step_output(
