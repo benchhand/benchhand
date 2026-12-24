@@ -1,0 +1,116 @@
+...@../../classes
+direction: right
+
+"aggregate__solver_topopt": {
+  class: aggregate
+  label: "topopt"
+  "solver_topopt": {
+    class: document
+    label: "topopt  «document»"
+    shape: sql_table
+    "part": "ProjectPartNumber" { constraint: "req" }
+    "label": "const density field; a suggestion, not a solid or a check r…" { constraint: "req" }
+    "units": "TopoptUnits" { constraint: "req" }
+    "library": "TopoptLibrary" { constraint: "req" }
+    "mesh": "TopoptMesh" { constraint: "req" }
+    "material": "SolverElasticMaterial" { constraint: "req" }
+    "cases": "SolverDensityCase[1..16]" { constraint: "req" }
+    "keep": "TopoptKept[0..64]" { constraint: "req" }
+    "volumeFraction": "number" { constraint: "req" }
+    "filterRadiusMm": "number" { constraint: "req" }
+    "maxIterations": "integer" { constraint: "req" }
+    "converged": "boolean" { constraint: "req" }
+    "code": "const topopt.not_converged"
+    "iterations": "integer" { constraint: "req" }
+    "compliance": "number[1..200]" { constraint: "req" }
+    "achievedVolumeFraction": "number" { constraint: "req" }
+    "density": "TopoptDensity" { constraint: "req" }
+    "field": "TopoptField" { constraint: "req" }
+  }
+  "solver_topopt__TopoptUnits": {
+    class: owned
+    label: "TopoptUnits  «type»"
+    shape: sql_table
+    "length": "const mm" { constraint: "req" }
+    "force": "const N" { constraint: "req" }
+    "stress": "const MPa" { constraint: "req" }
+  }
+  "solver_topopt__TopoptLibrary": {
+    class: owned
+    label: "TopoptLibrary  «type»"
+    shape: sql_table
+    "name": "const scikit-topt" { constraint: "req" }
+    "version": "string" { constraint: "req" }
+  }
+  "solver_topopt__TopoptMesh": {
+    class: owned
+    label: "TopoptMesh  «type»"
+    shape: sql_table
+    "sha256": "Sha256" { constraint: "req" }
+    "groupMapSha256": "Sha256" { constraint: "req" }
+    "gmshVersion": "string" { constraint: "req" }
+    "sizeMm": "number" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "elements": "integer" { constraint: "req" }
+    "quality": "SolverMeshQuality"
+    "groups": "TopoptGroup[1..64]" { constraint: "req" }
+  }
+  "solver_topopt__TopoptGroup": {
+    class: owned
+    label: "TopoptGroup  «type»"
+    shape: sql_table
+    "id": "SolverGroupId" { constraint: "req" }
+    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
+    "feature": "SolverFeatureId" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "elements": "integer" { constraint: "req" }
+  }
+  "solver_topopt__TopoptKept": {
+    class: owned
+    label: "TopoptKept  «type»"
+    shape: sql_table
+    "group": "SolverGroupId" { constraint: "req" }
+    "feature": "SolverFeatureId" { constraint: "req" }
+  }
+  "solver_topopt__TopoptDensity": {
+    class: owned
+    label: "TopoptDensity  «type»"
+    shape: sql_table
+    "min": "number" { constraint: "req" }
+    "max": "number" { constraint: "req" }
+  }
+  "solver_topopt__TopoptField": {
+    class: owned
+    label: "TopoptField  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "elements": "integer" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__SolverDensityCase": {
+  class: stub
+  label: "SolverDensityCase\n(provider/protocol)"
+  link: "../../provider/protocol/solverdensityinput.svg"
+}
+"stub__provider_protocol__SolverElasticMaterial": {
+  class: stub
+  label: "SolverElasticMaterial\n(provider/protocol)"
+  link: "../../provider/protocol/solverdensityinput.svg"
+}
+"stub__provider_protocol__SolverMeshQuality": {
+  class: stub
+  label: "SolverMeshQuality\n(provider/protocol)"
+  link: "../../provider/protocol/kernelmasspropsoutput.svg"
+}
+
+"aggregate__solver_topopt"."solver_topopt"."units" -> "aggregate__solver_topopt"."solver_topopt__TopoptUnits": "units [1]" { class: composition }
+"aggregate__solver_topopt"."solver_topopt"."library" -> "aggregate__solver_topopt"."solver_topopt__TopoptLibrary": "library [1]" { class: composition }
+"aggregate__solver_topopt"."solver_topopt__TopoptMesh"."quality" -> "stub__provider_protocol__SolverMeshQuality": "quality [0..1]" { class: association }
+"aggregate__solver_topopt"."solver_topopt__TopoptMesh"."groups" -> "aggregate__solver_topopt"."solver_topopt__TopoptGroup": "groups [1..64]" { class: composition }
+"aggregate__solver_topopt"."solver_topopt"."mesh" -> "aggregate__solver_topopt"."solver_topopt__TopoptMesh": "mesh [1]" { class: composition }
+"aggregate__solver_topopt"."solver_topopt"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: association }
+"aggregate__solver_topopt"."solver_topopt"."cases" -> "stub__provider_protocol__SolverDensityCase": "cases [1..16]" { class: association }
+"aggregate__solver_topopt"."solver_topopt"."keep" -> "aggregate__solver_topopt"."solver_topopt__TopoptKept": "keep [0..64]" { class: composition }
+"aggregate__solver_topopt"."solver_topopt"."density" -> "aggregate__solver_topopt"."solver_topopt__TopoptDensity": "density [1]" { class: composition }
+"aggregate__solver_topopt"."solver_topopt"."field" -> "aggregate__solver_topopt"."solver_topopt__TopoptField": "field [1]" { class: composition }

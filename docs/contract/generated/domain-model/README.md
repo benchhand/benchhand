@@ -300,6 +300,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | Contract |
 |---|
 | [`solver/analysis`](solver/analysis.md) |
+| [`solver/topopt`](solver/topopt.md) |
 
 ### `store`
 

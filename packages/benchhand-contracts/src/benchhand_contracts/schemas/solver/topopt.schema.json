@@ -1,0 +1,466 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/solver/topopt.schema.json",
+  "title": "TopoptRecord",
+  "description": "Provisional: the record beside a density field. Two runs of one request on one mesh give the same units, groups, mesh quality, density bounds and achieved fraction",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "part",
+    "label",
+    "units",
+    "library",
+    "mesh",
+    "material",
+    "cases",
+    "keep",
+    "volumeFraction",
+    "filterRadiusMm",
+    "maxIterations",
+    "converged",
+    "iterations",
+    "compliance",
+    "achievedVolumeFraction",
+    "density",
+    "field"
+  ],
+  "properties": {
+    "part": {
+      "description": "The part whose design space was optimised",
+      "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+    },
+    "label": {
+      "description": "What the field is: a suggestion for the agent to model from, never a solid or a check result",
+      "const": "density field; a suggestion, not a solid or a check result"
+    },
+    "units": {
+      "$ref": "#/$defs/TopoptUnits"
+    },
+    "library": {
+      "description": "The library that ran, with the version the provider reported",
+      "$ref": "#/$defs/TopoptLibrary"
+    },
+    "mesh": {
+      "$ref": "#/$defs/TopoptMesh"
+    },
+    "material": {
+      "$ref": "../provider/protocol.schema.json#/$defs/SolverElasticMaterial"
+    },
+    "cases": {
+      "description": "The load cases, in terms of the mesh's group ids, as the provider received them",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "../provider/protocol.schema.json#/$defs/SolverDensityCase"
+      }
+    },
+    "keep": {
+      "description": "The groups kept solid at density 1, which the mesh's groups name by feature",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/TopoptKept"
+      }
+    },
+    "volumeFraction": {
+      "description": "The share of the design space's volume the field may keep",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "filterRadiusMm": {
+      "description": "The density filter's radius in mm",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "maxIterations": {
+      "description": "The iteration limit the run had",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200
+    },
+    "converged": {
+      "description": "The run stopped on its criteria. False is a run that reached its limit, with the code `topopt.not_converged`",
+      "type": "boolean"
+    },
+    "code": {
+      "const": "topopt.not_converged"
+    },
+    "iterations": {
+      "description": "The iterations run",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200
+    },
+    "compliance": {
+      "description": "The compliance at each iteration",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "number"
+      }
+    },
+    "achievedVolumeFraction": {
+      "description": "The share of the design space's volume the field keeps, from 0 to 1",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "density": {
+      "$ref": "#/$defs/TopoptDensity"
+    },
+    "field": {
+      "$ref": "#/$defs/TopoptField"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "converged": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "code"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "code"
+        ]
+      }
+    }
+  ],
+  "examples": [
+    {
+      "part": "BEAM-0001",
+      "label": "density field; a suggestion, not a solid or a check result",
+      "units": {
+        "length": "mm",
+        "force": "N",
+        "stress": "MPa"
+      },
+      "library": {
+        "name": "scikit-topt",
+        "version": "0.3.15"
+      },
+      "mesh": {
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "groupMapSha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+        "gmshVersion": "4.15.0",
+        "sizeMm": 5,
+        "nodes": 5605,
+        "elements": 25200,
+        "quality": {
+          "worst": 0.41,
+          "mean": 0.83
+        },
+        "groups": [
+          {
+            "id": 1,
+            "role": "held",
+            "feature": "fixed_end",
+            "nodes": 25,
+            "elements": 32
+          },
+          {
+            "id": 2,
+            "role": "loaded",
+            "feature": "load_end",
+            "nodes": 25,
+            "elements": 32
+          }
+        ]
+      },
+      "material": {
+        "eMpa": 2000,
+        "nu": 0.35
+      },
+      "cases": [
+        {
+          "id": "tip",
+          "held": [
+            1
+          ],
+          "loads": [
+            {
+              "group": 2,
+              "forceN": [
+                0,
+                -100,
+                0
+              ]
+            }
+          ]
+        }
+      ],
+      "keep": [],
+      "volumeFraction": 0.4,
+      "filterRadiusMm": 7.5,
+      "maxIterations": 200,
+      "converged": true,
+      "iterations": 87,
+      "compliance": [
+        412.5,
+        301.2,
+        288.9
+      ],
+      "achievedVolumeFraction": 0.4,
+      "density": {
+        "min": 0,
+        "max": 1
+      },
+      "field": {
+        "name": "density.vtu",
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "elements": 25200
+      }
+    }
+  ],
+  "$defs": {
+    "TopoptUnits": {
+      "description": "The units of every number in the record and of the mesh behind it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "length",
+        "force",
+        "stress"
+      ],
+      "properties": {
+        "length": {
+          "const": "mm"
+        },
+        "force": {
+          "const": "N"
+        },
+        "stress": {
+          "const": "MPa"
+        }
+      },
+      "examples": [
+        {
+          "length": "mm",
+          "force": "N",
+          "stress": "MPa"
+        }
+      ]
+    },
+    "TopoptLibrary": {
+      "description": "The optimisation library and its version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "scikit-topt"
+        },
+        "version": {
+          "description": "The version `SolverDensityOutput.libraryVersion` gave",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "examples": [
+        {
+          "name": "scikit-topt",
+          "version": "0.3.15"
+        }
+      ]
+    },
+    "TopoptMesh": {
+      "description": "The mesh the core kept and the group map that belongs to it, as the core checked them",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "groupMapSha256",
+        "gmshVersion",
+        "sizeMm",
+        "nodes",
+        "elements",
+        "groups"
+      ],
+      "properties": {
+        "sha256": {
+          "description": "The digest of the core's copy of the mesh, which the group map's `meshSha256` equals and the density request names",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "groupMapSha256": {
+          "description": "The digest of the core's copy of the group map: its groups' membership is that file",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "gmshVersion": {
+          "description": "The gmsh version that wrote the mesh",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "sizeMm": {
+          "description": "The element size the mesh was asked for, in mm",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "nodes": {
+          "description": "The nodes of the mesh",
+          "type": "integer",
+          "minimum": 1
+        },
+        "elements": {
+          "description": "The volume elements of the mesh: the field holds one value for each",
+          "type": "integer",
+          "minimum": 1
+        },
+        "quality": {
+          "$ref": "../provider/protocol.schema.json#/$defs/SolverMeshQuality"
+        },
+        "groups": {
+          "description": "One entry per group, in the mesh request's order",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/TopoptGroup"
+          }
+        }
+      }
+    },
+    "TopoptGroup": {
+      "description": "One group of the mesh: its id, role and feature, and how many nodes and volume elements it holds",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "role",
+        "feature",
+        "nodes",
+        "elements"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../provider/protocol.schema.json#/$defs/SolverGroupId"
+        },
+        "role": {
+          "$ref": "../provider/protocol.schema.json#/$defs/SolverGroupRole"
+        },
+        "feature": {
+          "$ref": "../provider/protocol.schema.json#/$defs/SolverFeatureId"
+        },
+        "nodes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "elements": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "id": 1,
+          "role": "held",
+          "feature": "fixed_end",
+          "nodes": 25,
+          "elements": 32
+        }
+      ]
+    },
+    "TopoptKept": {
+      "description": "A kept group, by its id and by the feature it marks",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group",
+        "feature"
+      ],
+      "properties": {
+        "group": {
+          "$ref": "../provider/protocol.schema.json#/$defs/SolverGroupId"
+        },
+        "feature": {
+          "$ref": "../provider/protocol.schema.json#/$defs/SolverFeatureId"
+        }
+      },
+      "examples": [
+        {
+          "group": 3,
+          "feature": "top_pad"
+        }
+      ]
+    },
+    "TopoptDensity": {
+      "description": "The lowest and the highest density the core read from the field's bytes, each from 0 to 1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "max": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "examples": [
+        {
+          "min": 0,
+          "max": 1
+        }
+      ]
+    },
+    "TopoptField": {
+      "description": "The field the record sits beside: its name in the same folder, and the digest of the bytes the core kept",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256",
+        "elements"
+      ],
+      "properties": {
+        "name": {
+          "description": "The file name of the VTU, with one `density` per volume element",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "elements": {
+          "description": "The values in the field, one per volume element of the mesh",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "examples": [
+        {
+          "name": "density.vtu",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "elements": 25200
+        }
+      ]
+    }
+  }
+}
