@@ -138,6 +138,18 @@ class _Placed:
 
 
 @dataclass(frozen=True)
+class _Files:
+    """Which assembly file a product finding names: the file that holds the occurrence it is about, else the
+    assembly's own path."""
+
+    default: str
+    holders: Mapping[str, str]
+
+    def of(self, occurrence: str) -> str:
+        return self.holders.get(occurrence, self.default)
+
+
+@dataclass(frozen=True)
 class _Reach:
     """A step's tools declared in ``tool_access``, and how many occurrences are in place around it."""
 
@@ -165,6 +177,7 @@ def _judged(project: LoadedProject) -> dict[str, list[Issue]]:
     if not isinstance(scene, _Scene):
         return _every(read, assembly.path, scene, read.operations)
     operations = read.operations
+    files = _Files(assembly.path, _holders(assembly))
     builds = {op.sub_build for op in operations.items}
     try:
         walked = walk(operations, scene.tree, Placements.index(assembly.document, builds))
@@ -173,11 +186,9 @@ def _judged(project: LoadedProject) -> dict[str, list[Issue]]:
         state = sequence(walked.operations, placed.inventory, placed.facts.existing)
     except OperationsError as refused:
         return _every(read, assembly.path, _refused(refused), operations)
-    judged = _results(
-        read, (assembly.path, walked), (report.outcomes, report.findings), _reach(state, walked)
-    )
+    judged = _results(read, (files, walked), (report.outcomes, report.findings), _reach(state, walked))
     labels = {key: _label(key, scene.tree.frames[frame]) for frame, key in walked.keys.items()}
-    judged[PRODUCT].extend(_stranded(state, placed.inventory, (assembly.path, labels)))
+    judged[PRODUCT].extend(_stranded(state, placed.inventory, (files, labels)))
     return judged
 
 
@@ -201,6 +212,17 @@ def _read(assembly: Loaded[Any]) -> _Read:
     if not any(OPERATIONS in document for document in documents.values()):
         return _Read((), Operations("none", (), "the assembly holds no steps"), None)
     return _Read(places, Operations("operations", tuple(items)), None)
+
+
+def _holders(assembly: Loaded[Any]) -> dict[str, str]:
+    """Each occurrence key -> the assembly file that holds it, the first in the order of the sequence."""
+    holders: dict[str, str] = {}
+    for path, document in _documents(assembly).items():
+        table = document.get("occurrence")
+        if isinstance(table, Mapping):
+            for key in table:
+                holders.setdefault(str(key), path)
+    return holders
 
 
 def _entries(documents: Mapping[str, Mapping[str, Any]]) -> tuple[list[tuple[_Place, Any]], list[str]]:
@@ -368,7 +390,7 @@ def _obstacles(step: StepState) -> int:
 
 
 def _stranded(
-    state: AssemblyState, inventory: Inventory, where: tuple[str, Mapping[str, str]]
+    state: AssemblyState, inventory: Inventory, where: tuple[_Files, Mapping[str, str]]
 ) -> list[Issue]:
     """A product ``assembly.never_installed`` per occurrence a sub-build puts in place that never reaches the
     product: in place in a sub-build at its end, but neither in the main build nor moved into it by the first install
@@ -376,9 +398,9 @@ def _stranded(
     carried into the sub-build before it, so a child installed into it afterwards, or into a sub-build that never
     reaches the main build, is never credited. The shared rule judges only what floats in each build, so a unit built
     on the bench whose install names no instance would otherwise leave the product passing. One that floats in its
-    own build is the shared rule's already, and is left to it. ``where`` is the assembly's path and each walked
-    build's name in a message."""
-    path, labels = where
+    own build is the shared rule's already, and is left to it. ``where`` is the file of each occurrence and each
+    walked build's name in a message."""
+    files, labels = where
     main = state.builds.get(None)
     subs = {key: build for key, build in state.builds.items() if key is not None}
     into_main = {step.operation.id for step in state.steps if step.build is None}
@@ -392,7 +414,7 @@ def _stranded(
         for ident in build.present.own - delivered:
             stranded.setdefault(ident, key)
     return [
-        _never_reached(inventory.occurrences[ident], labels.get(key, key), path)
+        _never_reached(inventory.occurrences[ident], labels.get(key, key), files)
         for ident, key in sorted(stranded.items())
         if ident in inventory.occurrences
     ]
@@ -404,16 +426,20 @@ def _label(key: str, frame: Frame) -> str:
     return sub if key == sub else f"{sub} (its instance at {frame.prefix})"
 
 
-def _never_reached(occurrence: Occurrence, build: str, path: str) -> Issue:
-    """The product's ``assembly.never_installed`` for ``occurrence``, in place in the sub-build ``build`` only."""
+def _never_reached(occurrence: Occurrence, build: str, files: _Files) -> Issue:
+    """The product's ``assembly.never_installed`` for ``occurrence``, in place in the sub-build ``build`` only, in
+    the file that holds the occurrence."""
     ref = occurrence.ref
     message = (
         f"{ref} is in place in the sub-build of {build}, but no install carries it into the product, so the "
         f"product never holds it: after {ref} is in place, install the unit with a step whose part names one "
         f"instance of it in that step's own build ({occurrence.pn})"
     )
-    where = pointer("occurrence", ref.removeprefix("@").rsplit("/", 1)[-1]) if occurrence.explicit else None
-    return issue(FAIL, "assembly.never_installed", path, message, pointer=where, subject=occurrence.pn)
+    key = ref.removeprefix("@").rsplit("/", 1)[-1]
+    where = pointer("occurrence", key) if occurrence.explicit else None
+    return issue(
+        FAIL, "assembly.never_installed", files.of(key), message, pointer=where, subject=occurrence.pn
+    )
 
 
 # --------------------------------------------------------------------------- the results
@@ -421,12 +447,12 @@ def _never_reached(occurrence: Occurrence, build: str, path: str) -> Issue:
 
 def _results(
     read: _Read,
-    sequence_read: tuple[str, Walk],
+    sequence_read: tuple[_Files, Walk],
     report: tuple[Sequence[JsonDict], Sequence[JsonDict]],
     reach: Mapping[str, _Reach],
 ) -> dict[str, list[Issue]]:
     """Each authored step's issues, from the rows of each of its steps in the walk, and the product's."""
-    path, walked = sequence_read
+    files, walked = sequence_read
     outcomes, findings = report
     rows = {row["obligation"]: row for row in outcomes}
     mine: dict[str, list[JsonDict]] = {}
@@ -442,12 +468,14 @@ def _results(
         for each in copies:
             obligation = _STEP + each
             row = _doubted(rows.get(obligation), walked.doubts.get(each))
-            issues.extend(_row_issues(row, mine.get(obligation, []), where))
+            issues.extend(_row_issues(row, mine.get(obligation, []), where, files))
         issues.extend(_open_retention(steps.get(ident), where))
         issues.extend(_reach_issue(_reach_of(reach, copies), where))
         judged[place.subject] = _distinct(issues)
     product = rows.get(PRODUCT_ORDER) or rows.get(_NO_STEPS)
-    judged[PRODUCT] = list(_row_issues(product, mine.get(PRODUCT_ORDER, []), (PRODUCT, path, None)))
+    judged[PRODUCT] = list(
+        _row_issues(product, mine.get(PRODUCT_ORDER, []), (PRODUCT, files.default, None), files)
+    )
     return judged
 
 
@@ -477,7 +505,7 @@ def _distinct(issues: list[Issue]) -> list[Issue]:
 
 
 def _row_issues(
-    row: JsonDict | None, findings: list[JsonDict], where: tuple[str, str, str | None]
+    row: JsonDict | None, findings: list[JsonDict], where: tuple[str, str, str | None], files: _Files
 ) -> Iterator[Issue]:
     """The issues of one outcome row: a ``fail`` per finding, an ``unknown`` for a row the facts can't decide or a
     row the rules didn't give, and none for a pass."""
@@ -486,7 +514,7 @@ def _row_issues(
         yield _undecided(f"the order rules gave {subject} no outcome", subject, path, at)
         return
     for each in findings:
-        yield _from_finding(each, subject, path, at)
+        yield _from_finding(each, (subject, path, at), files)
     if row.get("outcome") == "unknown":
         yield _undecided(str(row.get("uncertainty") or "the facts don't decide it"), subject, path, at)
     elif row.get("outcome") != "pass" and not findings:
@@ -495,15 +523,23 @@ def _row_issues(
         )
 
 
-def _from_finding(found: JsonDict, subject: str, path: str, at: str | None) -> Issue:
+def _from_finding(found: JsonDict, where: tuple[str, str, str | None], files: _Files) -> Issue:
     """A rule's finding as a ``fail``. A product finding is about an occurrence: its subject is the part number,
-    and it points at the occurrence."""
+    and it points at the occurrence, in the file that holds it."""
+    subject, path, at = where
     text = f"{found['measured']['text']}: {found['remedy']}"
     named = _mapping(found.get("subject"))
     if subject == PRODUCT and isinstance(named.get("PN"), str):
         occurrence = str(named.get("occurrence") or "").removeprefix("@").rsplit("/", 1)[-1]
-        where = pointer("occurrence", occurrence) if occurrence else None
-        return issue(FAIL, found["code"], path, f"{text} ({named['PN']})", pointer=where, subject=named["PN"])
+        at_occurrence = pointer("occurrence", occurrence) if occurrence else None
+        return issue(
+            FAIL,
+            found["code"],
+            files.of(occurrence),
+            f"{text} ({named['PN']})",
+            pointer=at_occurrence,
+            subject=named["PN"],
+        )
     return issue(FAIL, found["code"], path, text, pointer=at, subject=subject)
 
 
