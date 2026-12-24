@@ -227,3 +227,39 @@ def test_a_shard_task_passes_junitxml_to_pytest_only_with_junit_xml_set(task: st
         args = (tmp_path / "args").read_text(encoding="utf-8").split()
         assert [a for a in args if a.startswith("--junitxml")] == expected
         assert args[args.index("--group") + 1 : args.index("--group") + 2] == ["3"]
+
+
+def mutation_workflow() -> Any:
+    return yaml.safe_load((WORKFLOWS / "mutation.yml").read_text(encoding="utf-8"))
+
+
+def test_the_mutation_caller_uses_the_shared_workflow_at_the_pin_of_the_other_callers() -> None:
+    job = mutation_workflow()["jobs"]["mutation"]
+    used = SHARED.match(job["uses"])
+    assert used is not None
+    assert used["name"] == "mutation.yml"
+    neighbour = SHARED.match(call("flake-report.yml", "flake-report")["uses"])
+    assert neighbour is not None
+    assert used["sha"] == neighbour["sha"]
+    assert job["permissions"] == {"contents": "read"}
+    assert job["with"]["tool"] == "mutmut"
+
+
+def test_mutation_is_report_only_and_no_required_job_waits_for_it() -> None:
+    workflow = mutation_workflow()
+    # `gate: true` would fail the job on a low score; `merge_group` is a trigger the shared workflow refuses.
+    assert "gate" not in workflow["jobs"]["mutation"]["with"]
+    assert "merge_group" not in workflow[True]
+    assert "mutation" not in CI_NEEDS
+    assert "mutation" not in yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+
+
+def test_a_pull_request_runs_mutation_only_with_the_label_and_a_release_candidate_tag_runs_the_whole_project() -> (
+    None
+):
+    workflow = mutation_workflow()
+    job = workflow["jobs"]["mutation"]
+    assert workflow[True]["push"] == {"tags": ["rc/v[0-9]*"]}
+    assert "labeled" in workflow[True]["pull_request"]["types"]
+    assert "contains(github.event.pull_request.labels.*.name, 'mutation')" in job["if"]
+    assert job["with"]["mode"] == "${{ github.event_name == 'push' && 'release' || 'pr' }}"
