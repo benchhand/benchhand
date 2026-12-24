@@ -28,6 +28,11 @@ holds the `jobs` table alone. The rules of that database that the journal relies
   Nothing is deleted. A lock held past its bound, or a file another connection holds, leaves the file in place and the
   journal busy; a database with no project lock to take is off for the session with `torn`, never moved. A reset, or
   the end of one a kill cut short, that lost jobs reports them with `jobs.journal_reset`.
+- **The reset's intent.** Before its first rename a reset writes `.benchhand/jobs.reset`, the kept name, whole and
+  synced, and removes it only once it has reported what the kept copy holds and a fresh journal is open. An opener
+  that finds it takes the reset path: the renames a kill cut short are finished, the copy's jobs reported, and only
+  then the intent removed, so a kill after the last rename, with no sidecar left live, still reports the lost claims.
+  An intent whose copy was never made is removed, and one that can't be read is reported.
 - **Off with a reason.** A read-only file or folder, an unsafe file, a schema mismatch, or a file that can't be
   opened turns the journal off for the session with that reason (`JournalOffReason`); jobs still run, from memory
   (spec 004 FR-007).
@@ -66,9 +71,9 @@ from benchhand_core.jobs.journal import (
     failure_of,
     primary_code,
 )
-from benchhand_core.jobs.paths import DATABASE_NAME, JOBS_DATABASE, STATE_FOLDER
+from benchhand_core.jobs.paths import DATABASE_NAME, JOBS_DATABASE, JOBS_RESET, RESET_NAME, STATE_FOLDER
 from benchhand_core.record.finding import info
-from benchhand_core.storage.atomic import rename_new, sync_folder
+from benchhand_core.storage.atomic import rename_new, sync_folder, write_atomic
 from benchhand_core.storage.lock import StorageBusyError
 
 __all__ = [
@@ -108,6 +113,9 @@ _READ_CHUNK = 1 << 20
 _GATE_POLL_S = 0.01
 _SQLITE_HEADER = b"SQLite format 3\x00"
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+_KEPT = re.compile(re.escape(DATABASE_NAME) + r"\.corrupt-[0-9]{8}T[0-9]{6}Z")
+_INTENT_MAX_BYTES = 128  # one kept name and its newline
 _READ_ONLY_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
 
 
@@ -165,7 +173,12 @@ class JobsDatabaseFile:
 
 
 def _reset_gated(folder: Path, wait_s: float, findings: list[Finding]) -> sqlite3.Connection:
-    """The reset's diagnosis and move, the caller holding the project lock and the open gate, exclusive."""
+    """The reset's diagnosis and move, the caller holding the project lock and the open gate, exclusive. A reset
+    whose intent is there, and whose kept copy is, is finished first, from that copy."""
+    kept = _intent(folder, findings)
+    if kept is not None and os.path.lexists(folder / kept):
+        return _finish_reset(folder, kept, wait_s, findings)
+    _clear_intent(folder)  # none, or one whose renames never began: the file is where it was
     try:
         return _attempt(folder, wait_s, findings, gate_held=True)
     except _CheckFailed:
@@ -178,10 +191,85 @@ def _reset_gated(folder: Path, wait_s: float, findings: list[Finding]) -> sqlite
         jobs = _kept_jobs(folder / kept, wait_s)
     if jobs is not False:
         findings.append(_reset_finding(kept, jobs))
+    return _fresh(folder, wait_s, findings)
+
+
+def _finish_reset(folder: Path, kept: str, wait_s: float, findings: list[Finding]) -> sqlite3.Connection:
+    """The end of a reset a kill cut short after its first rename: the sidecars it left without their database moved
+    after `kept`, unless a fresh journal is there already, then the jobs `kept` holds reported, then the fresh
+    journal opened and the intent removed."""
+    if not os.path.lexists(folder / DATABASE_NAME):
+        _rename_all(folder, kept)
+    jobs = _kept_jobs(folder / kept, wait_s)
+    if jobs is not False:
+        findings.append(_reset_finding(kept, jobs))
+    return _fresh(folder, wait_s, findings)
+
+
+def _fresh(folder: Path, wait_s: float, findings: list[Finding]) -> sqlite3.Connection:
+    """The fresh journal after a move-aside, then the reset's intent removed: a kill before that leaves it for the
+    next opener, which reports the kept copy again."""
     try:
-        return _attempt(folder, wait_s, findings, gate_held=True)
+        connection = _attempt(folder, wait_s, findings, gate_held=True)
     except _Damaged:
         raise JournalUnavailable(JournalOffReason.torn) from None
+    try:
+        _clear_intent(folder)
+    except BaseException:
+        _close_as_found(connection)
+        raise
+    return connection
+
+
+def _intent(folder: Path, findings: list[Finding]) -> str | None:
+    """The kept name a reset's intent in `folder` records; None when there is none, or when it can't be read as one
+    kept name, which is reported with `jobs.journal_reset`."""
+    try:
+        data = _read_regular(folder / RESET_NAME, _INTENT_MAX_BYTES + 1)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        data = b""
+    name = data.removesuffix(b"\n").decode("ascii", "replace")
+    if data.endswith(b"\n") and _KEPT.fullmatch(name):
+        return name
+    message = (
+        f"A reset of {JOBS_DATABASE} was cut short and {JOBS_RESET}, which names the copy it kept, can't be read; "
+        f"the {DATABASE_NAME}.corrupt-* copies keep whatever the journal held."
+    )
+    findings.append(info(JOURNAL_RESET, JOBS_RESET, message))
+    return None
+
+
+def _read_regular(path: Path, size: int) -> bytes:
+    """At most `size` bytes of the regular file `path`, opened with no link followed; OSError for another kind."""
+    fd = os.open(path, _READ_FLAGS)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return os.read(fd, size)
+    finally:
+        os.close(fd)
+
+
+def _write_intent(folder: Path, kept: str) -> None:
+    """Before a reset's first rename: its intent, the kept name, written whole and synced, with the folder."""
+    try:
+        write_atomic(folder / RESET_NAME, f"{kept}\n".encode())
+    except OSError:
+        raise JournalUnavailable(JournalOffReason.cannot_open) from None
+
+
+def _clear_intent(folder: Path) -> None:
+    """The reset's intent removed, once what it kept is reported and a fresh journal is open."""
+    try:
+        os.unlink(folder / RESET_NAME)
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise _os_off(error) from None
+    with suppress(OSError):
+        sync_folder(folder)
 
 
 def _reset_finding(kept: str, held: bool | None) -> Finding:
@@ -275,6 +363,8 @@ def _attempt(
     holds it exclusively. Raises `_Damaged` only on positive evidence of damage."""
     shared: _Gate = nullcontext if gate_held else partial(_gate, folder, fcntl.LOCK_SH, wait_s)
     with shared():
+        if not gate_held and os.path.lexists(folder / RESET_NAME):
+            raise _Damaged  # a reset a kill cut short: the reset path reports what it kept, then opens
         present = _present(folder)
         if not present[""] and any(present[suffix] for suffix in SIDECARS):
             raise _Damaged  # a move-aside cut short, or a database deleted by hand: never open beside a stale WAL
@@ -345,15 +435,22 @@ def _prepare(
     connection: sqlite3.Connection, folder: Path, wait_s: float, shared: _Gate, findings: list[Finding]
 ) -> None:
     """The integrity check, then the `jobs` table settled, and the handoff made once, in one write that also proves
-    the file writable. The state database is read in a transaction of its own, opened before this one begins."""
+    the file writable. The state database is read in a transaction of its own, opened before this one begins, and
+    the handoff's marker written once it has committed (handoff.py)."""
     _quick_check(connection)
-    legacy = LegacyJobs(None) if handed_off(connection) else open_legacy(folder, wait_s, shared)
+    legacy = open_legacy(folder, wait_s, shared, copy=not handed_off(connection))
     try:
         note = _settle(connection, legacy)
     finally:
         legacy.close()
     if note is not None:
         findings.append(note)
+    try:
+        legacy.mark(
+            folder
+        )  # after the commit: a kill before it leaves the file's mark, which marks it next time
+    except OSError as error:
+        raise _os_off(error) from None
     connection.execute("PRAGMA synchronous=FULL")
 
 
@@ -537,14 +634,33 @@ def _raise_unless_damage(error: sqlite3.Error) -> None:
 def _move_aside(folder: Path) -> tuple[str, bool]:
     """Rename the database and each sidecar in `folder` to `jobs.sqlite.corrupt-<UTC stamp>`, each sidecar with its
     own suffix, and return that name and whether it was an existing copy that this move made whole. Every destination
-    is checked before the first rename, so a name already taken moves nothing and leaves the journal off. The
-    database goes first, so a move cut short leaves sidecars without their file, which the next open moves after it,
-    never a live file without its WAL. Sidecars left without their database go after the newest kept copy that lacks
-    them, so a copy whose move a kill cut short is whole again. Nothing is deleted."""
+    is checked before the first rename, so a name already taken moves nothing and leaves the journal off; then the
+    reset's intent, the kept name, is written and synced, so a kill at any later point leaves the next opener the
+    copy to report. The database goes first, so a move cut short leaves sidecars without their file, which the next
+    open moves after it, never a live file without its WAL. Sidecars left without their database and with no intent
+    go after the newest kept copy that lacks them, so a copy whose move a kill cut short is whole again. Nothing is
+    deleted."""
     kept, completed = _kept_name(folder)
+    moving = _moving(folder, kept)
+    _write_intent(folder, kept)
+    _rename(folder, kept, moving)
+    return kept, completed
+
+
+def _rename_all(folder: Path, kept: str) -> None:
+    """Each of the database's names still in `folder` renamed after `kept`, every destination checked first."""
+    _rename(folder, kept, _moving(folder, kept))
+
+
+def _moving(folder: Path, kept: str) -> list[str]:
+    """The suffixes of the database's names in `folder`, once each destination after `kept` is checked free."""
     moving = [suffix for suffix in ("", *SIDECARS) if os.path.lexists(folder / (DATABASE_NAME + suffix))]
     if any(os.path.lexists(folder / (kept + suffix)) for suffix in moving):
         raise JournalUnavailable(JournalOffReason.cannot_open)
+    return moving
+
+
+def _rename(folder: Path, kept: str, moving: list[str]) -> None:
     for suffix in moving:
         try:
             _rename_new(folder / (DATABASE_NAME + suffix), folder / (kept + suffix))
@@ -554,7 +670,6 @@ def _move_aside(folder: Path) -> tuple[str, bool]:
             raise JournalUnavailable(JournalOffReason.cannot_open) from None
     with suppress(OSError):
         sync_folder(folder)
-    return kept, completed
 
 
 def _kept_name(folder: Path) -> tuple[str, bool]:
@@ -565,9 +680,8 @@ def _kept_name(folder: Path) -> tuple[str, bool]:
     if os.path.lexists(folder / DATABASE_NAME):
         return fresh, False
     present = [suffix for suffix in SIDECARS if os.path.lexists(folder / (DATABASE_NAME + suffix))]
-    stamped = re.compile(re.escape(DATABASE_NAME) + r"\.corrupt-\d{8}T\d{6}Z")
     try:
-        copies = sorted((name for name in os.listdir(folder) if stamped.fullmatch(name)), reverse=True)
+        copies = sorted((name for name in os.listdir(folder) if _KEPT.fullmatch(name)), reverse=True)
     except OSError:
         return fresh, False
     for copy in copies:

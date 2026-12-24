@@ -25,6 +25,7 @@ from benchhand_core.jobs import JobService, UnjudgedStaging
 from benchhand_core.jobs import staging as staging_module
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.staging import STAGING_ACTION, UnjudgedReason
+from benchhand_core.project import open as open_module
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage import lock as lock_module
@@ -194,10 +195,48 @@ def test_open_removes_a_stale_job_directory_through_the_tmp_it_judged_not_a_link
     assert not (opened.folder / ".benchhand" / "tmp-away" / name).exists()
 
 
+def test_open_removes_stale_job_directories_only_in_the_folder_it_checked_not_one_moved_in_after(
+    opened: Opened, pids: Pids, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1137 review r2: straight after Open's site check passes, the project folder is moved away and another
+    valid project moved in at its path, with a job directory whose owner is gone and an output in it. Open step 4
+    is bound to the folder it pinned before that check, so the other project's job and its output are left as they
+    were."""
+    gone = pids.sleeper()
+    gone_owner = _owner_record(gone.pid)
+    gone.kill()
+    gone.wait()
+    (tmp_path / "other").mkdir()
+    other = open_project(tmp_path / "other", init=True)
+    assert isinstance(other, Opened)
+    job = other.folder / ".benchhand" / "tmp" / f"job-{new_ulid()}"
+    (job / "output").mkdir(parents=True)
+    (job / "owner.json").write_text(json.dumps(gone_owner))
+    (job / "output" / "sentinel").write_bytes(b"the other project's output")
+    real = open_module._site_changed
+    swapped: list[Path] = []
+
+    def swapped_after_the_check(*args: object) -> object:
+        changed = real(*args)  # type: ignore[arg-type]
+        if changed is None and not swapped:
+            opened.folder.rename(tmp_path / "project-away")
+            other.folder.rename(opened.folder)
+            swapped.append(opened.folder)
+        return changed
+
+    monkeypatch.setattr(open_module, "_site_changed", swapped_after_the_check)
+    open_project(opened.folder)
+    assert swapped == [opened.folder]
+    moved_in = opened.folder / ".benchhand" / "tmp" / job.name
+    assert (moved_in / "output" / "sentinel").read_bytes() == b"the other project's output"
+    assert json.loads((moved_in / "owner.json").read_text())["pid"] == gone.pid
+
+
 # Open on a thread with a small stack, as a server's worker thread may have: 256 KiB, below macOS's 512 KiB default
 # for a secondary thread. It prints whether Open opened the project, or the error it raised.
 SMALL_STACK_OPEN = """
 import sys, threading
+from benchhand_core.project import open as open_module
 from benchhand_core.project.open import Opened, open_project
 outcome = []
 def run():

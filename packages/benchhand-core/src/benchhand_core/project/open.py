@@ -804,14 +804,12 @@ def _open_locked(
     )
     if isinstance(edited, Finding):
         return Refused(edited)
-    changed = _site_changed(store, state, examined, asked, where)
-    if changed is not None and _publishes(where):
-        return changed
-    if changed is None:
-        # Step 4: job directories whose owner is gone, under the lock this open holds (design-v8.7 §§5, 9), only
-        # while the folder still holds the project this open locked: an editor, a folder move or a new worktree at
-        # its path may have put another one there since, whose jobs aren't this lock's to judge.
-        remove_stale_staging(examined.folder, contextlib.nullcontext)
+    with _pinned_folder(examined.folder) as pinned:
+        changed = _site_changed(store, state, examined, asked, where)
+        if changed is not None and _publishes(where):
+            return changed
+        if changed is None:
+            _remove_stale_jobs(examined.folder, pinned)
     _record_location(store, state, examined.project_path, where)
     return Opened(
         examined.folder,
@@ -823,6 +821,36 @@ def _open_locked(
         initialised=project_id != examined.project_id,
         findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
     )
+
+
+@contextlib.contextmanager
+def _pinned_folder(folder: Path) -> Iterator[int | None]:
+    """A descriptor of ``folder``, opened before the site check, for Open step 4; None when it can't be opened."""
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        yield None
+        return
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _remove_stale_jobs(folder: Path, pinned: int | None) -> None:
+    """Step 4: job directories whose owner is gone, under the lock this open holds (design-v8.7 §§5, 9), only while
+    the folder still holds the project this open locked: an editor, a folder move or a new worktree at its path may
+    have put another one there since, whose jobs aren't this lock's to judge. The site was checked by its path, so
+    the folder pinned before that check must still be the one the path names, by device and inode, and the removal
+    is made in the pinned folder, never by the path again."""
+    if pinned is None:
+        return
+    try:
+        named, held = os.stat(folder), os.fstat(pinned)
+    except OSError:
+        return
+    if (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino):
+        remove_stale_staging(pinned, contextlib.nullcontext)
 
 
 def _unreadable(site: PlanSite, pending: Finding | None) -> Refused | None:

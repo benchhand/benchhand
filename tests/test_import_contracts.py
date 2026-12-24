@@ -38,6 +38,7 @@ PROVIDER_PACKAGE = "The core loads no provider package"
 SHARED_ONLY = "The core takes only the shared modules of benchhand_provider"
 LAYERS = "The packages keep their layers"
 GATE = "The edge reaches a tool body only through the gate"
+JOBS_STORAGE = "The jobs service imports neither storage.layout nor storage.state"
 
 CLEAN = {
     "benchhand/__init__.py": "",
@@ -49,6 +50,10 @@ CLEAN = {
     "benchhand_core/tools/__init__.py": "",
     "benchhand_core/tools/wiring/__init__.py": "",
     "benchhand_core/flow/__init__.py": "",
+    "benchhand_core/jobs/__init__.py": "",
+    "benchhand_core/storage/__init__.py": "",
+    "benchhand_core/storage/layout.py": "",
+    "benchhand_core/storage/state.py": "",
     "benchhand_core/record/__init__.py": "",
     "benchhand_core/record/evidence/__init__.py": "",
     "benchhand_core/record/impact/__init__.py": "",
@@ -224,6 +229,22 @@ def test_a_lower_package_that_imports_a_higher_one_breaks_the_layers_contract(
     tmp_path: Path, module: str, statement: str
 ) -> None:
     assert_only_broken(lint_scratch(tmp_path, {module: f"{statement}\n"}), LAYERS)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "import benchhand_core.storage.state",
+        "from benchhand_core.storage import layout",
+        "from benchhand_core.storage.state import anything",
+    ],
+)
+def test_a_jobs_module_that_imports_spec_003_s_layout_or_state_breaks_the_jobs_storage_contract(
+    tmp_path: Path, statement: str
+) -> None:
+    result = lint_scratch(tmp_path, {"benchhand_core/jobs/bad.py": f"{statement}\n"})
+
+    assert_only_broken(result, JOBS_STORAGE)
 
 
 def lint_ruff(root: Path, relative: str, source: str) -> tuple[int, str]:

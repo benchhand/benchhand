@@ -205,11 +205,12 @@ def _judged_owner(owner: dict[str, object] | None, *, locked: bool) -> StagingJu
     return StagingJudgement(StagingState.running if runs else StagingState.stale)
 
 
-def _pinned_tmp(root: Path) -> int | None:
-    """`.benchhand/tmp/` below `root`, opened from the project folder with no link followed: the descriptor every
-    judgement and removal is made relative to. None when it is absent, a link, not a folder, or can't be opened."""
+def _pinned_tmp(root: Path | int) -> int | None:
+    """`.benchhand/tmp/` below `root`, the project folder's path or a descriptor of it, opened from that folder with
+    no link followed: the descriptor every judgement and removal is made relative to. None when it is absent, a
+    link, not a folder, or can't be opened."""
     try:
-        fd = os.open(root, _ROOT_FLAGS)
+        fd = os.dup(root) if isinstance(root, int) else os.open(root, _ROOT_FLAGS)
     except OSError:
         return None
     for name in JOB_DIRS.split("/"):
@@ -232,10 +233,12 @@ def _candidates(tmp: int) -> list[str]:
         return []
 
 
-def remove_stale_staging(root: Path, project_lock: LockHold | None) -> tuple[UnjudgedStaging, ...]:
+def remove_stale_staging(root: Path | int, project_lock: LockHold | None) -> tuple[UnjudgedStaging, ...]:
     """Remove every stale job directory below the project folder `root`, under the project lock `project_lock`
-    takes, and return the folders kept without a judgement or whose removal failed, by name. With no lock to take,
-    a stale folder stays and is named with `staging.lock_unavailable`. Never raises."""
+    takes, and return the folders kept without a judgement or whose removal failed, by name. `root` is the folder's
+    path, or a descriptor of it that Open pinned before it checked its site, so both passes judge that folder
+    whatever its path names by then. With no lock to take, a stale folder stays and is named with
+    `staging.lock_unavailable`. Never raises."""
     tmp = _pinned_tmp(root)
     if tmp is None:
         return ()
@@ -255,7 +258,9 @@ def remove_stale_staging(root: Path, project_lock: LockHold | None) -> tuple[Unj
     return tuple(unjudged)
 
 
-def _remove_under_lock(root: Path, names: list[str], project_lock: LockHold | None) -> list[UnjudgedStaging]:
+def _remove_under_lock(
+    root: Path | int, names: list[str], project_lock: LockHold | None
+) -> list[UnjudgedStaging]:
     """Under the project lock: `tmp` pinned again, since it may have been swapped during the wait, then each
     folder judged again and removed relative to that descriptor."""
     if project_lock is None:

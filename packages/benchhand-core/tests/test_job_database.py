@@ -18,12 +18,13 @@ import sys
 import threading
 from collections.abc import Iterator
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts import Finding
-from benchhand_contracts.models.jobs.job_schema import JobStatus
+from benchhand_contracts.models.jobs.job_schema import JobSettings, JobStatus
 from benchhand_core.jobs import JobService, JobSpec, JobStart
 from benchhand_core.jobs import database as database_module
 from benchhand_core.jobs import process as process_module
@@ -604,3 +605,139 @@ def test_the_end_of_a_reset_cut_short_reports_the_claims_its_kept_copy_holds(
     )
     with closing(sqlite3.connect(f"file:{folder / kept}?mode=ro", uri=True)) as copy:
         assert copy.execute("SELECT claim_key FROM jobs").fetchall() == [(KEY,)]
+
+
+# PR #1137 review r2: the handoff's decision outlives a reset, and a reset's intent outlives a kill.
+
+
+def _handed_off_and_pruned(project: Path) -> tuple[str, str]:
+    """A keyed job the build before M3.7 finished, handed off to `jobs.sqlite`, then pruned there by the row cap,
+    well within the retention, by a later job's final write: the key's job id, and the job left."""
+    with pytest.MonkeyPatch.context() as base:
+        base.setattr(service_module, "JobsDatabaseFile", _StateDatabaseJournal)
+        with JobService(project, grace_seconds=0.2) as old:
+            first = old.start(_keyed())
+            assert _finished(old, first.job_id) is JobStatus.succeeded
+    with pytest.MonkeyPatch.context() as capped:
+        capped.setattr(
+            service_module, "JobJournal", partial(JobJournal, settings=JobSettings(journal_max_rows=1))
+        )
+        with JobService(project, grace_seconds=0.2, project_lock=folder_lock(project)) as service:
+            assert service.status(first.job_id).status is JobStatus.succeeded
+            later = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
+            assert _finished(service, later.job_id) is JobStatus.succeeded
+            assert wait_until(lambda: job_ids(project) == [later.job_id], STARTUP_SECONDS)
+    return first.job_id, later.job_id
+
+
+def test_a_reset_after_the_handoff_never_takes_a_pruned_claim_over_again(project: Path) -> None:
+    """Review r2 P0: the handoff's decision is the marker beside the journal, which a reset leaves. A keyed job
+    handed off from `state.sqlite` and pruned by the row cap stays retired after the journal is damaged and reset:
+    a retry of its key starts a new job, never replays the pruned id or its success, and `state.sqlite` is
+    unchanged."""
+    pruned, _ = _handed_off_and_pruned(project)
+    before = _state_files(project)
+    database(project).write_bytes(TORN)
+
+    with JobService(project, grace_seconds=0.2, project_lock=folder_lock(project)) as service:
+        retried = service.start(_keyed())
+        assert retried.job_id != pruned
+        assert _finished(service, retried.job_id) is JobStatus.succeeded
+        assert [finding.code for finding in service.start_report.findings] == [JOURNAL_RESET]
+    assert pruned not in job_ids(project)
+    assert _state_files(project) == before
+    state = (project / ".benchhand" / "state.sqlite").stat()
+    marker = (project / ".benchhand" / "jobs.handoff").read_text().split()
+    assert marker[:2] == [str(state.st_dev), str(state.st_ino)]
+
+
+def test_a_handoff_marker_that_can_t_be_read_takes_no_claim_over_and_is_reported(project: Path) -> None:
+    """Review r2 P0: a marker that is there but can't be read may stand for a handoff whose jobs the journal has
+    retired since, so a fresh journal takes none of `state.sqlite`'s jobs over: a retry of the key starts a new job,
+    and the start report names the marker with `jobs.journal_reset`. The marker is left as it was."""
+    with pytest.MonkeyPatch.context() as base:
+        base.setattr(service_module, "JobsDatabaseFile", _StateDatabaseJournal)
+        with JobService(project, grace_seconds=0.2) as old:
+            first = old.start(_keyed())
+            assert _finished(old, first.job_id) is JobStatus.succeeded
+    marker = project / ".benchhand" / "jobs.handoff"
+    marker.write_bytes(b"not a marker\n")
+
+    with JobService(project, grace_seconds=0.2, project_lock=folder_lock(project)) as service:
+        findings = service.start_report.findings
+        retried = service.start(_keyed())
+        assert retried.job_id != first.job_id
+        assert _finished(service, retried.job_id) is JobStatus.succeeded
+    assert [(finding.code, finding.path) for finding in findings] == [
+        (JOURNAL_RESET, ".benchhand/jobs.handoff")
+    ]
+    assert marker.read_bytes() == b"not a marker\n"
+    assert first.job_id not in job_ids(project)
+
+
+# A reset in a child process, killed straight after its last rename: the damage is a failed check of a file that
+# reads back whole, so the real reset path moves the file and each sidecar aside.
+KILLED_AFTER_THE_LAST_RENAME = """
+import os, sys
+from pathlib import Path
+from benchhand_core.jobs import database
+from benchhand_core.storage.lock import hold_folder_lock
+
+project = Path(sys.argv[1])
+folder = project / ".benchhand"
+names = [s for s in ("", "-wal", "-shm", "-journal") if (folder / ("jobs.sqlite" + s)).exists()]
+real = database._rename_new
+done = []
+
+def rename(source, target):
+    real(source, target)
+    done.append(Path(source).name)
+    if len(done) == len(names):
+        os._exit(9)
+
+def failed_check(connection):
+    raise database._CheckFailed
+
+database._rename_new = rename
+database._quick_check = failed_check
+database.JobsDatabaseFile(project, project_lock=lambda: hold_folder_lock(project)).connect(1000)
+"""
+
+
+def test_a_reset_killed_after_its_last_rename_still_reports_the_claims_its_kept_copy_holds(
+    project: Path, tmp_path: Path
+) -> None:
+    """Review r2 P0: a reset killed after its last rename leaves no live sidecar and no journal, only the kept copy.
+    Its intent, written before the first rename, sends the next start down the reset path: the kept copy, read with
+    its WAL, answers the key committed only there, the start report names it in `jobs.journal_reset`, and only then
+    is the intent removed, so the start after that reports nothing."""
+    _keyed_job_in_the_wal_alone(project, tmp_path)
+    folder = project / ".benchhand"
+    child = subprocess.run(
+        [sys.executable, "-c", KILLED_AFTER_THE_LAST_RENAME, str(project)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert child.returncode == 9, child.stderr[-2000:]
+    [kept] = [name for name in kept_copies(project) if name.endswith("Z")]
+    assert sorted(path.name for path in folder.iterdir() if path.name.startswith("jobs.sqlite")) == [
+        kept,
+        f"{kept}-shm",
+        f"{kept}-wal",
+    ]
+
+    with JobService(project, grace_seconds=0.2, project_lock=folder_lock(project)) as service:
+        findings = service.start_report.findings
+    assert [(finding.code, finding.message) for finding in findings] == [
+        (
+            JOURNAL_RESET,
+            f".benchhand/jobs.sqlite held jobs; the job journal lost them, and {kept} keeps them.",
+        )
+    ]
+    with closing(sqlite3.connect(f"file:{folder / kept}?mode=ro", uri=True)) as copy:
+        assert copy.execute("SELECT claim_key FROM jobs").fetchall() == [(KEY,)]
+    assert not (folder / "jobs.reset").exists()
+    with JobService(project, grace_seconds=0.2, project_lock=folder_lock(project)) as service:
+        assert service.start_report.findings == ()
