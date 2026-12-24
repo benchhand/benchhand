@@ -16,6 +16,7 @@ from pathlib import Path
 
 import taskfile_support
 import yaml
+from task_support import TaskEnv
 
 ROOT = taskfile_support.ROOT
 
@@ -83,7 +84,9 @@ def _commit(repo: Path, message: str) -> None:
     )
 
 
-def test_the_push_hook_reports_an_unused_argument_that_another_package_names(tmp_path: Path) -> None:
+def test_the_push_hook_reports_an_unused_argument_that_another_package_names(
+    tmp_path: Path, task_env: TaskEnv
+) -> None:
     """Two packages of this repository's layout: `packages/benchhand-sdk` reads an attribute `shared`, and a change in
     `providers/solver-calculix` adds an argument `shared` nothing uses. One vulture run over both would count the
     attribute as a use and report nothing; CI's run, one per package, reports it, and so must the hook."""
@@ -119,6 +122,7 @@ def test_the_push_hook_reports_an_unused_argument_that_another_package_names(tmp
     done = subprocess.run(
         [task, *argv[1:], "--report", str(report)],
         cwd=repo,
+        env=task_env(),
         capture_output=True,
         text=True,
         check=False,

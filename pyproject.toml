@@ -237,6 +237,7 @@ known_first_party = [
   "reference_map",
   "release_eval",
   "release_gate",
+  "task_support",
   "wait_support",
 ]
 

@@ -18,6 +18,7 @@ import pytest
 from release_gate import gate
 from release_gate.cli import main
 from release_gate.gate import FAIL, INCOMPLETE, PASS, Result, exit_code, run_gate
+from task_support import TaskEnv
 
 ROOT = Path(__file__).resolve().parents[1]
 TRUSTED = list(gate.TRUSTED_COMMANDS["acceptance-rc1"])
@@ -594,7 +595,9 @@ def test_the_module_runs_as_a_script() -> None:
 TASK = shutil.which("task")
 
 
-def task_with_stub_uv(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+def task_with_stub_uv(
+    tmp_path: Path, task_env: TaskEnv, *args: str
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run a task with a stand-in for uv that records each argument it gets on a line, and return that argv."""
     assert TASK is not None
     argv_file = tmp_path / "argv"
@@ -609,7 +612,7 @@ def task_with_stub_uv(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedP
         capture_output=True,
         text=True,
         check=False,
-        env={"PATH": f"{stub.parent}:/usr/bin:/bin", "HOME": str(tmp_path)},
+        env=task_env({"PATH": f"{stub.parent}:/usr/bin:/bin", "HOME": str(tmp_path)}),
     )
     argv = argv_file.read_text(encoding="utf-8").splitlines() if argv_file.exists() else []
     return done, argv
@@ -617,11 +620,13 @@ def task_with_stub_uv(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedP
 
 @pytest.mark.skipif(TASK is None, reason="needs task")
 @pytest.mark.parametrize("recipe", ["release-gate-ci", "release-gate"])
-def test_a_task_hands_the_tag_to_the_validator_and_never_to_the_shell(tmp_path: Path, recipe: str) -> None:
+def test_a_task_hands_the_tag_to_the_validator_and_never_to_the_shell(
+    tmp_path: Path, recipe: str, task_env: TaskEnv
+) -> None:
     """A tag with a quote reaches the gate as one argument, which the validator refuses; the shell runs none of it."""
     marker = tmp_path / "ran"
     tag = f"rc/v0.3.0-rc.1'; touch {marker}; echo '"
-    done, argv = task_with_stub_uv(tmp_path, recipe, "--", tag)
+    done, argv = task_with_stub_uv(tmp_path, task_env, recipe, "--", tag)
     assert done.returncode == 0, done.stderr
     assert not marker.exists()
     assert argv[:5] == ["run", "--locked", "python", "-m", "release_gate"]
@@ -631,16 +636,16 @@ def test_a_task_hands_the_tag_to_the_validator_and_never_to_the_shell(tmp_path: 
 
 
 @pytest.mark.skipif(TASK is None, reason="needs task")
-def test_release_gate_ci_without_a_tag_passes_no_tag(tmp_path: Path) -> None:
-    done, argv = task_with_stub_uv(tmp_path, "release-gate-ci")
+def test_release_gate_ci_without_a_tag_passes_no_tag(tmp_path: Path, task_env: TaskEnv) -> None:
+    done, argv = task_with_stub_uv(tmp_path, task_env, "release-gate-ci")
     assert done.returncode == 0, done.stderr
     assert argv[-1] == "--commands-only"
 
 
 @pytest.mark.skipif(TASK is None, reason="needs task")
-def test_release_gate_ci_reads_an_empty_tag_as_none(tmp_path: Path) -> None:
+def test_release_gate_ci_reads_an_empty_tag_as_none(tmp_path: Path, task_env: TaskEnv) -> None:
     """A pull request's run passes `-- "${GATE_TAG}"` with the tag empty; the gate must check every candidate."""
-    done, argv = task_with_stub_uv(tmp_path, "release-gate-ci", "--", "")
+    done, argv = task_with_stub_uv(tmp_path, task_env, "release-gate-ci", "--", "")
     assert done.returncode == 0, done.stderr
     assert argv[-1] == "--commands-only"
 

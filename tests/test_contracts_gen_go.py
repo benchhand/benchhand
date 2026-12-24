@@ -41,6 +41,7 @@ from contracts_gen.sources import (
     Contract,
     load_contracts,
 )
+from task_support import TaskEnv
 
 IN_CI = os.environ.get("CI") == "true"
 TASK = shutil.which("task")
@@ -448,12 +449,13 @@ def test_the_conformance_run_has_both_engines_and_is_part_of_task_check() -> Non
 
 @needs_task
 @needs_go
-def test_task_cel_tool_builds_the_compile_tool(tmp_path: Path) -> None:
+def test_task_cel_tool_builds_the_compile_tool(tmp_path: Path, task_env: TaskEnv) -> None:
     assert TASK is not None
     binary = tmp_path / "benchhand-celcheck"
     built = subprocess.run(
         [TASK, "cel-tool", "--", str(binary)],
         cwd=REPO_ROOT,
+        env=task_env(),
         capture_output=True,
         text=True,
         check=False,
