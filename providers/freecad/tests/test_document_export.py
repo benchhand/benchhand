@@ -14,23 +14,35 @@ real FreeCAD.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from benchhand_cad_app_freecad.hooks import document_export
+from benchhand_cad_app_freecad.hooks.document import SAVED_KEY, document_path, staged_path
 from benchhand_cad_app_freecad.hooks.document_export import publish
+from benchhand_cad_app_freecad.hooks.document_readback_job import NotSavedError, read_saved
+from benchhand_contracts.models.provider.protocol_schema import (
+    Coverage,
+    HookParamsBase,
+    HookResultBase,
+    Status,
+)
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.locator import FreeCADLocator
 from benchhand_core.freecad.versions import VersionList, read_versions
-from benchhand_provider import contract
+from benchhand_provider import Context, contract
 from benchhand_provider.conformance import Timers, load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.runner import Report
 from benchhand_provider.conformance.session import Reply, Session, provider_environment
+from benchhand_provider.context import Request
 from freecad_stand_in import (
     WAIT,
     assert_gone,
@@ -267,18 +279,166 @@ def test_a_file_that_appears_at_the_destination_during_the_job_is_kept_byte_for_
     assert result["artifacts"] == []
 
 
+def sha256_of(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def staged_in(tmp_path: Path, data: bytes) -> Path:
+    """A staged file holding ``data`` in a folder of its own, as the hook's staged folder is."""
+    (tmp_path / "stage").mkdir()
+    staged = tmp_path / "stage" / "cube.FCStd"
+    staged.write_bytes(data)
+    return staged
+
+
 def test_a_publish_never_replaces_a_file_or_a_link_at_the_destination(tmp_path: Path) -> None:
-    staged, taken, dangling = tmp_path / "staged", tmp_path / "taken", tmp_path / "dangling"
-    staged.write_bytes(b"the staged document")
+    staged, taken, dangling = staged_in(tmp_path, SAVED), tmp_path / "taken", tmp_path / "dangling"
     taken.write_bytes(OTHER_SAVE)
     dangling.symlink_to(tmp_path / "nowhere")
 
-    assert "already taken" in str(publish(staged, taken))
-    assert "already taken" in str(publish(staged, dangling))
+    assert "already taken" in str(publish(staged, taken, sha256_of(SAVED)))
+    staged.with_name(document_export.SNAPSHOT).unlink()
+    assert "already taken" in str(publish(staged, dangling, sha256_of(SAVED)))
+    staged.with_name(document_export.SNAPSHOT).unlink()
     assert taken.read_bytes() == OTHER_SAVE
     assert not (tmp_path / "nowhere").exists()
-    assert publish(staged, tmp_path / "free") is None
-    assert (tmp_path / "free").read_bytes() == b"the staged document"
+    assert publish(staged, tmp_path / "free", sha256_of(SAVED)) is None
+    assert (tmp_path / "free").read_bytes() == SAVED
+
+
+def test_a_staged_file_changed_since_the_export_job_saved_it_publishes_nothing(tmp_path: Path) -> None:
+    """PR #1237 final review (P0): the hook publishes a snapshot of the staged file only when its bytes are the export
+    job's, so a staged file changed since the save leaves the destination free."""
+    staged = staged_in(tmp_path, OTHER_SAVE)
+
+    assert "isn't the file the export job saved" in str(publish(staged, tmp_path / "free", sha256_of(SAVED)))
+    assert not (tmp_path / "free").exists()
+
+
+def test_the_readback_refuses_a_staged_file_that_isnt_the_bytes_the_export_job_saved(tmp_path: Path) -> None:
+    """PR #1237 final review (P0): the readback job reads a tree only of the bytes whose sha256 the export job
+    reported; other bytes are refused before FreeCAD opens anything, so this needs no FreeCAD."""
+    staged = staged_in(tmp_path, OTHER_SAVE)
+
+    with pytest.raises(NotSavedError, match="isn't the file the export job saved"):
+        read_saved(staged, sha256_of(SAVED))
+
+
+SAVED = b"PK the document the export job saved"
+TREE = {"label": "cube", "objects": []}
+
+
+class StandInJobs:
+    """The two FreeCAD jobs as the hook runs them, without FreeCAD: the export job saves ``SAVED`` at the staged file
+    and reports its sha256 (none with ``digest=False``), and the readback job reports ``TREE`` of the staged file's
+    bytes and their sha256, and the export job's sha256 that the hook passed it."""
+
+    def __init__(self, *, digest: bool = True) -> None:
+        self.digest = digest
+        self.saved: list[Any] = []
+
+    def run_job(
+        self, _hook: str, script: Path, params: HookParamsBase, _ctx: Context, _environment: Path
+    ) -> HookResultBase:
+        staged = staged_path(params.input)
+        if script == document_export.EXPORT_JOB:
+            staged.write_bytes(SAVED)
+            output = {"document": str(staged)} | ({"sha256": sha256_of(SAVED)} if self.digest else {})
+        else:
+            self.saved.append(params.input.get(SAVED_KEY))
+            output = TREE | {"sha256": sha256_of(staged.read_bytes())}
+        return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
+
+
+def exported_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, jobs: StandInJobs
+) -> tuple[HookResultBase, Path]:
+    """One ``document-export`` call through the hook's own ``exported`` with ``jobs`` for FreeCAD's: its answer and the
+    destination."""
+    monkeypatch.setattr(document_export, "run_job", jobs.run_job)
+    monkeypatch.setattr(document_export, "hook_result", lambda result: result)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    params = HookParamsBase.model_validate(
+        {"projectRoot": str(tmp_path), "outDir": str(out_dir), "input": scene(tmp_path / "cube.step")}
+    )
+    ctx = Context(
+        Request(1, out_dir, frozenset({"artifacts"}), threading.Event()), lambda _method, _params: None
+    )
+    target = document_path(out_dir, "cube")
+    stage = document_export.new_stage(target, "cube")
+    try:
+        return document_export.exported(params, ctx, tmp_path, target, stage / target.name), target
+    finally:
+        document_export.discard(stage, target.parent, made_folder=True)
+
+
+def test_the_readback_job_gets_the_sha256_the_export_job_saved_and_the_answer_lists_those_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = StandInJobs()
+    answer, target = exported_over(tmp_path, monkeypatch, jobs)
+
+    assert jobs.saved == [sha256_of(SAVED)]
+    assert answer.coverage.status is Status.pass_
+    assert [each.sha256 for each in answer.artifacts] == [sha256_of(SAVED)]
+    assert answer.output == TREE | {"sha256": sha256_of(SAVED)}
+    assert target.read_bytes() == SAVED
+    assert sorted(each.name for each in target.parent.iterdir()) == ["cube.FCStd"]
+
+
+def test_an_export_job_that_names_no_sha256_of_its_save_reads_nothing_back_and_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = StandInJobs(digest=False)
+    answer, target = exported_over(tmp_path, monkeypatch, jobs)
+
+    assert answer.coverage.status is Status.unknown
+    assert "named no sha256" in (answer.coverage.reason or "")
+    assert jobs.saved == []
+    assert answer.artifacts == []
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("writer", ["saved_in_place_before_the_hosts_hash", "replaced_just_after_samefile"])
+def test_a_refusal_after_the_publish_never_unlinks_the_destination_and_another_writers_bytes_stay(
+    writer: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1237 final review (P0), M3.7d's rule: a refusal never unlinks the shared destination, a name another
+    program may have saved at by then. The hook published the document, and then the host's description of the file
+    there names other bytes: another program saved over it in place, or the host read something else while another
+    program replaced the file just after a check that the name was still the hook's own link (``samefile``). The answer
+    is ``unknown`` with no artifact, and the destination holds that program's save, or the document the hook
+    published when no program replaced it."""
+    real_artifact, real_samefile = Context.artifact, os.path.samefile
+    replaced: list[bool] = []
+
+    def another_program_saves(path: Path) -> None:
+        partial = path.with_name("other.partial")
+        partial.write_bytes(OTHER_SAVE)
+        os.replace(partial, path)
+        replaced.append(True)
+
+    def described(ctx: Context, path: Path, media_type: str, role: str) -> Any:
+        if writer == "saved_in_place_before_the_hosts_hash":
+            Path(path).write_bytes(OTHER_SAVE)  # truncates and writes the one inode: an in-place save
+            replaced.append(True)
+            return real_artifact(ctx, path, media_type, role)
+        return real_artifact(ctx, path, media_type, role).model_copy(update={"sha256": sha256_of(b"else")})
+
+    def checked(first: Any, second: Any) -> bool:
+        same = real_samefile(first, second)
+        if writer == "replaced_just_after_samefile" and same:
+            another_program_saves(Path(second))
+        return same
+
+    monkeypatch.setattr(Context, "artifact", described)
+    monkeypatch.setattr(os.path, "samefile", checked)
+    answer, target = exported_over(tmp_path, monkeypatch, StandInJobs())
+
+    assert answer.coverage.status is Status.unknown
+    assert answer.artifacts == []
+    assert target.read_bytes() == (OTHER_SAVE if replaced else SAVED)
 
 
 def test_a_cad_folder_that_isnt_a_folder_is_unknown_and_the_file_there_is_kept(hung: HungKit) -> None:

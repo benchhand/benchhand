@@ -152,6 +152,9 @@ class Job:
     """The project the version is of, as its manifest and the handle both name it."""
     revisions: Mapping[str, PartRevision] = field(default_factory=dict)
     """Each part's revision, as the version's manifest records it: the report's BOM rows name them."""
+    project_path: str = "."
+    """The project folder's path in its repository that the version's manifest recorded at save, ``.`` for the
+    root: the build names the project's document after its last segment (C-45), never after the folder it runs in."""
 
 
 class _Refused(Exception):
@@ -258,6 +261,7 @@ def _stage(
         skipped,
         opened.project_id,
         dict(manifest.parts),
+        manifest.project,
     )
 
 

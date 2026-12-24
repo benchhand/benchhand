@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any, Final, NamedTuple
+from typing import Any, Final, NamedTuple, cast
 
 from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentExportInput,
@@ -108,6 +108,140 @@ def bound_boxes_agree(expected: Sequence[float], found: Sequence[float]) -> bool
     )
 
 
+NUMBER_TOLERANCE: Final = 1e-9
+"""How far a number of a read-back tree other than a box's or a placement's may be from the expected one, such as a
+material's density as FreeCAD stores it."""
+PLACEMENT_MM: Final = 1e-9
+"""How far a read-back placement's origin may be from the expected one, in mm: M4.18's 1e-9 mm. Inclusive."""
+PLACEMENT_RAD: Final = 1e-9
+"""How far a read-back placement's rotation may be from the expected one, as the angle of the rotation that takes one
+to the other, in radians: M4.18's 1e-9 rad. Inclusive. It is the angle that is bounded, not each matrix entry: a
+rotation of 1.4e-9 rad moves no entry of the matrix by as much as 1e-9, and it is still past the bound."""
+ORTHONORMAL_TOLERANCE: Final = 1e-12
+"""How far a read-back placement's 3×3 block may be from a rotation, entry by entry of ``RᵀR − I``: a FreeCAD
+``Placement`` holds a rotation and no scale, so its matrix is a rotation to within rounding, and one that isn't, by
+more than this, is no placement the comparison can measure an angle of."""
+MAX_TREE_OBJECTS: Final = 100_000
+"""The most objects a read-back tree holds (``CadAppDocumentExportOutput.objects``): an expected tree past it is
+refused before any object is made, as no readback could equal it."""
+
+
+def tree_differences(expected: CadAppDocumentExportOutput, found: CadAppDocumentExportOutput) -> list[str]:
+    """What differs between two trees, sorted: ``label`` and ``meta`` for the document's own, and the Label of each
+    object that only one tree has, or whose type, parent or properties differ. A box is compared by
+    :func:`bound_boxes_agree`, a ``Placement`` by :func:`placements_agree`, every other number within
+    ``NUMBER_TOLERANCE`` and all else exactly, so a readback that omits a property the expected tree has, or holds one
+    it hasn't, differs. An empty list is the same tree."""
+    differing = [name for name in ("label", "meta") if getattr(expected, name) != getattr(found, name)]
+    left = {each.label: each for each in expected.objects}
+    right = {each.label: each for each in found.objects}
+    if len(left) != len(expected.objects) or len(right) != len(found.objects):
+        differing.append("objects")  # a Label twice: no object can be told apart by it
+    differing += sorted(
+        label
+        for label in left.keys() | right.keys()
+        if label not in left or label not in right or not _same_object(left[label], right[label])
+    )
+    return differing
+
+
+def _same_object(expected: CadAppDocumentObject, found: CadAppDocumentObject) -> bool:
+    if (expected.type_id, expected.parent) != (found.type_id, found.parent):
+        return False
+    want = expected.properties.model_dump(by_alias=True, exclude_none=True)
+    have = found.properties.model_dump(by_alias=True, exclude_none=True)
+    if want.keys() != have.keys():
+        return False
+    return all(_same_value(name, want[name], have[name]) for name in want)
+
+
+def _same_value(name: str, expected: Any, found: Any) -> bool:
+    if name == "BoundBox":
+        return bound_boxes_agree(expected, found)
+    if name == "Placement":
+        return placements_agree(expected, found)
+    if isinstance(expected, dict) and isinstance(found, dict):
+        return expected.keys() == found.keys() and all(
+            _same_value(key, expected[key], found[key]) for key in expected
+        )
+    if isinstance(expected, list) and isinstance(found, list):
+        return len(expected) == len(found) and all(
+            _same_value(name, a, b) for a, b in zip(expected, found, strict=True)
+        )
+    if _number(expected) and _number(found):
+        a, b = float(cast("float", expected)), float(cast("float", found))
+        return math.isfinite(a) and math.isfinite(b) and abs(a - b) <= NUMBER_TOLERANCE
+    return bool(type(expected) is type(found) and expected == found)
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def placements_agree(expected: Sequence[float], found: Sequence[float]) -> bool:
+    """Whether two placements, 4×4 row-major matrices in mm, are the same pose: their origins at most
+    ``PLACEMENT_MM`` apart, the rotation that takes one's 3×3 block to the other's of at most ``PLACEMENT_RAD``, and
+    the bottom rows within ``NUMBER_TOLERANCE``. Each block must be a proper rotation to within
+    ``ORTHONORMAL_TOLERANCE``, so a matrix that scales or mirrors is never the same pose."""
+    if not (len(expected) == len(found) == len(IDENTITY)):
+        return False
+    if not all(_number(each) and math.isfinite(each) for each in (*expected, *found)):
+        return False
+    if any(abs(expected[index] - found[index]) > NUMBER_TOLERANCE for index in range(12, 16)):
+        return False
+    left, right = _rotation(expected), _rotation(found)
+    if not (_is_rotation(left) and _is_rotation(right)):
+        return False
+    distance = math.dist([expected[3], expected[7], expected[11]], [found[3], found[7], found[11]])
+    return distance <= PLACEMENT_MM and rotation_angle(left, right) <= PLACEMENT_RAD
+
+
+Matrix3 = tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]
+
+
+def _rotation(matrix: Sequence[float]) -> Matrix3:
+    """The 3×3 block of a 4×4 row-major matrix."""
+    return cast(
+        "Matrix3", tuple(tuple(float(matrix[row * 4 + column]) for column in range(3)) for row in range(3))
+    )
+
+
+def _is_rotation(block: Matrix3) -> bool:
+    """Whether ``block`` is orthonormal within ``ORTHONORMAL_TOLERANCE`` and keeps handedness."""
+    for row in range(3):
+        for column in range(3):
+            dot = sum(block[each][row] * block[each][column] for each in range(3))
+            if abs(dot - (1.0 if row == column else 0.0)) > ORTHONORMAL_TOLERANCE:
+                return False
+    (a, b, c), (d, e, f), (g, h, i) = block
+    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) > 0
+
+
+def rotation_angle(left: Matrix3, right: Matrix3) -> float:
+    """The angle, in radians, of the rotation ``leftᵀ·right`` that takes ``left`` to ``right``: ``atan2`` of its sine,
+    from the antisymmetric part, and its cosine, from the trace, which stays exact for a small angle where ``acos`` of
+    the trace alone loses it."""
+    relative = [
+        [sum(left[k][row] * right[k][column] for k in range(3)) for column in range(3)] for row in range(3)
+    ]
+    axis = (
+        relative[2][1] - relative[1][2],
+        relative[0][2] - relative[2][0],
+        relative[1][0] - relative[0][1],
+    )
+    sine = math.hypot(*axis) / 2
+    cosine = (relative[0][0] + relative[1][1] + relative[2][2] - 1) / 2
+    return math.atan2(sine, cosine)
+
+
+def expected_object_count(scene: CadAppDocumentExportInput, solids: Mapping[str, int]) -> int:
+    """How many objects the expected tree of ``scene`` holds for parts of ``solids[pn]`` solids each, counted before
+    any is made: the ``Assembly``, one per subassembly, one App::Part per part and one solid per solid of it, and one
+    link per occurrence. A part ``solids`` doesn't name counts one solid, which the tree then refuses."""
+    measured = sum(max(1, solids.get(part.pn, 1)) for part in scene.parts)
+    return 1 + len(scene.subassemblies) + len(scene.parts) + measured + len(scene.occurrences)
+
+
 class MeasuredSolids(NamedTuple):
     """What ``expected_document_tree`` takes of the parts' builds: each part's solid count, its solids' poses and
     their boxes, by part number."""
@@ -162,7 +296,13 @@ def expected_document_tree(
     The tree checks the geometry unless ``structure_only``: ``bounds`` then names every part of the scene with a box
     for each of its solids, and one that doesn't raises ``DocumentTreeError``, as a tree with no box for a solid would
     equal the readback of a document that gave none. A ``structure_only`` tree has no boxes and takes no ``bounds``.
-    Raises ``DocumentTreeError`` too for a scene with none, or for poses or boxes that don't number the solids."""
+    Raises ``DocumentTreeError`` too for a scene with none, for poses or boxes that don't number the solids, or for a
+    scene whose tree would hold more than ``MAX_TREE_OBJECTS`` objects, counted before any is made."""
+    counted = expected_object_count(scene, solids)
+    if counted > MAX_TREE_OBJECTS:
+        raise DocumentTreeError(
+            f"the tree would hold {counted} objects, past the {MAX_TREE_OBJECTS} a read-back tree holds"
+        )
     part_labels = {part.pn: f"{part.pn} {part.title}" for part in scene.parts}
     sub_labels = {sub.id: f"{sub.id} {sub.title}" for sub in scene.subassemblies}
     boxes = _boxes_of_mode(bounds, structure_only=structure_only)

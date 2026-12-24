@@ -31,14 +31,18 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
 from benchhand_core.config.load import ConfigPaths, load_config
+from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.jobs import JobService
-from benchhand_core.kernel import build_documents, build_job
+from benchhand_core.kernel import assemble_stage, build_documents, build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Surface
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import InputRoots, ProviderHost, builtin
+from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.discovery import discover
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import environments_folder
@@ -259,7 +263,11 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     assert {row["state"] for row in payload["parts"]} == {"built"}
     # The workspace installs the kernel provider from its folder, with no wheel sha256, so its runtime has no key.
     codes = [(f["code"], f.get("subject")) for f in kept["findings"]]
-    assert codes == [("output.missing", "project"), ("kernel.reuse_unkeyed", "kernel-cadquery")], codes
+    assert codes == [
+        ("build.document_refused", "project"),  # a project at the root has no name for its document
+        ("output.missing", "project"),
+        ("kernel.reuse_unkeyed", "kernel-cadquery"),
+    ], codes
     documents = ["report/report.json", "report/index.html", "report/report.pdf", "report/bom.csv"]
     job = server.job_dir(job_id)
     receipt = json.loads((job / "receipt.json").read_bytes())
@@ -547,7 +555,9 @@ import json, sys, time
 from pathlib import Path
 sys.path[:0] = json.loads(sys.argv[1])
 from api.test_build_tools import Server
-from benchhand_core.kernel import build_documents, build_job
+from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
+from benchhand_core.freecad.document_tree import expected_document_tree
+from benchhand_core.kernel import assemble_stage, build_documents, build_job
 tmp_path, folder, version = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
 real = build_job.write_receipt
 def paused(*args, **kwargs):
@@ -926,7 +936,7 @@ def test_a_build_that_reuses_cached_parts_publishes_its_viewer_and_report_and_jo
     monkeypatch.setattr(
         model_build,
         "build_version",
-        lambda opened, _host, call, _keys: real(opened, kernel, call, Accessor()),
+        lambda opened, _host, call, _keys, _document: real(opened, kernel, call, Accessor()),
     )
     project, _ = lamp
     server = make_server(tmp_path, *lamp)
@@ -973,3 +983,124 @@ def test_a_build_that_reuses_cached_parts_publishes_its_viewer_and_report_and_jo
         )
     report = json.loads((job / "report" / "report.json").read_bytes())
     assert report["version"] == server.version
+
+
+# ---- the FreeCAD document of a named project (PR #1211 review r1, P1) ------------------------------------------
+DOCUMENT_ROLE = "cad/lamp-fdm.FCStd"
+MEASURED_BOX = [0.0, 0.0, 0.0, 10.0, 10.0, 15.0]
+"""The box the fixture kernel's ``measured`` records give each part's one solid (``fake_kernel_provider.py``)."""
+FCSTD = b"PK\x03\x04 the FCStd of lamp-fdm\n"
+
+
+def _exporting(moved_mm: float) -> Callable[..., HookOutcome]:
+    """``HostKernel.export_document`` as a passing ``freecad`` reply: ``FCSTD`` at the role, whose read-back tree is
+    the scene's with the fixture kernel's measured box, its ``head`` link moved ``moved_mm`` along x."""
+
+    def export(_kernel: Any, out_dir: Path, scene: CadAppDocumentExportInput) -> HookOutcome:
+        pns = [part.pn for part in scene.parts]
+        tree = expected_document_tree(scene, dict.fromkeys(pns, 1), None, {pn: [MEASURED_BOX] for pn in pns})
+        output = tree.model_dump(mode="json", by_alias=True, exclude_none=True)
+        for each in output["objects"]:
+            each.setdefault("parent", None)
+            if each["label"] == "head":
+                each["properties"]["Placement"][3] += moved_mm
+        digest = hashlib.sha256(FCSTD).hexdigest()
+        (out_dir / "cad").mkdir()
+        (out_dir / DOCUMENT_ROLE).write_bytes(FCSTD)
+        copy = VerifiedArtifact(DOCUMENT_ROLE, "application/zip", "document", len(FCSTD), digest, FCSTD)
+        return HookOutcome("pass", result={"output": output | {"sha256": digest}}, artifacts=(copy,))
+
+    return export
+
+
+@pytest.fixture
+def named(tmp_path: Path) -> tuple[World, str]:
+    """The lamp saved in the folder ``lamp-fdm`` of its repository, so its manifest records the name."""
+    project: World = world(tmp_path, subfolder="lamp-fdm", lamp=True)
+    return project, saved(project.save("the lamp")).version
+
+
+def test_a_named_projects_build_publishes_its_credited_document_and_jobs_result_credits_it(
+    tmp_path: Path, named: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kernel's records measure each part's STEP, and the reply's tree is the expected one: the build succeeds,
+    its receipt lists the FCStd with the producer ``freecad`` and the bytes published, and jobs.result credits it,
+    rehashing it with the rest. Over 1 s: a provider process."""
+    monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _exporting(0.0))
+    server = make_server(tmp_path, *named, wrong="measured")
+    try:
+        job_id = server.build({"version": server.version, "idempotency_key": "build:document:credited"})
+        assert server.finished(job_id)["payload"]["status"] == "succeeded"
+        credited = _credited(server, job_id)
+    finally:
+        server.close()
+
+    assert credited
+    receipt = json.loads((server.job_dir(job_id) / "receipt.json").read_bytes())
+    (row,) = [row for row in receipt["outputs"] if row["role"] == DOCUMENT_ROLE]
+    assert (row["sha256"], row["size"], row["producer"]) == (
+        hashlib.sha256(FCSTD).hexdigest(),
+        len(FCSTD),
+        "freecad",
+    )
+
+
+def test_a_dispatched_document_whose_tree_differs_fails_the_build_and_a_same_key_replay_never_credits_it(
+    tmp_path: Path, named: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1211 review r1 (P1): design §22 says an export refused after dispatch fails the build. Through model.build
+    on a named project, the hook passes with the ``head`` link 1 mm off: the job fails with
+    ``build.document_mismatch``, no FCStd or receipt, its parts and assembly built, and the same key never answers a
+    succeeded handle. Over 1 s: a provider process."""
+    monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _exporting(1.0))
+    server = make_server(tmp_path, *named, wrong="measured")
+    try:
+        arguments = {"version": server.version, "idempotency_key": "build:document:moved"}
+        job_id, kept = _failed_build(server, arguments)
+        replayed = server.call("model.build", arguments)
+    finally:
+        server.close()
+
+    assert kept["status"] == "error", kept
+    assert "build.document_mismatch" in _codes(kept), kept
+    assert {row["state"] for row in kept["payload"]["parts"]} == {"built"}
+    assert kept["payload"]["assembly"] == "built"
+    job = server.job_dir(job_id)
+    assert not (job / DOCUMENT_ROLE).exists()
+    assert not (job / "receipt.json").exists()
+    replay = replayed.get("job") or {}
+    assert (replay.get("job_id"), replay.get("status")) != (job_id, "succeeded"), replayed
+
+
+def _undeclared(kernel: assemble_stage.HostKernel, out_dir: Path, scene: CadAppDocumentExportInput) -> Any:
+    """``HostKernel.export_document`` sent through the host to the fixture kernel provider, which is leased and
+    declares no ``cad-app/document-export`` hook: the lease completes the call without dispatching it."""
+    asked = scene.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return kernel.request(PROVIDER, out_dir, asked, "cad-app/document-export")
+
+
+def test_a_leased_provider_that_doesnt_declare_the_export_hook_leaves_the_document_missing_and_the_build_whole(
+    tmp_path: Path, named: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1237 review (P2): a request the lease never dispatched, as to a leased provider that doesn't declare the
+    hook, is a request that wasn't sent: the warning ``build.document_failed``, the role ``output.missing``, and the
+    build succeeds with its receipt, which lists no FCStd. Over 1 s: a provider process."""
+    monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _undeclared)
+    server = make_server(tmp_path, *named, wrong="measured")
+    try:
+        job_id = server.build({"version": server.version, "idempotency_key": "build:document:undeclared"})
+        finished = server.finished(job_id)
+        kept = server.call("jobs.result", {"job_id": job_id})["payload"]["result"]
+    finally:
+        server.close()
+
+    assert finished["payload"]["status"] == "succeeded", kept
+    (failed,) = [each for each in kept["findings"] if each["code"] == "build.document_failed"]
+    assert failed["severity"] == "warning"
+    assert "wasn't sent" in failed["message"]
+    assert "provider.hook_missing" in failed["message"], failed
+    assert "output.missing" in _codes(kept), kept
+    job = server.job_dir(job_id)
+    assert not (job / DOCUMENT_ROLE).exists()
+    receipt = json.loads((job / "receipt.json").read_bytes())
+    assert DOCUMENT_ROLE not in {row["role"] for row in receipt["outputs"]}

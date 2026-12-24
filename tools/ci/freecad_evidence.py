@@ -29,7 +29,8 @@ succeeded, the shipped lock matches its manifest's sha256, the platform is the l
 failure, error or skip (a skipped FreeCAD test is no evidence), and each case of ``REQUIRED_CASES`` is in it and
 passed: the version, lookup, import and
 template checks, the export and read-back through the host's hand-off, the same export through a stamped
-candidate's installed host, whose FreeCAD build takes benchhand's own pins from the downloaded wheel folder, the
+candidate's installed host, whose FreeCAD build takes benchhand's own pins from the downloaded wheel folder, each
+sentence of the document builder's acceptance (M4.18) through that installed host's ``model.build`` on the lamp, the
 bundle's gmsh and ccx, ``solver/mesh`` on the fea-beam with the bundle's gmsh, ``solver/solve`` with its ccx against
 the analytic cases, and the topology run on the cantilever with that gmsh. A green run of other tests is no evidence.
 Exit 0 for a pass and 1 otherwise, after the record is written and, on a runner, added to the step summary; 2 for bad
@@ -85,6 +86,9 @@ SUITE_PATHS = (
     "providers/freecad/tests/test_solver_tools_freecad.py",
     "tests/test_solver_calculix_host.py",
     "tests/test_release_freecad.py",
+    "tests/test_acceptance_document.py",
+    "tests/_rc_mcp.py",
+    "tests/fixtures/lamp-fdm",
     "providers/solver-calculix/tests/test_mesh_gmsh.py",
     "providers/solver-calculix/tests/test_solve_ccx.py",
     "providers/solver-calculix/tests/conftest.py",
@@ -98,7 +102,7 @@ SUITE_PATHS = (
     WORKFLOW,
 )
 """The suite the workflow runs: the base cases, the document export and read-back case, that export from an installed
-candidate, the gmsh and CalculiX of the bundle, ``solver/mesh`` with that gmsh and ``solver/solve`` with that ccx on
+candidate, the document builder's acceptance from installed wheels on the lamp (M4.18) with its MCP client, the gmsh and CalculiX of the bundle, ``solver/mesh`` with that gmsh and ``solver/solve`` with that ccx on
 the fea-beam, the topology run on the cantilever with that gmsh, and the steps around them."""
 REQUIRED_STEPS = ("install", "tests", "mesh", "topopt")
 """The steps a leg has to give, each ``success``: the pinned archive's install, the tests run on it, ``solver/mesh``
@@ -106,6 +110,7 @@ with its gmsh and ``solver/solve`` with its ccx, and the topology run with its g
 BASE_CASES = "test_base_cases_freecad"
 EXPORT_CASES = "test_document_export_freecad"
 CANDIDATE_CASES = "test_release_freecad"
+ACCEPTANCE_CASES = "test_acceptance_document"
 SOLVER_CASES = "test_solver_tools_freecad"
 SOLVER_HOST_CASES = "test_solver_calculix_host"
 SOLVER_TOOLS = ("ccx", "gmsh")
@@ -122,6 +127,20 @@ REQUIRED_CASES = (
     (
         CANDIDATE_CASES,
         "test_an_installed_candidate_builds_freecad_from_the_downloaded_wheelhouse_and_exports_a_document",
+    ),
+    *(
+        (ACCEPTANCE_CASES, case)
+        for case in (
+            "test_the_installed_model_build_succeeds_and_publishes_the_document_with_no_document_finding",
+            "test_a_same_key_model_build_replays_the_credited_build",
+            "test_the_document_is_labelled_after_the_saved_project_path_and_holds_one_assembly_at_its_root",
+            "test_each_part_number_has_one_app_part_labelled_with_its_title",
+            "test_each_app_part_holds_its_solid_of_its_steps_volume_and_its_material",
+            "test_each_occurrence_has_one_link_to_its_app_part_in_its_subassembly_at_its_at_and_rot",
+            "test_each_subassembly_is_an_assembly_labelled_with_its_title_in_its_parents",
+            "test_the_meta_stamps_the_version_and_draft_and_no_field_holds_an_approval_word",
+            "test_the_hooks_tree_is_the_expected_one_and_a_second_export_gives_the_same_tree",
+        )
     ),
     *(
         (SOLVER_CASES, f"{case}[{tool}]")
@@ -178,7 +197,8 @@ REQUIRED_CASES = (
 )
 """The cases a pass needs, as (test module, test function, with its parameter): each in the JUnit reports and passed.
 Counts alone would let a base-only run, or any other green tests, qualify a leg without the host's export and
-read-back, without the bundle's gmsh and ccx started, by setup and through the real provider host, without a mesh
+read-back, without the document builder's acceptance on the lamp (a case deselected or left out of the run would
+otherwise leave it green), without the bundle's gmsh and ccx started, by setup and through the real provider host, without a mesh
 by that gmsh, without a solve by that ccx, or without the topology run on that gmsh's mesh."""
 
 

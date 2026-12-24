@@ -14,6 +14,7 @@ CODES: Mapping[str, str] = {
     "freecad.addon_digest_mismatch": "a FreeCAD addon's commit archive doesn't hash to the sha256 its provider's lock pins, so nothing of it was extracted",
     "freecad.addon_extract_refused": "a FreeCAD addon's commit archive can't be extracted inside its staging folder",
     "freecad.addon_fetch_failed": "a FreeCAD addon's commit archive couldn't be fetched within its bounds",
+    "freecad.document_too_large": "a cad-app/document-export reply advertises more than 1 GiB, the bound of its one document, or an artifact with no size, so the host copies none of it",
     "freecad.download_digest_mismatch": "a FreeCAD download doesn't hash to the sha256 the version list pins, so nothing of it was unpacked",
     "freecad.download_failed": "a FreeCAD download couldn't be fetched or installed, and its staging was removed",
     "freecad.download_limit": "a FreeCAD download passed the fixed time or byte limit of the download step, or the step waited past its deadline for another installer",

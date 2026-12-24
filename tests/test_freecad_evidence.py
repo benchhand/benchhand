@@ -76,6 +76,22 @@ SOLVER = [
     ),
 ]
 """The bundle's solver cases, by name as pytest's JUnit report gives each, with its parameter."""
+ACCEPTANCE_MODULE = "test_acceptance_document"
+ACCEPTANCE = [
+    (ACCEPTANCE_MODULE, name)
+    for name in (
+        "test_the_installed_model_build_succeeds_and_publishes_the_document_with_no_document_finding",
+        "test_a_same_key_model_build_replays_the_credited_build",
+        "test_the_document_is_labelled_after_the_saved_project_path_and_holds_one_assembly_at_its_root",
+        "test_each_part_number_has_one_app_part_labelled_with_its_title",
+        "test_each_app_part_holds_its_solid_of_its_steps_volume_and_its_material",
+        "test_each_occurrence_has_one_link_to_its_app_part_in_its_subassembly_at_its_at_and_rot",
+        "test_each_subassembly_is_an_assembly_labelled_with_its_title_in_its_parents",
+        "test_the_meta_stamps_the_version_and_draft_and_no_field_holds_an_approval_word",
+        "test_the_hooks_tree_is_the_expected_one_and_a_second_export_gives_the_same_tree",
+    )
+]
+"""The document builder's acceptance from installed wheels on the lamp (M4.18), one case per sentence of it."""
 MESH_MODULE = "test_mesh_gmsh"
 SOLVE_MODULE = "test_solve_ccx"
 WITNESS_CASE = "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output"
@@ -254,7 +270,7 @@ def test_the_required_cases_are_the_base_checks_the_export_and_read_back_and_the
         ("test_document_export_freecad", EXPORT),
         ("test_release_freecad", CANDIDATE),
     ]
-    assert REQUIRED[7:] == [*SOLVER, *MESH, *TOPOPT]
+    assert REQUIRED[7:] == [*ACCEPTANCE, *SOLVER, *MESH, *TOPOPT]
 
 
 def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> None:
@@ -264,7 +280,7 @@ def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> No
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         f"the required case {module}::{name} is not in the report"
-        for module, name in [*SOLVER, *MESH, *TOPOPT]
+        for module, name in [*ACCEPTANCE, *SOLVER, *MESH, *TOPOPT]
     ]
 
 
@@ -338,6 +354,34 @@ def test_a_green_run_without_the_installed_candidates_export_fails_the_leg(tmp_p
     assert evidence["reasons"] == [
         f"the required case test_release_freecad::{CANDIDATE} is not in the report"
     ]
+
+
+@pytest.mark.parametrize("missing", ACCEPTANCE, ids=lambda case: case[1])
+def test_a_green_run_with_an_acceptance_case_deselected_fails_the_leg(
+    tmp_path: Path, missing: tuple[str, str]
+) -> None:
+    """PR #1237 review (P2): every other case passed, and one case of the document builder's acceptance isn't in the
+    report, as a ``-k`` or a deselect leaves it: no evidence for that sentence of M4.18's acceptance, so no pass."""
+    code, evidence = run(tmp_path, report([case for case in REQUIRED if case != missing]), *GREEN)
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == [f"the required case {missing[0]}::{missing[1]} is not in the report"]
+
+
+def test_the_suite_revision_covers_the_acceptance_module_its_mcp_client_and_its_lamp() -> None:
+    """PR #1237 review (P2): an edit of the acceptance's test, of the MCP client it drives the installed host with,
+    or of the lamp it builds, changes the suite digest, so a record of another suite never stands for this one."""
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", *freecad_evidence.SUITE_PATHS],  # noqa: S607 - git from PATH, as CI's checkout has it
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert {
+        "tests/test_acceptance_document.py",
+        "tests/_rc_mcp.py",
+        "tests/fixtures/lamp-fdm/benchhand.toml",
+    } <= set(tracked)
 
 
 def test_a_green_run_of_other_tests_fails_the_leg_for_every_required_case(tmp_path: Path) -> None:
