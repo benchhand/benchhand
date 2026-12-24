@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `project/assembly.schema.json` 0.3.0 lets a step's `part` name one placement of a sub-build's unit, `unit@placement-id`, a `ProjectUnitPlacementRef` (design-v8.7 §2, Assembly operations; owner decision of 2026-12-24; bead `bhn-la0f7`). The unit is a subassembly id and the placement the id of an occurrence that places it, so a design that places one sub-build twice at one level, two arms on one base, installs each arm in its own step, as an `@` and an occurrence id names one placed part. A bare subassembly id still names the unit, and the `assembly_operations` save check still refuses it when the step's build holds the unit more than once. The new branch of `part` is additive: a value that 0.2.0 accepted is still accepted, and none of them holds `@` after its first character. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `project/assembly.schema.json` 0.2.0 adds ADR-0021's operations, `[[operation]]`, an array of `ProjectOperation` tables whose order is the assembly sequence, each `assembly/<sub>.toml` in name order and then `assembly.toml` (design-v8.7 §2, Assembly operations; M4.8, bead `bhn-hdcaj.8`). An operation has an `id`, one of the 13 kinds (`press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench` and `hold`) and a `part`, then the fields of `record/assembly`'s `assembly_operation`, with the same per-kind rules, moved here. `part`, `into` and `closes` name a part number with one occurrence or `@` and an occurrence id, and `part` may also name the subassembly a unit builds. `interface` is an `IF-nnn`, `verify_joint` a joint id, and the facts are `record/common`'s. `instructions` is a list of non-blank strings. The new property is optional, so the change is additive. Migration note: none.
@@ -40,7 +46,7 @@ namespace Project.Assembly;
 /** Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2) */
 @summary("AssemblyFile")
 @id("https://benchhand.dev/contracts/project/assembly.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model AssemblyFile {
   /** The subassemblies, by id */
@@ -166,6 +172,10 @@ union ProjectPartRef {
   Project.Shared.ProjectPartNumber,
   ProjectOccurrenceRef,
 }
+
+/** One placement of a sub-build's unit: the subassembly id of the unit, `@`, and the id of an occurrence that places it, as `@` and an occurrence id names one placed part */
+@pattern("^[a-z][a-z0-9_-]*@[a-z][a-z0-9_-]*$")
+scalar ProjectUnitPlacementRef extends string;
 
 /** One assembly operation, ADR-0021's step, as record/assembly's assembly_operation states it. A joining step (press_fit, heat_set, retaining_ring, insert, fasten or join) puts `part` into `into` along `direction` (in the receiving part's model frame) until the acceptance holds. predecessors name the operations that must come first, closes the parts it encloses, and tool_access the tools that must reach. A tool name alone is display text: its reach stays unknown. path, when given, is the part's insertion path. A place step installs `part` without a joint, and retained_by names the later joining steps of its build that hold it. A bench step opens the sub-build named by sub_build on its base `part`, and the unit's steps carry that sub_build. A hold step keeps `part` in its fixture, in orientation, for duration. instructions are written guidance that only the build guide reads. The schema refuses a field a kind forbids; the assembly_operations save check judges what needs the whole project */
 @extension(
@@ -295,8 +305,11 @@ model ProjectOperation {
 
   kind: ProjectOperationKind;
 
-  /** The part the step moves or works on, or the subassembly id of a sub-build that a place or joining step installs as one unit */
-  part: ProjectPartRef | Project.Shared.ProjectEntityId;
+  /** The part the step moves or works on, or a sub-build's unit that a place or joining step installs as one unit: its subassembly id, or one placement of it as the subassembly id, `@` and the id of the occurrence that places it */
+  part:
+    | ProjectPartRef
+    | Project.Shared.ProjectEntityId
+    | ProjectUnitPlacementRef;
 
   /** The sub-build unit the step belongs to: the id of the subassembly the unit builds. A bench step opens the unit */
   sub_build?: Project.Shared.ProjectEntityId;
@@ -593,3 +606,27 @@ model ProjectRetainingSteps is Project.Shared.ProjectEntityId[];
 );
 
 @@example(ProjectRetainingSteps, #["press_head_pin", "fit_head_rings"]);
+
+@@example(
+  AssemblyFile,
+  #{
+    subassembly: #{ arm_sub: #{ title: "Arm" } },
+    occurrence: #{
+      arm_left: #{ `sub`: "arm_sub" },
+      arm_right: #{ `sub`: "arm_sub", at: #[100, 0, 0] },
+    },
+    operation: #[
+      #{
+        id: "install_left_arm",
+        kind: "place",
+        part: "arm_sub@arm_left",
+        into: "LMP-0001",
+        direction: #[0, 0, -1],
+        acceptance: #{ kind: "seated", features: #["arm_foot", "left_socket"] },
+        retained_by: #["fasten_left_arm"],
+      }
+    ],
+  }
+);
+
+@@example(ProjectUnitPlacementRef, "arm_sub@arm_right");

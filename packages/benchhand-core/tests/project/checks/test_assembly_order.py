@@ -492,6 +492,38 @@ def test_a_unit_joined_through_a_joint_whose_parent_is_another_member_of_the_uni
     assert twin["mount-unit"].status.value == "pass"
 
 
+PLACED_UNIT = copy.deepcopy(UNIT)
+PLACED_UNIT["occurrences"]["unit-a"] = {"sub": "unit"}
+PLACED_UNIT["tables"]["joint"]["j-1"]["child"] = "unit-a/carrier"
+"""UNIT placed once, by the occurrence unit-a, so its members' instance paths run through it."""
+
+
+@pytest.mark.parametrize("part", ["unit@unit-a", "unit"])
+def test_a_unit_named_by_its_one_placement_is_judged_as_the_bare_unit(tmp_path: Path, part: str) -> None:
+    """unit@unit-a names the one placement of unit, so the order rules install the unit it places, as they do for
+    the bare unit: every step and the product pass."""
+    mount = {**MOUNT_UNIT, "part": part}
+    results = order(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, mount), PLACED_UNIT))
+    assert {subject: each.status.value for subject, each in results.items()} == {
+        "bench-unit": "pass",
+        "seat-bearing": "pass",
+        "mount-unit": "pass",
+        PRODUCT: "pass",
+    }
+
+
+@pytest.mark.parametrize("part", ["unit@housing", "unit@nowhere"])
+def test_a_unit_named_by_no_placement_of_it_installs_nothing_in_the_order(tmp_path: Path, part: str) -> None:
+    """housing places a part, not unit, and nowhere is no occurrence, so the reference keeps its text, names no
+    occurrence, and the step is undecided, never a pass (assembly_operations fails it)."""
+    mount = {**MOUNT_UNIT, "part": part}
+    results = order(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, mount), PLACED_UNIT))
+    assert (results["mount-unit"].status.value, codes(results["mount-unit"])) == (
+        "unknown",
+        ["order.undecided"],
+    )
+
+
 def test_a_hold_whose_duration_is_open_leaves_its_step_undecided(tmp_path: Path) -> None:
     """record test_assembly_steps_holds: a hold whose duration isn't a known positive time stays unknown (FR-025)."""
     hold = {

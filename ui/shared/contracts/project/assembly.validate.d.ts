@@ -13,6 +13,7 @@ export declare const validateProjectKitLine: ValidateFunction;
 export declare const validateProjectJointType: ValidateFunction;
 export declare const validateProjectOccurrenceRef: ValidateFunction;
 export declare const validateProjectPartRef: ValidateFunction;
+export declare const validateProjectUnitPlacementRef: ValidateFunction;
 export declare const validateProjectOperation: ValidateFunction;
 export declare const validateProjectOperationKind: ValidateFunction;
 export declare const validateProjectAcceptance: ValidateFunction;

@@ -141,7 +141,7 @@ One assembly operation, ADR-0021's step, as record/assembly's assembly_operation
 |---|---|---|---|
 | `id` | `ProjectEntityId` | yes | The step's id, unique across the assembly files |
 | `kind` | `ProjectOperationKind` | yes |  |
-| `part` | `ProjectPartRef or ProjectEntityId` | yes | The part the step moves or works on, or the subassembly id of a sub-build that a place or joining step installs as one unit |
+| `part` | `ProjectPartRef or ProjectEntityId or ProjectUnitPlacementRef` | yes | The part the step moves or works on, or a sub-build's unit that a place or joining step installs as one unit: its subassembly id, or one placement of it as the subassembly id, `@` and the id of the occurrence that places it |
 | `sub_build` | `ProjectEntityId` | no | The sub-build unit the step belongs to: the id of the subassembly the unit builds. A bench step opens the unit |
 | `into` | `ProjectPartRef` | no | The part that receives `part` |
 | `interface` | `ProjectInterfaceId` | no |  |

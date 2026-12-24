@@ -11,7 +11,9 @@ The rules are ``record/rules/assembly_steps.py``'s: ``sequence`` and ``check_ord
 - **The steps** are those of each ``assembly/<sub>.toml`` in name order, then of ``assembly.toml``
   (``project.assembly.in_sequence``), each read by the one step normalizer with ``ProjectOperation``'s rules, as
   ``assembly_operations`` reads them, once the record's admission check (``too_large``: FR-055's 2,000 steps and
-  10,000 ``retained_by`` ids) passes, before any is read.
+  10,000 ``retained_by`` ids) passes, before any is read. A ``unit@placement`` part whose placement places that unit
+  reads as the bare unit, the one instance the one-instance inventory holds; any other keeps its reference, which
+  resolves to no occurrence.
 - **The inventory** is one occurrence per expanded part instance, as ``kernel/scene.py`` expands the assembly,
   each named ``@`` and its id, and a part number names the one occurrence that places it. An occurrence belongs to
   the subassembly its ``parent`` names, so a ``bench`` unit owns that subassembly's occurrences.
@@ -47,7 +49,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from benchhand_contracts import Finding
@@ -59,7 +61,7 @@ from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_core.kernel.scene import Built, SceneRefusedError, build_scene
 from benchhand_core.project.assembly import in_sequence
 from benchhand_core.project.checks.loaded import LoadedProject
-from benchhand_core.project.checks.operations import RULES
+from benchhand_core.project.checks.operations import RULES, placed_unit
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, Issue, issue, result
 from benchhand_core.project.load import Loaded
 from benchhand_core.record.finding import pointer
@@ -173,7 +175,18 @@ def _read(assembly: Loaded[Any]) -> _Read:
         return _Read(places, None, _steps_unread(problems[0]))
     if not any(OPERATIONS in document for document in documents.values()):
         return _Read((), Operations("none", (), "the assembly holds no steps"), None)
-    return _Read(places, Operations("operations", tuple(items)), None)
+    return _Read(places, Operations("operations", _units(items, assembly.document)), None)
+
+
+def _units(items: list[AssemblyOperation], merged: Mapping[str, Any] | None) -> tuple[AssemblyOperation, ...]:
+    """The steps, each ``unit@placement`` whose placement places that unit read as the bare unit: the order rules
+    run only while every occurrence expands to one instance, so the unit is placed once and the placement names it.
+    One whose placement places no such unit keeps its reference, which the rules resolve to no occurrence."""
+    occurrences = _mapping((merged or {}).get("occurrence"))
+    return tuple(
+        replace(each, part=unit) if (unit := placed_unit(each.part, occurrences)) is not None else each
+        for each in items
+    )
 
 
 def _entries(documents: Mapping[str, Mapping[str, Any]]) -> tuple[list[tuple[_Place, Any]], list[str]]:

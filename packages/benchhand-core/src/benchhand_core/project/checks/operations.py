@@ -33,7 +33,12 @@ Then the rules of ADR-0021 that name parts and other steps, each a ``fail``:
   occurrence in the unit is counted over the whole assembly. A unit that a place or joining step installs is
   counted the same way, within one instance of the step's own sub-build's unit when that holds it, else over the
   whole assembly: a unit held more than once there names no one instance to install, and one whose instances
-  can't be counted is ``operation.placements_unknown``.
+  can't be counted is ``operation.placements_unknown``. ``unit@placement`` names one placement of a unit
+  (project/assembly 0.3.0, ``ProjectUnitPlacementRef``), as ``@`` and an occurrence id names one placed part: the
+  placement is an occurrence that places the unit and names no part, else ``operation.reference_unknown``, and its
+  container is counted as a bare unit is, the same tree the scene expands, so a placement inside a subassembly that
+  the step's build holds twice is ``operation.reference_ambiguous`` too. A bare unit held more than once stays
+  refused, naming the placements that each resolve.
 - ``operation.placements_unknown``: a part number placed fewer than twice as far as it can be counted, with an
   occurrence in a subassembly whose instances can't be: on its way to the top, a container names no subassembly, or
   an occurrence that places one names a part too. It is ``unknown``, never a pass. The count reads the files as
@@ -134,8 +139,9 @@ class _Steps:
         for each in steps:
             if each.ident is not None:
                 by_id.setdefault(each.ident, each)
-            if each.operation is not None and each.operation.installs_unit:
-                installs.setdefault(each.operation.part, each.operation.index)
+            unit = None if each.operation is None else unit_reference(each.operation)
+            if unit is not None and each.operation is not None and each.operation.kind in UNIT_INSTALLING:
+                installs.setdefault(unit[0], each.operation.index)
         return cls(by_id, installs)
 
 
@@ -173,6 +179,7 @@ class _Project:
     expansions: Mapping[str, int | None]
     within: Mapping[str, Mapping[str, int | None]]
     roles: _Roles | None
+    unit_placed: Mapping[str, tuple[str, Any]]
 
     def _inside(self, scope: str | None) -> Mapping[str, int | None] | None:
         return None if scope is None else self.within.get(scope)
@@ -228,6 +235,26 @@ class _Project:
         if inside is not None and unit != scope and inside.get(unit, 0) != 0:
             return inside[unit]
         return self.expansions.get(unit)
+
+    def placement_instances(self, placement: str, scope: str | None = None) -> int | None:
+        """How many instances the occurrence ``placement``, which places a unit, has, counted to ``MANY``: its
+        container's, within one instance of the unit ``scope`` when that holds the container, else over the whole
+        assembly, as the install of a bare unit counts it; ``None`` while that can't be counted."""
+        container = self.unit_placed[placement][1]
+        inside = self._inside(scope)
+        if inside is not None:
+            count = self._instances(container, inside)
+            if count != 0:
+                return count
+        return _count(container, self.expansions)
+
+    def unit_nameable(self, unit: str, scope: str | None = None) -> list[str]:
+        """The placements of ``unit`` that each have one instance, so ``unit@`` and the id names it."""
+        return [
+            each
+            for each, (sub, _) in self.unit_placed.items()
+            if sub == unit and self.placement_instances(each, scope) == 1
+        ]
 
     def ambiguous(self, ref: str, scope: str | None = None) -> bool:
         """Whether ``ref`` expands to more than one instance."""
@@ -380,7 +407,43 @@ def _facts(project: LoadedProject, merged: Mapping[str, Any], units: set[str | N
         _expansions(containers),
         {unit: _within(unit, containers) for unit in scopes},
         _roles(project, scopes),
+        _unit_placed(occurrences),
     )
+
+
+def _unit_placed(occurrences: Mapping[Any, Any]) -> Mapping[str, tuple[str, Any]]:
+    """The subassembly and the container of each occurrence that places a subassembly and names no part, by its
+    id: the placements a ``unit@placement`` reference may name. The container is the one ``_containers`` expands the
+    subassembly in, so a placement is counted as the install of a bare unit counts it."""
+    return {
+        key: (entry["sub"], entry.get("parent", _TOP))
+        for key, entry in occurrences.items()
+        if isinstance(key, str)
+        and isinstance(entry, Mapping)
+        and isinstance(entry.get("sub"), str)
+        and "pn" not in entry
+    }
+
+
+def unit_reference(op: AssemblyOperation) -> tuple[str, str | None] | None:
+    """The unit a step's ``part`` names and the placement that qualifies it: ``(unit, None)`` for a subassembly id,
+    ``(unit, placement)`` for ``unit@placement`` (project/assembly's ``ProjectUnitPlacementRef``), else ``None``: a
+    part number or an ``@`` and an occurrence id names a part."""
+    if op.names_unit:
+        return op.part, None
+    unit, at, placement = op.part.partition("@")
+    return (unit, placement) if unit and at and placement else None
+
+
+def placed_unit(part: str, occurrences: Mapping[Any, Any]) -> str | None:
+    """The unit ``part`` names when it is ``unit@placement`` and ``placement`` is an occurrence that places that
+    unit and names no part; ``None`` for anything else, so a placement that names no such occurrence is never read
+    as its unit."""
+    unit, at, placement = part.partition("@")
+    if not (unit and at and placement):
+        return None
+    found = _unit_placed(occurrences).get(placement)
+    return unit if found is not None and found[0] == unit else None
 
 
 def _within(unit: str, containers: Mapping[str, list[Any]]) -> Mapping[str, int | None]:
@@ -544,7 +607,7 @@ def _rules(step: _Step, op: AssemblyOperation, steps: _Steps, facts: _Project) -
         yield from _retainer_needed(step, op, facts)
     if isinstance(op.retained_by, tuple):
         yield from _retainer_issues(step, op, op.retained_by, steps)
-    if op.names_unit or facts.occurrence(op.part, op.sub_build) is None:
+    if unit_reference(op) is not None or facts.occurrence(op.part, op.sub_build) is None:
         return
     supply = facts.supply_of(op.part, op.sub_build)
     if supply == PartSupply.existing.value:
@@ -561,10 +624,9 @@ def _retainer_needed(step: _Step, op: AssemblyOperation, facts: _Project) -> Ite
     """A place without ``retained_by``: a ``fail`` for a unit, a ``product`` occurrence or a part that names no one
     occurrence, so an unresolved part never lets a place pass; ``unknown`` while no role is known."""
     scope = op.sub_build
-    unresolved = (
-        not op.names_unit and facts.occurrence(op.part, scope) is None and not facts.uncounted(op.part, scope)
-    )
-    product = True if op.names_unit or unresolved else facts.product(op.part, scope)
+    unit = unit_reference(op) is not None
+    unresolved = not unit and facts.occurrence(op.part, scope) is None and not facts.uncounted(op.part, scope)
+    product = True if unit or unresolved else facts.product(op.part, scope)
     if product is None:
         message = (
             f"place {op.id} names no step that retains {op.part}, whose role isn't known: the assembly or a part "
@@ -579,30 +641,80 @@ def _retainer_needed(step: _Step, op: AssemblyOperation, facts: _Project) -> Ite
 def _references(step: _Step, op: AssemblyOperation, facts: _Project) -> Iterator[Issue]:
     """A ``fail`` for each of the step's part, receiver and closed parts that names no one occurrence of a part,
     for a unit as the part of a kind that doesn't install one, and for a unit its build holds more than once."""
-    if op.names_unit and op.part not in facts.subassemblies:
+    unit = unit_reference(op)
+    if unit is not None:
+        yield from _unit_issues(step, op, unit, facts)
+    named = [("into", op.into), *(("closes", each) for each in op.closes)]
+    if unit is None:
+        named.insert(0, ("part", op.part))
+    for role, ref in named:
+        if ref is not None and facts.occurrence(ref, op.sub_build) is None:
+            yield _unresolved(step, op, (role, ref), facts)
+
+
+def _unit_issues(
+    step: _Step, op: AssemblyOperation, named: tuple[str, str | None], facts: _Project
+) -> Iterator[Issue]:
+    """Why the unit the step's ``part`` names, bare or as ``unit@placement``, is no one instance it can install."""
+    unit, placement = named
+    if unit not in facts.subassemblies:
         message = (
             f"{op.id} names part {op.part!r}, which is no part, occurrence or subassembly of the project"
         )
         yield _fail(step, "operation.reference_unknown", message)
-    elif op.names_unit and op.kind not in UNIT_INSTALLING:
+    elif op.kind not in UNIT_INSTALLING:
         message = (
             f"{op.id} is a {op.kind} of the unit {op.part}, which only a place or a joining step installs"
         )
         yield _fail(step, "operation.unit_not_installing", message)
-    elif op.names_unit and op.part == op.sub_build:
+    elif unit == op.sub_build:
         message = (
             f"{op.id} names part {op.part}, the unit its own build is of: a unit holds its parts, not another "
             "instance of itself, so the step installs no instance of it"
         )
         yield _fail(step, "operation.reference_unknown", message)
-    elif op.names_unit and facts.unit_placements(op.part, op.sub_build) != 1:
-        yield _unit_unresolved(step, op, facts.unit_placements(op.part, op.sub_build))
-    named = [("into", op.into), *(("closes", each) for each in op.closes)]
-    if not op.names_unit:
-        named.insert(0, ("part", op.part))
-    for role, ref in named:
-        if ref is not None and facts.occurrence(ref, op.sub_build) is None:
-            yield _unresolved(step, op, (role, ref), facts)
+    elif placement is not None:
+        yield from _placement_issues(step, op, (unit, placement), facts)
+    elif facts.unit_placements(unit, op.sub_build) != 1:
+        yield _unit_unresolved(step, op, facts.unit_placements(unit, op.sub_build), facts)
+
+
+def _placement_issues(
+    step: _Step, op: AssemblyOperation, named: tuple[str, str], facts: _Project
+) -> Iterator[Issue]:
+    """Why ``unit@placement`` names no one instance: ``placement`` is no occurrence that places the unit, or its
+    container is counted, as the step's build holds it, more than once or not at all."""
+    unit, placement = named
+    found = facts.unit_placed.get(placement)
+    if found is None or found[0] != unit:
+        yield _fail(step, "operation.reference_unknown", _no_placement(op, named, facts))
+        return
+    count = facts.placement_instances(placement, op.sub_build)
+    if count is None:
+        message = (
+            f"{op.id} names part {op.part}, whose placement {placement} sits in a subassembly whose instances "
+            "can't be counted: on its way to the top, a container names no subassembly, or an occurrence that "
+            "places one names a part too"
+        )
+        yield _unknown_step(step, "operation.placements_unknown", message)
+    elif count != 1:
+        message = (
+            f"{op.id} names part {op.part}, whose placement {placement} sits in a subassembly its build holds "
+            "more than once as the assembly expands, so the step names no one instance of the unit to install"
+        )
+        yield _fail(step, "operation.reference_ambiguous", message)
+
+
+def _no_placement(op: AssemblyOperation, named: tuple[str, str], facts: _Project) -> str:
+    unit, placement = named
+    found = facts.unit_placed.get(placement)
+    if found is not None:
+        return f"{op.id} names part {op.part!r}, but the occurrence {placement} places {found[0]}, not {unit}"
+    if placement in facts.both:
+        return (
+            f"{op.id} names part {op.part!r}, whose placement {placement} names both a part and a subassembly"
+        )
+    return f"{op.id} names part {op.part!r}, but {placement} is no occurrence that places the unit {unit}"
 
 
 def _unresolved(step: _Step, op: AssemblyOperation, named: tuple[str, str], facts: _Project) -> Issue:
@@ -629,9 +741,10 @@ def _unresolved(step: _Step, op: AssemblyOperation, named: tuple[str, str], fact
     return _fail(step, "operation.reference_unknown", message)
 
 
-def _unit_unresolved(step: _Step, op: AssemblyOperation, count: int | None) -> Issue:
+def _unit_unresolved(step: _Step, op: AssemblyOperation, count: int | None, facts: _Project) -> Issue:
     """Why the unit ``op`` installs is no one instance: its build holds it more than once, or how often can't be
-    counted. A subassembly always expands at least once, so a count of none is never a pass either."""
+    counted. A subassembly always expands at least once, so a count of none is never a pass either. A unit held more
+    than once names the placements that each name one instance as ``unit@placement``."""
     if count is None:
         message = (
             f"{op.id} names part {op.part}, a subassembly whose instances can't be counted: on its way to the top, "
@@ -642,6 +755,9 @@ def _unit_unresolved(step: _Step, op: AssemblyOperation, count: int | None) -> I
         f"{op.id} names part {op.part}, which its build holds {'more than once' if count else 'no instance of'} "
         "as the assembly expands, so the step names no one instance of the unit to install"
     )
+    nameable = facts.unit_nameable(op.part, op.sub_build) if count else []
+    if nameable:
+        message += ": name one of " + _some([f"{op.part}@{each}" for each in nameable], "")
     return _fail(step, "operation.reference_ambiguous", message)
 
 
@@ -653,10 +769,10 @@ def _how(ref: str, facts: _Project, scope: str | None) -> str:
     return f"name one of {_some(nameable)}" if nameable else "no occurrence id names one of them alone"
 
 
-def _some(occurrences: list[str]) -> str:
-    """The first ``NAMED`` of ``occurrences`` as ``@`` references, and how many more, so a message stays short however
-    often a part number is placed."""
-    named = ", ".join(f"@{each}" for each in occurrences[:NAMED])
+def _some(occurrences: list[str], prefix: str = "@") -> str:
+    """The first ``NAMED`` of ``occurrences`` as references, each after ``prefix``, and how many more, so a message
+    stays short however often a part number or a unit is placed."""
+    named = ", ".join(f"{prefix}{each}" for each in occurrences[:NAMED])
     return named if len(occurrences) <= NAMED else f"{named} or {len(occurrences) - NAMED:,} more"
 
 

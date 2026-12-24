@@ -69,9 +69,9 @@ export type ProjectOperation = {
   id: string;
   kind: ProjectOperationKind;
   /**
-   * The part the step moves or works on, or the subassembly id of a sub-build that a place or joining step installs as one unit
+   * The part the step moves or works on, or a sub-build's unit that a place or joining step installs as one unit: its subassembly id, or one placement of it as the subassembly id, `@` and the id of the occurrence that places it
    */
-  part: ProjectPartRef | string;
+  part: ProjectPartRef | string | ProjectUnitPlacementRef;
   /**
    * The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
    */
@@ -193,6 +193,10 @@ export type ProjectPartRef = ProjectOccurrenceRef;
  * An occurrence, by `@` and its id
  */
 export type ProjectOccurrenceRef = string;
+/**
+ * One placement of a sub-build's unit: the subassembly id of the unit, `@`, and the id of an occurrence that places it, as `@` and an occurrence id names one placed part
+ */
+export type ProjectUnitPlacementRef = string;
 /**
  * A point or direction [x, y, z], in project units
  *

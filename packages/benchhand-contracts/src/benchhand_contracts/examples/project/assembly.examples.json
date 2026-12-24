@@ -50,6 +50,49 @@
               ]
             }
           ]
+        },
+        {
+          "subassembly": {
+            "arm_sub": {
+              "title": "Arm"
+            }
+          },
+          "occurrence": {
+            "arm_left": {
+              "sub": "arm_sub"
+            },
+            "arm_right": {
+              "sub": "arm_sub",
+              "at": [
+                100,
+                0,
+                0
+              ]
+            }
+          },
+          "operation": [
+            {
+              "id": "install_left_arm",
+              "kind": "place",
+              "part": "arm_sub@arm_left",
+              "into": "LMP-0001",
+              "direction": [
+                0,
+                0,
+                -1
+              ],
+              "acceptance": {
+                "kind": "seated",
+                "features": [
+                  "arm_foot",
+                  "left_socket"
+                ]
+              },
+              "retained_by": [
+                "fasten_left_arm"
+              ]
+            }
+          ]
         }
       ],
       "invalid": [
@@ -131,6 +174,115 @@
               "not": "an-array"
             }
           }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "subassembly": {
+              "arm_sub": {
+                "title": "Arm"
+              }
+            },
+            "occurrence": {
+              "arm_left": {
+                "sub": "arm_sub"
+              },
+              "arm_right": {
+                "sub": "arm_sub",
+                "at": [
+                  100,
+                  0,
+                  0
+                ]
+              }
+            },
+            "operation": [
+              {
+                "id": "install_left_arm",
+                "kind": "place",
+                "part": "arm_sub@arm_left",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "arm_foot",
+                    "left_socket"
+                  ]
+                },
+                "retained_by": [
+                  "fasten_left_arm"
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/subassembly",
+          "instance": {
+            "subassembly": [
+              "not-an-object"
+            ],
+            "occurrence": {
+              "arm_left": {
+                "sub": "arm_sub"
+              },
+              "arm_right": {
+                "sub": "arm_sub",
+                "at": [
+                  100,
+                  0,
+                  0
+                ]
+              }
+            },
+            "operation": [
+              {
+                "id": "install_left_arm",
+                "kind": "place",
+                "part": "arm_sub@arm_left",
+                "into": "LMP-0001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "acceptance": {
+                  "kind": "seated",
+                  "features": [
+                    "arm_foot",
+                    "left_socket"
+                  ]
+                },
+                "retained_by": [
+                  "fasten_left_arm"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/project/assembly.schema.json#/$defs/ProjectUnitPlacementRef",
+      "valid": [
+        "arm_sub@arm_right"
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "",
+          "instance": 12345
         }
       ]
     },
