@@ -4270,10 +4270,10 @@ export interface SolverMeshInput {
    */
   order: number;
   /**
-   * The groups to mark, one per feature and role. At least one
+   * The groups to mark, one per feature and role. At least one, and at most 128: a load case may hold 64 features and load 64 more (`project/part` `LoadCase`)
    *
    * @minItems 1
-   * @maxItems 64
+   * @maxItems 128
    */
   groups: [SolverGroupRequest, ...SolverGroupRequest[]];
   /**
@@ -4315,7 +4315,7 @@ export interface SolverMeshOutput {
    * One count per requested group, in the request's order
    *
    * @minItems 1
-   * @maxItems 64
+   * @maxItems 128
    */
   groups: [SolverGroupCount, ...SolverGroupCount[]];
   quality?: SolverMeshQuality;
@@ -4369,7 +4369,7 @@ export interface SolverGroupMap {
   meshSha256: string;
   /**
    * @minItems 1
-   * @maxItems 64
+   * @maxItems 128
    */
   groups: [SolverGroup, ...SolverGroup[]];
 }
@@ -4738,6 +4738,10 @@ export interface SolverSolveOutput {
    * The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes
    */
   maxVonMisesMpa?: number;
+  /**
+   * A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06)
+   */
+  peakClearanceMm?: number;
   /**
    * The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)
    */

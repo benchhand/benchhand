@@ -19,8 +19,9 @@ Relationships in diagram 1:
 | part-cache-entry | composition via `readback` | PartCacheReadback | 1 |
 | part-cache-entry | association via `findings` | finding (common/finding) | 0..256 |
 | part-cache-entry | composition via `made_by` | PartCacheMadeBy | 1 |
+| part-cache-entry | association via `analyses` | analysis (solver/analysis) | 0..64 |
 
-Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`store/part-key`](part-key.md).
+Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`solver/analysis`](../solver/analysis.md), [`store/part-key`](part-key.md).
 
 ## Types
 
@@ -39,6 +40,7 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 | `findings` | `finding[0..256]` | yes | The kernel's findings on the part when it was built |
 | `made_by` | `PartCacheMadeBy` | yes |  |
 | `at` | `UtcTimestamp` | yes | When the entry was stored |
+| `analyses` | `analysis[0..64]` | no | The solver report of each load case of the part, in the part's order, for a part whose key document holds the solver's environment key. Each is the solve its key names: the part's geometry, its load cases and material, and the solver's binaries |
 
 ### `PartCacheOutput`
 

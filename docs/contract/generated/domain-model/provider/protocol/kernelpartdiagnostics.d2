@@ -76,7 +76,7 @@ direction: right
     "features": "AbsPath" { constraint: "req" }
     "sizeMm": "number" { constraint: "req" }
     "order": "integer" { constraint: "req" }
-    "groups": "SolverGroupRequest[1..64]" { constraint: "req" }
+    "groups": "SolverGroupRequest[1..128]" { constraint: "req" }
     "mesh": "AbsPath" { constraint: "req" }
     "groupMap": "AbsPath" { constraint: "req" }
   }
@@ -97,7 +97,7 @@ direction: right
     label: "SolverGroupMap  «type»"
     shape: sql_table
     "meshSha256": "Sha256" { constraint: "req" }
-    "groups": "SolverGroup[1..64]" { constraint: "req" }
+    "groups": "SolverGroup[1..128]" { constraint: "req" }
   }
   "provider_protocol__SolverGroup": {
     class: owned
@@ -156,7 +156,7 @@ direction: right
 "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."plane" -> "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput__plane": "plane [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."densities" -> "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput__densities": "densities [0..5000]" { class: composition }
-"aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverMeshInput"."groups" -> "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverGroupRequest": "groups [1..64]" { class: composition }
-"aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..64]" { class: composition }
+"aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverMeshInput"."groups" -> "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverGroupRequest": "groups [1..128]" { class: composition }
+"aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..128]" { class: composition }
 "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
 "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."forces" -> "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveForce": "forces [1..64]" { class: composition }
