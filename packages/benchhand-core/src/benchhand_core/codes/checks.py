@@ -64,6 +64,7 @@ CODES: Mapping[str, str] = {
     "sweep.clearance_unbounded": "the clearance bound of a joint's sweep reached its floor with neither a collision nor a clear bound on an interval, so its travel isn't certified and the result is unknown",
     "sweep.collision": "a joint's sweep found an unintended overlap at a pose before the end of its range, so the side fails with the travel certified clear up to it",
     "sweep.fit_boundary": "a joint's sweep found an overlap that reaches the face of a fit region, with no collision, so it can't be told inside the region and the result is unknown",
+    "sweep.not_run": "a build couldn't send a joint's sweep, as a build of some parts, a part or the assembly that didn't build, a request past its contract or a cancel, or its kernel gave no usable reply, such as a provider without python-fcl and pin, so each side it would have swept is unknown",
     "sweep.reply_inconsistent": "the kernel's sweep reply for a joint contradicts the record's joint table, such as a unit, a travel or a pose that doesn't fit the joint, so nothing is credited and the result is unknown",
     "unfold.unproven": "flatmat's unfold of a sheet part isn't a verified pass, as it warned about a sharp bend of an assumed radius or a K outside its table, so no check that reads the flat pattern's bends can pass",
     "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",

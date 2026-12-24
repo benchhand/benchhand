@@ -48,7 +48,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.middleware.step import ToolReport
-from benchhand_core.providers import ProviderFailure, ProviderHost
+from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderUse
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.findings import failure_finding
@@ -115,12 +115,14 @@ def provider_of(kernel: KernelName) -> str:
 class HostPartsKernel:
     """:class:`PartsKernel` over spec 010's provider host: the provider of the stage's kernel, its files opened
     through the job's ``report``, one lease for the one request, and a wait that ends only with the reply or with
-    ``cancelled``, which cancels the request."""
+    ``cancelled``, which cancels the request. The job's call records every provider its requests used, each by its
+    latest use: the host keeps one set of uses per call, so each request records them all."""
 
     def __init__(self, host: ProviderHost, report: ToolReport, cancelled: Callable[[], bool]) -> None:
         self._host = host
         self._report = report
         self._cancelled = cancelled
+        self._uses: dict[str, ProviderUse] = {}
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         name = provider_of(kernel)
@@ -138,15 +140,21 @@ class HostPartsKernel:
             return _failed(name, outcome)
         return replace(parts_of(name, outcome), refused=refused)
 
-    def request(self, name: str, out_dir: Path, stage: Mapping[str, Any]) -> HookOutcome | ProviderFailure:
-        """One ``kernel/build`` request of the stage ``stage``, as JSON, on the provider ``name``, writing below
-        ``out_dir``: the hook's outcome, or the failure that kept the request from being sent."""
-        outcome = self._send(name, out_dir, lambda _features: stage)
+    def request(
+        self, name: str, out_dir: Path, stage: Mapping[str, Any], hook: str = "kernel/build"
+    ) -> HookOutcome | ProviderFailure:
+        """One ``hook`` request, ``kernel/build`` unless named, of the input ``stage``, as JSON, on the provider
+        ``name``, writing below ``out_dir``: the hook's outcome, or the failure that kept the request from being sent."""
+        outcome = self._send(name, out_dir, lambda _features: stage, hook)
         assert outcome is not None  # a stage given whole is always sent
         return outcome
 
     def _send(
-        self, name: str, out_dir: Path, sendable: Callable[[frozenset[str]], Mapping[str, Any] | None]
+        self,
+        name: str,
+        out_dir: Path,
+        sendable: Callable[[frozenset[str]], Mapping[str, Any] | None],
+        hook: str = "kernel/build",
     ) -> HookOutcome | ProviderFailure | None:
         """:meth:`request` of the stage ``sendable`` gives for the provider's negotiated features, once the lease
         has them; None, with nothing sent, when it gives none."""
@@ -166,9 +174,10 @@ class HostPartsKernel:
                 "outDir": str(out_dir),
                 "input": dict(stage),
             }
-            pending = lease.call("kernel/build", params)
+            pending = lease.call(hook, params)
             outcome = self._wait(pending)
-        self._host.record_uses(self._report.context.call_id, pending.uses)
+        self._uses.update((use.name, use) for use in pending.uses)
+        self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
         for use in pending.uses:
             self._report.provider(use.name)
         return outcome

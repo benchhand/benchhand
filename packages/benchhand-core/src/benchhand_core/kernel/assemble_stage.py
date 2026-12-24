@@ -37,11 +37,13 @@ from benchhand_contracts.models.provider.protocol_schema import (
     ExportTree,
     KernelBuildAssembleInput,
     KernelBuildAssembleOutput,
+    KernelJointSweepInput,
     KernelName,
 )
 
 from benchhand_core.kernel.build_stage import REPLY_INVALID, HostPartsKernel, PartsKernel, provider_of
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
+from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_KERNEL, KernelSweep, SweepKernel, sweep_of
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import PASS, HookOutcome
@@ -103,8 +105,9 @@ class KernelAssembly:
     finding: Finding | None = None
 
 
-class BuildKernel(PartsKernel, Protocol):
-    """The way a build job reaches the kernel providers' ``kernel/build`` hook, for both of its stages."""
+class BuildKernel(PartsKernel, SweepKernel, Protocol):
+    """The way a build job reaches the kernel providers: ``kernel/build`` for both of its stages, and
+    ``kernel/inspect`` for its joint sweep."""
 
     def build_assemble(
         self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
@@ -123,6 +126,11 @@ class HostKernel(HostPartsKernel):
         name = provider_of(kernel)
         outcome = self.request(name, out_dir, stage.model_dump(mode="json", by_alias=True, exclude_none=True))
         return assembly_of(name, outcome)
+
+    def sweep(self, out_dir: Path, request: KernelJointSweepInput) -> KernelSweep:
+        name = provider_of(SWEEP_KERNEL)
+        asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return sweep_of(name, self.request(name, out_dir, asked, SWEEP_HOOK))
 
 
 def assembly_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelAssembly:

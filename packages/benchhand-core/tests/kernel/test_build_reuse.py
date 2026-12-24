@@ -424,6 +424,43 @@ def test_a_change_outside_every_part_key_reuses_every_part_and_runs_every_check_
     assert done.assembly == "built"
 
 
+def test_a_changed_joint_range_is_a_patch_swept_again_over_the_new_range_with_every_part_reused(
+    tmp_path: Path,
+) -> None:
+    project = _lamp(tmp_path)
+    first, first_kernel = _build(project, _save(project, "0.1.0"))
+    _edit(
+        project.folder / "assembly.toml", "nominal = 0\nrange = [-45, 45]", "nominal = 0\nrange = [-30, 60]"
+    )
+
+    patch = saved(project.save("a wider head"))
+    done, kernel = _build(project, patch.version)
+
+    assert patch.suggestion is not None
+    assert (patch.version, patch.suggestion.bump.value if patch.suggestion.bump else None) == (
+        "0.1.1",
+        "patch",
+    )
+    assert kernel.parts == []
+    assert set(_states(done).values()) == {"reused"}
+    ((_, before),), ((_, after),) = first_kernel.sweeps, kernel.sweeps
+    assert (before.joints[0].joint, before.joints[0].range) == ("j-003", [-45.0, 45.0])
+    assert (after.joints[0].joint, after.joints[0].range) == ("j-003", [-30.0, 60.0])
+    assert {each.pn: each.source.value for each in after.geometry} == dict.fromkeys(LAMP_PARTS, "reused")
+
+    def travel(build: BuildDone) -> dict[str, tuple[str, float]]:
+        checks = json.loads((build.job.folder / "checks.json").read_bytes())["checks"]
+        return {
+            each["subject"]: (each["status"], each["measured"]["value"])
+            for each in checks
+            if each["check"] == "joint_sweep" and "measured" in each
+        }
+
+    assert travel(first) == {"j-003/low": ("pass", 45.0), "j-003/high": ("pass", 45.0)}
+    assert travel(done) == {"j-003/low": ("pass", 30.0), "j-003/high": ("pass", 60.0)}
+    assert _credit(project, done) is None
+
+
 def test_a_reused_output_misses_after_a_consumed_input_changes(tmp_path: Path) -> None:
     project = _lamp(tmp_path)
     first, _ = _build(project, _save(project, "0.1.0"))
