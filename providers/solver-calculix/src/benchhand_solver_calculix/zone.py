@@ -6,11 +6,12 @@
 not read (design-v8.7 §6 Static analysis: the zone keeps its size in millimetres, because a fully held face gives a
 stress singularity at its edge that never converges).
 
-A node's distance from the zone's faces is its distance from the nearest of their triangles, through each triangle's
-corners: on a second-order mesh of a curved face that is within a mid-side node's offset of the face. A node at
-``excludeMm`` or nearer is in the zone. The triangles are put in a grid of cubes of ``excludeMm / 2``, each in every
-cube within ``excludeMm`` of its box, so a node is measured only against the triangles of its own cube, and a
-triangle whose bounding sphere settles the question is not measured at all.
+A node's distance from the zone's faces is its distance from the nearest of the flat triangles that stand for them
+(``deck.face_triangles``): a linear face itself, and a second-order face as triangles through points of its own
+curved surface, its six nodes among them, so every node of a face is in its zone. A node at ``excludeMm`` or nearer
+is in the zone. The triangles are kept in a bounding-box tree, each box grown by ``excludeMm``, whose size depends
+only on the number of triangles: a node is measured only against the triangles of the leaves whose boxes hold it,
+and a triangle whose bounding sphere settles the question is not measured at all.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 Vec = tuple[float, float, float]
-Cell = tuple[int, int, int]
 
 
 def _sub(a: Vec, b: Vec) -> Vec:
@@ -58,7 +58,7 @@ def distance_squared(p: Vec, a: Vec, b: Vec, c: Vec) -> float:
     return min(_segment(p, a, b), _segment(p, b, c), _segment(p, c, a))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Triangle:
     corners: tuple[Vec, Vec, Vec]
     centre: Vec
@@ -71,38 +71,69 @@ def _triangle(corners: tuple[Vec, Vec, Vec]) -> _Triangle:
     return _Triangle(corners, (centre[0], centre[1], centre[2]), radius)
 
 
+LEAF = 8
+"""The most triangles a leaf of the tree holds."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Box:
+    """A node of the tree: the box, grown by the zone's distance, of the triangles beneath it, and either the
+    triangles of a leaf or two smaller boxes."""
+
+    low: Vec
+    high: Vec
+    triangles: tuple[_Triangle, ...]
+    children: tuple[_Box, ...]
+
+    def holds(self, point: Vec) -> bool:
+        return all(self.low[i] <= point[i] <= self.high[i] for i in range(3))
+
+
+def _tree(triangles: list[_Triangle], distance: float) -> _Box:
+    corners = [corner for triangle in triangles for corner in triangle.corners]
+    low = (
+        min(p[0] for p in corners) - distance,
+        min(p[1] for p in corners) - distance,
+        min(p[2] for p in corners) - distance,
+    )
+    high = (
+        max(p[0] for p in corners) + distance,
+        max(p[1] for p in corners) + distance,
+        max(p[2] for p in corners) + distance,
+    )
+    if len(triangles) <= LEAF:
+        return _Box(low, high, tuple(triangles), ())
+    axis = max(range(3), key=lambda i: high[i] - low[i])
+    ordered = sorted(triangles, key=lambda triangle: triangle.centre[axis])
+    half = len(ordered) // 2
+    return _Box(low, high, (), (_tree(ordered[:half], distance), _tree(ordered[half:], distance)))
+
+
 class Zone:
     """The points within ``distance`` of any of ``triangles``."""
 
     def __init__(self, triangles: Iterable[tuple[Vec, Vec, Vec]], distance: float) -> None:
         self._distance = distance
         self._squared = distance * distance
-        self._size = distance / 2
-        self._cells: dict[Cell, list[_Triangle]] = {}
-        for corners in triangles:
-            triangle = _triangle(corners)
-            low = self._cell(tuple(min(p[i] for p in corners) - distance for i in range(3)))
-            high = self._cell(tuple(max(p[i] for p in corners) + distance for i in range(3)))
-            for x in range(low[0], high[0] + 1):
-                for y in range(low[1], high[1] + 1):
-                    for z in range(low[2], high[2] + 1):
-                        self._cells.setdefault((x, y, z), []).append(triangle)
+        found = [_triangle(corners) for corners in triangles]
+        self._root = _tree(found, distance) if found else None
 
-    def _cell(self, point: tuple[float, ...]) -> Cell:
-        return (
-            math.floor(point[0] / self._size),
-            math.floor(point[1] / self._size),
-            math.floor(point[2] / self._size),
-        )
+    def _near(self, point: Vec, triangle: _Triangle) -> bool:
+        centre = math.dist(point, triangle.centre)
+        if centre - triangle.radius > self._distance:
+            return False
+        if centre + triangle.radius <= self._distance:
+            return True
+        return distance_squared(point, *triangle.corners) <= self._squared
 
     def holds(self, point: Vec) -> bool:
         """Whether ``point`` lies within the zone's distance of one of its triangles."""
-        for triangle in self._cells.get(self._cell(point), ()):
-            centre = math.dist(point, triangle.centre)
-            if centre - triangle.radius > self._distance:
+        stack = [self._root] if self._root is not None else []
+        while stack:
+            box = stack.pop()
+            if not box.holds(point):
                 continue
-            if centre + triangle.radius <= self._distance:
+            if any(self._near(point, triangle) for triangle in box.triangles):
                 return True
-            if distance_squared(point, *triangle.corners) <= self._squared:
-                return True
+            stack.extend(box.children)
         return False

@@ -23,7 +23,10 @@ pull request.
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import os
+import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -32,7 +35,8 @@ import pytest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_solver_calculix.catalogue import CCX, GMSH
 from benchhand_solver_calculix.locate import Place, locate
-from conftest import LEVELS_MM, mesh_input, provider_kit, stand_in
+from benchhand_solver_calculix.msh import parse
+from conftest import FEATURES, LEVELS_MM, mesh_input, provider_kit, stand_in
 
 BUNDLE_ONLY = "BENCHHAND_TEST_GMSH_FROM_FREECAD"
 TIP_DEFLECTION_MM = 2.0
@@ -159,6 +163,7 @@ def test_the_reaction_and_the_resultant_each_equal_the_applied_10_n_within_a_ten
     applied = BEAM if case == "beam" else BAR
     [check] = output["forces"]
     assert check["appliedN"] == applied
+    assert check["expectedN"] == pytest.approx(applied, abs=1e-9)
     for i in range(3):
         assert abs(output["reactionN"][i] + applied[i]) <= 1e-3 * 10.0, output
         assert abs(check["resultantN"][i] - applied[i]) <= 1e-3 * 10.0, output
@@ -210,3 +215,120 @@ def test_two_solves_of_one_request_give_identical_numbers(tmp_path: Path) -> Non
     first, second = solves(_kit(tmp_path, _tools()), LEVELS_MM[2], [(BEAM, 5.0), (BEAM, 5.0)])
     assert first["output"] == second["output"]
     assert "maxVonMisesMpa" in first["output"]
+
+
+CAPTURING = """
+import os, shutil, sys
+real = {real!r}
+if "-i" in sys.argv:
+    shutil.copyfile(sys.argv[sys.argv.index("-i") + 1] + ".inp", {copy!r})
+os.execv(real, [real, *sys.argv[1:]])
+"""
+"""A ccx that keeps a copy of the deck it is given, then runs the real ccx on it."""
+TOP = {"normal": [0.0, 0.0, 1.0], "point_mm": [50.0, 0.0, 5.0], "support_type": "plane"}
+SHARED_GROUPS = [
+    {"id": 1, "role": "held", "feature": "fixed_end"},
+    {"id": 2, "role": "loaded", "feature": "load_end"},
+    {"id": 3, "role": "loaded", "feature": "top"},
+]
+SHARED_FORCES = [{"group": 2, "forceN": [0.0, 0.0, -10.0]}, {"group": 3, "forceN": [4.0, 0.0, 0.0]}]
+
+
+def _with_top(folder: Path) -> Path:
+    """The fea-beam's ``features.json`` with its top face, z = 5, as the feature ``top``."""
+    document = json.loads(FEATURES.read_text(encoding="utf-8"))
+    features = document["parts"]["BEAM-0001"]["features"]
+    features["top"] = {"kind": "plane_face", "locator": {"patches": [TOP]}, "source": "drawing_features"}
+    path = folder / "features.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def _summed_loads(mesh_path: Path) -> dict[int, list[float]]:
+    """The nodal loads of ``SHARED_FORCES`` on the linear mesh at ``mesh_path``, each a third of its triangle's share
+    of its group's area at each corner, summed by node, worked out here from the mesh's own triangles."""
+    mesh = parse(mesh_path.read_bytes())
+    loads: dict[int, list[float]] = {}
+    for force in SHARED_FORCES:
+        rows = [row for block in mesh.of_physical(2, force["group"]) for row in block.rows]
+        corners = [[mesh.nodes[node] for node in row[1:4]] for row in rows]
+        areas = [_area(*points) for points in corners]
+        for row, area in zip(rows, areas, strict=True):
+            for node in row[1:4]:
+                total = loads.setdefault(node, [0.0, 0.0, 0.0])
+                for i in range(3):
+                    total[i] += force["forceN"][i] * area / sum(areas) / 3
+    return loads
+
+
+def _area(a: tuple[float, ...], b: tuple[float, ...], c: tuple[float, ...]) -> float:
+    u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+    cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    return math.sqrt(sum(value * value for value in cross)) / 2
+
+
+def _plain_deck(deck: str, loads: dict[int, list[float]]) -> str:
+    """``deck`` with its loads replaced by ``loads``, one ``*CLOAD`` line per node and direction."""
+    lines = deck.splitlines()
+    start = lines.index("*CLOAD")
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("*"))
+    cloads = [
+        f"{node}, {i + 1}, {value!r}" for node, load in sorted(loads.items()) for i, value in enumerate(load)
+    ]
+    return "\n".join([*lines[: start + 1], *cloads, *lines[end:], ""])
+
+
+def _largest_displacement(frd: Path) -> float:
+    rows, inside = [], False
+    for line in frd.read_text(encoding="ascii").splitlines():
+        if line.startswith(" -4"):
+            inside = line.split()[1] == "DISP"
+        elif inside and line.startswith(" -1"):
+            rows.append(math.sqrt(sum(float(line[13 + 12 * i : 25 + 12 * i]) ** 2 for i in range(3))))
+    return max(rows)
+
+
+def test_two_differently_loaded_faces_that_share_an_edge_solve_as_the_deck_of_their_summed_nodal_loads(
+    tmp_path: Path,
+) -> None:
+    """The fea-beam's loaded end and its top face share the edge at x = 100, z = 5, and the top face shares the edge
+    at x = 0 with the held end. The solve's loads check, and it gives what ccx gives for a deck of the same mesh
+    with the two forces' nodal loads, worked out here, summed by node."""
+    tools = _tools()
+    kit = _kit(tmp_path / "mesh", tools)
+    features = _with_top(tmp_path)
+    with kit.ready() as (session, _):
+        out: list[Path] = []
+
+        def fields(out_dir: str) -> dict[str, Any]:
+            out.append(Path(out_dir))
+            return mesh_input(out_dir, groups=SHARED_GROUPS, features=features, sizeMm=LEVELS_MM[0], order=1)
+
+        meshed = _call(kit, session, "solver/mesh", fields)
+        assert meshed["coverage"]["status"] == "unknown", meshed["coverage"]
+    folder = out[0]
+    capturing, copy = tmp_path / "capturing", tmp_path / "deck.inp"
+    stand_in(capturing, "ccx", CAPTURING.format(real=str(REAL[CCX.name]), copy=str(copy)))
+    request = {**solve_input(folder, BEAM, 5.0), "forces": SHARED_FORCES}
+    result = solves_on(_kit(tmp_path / "solve", capturing), request)
+    output = result["output"]
+    assert "code" not in output, result["coverage"]
+    for check in output["forces"]:
+        off = math.dist(check["resultantN"], check["expectedN"])
+        assert off <= 1e-3 * math.dist(check["expectedN"], (0, 0, 0)), check
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / "job.inp").write_text(
+        _plain_deck(copy.read_text(encoding="ascii"), _summed_loads(folder / "beam.msh"))
+    )
+    environ = {**os.environ, "OMP_NUM_THREADS": "1", "HOME": str(plain), "TMPDIR": str(plain)}
+    done = subprocess.run(
+        [str(REAL[CCX.name]), "-i", "job"],
+        cwd=plain,
+        env=environ,
+        capture_output=True,
+        check=False,
+        timeout=600,
+    )
+    assert done.returncode == 0, done.stdout[-2000:]
+    assert output["maxDisplacementMm"] == pytest.approx(_largest_displacement(plain / "job.frd"), rel=1e-4)

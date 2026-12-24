@@ -151,6 +151,7 @@ REQUIRED_CASES = (
             "test_the_reaction_and_the_resultant_each_equal_the_applied_10_n_within_a_tenth_of_a_percent[bar]",
             "test_a_ccx_that_drops_the_load_is_unknown_with_fea_load_mismatch_and_no_value",
             "test_two_solves_of_one_request_give_identical_numbers",
+            "test_two_differently_loaded_faces_that_share_an_edge_solve_as_the_deck_of_their_summed_nodal_loads",
         )
     ),
 )

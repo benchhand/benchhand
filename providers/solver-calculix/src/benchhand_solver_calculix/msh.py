@@ -5,9 +5,12 @@
 """A gmsh MSH 4.1 ASCII file, read into its nodes and its element blocks (design-v8.7 §6 Static analysis; M3.15).
 
 The provider reads two meshes gmsh writes for a ``solver/mesh`` request: the surface mesh that resolves each feature
-to faces (``faces``) and the volume mesh it returns (``meshing``). Only ``$MeshFormat``, ``$Nodes`` and
-``$Elements`` are read, and the other sections are skipped. Each element block keeps the tag of the gmsh entity it
-lies on, which is how a surface's triangles are told apart, and each row is an element's tag and its nodes.
+to faces (``faces``) and the volume mesh it returns (``meshing``), and ``solver/solve`` reads the core's copy of the latter
+(``solving``). Only ``$MeshFormat``, ``$Entities``, ``$Nodes`` and ``$Elements`` are read, and the other sections are
+skipped. Each element block keeps the tag of the gmsh entity it lies on, which is how a surface's triangles are told
+apart, and each row is an element's tag and its nodes. ``$Entities`` gives each entity's physical tags: a physical
+surface of a ``solver/mesh`` mesh is a group, its tag the group's id, so a group's triangles are those of the blocks
+on the surfaces that carry its tag.
 
 The file is read whole, at most ``MAX_MESH_BYTES``, since a mesh past that would not be solved in the provider's
 bounds. A line that breaks the format, a count a section doesn't hold, an element type the provider doesn't take or
@@ -16,8 +19,8 @@ an element that names a node the file lacks is a :class:`MshError`.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
 
 MAX_MESH_BYTES = 256 * 1024**2
 """The largest mesh the provider reads: a second-order mesh of a part at its finest level is tens of megabytes."""
@@ -48,9 +51,15 @@ class Block:
 class Msh:
     nodes: dict[int, tuple[float, float, float]]
     blocks: tuple[Block, ...]
+    physical: Mapping[tuple[int, int], tuple[int, ...]] = field(default_factory=dict)
+    """The physical tags of each entity, by its dimension and tag, from ``$Entities``."""
 
     def of_dim(self, dim: int) -> Iterator[Block]:
         return (block for block in self.blocks if block.dim == dim)
+
+    def of_physical(self, dim: int, tag: int) -> Iterator[Block]:
+        """The blocks of dimension ``dim`` on an entity of the physical group ``tag``."""
+        return (block for block in self.of_dim(dim) if tag in self.physical.get((dim, block.entity), ()))
 
 
 class _Lines:
@@ -124,6 +133,36 @@ def _elements(lines: _Lines) -> tuple[Block, ...]:
     return blocks
 
 
+def _entity(line: str, dim: int) -> tuple[int, tuple[int, ...]]:
+    """An entity's tag and its physical tags, from its line of ``$Entities``: a point gives its coordinates, any other
+    entity its bounding box, then the count of its physical tags and the tags."""
+    words = line.split()
+    start = 4 if dim == 0 else 7
+    try:
+        count = int(words[start])
+        tags = tuple(int(word) for word in words[start + 1 : start + 1 + count])
+        tag = int(words[0])
+    except (ValueError, IndexError):
+        raise MshError("the mesh's $Entities section is malformed") from None
+    if len(tags) != count:
+        raise MshError("the mesh's $Entities section is malformed")
+    return tag, tags
+
+
+def _entities(lines: _Lines) -> dict[tuple[int, int], tuple[int, ...]]:
+    counts = _ints(lines.next("Entities"), 4, "Entities")
+    physical: dict[tuple[int, int], tuple[int, ...]] = {}
+    for dim, count in enumerate(counts):
+        for _ in range(count):
+            tag, tags = _entity(lines.next("Entities"), dim)
+            if (dim, tag) in physical:
+                raise MshError(f"the mesh's $Entities section gives the entity ({dim}, {tag}) twice")
+            physical[(dim, tag)] = tags
+    if lines.next("Entities") != "$EndEntities":
+        raise MshError("the mesh's $Entities section doesn't hold the entities its header counts")
+    return physical
+
+
 def _skip(lines: _Lines, section: str) -> None:
     while lines.next(section) != f"$End{section}":
         pass
@@ -139,7 +178,7 @@ def _section_name(line: str, found: dict[str, object]) -> str:
 
 
 def _sections(lines: _Lines) -> dict[str, object]:
-    readers = {"MeshFormat": _format, "Nodes": _nodes, "Elements": _elements}
+    readers = {"MeshFormat": _format, "Entities": _entities, "Nodes": _nodes, "Elements": _elements}
     found: dict[str, object] = {}
     for line in lines:
         if line:
@@ -161,7 +200,8 @@ def parse(body: bytes) -> Msh:
     if not isinstance(nodes, dict) or not isinstance(blocks, tuple):
         raise MshError("the mesh has no $Nodes or no $Elements section")
     _check_references(nodes, blocks)
-    return Msh(nodes, blocks)
+    physical = found.get("Entities")
+    return Msh(nodes, blocks, physical if isinstance(physical, dict) else {})
 
 
 def _check_references(nodes: dict[int, tuple[float, float, float]], blocks: tuple[Block, ...]) -> None:

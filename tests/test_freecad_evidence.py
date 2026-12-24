@@ -119,6 +119,10 @@ MESH = [
     ),
     (SOLVE_MODULE, "test_a_ccx_that_drops_the_load_is_unknown_with_fea_load_mismatch_and_no_value"),
     (SOLVE_MODULE, "test_two_solves_of_one_request_give_identical_numbers"),
+    (
+        SOLVE_MODULE,
+        "test_two_differently_loaded_faces_that_share_an_edge_solve_as_the_deck_of_their_summed_nodal_loads",
+    ),
 ]
 """``solver/mesh`` with the bundle's gmsh and ``solver/solve`` with its ccx, from the solver provider's own report."""
 GREEN = ("install=success", "tests=success", "mesh=success")

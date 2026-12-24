@@ -15,14 +15,16 @@ What this provider does so far:
   self-reported. With a tool missing or refused it is ``unknown`` with ``fea.solver_missing`` or, for a version read
   that passed its bound, ``fea.timeout``.
 - Its ``solver/solve`` hook solves one load case on a mesh that ``solver/mesh`` wrote, at one size, with ccx
-  (``solving``): one linear static step, the held groups fixed, each force a uniform traction over its group's faces
-  (``deck``), and the displacements, the von Mises stresses, the reaction and each force's resultant read back
-  (``results``), the stress outside the zone round the held and loaded faces (``zone``). Its coverage is always
-  ``unknown``: one solve at one size judges nothing, and the convergence and the checks that read it are the
-  core's (M3.17). A solve whose loads don't check is ``fea.load_mismatch`` with neither value. Before ccx starts
-  it refuses with ``invalid-params`` a mesh or group map it can't read within its bound, a mesh whose digest isn't
-  the input's, a group map of another mesh, and a held or loaded group the map doesn't give that role. ccx that
-  fails is ``fea.solver_failed``, and with ccx missing the reason is ``fea.solver_missing``. It needs ccx alone.
+  (``solving``): one linear static step, the held groups fixed, each force a uniform traction over its group's faces,
+  the triangles of the mesh's physical surface of its id (``deck``), and the displacements, the von Mises stresses,
+  the reaction and each force's resultant read back from results tied to the deck (``results``), the stress outside
+  the zone round the held and loaded faces (``zone``). Its coverage is always ``unknown``: one solve at one size
+  judges nothing, and the convergence and the checks that read it are the core's (M3.17). A solve whose loads don't
+  check is ``fea.load_mismatch`` with neither value. Before ccx starts it refuses with ``invalid-params`` a mesh or
+  group map it can't read within its bound, a mesh whose digest isn't the input's, a group map of another mesh, with
+  a key or a group twice, or that disagrees with the mesh's faces, and a held or loaded group the map doesn't give
+  that role. ccx that fails, or whose results aren't the deck's, is ``fea.solver_failed``, and with ccx missing the
+  reason is ``fea.solver_missing``. It needs ccx alone.
 - Its ``solver/mesh`` hook meshes a STEP with gmsh at the requested size and order and marks each requested
   feature's faces, resolved through the part's ``features.json``, as a group (``meshing``, ``faces``). It returns
   the mesh and its group map as artifacts, and its counts and quality as ``SolverMeshOutput``. It is never ``pass``:

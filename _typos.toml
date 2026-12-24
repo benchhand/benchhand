@@ -65,6 +65,8 @@ Pn = "Pn"
 pn = "pn"
 # `BA` is the part revision after `AZ` (project/manifest.py, next_rev).
 BA = "BA"
+# `ABD` is a tetrahedron's face by its corners A, B and D (providers/solver-calculix, the solve's tests and README).
+ABD = "ABD"
 # `loca` is a TrueType table tag (providers/kernel/tests/kernel/_font.py).
 loca = "loca"
 # `ded` is a process code in contracts/record/product.tsp.

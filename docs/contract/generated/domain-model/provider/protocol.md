@@ -2436,7 +2436,7 @@ One group: the nodes on its faces, and the volume elements that own a face of it
 
 In diagram 22.
 
-What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck for one linear static step, with the part isotropic and linear elastic, every node of each `held` group fixed in every direction, and each force spread evenly over the area of its group's faces. It runs ccx once and reads back the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each loaded group's nodes. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map of another mesh, or one that names a node or element the mesh lacks, a `held` id that isn't a `held` group of the map, and a force on a group that isn't a `loaded` group of the map, or on one group twice.
+What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that aren't of this deck: of another mesh, material, load, step or increment, cut short, or with a node twice. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a loaded group whose every node is held.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2446,13 +2446,13 @@ What a `solver/solve` request carries in `input`: one load case on one mesh. The
 | `material` | `SolverElasticMaterial` | yes |  |
 | `held` | `SolverGroupId[1..64]` | yes | The groups whose nodes are fixed in every direction. At least one, or the part is free to move |
 | `forces` | `SolverSolveForce[1..64]` | yes | The forces of the load case, one per loaded group |
-| `excludeMm` | `number` | yes | The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5 |
+| `excludeMm` | `number` | yes | The distance in mm from the faces of the held and loaded groups, each measured by its own curved surface, within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5 |
 
 ### `SolverSolveForce`
 
 In diagram 22.
 
-A total force in N, in the part's frame, spread evenly over the area of one group's faces as a uniform traction
+A total force in N, in the part's frame, spread over one group's faces as a uniform traction
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2463,19 +2463,20 @@ A total force in N, in the part's frame, spread evenly over the area of one grou
 
 In diagram 23.
 
-A force against what ccx took of it: the force of the request and the sum of the forces ccx gives at its group's nodes, both in N
+A force against what ccx took of it, all in N: the force of the request, the deck's loads at its group's nodes that aren't held, from every force, and the sum of the forces ccx gives at those nodes
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `group` | `SolverGroupId` | yes |  |
 | `appliedN` | `SolverVec3` | yes |  |
+| `expectedN` | `SolverVec3` | yes | Equals `appliedN` when no node of the group is held or loaded by another group's force |
 | `resultantN` | `SolverVec3` | yes |  |
 
 ### `SolverSolveOutput`
 
 In diagram 23.
 
-What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own. The loads check first (design-v8.7 §6, C-05). Each force's resultant must lie within 0.1 % of its force, and the reaction must balance the forces' sum within 0.1 % of the sum of their magnitudes. A solve that fails either check, or that gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress over the nodes outside the zone when any node lies outside it.
+What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own. The loads check first (design-v8.7 §6, C-05). Each loaded group's resultant must lie within 0.1 % of the deck's loads at the same nodes, and never be zero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 % of the sum of the forces' magnitudes. A solve that fails either check, or whose force is too small beside the others to check, or that gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress over the nodes outside the zone when any node lies outside it.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2483,7 +2484,7 @@ What a `solver/solve` result carries in `output`: what one ccx run gave back, wh
 | `nodes` | `integer` | yes | The nodes of the mesh's volume elements, which the deck holds |
 | `code` | `SolverSolveCode = fea.load_mismatch` | no | Present only when the loads don't check |
 | `forces` | `SolverForceCheck[1..64]` | yes | One check per force, in the request's order |
-| `reactionN` | `SolverVec3` | yes | The sum of the forces ccx gives at the held nodes in N, which balances the forces' sum when the solve kept its loads |
+| `reactionN` | `SolverVec3` | yes | The sum of the forces ccx gives at the held nodes in N, which balances the deck's loads at the nodes that aren't held when the solve kept its loads |
 | `maxDisplacementMm` | `number` | no | The largest displacement of any node in mm |
 | `maxVonMisesMpa` | `number` | no | The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes |
 | `nodesOutsideZone` | `integer` | yes | The nodes farther than `excludeMm` from every face of the held and loaded groups |
@@ -2632,7 +2633,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `KernelRefusalCode` | `kernel.query_invalid`, `kernel.input_missing`, `kernel.input_unreadable`, `kernel.input_too_large`, `kernel.geometry_mismatch` | The code of an inspection the provider refused |
 | `SolverGroupRole` | `held`, `loaded`, `keep` | What a group of faces is for. held: fixed in every direction. loaded: carries a force. keep: stays solid in the topology run |
 | `SolverDensityCode` | `topopt.not_converged`, `topopt.no_support`, `topopt.cases_unsupported` | The code of a run that isn't a plain converged run. `topopt.not_converged` keeps its field. The other two are refusals before any iteration |
-| `SolverSolveCode` | `fea.load_mismatch` | fea.load_mismatch: a force's resultant or the reaction is off, or a nonzero force moved nothing |
+| `SolverSolveCode` | `fea.load_mismatch` | fea.load_mismatch: a force's resultant or the reaction is off, a force is too small to check, or a nonzero force moved nothing |
 | `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `solver/mesh`, `solver/density`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
 | `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `joint_sweep`, `mount_distance`, `step_query`, `diff`, `draw_sheet` |  |

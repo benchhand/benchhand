@@ -6,23 +6,42 @@
 Static analysis; M3.16).
 
 Before ccx starts, ``prepare`` reads the request's mesh and group map once each, within their bounds, and refuses
-with an :class:`InputError` a mesh whose sha256 isn't ``meshSha256``, a group map that breaks ``SolverGroupMap``, is
-of another mesh or names a node or element the mesh's volume lacks, a ``held`` id that isn't a held group of the map,
-and a force on a group that isn't a loaded group of it, or on one group twice. It then makes the deck (``deck``).
+with an :class:`InputError` or a :class:`DeckError`:
+
+- a mesh whose sha256 isn't ``meshSha256``, and a group map that isn't JSON, names one key twice in an object, breaks
+  ``SolverGroupMap``, is of another mesh, holds one group id twice, or names a node or element the mesh's volume
+  lacks;
+- a ``held`` id that isn't a held group of the map, a force on a group that isn't a loaded group of it, either one
+  named twice, and a held or loaded group that holds no node;
+- a held or loaded group whose faces, the triangles of the mesh's physical surface of its id (``deck``), aren't
+  each one volume element's face, or whose nodes and elements in the map aren't those of its faces;
+- a loaded group whose every node is held, so its force goes straight into the support.
+
+It then makes the deck. A group's faces carry its loads and make its part of the zone (``zone``).
 
 ``solve`` writes the deck as ``job.inp`` in a scratch folder under ``outDir``, which is removed after, and runs ccx
 on it once through ``runs.run_tool``, single-threaded, with the scratch folder as its working folder, ``HOME`` and
 ``TMPDIR``, and bounded to ``SOLVE_BOUNDS``. A ccx that exits non-zero or writes an ``*ERROR`` line, or whose results
-can't be read (``results``), is ``fea.solver_failed``; one past its time bound is ``fea.timeout``. Each is a
-:class:`Refused`.
+can't be read or aren't this deck's (``results``), is ``fea.solver_failed``; one past its time bound is
+``fea.timeout``. Each is a :class:`Refused`.
 
-Then the loads are checked (design-v8.7 §6, C-05). ccx's total of the forces at a loaded group's nodes must lie
-within 0.1 % of the group's force, and its total at the held nodes, the reaction, must balance the forces' sum
-within 0.1 % of the sum of their magnitudes, each with ``NOISE_N`` more for the digits ccx prints. A nonzero force
-that leaves every displacement or every stress at zero fails too. A solve that fails a check has the code
-``fea.load_mismatch`` and neither value. One that passes has the largest displacement of any node and the largest von
-Mises stress over the nodes outside the zone (``zone``). The two runs of one request give the same numbers: the deck
-is the same, byte for byte, and ccx runs on one thread with its direct solver.
+Then the loads are checked (design-v8.7 §6, C-05) against the deck, whose loads at a node are the sum of every
+force's share there, since two loaded groups may share the nodes of an edge:
+
+- each loaded group's total, ccx's sum of the forces at its nodes that aren't held, must lie within 0.1 % of the
+  deck's loads at those nodes, of the sum of their magnitudes, and a nonzero force's total may never be zero;
+- the reaction, ccx's total at the held nodes, must balance the deck's loads at the nodes that aren't held within
+  0.1 % of the sum of the forces' magnitudes. A load at a held node goes straight into the support, and ccx leaves it
+  out of its total there;
+- each tolerance also allows for the seven digits ccx prints of a total, and for ``NOISE_SHARE`` of the sum of the
+  forces' magnitudes, what a direct solve leaves at a node no force loads. A nonzero force too small beside the
+  others for 0.1 % of it to exceed that is not checked, and is a mismatch;
+- a nonzero force that leaves every displacement or every stress at zero fails too.
+
+A solve that fails a check has the code ``fea.load_mismatch`` and neither value. One that passes has the largest
+displacement of any node and the largest von Mises stress over the nodes outside the zone. The two runs of one
+request give the same numbers: the deck is the same, byte for byte, and ccx runs on one thread with its direct
+solver.
 """
 
 from __future__ import annotations
@@ -40,22 +59,29 @@ from typing import Any
 from benchhand_provider import contract
 
 from benchhand_solver_calculix.deck import (
+    FRD_ELEMENT,
     JOB,
+    Deck,
     Face,
     Load,
     Volume,
-    boundary_faces,
+    ccx_nodes,
     deck,
+    face_index,
+    face_triangles,
+    group_faces,
+    nodal_loads,
     shares,
     volume_of,
 )
-from benchhand_solver_calculix.inputs import InputError, read_regular
+from benchhand_solver_calculix.inputs import InputError, open_regular, read_regular
 from benchhand_solver_calculix.meshing import Refused
 from benchhand_solver_calculix.msh import MAX_MESH_BYTES, Msh, MshError, parse
 from benchhand_solver_calculix.results import (
-    MAX_RESULT_BYTES,
+    Expected,
     ResultError,
     Vec,
+    dat_cap,
     fields,
     magnitude,
     totals,
@@ -72,20 +98,53 @@ MAX_MAP_BYTES = 64 * 1024**2
 """The largest group map read: its node and element ids, a few for each node of a face."""
 LOAD_TOLERANCE = 1e-3
 """How far a resultant or the reaction may be off: 0.1 % (design-v8.7 §6, C-05)."""
-NOISE_N = 1e-6
-"""What is added to each load tolerance, in N, for the seven digits ccx prints of a total near zero."""
+PRINTED = 5e-7
+"""How far a total ccx prints may be off its value: half a unit in the seventh significant digit."""
+NOISE_SHARE = 1e-9
+"""What a direct solve may leave at a node no force loads, as a share of the sum of the forces' magnitudes: ccx 2.23
+left 2e-11 of the 10 N at the fea-beam's 75,000 nodes."""
 GROUP_MAP = "SolverGroupMap"
 
 
 @dataclass(frozen=True)
+class Target:
+    """What ccx's total at one loaded group's nodes that aren't held must be: the deck's loads there, from every
+    force, and the sum of their magnitudes, which scales the tolerance."""
+
+    group: int
+    force: Vec
+    set_name: str
+    expected: Vec
+    scale: float
+
+
+@dataclass(frozen=True)
+class Balance:
+    """What ccx's totals must give: each loaded group's target, and the reaction at the set ``held``, which balances
+    the deck's loads at the nodes that aren't held, within a tolerance of ``scale``, the forces' magnitudes summed."""
+
+    targets: list[Target]
+    held: str
+    reaction: Vec
+    scale: float
+
+
+@dataclass(frozen=True)
 class Problem:
-    """A request made ready to solve: its mesh, its deck, its loads and the zone round its held and loaded faces."""
+    """A request made ready to solve: its mesh, its deck, what ccx must give back for it, and the zone round its held
+    and loaded faces."""
 
     mesh: Msh
     volume: Volume
-    text: str
+    deck: Deck
     loads: list[Load]
+    balance: Balance
+    expected: Expected
     zone: Zone
+
+    @property
+    def text(self) -> str:
+        return self.deck.text
 
 
 def _read_mesh(request: dict[str, Any]) -> Msh:
@@ -98,11 +157,23 @@ def _read_mesh(request: dict[str, Any]) -> Msh:
         raise InputError(f"the mesh can't be read: {error}") from None
 
 
+def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object, refused when it names a key twice: the later value would silently replace the earlier."""
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise InputError(f"the group map names the key {key[:40]!r} twice in one object")
+        value[key] = item
+    return value
+
+
 def _read_map(request: dict[str, Any]) -> dict[str, Any]:
     body = read_regular(request["groupMap"], MAX_MAP_BYTES, "the group map")
     try:
-        document = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        document = json.loads(body, object_pairs_hook=_object)
+    except InputError:
+        raise
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise InputError("the group map is not JSON") from None
     received, found = contract.receive(GROUP_MAP, document)
     if found:
@@ -113,12 +184,15 @@ def _read_map(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _groups(group_map: dict[str, Any], volume: Volume) -> dict[int, dict[str, Any]]:
-    """The map's groups by id, each naming only nodes and elements of the mesh's volume."""
+    """The map's groups by id, each id once, each naming only nodes and elements of the mesh's volume."""
     nodes = set(volume.nodes)
-    groups = {group["id"]: group for group in group_map["groups"]}
-    for group in groups.values():
+    groups: dict[int, dict[str, Any]] = {}
+    for group in group_map["groups"]:
+        if group["id"] in groups:
+            raise InputError(f"the group map holds group {group['id']} twice")
         if not set(group["nodes"]) <= nodes or not set(group["elements"]) <= volume.elements.keys():
             raise InputError(f"the group map's group {group['id']} names a node or element the mesh lacks")
+        groups[group["id"]] = group
     return groups
 
 
@@ -132,11 +206,72 @@ def _of_role(
         raise InputError(
             f"the input's {field} names group {wrong}, which is not a {role} group of the group map"
         )
+    empty = next((group for group in ids if not groups[group]["nodes"]), None)
+    if empty is not None:
+        raise InputError(f"the group map's {role} group {empty} holds no node")
     return [groups[group] for group in ids]
 
 
-def _faces(volume: Volume, group: dict[str, Any]) -> list[Face]:
-    return boundary_faces(volume, group["elements"], frozenset(group["nodes"]))
+def _faces(mesh: Msh, volume: Volume, chosen: list[dict[str, Any]]) -> dict[int, list[Face]]:
+    """The faces of each chosen group, from the mesh's physical surfaces, which the map must agree with."""
+    index = face_index(volume)
+    found: dict[int, list[Face]] = {}
+    for group in chosen:
+        faces = group_faces(mesh, index, group["id"])
+        nodes = {node for face in faces for node in face.nodes}
+        elements = {face.element for face in faces}
+        if nodes != set(group["nodes"]) or elements != set(group["elements"]):
+            raise InputError(
+                f"the group map's group {group['id']} doesn't hold the nodes and elements of the mesh's faces of "
+                "that group"
+            )
+        found[group["id"]] = faces
+    return found
+
+
+def _sum(vectors: list[Vec]) -> Vec:
+    return (
+        math.fsum(v[0] for v in vectors),
+        math.fsum(v[1] for v in vectors),
+        math.fsum(v[2] for v in vectors),
+    )
+
+
+def _balance(made: Deck, loads: list[Load], held: frozenset[int]) -> Balance:
+    nodal = nodal_loads(loads)
+    targets = [
+        Target(
+            group=load.group,
+            force=load.force,
+            set_name=made.names.load(load.group),
+            expected=_sum([nodal[node] for node in load.free if node in nodal]),
+            scale=math.fsum(magnitude(nodal[node]) for node in load.free if node in nodal),
+        )
+        for load in loads
+    ]
+    free = _sum([value for node, value in nodal.items() if node not in held])
+    return Balance(
+        targets=targets,
+        held=made.names.held,
+        reaction=(-free[0], -free[1], -free[2]),
+        scale=math.fsum(magnitude(load.force) for load in loads),
+    )
+
+
+def _loads(
+    mesh: Msh, faces: Mapping[int, list[Face]], forces: list[dict[str, Any]], held: frozenset[int]
+) -> list[Load]:
+    loads: list[Load] = []
+    for force in forces:
+        group = force["group"]
+        free = sorted({node for face in faces[group] for node in face.nodes} - held)
+        if not free:
+            raise InputError(
+                f"every node of loaded group {group} is held, so its force never reaches the part"
+            )
+        x, y, z = force["forceN"]
+        loads.append(Load(group, (x, y, z), shares(faces[group], mesh.nodes), tuple(free)))
+    return loads
 
 
 def prepare(request: dict[str, Any]) -> Problem:
@@ -144,26 +279,34 @@ def prepare(request: dict[str, Any]) -> Problem:
     mesh = _read_mesh(request)
     volume = volume_of(mesh)
     groups = _groups(_read_map(request), volume)
-    held = _of_role(groups, request["held"], "held", "held")
+    held_groups = _of_role(groups, request["held"], "held", "held")
     forces = request["forces"]
     loaded = _of_role(groups, [force["group"] for force in forces], "loaded", "forces")
-    loads = [
-        Load(
-            group=group["id"],
-            force=(force["forceN"][0], force["forceN"][1], force["forceN"][2]),
-            nodes=tuple(sorted(group["nodes"])),
-            shares=shares(_faces(volume, group), mesh.nodes),
-        )
-        for group, force in zip(loaded, forces, strict=True)
-    ]
+    faces = _faces(mesh, volume, [*held_groups, *loaded])
+    held = frozenset(node for group in held_groups for face in faces[group["id"]] for node in face.nodes)
+    loads = _loads(mesh, faces, forces, held)
+    made = deck(mesh, volume, request["material"], held, loads)
     triangles = [
-        (mesh.nodes[face.corners[0]], mesh.nodes[face.corners[1]], mesh.nodes[face.corners[2]])
-        for group in (*held, *loaded)
-        for face in _faces(volume, group)
+        triangle
+        for group in (*held_groups, *loaded)
+        for face in faces[group["id"]]
+        for triangle in face_triangles(face, mesh.nodes)
     ]
-    held_nodes = {node for group in held for node in group["nodes"]}
-    text = deck(mesh, volume, request["material"], held_nodes, loads)
-    return Problem(mesh, volume, text, loads, Zone(triangles, float(request["excludeMm"])))
+    expected = Expected(
+        nodes={node: mesh.nodes[node] for node in volume.nodes},
+        elements={element: ccx_nodes(volume, element) for element in volume.elements},
+        kind=FRD_ELEMENT[volume.kind],
+        material=made.names.material,
+    )
+    return Problem(
+        mesh=mesh,
+        volume=volume,
+        deck=made,
+        loads=loads,
+        balance=_balance(made, loads, held),
+        expected=expected,
+        zone=Zone(triangles, float(request["excludeMm"])),
+    )
 
 
 @dataclass(frozen=True)
@@ -218,11 +361,13 @@ def solve(problem: Problem, ccx: Ccx, out_dir: Path) -> Solved | Refused:
 
 def _read_back(problem: Problem, scratch: Path) -> Solved | Refused:
     nodes = problem.volume.nodes
-    sets = ["HELD", *(load.set_name for load in problem.loads)]
+    balance = problem.balance
+    sets = [balance.held, *(target.set_name for target in balance.targets)]
     try:
-        frd = read_regular(str(scratch / f"{JOB}.frd"), MAX_RESULT_BYTES, "ccx's .frd file")
-        dat = read_regular(str(scratch / f"{JOB}.dat"), MAX_RESULT_BYTES, "ccx's .dat file")
-        solved, printed = fields(frd, nodes), totals(dat, sets)
+        with open_regular(str(scratch / f"{JOB}.frd"), problem.expected.cap, "ccx's .frd file") as stream:
+            solved = fields(stream, problem.expected)
+        with open_regular(str(scratch / f"{JOB}.dat"), dat_cap(len(sets)), "ccx's .dat file") as stream:
+            printed = totals(stream, sets, solved.at)
     except (InputError, ResultError) as error:
         return Refused(FAILED_CODE, f"ccx wrote no results the provider can read: {error}")
     outside = [node for node in nodes if not problem.zone.holds(problem.mesh.nodes[node])]
@@ -230,14 +375,19 @@ def _read_back(problem: Problem, scratch: Path) -> Solved | Refused:
     output: dict[str, Any] = {
         "nodes": len(nodes),
         "forces": [
-            {"group": load.group, "appliedN": list(load.force), "resultantN": list(printed[load.set_name])}
-            for load in problem.loads
+            {
+                "group": target.group,
+                "appliedN": list(target.force),
+                "expectedN": list(target.expected),
+                "resultantN": list(printed[target.set_name]),
+            }
+            for target in balance.targets
         ],
-        "reactionN": list(printed["HELD"]),
+        "reactionN": list(printed[balance.held]),
         "nodesOutsideZone": len(outside),
     }
     largest = max(magnitude(solved.displacement[node]) for node in nodes)
-    mismatch = load_mismatch(problem.loads, printed, largest, max(stress.values()))
+    mismatch = load_mismatch(balance, printed, largest, max(stress.values()))
     if mismatch is not None:
         return Solved({**output, "code": LOAD_MISMATCH}, mismatch)
     output["maxDisplacementMm"] = largest
@@ -250,32 +400,45 @@ def _off(value: Vec, wanted: Vec) -> float:
     return magnitude(value[i] - wanted[i] for i in range(3))
 
 
-def load_mismatch(
-    loads: list[Load], printed: dict[str, Vec], displacement: float, stress: float
-) -> str | None:
-    """Why the loads don't check, or None when each resultant and the reaction do and a nonzero force moved the
-    part."""
-    for load in loads:
-        resultant = printed[load.set_name]
-        if _off(resultant, load.force) > LOAD_TOLERANCE * magnitude(load.force) + NOISE_N:
-            return (
-                f"ccx's resultant at group {load.group}'s nodes, {_shown(resultant)} N, is not its force "
-                f"{_shown(load.force)} N within {LOAD_TOLERANCE:.1%}"
-            )
-    applied: Vec = (
-        math.fsum(load.force[0] for load in loads),
-        math.fsum(load.force[1] for load in loads),
-        math.fsum(load.force[2] for load in loads),
-    )
-    scale = math.fsum(magnitude(load.force) for load in loads)
-    balance = (-applied[0], -applied[1], -applied[2])
-    if _off(printed["HELD"], balance) > LOAD_TOLERANCE * scale + NOISE_N:
+def _tolerance(scale: float, printed: Vec, noise: float) -> float:
+    return LOAD_TOLERANCE * scale + PRINTED * math.fsum(abs(value) for value in printed) + noise
+
+
+def _target_mismatch(target: Target, printed: Vec, noise: float) -> str | None:
+    if magnitude(target.force) > 0 and LOAD_TOLERANCE * magnitude(target.force) <= noise:
         return (
-            f"ccx's reaction at the held nodes, {_shown(printed['HELD'])} N, doesn't balance the forces' sum "
-            f"{_shown(applied)} N within {LOAD_TOLERANCE:.1%}"
+            f"group {target.group}'s force, {_shown(target.force)} N, is too small beside the others for ccx's "
+            "total to check it"
         )
-    if scale > 0 and (displacement == 0 or stress == 0):
-        return f"the forces, {scale:g} N in all, left every displacement or every stress at zero"
+    if magnitude(target.force) > 0 and printed == (0.0, 0.0, 0.0):
+        return f"ccx's resultant at group {target.group}'s nodes is zero, under its force {_shown(target.force)} N"
+    if _off(printed, target.expected) > _tolerance(target.scale, printed, noise):
+        return (
+            f"ccx's resultant at group {target.group}'s nodes, {_shown(printed)} N, is not the deck's load there, "
+            f"{_shown(target.expected)} N, within {LOAD_TOLERANCE:.1%}"
+        )
+    return None
+
+
+def load_mismatch(
+    balance: Balance, printed: Mapping[str, Vec], displacement: float, stress: float
+) -> str | None:
+    """Why the loads don't check, or None when each loaded group's total and the reaction do and a nonzero force
+    moved the part."""
+    noise = NOISE_SHARE * balance.scale
+    for target in balance.targets:
+        found = _target_mismatch(target, printed[target.set_name], noise)
+        if found is not None:
+            return found
+    reaction = printed[balance.held]
+    if _off(reaction, balance.reaction) > _tolerance(balance.scale, reaction, noise):
+        applied = (-balance.reaction[0], -balance.reaction[1], -balance.reaction[2])
+        return (
+            f"ccx's reaction at the held nodes, {_shown(reaction)} N, doesn't balance the deck's loads off them, "
+            f"{_shown(applied)} N, within {LOAD_TOLERANCE:.1%}"
+        )
+    if balance.scale > 0 and (displacement == 0 or stress == 0):
+        return f"the forces, {balance.scale:g} N in all, left every displacement or every stress at zero"
     return None
 
 

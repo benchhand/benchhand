@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import stat
+from typing import BinaryIO
 
 MAX_STEP_BYTES = 256 * 1024**2
 """The largest STEP the provider reads: a part's solid is a few megabytes, and a mesh of more would not fit the
@@ -28,19 +29,30 @@ class InputError(ValueError):
     """A file the request names can't be read, or isn't what it must be: the message says why."""
 
 
-def read_regular(path: str, limit: int, what: str) -> bytes:
-    """The bytes of the regular file ``path``, at most ``limit`` of them, opened without waiting on a FIFO.
-    ``what`` names the file in the message of the :class:`InputError` it raises."""
+def open_regular(path: str, limit: int, what: str) -> BinaryIO:
+    """The regular file ``path``, opened for reading without waiting on a FIFO, when it holds at most ``limit`` bytes.
+    ``what`` names the file in the message of the :class:`InputError` it raises. Whoever reads it reads at most
+    ``limit`` bytes of it, since the file may grow."""
     try:
         handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
     except OSError as error:
         raise InputError(f"{what} can't be opened: {error.strerror}") from None
-    with os.fdopen(handle, "rb") as stream:
-        status = os.fstat(handle)
-        if not stat.S_ISREG(status.st_mode):
-            raise InputError(f"{what} is not a regular file")
-        if status.st_size > limit:
-            raise InputError(f"{what} is over the limit of {limit} bytes")
+    stream = os.fdopen(handle, "rb")
+    status = os.fstat(handle)
+    if not stat.S_ISREG(status.st_mode) or status.st_size > limit:
+        stream.close()
+        raise InputError(
+            f"{what} is not a regular file"
+            if not stat.S_ISREG(status.st_mode)
+            else f"{what} is over the limit of {limit} bytes"
+        )
+    return stream
+
+
+def read_regular(path: str, limit: int, what: str) -> bytes:
+    """The bytes of the regular file ``path``, at most ``limit`` of them, opened without waiting on a FIFO.
+    ``what`` names the file in the message of the :class:`InputError` it raises."""
+    with open_regular(path, limit, what) as stream:
         body = stream.read(limit + 1)
     if len(body) > limit:
         raise InputError(f"{what} is over the limit of {limit} bytes")

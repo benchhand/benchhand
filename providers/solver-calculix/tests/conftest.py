@@ -142,3 +142,10 @@ def mesh_input(
         "groupMap": f"{out_dir}/beam.groups.json",
         **fields,
     }
+
+
+@pytest.fixture
+def setup(tmp_path: Path, folders: tuple[Path, Path, Path]) -> tuple[Kit, Path, Path]:
+    """The provider with only ``PATH``'s folder for tools, the folder for a test's mesh, and that ``PATH``."""
+    path, root, work = folders
+    return provider_kit(tmp_path, path, root), work, path
