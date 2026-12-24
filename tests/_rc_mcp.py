@@ -70,8 +70,9 @@ def open_or_init(served: Served, project: Path) -> dict[str, Any]:
 
 
 class Served:
-    """The installed `benchhand mcp` started in `cwd`, initialized, with its state under `home`, and with `extra`
-    added to its environment, such as the pause points of a kill test."""
+    """The installed `benchhand mcp` started in `cwd`, initialized, with its state under `home`, and with the
+    variables of `extra` (none by default) beside the three it is given, such as the pause points of a kill test or
+    the hold log of the hold-cost test."""
 
     def __init__(self, venv: Path, cwd: Path, home: Path, extra: Mapping[str, str] | None = None) -> None:
         environ = {
