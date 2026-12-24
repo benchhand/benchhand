@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0-rc.7](https://github.com/benchhand/benchhand/compare/rc/v0.3.0-rc.6...rc/v0.3.0-rc.7) (2026-12-24)
+
+
+### Features
+
+* **solver-calculix:** solver/mesh meshes a STEP with gmsh and resolves feature ids to faces (m3.15) ([#1193](https://github.com/benchhand/benchhand/issues/1193)) ([68f30a5](https://github.com/benchhand/benchhand/commit/68f30a58acd675d704c49c2635091020ab3aefe0))
+
+
+### Bug Fixes
+
+* **kernel:** find a witness on a toroidal face with the optimal bounding box, so LMP-0004's rim_round resolves ([f90f71b](https://github.com/benchhand/benchhand/commit/f90f71b94e936745c353c44679ed6fe316007f13))
+* **kernel:** find a witness on a torus face with the optimal bounding box, so LMP-0004 builds ([#1176](https://github.com/benchhand/benchhand/issues/1176)) ([f90f71b](https://github.com/benchhand/benchhand/commit/f90f71b94e936745c353c44679ed6fe316007f13))
+* **release:** the veraPDF golden-sheet list and the kernel locks, which rc.6's candidate run failed on ([#1196](https://github.com/benchhand/benchhand/issues/1196)) ([2f2aeb8](https://github.com/benchhand/benchhand/commit/2f2aeb8986454434ee472dc1485019f2d351b51f))
+* **release:** two release-only checks rc.6's candidate run failed on ([2f2aeb8](https://github.com/benchhand/benchhand/commit/2f2aeb8986454434ee472dc1485019f2d351b51f))
+
 ## [0.3.0-rc.6](https://github.com/benchhand/benchhand/compare/rc/v0.3.0-rc.4...rc/v0.3.0-rc.6) (2026-12-24)
 
 
