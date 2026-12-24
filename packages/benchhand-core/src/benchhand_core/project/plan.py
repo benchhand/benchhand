@@ -169,6 +169,7 @@ __all__ = [
     "CHECKOUT_CHANGED",
     "CONFLICT",
     "CROSS_DEVICE",
+    "Directions",
     "INTERRUPTED",
     "NOT_INTERRUPTED",
     "PATH_OUTSIDE",
@@ -184,6 +185,7 @@ __all__ = [
     "begin_plan",
     "interrupted",
     "replay",
+    "replay_directions",
     "run_path",
     "run_plan",
     "stored_reply",
@@ -252,6 +254,19 @@ class Replayed:
     notes: tuple[Finding, ...] = field(default=(), kw_only=True)
     """The call's own warnings, such as a settlement's or a capture's, which aren't part of the plan's reply: a
     retry of the ``op_id`` gives the stored reply's ``findings`` and none of these."""
+
+
+@dataclass(frozen=True)
+class Directions:
+    """Which directions a replay of the interrupted plan may take, as :func:`replay_directions` reads them:
+    ``refused`` names each direction a replay would refuse before anything moves, with that refusal."""
+
+    refused: dict[str, Finding]
+
+    @property
+    def possible(self) -> tuple[str, ...]:
+        """The directions no refusal names, resume first."""
+        return tuple(direction for direction in (RESUME, ABORT) if direction not in self.refused)
 
 
 @dataclass(frozen=True)
@@ -518,12 +533,7 @@ def _replay(
     if isinstance(found, Finding):
         return found
     commit, intent = found
-    if intent.project_path != site.project_path:
-        return _elsewhere(site, intent)
-    stored = read_result(site, intent.op_id)
-    if isinstance(stored, Finding):
-        return stored
-    refused = _refusal(site, intent, stored, direction)
+    stored, refused = _eligible(site, intent, direction)
     if refused is not None:
         return refused
     if not live:
@@ -535,6 +545,40 @@ def _replay(
         sync_ref(site.store, result_ref(site, intent.op_id))
         return _finish(site, commit, intent, stored)
     return _run_and_complete(site, (commit, intent), direction, recheck, live=live)
+
+
+def replay_directions(site: PlanSite) -> Directions | None:
+    """Read-only: the directions a replay of the interrupted plan of ``<W>/intent`` may take, by the checks
+    :func:`replay` makes before anything moves, writing nothing and taking no lock: another project folder's
+    intent, a stored result it can't read or of another plan, a stored reply in the other direction, a checkout
+    change for resume, and, for a decision retitle's resume with no stored reply, a file in ``decisions/`` other
+    than the plan's that holds the decision's id. None when no plan is interrupted or the intent can't be read,
+    which :func:`interrupted` names. A replay can still stop at a path that an editor changes meanwhile."""
+    found = read_intent(site)
+    if found is None or isinstance(found, Finding):
+        return None
+    intent = found[1]
+    refused: dict[str, Finding] = {}
+    for direction in (RESUME, ABORT):
+        stored, refusal = _eligible(site, intent, direction)
+        if refusal is None and stored is None:
+            refusal = _id_elsewhere(site, intent, direction, live=False)
+        if refusal is not None:
+            refused[direction] = refusal
+    return Directions(refused)
+
+
+def _eligible(
+    site: PlanSite, intent: IntentRecord, direction: str
+) -> tuple[ResultRecord | None, Finding | None]:
+    """The stored result of ``intent``'s op_id, and what refuses its replay in ``direction`` before anything
+    moves, or None when the replay may run."""
+    if intent.project_path != site.project_path:
+        return None, _elsewhere(site, intent)
+    stored = read_result(site, intent.op_id)
+    if isinstance(stored, Finding):
+        return None, stored
+    return stored, _refusal(site, intent, stored, direction)
 
 
 def _refusal(

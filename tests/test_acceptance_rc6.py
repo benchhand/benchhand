@@ -9,9 +9,10 @@ The wheels are installed into a fresh venv (tests/_rc_wheels.py), and tests/_rc_
 `benchhand mcp` over stdio on a copy of `tests/fixtures/lamp-fdm` outside the checkout: open; create the printer
 `h2d` through the guided `machine.new`; save 0.1.0; raise LMP-0004's `knuckle_r` from 9.0 to 9.5 and lower the
 printer's `hotend_max_c` from 350 to 300; save 0.1.1; list; diff the two, and 0.1.1 against `@working` after an
-unsaved 9.75; write a proposed decision; restore 0.1.0; a restore of 0.1.1 killed with SIGKILL once the part is
-displaced, finished by `write.replay` with `resume`; a restore of 0.1.0 killed once the part is installed, finished
-by `abort`; then `record.read` and `flow.guide`. Each step is asserted by its payload and finding codes, never its
+unsaved 9.75; write a proposed decision and read it back; restore 0.1.0; approve a second decision and retitle a
+third that `spec.md` links to; a restore of 0.1.1 killed with SIGKILL once the part is installed, finished by
+`write.replay` with `resume` in the copy and with `abort` in a second copy of it; then `record.read` and
+`flow.guide`. Each step is asserted by its payload and finding codes, never its
 prose. The M2 gate itself runs the same flow on the owner's gate-test record, in tests/test_gate_m2.py.
 """
 
@@ -68,6 +69,8 @@ def test_the_installed_server_saves_twice_diffs_restores_and_replays_a_copy_of_l
     ]
     assert diff["bump"] == "patch"
     assert run.payload("diff.B.working")["changes"][0]["after"] == 9.75
-    assert run.payload("record.write_decision")["path"] == "decisions/DR-001-check-the-m2-flow.md"
+    assert run.payload("write.first")["path"] == "decisions/DR-001-check-the-m2-flow.md"
     assert run.payload("restore.A")["version"] == "0.1.0"
+    assert run.payload("approve")["path"] == "decisions/DR-001-approve-the-m2-flow.md"
+    assert run.payload("retitle")["path"] == "decisions/DR-002-renamed-by-the-m2-gate.md"
     assert b"knuckle_r = 9.5\n" in run.part_bytes["end"]

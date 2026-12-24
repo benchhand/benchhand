@@ -34,7 +34,7 @@ reason = "new v8 test module: the M1 gate's rc.5 acceptance, benchhand mcp from 
 path = "tests/test_acceptance_rc6.py"
 disposition = "keep"
 bead = "bhn-gp6tx.16"
-reason = "new v8 test module: the M2 gate's rc.6 acceptance, benchhand mcp from installed wheels saving a copy of lamp-fdm twice, diffing, restoring and replaying two killed restores"
+reason = "new v8 test module: the M2 gate's rc.6 acceptance, benchhand mcp from installed wheels saving a copy of lamp-fdm twice, diffing, restoring, approving and retitling decisions, and replaying a killed restore both ways"
 
 [[module]]
 path = "tests/test_acceptance_m2_11.py"

@@ -45,7 +45,8 @@ from git_support import refs as listed_refs
 
 from .decision_support import Inputs, Project, codes, server
 from .decision_support import open_project as open_through_chain
-from .plan_support import copy, site_at
+from .plan_support import Child as PlanChild
+from .plan_support import copy, intent_exists, site_at
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
@@ -796,6 +797,74 @@ def test_a_retitle_killed_after_its_new_file_moved_by_an_editor_to_a_third_slug_
     assert [finding.code for finding in resume.findings] == ["write.conflict"]
     assert not (resumed / SHOULDER).exists()
     assert (resumed / SHOP).read_bytes() == moved and (resumed / PINS).is_file()
+
+
+def _guided(result: dict[str, Any]) -> list[tuple[str, dict[str, Any], bool]]:
+    return [(a["tool"], a["arguments"], a["needs_user"]) for a in result.get("next_actions", [])]
+
+
+def test_a_retitle_whose_abort_was_killed_after_its_result_is_guided_to_abort_which_puts_its_start_back(
+    project: Project,
+) -> None:
+    """Three processes: a retitle killed once its new file is installed, a ``write.replay`` abort killed once it
+    stored its reply, then a new open. The stored abort fixes the direction, so the guide names abort, never resume;
+    that call clears the intent and puts the decision and the documents that cite it back as the retitle found
+    them."""
+    created = _cited(project)
+    before = {path: (project.folder / path).read_bytes() for path in (PINS, SPEC, BUSHINGS)}
+    child = Child(project.folder, _retitle_arguments(created), f"installed({SHOULDER})")
+    child.wait()
+    child.kill()
+    aborting = PlanChild(project.folder, lambda site: replay(site, ABORT), ["result.created"])
+    aborting.wait_for("result.created")
+    aborting.kill()
+    assert project.call("project.open", {"folder": str(project.folder)})["status"] == "ok"
+
+    guided = project.call("flow.guide", {})
+    [(tool, arguments, needs_user)] = _guided(guided)
+    followed = project.call(tool, arguments)
+
+    assert (tool, arguments, needs_user) == ("write.replay", {"direction": "abort"}, False)
+    assert (guided["status"], codes(guided)) == ("ok", ["write.result_recorded"])
+    assert (followed["status"], intent_exists(project.folder)) == ("ok", False), followed
+    assert {path: (project.folder / path).read_bytes() for path in before} == before
+    assert not (project.folder / SHOULDER).exists()
+
+
+def test_a_retitle_whose_new_file_an_editor_moved_to_a_third_slug_is_guided_to_abort_with_the_user(
+    project: Project,
+) -> None:
+    """Resume refuses while a third file holds the decision's id, so the guide names abort, which needs the user,
+    with the resume's ``write.conflict``, and writes nothing."""
+    created = _cited(project)
+    child = Child(project.folder, _retitle_arguments(created), f"installed({SHOULDER})")
+    child.wait()
+    child.kill()
+    (project.folder / SHOULDER).rename(project.folder / SHOP)
+    assert project.call("project.open", {"folder": str(project.folder)})["status"] == "ok"
+    unchanged = _written(project.folder)
+
+    guided = project.call("flow.guide", {})
+
+    assert _guided(guided) == [("write.replay", {"direction": "abort"}, True)]
+    assert (guided["status"], codes(guided)) == ("ok", ["write.conflict"])
+    assert (_written(project.folder), intent_exists(project.folder)) == (unchanged, True)
+
+
+def test_a_create_killed_after_its_install_is_left_to_the_next_open_and_the_guide_names_no_replay(
+    project: Project,
+) -> None:
+    """A decision create is a one-path write that the next open finishes, with no write plan, so the guide names
+    the stage guide's first step, never ``write.replay``."""
+    _three(project)
+    child = Child(project.folder, {"op_id": new_ulid(), "title": "Hinge pin"}, "decision.installed")
+    child.wait()
+    child.kill()
+
+    guided = project.call("flow.guide", {})
+
+    assert [tool for tool, _, _ in _guided(guided)] == ["env.doctor"]
+    assert intent_exists(project.folder) is False
 
 
 def test_a_retitle_killed_as_it_made_the_old_files_slot_then_moved_by_an_editor_never_counts_the_move_as_its_own(
