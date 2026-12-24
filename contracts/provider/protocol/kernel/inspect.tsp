@@ -28,6 +28,7 @@ union KernelInspectInput {
   KernelDiffInput,
   KernelDrawSheetInput,
   KernelMountDistanceInput,
+  KernelToolReachInput,
 }
 
 /** The geometry of the version the host resolved (FR-037, FR-065). No inspection names a version: the provider never resolves one */
@@ -216,6 +217,71 @@ union KernelSweepFitKind {
   "contact",
 }
 
+/** The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state that don't move with the operated part. It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037) */
+model KernelToolReachInput {
+  operation: "tool_reach";
+  ...KernelVersionGeometry;
+
+  /** The scene's occurrences, each placed in the world frame at its engaged pose, as an interference request has them: every occurrence a reach names */
+  @minItems(1)
+  @maxItems(5000)
+  occurrences: KernelInterferenceOccurrence[];
+
+  /** The tool accesses to check, each in the state of its step */
+  @minItems(1)
+  @maxItems(2000)
+  reaches: KernelReach[];
+
+  /** The most poses the kernel samples over the whole request, the halved ones included. The reach the budget runs out on, and every reach after it, is `unknown` with `reach.budget_exceeded`. Absent, it is 20,000 */
+  @minValue(1)
+  @maxValue(20000)
+  budget?: integer;
+}
+
+/** One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`, so none of it is an obstacle: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` outside `unit` is an obstacle */
+model KernelReach {
+  /** The host's id of the tool access, such as its step's id and the entry's index, which the result repeats */
+  id: KernelLabel;
+
+  base: KernelInstancePath;
+
+  /** The occurrences that move with `base`, `base` among them */
+  @minItems(1)
+  @maxItems(5000)
+  unit: KernelInstancePath[];
+
+  /** The occurrences in place at the step's state */
+  @maxItems(5000)
+  in_place: KernelInstancePath[];
+
+  /** The occurrence whose model frame `approach` is in: the step's `into` */
+  receiving: KernelInstancePath;
+
+  /** The direction the tool travels along to the engaged pose, in `receiving`'s model frame, of any length but 0 */
+  @minItems(3)
+  @maxItems(3)
+  approach: float64[];
+
+  /** How far the envelope is backed out along `approach` from the engaged pose, in mm: the tool access's `reach` */
+  @minValueExclusive(0)
+  @maxValue(10000)
+  reach_mm: float64;
+
+  envelope: KernelReachEnvelope;
+}
+
+/** The tool's envelope: a project part's built geometry, by its part number among the request's `geometry` (the tool access's `envelope_part`), or a sourced STEP file with its sha256 (its `envelope`). It holds at least one solid */
+@oneOf
+union KernelReachEnvelope {
+  KernelPartRef,
+  KernelReachEnvelopeFile,
+}
+
+/** An envelope from a sourced STEP file, read from its verified bytes as a part's STEP is */
+model KernelReachEnvelopeFile {
+  step: KernelFileRef;
+}
+
 /** The mount distance of a scene's fixed joints (design-v8.7 §2 Assembly operations, §14 M4.22a; O28): for each declared mount, the exact distance from the mount point to the boundary of the parent's solid and to the boundary of the child's, each placed as the request places it. The boundary is the solid's faces, so a point inside a solid isn't on it. The kernel measures and never judges: whether the point lies on both within 0.01 mm is the host's. The provider reads no project file: the occurrences and mounts are the host's, from the version's snapshot (FR-037) */
 model KernelMountDistanceInput {
   operation: "mount_distance";
@@ -367,6 +433,7 @@ union KernelInspectOutput {
   KernelQueryInvalidOutput,
   KernelDrawSheetOutput,
   KernelMountDistanceOutput,
+  KernelToolReachOutput,
 }
 
 /** Axis-aligned bounds, in mm */
@@ -679,6 +746,118 @@ model KernelSweepFixed {
   reason: "fixed_joint";
 }
 
+/** What a `tool_reach` result carries in `values`: one subject for each reach, in the request's order, the obstacle sets the kernel built, the poses it sampled and the budget in force. A subject is a measurement of the tool's path and never a verdict over the record: the host reads it */
+model KernelToolReachOutput {
+  operation: "tool_reach";
+  kernel: KernelIdentity;
+  values: {
+    @maxItems(2000)
+    reaches: KernelReachSubject[];
+
+    /** The distinct obstacle sets the kernel built: the reaches whose obstacles are the same occurrences share one */
+    @minValue(0)
+    obstacle_sets: integer;
+
+    /** The poses the kernel sampled over the request, the halved ones included */
+    @minValue(0)
+    samples: integer;
+
+    @minValue(1)
+    @maxValue(20000)
+    budget: integer;
+  };
+}
+
+/** One reach: `pass` when every interval from the engaged pose to `reach_mm` is certified clear, `fail` with `reach.collision` at a pose where the envelope overlaps an obstacle, `unknown` with `reach.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `unknown` with `reach.budget_exceeded` when the request's budget ran out before the reach was answered */
+@oneOf
+union KernelReachSubject {
+  KernelReachPass,
+  KernelReachFail,
+  KernelReachUnbounded,
+  KernelReachBudget,
+}
+
+/** What every reach records: its id, `envelope_mm`, the bounds in the world frame of the envelope placed at the engaged pose, in mm, the poses the kernel took for it and what it found of each interval of the travel */
+model KernelReachRun {
+  id: KernelLabel;
+  envelope_mm: KernelBounds;
+
+  /** The poses whose overlap the kernel took, the halved ones included */
+  @minValue(0)
+  samples: integer;
+
+  /** The travel from the engaged pose, nearest first, at most 256 entries: each interval certified clear or left unbounded, adjacent ones of a status joined, and last the collision of a failed reach. The walk stops at the first collision, so the travel past it isn't listed */
+  @maxItems(256)
+  intervals: KernelReachInterval[];
+}
+
+/** A stretch of the travel from the engaged pose, in mm: `clear` when every pose in it is certified clear of every obstacle, `unbounded` when no clearance bound covers it for `obstacles`, and `collision` for the pose, `from` and `to` both, where the envelope overlaps the one obstacle `obstacles` names */
+model KernelReachInterval {
+  @minValue(0)
+  from: float64;
+
+  @minValue(0)
+  to: float64;
+
+  status: KernelReachIntervalStatus;
+
+  /** The obstacles the interval concerns: none for a clear one */
+  @maxItems(5000)
+  obstacles: KernelInstancePath[];
+}
+
+/** What the kernel found of a stretch of the travel */
+union KernelReachIntervalStatus {
+  "clear",
+  "unbounded",
+  "collision",
+}
+
+model KernelReachPass {
+  ...KernelReachRun;
+  status: "pass";
+
+  /** The travel certified clear: the whole of `reach_mm` */
+  @minValue(0)
+  measured: float64;
+}
+
+model KernelReachFail {
+  ...KernelReachRun;
+  status: "fail";
+  reason: "reach.collision";
+
+  /** The travel from the engaged pose up to which every interval is certified clear */
+  @minValue(0)
+  measured: float64;
+
+  collision: {
+    /** The travel, from the engaged pose, of the earliest pose the search reached where the envelope overlaps an obstacle */
+    @minValue(0)
+    pose: float64;
+
+    obstacle: KernelInstancePath;
+
+    /** The volume of the envelope's overlap with the obstacle */
+    @minValue(0)
+    overlap_mm3: float64;
+  };
+}
+
+/** A reach with no collision and an interval no clearance bound covers. No `measured` is set */
+model KernelReachUnbounded {
+  ...KernelReachRun;
+  status: "unknown";
+  reason: "reach.clearance_unbounded";
+}
+
+/** A reach the request's budget ran out on, or that came after it ran out: what it had found is listed and no `measured` is set */
+model KernelReachBudget {
+  ...KernelReachRun;
+  status: "unknown";
+  reason: "reach.budget_exceeded";
+}
+
 /** What a `mount_distance` result carries in `values`: one measurement for each requested mount, in the request's order. A measurement is a distance and never a verdict over the record: the host reads it (design-v8.7 §2, M4.22a) */
 model KernelMountDistanceOutput {
   operation: "mount_distance";
@@ -794,7 +973,8 @@ model KernelQueryInvalidOutput {
     | "mount_distance"
     | "step_query"
     | "diff"
-    | "draw_sheet";
+    | "draw_sheet"
+    | "tool_reach";
   kernel: KernelIdentity;
   invalid: {
     code: KernelRefusalCode;
@@ -1160,6 +1340,146 @@ model KernelQueryInvalidOutput {
         a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
       }
     ],
+  }
+);
+
+@@example(
+  KernelReachEnvelopeFile,
+  #{
+    step: #{
+      path: "/work/housing/.benchhand/sources/socket.step",
+      sha256: "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+    },
+  }
+);
+
+@@example(
+  KernelReach,
+  #{
+    id: "fasten-cover/0",
+    base: "screw",
+    unit: #["screw"],
+    in_place: #["housing", "bearing", "cover", "screw", "bracket"],
+    receiving: "cover",
+    approach: #[0.0, 0.0, -1.0],
+    reach_mm: 50.0,
+    envelope: #{
+      step: #{
+        path: "/work/housing/.benchhand/sources/socket.step",
+        sha256: "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+      },
+    },
+  }
+);
+
+@@example(
+  KernelReach,
+  #{
+    id: "s-body/0",
+    base: "body",
+    unit: #["body", "cap"],
+    in_place: #["frame", "body", "cap"],
+    receiving: "frame",
+    approach: #[0.0, 0.0, -1.0],
+    reach_mm: 20.0,
+    envelope: #{ pn: "TST-0209" },
+  }
+);
+
+@@example(
+  KernelToolReachInput,
+  #{
+    operation: "tool_reach",
+    geometry: #[
+      #{
+        pn: "TST-0104",
+        step: #{
+          path: "/work/housing/.benchhand/objects/2c/2c26.step",
+          sha256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+        },
+        glb: #{
+          path: "/work/housing/.benchhand/objects/fc/fcde.glb",
+          sha256: "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9",
+        },
+        source: "built",
+      },
+      #{
+        pn: "TST-0105",
+        step: #{
+          path: "/work/housing/.benchhand/objects/ba/baa5.step",
+          sha256: "baa5a0964d3320fbc0c6a922140453c8513ea24ab8fd0577034804a967248096",
+        },
+        glb: #{
+          path: "/work/housing/.benchhand/objects/e3/e3b0.glb",
+          sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        },
+        source: "reused",
+      }
+    ],
+    occurrences: #[
+      #{
+        occurrence: "screw",
+        pn: "TST-0104",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      },
+      #{
+        occurrence: "bracket",
+        pn: "TST-0105",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      }
+    ],
+    reaches: #[
+      #{
+        id: "fasten-cover/0",
+        base: "screw",
+        unit: #["screw"],
+        in_place: #["screw", "bracket"],
+        receiving: "screw",
+        approach: #[0.0, 0.0, -1.0],
+        reach_mm: 50.0,
+        envelope: #{
+          step: #{
+            path: "/work/housing/.benchhand/sources/socket.step",
+            sha256: "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+          },
+        },
+      }
+    ],
+    budget: 5000,
   }
 );
 
@@ -1590,7 +1910,7 @@ model KernelQueryInvalidOutput {
     side: "high",
     unit: "deg",
     deflection_mm: 0.05,
-    samples: 62,
+    samples: 52,
     left_out: #[
       #{
         id: "IF-001",
@@ -1694,6 +2014,133 @@ model KernelQueryInvalidOutput {
         },
         #{ joint: "j-002", status: "not_applicable", reason: "fixed_joint" }
       ],
+    },
+  }
+);
+
+@@example(
+  KernelReachInterval,
+  #{ from: 0.0, to: 9.984375, status: "clear", obstacles: #[] }
+);
+
+@@example(
+  KernelReachInterval,
+  #{
+    from: 9.984375,
+    to: 10.015625,
+    status: "unbounded",
+    obstacles: #["bracket"],
+  }
+);
+
+@@example(
+  KernelReachInterval,
+  #{
+    from: 10.015625,
+    to: 10.015625,
+    status: "collision",
+    obstacles: #["bracket"],
+  }
+);
+
+@@example(
+  KernelReachRun,
+  #{
+    id: "fasten-cover/0",
+    envelope_mm: #{ min: #[15.5, -4.5, 24.5], max: #[24.5, 4.5, 30.0] },
+    samples: 52,
+    intervals: #[#{ from: 0.0, to: 50.0, status: "clear", obstacles: #[] }],
+  }
+);
+
+@@example(
+  KernelReachPass,
+  #{
+    id: "fasten-cover/0",
+    envelope_mm: #{ min: #[15.5, -4.5, 24.5], max: #[24.5, 4.5, 30.0] },
+    samples: 52,
+    intervals: #[#{ from: 0.0, to: 50.0, status: "clear", obstacles: #[] }],
+    status: "pass",
+    measured: 50.0,
+  }
+);
+
+@@example(
+  KernelReachFail,
+  #{
+    id: "fasten-cover/0",
+    envelope_mm: #{ min: #[15.5, -4.5, 24.5], max: #[24.5, 4.5, 30.0] },
+    samples: 24,
+    intervals: #[
+      #{ from: 0.0, to: 9.984375, status: "clear", obstacles: #[] },
+      #{
+        from: 9.984375,
+        to: 10.015625,
+        status: "unbounded",
+        obstacles: #["bracket"],
+      },
+      #{
+        from: 10.015625,
+        to: 10.015625,
+        status: "collision",
+        obstacles: #["bracket"],
+      }
+    ],
+    status: "fail",
+    reason: "reach.collision",
+    measured: 9.984375,
+    collision: #{ pose: 10.015625, obstacle: "bracket", overlap_mm3: 0.3927 },
+  }
+);
+
+@@example(
+  KernelReachUnbounded,
+  #{
+    id: "fasten-cover/0",
+    envelope_mm: #{ min: #[15.5, -4.5, 24.0], max: #[24.5, 4.5, 29.5] },
+    samples: 9,
+    intervals: #[
+      #{ from: 0.0, to: 0.015625, status: "unbounded", obstacles: #["cover"] },
+      #{ from: 0.015625, to: 50.0, status: "clear", obstacles: #[] }
+    ],
+    status: "unknown",
+    reason: "reach.clearance_unbounded",
+  }
+);
+
+@@example(
+  KernelReachBudget,
+  #{
+    id: "fasten-cover/0",
+    envelope_mm: #{ min: #[15.5, -4.5, 24.5], max: #[24.5, 4.5, 30.0] },
+    samples: 3,
+    intervals: #[#{ from: 0.0, to: 2.0, status: "clear", obstacles: #[] }],
+    status: "unknown",
+    reason: "reach.budget_exceeded",
+  }
+);
+
+@@example(
+  KernelToolReachOutput,
+  #{
+    operation: "tool_reach",
+    kernel: #{ name: "build123d", version: "0.14.0" },
+    values: #{
+      reaches: #[
+        #{
+          id: "fasten-cover/0",
+          envelope_mm: #{ min: #[15.5, -4.5, 24.5], max: #[24.5, 4.5, 30.0] },
+          samples: 52,
+          intervals: #[
+            #{ from: 0.0, to: 50.0, status: "clear", obstacles: #[] }
+          ],
+          status: "pass",
+          measured: 50.0,
+        }
+      ],
+      obstacle_sets: 1,
+      samples: 52,
+      budget: 20000,
     },
   }
 );

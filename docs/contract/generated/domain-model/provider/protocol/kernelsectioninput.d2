@@ -1,29 +1,6 @@
 ...@../../classes
 direction: right
 
-"aggregate__provider_protocol__KernelPartDiagnostics": {
-  class: aggregate
-  label: "KernelPartDiagnostics"
-  "provider_protocol__KernelPartDiagnostics": {
-    class: owned
-    label: "KernelPartDiagnostics  «type»"
-    shape: sql_table
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
-    "seconds": "number"
-    "error": "object"
-    "warnings": "KernelText[0..64]" { constraint: "req" }
-  }
-  "provider_protocol__KernelPartDiagnostics__error": {
-    class: owned
-    label: "KernelPartDiagnostics.error  «type»"
-    shape: sql_table
-    "code": "KernelCode" { constraint: "req" }
-    "message": "KernelText" { constraint: "req" }
-    "file": "string"
-    "line": "integer"
-  }
-}
 "aggregate__provider_protocol__KernelSectionInput": {
   class: aggregate
   label: "KernelSectionInput"
@@ -63,6 +40,26 @@ direction: right
     shape: sql_table
     "pn": "KernelPartNumber" { constraint: "req" }
     "gPerCm3": "number" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__KernelReachRun": {
+  class: aggregate
+  label: "KernelReachRun"
+  "provider_protocol__KernelReachRun": {
+    class: owned
+    label: "KernelReachRun  «type»"
+    shape: sql_table
+    "id": "KernelLabel" { constraint: "req" }
+    "envelope_mm": "object" { constraint: "req" }
+    "samples": "integer" { constraint: "req" }
+    "intervals": "KernelReachInterval[0..256]" { constraint: "req" }
+  }
+  "provider_protocol__KernelReachRun__envelope_mm": {
+    class: owned
+    label: "KernelReachRun.envelope_mm  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
   }
 }
 "aggregate__provider_protocol__SolverMeshInput": {
@@ -138,6 +135,11 @@ direction: right
   label: "KernelInspectInput"
   link: "./kernelinspectinput.svg"
 }
+"stub__provider_protocol__KernelReachInterval": {
+  class: stub
+  label: "KernelReachInterval"
+  link: "./kernelreachinterval.svg"
+}
 "stub__provider_protocol__PartGeometry": {
   class: stub
   label: "PartGeometry"
@@ -146,16 +148,17 @@ direction: right
 "stub__provider_protocol__SolverElasticMaterial": {
   class: stub
   label: "SolverElasticMaterial"
-  link: "./solverelasticmaterial.svg"
+  link: "./solversolveoutput.svg"
 }
 
 "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
-"aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."plane" -> "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput__plane": "plane [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."densities" -> "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput__densities": "densities [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelReachRun"."provider_protocol__KernelReachRun"."envelope_mm" -> "aggregate__provider_protocol__KernelReachRun"."provider_protocol__KernelReachRun__envelope_mm": "envelope_mm [1]" { class: composition }
+"aggregate__provider_protocol__KernelReachRun"."provider_protocol__KernelReachRun"."intervals" -> "stub__provider_protocol__KernelReachInterval": "intervals [0..256]" { class: composition }
 "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverMeshInput"."groups" -> "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverGroupRequest": "groups [1..64]" { class: composition }
 "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..64]" { class: composition }
 "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }

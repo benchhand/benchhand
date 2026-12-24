@@ -64,13 +64,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelStepFace,
     KernelStepFaces,
     KernelStepQueryInput,
+    KernelToolReachInput,
     KernelWallThicknessInput,
     PartGeometry,
     Status,
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import collision, measure, mount, step, sweep
+from benchhand_kernel import collision, measure, mount, reach, step, sweep
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -417,6 +418,20 @@ def op_joint_sweep(request: KernelJointSweepInput, work: Path) -> Outcome:
         raise Refusal(QUERY_INVALID, str(failure)) from None
 
 
+def op_tool_reach(request: KernelToolReachInput, work: Path) -> Outcome:
+    """Each tool's envelope backed out along its approach from the engaged pose, against the occurrences in place at
+    its step's state (``benchhand_kernel.reach``). A sourced envelope is read from its verified bytes."""
+    parts = Parts(request.geometry, work)
+
+    def sourced(ref: KernelFileRef) -> Any:
+        return measure.compound(load_step(ref, work, f"the envelope {Path(ref.path).name}"))
+
+    try:
+        return Outcome(reach.tool_reach(request, parts.shape, sourced))
+    except sweep.SweepError as failure:
+        raise Refusal(QUERY_INVALID, str(failure)) from None
+
+
 def op_mount_distance(request: KernelMountDistanceInput, work: Path) -> Outcome:
     """Each mount's exact distance to the faces of its parent and of its child (``benchhand_kernel.mount``)."""
     parts = Parts(request.geometry, work)
@@ -489,6 +504,7 @@ OPERATIONS: dict[type, Callable[[Any, Path], Outcome]] = {
     KernelInspectPartsInput: op_inspect,
     KernelWallThicknessInput: op_wall_thickness,
     KernelJointSweepInput: op_joint_sweep,
+    KernelToolReachInput: op_tool_reach,
     KernelMountDistanceInput: op_mount_distance,
     KernelStepQueryInput: op_step_query,
 }

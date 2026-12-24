@@ -133,17 +133,17 @@ direction: right
 "stub__provider_protocol__KernelInterferenceInput": {
   class: stub
   label: "KernelInterferenceInput"
-  link: "./hookresultbase.svg"
+  link: "./kerneltoolreachinput.svg"
 }
 "stub__provider_protocol__KernelInterferenceOccurrence": {
   class: stub
   label: "KernelInterferenceOccurrence"
-  link: "./hookresultbase.svg"
+  link: "./kerneltoolreachinput.svg"
 }
 "stub__provider_protocol__KernelMassPropsInput": {
   class: stub
   label: "KernelMassPropsInput"
-  link: "./kernelpartdiagnostics.svg"
+  link: "./kernelsectioninput.svg"
 }
 "stub__provider_protocol__KernelMeasureInput": {
   class: stub
@@ -153,7 +153,7 @@ direction: right
 "stub__provider_protocol__KernelSectionInput": {
   class: stub
   label: "KernelSectionInput"
-  link: "./kernelpartdiagnostics.svg"
+  link: "./kernelsectioninput.svg"
 }
 "stub__provider_protocol__KernelStepQueryInput": {
   class: stub
@@ -163,7 +163,12 @@ direction: right
 "stub__provider_protocol__KernelSweepFit": {
   class: stub
   label: "KernelSweepFit"
-  link: "./kernelmasspropsoutput.svg"
+  link: "./solvermeshoutput.svg"
+}
+"stub__provider_protocol__KernelToolReachInput": {
+  class: stub
+  label: "KernelToolReachInput"
+  link: "./kerneltoolreachinput.svg"
 }
 
 "stub__provider_protocol__KernelMeasureInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
@@ -177,6 +182,7 @@ direction: right
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDrawSheetInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMountDistanceInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
+"stub__provider_protocol__KernelToolReachInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "provider_protocol__PartGeometry" -> "stub__provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }

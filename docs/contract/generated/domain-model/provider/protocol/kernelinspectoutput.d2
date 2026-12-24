@@ -124,7 +124,7 @@ direction: right
 "stub__provider_protocol__KernelMassPropsOutput": {
   class: stub
   label: "KernelMassPropsOutput"
-  link: "./kernelmasspropsoutput.svg"
+  link: "./hookresultbase.svg"
 }
 "stub__provider_protocol__KernelMountDistanceOutput": {
   class: stub
@@ -135,6 +135,11 @@ direction: right
   class: stub
   label: "KernelStepQueryOutput"
   link: "./kernelstepqueryoutput.svg"
+}
+"stub__provider_protocol__KernelToolReachOutput": {
+  class: stub
+  label: "KernelToolReachOutput"
+  link: "./kerneltoolreachoutput.svg"
 }
 
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
@@ -149,6 +154,7 @@ direction: right
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelDrawSheetOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelMountDistanceOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"stub__provider_protocol__KernelToolReachOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput__values": "values [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }

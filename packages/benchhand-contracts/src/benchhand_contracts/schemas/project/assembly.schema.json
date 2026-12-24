@@ -4,7 +4,7 @@
   "title": "AssemblyFile",
   "description": "Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.3.1",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -906,19 +906,20 @@
           "$ref": "../record/common.schema.json#/$defs/profile_id"
         },
         "approach": {
-          "description": "The direction the tool approaches along, in the receiving part's model frame",
+          "description": "The direction the tool travels along to the engaged pose, in the receiving part's model frame: the step's `into`",
           "$ref": "shared.schema.json#/$defs/ProjectVec3"
         },
         "reach": {
+          "description": "How far the tool travels along `approach` to the engaged pose: the envelope is backed out along it by this far, against the parts in place at the step's state",
           "x-dimension": "length",
           "$ref": "../record/common.schema.json#/$defs/quantity_fact"
         },
         "envelope": {
-          "description": "The tool's envelope geometry file, in the operated part's model frame at the engaged pose",
+          "description": "The tool's envelope geometry file, in the operated part's model frame at the engaged pose. The operated part is the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. Only that part's composed placement moves the envelope into the assembly frame, and the rest of the unit moves with it",
           "$ref": "../record/common.schema.json#/$defs/text_fact"
         },
         "envelope_part": {
-          "description": "The part number of a project part whose built geometry is the tool's envelope, in place of envelope",
+          "description": "The part number of a project part whose built geometry is the tool's envelope, in place of envelope, in the same frame: the operated part's model frame at the engaged pose",
           "$ref": "shared.schema.json#/$defs/ProjectPartNumber"
         }
       },

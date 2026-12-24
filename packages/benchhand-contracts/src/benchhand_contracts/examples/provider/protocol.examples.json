@@ -6721,6 +6721,714 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelToolReachInput",
+      "valid": [
+        {
+          "operation": "tool_reach",
+          "geometry": [
+            {
+              "pn": "TST-0104",
+              "step": {
+                "path": "/work/housing/.benchhand/objects/2c/2c26.step",
+                "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+              },
+              "glb": {
+                "path": "/work/housing/.benchhand/objects/fc/fcde.glb",
+                "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+              },
+              "source": "built"
+            },
+            {
+              "pn": "TST-0105",
+              "step": {
+                "path": "/work/housing/.benchhand/objects/ba/baa5.step",
+                "sha256": "baa5a0964d3320fbc0c6a922140453c8513ea24ab8fd0577034804a967248096"
+              },
+              "glb": {
+                "path": "/work/housing/.benchhand/objects/e3/e3b0.glb",
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              "source": "reused"
+            }
+          ],
+          "occurrences": [
+            {
+              "occurrence": "screw",
+              "pn": "TST-0104",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "occurrence": "bracket",
+              "pn": "TST-0105",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "reaches": [
+            {
+              "id": "fasten-cover/0",
+              "base": "screw",
+              "unit": [
+                "screw"
+              ],
+              "in_place": [
+                "screw",
+                "bracket"
+              ],
+              "receiving": "screw",
+              "approach": [
+                0,
+                0,
+                -1
+              ],
+              "reach_mm": 50,
+              "envelope": {
+                "step": {
+                  "path": "/work/housing/.benchhand/sources/socket.step",
+                  "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+                }
+              }
+            }
+          ],
+          "budget": 5000
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "TST-0104",
+                "step": {
+                  "path": "/work/housing/.benchhand/objects/2c/2c26.step",
+                  "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                },
+                "glb": {
+                  "path": "/work/housing/.benchhand/objects/fc/fcde.glb",
+                  "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+                },
+                "source": "built"
+              },
+              {
+                "pn": "TST-0105",
+                "step": {
+                  "path": "/work/housing/.benchhand/objects/ba/baa5.step",
+                  "sha256": "baa5a0964d3320fbc0c6a922140453c8513ea24ab8fd0577034804a967248096"
+                },
+                "glb": {
+                  "path": "/work/housing/.benchhand/objects/e3/e3b0.glb",
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                },
+                "source": "reused"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "screw",
+                "pn": "TST-0104",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "bracket",
+                "pn": "TST-0105",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "reaches": [
+              {
+                "id": "fasten-cover/0",
+                "base": "screw",
+                "unit": [
+                  "screw"
+                ],
+                "in_place": [
+                  "screw",
+                  "bracket"
+                ],
+                "receiving": "screw",
+                "approach": [
+                  0,
+                  0,
+                  -1
+                ],
+                "reach_mm": 50,
+                "envelope": {
+                  "step": {
+                    "path": "/work/housing/.benchhand/sources/socket.step",
+                    "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+                  }
+                }
+              }
+            ],
+            "budget": 5000
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "tool_reach",
+            "geometry": [
+              {
+                "pn": "TST-0104",
+                "step": {
+                  "path": "/work/housing/.benchhand/objects/2c/2c26.step",
+                  "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                },
+                "glb": {
+                  "path": "/work/housing/.benchhand/objects/fc/fcde.glb",
+                  "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+                },
+                "source": "built"
+              },
+              {
+                "pn": "TST-0105",
+                "step": {
+                  "path": "/work/housing/.benchhand/objects/ba/baa5.step",
+                  "sha256": "baa5a0964d3320fbc0c6a922140453c8513ea24ab8fd0577034804a967248096"
+                },
+                "glb": {
+                  "path": "/work/housing/.benchhand/objects/e3/e3b0.glb",
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                },
+                "source": "reused"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "screw",
+                "pn": "TST-0104",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "bracket",
+                "pn": "TST-0105",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "reaches": [
+              {
+                "id": "fasten-cover/0",
+                "base": "screw",
+                "unit": [
+                  "screw"
+                ],
+                "in_place": [
+                  "screw",
+                  "bracket"
+                ],
+                "receiving": "screw",
+                "approach": [
+                  0,
+                  0,
+                  -1
+                ],
+                "reach_mm": 50,
+                "envelope": {
+                  "step": {
+                    "path": "/work/housing/.benchhand/sources/socket.step",
+                    "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+                  }
+                }
+              }
+            ],
+            "budget": 5000,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "geometry": [
+              {
+                "pn": "TST-0104",
+                "step": {
+                  "path": "/work/housing/.benchhand/objects/2c/2c26.step",
+                  "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                },
+                "glb": {
+                  "path": "/work/housing/.benchhand/objects/fc/fcde.glb",
+                  "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+                },
+                "source": "built"
+              },
+              {
+                "pn": "TST-0105",
+                "step": {
+                  "path": "/work/housing/.benchhand/objects/ba/baa5.step",
+                  "sha256": "baa5a0964d3320fbc0c6a922140453c8513ea24ab8fd0577034804a967248096"
+                },
+                "glb": {
+                  "path": "/work/housing/.benchhand/objects/e3/e3b0.glb",
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                },
+                "source": "reused"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "screw",
+                "pn": "TST-0104",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "bracket",
+                "pn": "TST-0105",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "reaches": [
+              {
+                "id": "fasten-cover/0",
+                "base": "screw",
+                "unit": [
+                  "screw"
+                ],
+                "in_place": [
+                  "screw",
+                  "bracket"
+                ],
+                "receiving": "screw",
+                "approach": [
+                  0,
+                  0,
+                  -1
+                ],
+                "reach_mm": 50,
+                "envelope": {
+                  "step": {
+                    "path": "/work/housing/.benchhand/sources/socket.step",
+                    "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+                  }
+                }
+              }
+            ],
+            "budget": 5000
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReach",
+      "valid": [
+        {
+          "id": "fasten-cover/0",
+          "base": "screw",
+          "unit": [
+            "screw"
+          ],
+          "in_place": [
+            "housing",
+            "bearing",
+            "cover",
+            "screw",
+            "bracket"
+          ],
+          "receiving": "cover",
+          "approach": [
+            0,
+            0,
+            -1
+          ],
+          "reach_mm": 50,
+          "envelope": {
+            "step": {
+              "path": "/work/housing/.benchhand/sources/socket.step",
+              "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+            }
+          }
+        },
+        {
+          "id": "s-body/0",
+          "base": "body",
+          "unit": [
+            "body",
+            "cap"
+          ],
+          "in_place": [
+            "frame",
+            "body",
+            "cap"
+          ],
+          "receiving": "frame",
+          "approach": [
+            0,
+            0,
+            -1
+          ],
+          "reach_mm": 20,
+          "envelope": {
+            "pn": "TST-0209"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "base": "screw",
+            "unit": [
+              "screw"
+            ],
+            "in_place": [
+              "housing",
+              "bearing",
+              "cover",
+              "screw",
+              "bracket"
+            ],
+            "receiving": "cover",
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "reach_mm": 50,
+            "envelope": {
+              "step": {
+                "path": "/work/housing/.benchhand/sources/socket.step",
+                "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+              }
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "fasten-cover/0",
+            "base": "screw",
+            "unit": [
+              "screw"
+            ],
+            "in_place": [
+              "housing",
+              "bearing",
+              "cover",
+              "screw",
+              "bracket"
+            ],
+            "receiving": "cover",
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "reach_mm": 50,
+            "envelope": {
+              "step": {
+                "path": "/work/housing/.benchhand/sources/socket.step",
+                "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "base": "screw",
+            "unit": [
+              "screw"
+            ],
+            "in_place": [
+              "housing",
+              "bearing",
+              "cover",
+              "screw",
+              "bracket"
+            ],
+            "receiving": "cover",
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "reach_mm": 50,
+            "envelope": {
+              "step": {
+                "path": "/work/housing/.benchhand/sources/socket.step",
+                "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+              }
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "base": "body",
+            "unit": [
+              "body",
+              "cap"
+            ],
+            "in_place": [
+              "frame",
+              "body",
+              "cap"
+            ],
+            "receiving": "frame",
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "reach_mm": 20,
+            "envelope": {
+              "pn": "TST-0209"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "s-body/0",
+            "base": "body",
+            "unit": [
+              "body",
+              "cap"
+            ],
+            "in_place": [
+              "frame",
+              "body",
+              "cap"
+            ],
+            "receiving": "frame",
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "reach_mm": 20,
+            "envelope": {
+              "pn": "TST-0209"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "base": "body",
+            "unit": [
+              "body",
+              "cap"
+            ],
+            "in_place": [
+              "frame",
+              "body",
+              "cap"
+            ],
+            "receiving": "frame",
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "reach_mm": 20,
+            "envelope": {
+              "pn": "TST-0209"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReachEnvelopeFile",
+      "valid": [
+        {
+          "step": {
+            "path": "/work/housing/.benchhand/sources/socket.step",
+            "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/step",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "step": {
+              "path": "/work/housing/.benchhand/sources/socket.step",
+              "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/step",
+          "instance": {
+            "step": [
+              "not-an-object"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelMountDistanceInput",
       "valid": [
         {
@@ -9473,7 +10181,7 @@
           "side": "high",
           "unit": "deg",
           "deflection_mm": 0.05,
-          "samples": 62,
+          "samples": 52,
           "left_out": [
             {
               "id": "IF-001",
@@ -9514,7 +10222,7 @@
             "side": "high",
             "unit": "deg",
             "deflection_mm": 0.05,
-            "samples": 62,
+            "samples": 52,
             "left_out": [
               {
                 "id": "IF-001",
@@ -9555,7 +10263,7 @@
             "side": "high",
             "unit": "deg",
             "deflection_mm": 0.05,
-            "samples": 62,
+            "samples": 52,
             "left_out": [
               {
                 "id": "IF-001",
@@ -9597,7 +10305,7 @@
             "side": "high",
             "unit": "deg",
             "deflection_mm": 0.05,
-            "samples": 62,
+            "samples": 52,
             "left_out": [
               {
                 "id": "IF-001",
@@ -10057,6 +10765,1070 @@
             "joint": 12345,
             "status": "not_applicable",
             "reason": "fixed_joint"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelToolReachOutput",
+      "valid": [
+        {
+          "operation": "tool_reach",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.14.0"
+          },
+          "values": {
+            "reaches": [
+              {
+                "id": "fasten-cover/0",
+                "envelope_mm": {
+                  "min": [
+                    15.5,
+                    -4.5,
+                    24.5
+                  ],
+                  "max": [
+                    24.5,
+                    4.5,
+                    30
+                  ]
+                },
+                "samples": 52,
+                "intervals": [
+                  {
+                    "from": 0,
+                    "to": 50,
+                    "status": "clear",
+                    "obstacles": []
+                  }
+                ],
+                "status": "pass",
+                "measured": 50
+              }
+            ],
+            "obstacle_sets": 1,
+            "samples": 52,
+            "budget": 20000
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "reaches": [
+                {
+                  "id": "fasten-cover/0",
+                  "envelope_mm": {
+                    "min": [
+                      15.5,
+                      -4.5,
+                      24.5
+                    ],
+                    "max": [
+                      24.5,
+                      4.5,
+                      30
+                    ]
+                  },
+                  "samples": 52,
+                  "intervals": [
+                    {
+                      "from": 0,
+                      "to": 50,
+                      "status": "clear",
+                      "obstacles": []
+                    }
+                  ],
+                  "status": "pass",
+                  "measured": 50
+                }
+              ],
+              "obstacle_sets": 1,
+              "samples": 52,
+              "budget": 20000
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "tool_reach",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "reaches": [
+                {
+                  "id": "fasten-cover/0",
+                  "envelope_mm": {
+                    "min": [
+                      15.5,
+                      -4.5,
+                      24.5
+                    ],
+                    "max": [
+                      24.5,
+                      4.5,
+                      30
+                    ]
+                  },
+                  "samples": 52,
+                  "intervals": [
+                    {
+                      "from": 0,
+                      "to": 50,
+                      "status": "clear",
+                      "obstacles": []
+                    }
+                  ],
+                  "status": "pass",
+                  "measured": 50
+                }
+              ],
+              "obstacle_sets": 1,
+              "samples": 52,
+              "budget": 20000
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.14.0"
+            },
+            "values": {
+              "reaches": [
+                {
+                  "id": "fasten-cover/0",
+                  "envelope_mm": {
+                    "min": [
+                      15.5,
+                      -4.5,
+                      24.5
+                    ],
+                    "max": [
+                      24.5,
+                      4.5,
+                      30
+                    ]
+                  },
+                  "samples": 52,
+                  "intervals": [
+                    {
+                      "from": 0,
+                      "to": 50,
+                      "status": "clear",
+                      "obstacles": []
+                    }
+                  ],
+                  "status": "pass",
+                  "measured": 50
+                }
+              ],
+              "obstacle_sets": 1,
+              "samples": 52,
+              "budget": 20000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReachRun",
+      "valid": [
+        {
+          "id": "fasten-cover/0",
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24.5
+            ],
+            "max": [
+              24.5,
+              4.5,
+              30
+            ]
+          },
+          "samples": 52,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 50,
+              "status": "clear",
+              "obstacles": []
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 52,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 50,
+                "status": "clear",
+                "obstacles": []
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "fasten-cover/0",
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 52,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 50,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 52,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 50,
+                "status": "clear",
+                "obstacles": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReachInterval",
+      "valid": [
+        {
+          "from": 0,
+          "to": 9.984375,
+          "status": "clear",
+          "obstacles": []
+        },
+        {
+          "from": 9.984375,
+          "to": 10.015625,
+          "status": "unbounded",
+          "obstacles": [
+            "bracket"
+          ]
+        },
+        {
+          "from": 10.015625,
+          "to": 10.015625,
+          "status": "collision",
+          "obstacles": [
+            "bracket"
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/from",
+          "instance": {
+            "to": 9.984375,
+            "status": "clear",
+            "obstacles": []
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "from": 0,
+            "to": 9.984375,
+            "status": "clear",
+            "obstacles": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/from",
+          "instance": {
+            "from": "not-a-number",
+            "to": 9.984375,
+            "status": "clear",
+            "obstacles": []
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/from",
+          "instance": {
+            "to": 10.015625,
+            "status": "unbounded",
+            "obstacles": [
+              "bracket"
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "from": 9.984375,
+            "to": 10.015625,
+            "status": "unbounded",
+            "obstacles": [
+              "bracket"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/from",
+          "instance": {
+            "from": "not-a-number",
+            "to": 10.015625,
+            "status": "unbounded",
+            "obstacles": [
+              "bracket"
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/from",
+          "instance": {
+            "to": 10.015625,
+            "status": "collision",
+            "obstacles": [
+              "bracket"
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "from": 10.015625,
+            "to": 10.015625,
+            "status": "collision",
+            "obstacles": [
+              "bracket"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/from",
+          "instance": {
+            "from": "not-a-number",
+            "to": 10.015625,
+            "status": "collision",
+            "obstacles": [
+              "bracket"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReachPass",
+      "valid": [
+        {
+          "id": "fasten-cover/0",
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24.5
+            ],
+            "max": [
+              24.5,
+              4.5,
+              30
+            ]
+          },
+          "samples": 52,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 50,
+              "status": "clear",
+              "obstacles": []
+            }
+          ],
+          "status": "pass",
+          "measured": 50
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 52,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 50,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "status": "pass",
+            "measured": 50
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "fasten-cover/0",
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 52,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 50,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "status": "pass",
+            "measured": 50,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 52,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 50,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "status": "pass",
+            "measured": 50
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReachFail",
+      "valid": [
+        {
+          "id": "fasten-cover/0",
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24.5
+            ],
+            "max": [
+              24.5,
+              4.5,
+              30
+            ]
+          },
+          "samples": 24,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 9.984375,
+              "status": "clear",
+              "obstacles": []
+            },
+            {
+              "from": 9.984375,
+              "to": 10.015625,
+              "status": "unbounded",
+              "obstacles": [
+                "bracket"
+              ]
+            },
+            {
+              "from": 10.015625,
+              "to": 10.015625,
+              "status": "collision",
+              "obstacles": [
+                "bracket"
+              ]
+            }
+          ],
+          "status": "fail",
+          "reason": "reach.collision",
+          "measured": 9.984375,
+          "collision": {
+            "pose": 10.015625,
+            "obstacle": "bracket",
+            "overlap_mm3": 0.3927
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 24,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 9.984375,
+                "status": "clear",
+                "obstacles": []
+              },
+              {
+                "from": 9.984375,
+                "to": 10.015625,
+                "status": "unbounded",
+                "obstacles": [
+                  "bracket"
+                ]
+              },
+              {
+                "from": 10.015625,
+                "to": 10.015625,
+                "status": "collision",
+                "obstacles": [
+                  "bracket"
+                ]
+              }
+            ],
+            "status": "fail",
+            "reason": "reach.collision",
+            "measured": 9.984375,
+            "collision": {
+              "pose": 10.015625,
+              "obstacle": "bracket",
+              "overlap_mm3": 0.3927
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "fasten-cover/0",
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 24,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 9.984375,
+                "status": "clear",
+                "obstacles": []
+              },
+              {
+                "from": 9.984375,
+                "to": 10.015625,
+                "status": "unbounded",
+                "obstacles": [
+                  "bracket"
+                ]
+              },
+              {
+                "from": 10.015625,
+                "to": 10.015625,
+                "status": "collision",
+                "obstacles": [
+                  "bracket"
+                ]
+              }
+            ],
+            "status": "fail",
+            "reason": "reach.collision",
+            "measured": 9.984375,
+            "collision": {
+              "pose": 10.015625,
+              "obstacle": "bracket",
+              "overlap_mm3": 0.3927
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 24,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 9.984375,
+                "status": "clear",
+                "obstacles": []
+              },
+              {
+                "from": 9.984375,
+                "to": 10.015625,
+                "status": "unbounded",
+                "obstacles": [
+                  "bracket"
+                ]
+              },
+              {
+                "from": 10.015625,
+                "to": 10.015625,
+                "status": "collision",
+                "obstacles": [
+                  "bracket"
+                ]
+              }
+            ],
+            "status": "fail",
+            "reason": "reach.collision",
+            "measured": 9.984375,
+            "collision": {
+              "pose": 10.015625,
+              "obstacle": "bracket",
+              "overlap_mm3": 0.3927
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReachUnbounded",
+      "valid": [
+        {
+          "id": "fasten-cover/0",
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24
+            ],
+            "max": [
+              24.5,
+              4.5,
+              29.5
+            ]
+          },
+          "samples": 9,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 0.015625,
+              "status": "unbounded",
+              "obstacles": [
+                "cover"
+              ]
+            },
+            {
+              "from": 0.015625,
+              "to": 50,
+              "status": "clear",
+              "obstacles": []
+            }
+          ],
+          "status": "unknown",
+          "reason": "reach.clearance_unbounded"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24
+              ],
+              "max": [
+                24.5,
+                4.5,
+                29.5
+              ]
+            },
+            "samples": 9,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 0.015625,
+                "status": "unbounded",
+                "obstacles": [
+                  "cover"
+                ]
+              },
+              {
+                "from": 0.015625,
+                "to": 50,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "status": "unknown",
+            "reason": "reach.clearance_unbounded"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "fasten-cover/0",
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24
+              ],
+              "max": [
+                24.5,
+                4.5,
+                29.5
+              ]
+            },
+            "samples": 9,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 0.015625,
+                "status": "unbounded",
+                "obstacles": [
+                  "cover"
+                ]
+              },
+              {
+                "from": 0.015625,
+                "to": 50,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "status": "unknown",
+            "reason": "reach.clearance_unbounded",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24
+              ],
+              "max": [
+                24.5,
+                4.5,
+                29.5
+              ]
+            },
+            "samples": 9,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 0.015625,
+                "status": "unbounded",
+                "obstacles": [
+                  "cover"
+                ]
+              },
+              {
+                "from": 0.015625,
+                "to": 50,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "status": "unknown",
+            "reason": "reach.clearance_unbounded"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReachBudget",
+      "valid": [
+        {
+          "id": "fasten-cover/0",
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24.5
+            ],
+            "max": [
+              24.5,
+              4.5,
+              30
+            ]
+          },
+          "samples": 3,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 2,
+              "status": "clear",
+              "obstacles": []
+            }
+          ],
+          "status": "unknown",
+          "reason": "reach.budget_exceeded"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 3,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 2,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "status": "unknown",
+            "reason": "reach.budget_exceeded"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "fasten-cover/0",
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 3,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 2,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "status": "unknown",
+            "reason": "reach.budget_exceeded",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "envelope_mm": {
+              "min": [
+                15.5,
+                -4.5,
+                24.5
+              ],
+              "max": [
+                24.5,
+                4.5,
+                30
+              ]
+            },
+            "samples": 3,
+            "intervals": [
+              {
+                "from": 0,
+                "to": 2,
+                "status": "clear",
+                "obstacles": []
+              }
+            ],
+            "status": "unknown",
+            "reason": "reach.budget_exceeded"
           }
         }
       ]
