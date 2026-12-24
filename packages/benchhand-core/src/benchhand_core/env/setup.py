@@ -129,11 +129,10 @@ def installed_sources() -> tuple[StepSource, ...]:
     from benchhand_core.env.solvers import SolverSource  # noqa: PLC0415 - solvers imports this module.
     from benchhand_core.env.steps import (  # noqa: PLC0415 - steps imports this module.
         StorageSource,
-        SystemLibrariesSource,
         UvSource,
     )
 
-    return (StorageSource(), UvSource(), SystemLibrariesSource(), FreecadDownloadSource(), SolverSource())
+    return (StorageSource(), UvSource(), FreecadDownloadSource(), SolverSource())
 
 
 Opener = Callable[[Path], BufferedIOBase]

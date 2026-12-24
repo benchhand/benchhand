@@ -2,32 +2,25 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The Phase 3 setup step sources (spec 009, B5; research R8; FR-037, FR-039).
+"""The Phase 3 setup step sources (spec 009, B5; research R8; FR-039).
 
-Three sources plan steps for ``SetupPlanner``, with its step and source types:
+Two sources plan steps for ``SetupPlanner``, with its step and source types:
 
 - :class:`UvSource` plans a manual step to install uv when no ``uv`` is on the absolute ``PATH`` entries: the
   provider environments are built with it, and setup doesn't install it.
-
-- :class:`SystemLibrariesSource` plans the Linux system libraries of the browser and OCP (FR-037): an automatic
-  step on Debian-family systems, a manual step elsewhere, and no step off Linux. Phase 3 plans it only. Its run
-  is refused as not built until ``bhn-f2gy`` swaps in the Debian install.
 - :class:`StorageSource` plans the managed files and the main line through spec 003's ``storage.setup(layout)``
   entry point (FR-039), for a project on the old layout, which ``design/`` marks, alone: a project on the v8 layout
   has no product record, so it plans no step there and never fails on one. Outside git it plans no main-line step
   and its managed-files step says why.
 
-Reading ``os-release`` is the only host probe here, and it is injected. A refusal names the :class:`NotBuilt`
-exception, never a path or a value read from the host."""
+Setup installs no system libraries or browser (design-v8.7 section 13, ``env/``). A refusal names the
+:class:`NotBuilt` exception, never a path or a value read from the host."""
 
 from __future__ import annotations
 
 import os
-import re
-import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -66,122 +59,23 @@ from benchhand_core.storage.project_setup import (
 )
 
 __all__ = [
-    "LIBRARIES_STEP",
     "MANAGED_FILES_STEP",
     "NotBuilt",
     "StorageSource",
-    "SystemLibrariesSource",
     "UvSource",
-    "parse_os_release",
-    "read_os_release",
 ]
 
 UV_STEP = "uv.install"
 """The manual step that installs uv, planned when no uv is on ``PATH``."""
-LIBRARIES_STEP = "system.libraries"
-"""The Linux system libraries step's id, automatic or manual."""
 MANAGED_FILES_STEP = "storage.managed_files"
 """The managed-files step's id."""
 
 _NO_MAIN_LINE_CODE = "setup.no_main_line"
 _REFUSED_FIX = "Run benchhand doctor to find what is missing, then run benchhand setup again."
-_DEBIAN_FAMILY = frozenset({"debian", "ubuntu"})
-_OS_RELEASE = Path("/etc/os-release")
-_LIBRARIES = ("libglvnd-glx", "libX11", "expat")
-"""The OCP shared libraries, by their package names, for the manual step (reference ``test_setup.py:115``)."""
 
 
 class NotBuilt(RuntimeError):  # noqa: N818 - named for what it says, not as an error suffix.
-    """The owner of this step isn't built yet, so the step refuses (fail closed)."""
-
-
-# Hand-rolled, not ``shlex``: shlex repairs an unterminated or mismatched quote or splits it into words, and
-# os-release(5) wants a value unquoted, or in one matching pair of quotes. Anything else is malformed.
-_VALUE = re.compile(
-    r"""(?:"(?P<double>(?:[^"\\$`]|\\["\\$`])*)"|'(?P<single>[^']*)'|(?P<bare>[\w.+~/:@%,-]*))""",
-    re.ASCII,
-)
-_IDENTIFIER = re.compile(r"[a-z0-9._-]+", re.ASCII)
-_ANCESTRY_KEYS = ("ID", "ID_LIKE")
-"""The only keys read: they establish Debian ancestry. Every other line is ignored, unvalidated."""
-
-
-def _os_release_value(raw: str) -> str | None:
-    """``raw`` unquoted per os-release(5), or ``None`` when its quoting is malformed."""
-    match = _VALUE.fullmatch(raw)
-    if match is None:
-        return None
-    if match["double"] is not None:
-        return re.sub(r"\\(.)", r"\1", match["double"])
-    return match["single"] if match["single"] is not None else match["bare"]
-
-
-def _is_identifiers(value: str, *, single: bool) -> bool:
-    """Whether ``value`` is one identifier (``single``) or a non-empty list of them."""
-    tokens = value.split()
-    return (len(tokens) == 1 if single else bool(tokens)) and all(_IDENTIFIER.fullmatch(t) for t in tokens)
-
-
-def parse_os_release(text: str) -> dict[str, str]:
-    """The ``ID`` and ``ID_LIKE`` of an ``os-release`` file, unquoted. If either is present but badly quoted, empty
-    or not made of identifiers, nothing is returned, so the file can't establish Debian ancestry."""
-    fields: dict[str, str] = {}
-    for line in text.splitlines():
-        key, separator, raw = line.strip().partition("=")
-        if not separator or key not in _ANCESTRY_KEYS:
-            continue
-        value = _os_release_value(raw)
-        if value is None or not _is_identifiers(value, single=key == "ID"):
-            return {}
-        fields[key] = value
-    return fields
-
-
-def read_os_release(path: Path = _OS_RELEASE) -> dict[str, str]:
-    """``path`` parsed, or nothing when it can't be read, which no step reads as Debian."""
-    try:
-        return parse_os_release(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
-        return {}
-
-
-def _is_debian_family(release: Mapping[str, str]) -> bool:
-    names = {release.get("ID", "").lower(), *release.get("ID_LIKE", "").lower().split()}
-    return bool(names & _DEBIAN_FAMILY)
-
-
-class SystemLibrariesSource:
-    """The Linux system libraries step (FR-037). ``release`` reads ``os-release`` and ``linux`` says whether the
-    host is Linux; both are injected."""
-
-    name = LIBRARIES_STEP
-
-    def __init__(
-        self,
-        release: Callable[[], Mapping[str, str]] = read_os_release,
-        *,
-        linux: bool | None = None,
-    ) -> None:
-        self._release = release
-        self._linux = sys.platform.startswith("linux") if linux is None else linux
-
-    def plan(self, context: SetupContext) -> Sequence[SetupStep]:  # noqa: ARG002 - the protocol's signature.
-        if not self._linux:
-            return []
-        if _is_debian_family(self._release()):
-            reason = (
-                "The browser and OCP need system libraries, and this Debian-family system can install them."
-            )
-            return [_libraries("Install the system libraries for the browser and OCP", reason, "automatic")]
-        reason = (
-            f"The browser and OCP need system libraries ({', '.join(_LIBRARIES)}). Install them with your "
-            "system's package manager: setup's install is for Debian and Ubuntu only."
-        )
-        return [_libraries("Install the system libraries for the browser and OCP yourself", reason, "manual")]
-
-    def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
-        # STUB(bhn-f2gy): the Debian install runs here; Phase 3 only plans it.
-        raise NotBuilt
+    """A step that can't run here was run: a manual step is never run, so the step refuses (fail closed)."""
 
 
 class UvSource:
@@ -217,19 +111,6 @@ class UvSource:
     def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
         # A manual step is never run (env/setup.py): reaching here is a bug, so it refuses.
         raise NotBuilt
-
-
-def _libraries(title: str, reason: str, kind: str) -> SetupStep:
-    return SetupStep.model_validate(
-        {
-            "id": LIBRARIES_STEP,
-            "title": title,
-            "reason": reason,
-            "kind": kind,
-            "needs_freecad": False,
-            "state": "planned",
-        }
-    )
 
 
 @dataclass(frozen=True)

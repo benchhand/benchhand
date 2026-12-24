@@ -43,9 +43,8 @@ class CheckpointStore(Protocol):
 
 
 class MemoryCheckpointStore:
-    """A store that lasts as long as the process."""
-
-    # STUB(bhn-07n7): the fact cache's `facts` store replaces this in Phase 4. The tests rerun against it.
+    """A store that lasts as long as the process. It is the store: the fact cache that was to hold checkpoints on
+    disk is dropped, and a checkpoint is derivable (FR-041), so a new process runs every unit again."""
 
     def __init__(self) -> None:
         self._values: dict[tuple[str, str, str], str] = {}

@@ -32,7 +32,7 @@ from benchhand_core.env import steps as env_steps
 from benchhand_core.env.freecad_download import FreecadDownloadSource
 from benchhand_core.env.setup import FREECAD_DOWNLOAD_STEP, SetupContext, StepDone, StepOutcome, StepSource
 from benchhand_core.env.solvers import SOLVER_STEP, SolverSource
-from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource, SystemLibrariesSource
+from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource
 from benchhand_core.freecad.host import Host as MachineHost
 from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as chain_codes
@@ -531,10 +531,9 @@ def test_help_and_usage_errors_make_no_call(
 
 def no_solver_sources(tmp_path: Path) -> tuple[StepSource, ...]:
     """The installed sources in their order (``env.setup.installed_sources``), each over a host that is injected: a
-    Linux machine with an empty ``PATH`` and no FreeCAD install, so neither gmsh nor ccx is there, and the system
-    libraries' probe off, so no step of this machine's own runs."""
+    Linux machine with an empty ``PATH`` and no FreeCAD install, so neither gmsh nor ccx is there."""
     machine = MachineHost("linux", "x86_64", tmp_path, {"PATH": ""}, tmp_path / "data")
-    return (StorageSource(), SystemLibrariesSource(dict, linux=False), SolverSource(machine))
+    return (StorageSource(), SolverSource(machine))
 
 
 def test_setup_on_a_v8_project_plans_the_solver_step_and_downloads_nothing(
