@@ -10,7 +10,8 @@ controlled local transport and a stand-in AppImage that unpacks itself, so a dig
 and a rename are the shipped ones. The machine is a Linux x86-64 host of the test's own, whose managed folder lies
 under the test's data folder. The other steps of the run are doubles: ``double.chromium`` is a step that needs no
 FreeCAD and ``double.addons`` one that does, each writing a marker file when it runs. The planner runs them in plan
-order, so a case shows that only the download fails and only what needs FreeCAD is skipped."""
+order, so a case shows that only the download fails and only what needs FreeCAD is skipped. The case of a pin that
+changes between the review and the apply runs the real solver source beside it, over a stand-in bundle."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,9 +28,11 @@ from typing import Any
 import pytest
 from benchhand.cli import main
 from benchhand_contracts.models.env.setup_schema import SetupStep
+from benchhand_core.env import freecad_download
 from benchhand_core.env import limits as env_limits
 from benchhand_core.env import setup_tool as env_tools
-from benchhand_core.env.freecad_download import FreecadDownloadSource
+from benchhand_core.env.freecad_check import NO_DOWNLOAD_FIX
+from benchhand_core.env.freecad_download import FREECAD_STAGING_STEP, FreecadDownloadSource
 from benchhand_core.env.setup import (
     FREECAD_DOWNLOAD_STEP,
     FREECAD_MANUAL_STEP,
@@ -40,11 +44,12 @@ from benchhand_core.env.setup import (
     StepOutcome,
     StepSource,
 )
+from benchhand_core.env.solvers import SOLVER_STEP, SolverSource
 from benchhand_core.freecad import install
 from benchhand_core.freecad.host import Host
-from benchhand_core.freecad.install import Installed, install_offered
+from benchhand_core.freecad.install import STAGING_PREFIX, Installed, install_offered
 from benchhand_core.freecad.lookup import PATH_NAMES, Absent, Selected, lookup
-from benchhand_core.freecad.versions import VersionList, read_versions
+from benchhand_core.freecad.versions import FILE_NAME, VersionList, download_for, read_versions, shipped
 
 IMAGE = b"""#!/bin/sh
 [ "$1" = "--appimage-extract" ] || exit 2
@@ -54,6 +59,10 @@ echo "echo 'FreeCAD 1.1.4, Libs: 1.1.4R39000'" >> squashfs-root/usr/bin/freecadc
 chmod 755 squashfs-root/usr/bin/freecadcmd
 """
 """A stand-in AppImage: ``--appimage-extract`` unpacks a ``freecadcmd`` that reports FreeCAD 1.1.4."""
+UNSTARTABLE = IMAGE.replace(b"echo '#!/bin/sh'", b"echo '#!/nonexistent/interpreter'")
+"""A stand-in AppImage, pinned like any other, whose ``freecadcmd`` is an executable file that can't be started: its
+interpreter doesn't exist."""
+FEA_BEAM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "fea-beam"
 LINUX_X86 = "linux-x86_64"
 WITHOUT_FREECAD = ["drawings", "assemblies", "FEA"]
 SETUP_FIX = "Run benchhand setup to download a supported FreeCAD."
@@ -330,13 +339,15 @@ def test_interrupted_publication_keeps_install(
     )
     before = state(machine.managed_root / "1.1.4")
     served.opened.clear()
+    newer = IMAGE.replace(b"1.1.4", b"1.1.5")
+    served.blocks = lambda: iter([newer])
 
     def refuse(*arguments: object) -> None:
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(install, "rename_noreplace", refuse)
 
-    outcome = run_failing(machine, project, others, served, listing("1.1.5"))
+    outcome = run_failing(machine, project, others, served, listing("1.1.5", newer))
 
     assert states(outcome) == FAILED
     assert codes(outcome) == ["freecad.download_failed"]
@@ -510,3 +521,220 @@ def test_setup_download_stamp(
         ("package", "freecad/freecad-versions.toml", expected),
     ]
     assert [finding["code"] for finding in envelope["findings"]] == ["freecad.download_digest_mismatch"]
+
+
+def _break_the_install(machine: Host) -> Served:
+    """Install the good stand-in, then delete its ``freecadcmd`` and keep its ``install.json``: a record alone."""
+    served = Served()
+    installed = install_offered(machine, consent=True, versions=listing(), transport=served)
+    assert isinstance(installed, Installed)
+    (installed.folder / installed.record.freecadcmd).unlink()
+    served.opened.clear()
+    return served
+
+
+@pytest.mark.parametrize("case", ["fresh", "existing"])
+def test_setup_does_not_credit_an_unstartable_freecad(
+    case: str, machine: Host, project: Path, others: Others, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-035: the download step is done only for a FreeCAD whose recorded ``freecadcmd`` starts and reports the
+    offered version. A fresh, correctly pinned archive whose ``freecadcmd`` can't be started is never published; an
+    install already there whose ``freecadcmd`` is gone is reported failed, kept as it is, and not fetched again. Either
+    way what needs FreeCAD is skipped and unavailable, and doctor doesn't pass FreeCAD."""
+    if case == "fresh":
+        served, listed, code = (
+            Served(lambda: iter([UNSTARTABLE])),
+            listing(image=UNSTARTABLE),
+            "freecad.extract_refused",
+        )
+    else:
+        served, listed, code = _break_the_install(machine), listing(), "freecad.install_conflict"
+    record = machine.managed_root / "1.1.4" / "install.json"
+    kept = record.read_bytes() if case == "existing" else None
+
+    outcome = run_failing(machine, project, others, served, listed)
+
+    assert states(outcome) == FAILED
+    assert codes(outcome) == [code]
+    assert outcome.result.unavailable == WITHOUT_FREECAD
+    assert others.ran == ["double.chromium"]
+    assert [name for name in names(machine.managed_root) if name.startswith(STAGING_PREFIX)] == []
+    if case == "fresh":
+        assert len(served.opened) == 1
+        assert not (machine.managed_root / "1.1.4").exists()
+    else:
+        assert served.opened == []
+        assert record.read_bytes() == kept
+    assert doctor_freecad(capsys)["status"] != "pass"
+
+
+def _bundle(root: Path, record: dict[str, str]) -> None:
+    """A managed FreeCAD 1.1.4 install at ``root`` with gmsh 4.15.0 and ccx 2.23 beside its ``freecadcmd``, as the
+    real AppImage carries them, and ``record`` as its ``install.json``."""
+    programs = {
+        "freecadcmd": "echo 'FreeCAD 1.1.4'",
+        "gmsh": "echo 4.15.0",
+        "ccx": "printf '\\n  This is Version 2.23\\n'",
+    }
+    (root / "usr" / "bin").mkdir(parents=True)
+    for name, body in programs.items():
+        program = root / "usr" / "bin" / name
+        program.write_text(f"#!/bin/sh\n{body}\n")
+        program.chmod(0o755)
+    (root / "install.json").write_text(json.dumps(record))
+
+
+class Manifest:
+    """The ``benchhand_core.freecad`` package as the download source reads it: its supported list is ``current``,
+    the shipped bytes until a test changes it."""
+
+    def __init__(self) -> None:
+        self.current = shipped_bytes()
+
+    def __truediv__(self, name: str) -> Manifest:
+        assert name == FILE_NAME
+        return self
+
+    def read_bytes(self) -> bytes:
+        return self.current
+
+
+def shipped_bytes() -> bytes:
+    import benchhand_core
+
+    return (Path(benchhand_core.__file__).parent / "freecad" / FILE_NAME).read_bytes()
+
+
+def test_setup_refuses_when_the_bundle_pin_changes_between_calls(
+    machine: Host,
+    project: Path,
+    others: Others,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """FR-058, FR-067: one read of the supported list serves every source of a plan. A project with load cases and a
+    managed FreeCAD 1.1.4 whose bundled gmsh and ccx match the shipped pin plans only an independent step at review.
+    When only that pin changes before the apply, the solver judges the new bytes too: the bundle no longer matches, so
+    the apply is refused with the new plan, which has the solver step, its stamp names the new list, and nothing
+    ran."""
+    shutil.copytree(FEA_BEAM / "parts", project / "parts")
+    entry = shipped().find("1.1.4")
+    assert entry is not None and machine.platform is not None
+    pin = download_for(entry, machine.platform)
+    assert pin is not None
+    record = {
+        "version": "1.1.4",
+        "platform": pin.name.value,
+        "kind": pin.kind.value,
+        "url": pin.url,
+        "sha256": pin.sha256,
+        "freecadcmd": "usr/bin/freecadcmd",
+        "installed_at": "2026-12-23T12:00:00Z",
+    }
+    _bundle(machine.managed_root / "1.1.4", record)
+    without_tools = os.pathsep.join(
+        folder
+        for folder in machine.environ["PATH"].split(os.pathsep)
+        if not any(os.path.lexists(Path(folder) / name) for name in ("gmsh", "ccx"))
+    )
+    host = Host(**{**machine.__dict__, "environ": {"PATH": without_tools}})
+    changed = shipped_bytes().replace(pin.sha256.encode(), b"0" * 64)
+    manifest = Manifest()
+    monkeypatch.setattr(freecad_download, "files", lambda package: manifest)
+    # The pin changes once the review's plan is made: the independent source plans last.
+    independent = Independent(others.effects, lambda: setattr(manifest, "current", changed))
+    sources = (FreecadDownloadSource(host, transport=Served()), SolverSource(host), independent)
+    monkeypatch.setattr(env_tools, "installed_sources", lambda: sources)
+    reviewed = SetupPlanner(sources, None).plan(project).result
+    assert [step.id for step in reviewed.steps] == ["double.independent"]  # the bundle's tools are credited
+    manifest.current = shipped_bytes()
+
+    with pytest.raises(SystemExit) as left:
+        main(["setup", "--yes", "--json"])
+
+    envelope = json.loads(capsys.readouterr().out)
+    assert left.value.code == 1
+    assert [finding["code"] for finding in envelope["findings"]][0] == "setup.plan_changed"
+    assert [step["id"] for step in envelope["payload"]["steps"]] == [SOLVER_STEP, "double.independent"]
+    assert [item["sha256"] for item in envelope["provenance"]["inputs"] if item.get("root") == "package"] == [
+        sha(changed)
+    ]
+    assert (independent.ran, names(others.effects)) == ([], [])
+
+
+@dataclass
+class Independent:
+    """A step that needs no FreeCAD and no solver, writing a marker file when it runs."""
+
+    effects: Path
+    after_plan: Callable[[], None]
+    """Run at each plan of this source."""
+    ran: list[str] = field(default_factory=list)
+    name: str = "double.independent"
+
+    def plan(self, context: SetupContext) -> list[SetupStep]:
+        self.after_plan()
+        return [planned("double.independent", destination="~/effects/double.independent")]
+
+    def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
+        self.ran.append(step.id)
+        (self.effects / step.id).write_text("ran")
+        return StepDone()
+
+
+def test_setup_removes_the_staging_a_download_killed_after_its_rename_left(
+    machine: Host, project: Path, others: Others, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-068: a run killed after its rename, before it removed its staging folder, leaves the working install and
+    the archive beside it. The next setup plans the staging step, and with consent removes the staging folder,
+    fetches nothing and leaves the install as it was."""
+    with monkeypatch.context() as killed:
+        killed.setattr(
+            install, "_remove_owned", lambda folder, notes: None
+        )  # the kill: no cleanup after the rename
+        assert isinstance(
+            install_offered(machine, consent=True, versions=listing(), transport=Served()), Installed
+        )
+    [staging] = [name for name in names(machine.managed_root) if name.startswith(STAGING_PREFIX)]
+    assert names(machine.managed_root / staging) == ["download.appimage"]
+    before = state(machine.managed_root / "1.1.4")
+    served = Served()
+    download = FreecadDownloadSource(machine, versions=listing(), transport=served)
+
+    outcome = apply([download, others], project)
+
+    assert states(outcome) == [
+        (FREECAD_STAGING_STEP, "done"),
+        ("double.chromium", "done"),
+        ("double.addons", "done"),
+    ]
+    assert served.opened == []
+    assert state(machine.managed_root / "1.1.4") == before
+    assert [name for name in names(machine.managed_root) if name.startswith(STAGING_PREFIX)] == []
+    assert SetupPlanner([download], None).plan(project).result.steps == []
+
+
+def test_a_machine_with_no_download_gets_the_manual_step_from_setup_and_doctor(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-034, FR-035: on an Intel Mac, which the shipped list offers no download for, setup plans the manual step
+    and doctor gives the same instruction, naming ``benchhand setup`` without promising a download."""
+    path = _path_without_freecad()
+    monkeypatch.setenv("PATH", path)
+    intel = Host(
+        system="macos",
+        machine="x86_64",
+        home=tmp_path / "home",
+        environ={"PATH": path},
+        data_dir=tmp_path / "data",
+    )
+    monkeypatch.setattr(Host, "current", classmethod(lambda cls: intel))
+    assert intel.platform is None
+
+    [step] = SetupPlanner([FreecadDownloadSource(intel, transport=Served())], None).plan(project).result.steps
+    freecad = doctor_freecad(capsys)
+
+    assert (step.id, step.kind.value) == (FREECAD_MANUAL_STEP, "manual")
+    assert step.reason.endswith(NO_DOWNLOAD_FIX)
+    assert (freecad["status"], freecad["fix"]) == ("warn", NO_DOWNLOAD_FIX)
+    assert "benchhand setup" in freecad["fix"] and "download" not in freecad["fix"]

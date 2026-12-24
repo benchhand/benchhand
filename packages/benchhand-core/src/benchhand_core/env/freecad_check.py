@@ -10,8 +10,9 @@ never changes the report's (FR-022). Its cases are exclusive and tried in this o
 1. The lookup raises, or the shipped supported list is refused: the service's ``unknown`` (FR-030), or the check's own
    with the list's fix.
 2. No FreeCAD at any place the lookup searches, including after a declined or failed download: ``warn`` with the fix
-   ``benchhand setup``, saying that drawings, assemblies and FEA stay unavailable (FR-035). Distinct from the unbuilt
-   lookup of case 1.
+   ``benchhand setup``, saying that drawings, assemblies and FEA stay unavailable (FR-035). Where the list offers no
+   download for this machine, such as an Intel Mac, the fix is setup's manual step instead: install a supported
+   FreeCAD or set ``FREECADCMD``, then run ``benchhand setup``. Distinct from the unbuilt lookup of case 1.
 3. A FreeCAD whose ``--version`` read passed the probe's time limit (a fixed 5 seconds) or its output cap (64 KiB):
    ``unknown`` with the code ``doctor.freecad.probe_timeout`` or ``doctor.freecad.probe_output`` (FR-066). It is
    not the ``fail`` of a FreeCAD that printed no version, and under ``--allow-unsupported`` it sets
@@ -52,7 +53,7 @@ if TYPE_CHECKING:
     from benchhand_core.freecad.lookup import LookupResult, Refused, Selected
     from benchhand_core.middleware.step import ToolReport
 
-__all__ = ["FREECAD_PROBE", "FREECAD_VERSIONS_PATH", "FreeCADCheck"]
+__all__ = ["FREECAD_PROBE", "FREECAD_VERSIONS_PATH", "NO_DOWNLOAD_FIX", "FreeCADCheck"]
 
 FREECAD_PROBE = Probe(program="freecadcmd", args=("--version",))
 """The one local probe of the check, run by the lookup on the FreeCAD it finds: it writes nothing and uses no network."""
@@ -64,6 +65,10 @@ type FindFreeCAD = Callable[..., LookupResult]
 probe=...)``, where ``probe`` is the version read's limits."""
 
 _SETUP_FIX = "Run benchhand setup to download a supported FreeCAD."
+NO_DOWNLOAD_FIX = (
+    "Install a supported FreeCAD yourself, or set FREECADCMD to one, then run benchhand setup again."
+)
+"""What to do where the supported list offers no download for this machine: setup's manual step says it too."""
 _UNAVAILABLE = ", ".join(WITHOUT_FREECAD[:-1]) + " and " + WITHOUT_FREECAD[-1]
 _LIST_REASON = "The supported FreeCAD list can't be read."
 _LIMIT_FIX = "Check that freecadcmd --version ends on its own, then run benchhand doctor again."
@@ -116,7 +121,8 @@ class FreeCADCheck:
             allow_unsupported=self._allow_unsupported,
             probe=self.probe_limits(),
         )
-        return [self._judged(result, host, listed.supported())]
+        offered = host.platform is not None and listed.offer(host.platform) is not None
+        return [self._judged(result, host, listed.supported(), offered=offered)]
 
     def probe_limits(self) -> ProbeLimits:
         """The limits of the version read: the doctor's fixed budget, lowered to the ones the probe declares."""
@@ -130,18 +136,15 @@ class FreeCADCheck:
             self._report.pre_read_input(NamedRoot.package, FREECAD_VERSIONS_PATH, data=raw)
         return read_versions(raw)
 
-    def _judged(self, result: LookupResult, host: Host, supported: list[str]) -> DoctorCheck:
+    def _judged(
+        self, result: LookupResult, host: Host, supported: list[str], *, offered: bool
+    ) -> DoctorCheck:
         from benchhand_core.freecad import lookup as spec28  # noqa: PLC0415 - circular at import time, see above
 
         named = ", ".join(supported) if supported else "none yet"
         facts = [DoctorFact(name="supported", value=named)]
         if isinstance(result, spec28.Absent):
-            return self._check(
-                CheckStatus.warn,
-                reason=f"No supported FreeCAD was found, so {_UNAVAILABLE} are unavailable.",
-                fix=_SETUP_FIX,
-                facts=facts,
-            )
+            return self._absent(facts, offered=offered)
         if isinstance(result, spec28.Refused):
             return self._refused(result, host, facts, supported)
         if isinstance(result, spec28.Selected):
@@ -149,6 +152,19 @@ class FreeCADCheck:
         return self._check(
             CheckStatus.unknown, reason="The FreeCAD lookup gave an answer this check can't read."
         )
+
+    def _absent(self, facts: list[DoctorFact], *, offered: bool) -> DoctorCheck:
+        """No FreeCAD: setup downloads one where the list offers a download for this machine, else the user
+        installs one, as setup's manual step says."""
+        if offered:
+            reason, fix = f"No supported FreeCAD was found, so {_UNAVAILABLE} are unavailable.", _SETUP_FIX
+        else:
+            reason = (
+                "No supported FreeCAD was found, and the supported list offers none to download for this machine, "
+                f"so {_UNAVAILABLE} are unavailable."
+            )
+            fix = NO_DOWNLOAD_FIX
+        return self._check(CheckStatus.warn, reason=reason, fix=fix, facts=facts)
 
     def _refused(
         self, result: Refused, host: Host, facts: list[DoctorFact], supported: list[str]

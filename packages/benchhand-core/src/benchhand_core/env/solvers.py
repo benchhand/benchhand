@@ -14,8 +14,10 @@ have been run on Linux aarch64 only; on Linux x86-64 and macOS arm64 they haven'
 A managed install is a place the tools are taken from only when its ``install.json`` is a regular file within its cap
 that the generated ``env/freecad-install`` schema accepts, its ``freecadcmd`` is an executable file inside it, and its
 version, platform, archive kind, URL and sha256 are those that ``freecad-versions.toml`` pins for one of
-``BUNDLE_VERSIONS`` on this host's platform. The installed tree isn't hashed again. Any other folder with a record is
-skipped, and the ``setup.solver_unverified`` note names it and why, so ``PATH`` is tried next. The record is read with
+``BUNDLE_VERSIONS`` on this host's platform. The list is the one the FreeCAD download source reads for the same plan
+(``freecad_download.shipped_versions``): one read of the file, whose bytes the call's stamp names, so a pin that
+changes between the review and the apply changes the plan. The installed tree isn't hashed again. Any other folder
+with a record is skipped, and the ``setup.solver_unverified`` note names it and why, so ``PATH`` is tried next. The record is read with
 ``storage.inside.read_regular``, which refuses a FIFO before it opens it and opens it without waiting. A tool is
 *there* when it starts and reports an accepted version, in full, from such an install or from an absolute entry of
 ``PATH``. No library path is set for it: the bundled tools load their libraries through their own RPATH, and one set
@@ -54,6 +56,7 @@ from benchhand_contracts.models.env.freecad_install_schema import FreecadInstall
 from benchhand_contracts.models.env.setup_schema import SetupStep
 from pydantic import ValidationError
 
+from benchhand_core.env.freecad_download import shipped_versions
 from benchhand_core.env.setup import (
     SOLVER_STEP_PREFIX,
     SOLVER_UNVERIFIED,
@@ -63,7 +66,7 @@ from benchhand_core.env.setup import (
 )
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.lookup import INSTALL_RECORD, INSTALL_SCHEMA_ID, runnable
-from benchhand_core.freecad.versions import download_for, shipped, version_key
+from benchhand_core.freecad.versions import VersionList, download_for, shipped, version_key
 from benchhand_core.jobs.identity import Unsupported
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.containment import InputOutsideRoots
@@ -235,7 +238,7 @@ class SolverSource:
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
         if not _has_load_cases(context.root, context.opener):
             return []
-        bundles, skipped = pinned_installs(self._host)
+        bundles, skipped = pinned_installs(self._host, shipped_versions(context))
         installed = {tool.name: self._installed(tool, bundles) for tool in TOOLS}
         context.state[_INSTALLED] = installed
         context.state[_SKIPPED] = skipped
@@ -270,10 +273,14 @@ class SolverSource:
         return f"{tool.title} {version} on PATH" if version in tool.versions else None
 
 
-def pinned_installs(host: Host) -> tuple[list[tuple[Path, Path]], list[str]]:
-    """``(folder, folder of its freecadcmd)`` of each managed install that is a pinned bundle for ``host``, newest
-    version first and then by folder name, and a line for each folder with a record that was skipped, naming it and
-    why. A folder with no record at all is not an install, and is not named."""
+def pinned_installs(
+    host: Host, listed: VersionList | None = None
+) -> tuple[list[tuple[Path, Path]], list[str]]:
+    """``(folder, folder of its freecadcmd)`` of each managed install that is a pinned bundle for ``host`` by the
+    supported list ``listed`` (the shipped one when None), newest version first and then by folder name, and a line
+    for each folder with a record that was skipped, naming it and why. A folder with no record at all is not an
+    install, and is not named."""
+    pins = shipped() if listed is None else listed
     try:
         folders = sorted((entry for entry in host.managed_root.iterdir() if entry.is_dir()), key=str)
     except OSError:
@@ -281,7 +288,7 @@ def pinned_installs(host: Host) -> tuple[list[tuple[Path, Path]], list[str]]:
     found: list[tuple[str, Path, Path]] = []
     skipped: list[str] = []
     for folder in folders:
-        outcome = _pinned_install(folder, host)
+        outcome = _pinned_install(folder, host, pins)
         if isinstance(outcome, tuple):
             found.append(outcome)
         elif outcome is not None:
@@ -291,13 +298,13 @@ def pinned_installs(host: Host) -> tuple[list[tuple[Path, Path]], list[str]]:
     return [(folder, bin_folder) for _, folder, bin_folder in found], skipped
 
 
-def _pinned_install(folder: Path, host: Host) -> tuple[str, Path, Path] | str | None:
+def _pinned_install(folder: Path, host: Host, pins: VersionList) -> tuple[str, Path, Path] | str | None:
     """``(version, folder, folder of its freecadcmd)`` of the install in ``folder``, why it isn't one the tools are
     taken from, or None when it has no record."""
     record = _install_record(folder)
     if record is None or isinstance(record, str):
         return record
-    if (problem := _unpinned(record, host)) is not None:
+    if (problem := _unpinned(record, host, pins)) is not None:
         return problem
     command = folder / record.freecadcmd
     if not (_stays_inside(folder, record.freecadcmd) and runnable(command)):
@@ -337,7 +344,7 @@ def _install_record(folder: Path) -> FreecadInstall | str | None:
         return f"its {INSTALL_RECORD} breaks the env/freecad-install contract"
 
 
-def _unpinned(record: FreecadInstall, host: Host) -> str | None:
+def _unpinned(record: FreecadInstall, host: Host, pins: VersionList) -> str | None:
     """Why ``record`` names no archive that ``freecad-versions.toml`` pins for one of ``BUNDLE_VERSIONS`` on
     ``host``'s platform, or None when it names one."""
     here = host.platform
@@ -346,7 +353,7 @@ def _unpinned(record: FreecadInstall, host: Host) -> str | None:
         return f"it is FreeCAD for {record.platform.value}, and this machine is {shown}"
     if record.version not in BUNDLE_VERSIONS:
         return f"it is FreeCAD {record.version}, and the tools are taken only from FreeCAD {', '.join(BUNDLE_VERSIONS)}"
-    entry = shipped().find(record.version)
+    entry = pins.find(record.version)
     pin = None if entry is None else download_for(entry, here)
     if pin is None or (pin.kind, pin.url, pin.sha256) != (record.kind, record.url, record.sha256):
         return f"its archive kind, URL or sha256 isn't the one pinned for FreeCAD {record.version} on {here.value}"

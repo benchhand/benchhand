@@ -16,11 +16,21 @@ how the step ended, so a failed or refused download skips only the steps that ne
 A FreeCAD that is there and supported plans nothing. One that is deprecated, unlisted or can't be started plans the
 download, since doctor names ``benchhand setup`` for it. Where nothing can be downloaded, because the list offers no
 version for this machine or ``FREECADCMD`` names a FreeCAD that isn't supported, the step is manual: it says what to
-do, and what needs FreeCAD stays unavailable.
+do, as doctor's FreeCAD check does, and what needs FreeCAD stays unavailable.
 
-The plan reads the shipped list once, as bytes, and reports them to the call's stamp under the ``package`` root, so
-the stamp names the list the plan was made from (FR-058). The list holds each download's URL and SHA-256, so it is the
-download manifest too. The same parsed list is the one the run installs from.
+The step is credited only for a FreeCAD that starts. Spec 015's step runs the recorded ``freecadcmd`` once with
+``--version`` under the doctor's probe budget, by the lookup's own version read, and requires the offered version:
+on a fresh install before it is published, so a tree that can't start is never published, and on an install already
+there, so a broken one is reported failed, as ``freecad.install_conflict``, and never replaced.
+
+A run that was killed after its rename, before it removed its staging folder, leaves the downloaded archive there.
+Where a supported FreeCAD is there and such a folder is left, which no installer holds, the plan has a
+``freecad.staging`` step that removes it once the user agrees; a run of the download removes them itself.
+
+:func:`shipped_versions` reads the shipped list once per plan, as bytes, reports them to the call's stamp under the
+``package`` root, and keeps the parsed list on the plan's context, so every source of the plan judges the same bytes
+the stamp names (FR-058): this source and spec 28's solver source, whose bundle pin is in it. The list holds each
+download's URL and SHA-256, so it is the download manifest too. The same parsed list is the one the run installs from.
 
 The planner calls ``run`` only on an apply that the user consented to, with the FreeCAD download agreed, and
 never fetches a byte before. A step's finding keeps spec 015's code and fix, never its message, which names a host
@@ -34,7 +44,7 @@ from importlib.resources import files
 
 from benchhand_contracts.models.env.setup_schema import SetupStep
 
-from benchhand_core.env.freecad_check import FREECAD_PROBE
+from benchhand_core.env.freecad_check import FREECAD_PROBE, NO_DOWNLOAD_FIX
 from benchhand_core.env.probe import DEFAULT_PROBE_LIMITS
 from benchhand_core.env.setup import (
     FREECAD_DOWNLOAD_STEP,
@@ -47,30 +57,37 @@ from benchhand_core.env.setup import (
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.install import (
     DOWNLOAD_DIGEST_MISMATCH,
+    STAGING_LEFT,
     AlreadyInstalled,
     Failed,
     Installed,
     Transport,
     Unconfirmed,
+    abandoned_staging,
     install_offered,
+    remove_abandoned_staging,
 )
 from benchhand_core.freecad.lookup import FREECADCMD_VARIABLE, Absent, Selected, lookup
 from benchhand_core.freecad.versions import FILE_NAME, VersionList, read_versions
 
-__all__ = ["FREECAD_VERSIONS_PATH", "FreecadDownloadSource"]
+__all__ = ["FREECAD_STAGING_STEP", "FREECAD_VERSIONS_PATH", "FreecadDownloadSource", "shipped_versions"]
 
 FREECAD_VERSIONS_PATH = f"freecad/{FILE_NAME}"
 """The shipped list, relative to the ``package`` root (the ``benchhand_core`` folder)."""
+FREECAD_STAGING_STEP = "freecad.staging"
+"""The step that removes the staging folders a killed download left beside a working FreeCAD."""
 
 _KEY = "freecad.download.planned"
+_LIST_KEY = "freecad.versions.read"
+_STAGING_FIX = "Remove the staging folder yourself; no install depends on it."
 _FIX = "Check the network and the managed FreeCAD folder, then run benchhand setup again."
 _ABSENT = "No supported FreeCAD was found, and drawings, assemblies and FEA need one."
 _UNSUPPORTED = (
     "The FreeCAD that was found isn't a supported version, and drawings, assemblies and FEA need one."
 )
 _NOT_OFFERED = (
-    "No supported FreeCAD was found, and the supported list offers none to download for this machine. Install a "
-    "supported FreeCAD yourself, or set FREECADCMD to one, then run benchhand setup again."
+    "No supported FreeCAD was found, and the supported list offers none to download for this machine. "
+    + NO_DOWNLOAD_FIX
 )
 _OVERRIDDEN = (
     "FREECADCMD names a FreeCAD that isn't a supported version, and setup never replaces it. Point FREECADCMD at a "
@@ -106,7 +123,7 @@ class FreecadDownloadSource:
 
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
         host = Host.current() if self._host is None else self._host
-        listed = self._listed(context)
+        listed = self._versions if self._versions is not None else shipped_versions(context)
         if listed.versions is None:
             raise ValueError(
                 listed.findings[0].code
@@ -114,7 +131,7 @@ class FreecadDownloadSource:
         context.state[_KEY] = _Planned(host, listed)
         why = _why_missing(host, listed)
         if why is None:
-            return []
+            return _staging(host, context)
         if host.environ.get(FREECADCMD_VARIABLE):
             return [_manual(_OVERRIDDEN)]
         found = host.platform and listed.offer(host.platform)
@@ -140,10 +157,17 @@ class FreecadDownloadSource:
 
     def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
         planned = context.state.get(_KEY)
-        if step.id != FREECAD_DOWNLOAD_STEP or not isinstance(planned, _Planned):
+        if not isinstance(planned, _Planned) or step.id not in (FREECAD_DOWNLOAD_STEP, FREECAD_STAGING_STEP):
             raise ValueError(step.id)
+        if step.id == FREECAD_STAGING_STEP:
+            left = remove_abandoned_staging(planned.host)
+            return StepFailed(STAGING_LEFT, _STAGING_FIX) if left else StepDone()
         result = install_offered(
-            planned.host, consent=True, versions=planned.listed, transport=self._transport
+            planned.host,
+            consent=True,
+            versions=planned.listed,
+            transport=self._transport,
+            probe=FREECAD_PROBE.limits_within(DEFAULT_PROBE_LIMITS),
         )
         match result:
             case Installed(folder=folder) | AlreadyInstalled(folder=folder):
@@ -156,15 +180,41 @@ class FreecadDownloadSource:
                 )
         raise TypeError(type(result).__name__)
 
-    def _listed(self, context: SetupContext) -> VersionList:
-        """The list the plan is made from: the one a test gave, else the shipped file, read once and reported to the
-        stamp, so the stamp names the bytes judged."""
-        if self._versions is not None:
-            return self._versions
-        raw = (files("benchhand_core.freecad") / FILE_NAME).read_bytes()
-        if context.package_read is not None:
-            context.package_read(FREECAD_VERSIONS_PATH, raw)
-        return read_versions(raw)
+
+def shipped_versions(context: SetupContext) -> VersionList:
+    """The shipped supported list of the plan on ``context``: the file read once, as bytes, reported to the call's
+    stamp under the ``package`` root, parsed, and kept on the context, so each source of the plan judges the bytes
+    the stamp names, even when the file changes while the plan is made (FR-058)."""
+    kept = context.state.get(_LIST_KEY)
+    if isinstance(kept, VersionList):
+        return kept
+    raw = (files("benchhand_core.freecad") / FILE_NAME).read_bytes()
+    if context.package_read is not None:
+        context.package_read(FREECAD_VERSIONS_PATH, raw)
+    listed = read_versions(raw)
+    context.state[_LIST_KEY] = listed
+    return listed
+
+
+def _staging(host: Host, context: SetupContext) -> list[SetupStep]:
+    """The ``freecad.staging`` step when a killed download left staging folders that no installer holds."""
+    left = abandoned_staging(host)
+    if not left:
+        return []
+    named = ", ".join(context.display(folder) for folder in left)
+    return [
+        SetupStep.model_validate(
+            {
+                "id": FREECAD_STAGING_STEP,
+                "title": "Remove what an interrupted FreeCAD download left",
+                "reason": f"A FreeCAD download that was stopped left its staging folder, with the archive: {named}.",
+                "destination": context.display(host.managed_root),
+                "kind": "automatic",
+                "needs_freecad": False,
+                "state": "planned",
+            }
+        )
+    ]
 
 
 def _why_missing(host: Host, listed: VersionList) -> str | None:
