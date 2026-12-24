@@ -22,7 +22,9 @@ bhn-ni4ib.8).
    (:class:`~benchhand_core.kernel.build_stage.PartsKernel`), and
    :func:`~benchhand_core.kernel.build_stage.stage_outcome` accounts for every part by the reply: a part is built
    only with one passing row and a non-empty STEP that is the host's verified artifact at exactly the destination
-   this job planned. A made part's STEP is published as the build tree's role ``step/<pn>.step``; any other
+   this job planned. A part with an integer parameter isn't sent to a kernel provider that doesn't list
+   ``integer-parameters``: it is failed with ``kernel.provider_outdated``, and the stage's other parts still go. A
+   made part's STEP is published as the build tree's role ``step/<pn>.step``; any other
    part's stays in its kernel's folder, ``kernel/<kernel>/parts/<pn>/part.step``, its evidence. A part the
    kernel failed, a part refused before dispatch and every part of a stage whose call failed is ``failed`` with
    the code and message that say why; a build cancelled between stages leaves the rest ``not_run``.
@@ -197,11 +199,12 @@ class _Rows:
         bytes and unchanged up to the receipt. Else ``not_run``."""
         return "built" if self.assembled and self.assembly_error is None else "not_run"
 
-    def fail(self, pn: str, code: str, message: str) -> None:
-        """Record ``pn`` failed with ``code`` and ``message``, and the error the reply names it with."""
+    def fail(self, pn: str, code: str, message: str, action: str | None = None) -> None:
+        """Record ``pn`` failed with ``code`` and ``message``, and the error the reply names it with, which carries
+        the fix ``action`` when one is given."""
         text = message[:_MESSAGE_MAX]
         self.rows[pn] = {"pn": pn, "state": "failed", "error": {"code": code, "message": text}}
-        self.errors[pn] = error(code, KERNEL_OUT, f"{pn}: {text}"[:_MESSAGE_MAX], subject=pn)
+        self.errors[pn] = error(code, KERNEL_OUT, f"{pn}: {text}"[:_MESSAGE_MAX], subject=pn, action=action)
 
     def stop(self, pns: Iterable[str], state: str) -> None:
         """Record each of ``pns`` ``cancelled`` or ``not_run``, as the build stopped before its kernel built it."""
@@ -363,6 +366,11 @@ def _ask_stage(
     out_dir, stage = asked
     pns = [each.pn for each in stage.parts]
     reply = kernel.build_parts(name, out_dir, stage)
+    for pn, refused in reply.refused.items():
+        built.fail(pn, refused.code, refused.message, refused.action)
+    pns = [pn for pn in pns if pn not in reply.refused]
+    if not pns:
+        return
     if reply.output is None and built.cancelled():
         built.stop(pns, "cancelled")
         return
