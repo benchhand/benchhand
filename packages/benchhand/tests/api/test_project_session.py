@@ -317,23 +317,28 @@ def test_a_symlinked_root_binds_its_target(tmp_path: Path, clients: list[RootsCl
 def test_a_product_file_that_links_outside_its_folder_is_refused(
     tmp_path: Path, clients: list[RootsClient]
 ) -> None:
-    outside = _lamp(tmp_path, "outside")
+    """Beside it, a root that holds a record binds alone: had the linked one counted, two roots would hold a record
+    and nothing would bind."""
+    outside, lamp = _lamp(tmp_path, "outside"), _lamp(tmp_path, "lamp")
     linked = _empty(tmp_path, "linked")
     (linked / "benchhand.toml").symlink_to(outside / "benchhand.toml")
-    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[linked.as_uri()]]))
+    script = Script(ROOTS, [[linked.as_uri(), lamp.as_uri()]])
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), script)
 
-    assert _opened(client) == (None, None)
+    assert _opened(client) == (str(lamp), "root")
 
 
 def test_a_product_file_that_is_a_fifo_is_refused_without_being_read(
     tmp_path: Path, clients: list[RootsClient]
 ) -> None:
-    """A read of the FIFO would block, with no writer, past the client's wait."""
-    fifo = _empty(tmp_path, "fifo")
+    """A read of the FIFO would block, with no writer, past the client's wait. Beside it, a root that holds a record
+    binds alone: had the FIFO counted, two roots would hold a record and nothing would bind."""
+    fifo, lamp = _empty(tmp_path, "fifo"), _lamp(tmp_path, "lamp")
     os.mkfifo(fifo / "benchhand.toml")
-    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[fifo.as_uri()]]))
+    script = Script(ROOTS, [[fifo.as_uri(), lamp.as_uri()]])
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), script)
 
-    assert _opened(client) == (None, None)
+    assert _opened(client) == (str(lamp), "root")
 
 
 def test_a_root_of_another_scheme_is_ignored(tmp_path: Path, clients: list[RootsClient]) -> None:
@@ -376,6 +381,7 @@ def test_a_late_root_and_a_project_open_that_race_give_one_binding_that_stays(
         time.sleep(0.02)
     time.sleep(0.2)
 
+    assert script.asked == 2  # the changed list was asked for and answered
     binding = client.edge.session.binding()
     assert binding is not None
     if raced["status"] == "ok":
