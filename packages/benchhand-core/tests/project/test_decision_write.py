@@ -11,6 +11,7 @@ decisions, which v8 doesn't have."""
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 from typing import Any
@@ -19,8 +20,10 @@ import pytest
 from benchhand_core.project import decision_rename, plan
 from benchhand_core.project.decisions import decision_digest
 from benchhand_core.project.load import parse_decision
+from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.ulid import new_ulid
 from git_support import plain_git
+from git_support import refs as listed_refs
 
 from .decision_support import Inputs, Project, codes, files_of, open_project, server, sha256, unchanged
 
@@ -313,6 +316,38 @@ def test_a_retry_of_a_finished_retitle_runs_the_b2_of_its_intents_delete_again_b
 
     assert (again["status"], again["payload"]) == ("ok", first["payload"])
     assert [name.rsplit("/", 1)[-1] for name in barriers] == ["intent"]
+
+
+def test_a_failed_b2_of_a_finished_retitles_retry_is_store_sync_failed_and_a_later_retry_gives_the_reply(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sync that fails on the retry is a finding, not a crash: no payload, refs as they were, and the same op_id
+    gives the original reply once the fault is gone (bead bhn-8bx0v)."""
+    created = _cited(project)
+    arguments = {"decision_id": "DR-003", "sha256": created["sha256"], "title": "Pins with a shoulder"}
+    op_id = new_ulid()
+    first = project.write(op_id, **arguments)
+    refs_before = listed_refs(project.folder)
+    files_before = unchanged(project.folder)
+    real = plan.sync_deleted
+
+    def failing(store: Any, name: str) -> None:
+        raise RefSyncError(name, False, OSError(errno.EIO, "Input/output error"))
+
+    monkeypatch.setattr(plan, "sync_deleted", failing)
+
+    failed = project.write(op_id, **arguments)
+
+    assert failed["status"] == "error", failed
+    assert codes(failed) == ["store.sync_failed"]
+    assert "payload" not in failed
+    assert (listed_refs(project.folder), unchanged(project.folder)) == (refs_before, files_before)
+
+    monkeypatch.setattr(plan, "sync_deleted", real)
+
+    again = project.write(op_id, **arguments)
+
+    assert (again["status"], again["payload"]) == ("ok", first["payload"])
 
 
 def test_a_slug_rename_without_a_retitle_renames_the_file(project: Project) -> None:
