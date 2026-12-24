@@ -197,6 +197,7 @@ Fix round 2, at this branch's head:
   - a malformed slot record refuses both directions;
   - after a stored resume and `git switch`, no text says to abort;
   - a session whose folder now holds another project gets no replay action, in both binding cases.
+- After #1168's port: `packages/benchhand-core/tests/project/test_git_locks.py`, `test_named_save.py`, the release-gate and workflow tests and `tests/test_behaviour_inventory.py`: exit 0. `tests/test_hold_cost.py` holds only its wheel run, which ran twice on Linux for the numbers above and wasn't run again here. `rc6` and `m2_gate` passed again on that head.
 - `packages/benchhand-core/tests/api`, `guide`, `flow`, `project` and `test_codes.py`, `packages/benchhand/tests`, the release tests with `tests/test_behaviour_inventory.py`, and `test_findings_catalogue.py`: exit 0.
 - `pytest -m fuzz -p no:xdist` over f01, f05, f06 (both files), f07 and f08: exit 0.
 - `uv run --locked pyright`: 0 errors. `task hooks`: exit 0.

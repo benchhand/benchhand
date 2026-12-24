@@ -425,3 +425,8 @@ ledger = "bhn-yxm1r.8"
 id = "bhn-gp6tx.16"
 title = "M2.R: reconcile and gate, the M2 gate's release candidate rc.6 and its owner scenario"
 ledger = "bhn-gp6tx.16"
+
+[[bead]]
+id = "bhn-v5uvu"
+title = "M2.8 hold cost: log the HEAD.lock hold of a save (BENCHHAND_HOLD_LOG) and measure 20 saves from installed wheels"
+ledger = "bhn-v5uvu"

@@ -371,6 +371,12 @@ bead = "bhn-gp6tx.16"
 reason = "new v8 test module: the M2 gate's owner scenario, rc.6's flow from installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
 
 [[module]]
+path = "tests/test_hold_cost.py"
+disposition = "keep"
+bead = "bhn-v5uvu"
+reason = "new v8 test module: M2.8's HEAD.lock hold cost, 20 saves of a copy of lamp-fdm from installed wheels with BENCHHAND_HOLD_LOG set, each hold logged and the median and maximum printed"
+
+[[module]]
 path = "tests/test_hypothesis_cache_licensed.py"
 disposition = "keep"
 reason = "repo hygiene"
