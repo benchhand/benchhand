@@ -37,7 +37,37 @@
                 6,
                 12
               ]
-            }
+            },
+            "per_solid": [
+              {
+                "bounds_mm": [
+                  -20,
+                  -6,
+                  0,
+                  120,
+                  6,
+                  12
+                ],
+                "pose": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
           },
           "readback": {
             "valid": true,
@@ -144,7 +174,37 @@
                   6,
                   12
                 ]
-              }
+              },
+              "per_solid": [
+                {
+                  "bounds_mm": [
+                    -20,
+                    -6,
+                    0,
+                    120,
+                    6,
+                    12
+                  ],
+                  "pose": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
             },
             "readback": {
               "valid": true,
@@ -204,7 +264,37 @@
                   6,
                   12
                 ]
-              }
+              },
+              "per_solid": [
+                {
+                  "bounds_mm": [
+                    -20,
+                    -6,
+                    0,
+                    120,
+                    6,
+                    12
+                  ],
+                  "pose": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
             },
             "readback": {
               "valid": true,
@@ -265,7 +355,37 @@
                   6,
                   12
                 ]
-              }
+              },
+              "per_solid": [
+                {
+                  "bounds_mm": [
+                    -20,
+                    -6,
+                    0,
+                    120,
+                    6,
+                    12
+                  ],
+                  "pose": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
             },
             "readback": {
               "valid": true,
@@ -570,6 +690,128 @@
                 6
               ]
             }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/record/part-build.schema.json#/$defs/PartBuildSolid",
+      "valid": [
+        {
+          "bounds_mm": [
+            0,
+            0,
+            0,
+            20,
+            10,
+            6
+          ],
+          "pose": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/bounds_mm",
+          "instance": {
+            "pose": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "bounds_mm": [
+              0,
+              0,
+              0,
+              20,
+              10,
+              6
+            ],
+            "pose": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/bounds_mm",
+          "instance": {
+            "bounds_mm": {
+              "not": "an-array"
+            },
+            "pose": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
           }
         }
       ]

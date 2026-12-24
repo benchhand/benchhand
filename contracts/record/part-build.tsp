@@ -14,6 +14,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `record/part-build.schema.json` 0.3.0 gives each solid of a part its own box and pose (design-v8.7 §22, O26; bead `bhn-hdcaj.35`). `PartBuildMetrics` gains the optional `per_solid`, at most 1,000 `PartBuildSolid`s, one for each solid of the part's STEP file in the order OCC's reader gives them, which FreeCAD's `Shape.Solids` follows. Each holds `bounds_mm`, the box of the solid's geometry in the part's frame, `[xmin, ymin, zmin, xmax, ymax, zmax]` in mm, without its triangulation or its tolerance, and `pose`, the solid's location in the part's frame as a 4×4 row-major matrix. The kernel measures both from the STEP file it wrote, so the core's expected document tree (M4.18) holds a measurement that is independent of FreeCAD's readback. A kernel provider of provider protocol 2.11.0 or later writes it for a part of at most 1,000 solids; a record without it gives no expected tree that checks the geometry.\n
+        Migration note: none: a record that 0.2.0 accepted still validates.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `record/part-build.schema.json` (version `0.2.0`) is provisional. Its root, `PartBuildRecord`, is one part's build record, `parts/<PN>.build.json` in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). It requires `pn`, `kernel` (`name` and `version`), `outputs`, `metrics`, `readback`, `glb` and `warnings`, takes the optional `part_key` and `report`, and refuses any other key. It holds at most 8 outputs and 64 warnings of at most 4,000 characters, and the kernel version is at most 64 characters. Each `PartBuildOutput` names its path relative to `build/`, at most 1,024 characters (`PartBuildOutputPath`, a bounded variant of `bundle-manifest` `build_output_path`), and its sha256: a `.step` output requires its `step_data_sha256`, and any other refuses one. `readback.agreement` is `agree` or `unknown`, because a part whose GLB disagrees fails and stages no record (FR-024). `glb`, a `PartBuildGlbLayout`, is exactly `{faces, edges_node}`: the face count and the edge layer's node index, which the viewer reads (CAD D-21, FR-023). `report` is an open map with a byte bound: at most 102,400 bytes, counted as the UTF-8 bytes of its canonical JSON (RFC 8785, JCS), stated in its description and as `x-max-bytes`. JSON Schema can't count encoded bytes, so the record's writer refuses a report past the bound. The schema bounds its shape: at most 64 keys of at most 64 characters, each value a number, a boolean, a string of at most 1,000 characters or a list of at most 64 numbers. Spec 016 owns it. Migration note: none, because no file of this shape existed before.\n
@@ -27,7 +34,7 @@ namespace Records.PartBuild;
 /** Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the GLB layout the viewer reads (its face count and edge-layer node), the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map of at most 102,400 UTF-8 bytes of canonical JSON, with a bounded shape */
 @summary("benchhand part build record, provisional")
 @id("https://benchhand.dev/contracts/record/part-build.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model PartBuildRecord {
   pn: Records.Common.pn;
@@ -135,6 +142,24 @@ model PartBuildMetrics {
     @maxItems(3)
     max: float64[];
   };
+
+  /** Each solid of the STEP file, in the order OCC's reader gives them, which FreeCAD's Shape.Solids follows: its box and its pose. Absent from a record of a part of more than 1,000 solids, and from one that a kernel provider before provider protocol 2.11.0 wrote; such a record gives no expected document tree that checks the geometry */
+  @minItems(1)
+  @maxItems(1000)
+  per_solid?: PartBuildSolid[];
+}
+
+/** One solid of a part's STEP file, measured by the kernel from the file it wrote */
+model PartBuildSolid {
+  /** The box of the solid's geometry in the part's frame, [xmin, ymin, zmin, xmax, ymax, zmax] in mm: without its triangulation or its tolerance (OCC's BRepBndLib::AddOptimal, as FreeCAD's optimalBoundingBox(False, False) reads it) */
+  @minItems(6)
+  @maxItems(6)
+  bounds_mm: float64[];
+
+  /** The solid's location in the part's frame, a 4×4 row-major matrix: the Placement FreeCAD gives the solid when it reads the STEP file */
+  @minItems(16)
+  @maxItems(16)
+  pose: float64[];
 }
 
 /** The per-face GLB layout the viewer reads (CAD D-21, FR-023): the face count and the edge layer's node index. The face mesh holds one primitive per B-rep face, primitive i being face i */
@@ -170,6 +195,29 @@ model PartBuildGlbLayout {
       solids: 1,
       faces: 42,
       bounds_mm: #{ min: #[-20.0, -6.0, 0.0], max: #[120.0, 6.0, 12.0] },
+      per_solid: #[
+        #{
+          bounds_mm: #[-20.0, -6.0, 0.0, 120.0, 6.0, 12.0],
+          pose: #[
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+        }
+      ],
     },
     readback: #{ valid: true, solids_match: true, agreement: "agree" },
     glb: #{ faces: 42, edges_node: 1 },
@@ -226,3 +274,27 @@ model PartBuildGlbLayout {
   }
 );
 @@example(PartBuildGlbLayout, #{ faces: 6, edges_node: 1 });
+@@example(
+  PartBuildSolid,
+  #{
+    bounds_mm: #[0.0, 0.0, 0.0, 20.0, 10.0, 6.0],
+    pose: #[
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+  }
+);

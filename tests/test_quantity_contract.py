@@ -639,10 +639,17 @@ PART_BUILD_UNIT_SUFFIXED_FIELDS: dict[str, Any] = {
             "max": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
         },
     },
+    "part-build.schema.json#/$defs/PartBuildSolid/properties/bounds_mm": {
+        "type": "array",
+        "minItems": 6,
+        "maxItems": 6,
+        "items": {"type": "number"},
+    },
 }
-"""The two kernel measurements of spec 016's build record, a contract outside the ten spec 005 changes, so FR-058's
-quantity rule doesn't reach it: its data model names them `volume_mm3` and `bounds_mm`, as the kernel measures them.
-They are pinned here so the sweep still fails on any other new unit-suffixed field."""
+"""The kernel measurements of spec 016's build record, a contract outside the ten spec 005 changes, so FR-058's
+quantity rule doesn't reach it: its data model names them `volume_mm3` and `bounds_mm`, as the kernel measures them,
+and each solid's box (record/part-build 0.3.0) is `bounds_mm` too, six numbers. They are pinned here so the sweep
+still fails on any other new unit-suffixed field."""
 
 
 def _validation_keywords(node: Any) -> Any:

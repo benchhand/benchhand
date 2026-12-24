@@ -41,6 +41,7 @@ direction: right
     "solids": "integer" { constraint: "req" }
     "faces": "integer" { constraint: "req" }
     "bounds_mm": "object" { constraint: "req" }
+    "per_solid": "PartBuildSolid[1..1000]"
   }
   "record_part_build__PartBuildMetrics__bounds_mm": {
     class: owned
@@ -48,6 +49,13 @@ direction: right
     shape: sql_table
     "min": "number[3]" { constraint: "req" }
     "max": "number[3]" { constraint: "req" }
+  }
+  "record_part_build__PartBuildSolid": {
+    class: owned
+    label: "PartBuildSolid  «type»"
+    shape: sql_table
+    "bounds_mm": "number[6]" { constraint: "req" }
+    "pose": "number[16]" { constraint: "req" }
   }
   "record_part_build__readback": {
     class: owned
@@ -69,6 +77,7 @@ direction: right
 "aggregate__record_part_build"."record_part_build"."kernel" -> "aggregate__record_part_build"."record_part_build__kernel": "kernel [1]" { class: composition }
 "aggregate__record_part_build"."record_part_build"."outputs" -> "aggregate__record_part_build"."record_part_build__PartBuildOutput": "outputs [1..8]" { class: composition }
 "aggregate__record_part_build"."record_part_build__PartBuildMetrics"."bounds_mm" -> "aggregate__record_part_build"."record_part_build__PartBuildMetrics__bounds_mm": "bounds_mm [1]" { class: composition }
+"aggregate__record_part_build"."record_part_build__PartBuildMetrics"."per_solid" -> "aggregate__record_part_build"."record_part_build__PartBuildSolid": "per_solid [0..1000]" { class: composition }
 "aggregate__record_part_build"."record_part_build"."metrics" -> "aggregate__record_part_build"."record_part_build__PartBuildMetrics": "metrics [1]" { class: composition }
 "aggregate__record_part_build"."record_part_build"."readback" -> "aggregate__record_part_build"."record_part_build__readback": "readback [1]" { class: composition }
 "aggregate__record_part_build"."record_part_build"."glb" -> "aggregate__record_part_build"."record_part_build__PartBuildGlbLayout": "glb [1]" { class: composition }

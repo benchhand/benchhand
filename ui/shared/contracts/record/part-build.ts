@@ -122,6 +122,49 @@ export interface PartBuildMetrics {
      */
     max: [number, number, number];
   };
+  /**
+   * Each solid of the STEP file, in the order OCC's reader gives them, which FreeCAD's Shape.Solids follows: its box and its pose. Absent from a record of a part of more than 1,000 solids, and from one that a kernel provider before provider protocol 2.11.0 wrote; such a record gives no expected document tree that checks the geometry
+   *
+   * @minItems 1
+   * @maxItems 1000
+   */
+  per_solid?: [PartBuildSolid, ...PartBuildSolid[]];
+}
+/**
+ * One solid of a part's STEP file, measured by the kernel from the file it wrote
+ */
+export interface PartBuildSolid {
+  /**
+   * The box of the solid's geometry in the part's frame, [xmin, ymin, zmin, xmax, ymax, zmax] in mm: without its triangulation or its tolerance (OCC's BRepBndLib::AddOptimal, as FreeCAD's optimalBoundingBox(False, False) reads it)
+   *
+   * @minItems 6
+   * @maxItems 6
+   */
+  bounds_mm: [number, number, number, number, number, number];
+  /**
+   * The solid's location in the part's frame, a 4×4 row-major matrix: the Placement FreeCAD gives the solid when it reads the STEP file
+   *
+   * @minItems 16
+   * @maxItems 16
+   */
+  pose: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number
+  ];
 }
 /**
  * The per-face GLB layout the viewer reads (CAD D-21, FR-023): the face count and the edge layer's node index. The face mesh holds one primitive per B-rep face, primitive i being face i

@@ -7,4 +7,5 @@ export declare const validate: ValidateFunction;
 export declare const validatePartBuildOutput: ValidateFunction;
 export declare const validatePartBuildOutputPath: ValidateFunction;
 export declare const validatePartBuildMetrics: ValidateFunction;
+export declare const validatePartBuildSolid: ValidateFunction;
 export declare const validatePartBuildGlbLayout: ValidateFunction;
