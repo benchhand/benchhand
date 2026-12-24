@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.project import decision_rename
+from benchhand_core.project import decision_rename, plan
 from benchhand_core.project.decisions import decision_digest
 from benchhand_core.project.load import parse_decision
 from benchhand_core.project.ulid import new_ulid
@@ -289,6 +289,30 @@ def test_a_retry_of_a_retitle_returns_its_first_reply(project: Project) -> None:
     again = project.write(op_id, decision_id="DR-003", sha256=created["sha256"], title="Pins with a shoulder")
 
     assert again["payload"] == first["payload"]
+
+
+def test_a_retry_of_a_finished_retitle_runs_the_b2_of_its_intents_delete_again_before_the_reply(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run that deleted the intent may have died before that delete's B2, so a retry with no intent left runs
+    it again before it gives the stored reply (ADR-0032 decision 23; bead bhn-8bx0v)."""
+    created = _cited(project)
+    arguments = {"decision_id": "DR-003", "sha256": created["sha256"], "title": "Pins with a shoulder"}
+    op_id = new_ulid()
+    first = project.write(op_id, **arguments)
+    barriers: list[str] = []
+    real = plan.sync_deleted
+
+    def counted(store: Any, name: str) -> None:
+        barriers.append(name)
+        real(store, name)
+
+    monkeypatch.setattr(plan, "sync_deleted", counted)
+
+    again = project.write(op_id, **arguments)
+
+    assert (again["status"], again["payload"]) == ("ok", first["payload"])
+    assert [name.rsplit("/", 1)[-1] for name in barriers] == ["intent"]
 
 
 def test_a_slug_rename_without_a_retitle_renames_the_file(project: Project) -> None:
