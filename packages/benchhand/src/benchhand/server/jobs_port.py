@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""What ``benchhand mcp`` runs jobs with (spec 014, research R4; design-v8.7 §5 Build, Open step 5; M3.7, bead
+bhn-ni4ib.8): the job port, the provider host of a project ``project.open`` bound after start, and the runner of
+the versions an open queues.
+
+- :class:`SessionJobs` is the edge's ``JobServicePort``: the job service of the session's bound project, opened on
+  the first operation once a project is bound, whether at start or by a later ``project.open``, on the one
+  :class:`~benchhand.server.job_thread.JobThread` that owns it and its journal connection. A session that binds
+  nothing has no job service, and each operation raises ``JobServiceUnavailable``; so does an open that failed,
+  which the next operation tries again.
+- :class:`SessionHosts` makes the provider host of the bound project once, when the start made none because the
+  session was unbound.
+- :class:`ChainBuilds` is the ``QueuedBuilds`` runner: once ``project.open`` returned, so once the project lock is
+  released, it calls ``model.build`` through the edge's chain for each queued version, under a key of the version,
+  so the build is a call like any other, with its own audit entry and finaliser, and an open that finds the same
+  version queued again replays the job that build started rather than starting another one while it is queued,
+  running or succeeded.
+
+:class:`ServerRuntime` holds the three and closes them when the server ends."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from benchhand_core.middleware import (
+    CallContext,
+    JobServiceShuttingDown,
+    JobServiceUnavailable,
+    ProjectSession,
+)
+from benchhand_core.providers import ProviderHost
+
+from benchhand.server.job_thread import JobThread
+
+if TYPE_CHECKING:
+    from benchhand_core.jobs.service import JobService
+    from benchhand_core.middleware import Chain
+
+__all__ = ["BUILD_KEY_PREFIX", "BUILD_TOOL", "ChainBuilds", "ServerRuntime", "SessionHosts", "SessionJobs"]
+
+log = logging.getLogger("benchhand.server")
+
+BUILD_TOOL = "model.build"
+BUILD_KEY_PREFIX = "open-build:"
+"""The idempotency key of the build Open starts of a version is this prefix and the version's name."""
+CLOSE_WAIT_S = 30.0
+
+
+class SessionJobs:
+    """The job service of the session's bound project, on its job thread, opened by ``open_service`` on the first
+    operation that finds a project bound."""
+
+    def __init__(self, session: ProjectSession, open_service: Callable[[Path], JobService]) -> None:
+        self._session = session
+        self._open_service = open_service
+        self._lock = threading.Lock()
+        self._thread: JobThread | None = None
+        self._closed = False
+
+    def run[T](self, operation: Callable[[JobService], T], /) -> T:
+        return self._job_thread().run(operation)
+
+    def _job_thread(self) -> JobThread:
+        binding = self._session.binding()
+        if binding is None:
+            raise JobServiceUnavailable("no project is bound, so no job service runs")
+        with self._lock:
+            if self._closed:
+                raise JobServiceShuttingDown("the job service is shutting down")
+            if self._thread is None:
+                root = binding.root
+                try:
+                    self._thread = JobThread.start(lambda: self._open_service(root))
+                except Exception as failure:  # noqa: BLE001 - any failure to open leaves the run without jobs
+                    log.warning(
+                        "the job service of the bound project didn't open: %s", type(failure).__name__
+                    )
+                    raise JobServiceUnavailable("the job service of the bound project didn't open") from None
+            return self._thread
+
+    def close(self) -> None:
+        """Close the job thread, if one started, and wait for the service's close."""
+        with self._lock:
+            self._closed = True
+            thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.close().result(CLOSE_WAIT_S)
+
+
+class SessionHosts:
+    """The provider host of the bound project, made once by ``make`` when the start had none for it."""
+
+    def __init__(self, make: Callable[[Path], ProviderHost | None]) -> None:
+        self._make = make
+        self._lock = threading.Lock()
+        self._hosts: dict[Path, ProviderHost | None] = {}
+
+    def __call__(self, root: Path) -> ProviderHost | None:
+        with self._lock:
+            if root not in self._hosts:
+                self._hosts[root] = self._make(root)
+            return self._hosts[root]
+
+    def close(self) -> None:
+        with self._lock:
+            hosts, self._hosts = list(self._hosts.values()), {}
+        for host in hosts:
+            if host is not None:
+                host.close()
+
+
+@dataclass
+class ChainBuilds:
+    """``QueuedBuilds`` over the edge's chain, which the edge sets once the chain is built and lists
+    ``model.build``; with none, nothing is dispatched."""
+
+    chain: Chain | None = None
+
+    def dispatch(self, context: CallContext, root: Path, versions: Sequence[str]) -> None:
+        chain = self.chain
+        if chain is None:
+            return
+        for version in versions:
+            arguments: dict[str, Any] = {
+                "version": version,
+                "idempotency_key": f"{BUILD_KEY_PREFIX}{version}",
+            }
+            call = replace(context, call_id=uuid.uuid4().hex, project_root=root)
+            try:
+                chain.call(BUILD_TOOL, json.dumps(arguments).encode(), call)
+            except Exception as failure:  # noqa: BLE001 - a build that can't start stays queued for the next open
+                log.warning("the queued build of %s didn't start: %s", version, type(failure).__name__)
+
+
+@dataclass
+class ServerRuntime:
+    """The job port, the provider hosts and the build runner of one server, closed together when it ends."""
+
+    jobs: SessionJobs
+    hosts: SessionHosts
+    builds: ChainBuilds
+
+    def close(self) -> None:
+        try:
+            self.jobs.close()
+        finally:
+            self.hosts.close()

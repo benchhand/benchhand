@@ -7,14 +7,22 @@ and answers a ``measure`` with a distance of 12.5 mm, and a ``kernel/export`` wi
 destination the request names: a binary STL whose header, or a complete 3MF package (content types, relationships
 and a model with its build item) whose model metadata, says ``<format> of <pn>``. Its bytes are fixed by that text:
 ``api.kernel_support.mesh_bytes`` builds the same files apart from it, so a test compares the published bytes. A
-``mass_props`` works until the host cancels it. It reads no geometry: what a test checks is that the request reached
-it as the host built it."""
+``mass_props`` works until the host cancels it. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
+the part's STEP, whose text is ``STEP of <pn>``, its GLB, features and build record at the request's destinations
+and lists each under its role, except a part whose parameters hold ``fail = true``, which fails with
+``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). It reads no geometry: what a test checks is that the request
+reached it as the host built it. The provider's name is its first argument, ``kernel-build123d`` when it has none.
+Its second argument, when given, is a way its ``kernel/build`` reply is wrong, for the host's checks of it:
+``empty-step``, each STEP with no bytes; ``step-elsewhere``, each STEP written and listed at another name in the
+part's folder; ``two-rows``, a failing row beside each passing one."""
 
 from __future__ import annotations
 
 import hashlib
 import io
+import json
 import struct
+import sys
 import zipfile
 from pathlib import Path
 
@@ -68,8 +76,10 @@ def _mesh(fmt: str, text: str) -> bytes:
     return buffer.getvalue()
 
 
+NAME = sys.argv[1] if len(sys.argv) > 1 else "kernel-build123d"
+WRONG = sys.argv[2] if len(sys.argv) > 2 else None
 provider = Provider(
-    "kernel-build123d",
+    NAME,
     "1.0.0",
     ProviderOptions(needs=Needs(freecad=False, chromium=False, network=False), max_in_flight=1),
 )
@@ -110,6 +120,44 @@ def export(params: HookParamsBase, ctx: Context) -> HookResultBase:
         checks.append({"pn": output["pn"], "format": output["format"], "closed": True, "outward": True})
     result = {"kernel": KERNEL, "files": files, "checks": checks}
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=result)
+
+
+def step_text(pn: str) -> bytes:
+    """The STEP file the build writes for ``pn``: fixed text, which ``api.kernel_support`` doesn't need to rebuild."""
+    return f"ISO-10303-21;\nSTEP of {pn}\nEND-ISO-10303-21;\n".encode()
+
+
+_ROLES = (("step", "model/step"), ("glb", "model/gltf-binary"), ("features", "application/json"))
+
+
+@provider.hook("kernel", "build")
+def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
+    assert isinstance(params.input, dict) and params.input["stage"] == "parts"
+    rows, artifacts = [], []
+    for part in params.input["parts"]:
+        pn, outputs = part["pn"], part["outputs"]
+        if (part.get("parameters") or {}).get("fail") is True:
+            error = {"code": "kernel.model_failed", "message": f"{pn}'s model raised"}
+            rows.append({"pn": pn, "status": "fail", "error": error, "warnings": []})
+            continue
+        step = b"" if WRONG == "empty-step" else step_text(pn)
+        files = {"step": step, "glb": b"glTF of " + pn.encode(), "features": b'{"parts":{}}'}
+        for role, media in _ROLES:
+            name = Path(outputs[role]).relative_to(ctx.out_dir).as_posix()
+            if role == "step" and WRONG == "step-elsewhere":
+                name = name.replace("part.step", "other.step")
+            artifacts.append(ctx.write_artifact(name, files[role], media, role))
+        record = Path(outputs["record"]).relative_to(ctx.out_dir).as_posix()
+        artifacts.append(
+            ctx.write_artifact(record, json.dumps({"pn": pn}).encode(), "application/json", "part-build")
+        )
+        rows.append({"pn": pn, "status": "pass", "warnings": [], "record": record})
+        if WRONG == "two-rows":
+            error = {"code": "kernel.model_failed", "message": f"{pn}'s model raised"}
+            rows.append({"pn": pn, "status": "fail", "error": error, "warnings": []})
+    kernel = {**KERNEL, "name": NAME.removeprefix("kernel-")}
+    output = {"stage": "parts", "kernel": kernel, "parts": rows}
+    return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=output)
 
 
 if __name__ == "__main__":

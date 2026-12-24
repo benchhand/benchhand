@@ -125,14 +125,21 @@ def test_the_receipt_s_hashes_are_the_version_tree_s(lamp: tuple[World, str, pyg
     project, version, commit = lamp
     job = _job(project, version)
 
-    written = write_receipt(job)
+    written = write_receipt(job, checks_sha256="0" * 64)
     assert isinstance(written, Path), written
     receipt = json.loads(written.read_bytes())
 
     tree_sha = hashlib.sha256(_blob(project, commit, FONT)).hexdigest()
     manifest = read_manifest(pygit2.Repository(str(project.root)), commit, ".")
     assert manifest is not None
-    assert receipt == {"recipe": {"version_commit": str(commit), "inputs": {"font": tree_sha}}}
+    assert receipt == {
+        "job_id": job.job_id,
+        "project_id": manifest.project_id,
+        "checks_sha256": "0" * 64,
+        "recipe": {"version_commit": str(commit), "inputs": {"font": tree_sha}},
+        "expected": [],
+        "outputs": [],
+    }
     assert manifest.inputs["font"].sha256 == tree_sha
 
 
@@ -392,7 +399,7 @@ def test_a_receipt_is_never_written_through_a_folder_replaced_after_the_job_was_
     job = _job(project, saved(project.save("first")).version)
     replacement = _replace_jobs_folder(project.folder, job.folder)
 
-    refused = write_receipt(job)
+    refused = write_receipt(job, checks_sha256="0" * 64)
 
     assert not isinstance(refused, Path)
     assert refused.code == "build.path_refused"
@@ -406,7 +413,7 @@ def test_a_second_save_never_captures_the_first_jobs_records(tmp_path: Path) -> 
     settings = project.folder / "benchhand.toml"
     settings.write_text(f'{settings.read_text()}\n[source]\nextra = ["tmp/**"]\n')
     first = _job(project, saved(project.save("first")).version)
-    assert isinstance(write_receipt(first), Path)
+    assert isinstance(write_receipt(first, checks_sha256="0" * 64), Path)
     (project.folder / "parts" / "P-0001" / "model.py").write_text("# the bracket's model, edited\n")
 
     second = saved(project.save("second"))
@@ -570,17 +577,24 @@ def test_a_receipt_is_whole_or_absent_after_a_short_write_and_a_retry_publishes_
     monkeypatch.setattr(os, "write", short)
 
     with pytest.raises(OSError, match="No space"):
-        write_receipt(job)
+        write_receipt(job, checks_sha256="0" * 64)
 
     monkeypatch.undo()
     assert short.calls == 2
     assert not (job.folder / "receipt.json").exists()
-    written = write_receipt(job)
+    written = write_receipt(job, checks_sha256="0" * 64)
     assert isinstance(written, Path), written
-    expected = {"recipe": {"version_commit": str(job.version_commit), "inputs": {}}}
+    expected = {
+        "job_id": job.job_id,
+        "project_id": job.project_id,
+        "checks_sha256": "0" * 64,
+        "recipe": {"version_commit": str(job.version_commit), "inputs": {}},
+        "expected": [],
+        "outputs": [],
+    }
     assert json.loads(written.read_bytes()) == expected
     with pytest.raises(FileExistsError):
-        write_receipt(job)
+        write_receipt(job, checks_sha256="0" * 64)
     assert json.loads(written.read_bytes()) == expected
 
 

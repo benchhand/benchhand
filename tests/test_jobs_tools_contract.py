@@ -85,13 +85,15 @@ def _expected_descriptor(column: dict[str, str], name: str) -> dict[str, Any]:
     for optional in ("idempotency_key", "flag"):
         if column[optional] != "absent":
             expected[optional] = column[optional]
+    if column.get("v8_layout") == "true":
+        expected["v8_layout"] = True
     return expected
 
 
-def test_the_tools_contract_is_provisional_at_0_1_0() -> None:
+def test_the_tools_contract_is_provisional_at_0_2_1() -> None:
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (TOOLS_ID, "0.2.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (TOOLS_ID, "0.2.1", "provisional")
 
 
 def test_the_registry_has_one_entry_per_jobs_tool_each_with_its_own_schemas() -> None:
@@ -99,7 +101,7 @@ def test_the_registry_has_one_entry_per_jobs_tool_each_with_its_own_schemas() ->
 
     assert sorted(entries) == sorted(NAMES)
     for name, entry in entries.items():
-        assert entry["input"] == {"id": f"{TOOLS_ID}#/$defs/{INPUT_MODELS[name]}", "version": "0.2.0"}
+        assert entry["input"] == {"id": f"{TOOLS_ID}#/$defs/{INPUT_MODELS[name]}", "version": "0.2.1"}
         assert (entry["input_schema"], entry["output_schema"]) == (
             f"{name}.input.schema.json",
             f"{name}.output.schema.json",

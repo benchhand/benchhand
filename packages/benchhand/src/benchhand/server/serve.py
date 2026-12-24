@@ -132,8 +132,11 @@ class _Handlers:
     def _call(self, name: str, raw: bytes) -> Envelope:
         """``name`` through the chain on surface ``mcp``, with the session's binding as the call's project root."""
         binding = self._edge.session.binding()
+        root = None if binding is None else binding.root
         context = replace(
-            self._edge.context(Surface.mcp), project_root=None if binding is None else binding.root
+            self._edge.context(Surface.mcp),
+            project_root=root,
+            provider_roots=self._edge.provider_roots_of(root),
         )
         return self._edge.chain.call(name, raw, context)
 

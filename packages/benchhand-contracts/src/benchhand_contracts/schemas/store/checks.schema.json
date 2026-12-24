@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/checks.schema.json",
+  "title": "BuildChecks",
+  "description": "Provisional: the check results of one build, one per expected pair, matched. The object is closed (design-v8.7 §§2, 3)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version_commit",
+    "checks"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.checks/1"
+    },
+    "version_commit": {
+      "description": "The version commit V the build read",
+      "$ref": "manifest.schema.json#/$defs/CommitId"
+    },
+    "checks": {
+      "description": "One result per expected pair, in the expected set's order, at most 100,000",
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "../process/check-result.schema.json"
+      }
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.checks/1",
+      "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+      "checks": [
+        {
+          "milestone": "build",
+          "check": "readback",
+          "subject": "LMP-0001",
+          "status": "unknown",
+          "reason": "check.not_run",
+          "message": "no result for readback on LMP-0001"
+        },
+        {
+          "milestone": "release",
+          "check": "outputs_present",
+          "subject": "project",
+          "status": "fail",
+          "reason": "output.missing",
+          "message": "7 of 8 planned outputs have no bytes, such as step/product.step",
+          "report": {
+            "missing": [
+              "step/product.step"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

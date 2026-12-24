@@ -5,6 +5,7 @@ direction: right
   class: document
   label: "build  «document»"
   shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
   "parts": "pn[1..5000]"
   "kernel": "KernelName = cadquery|build123d"
   "idempotency_key": "IdempotencyKey"
@@ -17,6 +18,8 @@ direction: right
     label: "BuildPayload  «type»"
     shape: sql_table
     "job_id": "JobId" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
     "parts": "BuildPartRow[1..5000]" { constraint: "req" }
     "assembly": "BuildAssemblyState = built|reused|not_run" { constraint: "req" }
   }

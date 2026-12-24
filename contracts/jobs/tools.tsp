@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.1",
+      note: """
+        `jobs/tools.schema.json` moves from 0.2.0 to 0.2.1 (design-v8.7 §14 M3.7; bead `bhn-ni4ib.8`). The four descriptors are `v8_layout`, so the server that binds a v8 project lists `jobs.status`, `jobs.result` and `jobs.cancel`, and `jobs.start` behind its flag, and they follow a v8 build job. No input or payload changes. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `jobs/tools.schema.json` (version `0.2.0`) is provisional. It holds the inputs and payloads of the four `jobs.*` tools, and their descriptors (spec 004, FR-046 and FR-047). Each tool has its own input model, which carries its own `x-tool` and `x-tool-payload` (analyze T4):\n
@@ -47,6 +53,7 @@ const jobsStartTool: Tool.Descriptor.ToolDescriptor = #{
   idempotency_key: "idempotency_key",
   phase: 4,
   flag: "jobs-start",
+  v8_layout: true,
   annotations: #{
     read_only: false,
     destructive: false,
@@ -63,6 +70,7 @@ const jobsStatusTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
+  v8_layout: true,
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
@@ -74,6 +82,7 @@ const jobsResultTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
+  v8_layout: true,
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
@@ -85,6 +94,7 @@ const jobsCancelTool: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
+  v8_layout: true,
   annotations: #{
     read_only: false,
     destructive: true,
@@ -96,7 +106,7 @@ const jobsCancelTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread */
 @summary("benchhand job id input, provisional")
 @id("https://benchhand.dev/contracts/jobs/tools.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.2.1")
 @extension("x-status", "provisional")
 model JobIdInput {
   job_id: Jobs.Job.JobId;

@@ -42,9 +42,8 @@ def _mounted(edge: Edge) -> typer.Typer:
 
 
 def _close(edge: Edge) -> None:
-    """End the provider processes the run's host still holds, if it has a host."""
-    if edge.providers is not None:
-        edge.providers.close()
+    """End what the run still holds: a server's job thread, and the provider processes of its hosts."""
+    edge.close()
 
 
 def _help_app(project: Path | None, host: Host) -> typer.Typer:

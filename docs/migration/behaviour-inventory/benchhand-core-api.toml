@@ -114,3 +114,17 @@ reason = "new v8 test module: version.save, version.list, version.diff and versi
 path = "packages/benchhand-core/tests/api/test_version_tools.py"
 disposition = "retire"
 reason = "version.seal and version.parts are old tools (M5.7b); named save (M2.8) and version.verify (M4.7) replace them"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_build_tools.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "new v8 test module, which reaches flow.migration_surface and contracts.provenance through middleware/test_build.py, which M5.7b edits: model.build of a saved lamp-fdm through a job, followed with jobs.status and read with jobs.result, through the shipped chain, a real job service and the provider host with a fake kernel/build (bhn-ni4ib.8)"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_jobs_tools_restart.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "new v8 test module, which reaches flow.migration_surface through middleware/test_build.py, which M5.7b edits: rc3's killed job service read through the real jobs.status and jobs.result, the long job interrupted with its rerun call and the short job's kept result (INV-16, bhn-ni4ib.8)"

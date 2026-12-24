@@ -15,6 +15,10 @@ export type BuildAssemblyState = "built" | "reused" | "not_run";
  */
 export interface BuildInput {
   /**
+   * The saved version to build, such as 0.1.0
+   */
+  version: string;
+  /**
    * The parts to build, at least one and at most 5,000, each once; absent builds every part of the record
    *
    * @minItems 1
@@ -40,6 +44,14 @@ export interface BuildPayload {
    * The parent build job, which names the staged build's folder
    */
   job_id: string;
+  /**
+   * The saved version the build read
+   */
+  version: string;
+  /**
+   * The version's commit, the build's identity: the commit the job materialised its source from
+   */
+  version_commit: string;
   /**
    * One row per requested part, at most 5,000
    *

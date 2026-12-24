@@ -12,13 +12,13 @@ O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``env`` family
 (``env.doctor``), the ``evidence`` family (``evidence.assess`` and ``evidence.digest``), the ``flow`` family
-(``flow.guide``), the ``machine`` family (``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``),
-the ``project`` family (``project.open``), the ``provider`` family (``provider.cli``), the ``recheck`` family
-(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.approve_decision``, ``record.edit``,
-``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``), the
-``sdk`` family (``sdk.describe``), the ``version`` family (``version.diff``, ``version.list``, ``version.parts``,
-``version.restore``, ``version.save``, ``version.seal`` and
-``version.verify``) and the ``write`` family (``write.replay``) run."""
+(``flow.guide``), the ``jobs`` family (``jobs.cancel``, ``jobs.result`` and ``jobs.status``), the ``machine`` family
+(``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``), the ``project`` family (``project.open``),
+the ``provider`` family (``provider.cli``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the
+``record`` family (``record.approve_decision``, ``record.edit``, ``record.read``, ``record.validate`` and
+``record.write_decision``), the ``result`` family (``result.retrieve``), the ``sdk`` family (``sdk.describe``), the
+``version`` family (``version.diff``, ``version.list``, ``version.parts``, ``version.restore``, ``version.save``,
+``version.seal`` and ``version.verify``) and the ``write`` family (``write.replay``) run."""
 
 from __future__ import annotations
 
@@ -86,6 +86,10 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     # decision cases run on a v8 project in packages/benchhand-core/tests/project/test_decision_write.py.
     "record.approve_decision": ExpectedOutcome("error", ("decision.no_project",)),
     "record.write_decision": ExpectedOutcome("error", ("decision.no_project",)),
+    # The debug entry runs no job service, so each jobs tool says so before it reads anything, whatever is damaged.
+    "jobs.cancel": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
+    "jobs.result": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
+    "jobs.status": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
     # The F6 seed tree seals no version, so both evidence tools fail closed before they read a damaged file.
     "evidence.assess": ExpectedOutcome("error", ("evidence.version_unknown",)),
     "evidence.digest": ExpectedOutcome("error", ("evidence.version_unknown",)),
@@ -391,6 +395,7 @@ def test_only_the_built_non_admin_families_run_on_debug_today(
         "env": ("env.doctor",),
         "evidence": ("evidence.assess", "evidence.digest"),
         "flow": ("flow.guide",),
+        "jobs": ("jobs.cancel", "jobs.result", "jobs.status"),
         "machine": ("machine.edit", "machine.list", "machine.new", "machine.show"),
         "project": ("project.open",),
         "provider": ("provider.cli",),
