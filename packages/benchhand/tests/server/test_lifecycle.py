@@ -5,8 +5,9 @@
 """``benchhand mcp``'s shutdown in process (spec 014, FR-006; research R11; bead bhn-q4i2r; PR #1203 review r1, P2):
 the exit deadline's arithmetic on a clock the test controls, and the job port's part in the shutdown, over a real
 ``SessionJobs`` and ``JobThread`` whose job service is a stand-in that records its close. A ``jobs.status`` queued on
-the job thread goes through the shipped chain, and a reply still being written goes through ``serve()`` itself (PR
-#1227 review r1, P1; bead bhn-3ca0.speckit.implement.8).
+the job thread goes through the shipped chain, and a reply still being flushed, and a protocol-error reply still being
+written at the end of input, go through ``serve()`` itself (PR #1227 review r1, P1, and its delta review; bead
+bhn-3ca0.speckit.implement.8).
 
 The shutdown thread reads its clock each time it looks at the in-flight count and at cleanup, so
 :meth:`Clock.looked` is the barrier that it has seen the clock's current instant. No assertion rests on how long
@@ -37,6 +38,7 @@ from benchhand.flags import file_provider
 from benchhand.server.jobs_port import SessionJobs
 from benchhand.server.lifecycle import END_SIGNALS, STOP_ALLOWANCE_S, Lifecycle
 from benchhand.server.serve import SHUTDOWN_GRACE, serve
+from benchhand.server.stdio import PENDING_REFUSALS
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
@@ -53,6 +55,7 @@ from benchhand_core.middleware import (
     build_chain,
 )
 from benchhand_core.middleware.descriptors import defined_flags
+from mcp_types import PARSE_ERROR
 from wait_support import wait_until
 
 WAIT_S = 30.0
@@ -419,24 +422,30 @@ def test_a_service_whose_open_ends_after_intake_stopped_runs_no_operation_and_cl
 
 
 class HeldStdout:
-    """The server's stdout, an ``anyio.AsyncFile`` as ``serve()`` takes it: each line it writes goes to ``lines``, and
-    ``written`` in ``events``. Once ``hold`` is set, the next write holds until ``release``, with ``holding`` set."""
+    """The server's stdout, an ``anyio.AsyncFile`` as ``serve()`` takes it: each line it writes reaches ``lines`` only
+    once it is flushed. Once ``hold`` is set, the next line written is ``written`` in ``events``, and its flush holds
+    until ``release``, with ``holding`` set, then is ``flushed`` in ``events``."""
 
     def __init__(self, events: list[str]) -> None:
         self.lines: queue.Queue[dict[str, Any]] = queue.Queue()
         self.hold, self.holding, self.release = threading.Event(), threading.Event(), threading.Event()
         self._events = events
+        self._unflushed: list[dict[str, Any]] = []
 
     async def write(self, text: str) -> None:
+        self._unflushed.append(json.loads(text))
+        if self.hold.is_set():
+            self._events.append("written")
+
+    async def flush(self) -> None:
         if self.hold.is_set():
             self.hold.clear()
             self.holding.set()
             await anyio.to_thread.run_sync(self.release.wait, GATE_S)
-            self._events.append("written")
-        self.lines.put(json.loads(text))
-
-    async def flush(self) -> None:
-        return None
+            self._events.append("flushed")
+        lines, self._unflushed = self._unflushed, []
+        for line in lines:
+            self.lines.put(line)
 
 
 @dataclass
@@ -451,22 +460,46 @@ class Served:
     lifecycle: Lifecycle
     stdin: BinaryIO
     thread: Outcome
+    cleanup: Cleanup
 
     def send(self, message: dict[str, Any]) -> None:
-        self.stdin.write(json.dumps(message).encode() + b"\n")
+        self.send_line(json.dumps(message).encode())
+
+    def send_line(self, line: bytes) -> None:
+        self.stdin.write(line + b"\n")
         self.stdin.flush()
 
     def reply(self) -> dict[str, Any]:
         return self.stdout.lines.get(timeout=WAIT_S)
 
 
-def _clocked(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> list[Lifecycle]:
-    """Each ``Lifecycle`` ``serve()`` makes, on ``clock``."""
+class Cleanup:
+    """Holds each of ``serve()``'s cleanup steps before it runs, once ``hold`` is set, until ``release``; each step
+    that started is named in ``entered``."""
+
+    def __init__(self) -> None:
+        self.hold, self.release = threading.Event(), threading.Event()
+        self.entered: queue.Queue[str] = queue.Queue()
+
+    def gated(self, name: str, step: Callable[[], None]) -> tuple[str, Callable[[], None]]:
+        def held() -> None:
+            self.entered.put(name)
+            if self.hold.is_set():
+                assert self.release.wait(GATE_S), "the test never released the cleanup"
+            step()
+
+        return name, held
+
+
+def _clocked(monkeypatch: pytest.MonkeyPatch, clock: Clock, cleanup: Cleanup) -> list[Lifecycle]:
+    """Each ``Lifecycle`` ``serve()`` makes, on ``clock``, with its cleanup steps gated by ``cleanup``."""
     made: list[Lifecycle] = []
 
     class Clocked(Lifecycle):
-        def __init__(self, *arguments: Any, **keywords: Any) -> None:
-            super().__init__(*arguments, **keywords, clock=clock)
+        def __init__(
+            self, grace_s: float, steps: list[tuple[str, Callable[[], None]]], **keywords: Any
+        ) -> None:
+            super().__init__(grace_s, [cleanup.gated(*step) for step in steps], **keywords, clock=clock)
             made.append(self)
 
     monkeypatch.setattr(serve_module, "Lifecycle", Clocked)
@@ -489,14 +522,14 @@ def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
     )
     edge = build_edge(None, host, server=True)
     events: list[str] = []
-    clock, exit_, stdout = Clock(), Exit(events), HeldStdout(events)
-    made = _clocked(monkeypatch, clock)
+    clock, exit_, stdout, cleanup = Clock(), Exit(events), HeldStdout(events), Cleanup()
+    made = _clocked(monkeypatch, clock, cleanup)
     in_read, in_write = os.pipe()
     stdin = os.fdopen(in_write, "wb")
     thread = _started(lambda: serve(edge, stdin=os.fdopen(in_read, "rb"), stdout=stdout, exit=exit_))  # type: ignore[arg-type]
     try:
         wait_until(lambda: bool(made), WAIT_S, what="the server to make its lifecycle")
-        server = Served(edge, stdout, exit_, clock, made[0], stdin, thread)
+        server = Served(edge, stdout, exit_, clock, made[0], stdin, thread, cleanup)
         server.send(
             {
                 "jsonrpc": "2.0",
@@ -514,6 +547,7 @@ def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
         yield server
     finally:
         stdout.release.set()
+        cleanup.release.set()
         with contextlib.suppress(OSError):
             stdin.close()
         thread.join(WAIT_S)
@@ -521,7 +555,7 @@ def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
 
 
 def _held_reply(server: Served) -> None:
-    """Call ``flow.guide``, whose body answers at once, and wait until its reply's write holds."""
+    """Call ``flow.guide``, whose body answers at once, and wait until its reply is written and its flush holds."""
     server.stdout.hold.set()
     server.send(
         {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "flow.guide", "arguments": {}}}
@@ -529,40 +563,106 @@ def _held_reply(server: Served) -> None:
     assert server.stdout.holding.wait(WAIT_S), "the reply was never written"
 
 
-def test_a_call_whose_reply_is_still_being_written_holds_the_shutdown_and_the_exit_follows_the_reply(
+def test_a_call_whose_reply_is_still_being_flushed_holds_the_shutdown_and_the_exit_follows_the_flush(
     served: Served,
 ) -> None:
-    """The body answered, and its reply's write holds: the call still counts in flight. The client's input ends,
-    and the shutdown waits on that call through its grace, with no cleanup and no exit; once the write ends the
-    reply is on the wire, and the exit comes after it."""
+    """PR #1227 review r1 (P1), delta review (P0): the body answered, and its reply was written but its flush
+    holds: the call still counts in flight. The client's input ends, and the shutdown waits on that call through
+    its grace, with no cleanup and no exit; once the flush ends the reply is on the wire, and the exit comes after
+    it."""
     _held_reply(served)
     assert served.lifecycle.in_flight == ("flow.guide",)
 
     served.stdin.close()
     served.clock.looked()
-    exited_early = served.exit.called.is_set()
+    early = (served.exit.called.is_set(), served.cleanup.entered.qsize())
     served.stdout.release.set()
     reply = served.reply()
     assert served.exit.called.wait(WAIT_S)
 
-    assert not exited_early
+    assert early == (False, 0)
     assert (reply["id"], reply["result"]["structuredContent"]["status"]) == (1, "ok")
-    assert served.exit.events == ["written", "exit"]
+    assert served.exit.events == ["written", "flushed", "exit"]
     assert served.exit.statuses == [0]
 
 
-def test_a_reply_still_being_written_at_the_exit_deadline_doesnt_hold_the_exit(served: Served) -> None:
-    """The reply's write holds past the grace: cleanup starts at ``T`` plus the grace, and the exit comes while the
-    write still holds, by the exit deadline."""
+def test_at_the_exit_deadline_a_held_flush_and_a_held_cleanup_dont_hold_the_exit(served: Served) -> None:
+    """Delta review (P0): the reply's flush holds past the grace, and so does cleanup, which starts at ``T`` plus
+    the grace. Just before the exit deadline, ``T`` plus the grace plus the stop allowance, there is no exit; at
+    the deadline the exit comes with the flush and cleanup both still held."""
     grace = served.edge.limits.values[SHUTDOWN_GRACE].value
+    served.cleanup.hold.set()
     _held_reply(served)
 
     served.stdin.close()
     served.clock.looked()
     served.clock.advance(grace)
+    first_step = served.cleanup.entered.get(timeout=WAIT_S)
+    served.clock.advance(STOP_ALLOWANCE_S - 0.5)
+    served.clock.looked()
+    exited_early = served.exit.called.is_set()
+    served.clock.advance(0.5)
     assert served.exit.called.wait(WAIT_S)
 
+    assert first_step in ("job service", "provider")
+    assert not exited_early
     assert served.lifecycle.exit_deadline == T + grace + STOP_ALLOWANCE_S
     assert not served.stdout.release.is_set()
-    assert served.exit.events == ["exit"]
+    assert not served.cleanup.release.is_set()
+    assert served.exit.events == ["written", "exit"]
     assert served.exit.statuses == [0]
+
+
+def test_a_protocol_error_whose_write_holds_doesnt_keep_the_end_of_input_from_starting_shutdown(
+    served: Served,
+) -> None:
+    """Delta review (P0): a line that isn't JSON gets ``-32700``, and that reply's write holds; the client then
+    closes its input. The reader handed the refusal off and read on, so it reads the end of input and shutdown
+    starts, its exit deadline fixed, while the refusal still holds; once released, the refusal reaches the client."""
+    served.stdout.hold.set()
+    served.send_line(b"not json")
+    assert served.stdout.holding.wait(WAIT_S), "the refusal was never written"
+
+    served.stdin.close()
+    wait_until(
+        lambda: served.lifecycle.exit_deadline is not None, WAIT_S, what="the end of input to start shutdown"
+    )
+    unanswered_at_the_start = served.stdout.lines.empty()
+    served.stdout.release.set()
+    refusal = served.reply()
+
+    assert unanswered_at_the_start
+    assert (
+        served.lifecycle.exit_deadline
+        == T + served.edge.limits.values[SHUTDOWN_GRACE].value + STOP_ALLOWANCE_S
+    )
+    assert (refusal.get("id"), refusal["error"]["code"]) == (None, PARSE_ERROR)
+
+
+def test_refusals_past_the_pending_bound_are_dropped_and_the_end_of_input_still_starts_shutdown(
+    served: Served,
+) -> None:
+    """Delta review (P0): the first refusal's write holds, and the client sends ``PENDING_REFUSALS`` plus one more
+    lines that aren't JSON, then closes its input. The reader keeps ``PENDING_REFUSALS`` of them waiting, drops the
+    last, and reads on to the end of input, so shutdown starts while the first still holds. Once released, the
+    client gets the first refusal and the ones kept, and no other."""
+    served.stdout.hold.set()
+    served.send_line(b"not json")
+    assert served.stdout.holding.wait(WAIT_S), "the refusal was never written"
+    for _ in range(PENDING_REFUSALS + 1):
+        served.send_line(b"not json")
+
+    served.stdin.close()
+    wait_until(
+        lambda: served.lifecycle.exit_deadline is not None, WAIT_S, what="the end of input to start shutdown"
+    )
+    served.stdout.release.set()
+    served.thread.join(WAIT_S)
+    refusals: list[dict[str, Any]] = []
+    while not served.stdout.lines.empty():
+        refusals.append(served.stdout.lines.get_nowait())
+
+    assert not served.thread.is_alive()
+    assert [(each.get("id"), each["error"]["code"]) for each in refusals] == [(None, PARSE_ERROR)] * (
+        PENDING_REFUSALS + 1
+    )

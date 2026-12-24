@@ -37,7 +37,10 @@ on the wire.
   input, during a discard or not, ends the read stream, which starts shutdown. The reader drops each raw line once
   it is decoded, before it sends anything or reads again.
 - **Protocol errors.** A line whose envelope isn't JSON gets ``-32700``; then a ``tools/call`` whose ``name`` isn't
-  a string gets ``-32602``; JSON that isn't a JSON-RPC message gets ``-32600`` (FR-057).
+  a string gets ``-32602``; JSON that isn't a JSON-RPC message gets ``-32600`` (FR-057). The reader hands each such
+  refusal to a writer of its own and reads on, never waiting for its write, so a stdout nobody reads can't keep it
+  from reading end of input and starting shutdown. At most ``PENDING_REFUSALS`` wait to be written; past that the
+  reader drops the refusal rather than stop reading or hold more, and says so once on stderr.
 
 FR-016's re-serialised bytes apply only where a transport keeps none: none over stdio."""
 
@@ -53,6 +56,7 @@ from typing import BinaryIO, TextIO
 
 import anyio
 import anyio.to_thread
+from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from mcp.server.stdio import _claim_fd, _open_stdin_diversion, _open_stdout_diversion, _UnownedTextWrapper
 from mcp.shared._context_streams import create_context_streams
 from mcp.shared._stream_protocols import ReadStream, WriteStream
@@ -79,6 +83,8 @@ TOOLS_CALL = "tools/call"
 CANCELLED = "notifications/cancelled"
 REQUEST_TOO_LARGE = "server.request_too_large"
 """The ``data.code`` of the refusal of a request over the bound (FR-038)."""
+PENDING_REFUSALS = 16
+"""How many protocol-error refusals wait at most to be written, the reader reading on meanwhile."""
 PLACEHOLDER = b"{}"
 """What the SDK sees as a ``tools/call``'s ``arguments``, and the slice of a call that sent none (FR-015)."""
 
@@ -471,19 +477,21 @@ class _Wire:
 
 
 class _Reader:
-    """Reads ``source`` one bounded line at a time and hands each message to ``incoming``."""
+    """Reads ``source`` one bounded line at a time and hands each message to ``incoming``, and each refusal of a line
+    to ``refusals``, without waiting for its write."""
 
     def __init__(
         self,
         source: BinaryIO,
         max_request_bytes: int,
-        replies: _Wire,
+        refusals: MemoryObjectSendStream[SessionMessage],
         in_flight: InFlightRequests,
         diagnostics: TextIO,
     ) -> None:
         self._source = source
         self._bound = max_request_bytes
-        self._replies = replies
+        self._refusals = refusals
+        self._dropped = False
         self._in_flight = in_flight
         self._diagnostics = diagnostics
 
@@ -512,7 +520,7 @@ class _Reader:
         return True
 
     async def run(self, incoming: WriteStream[SessionMessage | Exception]) -> None:
-        async with incoming:
+        async with incoming, self._refusals:
             while (
                 read := await anyio.to_thread.run_sync(self._read_line, abandon_on_cancel=True)
             ) is not None:
@@ -524,10 +532,24 @@ class _Reader:
                 if isinstance(message, SessionMessage):
                     await incoming.send(message)
                 elif message is not None:
-                    await self._replies.send(SessionMessage(message))
+                    self._refuse(message)
                 del message
                 if ended:
                     return
+
+    def _refuse(self, refusal: JSONRPCError) -> None:
+        """Hand ``refusal`` to its writer, or drop it when ``PENDING_REFUSALS`` wait already: the first drop of the
+        connection writes one stderr line."""
+        try:
+            self._refusals.send_nowait(SessionMessage(refusal))
+        except anyio.WouldBlock:
+            if not self._dropped:
+                self._dropped = True
+                print(
+                    f"benchhand: dropped a protocol-error reply: {PENDING_REFUSALS} wait for stdout to be read",
+                    file=self._diagnostics,
+                    flush=True,
+                )
 
     def _over_bound(self, prefix: bytes) -> JSONRPCError | None:
         """The refusal of an over-bound line, when its prefix shows its id."""
@@ -605,6 +627,13 @@ async def _relay(outgoing: ReadStream[SessionMessage], wire: _Wire, in_flight: I
                     answered.settle()
 
 
+async def _write_refusals(refusals: MemoryObjectReceiveStream[SessionMessage], wire: _Wire) -> None:
+    """Write each refusal the reader handed over. A refusal answers no request the server admitted, so it ends none."""
+    async with refusals:
+        async for item in refusals:
+            await wire.send(item)
+
+
 @asynccontextmanager
 async def bounded_stdio_server(
     max_request_bytes: int,
@@ -632,8 +661,9 @@ async def bounded_stdio_server(
             stdout = anyio.wrap_file(_UnownedTextWrapper(buffer, encoding="utf-8"))
         incoming_writer, incoming = create_context_streams[SessionMessage | Exception](0)
         outgoing, outgoing_reader = create_context_streams[SessionMessage](0)
+        refusals, refusals_reader = anyio.create_memory_object_stream[SessionMessage](PENDING_REFUSALS)
         wire = _Wire(stdout)
-        reader = _Reader(stdin, max_request_bytes, wire, requests, diagnostics or sys.stderr)
+        reader = _Reader(stdin, max_request_bytes, refusals, requests, diagnostics or sys.stderr)
         async with anyio.create_task_group() as group:
             reading = anyio.CancelScope()
 
@@ -645,6 +675,7 @@ async def bounded_stdio_server(
 
             group.start_soon(read)
             group.start_soon(_relay, outgoing_reader, wire, requests)
+            group.start_soon(_write_refusals, refusals_reader, wire)
             try:
                 yield incoming, outgoing
             finally:
