@@ -22,8 +22,9 @@ An open that succeeds hands the versions it queued (``Opened.queued``, design-v8
 ``QueuedBuilds`` once the open returned, so after the project lock is released: the server starts a ``model.build``
 job of each. A run of one command dispatches nothing.
 
-STUB(bhn-5c5i7): ``read_only`` is the calling client's sandbox state, which the MCP server's client profiles give
-(spec 014, FR-029); ``benchhand mcp`` (M1.7) doesn't read them yet, so it is false."""
+``read_only`` is the calling client's sandbox state, which the run's ``ClientState`` gives: for ``benchhand mcp``
+the profile of the client that made the call (spec 014, FR-029), and false for a run of one command. It is reported,
+never enforced: a write tool isn't refused for it."""
 
 from __future__ import annotations
 
@@ -40,7 +41,9 @@ from benchhand_core.middleware import (
     BindRefused,
     BoundProject,
     CallState,
+    ClientState,
     Envelope,
+    NoClientState,
     NoQueuedBuilds,
     ProjectBinding,
     ProjectSession,
@@ -91,16 +94,16 @@ def needs_user(arguments: dict[str, object]) -> bool:
     return bool(arguments.get("init") or arguments.get("adopt_repository"))
 
 
-def _payload(binding: ProjectBinding | None, opened: Opened | None) -> Envelope:
+def _payload(binding: ProjectBinding | None, opened: Opened | None, *, read_only: bool) -> Envelope:
     if binding is None or opened is None:
-        payload = ProjectOpenPayload(read_only=False)
+        payload = ProjectOpenPayload(read_only=read_only)
     else:
         payload = ProjectOpenPayload.model_validate(
             {
                 "root": str(binding.root),
                 "source": binding.source,
                 "project_id": opened.project_id,
-                "read_only": False,
+                "read_only": read_only,
             }
         )
     findings = [] if opened is None else list(opened.findings)
@@ -114,12 +117,12 @@ def _payload(binding: ProjectBinding | None, opened: Opened | None) -> Envelope:
 
 
 def _folder(
-    arguments: ProjectOpenInput, session: ProjectSession, binding: ProjectBinding | None
+    arguments: ProjectOpenInput, session: ProjectSession, binding: ProjectBinding | None, *, read_only: bool
 ) -> Path | Envelope:
     """The folder the call opens: the one it names, or the one ``binding``, the session's, binds; or the envelope
     of a call that opens none."""
     if arguments.folder is None:
-        return _payload(None, None) if binding is None else binding.root
+        return _payload(None, None, read_only=read_only) if binding is None else binding.root
     folder = Path(os.path.realpath(arguments.folder))
     if binding is not None and folder != binding.root:
         return _session_bound(_BOUND_MESSAGE)
@@ -128,17 +131,21 @@ def _folder(
     return folder
 
 
-def project_open_body(session: ProjectSession, builds: QueuedBuilds | None = None) -> ToolBody:
+def project_open_body(
+    session: ProjectSession, builds: QueuedBuilds | None = None, client: ClientState | None = None
+) -> ToolBody:
     """The body of ``project.open`` over the session's project binding ``session``, handing the versions an open
-    queued to ``builds``."""
+    queued to ``builds`` and reporting the calling client's sandbox state from ``client``."""
     runner = builds if builds is not None else NoQueuedBuilds()
+    caller = client if client is not None else NoClientState()
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
         if not isinstance(arguments, ProjectOpenInput):
             raise TypeError("project.open runs only on its validated arguments")
+        read_only = caller.read_only()
         bound = session.binding()
-        folder = _folder(arguments, session, bound)
+        folder = _folder(arguments, session, bound, read_only=read_only)
         if isinstance(folder, Envelope):
             return folder
         opened = open_project(
@@ -152,7 +159,7 @@ def project_open_body(session: ProjectSession, builds: QueuedBuilds | None = Non
             return binding
         if opened.queued:
             runner.dispatch(call.context, opened.folder, opened.queued)
-        return _payload(binding, opened)
+        return _payload(binding, opened, read_only=read_only)
 
     return body
 

@@ -11,6 +11,8 @@ like the run's configuration. The edge's state stays out of ``CallContext``, who
   journal connection, so an SQLite connection is never used outside the thread that opened it (research R4).
 - ``QueuedBuilds``: the runner of the versions Open queues (design-v8.7 §5 Open step 5). ``project.open`` hands it
   the queue once the open has released the project lock, and it starts a ``model.build`` job for each version.
+- ``ClientState``: what the calling client's host reports, its read-only sandbox, which ``project.open`` reports
+  (spec 014, FR-029). The server reads it from the profile of the client that makes each call.
 
 ``OneShotSession`` and ``NoJobService`` serve a run of one command, the command line's and ``debug call``'s
 (spec 014, FR-019). That run's project is the one resolved at start, nothing binds after it, and no job thread
@@ -156,11 +158,15 @@ class ServerSession:
         with self._lock:
             return self._binding
 
-    def bind(self, folder: Path, project: BoundProject | None = None) -> ProjectBinding:
+    def bind(
+        self, folder: Path, project: BoundProject | None = None, *, source: str = "project_open"
+    ) -> ProjectBinding:
+        """``ProjectSession.bind``; an unbound session's new binding records ``source``, what bound it: ``project_open``
+        for ``project.open``, ``root`` or ``working_directory`` for the server's root discovery (FR-026)."""
         root = Path(os.path.realpath(folder))
         with self._lock:
             if self._binding is None:
-                self._binding = ProjectBinding(root, "project_open", project)
+                self._binding = ProjectBinding(root, source, project)
             elif self._binding.root != root:
                 raise BindRefused(self._binding)
             elif self._binding.project is None and project is not None:
@@ -175,6 +181,22 @@ class ServerSession:
     def v8_layout(self) -> bool:
         """True: the server binds only a v8 project, at start or through the v8 ``project.open``."""
         return True
+
+
+class ClientState(Protocol):
+    """What the calling client's host reports about the client (spec 014, FR-008, FR-029): read per call, so one
+    client's state never reaches another client's call."""
+
+    def read_only(self) -> bool:
+        """Whether the calling client's host reports a read-only sandbox for it. Reported, never enforced."""
+        ...
+
+
+class NoClientState:
+    """The client state of a run of one command: no host reports a sandbox, so it is never read-only."""
+
+    def read_only(self) -> bool:
+        return False
 
 
 class QueuedBuilds(Protocol):

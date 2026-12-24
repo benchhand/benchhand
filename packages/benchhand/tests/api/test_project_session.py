@@ -1,0 +1,395 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``benchhand mcp``'s session and its project (spec 014, FR-008, FR-025, FR-026, FR-029, FR-055; research R8; bead
+bhn-5c5i7).
+
+Each test builds the edge as ``main()`` does for ``benchhand mcp`` (``build_edge(server=True)``) and runs ``serve()``
+on two pipes on a thread of its own, with a scripted client that may advertise ``roots`` and answers the server's
+``roots/list`` request with the roots it was given, after a delay when told. The projects are copies of
+``tests/fixtures/lamp-fdm``, the v8 layout. ``--project`` without a record is a start error in
+``test_server_stdio.py``'s ``test_a_project_option_without_a_benchhand_toml_is_a_start_error``."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import queue
+import re
+import shutil
+import threading
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+from benchhand.cli.edge import Edge, build_edge
+from benchhand.server.serve import serve
+from benchhand_core.middleware import Surface
+from test_server_stdio import LAMP_FDM, WAIT_S, host
+
+ROOTS = {"roots": {"listChanged": True}}
+READ_ONLY_SANDBOX = {"experimental": {"codex/sandbox-state": {"sandboxPolicy": {"type": "read-only"}}}}
+MODERN = "2026-07-28"
+
+
+@dataclass
+class Script:
+    """What the client advertises at ``initialize`` and how it answers ``roots/list``: the root URIs of each answer
+    in turn (the last repeats), after ``delay_s``."""
+
+    capabilities: dict[str, Any] = field(default_factory=dict)
+    answers: list[list[str]] = field(default_factory=list)
+    delay_s: float = 0.0
+    asked: int = 0
+
+
+class RootsClient:
+    """``serve()`` on two pipes, and a client that answers the server's ``roots/list`` by ``script``."""
+
+    def __init__(self, edge: Edge, script: Script, *, initialize: bool = True) -> None:
+        self.edge = edge
+        self.script = script
+        self.exit: int | None = None
+        self._replies: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._lock = threading.Lock()
+        self._next = 0
+        in_read, in_write = os.pipe()
+        out_read, out_write = os.pipe()
+        self._to_server = os.fdopen(in_write, "wb")
+        self._from_server = os.fdopen(out_read, "rb")
+        self._server = threading.Thread(
+            target=self._serve, args=(os.fdopen(in_read, "rb"), os.fdopen(out_write, "wb")), daemon=True
+        )
+        self._server.start()
+        threading.Thread(target=self._read, daemon=True).start()
+        if initialize:
+            params = {
+                "protocolVersion": "2025-06-18",
+                "capabilities": script.capabilities,
+                "clientInfo": {"name": "test", "version": "0"},
+            }
+            self.request("initialize", params)
+            self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def _serve(self, stdin: Any, stdout: Any) -> None:
+        sink = io.TextIOWrapper(stdout, encoding="utf-8")
+        try:
+            self.exit = serve(self.edge, stdin=stdin, stdout=anyio.wrap_file(sink))
+        finally:
+            sink.close()
+
+    def _read(self) -> None:
+        while line := self._from_server.readline():
+            message = json.loads(line)
+            if message.get("method") == "roots/list":
+                threading.Thread(target=self._answer, args=(message["id"],), daemon=True).start()
+            elif "id" in message:
+                self._replies.put(message)
+
+    def _answer(self, request_id: object) -> None:
+        answers = self.script.answers
+        uris = answers[min(self.script.asked, len(answers) - 1)] if answers else []
+        self.script.asked += 1
+        time.sleep(self.script.delay_s)
+        self.send({"jsonrpc": "2.0", "id": request_id, "result": {"roots": [{"uri": uri} for uri in uris]}})
+
+    def send(self, message: dict[str, Any]) -> None:
+        with self._lock:
+            self._to_server.write(json.dumps(message).encode() + b"\n")
+            self._to_server.flush()
+
+    def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._next += 1
+            number = self._next
+        self.send({"jsonrpc": "2.0", "id": number, "method": method, "params": params})
+        reply = self._replies.get(timeout=WAIT_S)
+        assert reply["id"] == number, reply
+        return reply
+
+    def call(
+        self, tool: str, arguments: dict[str, Any], meta: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"name": tool, "arguments": arguments}
+        if meta is not None:
+            params["_meta"] = meta
+        reply = self.request("tools/call", params)
+        assert "result" in reply, reply
+        return reply["result"]["structuredContent"]
+
+    def end_input(self) -> int | None:
+        self._to_server.close()
+        self._server.join(WAIT_S)
+        assert not self._server.is_alive(), "the server kept serving after end of input"
+        return self.exit
+
+
+@pytest.fixture
+def clients() -> Iterator[list[RootsClient]]:
+    started: list[RootsClient] = []
+    yield started
+    for client in started:
+        if client.exit is None:
+            client.end_input()
+        client.edge.close()
+
+
+def _lamp(tmp_path: Path, name: str) -> Path:
+    copy = tmp_path / name
+    shutil.copytree(LAMP_FDM, copy)
+    return copy.resolve()
+
+
+def _empty(tmp_path: Path, name: str) -> Path:
+    folder = tmp_path / name
+    folder.mkdir()
+    return folder.resolve()
+
+
+def _start(
+    clients: list[RootsClient],
+    tmp_path: Path,
+    cwd: Path,
+    script: Script | None = None,
+    *,
+    options: dict[str, Any] | None = None,
+) -> RootsClient:
+    """A client of a server started in ``cwd``; ``options`` may give ``given``, the ``--project`` folder, and
+    ``initialize``, False for a client that sends no ``initialize``."""
+    found = options or {}
+    edge = build_edge(found.get("given"), host(cwd, tmp_path), server=True)
+    client = RootsClient(edge, script or Script(), initialize=found.get("initialize", True))
+    clients.append(client)
+    return client
+
+
+def _opened(client: RootsClient) -> tuple[str | None, str | None]:
+    """The root and source ``project.open`` with no folder reports, opening the bound lamp copy with ``init``, since
+    it holds no project id yet."""
+    envelope = client.call("project.open", {"init": True})
+    assert envelope["status"] == "ok", envelope
+    payload = envelope["payload"]
+    return payload.get("root"), payload.get("source")
+
+
+def test_the_project_option_binds_at_start_as_option(tmp_path: Path, clients: list[RootsClient]) -> None:
+    lamp = _lamp(tmp_path, "lamp")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), options={"given": lamp})
+
+    assert _opened(client) == (str(lamp), "option")
+
+
+def test_the_one_root_that_holds_a_record_binds_as_root(tmp_path: Path, clients: list[RootsClient]) -> None:
+    lamp, empty = _lamp(tmp_path, "lamp"), _empty(tmp_path, "empty")
+    script = Script(ROOTS, [[empty.as_uri(), lamp.as_uri()]])
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), script)
+
+    assert _opened(client) == (str(lamp), "root")
+
+
+def test_the_working_directory_binds_when_no_root_holds_a_record(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    lamp = _lamp(tmp_path, "lamp")
+    script = Script(ROOTS, [[_empty(tmp_path, "empty").as_uri()]])
+    client = _start(clients, tmp_path, lamp, script)
+
+    assert _opened(client) == (str(lamp), "working_directory")
+
+
+def test_symlinked_project_option_binds_its_resolved_folder(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """Ported from the prototype's ``test_output_budget.py:116``: a symlinked root counts as its resolved form."""
+    lamp = _lamp(tmp_path, "lamp")
+    link = tmp_path / "link"
+    link.symlink_to(lamp)
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), options={"given": link})
+
+    assert _opened(client) == (str(lamp), "option")
+
+
+def test_a_late_root_before_the_deadline_outranks_a_working_directory_with_another_record(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """The root answers 0.3 s after ``initialized``, within the 2 s deadline; the first call, sent at once, waits
+    for it rather than binding the working directory."""
+    lamp, here = _lamp(tmp_path, "lamp"), _lamp(tmp_path, "here")
+    client = _start(clients, tmp_path, here, Script(ROOTS, [[lamp.as_uri()]], delay_s=0.3))
+
+    assert _opened(client) == (str(lamp), "root")
+
+
+def test_a_client_with_no_roots_capability_binds_the_working_directory(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    lamp = _lamp(tmp_path, "lamp")
+    client = _start(clients, tmp_path, lamp, Script({}, [[_lamp(tmp_path, "other").as_uri()]]))
+
+    assert _opened(client) == (str(lamp), "working_directory")
+    assert client.script.asked == 0
+
+
+def test_two_roots_with_records_and_neither_the_working_directory_bind_nothing(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    first, second = _lamp(tmp_path, "first"), _lamp(tmp_path, "second")
+    client = _start(
+        clients, tmp_path, _lamp(tmp_path, "here"), Script(ROOTS, [[first.as_uri(), second.as_uri()]])
+    )
+
+    assert _opened(client) == (None, None)
+    assert client.edge.session.binding() is None
+
+
+def test_of_two_roots_with_records_the_one_equal_to_the_working_directory_binds(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    here, other = _lamp(tmp_path, "here"), _lamp(tmp_path, "other")
+    client = _start(clients, tmp_path, here, Script(ROOTS, [[other.as_uri(), here.as_uri()]]))
+
+    assert _opened(client) == (str(here), "root")
+
+
+def test_a_client_advertising_a_read_only_sandbox_has_it_on_its_own_profile(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """Task review T7: one server per client on stdio, so each sees its own client's state only."""
+    sandboxed = _start(clients, tmp_path, _lamp(tmp_path, "sandboxed"), Script(READ_ONLY_SANDBOX))
+    plain = _start(clients, tmp_path, _lamp(tmp_path, "plain"), Script({}))
+
+    assert sandboxed.call("project.open", {"init": True})["payload"]["read_only"] is True
+    assert plain.call("project.open", {"init": True})["payload"]["read_only"] is False
+
+
+def _modern_meta(capabilities: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "io.modelcontextprotocol/protocolVersion": MODERN,
+        "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "0"},
+        "io.modelcontextprotocol/clientCapabilities": capabilities,
+    }
+
+
+def test_on_2026_07_28_each_request_carries_its_own_profile(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """FR-008: a profile from one request's metadata reaches that request only."""
+    client = _start(clients, tmp_path, _lamp(tmp_path, "lamp"), options={"initialize": False})
+
+    sandboxed = client.call("project.open", {"init": True}, _modern_meta(READ_ONLY_SANDBOX))
+    plain = client.call("project.open", {"init": True}, _modern_meta({}))
+
+    assert (sandboxed["payload"]["read_only"], plain["payload"]["read_only"]) == (True, False)
+
+
+def test_on_2026_07_28_discovery_starts_at_the_first_request(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """FR-026: no ``initialized`` comes, so nothing binds before the first request, which ends the discovery."""
+    lamp = _lamp(tmp_path, "lamp")
+    client = _start(clients, tmp_path, lamp, options={"initialize": False})
+    time.sleep(0.2)
+    before = client.edge.session.binding()
+
+    client.request("tools/list", {"_meta": _modern_meta(ROOTS)})
+
+    assert before is None
+    binding = client.edge.session.binding()
+    assert binding is not None
+    assert (binding.root, binding.source) == (lamp, "working_directory")
+
+
+def test_a_symlinked_root_binds_its_target(tmp_path: Path, clients: list[RootsClient]) -> None:
+    lamp = _lamp(tmp_path, "lamp")
+    link = tmp_path / "link"
+    link.symlink_to(lamp)
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[link.as_uri()]]))
+
+    assert _opened(client) == (str(lamp), "root")
+
+
+def test_a_product_file_that_links_outside_its_folder_is_refused(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    outside = _lamp(tmp_path, "outside")
+    linked = _empty(tmp_path, "linked")
+    (linked / "benchhand.toml").symlink_to(outside / "benchhand.toml")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[linked.as_uri()]]))
+
+    assert _opened(client) == (None, None)
+
+
+def test_a_product_file_that_is_a_fifo_is_refused_without_being_read(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """A read of the FIFO would block, with no writer, past the client's wait."""
+    fifo = _empty(tmp_path, "fifo")
+    os.mkfifo(fifo / "benchhand.toml")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[fifo.as_uri()]]))
+
+    assert _opened(client) == (None, None)
+
+
+def test_a_root_of_another_scheme_is_ignored(tmp_path: Path, clients: list[RootsClient]) -> None:
+    lamp = _lamp(tmp_path, "lamp")
+    remote = "https://example.invalid" + str(_lamp(tmp_path, "remote"))
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[remote, lamp.as_uri()]]))
+
+    assert _opened(client) == (str(lamp), "root")
+
+
+def test_no_client_root_sets_a_named_root(tmp_path: Path, clients: list[RootsClient]) -> None:
+    """FR-018, FR-055: a root only selects the project folder; the named roots stay the edge's."""
+    lamp = _lamp(tmp_path, "lamp")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[lamp.as_uri()]]))
+    before = client.edge.context(Surface.mcp)
+
+    assert _opened(client) == (str(lamp), "root")
+    after = client.edge.context(Surface.mcp)
+    assert (after.user_config_root, after.package_roots, after.provider_roots) == (
+        before.user_config_root,
+        before.package_roots,
+        before.provider_roots,
+    )
+
+
+def test_a_late_root_and_a_project_open_that_race_give_one_binding_that_stays(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """Security review S7: the first answer is ambiguous, so nothing binds; then a changed root list and a
+    ``project.open`` of another folder race. One wins, and the session keeps it."""
+    first, second, opened = _lamp(tmp_path, "first"), _lamp(tmp_path, "second"), _lamp(tmp_path, "opened")
+    script = Script(ROOTS, [[first.as_uri(), second.as_uri()], [first.as_uri()]])
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), script)
+    assert _opened(client) == (None, None)
+
+    client.send({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"})
+    raced = client.call("project.open", {"folder": str(opened), "init": True})
+    deadline = time.monotonic() + WAIT_S
+    while script.asked < 2 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.2)
+
+    binding = client.edge.session.binding()
+    assert binding is not None
+    if raced["status"] == "ok":
+        assert (binding.root, binding.source) == (opened, "project_open")
+    else:
+        assert [finding["code"] for finding in raced["findings"]] == ["project.session_bound"]
+        assert (binding.root, binding.source) == (first, "root")
+    assert _opened(client) == (str(binding.root), binding.source)
+
+
+def test_the_session_id_is_32_random_url_safe_bytes(tmp_path: Path, clients: list[RootsClient]) -> None:
+    """FR-025: 43 URL-safe characters, fresh for each server."""
+    work = _empty(tmp_path, "work")
+    ids = [_start(clients, tmp_path, work).edge.session_id for _ in range(2)]
+
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]{43}", each) for each in ids)
+    assert ids[0] != ids[1]
