@@ -474,7 +474,7 @@ class EnvironmentBuilder:
                 held_fds=() if call.lock_fd is None else (call.lock_fd,),
             )
         except OSError as error:
-            if command[0] == self.uv:
+            if command[0] == self.uv and not os.access(self.uv, os.X_OK):
                 raise EnvironmentBuildFailure(
                     f"this host's uv at {self.uv} can't be run ({error.strerror or error}), so the build can't start",
                     state="finished",
