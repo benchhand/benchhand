@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,12 @@ class ServerSession:
     def accepts(self, folder: Path) -> bool:
         return self.bound is None or self.bound.root == Path(os.path.realpath(folder))
 
+    @contextmanager
+    def reserved(self, folder: Path) -> Iterator[None]:
+        if not self.accepts(folder):
+            raise BindRefused(self.bound)
+        yield
+
     @property
     def v8_layout(self) -> bool:
         return True
@@ -112,6 +119,9 @@ class SessionSlot:
 
     def accepts(self, folder: Path) -> bool:
         return self.current.accepts(folder)
+
+    def reserved(self, folder: Path) -> AbstractContextManager[None]:
+        return self.current.reserved(folder)
 
     @property
     def v8_layout(self) -> bool:

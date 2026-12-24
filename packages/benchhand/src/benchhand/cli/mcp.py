@@ -6,12 +6,15 @@
 design-v8.7 §14, M1.7).
 
 ``main()`` builds this command's edge as the server's (``build_edge(server=True)``): its session is a
-``ServerSession`` bound at start to the ``--project`` folder, or else to the working directory, when it holds a
-``benchhand.toml``; otherwise unbound until ``project.open`` binds it. A ``--project`` folder that holds none is a
-start error, exit 2 (spec 014, FR-026). Then it hands over to ``benchhand.server.serve.serve``."""
+``ServerSession`` bound at start to the ``--project`` folder; otherwise unbound until the root discovery binds a
+client root or the working directory that holds a ``benchhand.toml``, or ``project.open`` binds it. A ``--project``
+folder that holds none is a start error, exit 2 (spec 014, FR-026). Then it hands over to
+``benchhand.server.serve.serve``, whose shutdown ends the process with ``os._exit`` once its cleanup ends or its exit
+deadline passes (spec 014, FR-006)."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -41,4 +44,4 @@ def mcp(ctx: typer.Context, project: ServerProjectOption = None, limit: LimitOpt
     edge.check_project_given(project)
     from benchhand.server.serve import serve  # noqa: PLC0415  (the SDK's server loads only for this command)
 
-    raise typer.Exit(serve(edge))
+    raise typer.Exit(serve(edge, exit=os._exit, signals=True))

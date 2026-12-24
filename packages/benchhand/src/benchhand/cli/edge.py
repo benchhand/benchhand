@@ -71,11 +71,13 @@ from benchhand_core.middleware import (
     CallState,
     Chain,
     ChainSlots,
+    ClientState,
     Envelope,
     InputModelMissing,
     InputOutsideRoots,
     JobServicePort,
     NamedRoot,
+    NoClientState,
     NoJobService,
     NoQueuedBuilds,
     OneShotSession,
@@ -113,6 +115,7 @@ from typer.core import TyperGroup
 
 from benchhand.cli.output import NO_PROVIDER, print_envelope
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
+from benchhand.server.caller import CallingClient, new_session_id
 from benchhand.server.jobs_port import BUILD_TOOL, ChainBuilds, ServerRuntime, SessionHosts, SessionJobs
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
@@ -319,6 +322,9 @@ class EdgeInputs:
     """For a server started with no project, the provider host of the project ``project.open`` binds, made once;
     None otherwise."""
     builds: QueuedBuilds = field(default_factory=NoQueuedBuilds)
+    client: ClientState = field(default_factory=NoClientState)
+    """What the calling client's host reports, which ``project.open`` gives as ``read_only``: for ``benchhand mcp``
+    the profile of the client that makes each call (spec 014, FR-029); never read-only for a command."""
     reserved_names: frozenset[str] = frozenset()
     """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
     manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
@@ -411,6 +417,9 @@ class Edge:
     runtime: ServerRuntime | None = None
     """``benchhand mcp``'s job thread, its provider host of a project bound after start and its build runner, which
     ``close`` ends; None for a command."""
+    working_directory: Path | None = None
+    """For ``benchhand mcp`` started with no ``--project``, the working directory, which binds once the client's
+    roots are known or unavailable and no root holds a record (spec 014, FR-026); None otherwise."""
 
     def close(self) -> None:
         """End what the run still holds: the server's job thread and later provider host, then the start's host."""
@@ -684,7 +693,7 @@ def resolve_server_project(given: Path | None, cwd: Path) -> Path | None:
         folder = (cwd / given if given is not None else cwd).resolve()
         marker = (folder / PROJECT_FILE).resolve()
         return folder if marker.is_relative_to(folder) and marker.is_file() else None
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):  # ValueError: a path that holds a NUL
         return None
 
 
@@ -694,8 +703,10 @@ def _session(
     """The run's project and session. A command's is resolved by ``design/`` and bound once at start; with ``v8``,
     for a command in ``V8_COMMANDS``, a folder with no ``design/`` is resolved on the v8 layout instead, and its
     session is a v8 one. The server's is resolved on the v8 layout and may bind later; a ``--project`` folder that
-    isn't a v8 project is a start error, ``EdgeFailed`` (FR-026). STUB(bhn-5c5i7): the client's roots aren't asked,
-    so the working directory binds at start. With ``server_rule``, for a command in ``SERVER_RULE_COMMANDS``, the
+    isn't a v8 project is a start error, ``EdgeFailed`` (FR-026). Without ``--project`` the server's session starts
+    unbound: the working directory binds only once the client's roots are known or unavailable
+    (``benchhand.server.session.RootsDiscovery``), because a client root outranks it. With ``server_rule``, for a
+    command in ``SERVER_RULE_COMMANDS``, the
     folder is resolved on the v8 layout alone, as the server resolves it, with a v8 session."""
     if not server and server_rule:
         project = resolve_server_project(given, host.cwd)
@@ -706,19 +717,18 @@ def _session(
             return project, _one_shot_session(project, given)
         project = resolve_server_project(given, host.cwd)
         return project, _one_shot_session(project, given, on_v8=project is not None)
+    if given is None:
+        return None, ServerSession()
     project = resolve_server_project(given, host.cwd)
     if project is None:
-        if given is not None:
-            raise EdgeFailed(
-                [finding_error(PROJECT_REQUIRED, PROJECT_FILE, SERVER_NO_PROJECT)], SERVER_NO_PROJECT
-            )
-        return None, ServerSession()
-    source = BindingSource.option if given is not None else BindingSource.working_directory
+        raise EdgeFailed(
+            [finding_error(PROJECT_REQUIRED, PROJECT_FILE, SERVER_NO_PROJECT)], SERVER_NO_PROJECT
+        )
     root = Path(os.path.realpath(project))
-    return project, ServerSession(ProjectBinding(root, source.value, _bound_project(root)))
+    return project, ServerSession(ProjectBinding(root, BindingSource.option.value, bound_project(root)))
 
 
-def _bound_project(root: Path) -> BoundProject | None:
+def bound_project(root: Path) -> BoundProject | None:
     """The project and worktree an earlier open recorded in ``root``, read with nothing written, which the server's
     session keeps from start; None when no open recorded it yet, or the folder can't be read now, and the first
     ``project.open`` records them."""
@@ -817,6 +827,7 @@ def build_edge(
         authorized=authorized,
         project_marker=PROJECT_FILE if v8 else f"{RECORD_FOLDER}/ folder",
         runtime=runtime,
+        **_server_fields(server, given, host),
     )
     if runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
         runtime.builds.chain = chain  # with model.build off, an open dispatches nothing
@@ -855,10 +866,18 @@ def _runtime_inputs(runtime: ServerRuntime | None, providers: ProviderHost | Non
     provider host, its maker of the bound project's host."""
     if runtime is None:
         return {}
-    found: dict[str, Any] = {"jobs": runtime.jobs, "builds": runtime.builds}
+    found: dict[str, Any] = {"jobs": runtime.jobs, "builds": runtime.builds, "client": CallingClient()}
     if providers is None:
         found["provider_hosts"] = runtime.hosts
     return found
+
+
+def _server_fields(server: bool, given: Path | None, host: Host) -> dict[str, Any]:
+    """The edge fields of ``benchhand mcp``: its session id of 32 random bytes (FR-025) and, with no ``--project``,
+    the working directory its root discovery may bind (FR-026)."""
+    if not server:
+        return {}
+    return {"session_id": new_session_id(), "working_directory": host.cwd if given is None else None}
 
 
 def _core_commands() -> frozenset[str]:

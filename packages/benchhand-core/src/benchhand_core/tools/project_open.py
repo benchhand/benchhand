@@ -7,6 +7,9 @@
 Without ``folder`` it opens the session's bound project, or reports that none is bound. With ``folder`` it opens
 that folder and binds the session to it when none is bound. A session holds one project: a folder other than the
 bound one is refused with ``project.session_bound`` before anything is opened, and the session keeps its project.
+The open holds the session's first binding for its folder from before its first write until it has bound
+(``ProjectSession.reserved``): a root the server's discovery binds meanwhile waits for it, and a folder that bound
+before the hold refuses the open with ``project.session_bound``, nothing written (spec 014, FR-026).
 
 :func:`~benchhand_core.project.open.open_project` does the opening. A refusal it gives with a call that goes on,
 ``project.not_found``'s ``init``, ``git.enclosing_repo``'s ``adopt_repository``, and the plain open of
@@ -15,15 +18,17 @@ action; every other one is ``error`` with its finding. A refused open writes not
 recovery and its own writes, ``write.conflict`` and ``write.recovered``, are the ok envelope's findings.
 
 A session that takes no binding after start, a run of one command, refuses another folder before anything is
-opened, as a bound session does. A refused open sets ``CallState.refused_folder``, so the call's audit entry and
-chain log go to the user state directory, never into the folder it refused.
+opened, as a bound session does. A refused open sets ``CallState.refused_folder``, a refused reservation's
+included, so the call's audit entry and chain log go to the user state directory, never into the folder it
+refused.
 
 An open that succeeds hands the versions it queued (``Opened.queued``, design-v8.7 §5 Open step 5) to the run's
 ``QueuedBuilds`` once the open returned, so after the project lock is released: the server starts a ``model.build``
 job of each. A run of one command dispatches nothing.
 
-STUB(bhn-5c5i7): ``read_only`` is the calling client's sandbox state, which the MCP server's client profiles give
-(spec 014, FR-029); ``benchhand mcp`` (M1.7) doesn't read them yet, so it is false."""
+``read_only`` is the calling client's sandbox state, which the run's ``ClientState`` gives: for ``benchhand mcp``
+the profile of the client that made the call (spec 014, FR-029), and false for a run of one command. It is reported,
+never enforced: a write tool isn't refused for it."""
 
 from __future__ import annotations
 
@@ -40,7 +45,9 @@ from benchhand_core.middleware import (
     BindRefused,
     BoundProject,
     CallState,
+    ClientState,
     Envelope,
+    NoClientState,
     NoQueuedBuilds,
     ProjectBinding,
     ProjectSession,
@@ -91,16 +98,16 @@ def needs_user(arguments: dict[str, object]) -> bool:
     return bool(arguments.get("init") or arguments.get("adopt_repository"))
 
 
-def _payload(binding: ProjectBinding | None, opened: Opened | None) -> Envelope:
+def _payload(binding: ProjectBinding | None, opened: Opened | None, *, read_only: bool) -> Envelope:
     if binding is None or opened is None:
-        payload = ProjectOpenPayload(read_only=False)
+        payload = ProjectOpenPayload(read_only=read_only)
     else:
         payload = ProjectOpenPayload.model_validate(
             {
                 "root": str(binding.root),
                 "source": binding.source,
                 "project_id": opened.project_id,
-                "read_only": False,
+                "read_only": read_only,
             }
         )
     findings = [] if opened is None else list(opened.findings)
@@ -114,12 +121,12 @@ def _payload(binding: ProjectBinding | None, opened: Opened | None) -> Envelope:
 
 
 def _folder(
-    arguments: ProjectOpenInput, session: ProjectSession, binding: ProjectBinding | None
+    arguments: ProjectOpenInput, session: ProjectSession, binding: ProjectBinding | None, *, read_only: bool
 ) -> Path | Envelope:
     """The folder the call opens: the one it names, or the one ``binding``, the session's, binds; or the envelope
     of a call that opens none."""
     if arguments.folder is None:
-        return _payload(None, None) if binding is None else binding.root
+        return _payload(None, None, read_only=read_only) if binding is None else binding.root
     folder = Path(os.path.realpath(arguments.folder))
     if binding is not None and folder != binding.root:
         return _session_bound(_BOUND_MESSAGE)
@@ -128,33 +135,72 @@ def _folder(
     return folder
 
 
-def project_open_body(session: ProjectSession, builds: QueuedBuilds | None = None) -> ToolBody:
+def project_open_body(
+    session: ProjectSession, builds: QueuedBuilds | None = None, client: ClientState | None = None
+) -> ToolBody:
     """The body of ``project.open`` over the session's project binding ``session``, handing the versions an open
-    queued to ``builds``."""
+    queued to ``builds`` and reporting the calling client's sandbox state from ``client``."""
     runner = builds if builds is not None else NoQueuedBuilds()
+    caller = client if client is not None else NoClientState()
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
         if not isinstance(arguments, ProjectOpenInput):
             raise TypeError("project.open runs only on its validated arguments")
+        read_only = caller.read_only()
         bound = session.binding()
-        folder = _folder(arguments, session, bound)
+        folder = _folder(arguments, session, bound, read_only=read_only)
         if isinstance(folder, Envelope):
+            if bound is None and arguments.folder is not None:  # a session that takes no folder refused it
+                call.refused_folder = Path(os.path.realpath(arguments.folder))
             return folder
-        opened = open_project(
-            folder, init=bool(arguments.init), adopt_repository=bool(arguments.adopt_repository)
-        )
-        if isinstance(opened, Refused):
-            call.refused_folder = folder
-            return _refused(opened)
-        binding = _bind(session, bound, folder, BoundProject(opened.project_id, opened.worktree_id))
-        if isinstance(binding, Envelope):
-            return binding
+        held = _held_open(call, arguments, session, bound, folder)
+        if isinstance(held, Envelope):
+            return held
+        opened, binding = held
         if opened.queued:
             runner.dispatch(call.context, opened.folder, opened.queued)
-        return _payload(binding, opened)
+        return _payload(binding, opened, read_only=read_only)
 
     return body
+
+
+def _held_open(
+    call: CallState,
+    arguments: ProjectOpenInput,
+    session: ProjectSession,
+    bound: ProjectBinding | None,
+    folder: Path,
+) -> Envelope | tuple[Opened, ProjectBinding]:
+    """Open ``folder`` while the session holds its first binding for it (``ProjectSession.reserved``): what it
+    opened and the binding, or the envelope of a refusal, which sets ``call.refused_folder`` when the folder was
+    refused, at the reservation or by the open."""
+    try:
+        with session.reserved(folder):
+            opened = _opened(arguments, session, bound, folder)
+    except BindRefused:
+        call.refused_folder = folder
+        return _session_bound(_BOUND_MESSAGE)
+    if isinstance(opened, Refused):
+        call.refused_folder = folder
+        return _refused(opened)
+    opened, binding = opened
+    if isinstance(binding, Envelope):
+        return binding
+    return opened, binding
+
+
+def _opened(
+    arguments: ProjectOpenInput, session: ProjectSession, bound: ProjectBinding | None, folder: Path
+) -> Refused | tuple[Opened, ProjectBinding | Envelope]:
+    """Open ``folder`` and bind the session to it, while the session holds its first binding for ``folder``: the
+    refusal of the open, or what it opened and the binding, or the envelope of a session that takes no binding."""
+    opened = open_project(
+        folder, init=bool(arguments.init), adopt_repository=bool(arguments.adopt_repository)
+    )
+    if isinstance(opened, Refused):
+        return opened
+    return opened, _bind(session, bound, folder, BoundProject(opened.project_id, opened.worktree_id))
 
 
 def _bind(

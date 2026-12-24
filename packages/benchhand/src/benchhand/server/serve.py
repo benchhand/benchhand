@@ -20,19 +20,25 @@ then runs the SDK's low-level ``Server`` over ``bounded_stdio_server``:
   envelope unchanged, as structured content and as one compact JSON text block, and is a tool error exactly when
   the status is ``error`` (FR-021 to FR-024). The chain runs on a worker thread; a client's cancel doesn't
   interrupt it (FR-020).
-- **End.** End of input ends the server with exit status 0 (FR-006).
+- **End.** End of input, SIGTERM, SIGINT or SIGHUP starts shutdown, which stops intake, lets running calls finish
+  within ``server.shutdown_grace_s``, closes the job service and the provider hosts, and exits 0 by one exit
+  deadline (FR-006; ``benchhand.server.lifecycle``).
+- **Project.** Without ``--project`` the session starts unbound, and the root discovery of
+  ``benchhand.server.session`` binds a client root or the working directory: after ``initialized`` it asks a
+  client that advertised ``roots`` for them, again on ``notifications/roots/list_changed`` while unbound, and a
+  tool call waits for it, never past its deadline (FR-026). Each call runs as a call of its client's profile, so
+  ``project.open`` reports that client's sandbox state (FR-008, FR-029).
 
-Not built here, each with its bead: the client's roots and profiles (``bhn-5c5i7``), so the working directory binds
-at start and ``project.open`` reports ``read_only`` false; the binding snapshot, so a later ``project.open`` binds
-the session but keeps the configuration, limits and provider host of the start (``bhn-8c6eo``); the call budgets,
-so calls run one at a time and none waits in a bounded queue (``bhn-l4na2``); the shutdown grace and signals
-(``bhn-q4i2r``); resources and prompts (``bhn-726en``, ``bhn-5xset``); and ``--http`` (``bhn-soroj``).
+Not built here, each with its bead: the binding snapshot, so a project bound after start keeps the configuration
+and limits of the start (``bhn-8c6eo``); the call budgets,
+so calls run one at a time and none waits in a bounded queue (``bhn-l4na2``); resources and prompts (``bhn-726en``, ``bhn-5xset``); and ``--http`` (``bhn-soroj``).
 
 No module here imports a tool body (FR-014): the server reaches a body only through the edge's registry and chain."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from importlib.metadata import version
 from typing import Any, BinaryIO
@@ -41,7 +47,7 @@ import anyio
 import anyio.to_thread
 from benchhand_contracts import Envelope
 from benchhand_core.guide.bootstrap import SERVER_INSTRUCTIONS
-from benchhand_core.middleware import Surface
+from benchhand_core.middleware import ServerSession, Surface
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
@@ -50,20 +56,31 @@ from mcp_types import (
     CallToolRequestParams,
     CallToolResult,
     ListToolsResult,
+    NotificationParams,
     PaginatedRequestParams,
     TextContent,
     Tool,
     ToolAnnotations,
 )
 
-from benchhand.cli.edge import APP_NAME, Edge
+from benchhand.cli.edge import APP_NAME, Edge, bound_project
 from benchhand.cli.output import envelope_wire
+from benchhand.server.caller import CallingClient
+from benchhand.server.lifecycle import Lifecycle
+from benchhand.server.session import ClientProfile, RootsDiscovery
 from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server
 
 __all__ = ["listed_tools", "serve"]
 
 REQUEST_BOUND = "server.max_request_bytes"
 """The registered limit of one request's bytes, which the stdio reader enforces (FR-038)."""
+SHUTDOWN_GRACE = "server.shutdown_grace_s"
+"""The registered limit of how long shutdown lets running calls finish (FR-006)."""
+SHUTTING_DOWN = "the server is shutting down, so it takes no new call"
+DISCOVERY_TIMEOUT = "server.roots_discovery_timeout_s"
+"""The registered limit that fixes the root discovery's deadline (FR-026)."""
+INITIALIZED = "notifications/initialized"
+ROOTS_CHANGED = "notifications/roots/list_changed"
 NO_ARGUMENTS = "the request holds no arguments bytes, so the call wasn't made"
 
 
@@ -104,16 +121,34 @@ def _result(envelope: Envelope) -> CallToolResult:
 
 
 class _Handlers:
-    """The server's request handlers over one edge. Calls run one at a time on a worker thread."""
+    """The server's request handlers over one edge and its root discovery. Calls run one at a time on a worker
+    thread, each as a call of its client's profile."""
 
-    def __init__(self, edge: Edge) -> None:
+    def __init__(self, edge: Edge, discovery: RootsDiscovery, lifecycle: Lifecycle) -> None:
         self._edge = edge
+        self._discovery = discovery
+        self._lifecycle = lifecycle
+        self._client = CallingClient()
         self._tools = listed_tools(edge)
         self._one_at_a_time = anyio.CapacityLimiter(1)
 
+    async def initialized(self, ctx: ServerRequestContext[Any, Any], _params: NotificationParams) -> None:
+        """Fix the discovery deadline at the client's ``initialized``, and ask a client that advertised ``roots``
+        for them, outside any tool call (FR-009, FR-026)."""
+        profile = ClientProfile.of(ctx.session)
+        self._discovery.start(profile)
+        if profile.advertises_roots:
+            await self._discovery.ask(ctx.session)
+
+    async def roots_changed(self, ctx: ServerRequestContext[Any, Any], _params: NotificationParams) -> None:
+        """Ask again for the roots of a client whose roots changed, while nothing is bound (FR-026)."""
+        if ClientProfile.of(ctx.session).advertises_roots:
+            await self._discovery.ask(ctx.session)
+
     async def list_tools(
-        self, _ctx: ServerRequestContext[Any, Any], _params: PaginatedRequestParams | None
+        self, ctx: ServerRequestContext[Any, Any], _params: PaginatedRequestParams | None
     ) -> ListToolsResult:
+        self._discovery.start(ClientProfile.of(ctx.session))
         return ListToolsResult(tools=[tool.model_copy(deep=True) for tool in self._tools])
 
     async def call_tool(
@@ -126,11 +161,23 @@ class _Handlers:
             raw = kept.take_arguments()
         except ArgumentsGone:
             raise MCPError(INTERNAL_ERROR, NO_ARGUMENTS) from None
-        envelope = await anyio.to_thread.run_sync(self._call, params.name, raw, limiter=self._one_at_a_time)
+        number = self._lifecycle.admit(params.name)
+        if number is None:
+            raise MCPError(INTERNAL_ERROR, SHUTTING_DOWN)
+        try:
+            profile = ClientProfile.of(ctx.session)
+            self._discovery.start(profile)
+            await self._discovery.settled()
+            envelope = await anyio.to_thread.run_sync(
+                self._call, params.name, raw, profile, limiter=self._one_at_a_time
+            )
+        finally:
+            self._lifecycle.done(number)  # the worker can't outlive this: its wait is shielded
         return _result(envelope)
 
-    def _call(self, name: str, raw: bytes) -> Envelope:
-        """``name`` through the chain on surface ``mcp``, with the session's binding as the call's project root."""
+    def _call(self, name: str, raw: bytes, profile: ClientProfile) -> Envelope:
+        """``name`` through the chain on surface ``mcp``, with the session's binding as the call's project root, as a
+        call of the client of ``profile``."""
         binding = self._edge.session.binding()
         root = None if binding is None else binding.root
         context = replace(
@@ -138,26 +185,78 @@ class _Handlers:
             project_root=root,
             provider_roots=self._edge.provider_roots_of(root),
         )
-        return self._edge.chain.call(name, raw, context)
+        with self._client.calling(profile):
+            return self._edge.chain.call(name, raw, context)
 
 
-def serve(edge: Edge, *, stdin: BinaryIO | None = None, stdout: anyio.AsyncFile[str] | None = None) -> int:
-    """Serve MCP over ``edge`` until end of input, and give the exit status, 0 (FR-001, FR-006): on descriptors 0
-    and 1, which the transport claims, or on ``stdin`` and ``stdout`` when given. Diagnostics go to stderr, never
-    stdout (FR-005)."""
-    handlers = _Handlers(edge)
-    server = Server(
-        APP_NAME,
-        version=version(APP_NAME),
-        instructions=SERVER_INSTRUCTIONS,
-        on_list_tools=handlers.list_tools,
-        on_call_tool=handlers.call_tool,
+def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # noqa: A002
+    """The shutdown of ``edge``'s server: at the first end signal the job queue closes; at the end of the grace the
+    job service and the provider hosts close, each on a thread of its own (research R11)."""
+    runtime = edge.runtime
+
+    def close_providers() -> None:
+        try:
+            if runtime is not None:
+                runtime.hosts.close()
+        finally:
+            if edge.providers is not None:
+                edge.providers.close()
+
+    cleanup: list[tuple[str, Callable[[], None]]] = [("provider", close_providers)]
+    if runtime is not None:
+        cleanup.insert(0, ("job service", runtime.jobs.close))
+    return Lifecycle(
+        edge.limits.values[SHUTDOWN_GRACE].value,
+        cleanup,
+        stop_intake=None if runtime is None else runtime.jobs.stop_intake,
+        exit=exit,
     )
+
+
+def serve(
+    edge: Edge,
+    *,
+    stdin: BinaryIO | None = None,
+    stdout: anyio.AsyncFile[str] | None = None,
+    exit: Callable[[int], None] | None = None,  # noqa: A002 - the name the process exit goes by
+    signals: bool = False,
+) -> int:
+    """Serve MCP over ``edge`` until the first end signal, shut down as ``benchhand.server.lifecycle`` says, and give
+    the exit status, 0 (FR-001, FR-006): on descriptors 0 and 1, which the transport claims, or on ``stdin`` and
+    ``stdout`` when given. With ``signals``, SIGTERM, SIGINT and SIGHUP are end signals too (main thread only). With
+    ``exit``, ``os._exit`` for ``benchhand mcp``, shutdown ends the process through it and this never returns.
+    Diagnostics go to stderr, never stdout (FR-005)."""
     bound = edge.limits.values[REQUEST_BOUND].value
+    timeout = edge.limits.values[DISCOVERY_TIMEOUT].value
+    lifecycle = _lifecycle(edge, exit)
+    lifecycle.start()
+    if signals:
+        lifecycle.install_signal_handlers()
 
     async def run() -> None:
-        async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout) as (read, write):
+        if not isinstance(edge.session, ServerSession):
+            raise TypeError("benchhand mcp serves only a server's session")
+        discovery = RootsDiscovery(edge.session, edge.working_directory, timeout, bound_project)
+        handlers = _Handlers(edge, discovery, lifecycle)
+        server = Server(
+            APP_NAME,
+            version=version(APP_NAME),
+            instructions=SERVER_INSTRUCTIONS,
+            on_list_tools=handlers.list_tools,
+            on_call_tool=handlers.call_tool,
+        )
+        server.add_notification_handler(INITIALIZED, NotificationParams, handlers.initialized)
+        server.add_notification_handler(ROOTS_CHANGED, NotificationParams, handlers.roots_changed)
+        ended = lifecycle.end_of_input
+        async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, on_end_of_input=ended) as (
+            read,
+            write,
+        ):
             await server.run(read, write, server.create_initialization_options())
 
-    anyio.run(run)
+    try:
+        anyio.run(run)
+    finally:
+        lifecycle.end_of_input()  # the serving ended however it did; after the first end signal this changes nothing
+    lifecycle.wait()
     return 0

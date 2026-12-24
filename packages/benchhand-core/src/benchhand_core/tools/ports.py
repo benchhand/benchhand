@@ -11,6 +11,8 @@ like the run's configuration. The edge's state stays out of ``CallContext``, who
   journal connection, so an SQLite connection is never used outside the thread that opened it (research R4).
 - ``QueuedBuilds``: the runner of the versions Open queues (design-v8.7 §5 Open step 5). ``project.open`` hands it
   the queue once the open has released the project lock, and it starts a ``model.build`` job for each version.
+- ``ClientState``: what the calling client's host reports, its read-only sandbox, which ``project.open`` reports
+  (spec 014, FR-029). The server reads it from the profile of the client that makes each call.
 
 ``OneShotSession`` and ``NoJobService`` serve a run of one command, the command line's and ``debug call``'s
 (spec 014, FR-019). That run's project is the one resolved at start, nothing binds after it, and no job thread
@@ -22,9 +24,10 @@ An edge module reaches this module only through ``benchhand_core.middleware``, t
 
 from __future__ import annotations
 
+import contextlib
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -88,6 +91,13 @@ class ProjectSession(Protocol):
         the session refuses is never written. It changes nothing."""
         ...
 
+    def reserved(self, folder: Path) -> contextlib.AbstractContextManager[None]:
+        """Hold the session's first binding for ``folder``, an absolute path, for the block, in which an open of it
+        writes and then binds it: until the block ends no other folder binds, so an open that started writing is
+        never refused for a folder that bound meanwhile (spec 014, FR-026). Raises ``BindRefused`` on entry, before
+        anything is written, when ``bind`` wouldn't take ``folder`` or another folder's open holds the binding."""
+        ...
+
     @property
     def v8_layout(self) -> bool:
         """Whether the session binds only a project on the v8 layout, a folder with ``benchhand.toml``
@@ -137,30 +147,67 @@ class OneShotSession:
     def accepts(self, folder: Path) -> bool:
         return self.start is not None and Path(os.path.realpath(folder)) == self.start.root
 
+    @contextlib.contextmanager
+    def reserved(self, folder: Path) -> Iterator[None]:
+        """Nothing binds after start, so the folder the session takes is its own, and nothing is held."""
+        if not self.accepts(folder):
+            raise BindRefused(self.start)
+        yield
+
     @property
     def v8_layout(self) -> bool:
         """``on_v8``: most commands resolve their project by ``design/``, the old layout."""
         return self.on_v8
 
 
+@dataclass(frozen=True)
+class _Offer:
+    """A binding the root discovery offered while an open of another folder held the session (FR-026), with the
+    number of the discovery answer that made it: it binds only while no later answer superseded it."""
+
+    root: Path
+    recorded: Callable[[Path], BoundProject | None]
+    source: str
+    answer: int
+
+
 class ServerSession:
     """The one session of a server process (spec 014, FR-025 to FR-028): bound at start to ``start``, or unbound
-    until a ``project.open`` binds it once, as ``project_open``. While unbound it accepts any folder; once bound only
-    its own. The first bind is one atomic step, so of two racing calls one binding wins and stays (FR-026)."""
+    until a ``project.open`` or the root discovery binds it once. While unbound it accepts any folder; once bound only
+    its own. The first bind is one atomic step, so of two racing calls one binding wins and stays (FR-026).
+
+    An open holds the first binding for its folder from before its first write until it has bound
+    (:meth:`reserved`), so a binding that races it can't make it write a folder the session then refuses. While an
+    open holds it, another open's reservation and ``bind`` of another folder are refused, and the root discovery's
+    :meth:`offer` waits: the last one made binds once the open's hold ends with nothing bound, as when the open was
+    refused. Each discovery answer supersedes the offer before it, an answer that selects no project
+    (:meth:`withdraw`) included, and an offer binds only while it is the latest answer's."""
 
     def __init__(self, start: ProjectBinding | None = None) -> None:
         self._binding = start
         self._lock = threading.Lock()
+        self._held: dict[Path, int] = {}
+        """The folders open calls hold the first binding for, each with the number of calls holding it."""
+        self._offer: _Offer | None = None
+        self._answer = 0
+        """The number of the root discovery's latest answer, an offer or a withdrawal."""
 
     def binding(self) -> ProjectBinding | None:
         with self._lock:
             return self._binding
 
-    def bind(self, folder: Path, project: BoundProject | None = None) -> ProjectBinding:
+    def bind(
+        self, folder: Path, project: BoundProject | None = None, *, source: str = "project_open"
+    ) -> ProjectBinding:
+        """``ProjectSession.bind``; an unbound session's new binding records ``source``, what bound it: ``project_open``
+        for ``project.open``, ``root`` or ``working_directory`` for the server's root discovery (FR-026). A folder
+        other than the one an open holds the binding for is refused while it holds it."""
         root = Path(os.path.realpath(folder))
         with self._lock:
             if self._binding is None:
-                self._binding = ProjectBinding(root, "project_open", project)
+                if self._held and root not in self._held:
+                    raise BindRefused(None)
+                self._binding = ProjectBinding(root, source, project)
             elif self._binding.root != root:
                 raise BindRefused(self._binding)
             elif self._binding.project is None and project is not None:
@@ -171,10 +218,105 @@ class ServerSession:
         with self._lock:
             return self._binding is None or Path(os.path.realpath(folder)) == self._binding.root
 
+    @contextlib.contextmanager
+    def reserved(self, folder: Path) -> Iterator[None]:
+        """``ProjectSession.reserved``. Opens of one folder may hold it together; an open of another folder is
+        refused while they do. A bound session holds nothing: its binding never changes."""
+        root = Path(os.path.realpath(folder))
+        with self._lock:
+            if self._binding is not None:
+                if self._binding.root != root:
+                    raise BindRefused(self._binding)
+                held = False
+            elif self._held and root not in self._held:
+                raise BindRefused(None)
+            else:
+                self._held[root] = self._held.get(root, 0) + 1
+                held = True
+        try:
+            yield
+        finally:
+            if held:
+                self._release(root)
+
+    def _release(self, root: Path) -> None:
+        """End one open's hold of ``root``; once no open holds the session, bind the waiting offer if it is still
+        unbound."""
+        with self._lock:
+            self._held[root] -= 1
+            if self._held[root] == 0:
+                del self._held[root]
+            offer = None
+            if not self._held:
+                offer, self._offer = self._offer, None
+        if offer is not None:
+            self._publish(offer)
+
+    def offer(self, folder: Path, recorded: Callable[[Path], BoundProject | None], source: str) -> None:
+        """The root discovery's binding of ``folder`` as ``source``, with what ``recorded`` reads of it, nothing
+        written: made now while the session is unbound and no open of another folder holds it; kept, in place of
+        an earlier offer, while one does, and made when its hold ends with nothing bound and no later answer
+        superseded it; dropped once bound."""
+        with self._lock:
+            self._answer += 1
+            answer = self._answer
+        self._publish(_Offer(Path(os.path.realpath(folder)), recorded, source, answer))
+
+    def withdraw(self) -> None:
+        """The root discovery's answer that selects no project: it supersedes the offer waiting for an open's hold,
+        which then never binds."""
+        with self._lock:
+            self._answer += 1
+            self._offer = None
+
+    def _publish(self, offer: _Offer) -> None:
+        """Bind ``offer`` while it is the latest answer's and the session is unbound with no open of another folder
+        holding it; keep it while one does. What ``recorded`` reads is read outside the lock, so the offer is
+        checked again, under it, as it binds."""
+        while True:
+            if not self._current(offer):
+                return
+            project = offer.recorded(offer.root)
+            with self._lock:
+                if self._binding is not None or offer.answer != self._answer:
+                    return
+                if not self._held or offer.root in self._held:
+                    self._binding = ProjectBinding(offer.root, offer.source, project)
+                    return
+            # an open of another folder took the session meanwhile: wait for it
+
+    def _current(self, offer: _Offer) -> bool:
+        """Whether ``offer`` may bind now: the session is unbound, it is the latest answer's, and no open of another
+        folder holds the session. While one does, it becomes the offer that waits for that hold."""
+        with self._lock:
+            if self._binding is not None or offer.answer != self._answer:
+                return False
+            if self._held and offer.root not in self._held:
+                self._offer = offer
+                return False
+            return True
+
     @property
     def v8_layout(self) -> bool:
-        """True: the server binds only a v8 project, at start or through the v8 ``project.open``."""
+        """True: the server binds only a v8 project, at start, through the v8 ``project.open`` or the root
+        discovery."""
         return True
+
+
+class ClientState(Protocol):
+    """What the calling client's host reports about the client (spec 014, FR-008, FR-029): read per call, so one
+    client's state never reaches another client's call."""
+
+    def read_only(self) -> bool:
+        """Whether the calling client's host reports a read-only sandbox for it. Reported, never enforced."""
+        ...
+
+
+class NoClientState:
+    """The client state of a run of one command: no host reports a sandbox, so it is never read-only."""
+
+    def read_only(self) -> bool:
+        return False
 
 
 class QueuedBuilds(Protocol):

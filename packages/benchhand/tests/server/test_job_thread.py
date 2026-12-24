@@ -226,6 +226,37 @@ def test_at_the_first_end_signal_the_queue_closes_and_an_operation_not_yet_start
     assert closes == [jobs.ident]
 
 
+def test_stopping_intake_refuses_a_queued_operation_and_leaves_the_service_open_until_close(
+    jobs: JobThread, closes: list[int]
+) -> None:
+    """Research R11; PR #1203 review r1 (P2): at the first end signal the queued operation is refused and every
+    later one too, while the running one finishes; the service is closed only by ``close``, at cleanup."""
+    active, release = threading.Event(), threading.Event()
+
+    def running(service: JobService) -> str:
+        active.set()
+        release.wait(WAIT_S)
+        return "finished"
+
+    (first,) = on_workers_started(lambda: jobs.run(running))
+    assert active.wait(WAIT_S)
+    (second,) = on_workers_started(lambda: jobs.run(lambda service: "ran"))
+    wait_until(lambda: jobs.waiting == 1, WAIT_S, what="the second call to queue behind the first")
+
+    jobs.stop_intake()
+    second.join(WAIT_S)
+    release.set()
+    first.join(WAIT_S)
+
+    assert isinstance(second.answer, JobServiceShuttingDown)
+    assert first.answer == "finished"
+    with pytest.raises(JobServiceShuttingDown):
+        jobs.run(lambda service: "ran")
+    assert closes == []
+    assert jobs.close().result(WAIT_S) is None
+    assert closes == [jobs.ident]
+
+
 class Submitter(threading.Thread):
     def __init__(self, work: Callable[[], Any]) -> None:
         super().__init__()
