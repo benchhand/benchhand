@@ -184,8 +184,16 @@ def test_add_round_sets_the_fates_of_the_previous_round_s_open_concepts_in_one_p
             ],
             "exploration.fate_unknown",
         ),
+        (
+            [
+                {"id": "knob", "status": "carried"},
+                {"id": "knob", "status": "dropped", "reason": "Frost"},
+                {"id": "pawl", "status": "carried"},
+            ],
+            "exploration.fate_unknown",
+        ),
     ],
-    ids=["missing", "unknown"],
+    ids=["missing", "unknown", "twice"],
 )
 def test_a_round_whose_fates_leave_a_concept_open_or_name_no_open_one_is_refused(
     project: Project, fates: list[dict[str, Any]], code: str

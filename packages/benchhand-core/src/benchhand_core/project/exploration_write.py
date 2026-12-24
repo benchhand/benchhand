@@ -531,10 +531,11 @@ def _fated(
         return document
     concepts = document["concepts"]
     open_ids = [concept["id"] for concept in concepts if concept["status"] == "open"]
-    given = {fate.id: fate for fate in fates}
+    given: dict[str, RecordWriteExplorationFate] = {}
     for index, fate in enumerate(fates):
-        if fate.id not in open_ids or list(given).index(fate.id) != index:
+        if fate.id not in open_ids or fate.id in given:
             return _fate_unknown(fate.id, index)
+        given[fate.id] = fate
     if missing := [identifier for identifier in open_ids if identifier not in given]:
         message = f"round {latest} leaves {', '.join(missing)} open; give each a fate, so no earlier round stays open"
         return error(FATE_MISSING, path, message, pointer="/fates")
