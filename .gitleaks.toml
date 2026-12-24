@@ -48,7 +48,9 @@ description = "A receipt's reused-part row names the part key of the cache entry
 targetRules = ["generic-api-key"]
 condition = "AND"
 regexTarget = "match"
-paths = ['''^(contracts/store/receipt\.tsp|packages/benchhand-contracts/src/benchhand_contracts/(schemas|examples)/store/receipt\.(schema|examples)\.json|docs/contract/generated/store/receipt\.md)$''']
+paths = [
+  '''^(contracts/store/receipt\.tsp|packages/benchhand-contracts/src/benchhand_contracts/(schemas|examples)/store/receipt\.(schema|examples)\.json|docs/contract/generated/store/receipt\.md)$''',
+]
 regexes = ['''key"?: "[0-9a-f]{64}"''']
 
 [[allowlists]]
