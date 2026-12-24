@@ -38,7 +38,8 @@ GATED = (
 )
 # Planned only outside pull requests, or on a pull request that changes the files it depends on.
 FULL_ONLY = {"shards", "wheels"}
-# Planned only on a pull request that changes their inputs (bead bhn-6e8x6); the diff-less runs here change none.
+# Planned only on a pull request that changes their inputs (bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw);
+# the diff-less runs here change none.
 PR_INPUTS_ONLY = {"verapdf", "kernel-lock"}
 # Planned on every event but the nightly one: the merge queue and a release candidate's run have checked it already.
 NOT_NIGHTLY = {"package-contents"}
@@ -93,7 +94,8 @@ def run_plan_step(
     renamed: tuple[tuple[str, str], ...] = (),
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the `changes` plan step the way a runner does for `event`, with the shared plan's `heavy` output.
-    A pull request's checkout is the merge commit of `changed` and `renamed` into the base; no other event has a
+    A pull request's checkout is the merge commit of `changed` and `renamed` into the base. A merge group's is the
+    same commit, with its first parent as the group's base, so its diff can be listed; no other event has a
     checkout, so it runs in an empty directory."""
     step = plan_step()
     output = tmp_path / f"github-output-{event}-{heavy or 'empty'}"
@@ -111,8 +113,12 @@ def run_plan_step(
         "GITHUB_OUTPUT": str(output),
         "RUNNER_TEMP": str(tmp_path),
     }
-    if event == "pull_request":
+    if event in ("pull_request", "merge_group"):
         cwd = merge_commit(tmp_path, changed, renamed)
+        if event == "merge_group":
+            env["BASE_SHA"] = subprocess.run(
+                ["git", "-C", str(cwd), "rev-parse", "HEAD^1"], capture_output=True, text=True, check=True
+            ).stdout.strip()
     else:
         cwd = tmp_path / f"empty-{event}"
         cwd.mkdir(exist_ok=True)
@@ -159,7 +165,7 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
         if job in HEAVY_ONLY:
             expected = heavy
         elif job in PR_INPUTS_ONLY:
-            expected = False
+            expected = event == "merge_group"
         else:
             expected = (event != "pull_request" or job not in FULL_ONLY) and (
                 event != "schedule" or job not in NOT_NIGHTLY
@@ -267,7 +273,15 @@ def test_a_pull_request_that_renames_an_input_away_plans_the_job_that_depends_on
     assert (plan["verapdf"], plan["kernel-lock"]) == planned
 
 
-@pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
+def test_a_merge_group_plans_verapdf_and_kernel_lock_even_for_a_listable_diff_that_changes_neither_input(
+    tmp_path: Path,
+) -> None:
+    plan = json.loads(run_plan(tmp_path, "merge_group", changed=("docs/a.md",))["plan"])
+
+    assert (plan["verapdf"], plan["kernel-lock"]) == BOTH
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
 def test_no_other_event_plans_verapdf_or_kernel_lock_even_for_their_inputs(
     tmp_path: Path, event: str
 ) -> None:

@@ -164,9 +164,11 @@ jobs:
           # `heavy` tests are out it saved under 3% of the recorded seconds for a code change, and it risked skipping
           # a test that reads a file outside its package (docs, specs, manifests).
           mode=full
-          # `verapdf` and `kernel-lock` run on a pull request that changes their inputs, and on no other event: a
-          # release candidate's `verapdf` job (release-candidate.yml) and the heavy tier's `provider-conformance`
-          # already run the same checks there (bead bhn-6e8x6).
+          # `verapdf` and `kernel-lock` run on a pull request that changes their inputs, and on every merge group: the
+          # queue tests the combined tree in full, and a diff against one entry's parent doesn't show what a change
+          # elsewhere in that tree does to their inputs (bead bhn-s0qhw). No other event plans them: a release candidate's
+          # `verapdf` job (release-candidate.yml) and the heavy tier's `provider-conformance` already run the same checks
+          # there (bead bhn-6e8x6).
           verapdf=false
           kernel_lock=false
           if [ "$EVENT" = pull_request ]; then
@@ -185,6 +187,11 @@ jobs:
           else
             full=true
             wheels=true
+            if [ "$EVENT" = merge_group ]; then
+              verapdf=true
+              kernel_lock=true
+              echo "verapdf on this merge group: $verapdf; kernel-lock: $kernel_lock"
+            fi
           fi
           # `package-contents` (about 23 s) runs on every event but the nightly one: a pull request, the merge queue and a
           # release candidate build and check every project before anything lands or ships, and release.yml checks the
@@ -501,8 +508,8 @@ jobs:
 
   # The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`task verapdf`, bead bhn-hdcaj.31), on a pull
   # request that changes the drawing fixtures, the Typst templates, the drawing painter or the veraPDF pins (the
-  # plan's VERAPDF filter; bead bhn-6e8x6). A candidate's run has its own `verapdf` job in release-candidate.yml, so no
-  # other event plans this one. It downloads veraPDF and a Java runtime, each held to the sha256 of
+  # plan's VERAPDF filter; bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw). A candidate's run has its own
+  # `verapdf` job in release-candidate.yml, so no other event plans this one. It downloads veraPDF and a Java runtime, each held to the sha256 of
   # tools/ci/verapdf-pins.toml, into a folder the task deletes.
   verapdf:
     needs: changes
@@ -520,8 +527,9 @@ jobs:
 
   # The kernel locks match their uv.lock files and manifests (`task kernel-lock -- --check`; providers/kernel/README.md),
   # on a pull request that changes the kernel locks, manifests or pyproject.toml, or a workspace package's
-  # pyproject.toml (the plan's KERNEL_LOCK filter; bead bhn-6e8x6). It is fast and writes nothing. The heavy tier's
-  # `provider-conformance` runs the same check, so only a pull request plans this job.
+  # pyproject.toml (the plan's KERNEL_LOCK filter; bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw). It is
+  # fast and writes nothing. The heavy tier's `provider-conformance` runs the same check, so no other event plans this
+  # job.
   kernel-lock:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['kernel-lock'] }}
