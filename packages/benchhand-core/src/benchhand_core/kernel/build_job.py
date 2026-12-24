@@ -99,6 +99,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
     KernelPartRequest,
 )
+from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 
@@ -138,8 +139,18 @@ from benchhand_core.kernel.build_stage import (
     provider_of,
     stage_outcome,
 )
-from benchhand_core.kernel.fea_stage import FeaPart, JobFiles, Solver, analyse, diagonal_of
-from benchhand_core.kernel.keys import EnvironmentKeys
+from benchhand_core.kernel.fea_stage import (
+    FEA_OUT,
+    SOLVER,
+    SOLVER_DISTRIBUTION,
+    FeaPart,
+    JobFiles,
+    Solver,
+    analyse,
+    diagonal_of,
+    solver_key,
+)
+from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
@@ -173,6 +184,7 @@ from benchhand_core.project.load import load_materials
 from benchhand_core.project.open import Opened
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.record.finding import error, warning
 
 __all__ = [
@@ -209,6 +221,9 @@ _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 """A part number, as the kernel protocol's ``KernelPartNumber`` has it."""
 _MESSAGE_MAX = 4000
 DONE = frozenset({"built", "reused"})
+_STORED_STATUSES = frozenset({"converged", "not_converged"})
+"""The report statuses a part's solves are stored with: what the mesh and the solver give for these inputs. A failed
+run, such as a timeout, may not recur, so a part with one is built and solved again."""
 """The states of a part this build has the outputs of: built by its kernel, or reused from a part-cache entry."""
 
 
@@ -249,6 +264,12 @@ class _Rows:
     the diagonal of its build record's bounds, each None when the part has none."""
     fea: list[CheckResult] | None = None
     """The FEA checks' results, once the build ran its analysis; None when it dispatched none."""
+    pending: dict[str, tuple[PartKeyDocument, Mapping[str, VerifiedArtifact]]] = field(default_factory=dict)
+    """Each part with load cases that its kernel built with a key, stored once its solves have run."""
+    cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
+    """The solves of each part reused with load cases, from its entry."""
+    solver_runtime: str | None = None
+    """The solver provider's runtime key, which the solver's key of the build is made with."""
 
     @property
     def assembly(self) -> str:
@@ -344,7 +365,11 @@ def build_version(
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     sources = assembly_sources(job.source)
     built = _Rows(job, inputs, call.cancelled, made, sources, findings=list(job.findings))
-    built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys())
+    if solver is not None:
+        built.solver_runtime, keyed_solver = _solver_key(solver, keys, job, record)
+    else:
+        keyed_solver = None
+    built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
     built.findings.extend(unkeyed)
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
@@ -383,7 +408,52 @@ def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> N
         return None if entry is None else entry.mechanical
 
     files = JobFiles(lambda relative: make_new_job_folder(job, relative), _publisher(job))
-    built.fea = analyse(solver, parts, mechanical, files=files, cancelled=call.cancelled).results
+    done = analyse(solver, parts, mechanical, files=files, cancelled=call.cancelled, cached=built.cached)
+    built.fea = done.results
+    _store_solved(solver, built, record, done.reports)
+
+
+def _solver_key(
+    solver: Solver, keys: EnvironmentKeys | None, job: Job, record: Record
+) -> tuple[str | None, str | None]:
+    """The solver provider's runtime key and the solver's key for the parts with load cases, from the accessor's
+    runtime of the provider and its probe, run in ``fea/probe/``; None when the version has no such part or either
+    gives none."""
+    if not any(part.load_case for _, part in made_parts(record.parts)):
+        return None, None
+    answer = None
+    if keys is not None:
+        try:
+            answer = keys.preflight(SOLVER)
+        except ProviderFailure:
+            answer = None
+    runtime = runtime_of(SOLVER, SOLVER_DISTRIBUTION, answer)
+    folder = make_new_job_folder(job, f"{FEA_OUT}/probe")
+    if runtime.key is None or isinstance(folder, Finding):
+        return runtime.key, None
+    return runtime.key, solver_key(runtime.key, solver.environment_key(folder))
+
+
+def _store_solved(
+    solver: Solver, built: _Rows, record: Record, reports: Mapping[tuple[str, str], AnalysisReport]
+) -> None:
+    """Store each part with load cases its kernel built with a key, with its solves, once every case of it reached
+    a converged or an unconverged report, and only while the solver's key is still the one its key holds: a part
+    whose case failed, or a solver changed while it ran, is stored under no key."""
+    if built.reuse is None or not built.pending:
+        return
+    folder = make_new_job_folder(built.job, f"{FEA_OUT}/probe-after")
+    again = None if isinstance(folder, Finding) else solver.environment_key(folder)
+    made_by = (str(built.job.version_commit), built.job.job_id)
+    for pn, (document, files) in sorted(built.pending.items()):
+        cases = [case.id for case in record.parts[pn].load_case or []]
+        found = [reports.get((pn, case)) for case in cases]
+        whole = all(each is not None and each.status.value in _STORED_STATUSES for each in found)
+        if not whole or solver_key(built.solver_runtime, again) != document.solver:
+            continue
+        failed = stored(built.reuse.cache, document, files, made_by, [each for each in found if each])
+        if failed is not None:
+            built.findings.append(failed)
 
 
 def _publisher(job: Job) -> Callable[[str, bytes], Path | Finding]:
@@ -508,6 +578,11 @@ def _reuse_one(
         if found.finding is not None:
             built.findings.append(found.finding)
         return False
+    if document.solver is not None:
+        solves = _solves_of(found, document)
+        if solves is None:
+            return False
+        built.cached[request.pn] = solves
     placed = place(built.job, out_dir, request, found)
     if isinstance(placed, Reused):
         _record_reused(request.pn, (name, out_dir, placed), document, built)
@@ -548,6 +623,16 @@ def _record_reused(
     }
 
 
+def _solves_of(hit: Hit, document: PartKeyDocument) -> list[AnalysisReport] | None:
+    """The entry's solve of each load case its key document's part holds, in that order, each of that part and
+    case once; None when the entry lacks one, so the part misses."""
+    cases = [case.get("id") for case in document.part.get("load_case") or []]
+    solves = list(hit.entry.analyses or [])
+    if [(each.part, each.load_case) for each in solves] != [(document.pn, case) for case in cases]:
+        return None
+    return solves
+
+
 def _dumped(document: PartKeyDocument) -> dict[str, Any]:
     return document.model_dump(mode="json", by_alias=True, exclude_none=True)
 
@@ -575,9 +660,12 @@ def _record_built(
             row["key"] = part_key(keyed)
             row["key_document"] = _dumped(keyed)
             made_by = (str(built.job.version_commit), built.job.job_id)
-            failed = stored(built.reuse.cache, keyed, files, made_by)
-            if failed is not None:
-                built.findings.append(failed)
+            if keyed.solver is not None:  # its entry holds its solves, so it is stored once they have run
+                built.pending[pn] = (keyed, files)
+            else:
+                failed = stored(built.reuse.cache, keyed, files, made_by)
+                if failed is not None:
+                    built.findings.append(failed)
     built.parts[pn] = row
 
 

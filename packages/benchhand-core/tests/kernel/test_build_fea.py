@@ -30,12 +30,15 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_core.checks.fea import LABEL
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.providers import PinnedDistribution, Preflight
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import HOOK_MISSING, ProviderFailure, host_failure
+from benchhand_core.providers.environments.key import EnvironmentKey
 from project.save_support import World, saved, world
 
 from kernel.test_build_job import FakeKernel
+from kernel.test_build_reuse import KEYS, LINUX, Accessor, Kernel
 
 FEA_BEAM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "fea-beam"
 SUBJECT = "BEAM-0001/tip"
@@ -115,7 +118,12 @@ class FakeSolver:
     levels: Sequence[dict[str, Any] | str] = ()
     mesh_reason: str | None = None
     missing: bool = False
+    key: str | None = None
     calls: list[tuple[str, Path, Mapping[str, Any]]] = field(default_factory=list)
+
+    def environment_key(self, out_dir: Path) -> str | None:
+        """The tools' key its probe gives: ``key``, None by default, so nothing is keyed."""
+        return self.key
 
     def call(self, method: str, out_dir: Path, input: Mapping[str, Any]) -> HookOutcome | ProviderFailure:
         self.calls.append((method, out_dir, input))
@@ -144,10 +152,12 @@ class FakeSolver:
 def beam(
     tmp_path: Path, mechanical: str = "e_mpa = 2000\nnu = 0.35\nstrength_mpa = 40\n"
 ) -> tuple[World, str]:
-    """A saved copy of fea-beam whose PETG has the ``[petg.mechanical]`` table ``mechanical``."""
+    """A saved copy of fea-beam, with a ``spec.md``, whose PETG has the ``[petg.mechanical]`` table
+    ``mechanical``."""
     (tmp_path / "w").mkdir(parents=True)
     source = tmp_path / "fea-beam"
     shutil.copytree(FEA_BEAM, source)
+    (source / "spec.md").write_text("# The beam\n\nA cantilever.\n", encoding="utf-8")
     text = (source / "materials.toml").read_text(encoding="utf-8")
     head = text.split("[petg.mechanical]")[0]
     (source / "materials.toml").write_text(f"{head}[petg.mechanical]\n{mechanical}", encoding="utf-8")
@@ -351,3 +361,80 @@ def test_a_build_without_a_solver_leaves_both_checks_not_built(tmp_path: Path) -
     assert isinstance(done, BuildDone), done
     found = {each.check: each.reason for each in done.checks if each.subject == SUBJECT}
     assert found == {"fea.strength": "check.not_built", "fea.stiffness": "check.not_built"}
+
+
+class SolverAccessor(Accessor):
+    """The reuse suite's accessor, which also keys ``solver-calculix`` over its own wheel."""
+
+    def preflight(self, name: str) -> Preflight:
+        if name != "solver-calculix":
+            return super().preflight(name)
+        wheel = PinnedDistribution("benchhand-solver-calculix", "0.3.0", ("2" * 64,))
+        return Preflight(name, EnvironmentKey("5" * 64), (wheel,), (), LINUX)
+
+
+def _cached_build(
+    project: World, version: str, solver: FakeSolver
+) -> tuple[BuildDone, dict[str, CheckResult]]:
+    call = BuildCall(version, new_ulid())
+    done = build_version(project.open(), Kernel(), call, SolverAccessor(dict(KEYS)), solver)
+    assert isinstance(done, BuildDone), done
+    return done, {each.check: each for each in done.checks if each.subject == SUBJECT}
+
+
+def _resave(project: World, path: str, old: str, new: str) -> str:
+    file = project.folder / path
+    file.write_text(file.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    return saved(project.save(f"edit {path}")).version
+
+
+def _spec_only(project: World) -> str:
+    return _resave(project, "spec.md", "A cantilever.", "A held beam.")
+
+
+def test_a_second_version_that_changes_only_spec_md_reuses_the_solve_and_starts_no_solver(
+    tmp_path: Path,
+) -> None:
+    project, version = beam(tmp_path)
+    first, measured = _cached_build(project, version, FakeSolver(CONVERGING, key="tools-1"))
+    assert [row["state"] for row in first.rows] == ["built"]
+
+    again = FakeSolver(CONVERGING, key="tools-1")
+    later, reused = _cached_build(project, _spec_only(project), again)
+
+    assert [row["state"] for row in later.rows] == ["reused"]
+    assert again.calls == []
+    for name in ("fea.strength", "fea.stiffness"):
+        assert reused[name].model_dump(exclude={"message"}) == measured[name].model_dump(exclude={"message"})
+
+
+def test_a_changed_strength_mpa_misses_the_cache_and_solves_again(tmp_path: Path) -> None:
+    project, version = beam(tmp_path)
+    _cached_build(project, version, FakeSolver(CONVERGING, key="tools-1"))
+
+    again = FakeSolver(CONVERGING, key="tools-1")
+    weaker = _resave(project, "materials.toml", "strength_mpa = 40", "strength_mpa = 8")
+    later, found = _cached_build(project, weaker, again)
+
+    assert [row["state"] for row in later.rows] == ["built"]
+    assert again.solves() == 3
+    strength = found["fea.strength"].measured
+    assert strength is not None
+    assert strength.value == pytest.approx(8 / 5.68)
+
+
+def test_other_solver_tools_miss_the_cache_and_solve_again(tmp_path: Path) -> None:
+    project, version = beam(tmp_path)
+    _cached_build(project, version, FakeSolver(CONVERGING, key="tools-1"))
+    again = FakeSolver(CONVERGING, key="tools-2")
+    later, _ = _cached_build(project, _spec_only(project), again)
+    assert ([row["state"] for row in later.rows], again.solves()) == (["built"], 3)
+
+
+def test_a_part_whose_solve_failed_is_stored_under_no_key_and_solves_again(tmp_path: Path) -> None:
+    project, version = beam(tmp_path)
+    _cached_build(project, version, FakeSolver(["fea.timeout: ccx passed its bound"], key="tools-1"))
+    again = FakeSolver(CONVERGING, key="tools-1")
+    later, found = _cached_build(project, _spec_only(project), again)
+    assert ([row["state"] for row in later.rows], again.solves()) == (["built"], 3)
+    assert found["fea.stiffness"].status.value == "pass"

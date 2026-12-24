@@ -25,8 +25,10 @@ doesn't satisfy, or can't be shown to, refuses the part, hit or miss. Then
   is stored under no key.
 
 No process plugin runs in a build job yet, so the key holds no plugin and no plugin role, and an entry holds the
-kernel's results alone; a part with a ``[[load_case]]`` or of the ``sheet`` process has no key, as no solver or sheet
-provider runs either.
+kernel's results alone; a part of the ``sheet`` process has no key, as no sheet provider runs either. A part with a
+``[[load_case]]`` has a key only when the build has the solver's key (``PartReuse.solver``, M3.17), and its entry
+then holds its solves too: the build stores it once every case has run, with its reports (:func:`stored`), and a hit
+gives them back, so no solver runs for it.
 
 **Binding.** :func:`bound_key` recomputes a receipt row's key document from the version's staged source and the
 row's key document, with the environment keys the row holds, so it needs no entry and no provider: a row whose key
@@ -39,7 +41,7 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
@@ -48,6 +50,7 @@ from typing import Any, Final
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.provider.protocol_schema import KernelName, KernelPartRequest
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
+from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 
 from benchhand_core.kernel import header
@@ -120,13 +123,15 @@ class PartReuse:
     runtimes: Mapping[KernelName, Runtime]
     benchhand_version: str
     environments: Mapping[KernelName, Preflight] = field(default_factory=dict)
+    solver: str | None = None
+    """The environment key of the solver provider and its tools, for a part with load cases, or None."""
 
     def document(self, source: Path, request: KernelPartRequest) -> PartKeyDocument | None:
         """The key document of the part ``request`` builds, or None when it has no key."""
         found = self.runtimes.get(request.kernel)
         if found is None:
             return None
-        return key_document(source, request, _inputs(found, self.benchhand_version))
+        return key_document(source, request, _inputs(found, self.benchhand_version, self.solver))
 
 
 @dataclass(frozen=True)
@@ -139,14 +144,18 @@ class Reused:
     paths: Mapping[str, str]
 
 
-def _inputs(found: Runtime, benchhand_version: str) -> KeyInputs:
+def _inputs(found: Runtime, benchhand_version: str, solver: str | None) -> KeyInputs:
     return KeyInputs(
-        runtime=found, benchhand_version=benchhand_version, plugin=None, planned=(), solver=None, sheet=None
+        runtime=found, benchhand_version=benchhand_version, plugin=None, planned=(), solver=solver, sheet=None
     )
 
 
 def part_reuse(
-    store: Store | None, job: Job, keys: EnvironmentKeys | None, kernels: Collection[KernelName]
+    store: Store | None,
+    job: Job,
+    keys: EnvironmentKeys | None,
+    kernels: Collection[KernelName],
+    solver: str | None = None,
 ) -> tuple[PartReuse | None, list[Finding]]:
     """The build's reuse over the kernels it sends stages to, and ``kernel.reuse_unkeyed`` for each provider whose
     runtime has no key; None when the build reuses nothing at all: no repository store, no accessor or no core
@@ -171,7 +180,7 @@ def part_reuse(
         cache = PartCache.of(store, job.project_id)
     except ValueError:  # a project id no store folder can be named by
         return None, findings
-    return PartReuse(cache, runtimes, version, environments), findings
+    return PartReuse(cache, runtimes, version, environments, solver), findings
 
 
 def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:
@@ -310,9 +319,10 @@ def stored(
     document: PartKeyDocument,
     files: Mapping[str, VerifiedArtifact],
     made_by: tuple[str, str],
+    analyses: Sequence[AnalysisReport] = (),
 ) -> Finding | None:
     """Store a built part's verified kernel outputs ``files``, by role, as the entry of ``document``'s key, made by
-    the version commit and job ``made_by``. Nothing is stored for a part whose files lack a role of its key
+    the version commit and job ``made_by``, with the solver report of each of its load cases, ``analyses``. Nothing is stored for a part whose files lack a role of its key
     document or its build record, or whose record doesn't hold for them (:func:`_record_holds`), as no lookup
     would credit it. ``cache.store_failed`` when the store fails."""
     record = files.get(RECORD_ROLE)
@@ -321,7 +331,7 @@ def stored(
     if not _record_holds(record.data, document, files):
         return None
     outputs = [CachedOutput(role, Path(files[role].name).name, files[role].data) for role in document.outputs]
-    result = KernelResult(document, outputs, record.data, True, True, *made_by)
+    result = KernelResult(document, outputs, record.data, True, True, *made_by, analyses=analyses)
     try:
         store(cache, result)
     except (OSError, StorageBusyError, ValueError) as failure:

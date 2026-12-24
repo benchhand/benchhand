@@ -52,6 +52,7 @@ from benchhand_core.checks.fea import (
     results,
     unknown_results,
 )
+from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import (
     HOOK_MISSING,
@@ -71,9 +72,14 @@ __all__ = [
     "JobFiles",
     "Solver",
     "analyse",
+    "solver_key",
 ]
 
 SOLVER: Final = "solver-calculix"
+SOLVER_DISTRIBUTION: Final = "benchhand-solver-calculix"
+"""The distribution the solver provider's code ships as: its runtime key covers it only with its wheel's sha256."""
+CLI_RUN: Final = "cli/run"
+PROBE: Final = "probe"
 FEA_OUT: Final = "fea"
 MESH: Final = "solver/mesh"
 SOLVE: Final = "solver/solve"
@@ -103,9 +109,12 @@ class _Requests(Protocol):
 
 class Solver(Protocol):
     """The solver provider as the build calls it: one ``method`` request with ``input``, writing below
-    ``out_dir``, which ends in the hook's outcome or the failure that kept it from being sent."""
+    ``out_dir``, which ends in the hook's outcome or the failure that kept it from being sent, and the environment
+    key of its tools, which its ``probe`` gives, or None when it gives none."""
 
     def call(self, method: str, out_dir: Path, input: Mapping[str, Any]) -> HookOutcome | ProviderFailure: ...
+
+    def environment_key(self, out_dir: Path) -> str | None: ...
 
 
 class HostSolver:
@@ -117,6 +126,15 @@ class HostSolver:
 
     def call(self, method: str, out_dir: Path, input: Mapping[str, Any]) -> HookOutcome | ProviderFailure:
         return self._host.request(SOLVER, out_dir, input, method)
+
+    def environment_key(self, out_dir: Path) -> str | None:
+        """The ``environmentKey`` of the provider's ``probe``, over both tools' versions and bytes, or None when
+        the probe fails or finds a tool missing."""
+        outcome = self.call(CLI_RUN, out_dir, {"command": PROBE, "args": []})
+        if isinstance(outcome, ProviderFailure) or outcome.failure is not None:
+            return None
+        found = ((outcome.result or {}).get("output") or {}).get("environmentKey")
+        return found if isinstance(found, str) and found else None
 
 
 @dataclass(frozen=True)
@@ -161,6 +179,15 @@ class JobFiles:
 
     make: Callable[[str], Path | Finding]
     publish: Callable[[str, bytes], Path | Finding]
+
+
+def solver_key(runtime_key: str | None, tools_key: str | None) -> str | None:
+    """The key a part with load cases holds for its solves: the digest of the solver provider's runtime key, which
+    covers its code, and its tools' key, which covers both binaries' versions and bytes. None without either, and
+    then the part has no key and nothing stands in for its solves."""
+    if runtime_key is None or tools_key is None:
+        return None
+    return hashlib.sha256(canonical_json({"provider": runtime_key, "tools": tools_key})).hexdigest()
 
 
 def diagonal_of(bounds: Mapping[str, Sequence[float]] | None) -> float | None:
