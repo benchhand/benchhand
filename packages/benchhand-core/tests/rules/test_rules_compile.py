@@ -69,7 +69,7 @@ class Inputs:
     home: Path | None = None
     config_findings: tuple[Finding, ...] = ()
     environ: Mapping[str, str] = field(default_factory=dict)
-    policy_folders: Callable[[CallContext], tuple[Path, ...]] = lambda _context: ()
+    policy_folders: Callable[[CallContext, Path | None], tuple[Path, ...]] = lambda _context, _target: ()
 
     @property
     def limits(self) -> ResolvedLimits:
@@ -154,7 +154,9 @@ def compile_root(
     """``rules.compile`` on ``root``, with ``policy`` the folders of the policy providers the host discovered, and
     ``old_layout`` for a project the run bound by ``design/``."""
     report = ToolReport(context)
-    return run_rules_compile(str(root), context, report, lambda: policy, old_layout=old_layout), report
+    return run_rules_compile(
+        str(root), context, report, lambda _target: policy, old_layout=old_layout
+    ), report
 
 
 def run(root: Path) -> Envelope:
@@ -799,7 +801,7 @@ def test_a_profile_replaced_after_the_stamp_read_is_not_the_one_compiled_against
 def chain(tmp_path: Path) -> Any:
     """The chain over the production wiring, whose run discovered one policy provider, ``site/provider``."""
     flags = defined_flags(REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
-    inputs = Inputs(policy_folders=lambda _context: (tmp_path / "site" / "provider",))
+    inputs = Inputs(policy_folders=lambda _context, _target: (tmp_path / "site" / "provider",))
     return build_chain(inputs, defined_flags=flags, enabled_flags=())[1]
 
 

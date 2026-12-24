@@ -125,6 +125,11 @@ disposition = "keep"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
+path = "tests/test_celcheck_build_hook.py"
+disposition = "keep"
+reason = "the benchhand-celcheck wheel's build hook (ADR-0020): its target, its Go settings and its pinned Go"
+
+[[module]]
 path = "tests/test_chain_run.py"
 disposition = "port"
 bead = "M5.7a"

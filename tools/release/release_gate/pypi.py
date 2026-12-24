@@ -8,7 +8,8 @@
 ``PROJECTS`` is the one list of the projects the owner reserved on PyPI, each with the folder its package is built
 from. release.yml reads it through ``python -m release_gate pypi-inventory``, which says for each project whether
 it is a workspace member (built at the release version by ``uv build --all-packages``), a uv project of its own
-(built from its folder at the version its ``pyproject.toml`` gives) or has no package on the tree.
+(built from its folder at the version its ``pyproject.toml`` gives), a uv project of its own that is build-only (CI
+builds it, a release never does: ``BUILD_ONLY_KEY``) or has no package on the tree.
 ``check_pypi`` reads the same list: every built file must be a wheel or an sdist of one of them, at its expected
 version, and a complete check (the stable release, before its draft) also needs every project, each with its
 sdist and at least one wheel.
@@ -53,7 +54,11 @@ PROJECTS: dict[str, Path] = {
 the folder its package is built from. A file of any other project would fail at PyPI after the files before it
 went up, so ``check_pypi`` refuses it first."""
 
-WORKSPACE, OWN, NONE = "workspace", "own", "none"
+WORKSPACE, OWN, BUILD_ONLY, NONE = "workspace", "own", "build-only", "none"
+BUILD_ONLY_KEY = ("tool", "benchhand", "release", "build-only")
+"""The key of a project's ``pyproject.toml`` that keeps it out of a release while CI builds it: its value says why.
+A project that has it is kind BUILD_ONLY, so the tag builds, which select kind OWN, never build it, ``check_pypi``
+refuses a file of it, and the complete check still names it as missing."""
 JSON_API = "https://pypi.org/pypi"
 FETCH_TIMEOUT_S = 30
 FETCH_CAP = 8 << 20
@@ -64,8 +69,9 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 @dataclass(frozen=True)
 class Source:
-    """Where a PyPI project's package comes from on a tree: `kind` is WORKSPACE, OWN or NONE. `version` is an OWN
-    project's own version; `why` says why a NONE project has no package."""
+    """Where a PyPI project's package comes from on a tree: `kind` is WORKSPACE, OWN, BUILD_ONLY or NONE. `version`
+    is an OWN or BUILD_ONLY project's own version; `why` says why a NONE project has no package, or why a BUILD_ONLY
+    one isn't released."""
 
     project: str
     kind: str
@@ -78,13 +84,28 @@ def _own_source(root: Path, project: str, folder: Path) -> Source:
     pyproject = root / folder / "pyproject.toml"
     if not pyproject.is_file():
         return Source(project, NONE, folder, why=f"{folder / 'pyproject.toml'} doesn't exist")
-    declared = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
+    document = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    declared = document.get("project", {})
     name, version = declared.get("name"), declared.get("version")
     if not isinstance(name, str) or _normalise(name) != project:
         return Source(project, NONE, folder, why=f"{folder / 'pyproject.toml'} names {name}, not {project}")
     if not isinstance(version, str):
         return Source(project, NONE, folder, why=f"{folder / 'pyproject.toml'} gives no static version")
+    marker = _build_only(document)
+    if marker is not None:
+        return Source(project, BUILD_ONLY, folder, version, why=marker)
     return Source(project, OWN, folder, version)
+
+
+def _build_only(document: dict[str, object]) -> str | None:
+    """Why the project is build-only, or None when it may be released. Any value of the key keeps it out, so a
+    malformed marker never releases the project."""
+    value: object = document
+    for key in BUILD_ONLY_KEY:
+        if not isinstance(value, dict) or key not in value:
+            return None
+        value = value[key]
+    return value if isinstance(value, str) and value else f"{'.'.join(BUILD_ONLY_KEY)} is set"
 
 
 def inventory(root: Path) -> list[Source]:
@@ -130,6 +151,8 @@ def _artifact_problems(artifact: Artifact, expected: dict[str, Source], version:
         return [f"{name}: {artifact.project} is not a PyPI project of benchhand ({', '.join(PROJECTS)})"]
     if source is None or source.kind == NONE:
         return [f"{name}: {artifact.project} has no package on this tree"]
+    if source.kind == BUILD_ONLY:
+        return [f"{name}: {artifact.project} is build-only on this tree, never released: {source.why}"]
     want = version if source.kind == WORKSPACE else source.version
     return [] if artifact.version == want else [f"{name}: version {artifact.version}, not {want}"]
 
@@ -142,6 +165,8 @@ def _missing(sources: list[Source], seen: dict[str, list[str]]) -> list[str]:
         if kinds.count("sdist") == 1 and "wheel" in kinds:
             continue
         reason = f": no package on this tree, {source.why}" if source.kind == NONE else ""
+        if source.kind == BUILD_ONLY:
+            reason = f": build-only on this tree, {source.why}"
         problems.append(f"{source.project}: expected one sdist and a wheel, found {sorted(kinds)}{reason}")
     return problems
 

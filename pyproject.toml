@@ -170,6 +170,8 @@ exclude = [
   # benchhand-sdk's hatch build hook runs in the wheel's isolated build environment, which has hatchling; the
   # workspace environment doesn't.
   "packages/benchhand-sdk/hatch_build.py",
+  # The same for benchhand-celcheck's hook, which builds the Go tool into the wheel.
+  "tools/celcheck/hatch_build.py",
   "packages/benchhand-contracts/src/benchhand_contracts/models",
   # The lamp fixtures' geometry scripts import the kernel's cadquery (see [tool.ruff] extend-exclude).
   "tests/fixtures/lamp-*/parts/*/model.py",
@@ -278,6 +280,8 @@ exclude = [
   "*/tools/probe/*",
   # benchhand-sdk's hatch build hook: hatchling finds its class and calls its methods.
   "*/benchhand-sdk/hatch_build.py",
+  # benchhand-celcheck's hatch build hook, found and called by hatchling the same way.
+  "*/tools/celcheck/hatch_build.py",
   # The prototype's tests and fixtures, kept unedited as the behavioural oracle (AGENTS.md).
   "*/reference/*",
   # The synced uv environment: installed packages, not this repository's code.

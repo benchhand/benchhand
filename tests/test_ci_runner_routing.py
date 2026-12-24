@@ -23,8 +23,18 @@ CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encodi
 JOBS: dict[str, Any] = CI["jobs"]
 
 # The jobs the gate checks, each with its plan key.
-GATED = ("lint", "hygiene", "package-contents", "tests", "shards", "wheels", "provider-conformance", "fuzz")
-# Planned only outside pull requests.
+GATED = (
+    "lint",
+    "hygiene",
+    "package-contents",
+    "tests",
+    "shards",
+    "wheels",
+    "celcheck-wheel",
+    "provider-conformance",
+    "fuzz",
+)
+# Planned only outside pull requests, or on a pull request that changes the files it depends on.
 FULL_ONLY = {"shards", "wheels"}
 # Planned on every event but the nightly one: the merge queue and a release candidate's run have checked it already.
 NOT_NIGHTLY = {"package-contents"}
@@ -194,6 +204,54 @@ def test_a_pull_request_that_renames_a_packaging_file_plans_wheels(
 @pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
 def test_every_other_event_plans_wheels_whatever_the_diff(tmp_path: Path, event: str) -> None:
     assert json.loads(run_plan(tmp_path, event, changed=("docs/a.md",))["plan"])["wheels"] is True
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        ("docs/a.md",),
+        ("packages/benchhand/src/benchhand/cli/edge.py",),
+        ("tools/celcheck/main.go",),
+    ],
+)
+def test_every_pull_request_plans_the_celcheck_wheel_on_linux_whatever_it_changes(
+    tmp_path: Path, changed: tuple[str, ...]
+) -> None:
+    outputs = run_plan(tmp_path, "pull_request", changed=changed)
+
+    assert json.loads(outputs["plan"])["celcheck-wheel"] is True
+    assert json.loads(outputs["celcheck-os"]) == ["ubuntu-latest"]
+
+
+@pytest.mark.parametrize(
+    ("event", "runners"),
+    [
+        ("merge_group", ["ubuntu-latest"]),
+        ("schedule", ["ubuntu-latest", "macos-latest"]),
+        ("workflow_dispatch", ["ubuntu-latest", "macos-latest"]),
+        ("push", ["ubuntu-latest", "macos-latest"]),
+    ],
+)
+def test_every_other_event_plans_the_celcheck_wheel_on_linux_and_adds_macos_outside_the_queue(
+    tmp_path: Path, event: str, runners: list[str]
+) -> None:
+    outputs = run_plan(tmp_path, event, heavy="true", changed=("docs/a.md",))
+
+    assert json.loads(outputs["plan"])["celcheck-wheel"] is True
+    assert json.loads(outputs["celcheck-os"]) == runners
+
+
+def test_the_celcheck_wheel_job_runs_on_the_plans_runners_and_publishes_nothing() -> None:
+    job = JOBS["celcheck-wheel"]
+
+    assert job["strategy"]["matrix"]["os"] == "${{ fromJSON(needs.changes.outputs.celcheck-os) }}"
+    assert JOBS["changes"]["outputs"]["celcheck-os"] == "${{ steps.plan.outputs.celcheck-os }}"
+    assert job["strategy"]["fail-fast"] is False
+    assert job["runs-on"] == "${{ matrix.os }}"
+    assert [step["run"] for step in job["steps"] if "run" in step] == ["task celcheck-wheel"]
+    # Nothing is uploaded, released or published from it, and the job needs no write permission.
+    assert not [step for step in job["steps"] if "upload" in step.get("uses", "") or "publish" in str(step)]
+    assert "permissions" not in job
 
 
 @pytest.mark.parametrize("heavy", ["false", ""])

@@ -297,7 +297,7 @@ class EdgeInputs:
     reserved_names: frozenset[str] = frozenset()
     """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
     manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
-    policy_folders: PolicyFolders = lambda _call: ()
+    policy_folders: PolicyFolders = lambda _call, _target: ()
     """The folder of each policy provider the host discovers for a call, the only provider folders ``rules
     compile`` may write a bundle in (spec 009, FR-043): the run's one discovery, inside or outside a project, gives
     them, and the call's ``provider`` root, the provider package folders it verified, in which alone it reads an entry
@@ -735,8 +735,8 @@ def build_edge(
         session=session,
         providers=providers,
         reserved_names=_core_commands(),
-        policy_folders=lambda call: (
-            _policy_folders(loaded, search, call) if call.context.call_id in authorized else ()
+        policy_folders=lambda call, target: (
+            _policy_folders(loaded, search, call, target) if call.context.call_id in authorized else ()
         ),
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
@@ -818,7 +818,7 @@ def _search(loaded: LoadedConfig[BenchhandConfig], host: Host, providers: Provid
 
 
 def _policy_folders(
-    loaded: LoadedConfig[BenchhandConfig], search: _Search, call: CallState
+    loaded: LoadedConfig[BenchhandConfig], search: _Search, call: CallState, target: Path | None
 ) -> tuple[Path, ...] | Finding:
     """The folders of the policy providers that the user's settings list or an entry point registers, found by the
     run's discovery of ``loaded`` (``search.found``), the one whose provider package folders are the call's
@@ -831,12 +831,14 @@ def _policy_folders(
     loader read, the user's file that lists a provider among them, and each manifest the discovery read, the
     manifest that authorizes the write among them, each opened through the call's report and checked against the
     bytes read before. One that lies outside every root, is gone or changed refuses the call with its finding. Each
-    input that authorizes a folder, a policy provider's manifest and the settings file that lists it, is then
+    input that authorizes a folder that holds ``target``, the call's resolved root (every discovered provider's when it
+    didn't resolve), a policy provider's manifest and the settings file that lists it, is then
     judged by the entry the call's report holds for it, as the provenance step will stamp it (``input_wire``): one
     the stamp would leave out, such as a project path with a backslash that a link resolves to, or a profiles path
     that starts like a drive, refuses the call with ``rules.compile.provider_unstampable``, and no folder is
     authorized (fail closed). Another file the stamp leaves out refuses nothing: provenance reports it with
-    ``chain.provenance.field_invalid``."""
+    ``chain.provenance.field_invalid``. The folders it gives are exactly those of the providers it judged, as
+    ``_snapshot`` resolved them once, so the body authorizes a write by the folders whose authority was checked."""
     context = call.context
     found = search.found()
     roots = InputRoots(
@@ -859,16 +861,46 @@ def _policy_folders(
     if len(entries) != len(opened):
         return provider_unreported()
     named = dict(zip(opened, entries, strict=True))
-    refused = _unstamped_authority(call.report, discovery.policy_providers(found), loaded.reads, named)
-    return refused if refused is not None else _outside_search(discovery.policy_folders(found), search.roots)
+    snapshot = _snapshot(discovery.policy_providers(found))
+    candidates = _authorizing(snapshot, target)
+    refused = _unstamped_authority(call.report, [provider for provider, _ in candidates], loaded.reads, named)
+    if refused is not None:
+        return refused
+    folders = (folder for _, folder in candidates if folder is not None)
+    return _outside_search(tuple(dict.fromkeys(folders)), search.roots)
+
+
+_Snapshot = list[tuple[discovery.DiscoveredProvider, Path | None]]
+"""Each policy provider with its folder resolved once, or None when it doesn't resolve."""
+
+
+def _snapshot(providers: Sequence[discovery.DiscoveredProvider]) -> _Snapshot:
+    """The one canonical resolution of each provider's folder that both the authority decision and the body use: the
+    body gets these paths as they are and resolves no folder of the list again, so a folder replaced by a link after
+    this point can't name a new destination."""
+    return [(provider, _resolved(provider.path.parent)) for provider in providers]
+
+
+def _authorizing(snapshot: _Snapshot, target: Path | None) -> _Snapshot:
+    """The providers of ``snapshot`` whose folder holds ``target``, the resolved root of the call, and so may
+    authorize a write in it: another provider's manifest, such as an unrelated one at a path the stamp can't name,
+    decides nothing about this compile, and its folder isn't given to the body. A ``target`` that didn't resolve is
+    held by none, so every provider is judged (fail closed), and the body then refuses the root. A folder that
+    doesn't resolve holds no target and is given to no body."""
+    if target is None:
+        return list(snapshot)
+    return [
+        (provider, folder)
+        for provider, folder in snapshot
+        if folder is not None and target.is_relative_to(folder)
+    ]
 
 
 def _outside_search(folders: Sequence[Path], roots: Sequence[Path]) -> tuple[Path, ...]:
-    """``folders`` less each that is or holds a site-packages folder of ``roots``: such a folder would authorize a
-    write in every distribution installed there, as one that holds a root of the call would (``rules_compile``)."""
-    return tuple(
-        folder for folder in folders if not any(root.is_relative_to(_resolved(folder)) for root in roots)
-    )
+    """``folders``, as ``_snapshot`` resolved them, less each that is or holds a site-packages folder of ``roots``:
+    such a folder would authorize a write in every distribution installed there, as one that holds a root of the call
+    would (``rules_compile``)."""
+    return tuple(folder for folder in folders if not any(root.is_relative_to(folder) for root in roots))
 
 
 def _unstamped_authority(
