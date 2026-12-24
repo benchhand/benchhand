@@ -1,6 +1,6 @@
 # Phase 2: save twice and diff, release candidate 6
 
-Status: awaiting four things: the lead's run of the M2 gate on `gate-test`, the macOS run on fix round 2's head, the lead's Claude Code run and the owner's sign-off of rc.6.
+Status: awaiting the owner's sign-off of rc.6. The lead's M2 gate run on `gate-test`, the macOS run on the merged head and the lead's Claude Code run all passed on 2026-12-24.
 
 Written 2026-12-24 against `main` at `f671b2155` (#1153) plus the branch of bead `bhn-gp6tx.16` (M2.R).
 
@@ -11,7 +11,7 @@ Verdict: M2 of design-v8.7 §14, "Save twice and diff", is built when M2.R merge
 - writes, approves and retitles decisions;
 - restores an earlier version, and finishes a restore that a kill interrupted, in either direction.
 
-`rc6`, M2.R's smoke test, proves it from wheels installed into a clean venv, on a copy of `lamp-fdm`, on Linux. On macOS, `macos.yml` passed on the branch's first head, `fcf40d945`, before fix round 1 ([run 51538342147](https://github.com/benchhand/benchhand/actions/runs/51538342147)), and on fix round 1's head, `93f3c0af6` ([run 51548455310](https://github.com/benchhand/benchhand/actions/runs/51548455310)). Fix round 2's head is pending the lead's dispatch. M2.8's `HEAD.lock` hold cost is measured on Linux (see [Hold cost (M2.8)](#hold-cost-m28)); its macOS row is pending the lead's dispatch. The M2 gate runs the same flow on `gate-test`, the owner's private test project (see [The M2 gate](#the-m2-gate)). It stays incomplete until the lead's run passes.
+`rc6`, M2.R's smoke test, proves it from wheels installed into a clean venv, on a copy of `lamp-fdm`, on Linux. On macOS, `macos.yml` passed on the branch's first head, `fcf40d945`, before fix round 1 ([run 51538342147](https://github.com/benchhand/benchhand/actions/runs/51538342147)), and on fix round 1's head, `93f3c0af6` ([run 51548455310](https://github.com/benchhand/benchhand/actions/runs/51548455310)), and on fix round 2's head, `73f844baa`, the head that merged as #1165 ([run 51561840486](https://github.com/benchhand/benchhand/actions/runs/51561840486)). M2.8's `HEAD.lock` hold cost is measured on Linux and macOS (see [Hold cost (M2.8)](#hold-cost-m28)). The M2 gate runs the same flow on `gate-test`, the owner's private test project (see [The M2 gate](#the-m2-gate)). The lead's run passed on 2026-12-24 (see [The lead's gate run](#the-leads-gate-run)).
 
 ## What M2 built
 
@@ -123,9 +123,42 @@ From the rc.6 wheels, the owner adds `benchhand mcp` to Claude Code and works on
 4. In `<copy>`, start `claude` and ask: "Save this benchhand project as a version. Then change the finish of one made part, save again, and show me what changed between the two versions. Then restore the first version."
 5. Pass: the agent creates the machine through `machine.new` after asking for its fields, saves 0.1.0, edits the part with `record.edit`, saves 0.1.1, and reports the change from `version.diff`. The restore leaves the files at 0.1.0.
 
+### The lead's gate run
+
+The lead ran it on 2026-12-24 at 10:45Z, on `main` at `74240744b` (#1165 merged), with the wheels the tests build from that commit and install into a clean venv. `BENCHHAND_GATE_TEST` named a fresh copy of `gate-test` outside any checkout.
+
+- `pytest -m m2_gate tests/test_gate_m2.py`: 1 passed.
+- `pytest -m rc6 tests/test_acceptance_rc6.py`: 2 passed.
+- The sha256 over every file of the source `gate-test` folder was the same before and after the run.
+
+The rc.6 wheels from the release workflow aren't built yet: they come with the rc.6 tag, after the owner's sign-off.
+
 ## Claude Code transcript
 
-*The lead fills this in from the run on the rc.6 wheels.*
+The lead ran it on 2026-12-24 at 10:53Z, with Claude Code 2.1.354, against benchhand from wheels built from `main` at `74240744b` and installed into a clean venv. The `gate-test` copy sat outside any checkout. Because `gate-test` is private, its part details are left out here.
+
+- **The command:** `claude -p --mcp-config mcp.json --strict-mcp-config --allowedTools mcp__benchhand --output-format stream-json`. The `mcp.json` runs `<venv>/bin/benchhand mcp --project <copy of gate-test>`.
+- **The prompt:** step 4 of [the owner scenario](#owner-scenario-in-claude-code). It adds: use only the benchhand tools, use sensible FDM defaults if benchhand asks for a machine's fields and say which, and initialise the project if benchhand asks.
+- **The session:** the server `benchhand` connected, offering the M2 tools: the `project`, `flow`, `record`, `version`, `machine`, `jobs`, `env`, `result` and `sdk` tools.
+- **The calls,** in order, with their statuses:
+  1. `flow.guide`: `ok`, the open-project guide.
+  2. `project.open`: `refused`, `project.not_found`, since the copy's `benchhand.toml` has no project id. Its next action was `project.open` with `init: true`.
+  3. `project.open` with `init: true`: `ok`.
+  4. `flow.guide`: `ok`, stage `ground`.
+  5. `machine.list`: `ok`, with `machine.not_found` for the FDM machine `benchhand.toml` names. Its next action was `machine.new`.
+  6. `version.list`: `ok`, no versions. `record.read` of `benchhand.toml`: `ok`.
+  7. `machine.new` with no fields: `refused`, naming the three missing fields with their types, help and examples, and writing nothing. Then `record.read` of `assembly.toml`.
+  8. `machine.new` with the fields: `ok`, `written: true`. The agent took the examples benchhand gave, and noted in the machine's `notes` that they weren't checked against a spec sheet.
+  9. `record.read` of both made parts' `part.toml`.
+  10. `version.save`: `ok`, 0.1.0, with every save check `pass`.
+  11. `record.edit` of one made part's `part.toml`, changing `finish` from `as printed` to `bead blasted`: `ok`.
+  12. `version.save`: `ok`, 0.1.1.
+  13. `version.diff` from 0.1.0 to 0.1.1: `ok`, one change, the part's `finish` from `as printed` to `bead blasted`, with `semver.part_changed` and a patch bump.
+  14. `version.restore` to 0.1.0: `ok`.
+  15. `version.diff` from 0.1.0 to `@working`: `ok`, no changes. Then `record.read` of the part (`finish` is `as printed` again) and `version.list` (both versions still saved).
+- **The answer:** Claude reported the project back at 0.1.0, with an empty diff against the working files, and both versions still saved. It gave a table of the one change and named the patch bump. It also said which part and finish it had picked, and which machine defaults it had chosen. Exit status 0.
+- **Against the pass line:** it passed. The agent created the machine through `machine.new` after asking benchhand for its fields, saved 0.1.0, edited the part with `record.edit`, saved 0.1.1, reported the change from `version.diff`, and the restore left the files at 0.1.0.
+- **Found:** nothing new. As at M1, a folder without a project id is refused first, and initialised on the next call. `benchhand_version` reads `0.0.0` in wheels built from an untagged commit; the rc.6 tag's wheels carry the tag's version.
 
 ## Hold cost (M2.8)
 
@@ -145,7 +178,7 @@ The hold of `HEAD.lock`, from the `link()` to the unlink, over 20 saves, each af
 |---|---|---|---|
 | Linux x86-64 (w1, a shared development host; the file system wasn't recorded) | 244.2 ms | 264.6 ms | the first run of `tests/test_hold_cost.py`, from wheels built at #1168's head |
 | Linux x86-64 (the same host) | 253.5 ms | 300.7 ms | a second run, for the spread between runs |
-| macOS arm64 | pending the lead's dispatch | pending the lead's dispatch | the `HOLD COST` line of `macos.yml`'s step |
+| macOS arm64 (GitHub's `macos-latest`) | 158.9 ms | 204.5 ms | the `HOLD COST` line of `macos.yml`'s step, [run 51561840486](https://github.com/benchhand/benchhand/actions/runs/51561840486), from wheels built at fix round 2's head |
 
 The Linux host ran other lanes at the same time. The syncs a save makes while it holds the lock, of the git dir and of the files it writes, take most of the hold, so the number depends on the disk. It is no figure for another machine.
 
@@ -174,9 +207,8 @@ From this gate's run:
 - **A restore leaves the machine library alone.** The library is the user's, outside the project (§7), so after a restore to 0.1.0 the live `h2d` keeps `hotend_max_c = 300`, and a diff of 0.1.0 against `@working` shows that machine change.
 - **`machine.new`'s refusal repeats the call** with `fields: {}` as its next action, not the missing fields' examples. The payload lists them.
 - **The stage guide's text** still names tools a v8 session lacks (`bhn-sixqf`, from the M1 gate).
-- **The hold cost on macOS** is pending the lead's dispatch of `macos.yml`. Until its row is filled, no doc or reply states a macOS hold duration.
 - **`rc6` saves tag only.** The copy's `benchhand.toml` sets no `[git] branch`, so `rc6` is no evidence for M2.9's branch and index path; its own tests cover that path.
-- **Not verified here:** the macOS run on fix round 2's head (the lead dispatches `macos.yml`), the rc.6 wheels from the release workflow, and the M2 gate on `gate-test` as the lead runs it. No rc.6 tag exists yet.
+- **Not verified here:** the rc.6 wheels from the release workflow. No rc.6 tag exists yet; it is cut after the owner's sign-off.
 
 ## How it was verified
 
@@ -219,4 +251,4 @@ The first head, `fcf40d945`:
 - `rc6`: 1 passed. Before the seam fix it failed at the guide's next action.
 - `m2_gate` with `BENCHHAND_GATE_TEST` unset: 1 failed, "not run". With it naming `tests/fixtures/lamp-fdm`: 1 failed, "not run", because the lamp holds 6 parts. With it naming the lead's `gate-test` folder: 1 passed.
 - `-m rc5` and `tests/test_acceptance_m2_11.py` (`-m wheel`), whose client `tests/_rc_mcp.py` this branch changes: exit 0. `-m m1_gate` on the lead's `gate-test`: 1 passed.
-- `macos.yml` on macOS: [run 51538342147](https://github.com/benchhand/benchhand/actions/runs/51538342147), success.
+- `macos.yml` on macOS: [run 51538342147](https://github.com/benchhand/benchhand/actions/runs/51538342147), [run 51548455310](https://github.com/benchhand/benchhand/actions/runs/51548455310) and [run 51561840486](https://github.com/benchhand/benchhand/actions/runs/51561840486) (the merged head), each success.
