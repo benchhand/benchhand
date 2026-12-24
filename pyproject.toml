@@ -103,6 +103,19 @@ testpaths = [
   "tests",
   "tools/eval/tests",
 ]
+# Setting this replaces pytest's default list, so the defaults stay. `mutants` is the copy mutmut writes (gitignored).
+norecursedirs = [
+  "*.egg",
+  ".*",
+  "_darcs",
+  "build",
+  "CVS",
+  "dist",
+  "node_modules",
+  "venv",
+  "{arch}",
+  "packages/benchhand-core/mutants",
+]
 pythonpath = [
   "tools/gen",
   "tools/equiv",

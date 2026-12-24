@@ -22,14 +22,11 @@ name: mutation
 #                 A first labelled run on a hosted runner (4 cores) lost its 10 minutes (15 less the 5 the tool leaves) to
 #                 generating mutants and the statistics run, so the box is 45 minutes, for the first run to finish and
 #                 to measure.
-#   release candidate  the whole of benchhand-core (`mode: release`) on a push of `rc/v*`, beside release-candidate.yml
-#                 and not wired into its gates: the score is reported, and no release waits for it.
 # The tool runs in packages/benchhand-core, configured by its `[tool.mutmut]`; the other packages and the providers are
-# not mutated. A pull request that touches none of the paths below starts no run. One that touches them but changes no
-# function of the core gives the verdict `empty`, which skips setup and mutmut.
+# not mutated. A pull request that touches none of the paths below starts no run. One for which the shared workflow finds
+# neither a changed nor a test-covered source gives the verdict `empty`, which skips setup and mutmut. A changed test can
+# select an unchanged source, so a change to no core function alone is not `empty`.
 on:
-  push:
-    tags: ["rc/v[0-9]*"]
   pull_request:
     types: [opened, labeled, synchronize, reopened]
     paths:
@@ -43,20 +40,20 @@ jobs:
   mutation:
     # Fork pull requests are left out: the job holds no secret, but a fork's labels are not the owner's decision.
     # `labeled` counts only for the `mutation` label: another label on an opted-in pull request starts nothing.
-    if: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'mutation') && (github.event.action != 'labeled' || github.event.label.name == 'mutation')) }}
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'mutation') && (github.event.action != 'labeled' || github.event.label.name == 'mutation') }}
     # On the job, so a run that never starts (an irrelevant label) cannot cancel one in flight. A pull request's run is
-    # replaced by its next push. A release candidate's run is never cancelled.
+    # replaced by its next push.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('mutation-pr-{0}', github.event.pull_request.number) || format('mutation-run-{0}', github.run_id) }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      group: ${{ format('mutation-pr-{0}', github.event.pull_request.number) }}
+      cancel-in-progress: true
     uses: sjors-agentic/ci-workflows/.github/workflows/mutation.yml@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
     permissions:
       contents: read
     with:
       tool: mutmut
-      mode: ${{ github.event_name == 'push' && 'release' || 'pr' }}
+      mode: pr
       root: packages/benchhand-core
-      timeout-minutes: ${{ github.event_name == 'push' && 180 || 45 }}
+      timeout-minutes: 45
       # go, buf and task are in `tools` because the core's CEL tests build the compile tool and the rule scopes with them
       # and run `task cel-bundles-check`, and under CI they fail, not skip, when a tool is missing (tests/cel/conftest.py,
       # tests/rules/conftest.py, tests/cel/test_shipped_rule_lists.py).
