@@ -140,7 +140,9 @@ class ChainBuilds:
                 "version": version,
                 "idempotency_key": f"{BUILD_KEY_PREFIX}{version}",
             }
-            call = replace(context, call_id=uuid.uuid4().hex, project_root=root, provider_roots=provider_roots)
+            call = replace(
+                context, call_id=uuid.uuid4().hex, project_root=root, provider_roots=provider_roots
+            )
             try:
                 chain.call(BUILD_TOOL, json.dumps(arguments).encode(), call)
             except Exception as failure:  # noqa: BLE001 - a build that can't start stays queued for the next open

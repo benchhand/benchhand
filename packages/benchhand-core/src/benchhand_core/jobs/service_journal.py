@@ -55,7 +55,10 @@ def _reap_before_start(self: JobService, start: JobStart) -> None:
     keyed start, so the claim it reads is an ended job's final row, never the `running` that no poll replaced: a
     key whose job failed starts fresh, below the limit too (PR #1158 delta review, P2). It runs before the start
     transaction, which a reap's own journal write must not overlap."""
-    if start.arguments.get(IDEMPOTENCY_KEY_FIELD) is not None or len(self._running()) >= self._max_running_jobs:
+    if (
+        start.arguments.get(IDEMPOTENCY_KEY_FIELD) is not None
+        or len(self._running()) >= self._max_running_jobs
+    ):
         self.reap()
 
 
