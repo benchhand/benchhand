@@ -4,14 +4,18 @@
 
 """The von Mises render (M6.8a, a trial): the grid it draws, its refusals, and the PNG it writes.
 
-PyVista and VTK are the provider's ``render`` extra and its dev group: a missing one fails the file, never skips it. The PNG cases
-import VTK and draw once, a second or more: they run in the heavy tier's provider job and the macOS job, never in a
-pull request's quick tier (the provider's tests aren't in it)."""
+PyVista and VTK are the provider's ``render`` extra, which its dev group includes. Where ``CI`` is set, a missing
+VTK or EGL backend FAILS the file, so the heavy runs can't drop the determinism figure without a word. Anywhere else
+the file skips, with the reason. The PNG cases import VTK and draw once, a second or more: they run in the heavy
+tier's provider job and the macOS job, never in a pull request's quick tier (the provider's tests aren't in it)."""
 
 from __future__ import annotations
 
 import math
+import os
 import struct
+import tempfile
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -39,6 +43,36 @@ MIDSIDE = {
 }
 """The mid-side nodes of a second-order tetrahedron on those corners, in gmsh's order: 4's last two are 3-4 and 2-4."""
 ZERO_STRESS = (0.0,) * 6
+
+
+@cache
+def backend_problem() -> str | None:
+    """Why VTK can't draw here, or ``None`` when it can: one tiny render through the module's own path, which needs
+    PyVista, VTK and (headless) EGL together."""
+    try:
+        import pyvista  # noqa: F401, PLC0415 - the render extra, probed here
+        import vtk  # noqa: F401, PLC0415 - the render extra, probed here
+    except ImportError as error:
+        return f"PyVista or VTK can't be imported: {error}"
+    mesh = tetrahedron()
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            render(mesh, fields(mesh), Path(folder) / "probe.png", size=(32, 32))
+        except RenderError as error:
+            return str(error)
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _backend() -> None:
+    """Fail where ``CI`` is set and the backend is missing; skip, with the reason, where it isn't."""
+    problem = backend_problem()
+    if problem is None:
+        return
+    message = f"the VTK/EGL render backend is missing: {problem}"
+    if os.environ.get("CI"):
+        pytest.fail(message, pytrace=False)
+    pytest.skip(message)
 
 
 def tetrahedron() -> Msh:
