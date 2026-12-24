@@ -3471,7 +3471,7 @@ class KernelPartRequest(ContractModel):
     parameters: Annotated[
         dict[
             Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")],
-            float | KernelParameterVector | bool | Annotated[str, StringConstraints(max_length=256)],
+            float | KernelParameterVector | bool | int | Annotated[str, StringConstraints(max_length=256)],
         ]
         | None,
         Field(max_length=1000),

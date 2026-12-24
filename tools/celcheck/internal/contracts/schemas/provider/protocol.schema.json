@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.8.0",
+  "x-version": "2.9.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -1302,7 +1302,7 @@
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
     },
     "KernelParameter": {
-      "description": "One parameter a model reads: a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is",
+      "description": "One parameter a model reads: an integer, a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is. An integer stays an integer, as part.toml's TOML types it, so a model can count with it (`range(n)`); a number with a fraction or a decimal point, such as `20.0`, stays a number",
       "anyOf": [
         {
           "type": "number"
@@ -1315,6 +1315,9 @@
         },
         {
           "type": "boolean"
+        },
+        {
+          "type": "integer"
         }
       ]
     },

@@ -47,6 +47,7 @@ from .support import (
     Release,
     Session,
     assert_output_invalid,
+    build_request,
     cancels,
     digest,
     hook_out_dirs,
@@ -498,6 +499,51 @@ def test_unfold_a_scalar_k_request_to_a_provider_without_rich_unfold_is_sent_and
     outcome, each = unfold_call(session, tmp_path, config)
     assert (outcome.failure, outcome.coverage) == (None, "pass")
     assert "cad-app/unfold" in each.methods()
+
+
+def integer_build(
+    session: Callable[..., Session], tmp_path: Path, optional: list[str], parameters: dict[str, Any]
+) -> tuple[HookOutcome, Session]:
+    """One `kernel/build` `parts` call with `parameters`, through `call_hook`, to a synthetic provider that lists
+    the `optional` features."""
+    each = session({"reply": {"features": {"required": [], "optional": optional}}}, manifest())
+    each.connection.start()
+    part = {"pn": "BOX-0001", "model": "parts/BOX-0001/model.py", "parameters": parameters}
+    request = build_request(stage="parts", parts=[part], workers=1)
+    return call_hook([each.connection], request).result(timeout=KILLED_SECONDS), each
+
+
+def test_kernel_build_an_integer_parameter_to_a_provider_without_integer_parameters_is_never_sent(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    """Bead bhn-ni4ib.43: a kernel provider that predates protocol schema 2.9.0 would read `n = 20` as `20.0`, so
+    the call is UNKNOWN with `kernel.provider_outdated`, whose fix is to upgrade it, and nothing reaches it."""
+    outcome, each = integer_build(
+        session, tmp_path, ["progress", "cancel"], {"n": 20, "w": 2.0, "flag": True}
+    )
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert (outcome.failure.code, outcome.failure.detail) == (
+        "kernel.provider_outdated",
+        {"parts": {"BOX-0001": ["n"]}, "fix": outcome.failure.fix},
+    )
+    assert str(outcome.failure.fix).startswith("upgrade the kernel provider")
+    assert "kernel/build" not in each.methods()
+
+
+@pytest.mark.parametrize(
+    ("optional", "parameters"),
+    [
+        (["integer-parameters"], {"n": 20}),
+        (["progress", "cancel"], {"w": 20.0, "flag": True, "v": [1.0, 2.0]}),
+    ],
+    ids=["integer-to-a-provider-that-lists-it", "no-integer-to-an-older-provider"],
+)
+def test_kernel_build_is_sent_when_the_provider_lists_integer_parameters_or_the_request_holds_no_integer(
+    session: Callable[..., Session], tmp_path: Path, optional: list[str], parameters: dict[str, Any]
+) -> None:
+    _, each = integer_build(session, tmp_path, optional, parameters)
+    assert "kernel/build" in each.wait_for_methods(3)
 
 
 @pytest.mark.parametrize(

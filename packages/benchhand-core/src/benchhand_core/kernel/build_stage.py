@@ -10,6 +10,10 @@
 its validated output and the verified artifacts the host copied (:func:`parts_of`). :func:`stage_outcome` then
 accounts for each part asked, by the reply alone:
 
+- a part with an integer parameter isn't sent to a kernel provider whose negotiated features lack
+  ``integer-parameters``, which would read it as a float: it is failed with ``kernel.provider_outdated``, whose fix
+  is to upgrade the provider, and the stage goes out with the stage's other parts, or not at all when none is left
+  (``providers.kernel_parameters``);
 - a part the reply lists more than once, or not at all, is ``kernel.reply_invalid``, whatever its rows say;
 - a part whose one row fails is failed with the row's error;
 - the parts whose one row passes have their outputs matched to the verified artifacts by
@@ -28,7 +32,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -48,6 +52,7 @@ from benchhand_core.providers import ProviderFailure, ProviderHost
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.findings import failure_finding
+from benchhand_core.providers.kernel_parameters import outdated_part_failure, outdated_parts
 from benchhand_core.record.finding import error
 
 __all__ = [
@@ -82,12 +87,14 @@ provider lists its artifacts under (``benchhand_kernel.build``)."""
 @dataclass(frozen=True)
 class KernelParts:
     """What one kernel's ``parts`` stage came to: the ``provider`` that answered, the validated ``output``, every
-    verified artifact of the reply, and the ``finding`` of a call that gave no usable output."""
+    verified artifact of the reply, the ``finding`` of a call that gave no usable output, and the finding of each
+    part ``refused`` before the stage was sent, by its part number, which the request left out."""
 
     provider: str
     output: KernelBuildPartsOutput | None = None
     artifacts: tuple[VerifiedArtifact, ...] = ()
     finding: Finding | None = None
+    refused: Mapping[str, Finding] = field(default_factory=dict)
 
 
 class PartsKernel(Protocol):
@@ -115,12 +122,32 @@ class HostPartsKernel:
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         name = provider_of(kernel)
-        outcome = self.request(name, out_dir, stage.model_dump(mode="json", by_alias=True, exclude_none=True))
-        return _failed(name, outcome) if isinstance(outcome, ProviderFailure) else parts_of(name, outcome)
+        refused: dict[str, Finding] = {}
+
+        def sendable(features: frozenset[str]) -> Mapping[str, Any] | None:
+            asked = stage.model_dump(mode="json", by_alias=True, exclude_none=True)
+            refused.update(_outdated(name, asked, features))
+            return asked if asked["parts"] else None
+
+        outcome = self._send(name, out_dir, sendable)
+        if outcome is None:
+            return KernelParts(name, refused=refused)
+        if isinstance(outcome, ProviderFailure):
+            return _failed(name, outcome)
+        return replace(parts_of(name, outcome), refused=refused)
 
     def request(self, name: str, out_dir: Path, stage: Mapping[str, Any]) -> HookOutcome | ProviderFailure:
         """One ``kernel/build`` request of the stage ``stage``, as JSON, on the provider ``name``, writing below
         ``out_dir``: the hook's outcome, or the failure that kept the request from being sent."""
+        outcome = self._send(name, out_dir, lambda _features: stage)
+        assert outcome is not None  # a stage given whole is always sent
+        return outcome
+
+    def _send(
+        self, name: str, out_dir: Path, sendable: Callable[[frozenset[str]], Mapping[str, Any] | None]
+    ) -> HookOutcome | ProviderFailure | None:
+        """:meth:`request` of the stage ``sendable`` gives for the provider's negotiated features, once the lease
+        has them; None, with nothing sent, when it gives none."""
         try:
             opened = self._host.open_inputs(self._report, [name])
         except ProviderFailure as failure:
@@ -128,8 +155,15 @@ class HostPartsKernel:
         lease = self._host.lease(name, report=self._report, inputs=opened)
         if lease.failure is not None:
             return lease.failure
-        params = {"projectRoot": str(self._host.project_root), "outDir": str(out_dir), "input": dict(stage)}
         with lease:
+            stage = sendable(lease.features)
+            if stage is None:
+                return None
+            params = {
+                "projectRoot": str(self._host.project_root),
+                "outDir": str(out_dir),
+                "input": dict(stage),
+            }
             pending = lease.call("kernel/build", params)
             outcome = self._wait(pending)
         self._host.record_uses(self._report.context.call_id, pending.uses)
@@ -145,6 +179,17 @@ class HostPartsKernel:
                 if self._cancelled():
                     pending.cancel()
                     return pending.result(None)
+
+
+def _outdated(name: str, asked: dict[str, Any], features: frozenset[str]) -> dict[str, Finding]:
+    """The finding of each part of the wire-form stage ``asked`` that holds an integer parameter the provider's
+    negotiated ``features`` can't take, by its part number; each is taken out of ``asked``, so it isn't sent."""
+    outdated = outdated_parts(asked["parts"], features)
+    asked["parts"] = [part for part in asked["parts"] if part["pn"] not in outdated]
+    return {
+        pn: failure_finding(outdated_part_failure(pn, names), name, "kernel", "build")
+        for pn, names in outdated.items()
+    }
 
 
 def _failed(name: str, failure: ProviderFailure) -> KernelParts:
@@ -183,7 +228,9 @@ def stage_outcome(out_dir: Path, stage: KernelBuildPartsInput, reply: KernelPart
     passing: list[KernelPartRequest] = []
     for part in stage.parts:
         found = rows.get(part.pn, ())
-        if len(found) != 1:
+        if part.pn in reply.refused:
+            outcome.failed[part.pn] = reply.refused[part.pn]
+        elif len(found) != 1:
             why = "no row" if not found else f"{len(found)} rows"
             message = f"the reply of {reply.provider} has {why} for {part.pn}"
             outcome.failed[part.pn] = error(REPLY_INVALID, reply.provider, message, subject=part.pn)

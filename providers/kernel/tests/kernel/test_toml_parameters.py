@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +29,11 @@ from _font import font_bytes
 from benchhand_contracts.models.provider.protocol_schema import KernelName
 from benchhand_core.kernel.keys import Runtime
 from benchhand_core.kernel.part_cache import CachedOutput, Hit, KernelResult, Miss, PartCache, lookup, store
-from benchhand_core.kernel.part_key import KeyInputs, key_document
+from benchhand_core.kernel.part_key import KeyInputs, key_document, part_key
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
 from benchhand_core.project.store import Store, find_store
+from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
+from benchhand_core.providers.manifests import load_manifest
 from benchhand_kernel import adapters
 from provider_driver import Result, provider
 
@@ -38,6 +41,7 @@ SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
     pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 
+MANIFESTS = Path(__file__).resolve().parents[2] / "manifests"
 LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
 FONT = "assets/fonts/base-engraving.ttf"
 BASE = "LMP-0001"
@@ -308,6 +312,67 @@ def test_a_missing_parameter_read_through_get_fails_the_part(tmp_path: Path) -> 
     )
 
 
+def test_an_integer_parameter_reaches_the_model_as_an_int(tmp_path: Path) -> None:
+    """A TOML integer is an ``int`` in ``params``, so a model can count with it, as lamp-fdm's LMP-0004 counts its
+    ``grip_flutes = 20`` with ``range()`` (bead bhn-ni4ib.43): as ``20.0`` the part failed with
+    ``kernel.model_failed``."""
+    model = (
+        "def build(params):\n"
+        "    assert type(params['flutes']) is int, repr(params['flutes'])\n"
+        "    width = float(len(range(params['flutes'])))\n"
+        f"    return {WIDE}\n"
+    )
+    source = _project(tmp_path, "\n[parameters]\nflutes = 20\n", model)
+
+    (result,) = _build(source, tmp_path / "run")
+
+    assert result.parts[0]["status"] == "pass", result.parts
+    assert _record(tmp_path / "run", "BOX-0001")["metrics"]["volume_mm3"] == pytest.approx(2000.0, abs=1e-6)
+
+
+def test_a_float_parameter_with_no_fraction_reaches_the_model_as_a_float(tmp_path: Path) -> None:
+    """``width = 12.0`` is a TOML float, and stays one in ``params``: only an integer becomes an ``int``."""
+    model = (
+        "def build(params):\n"
+        "    width = params['width']\n"
+        "    assert type(width) is float, repr(width)\n"
+        f"    return {WIDE}\n"
+    )
+    source = _project(tmp_path, "\n[parameters]\nwidth = 12.0\n", model)
+
+    (result,) = _build(source, tmp_path / "run")
+
+    assert result.parts[0]["status"] == "pass", result.parts
+    assert _record(tmp_path / "run", "BOX-0001")["metrics"]["volume_mm3"] == pytest.approx(1200.0, abs=1e-6)
+
+
+def test_the_real_host_sends_an_integer_parameter_to_the_shipped_provider_which_builds_with_an_int(
+    tmp_path: Path,
+) -> None:
+    """The real host starts the provider from its shipped manifest. The provider lists ``integer-parameters``, so
+    the host sends ``n = 20`` as an integer, and the model builds its 20 mm box; a provider that read ``20.0``
+    would build a 10 mm one, and a host that found no such feature would send nothing (bead bhn-ni4ib.43)."""
+    model = f"def build(params):\n    width = 20.0 if type(params['n']) is int else 10.0\n    return {WIDE}\n"
+    source = _project(tmp_path, "\n[parameters]\nn = 20\n", model)
+    out = tmp_path / "run" / "out"
+    (stage,) = part_stages(source, {}, out).stages.values()
+    manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
+    connection = start_provider(manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=source)
+    assert not isinstance(connection, ProviderFailure), connection
+    try:
+        assert "integer-parameters" in connection.negotiated.features
+        value = stage.model_dump(mode="json", by_alias=True, exclude_none=True)
+        params = {"projectRoot": str(source), "outDir": str(out), "input": value}
+        outcome = call_hook([connection], HookRequest("kernel", "build", params)).result(timeout=300)
+    finally:
+        connection.close()
+
+    assert outcome.failure is None, outcome.failure
+    assert outcome.result is not None
+    assert [part["status"] for part in outcome.result["output"]["parts"]] == ["pass"], outcome.result
+    assert _record(tmp_path / "run", "BOX-0001")["metrics"]["volume_mm3"] == pytest.approx(2000.0, abs=1e-6)
+
+
 FACE_HOOK = (
     "\n\ndef drawing_features(params, shape):\n"
     "    face = {'support_type': 'plane', 'point_mm': (-5, 0, 0), 'normal': [-1, 0, 0]}\n"
@@ -388,6 +453,51 @@ def test_enabling_drawing_features_cannot_hit_a_features_disabled_entry(tmp_path
 
     (part,) = fresh.parts
     assert (part["status"], part["error"]["code"]) == ("fail", "kernel.features_invalid")
+
+
+def test_the_same_part_with_80_and_80_point_0_has_two_keys_and_neither_hits_the_others_entry(
+    tmp_path: Path,
+) -> None:
+    """``n = 80`` and ``n = 80.0`` are two parts to a model: ``range(n)`` takes the first and refuses the second.
+    The request keeps the integer an integer, so the key tells them apart, and an entry stored for one is a miss
+    for the other (bead bhn-ni4ib.45)."""
+    model = f"def build(params):\n    return {BLOCK}\n"
+    given = KeyInputs(
+        runtime=Runtime(f"kernel-{SUITE}", "c" * 64),
+        benchhand_version="0.9.0",
+        plugin=None,
+        planned=(),
+        solver=None,
+        sheet=None,
+    )
+    documents = {}
+    for label, text in (("integer", "80"), ("float", "80.0")):
+        source = _project(tmp_path, f"\n[parameters]\nn = {text}\n", model, name=label)
+        (stage,) = part_stages(source, {}, tmp_path / label / "out").stages.values()
+        (request,) = stage.parts
+        documents[label] = key_document(source, request, given)
+    integer, floating = documents["integer"], documents["float"]
+    assert integer is not None
+    assert floating is not None
+    assert part_key(integer) != part_key(floating)
+
+    for index, (stored, other) in enumerate(((integer, floating), (floating, integer))):
+        pygit2.init_repository(str(tmp_path / f"repo{index}"))
+        found = find_store(tmp_path / f"repo{index}")
+        assert isinstance(found, Store)
+        cache = PartCache.of(found, "01JH0000000000000000000000")
+        result = KernelResult(
+            stored,
+            [CachedOutput(role, f"part.{role}", b"x") for role in stored.outputs],
+            b"{}",
+            True,
+            True,
+            "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            f"01JH000000000000000000000{index}",
+        )
+        store(cache, result)
+        assert isinstance(lookup(cache, stored), Hit)
+        assert lookup(cache, other) == Miss()
 
 
 def _moved(request: Any, old: Path, new: Path) -> dict[str, Any]:
