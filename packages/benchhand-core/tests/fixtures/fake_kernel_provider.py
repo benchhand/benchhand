@@ -17,7 +17,10 @@ what a test checks is that the request reached it as the host built it. The prov
 ``kernel-build123d`` when it has none.
 Its second argument, when given, is a way its ``kernel/build`` reply is wrong, for the host's checks of it:
 ``empty-step``, each STEP with no bytes; ``step-elsewhere``, each STEP written and listed at another name in the
-part's folder; ``two-rows``, a failing row beside each passing one."""
+part's folder; ``two-rows``, a failing row beside each passing one. Its ``assemble`` reply is otherwise whole but
+wrong in one way: ``assemble-coverage-fail`` and ``assemble-coverage-unknown``, that coverage;
+``assemble-stale-sha256``, a product STEP written with other bytes than the ones its output's sha256 names, as when
+the file is replaced between the worker's result and the artifact list."""
 
 from __future__ import annotations
 
@@ -174,6 +177,14 @@ _ASSEMBLED = (
     ("sceneGlb", "scene-glb", "model/gltf-binary"),
 )
 
+_PASS = Coverage(status=Status.pass_)
+_ASSEMBLE_COVERAGE = {
+    "assemble-coverage-fail": Coverage(status=Status.fail, reason="kernel.assembly_failed: one tree failed"),
+    "assemble-coverage-unknown": Coverage(
+        status=Status.unknown, reason="kernel.input_missing: no GLB judged"
+    ),
+}
+
 
 def assembled_text(key: str, model: str) -> bytes:
     """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text."""
@@ -194,13 +205,18 @@ def assemble(stage: dict[str, Any], ctx: Context) -> HookResultBase:
         files = []
         for key, role, media in _ASSEMBLED:
             data = assembled_text(key, outputs["model"])
+            written = (
+                b"replaced " + data if key == "productStep" and WRONG == "assemble-stale-sha256" else data
+            )
             name = Path(outputs[key]).relative_to(ctx.out_dir).as_posix()
-            artifacts.append(ctx.write_artifact(name, data, media, role))
+            artifacts.append(ctx.write_artifact(name, written, media, role))
             files.append({"path": outputs[key], "sha256": hashlib.sha256(data).hexdigest()})
         models.append({"model": outputs["model"], "files": files})
     kernel = {**KERNEL, "name": NAME.removeprefix("kernel-")}
     output = {"stage": "assemble", "kernel": kernel, "models": models}
-    return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=output)
+    return HookResultBase(
+        coverage=_ASSEMBLE_COVERAGE.get(WRONG or "", _PASS), artifacts=artifacts, output=output
+    )
 
 
 if __name__ == "__main__":

@@ -55,6 +55,8 @@ MADE = ("LMP-0001", "LMP-0004")
 SCENE = ("LMP-0003", "LMP-0008", "LMP-0009", "LMP-0010")
 """The lamp's parts with a model that aren't made: each one's STEP stays in its kernel's folder."""
 WAIT_SECONDS = 60.0
+SCENE_FILES = "assemble/models/assembly"
+"""The assemble stage's folder of the assembly's files: its scene STEP and GLB stay there, the stage's evidence."""
 KNUCKLE = "parts/LMP-0004/part.toml"
 
 
@@ -244,6 +246,8 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ("step/product.step", PROVIDER),
         ("viewer/product.glb", PROVIDER),
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
+        (f"{SCENE_FILES}/scene.step", PROVIDER),
+        (f"{SCENE_FILES}/scene.glb", PROVIDER),
     ]
     assert (job / "step" / "product.step").read_bytes() == b"productStep of assembly\n"
     assert (job / "viewer" / "product.glb").read_bytes() == b"productGlb of assembly\n"
@@ -604,3 +608,65 @@ def test_a_reply_whose_step_isn_t_the_part_s_planned_output_builds_no_part(
     assert code in {row["error"]["code"] for row in kept["payload"]["parts"]}
     assert not (server.job_dir(job_id) / "step").exists()
     assert not (server.job_dir(job_id) / "receipt.json").exists()
+
+
+# ---- the assemble stage's reply and its scene files (PR #1171 review r1, P0 and P1) -----------------------------
+
+
+@pytest.mark.parametrize(
+    "wrong", ["assemble-coverage-fail", "assemble-coverage-unknown", "assemble-stale-sha256"]
+)
+def test_an_assemble_reply_that_isn_t_a_consistent_pass_publishes_no_product_and_has_no_receipt(
+    tmp_path: Path, lamp: tuple[World, str], wrong: str
+) -> None:
+    """PR #1171 review r1 (P0): through the real host, an otherwise whole assemble reply whose coverage is fail or
+    unknown, or whose product STEP is written with other bytes than the sha256 its output names, earns no credit:
+    the job fails with kernel.reply_invalid, every part stays built, the assembly is not_run, and no product file
+    or receipt is published. Over 1 s: a provider process."""
+    server = make_server(tmp_path, *lamp, wrong=wrong)
+    try:
+        job_id, kept = _failed_build(server, {"version": server.version})
+    finally:
+        server.close()
+
+    assert {row["state"] for row in kept["payload"]["parts"]} == {"built"}
+    assert kept["payload"]["assembly"] == "not_run"
+    assert "kernel.reply_invalid" in _codes(kept)
+    job = server.job_dir(job_id)
+    assert not (job / "step" / "product.step").exists()
+    assert not (job / "viewer" / "product.glb").exists()
+    assert not (job / "receipt.json").exists()
+
+
+@pytest.mark.parametrize("damage", ["remove", "replace"])
+@pytest.mark.parametrize("name", ["scene.step", "scene.glb"])
+def test_a_succeeded_build_is_credited_only_while_its_scene_files_hold(
+    server: Server, name: str, damage: str
+) -> None:
+    """PR #1171 review r1 (P1): the receipt lists the scene STEP and GLB the assemble stage kept in its folder.
+    Once one is removed or replaced after a keyed build succeeded, jobs.status, jobs.result and the same-key replay
+    are build.evidence_missing, before and after a restart. Over 1 s: a provider process."""
+    arguments = {"version": server.version, "idempotency_key": f"build:scene:{name}:{damage}"}
+    job_id = server.build(arguments)
+    assert server.finished(job_id)["payload"]["status"] == "succeeded"
+    scene = server.job_dir(job_id) / SCENE_FILES / name
+    receipt = json.loads((server.job_dir(job_id) / "receipt.json").read_bytes())
+    assert f"{SCENE_FILES}/{name}" in [row["role"] for row in receipt["outputs"]]
+    assert _credited(server, job_id)
+
+    if damage == "remove":
+        scene.unlink()
+    else:
+        scene.write_bytes(
+            b"another scene of the same size"[: scene.stat().st_size].ljust(scene.stat().st_size)
+        )
+
+    for _ in ("before the restart", "after it"):
+        again = server.call("model.build", arguments)
+        assert (again["status"], _codes(again), again.get("job")) == (
+            "error",
+            ["build.evidence_missing"],
+            None,
+        )
+        assert not _credited(server, job_id)
+        server.restart()

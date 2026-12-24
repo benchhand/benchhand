@@ -108,5 +108,5 @@ class BuildReceipt(ContractModel):
     """
     outputs: Annotated[list[ReceiptOutput], Field(max_length=100000)]
     """
-    Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, at most 100,000
+    Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000
     """

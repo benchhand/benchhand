@@ -6,22 +6,24 @@
 Build, §3 Build tree; spec 016 FR-021, FR-058, FR-069; research R14, R17; M3.7, bead bhn-ni4ib.8).
 
 - **One exported model.** The project's assembly, named :data:`ASSEMBLY_MODEL`, with the product and scene trees
-  :func:`~benchhand_core.kernel.scene.load_scene` gives over the staged source. A project with no ``assembly.toml``
-  exports none here, so its product files stay ``output.missing``.
+  :func:`~benchhand_core.kernel.scene.load_scene` gives over the staged source. A project with no assembly file,
+  neither ``assembly.toml`` nor any ``assembly/*.toml``, exports none here, so its product files stay
+  ``output.missing``.
 - **The assembling kernel** is a fixed function of the kernels the parts were built on (research R17): the only one
   when there is one, ``build123d`` when there are both (:func:`assembling_kernel`).
 - **The request** (:func:`assemble_request`) carries the tree and, for each part a leaf names, the STEP and GLB the
   ``parts`` stage wrote in its kernel's folder, each by its path with the sha256 of the host's verified copy, so the
-  provider fails the request on any other bytes (FR-070). A leaf whose part has no verified geometry stops the stage
-  with ``build.assembly_incomplete`` before anything is sent. The four outputs lie under ``models/<model>/`` of the
-  stage's own fresh output folder, ``assemble/`` in the job directory.
-- **The reply** (:func:`assembled`) is accounted for by its output and its artifacts alone: the output names the
-  request's one model with its four destinations, in the request's order, and each destination has exactly one
-  verified artifact under its role, with bytes (:func:`~benchhand_core.kernel.staging.match_outputs`). Anything else
-  is the stage's failure, and no file of it is credited.
+  provider fails the request on any other bytes (FR-070). A leaf whose part has no verified geometry, or an assembly
+  that places no part at all, stops the stage with ``build.assembly_incomplete`` before anything is sent. The four
+  outputs lie under ``models/<model>/`` of the stage's own new output folder, ``assemble/`` in the job directory.
+- **The reply** (:func:`assembly_of`, :func:`assembled`) is accounted for by its coverage, its output and its
+  artifacts alone: the coverage is ``pass``, the output names the request's one model with its four destinations, in
+  the request's order, each destination has exactly one verified artifact under its role, with bytes
+  (:func:`~benchhand_core.kernel.staging.match_outputs`), and the sha256 the output gives each file is that
+  artifact's. Anything else is the stage's failure, and no file of it is credited.
 
 The build publishes the product STEP as ``step/product.step`` and the product GLB as ``viewer/product.glb``; the scene
-files stay in the stage's folder. Nothing here writes into the job directory."""
+files stay in the stage's folder, at the roles :data:`KEPT` names. Nothing here writes into the job directory."""
 
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ from benchhand_core.kernel.build_stage import REPLY_INVALID, HostPartsKernel, Pa
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact
-from benchhand_core.providers.calls import HookOutcome
+from benchhand_core.providers.calls import PASS, HookOutcome
 from benchhand_core.providers.findings import failure_finding
 from benchhand_core.record.finding import error
 
@@ -50,6 +52,7 @@ __all__ = [
     "ASSEMBLE_OUT",
     "ASSEMBLY_INCOMPLETE",
     "ASSEMBLY_MODEL",
+    "KEPT",
     "PRODUCT_GLB",
     "PRODUCT_STEP",
     "BuildKernel",
@@ -82,6 +85,11 @@ _FILES = (
 under (``benchhand_kernel.assemble.ROLES``) and its file name, in the order the reply lists a model's files."""
 PUBLISHED = {"productStep": PRODUCT_STEP, "productGlb": PRODUCT_GLB}
 """The build-tree role each product file is published as; the scene files have none."""
+KEPT = {
+    "sceneStep": f"{ASSEMBLE_OUT}/models/{ASSEMBLY_MODEL}/scene.step",
+    "sceneGlb": f"{ASSEMBLE_OUT}/models/{ASSEMBLY_MODEL}/scene.glb",
+}
+"""The path in the job directory each scene file stays at, where the stage wrote it: the receipt lists it there."""
 
 
 @dataclass(frozen=True)
@@ -119,15 +127,19 @@ class HostKernel(HostPartsKernel):
 
 def assembly_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelAssembly:
     """The stage's result from the hook's ``outcome``: its output, checked against the generated JSON Schema before
-    the model reads it, and every verified artifact; or the finding of a failed call, or of a reply with no output
-    its contract accepts."""
+    the model reads it, and every verified artifact; or the finding of a failed call, of a reply whose coverage
+    isn't ``pass``, or of a reply with no output its contract accepts."""
     failure = outcome if isinstance(outcome, ProviderFailure) else outcome.failure
     if failure is not None:
         return KernelAssembly(name, finding=failure_finding(failure, name, "kernel", "build"))
     assert isinstance(outcome, HookOutcome)
     raw: Any = (outcome.result or {}).get("output")
-    if raw is None or violations(_ASSEMBLE_OUTPUT, raw):
+    why = None
+    if outcome.coverage != PASS:
+        why = f"coverage {outcome.coverage}" + (f": {outcome.reason}" if outcome.reason else "")
+    elif raw is None or violations(_ASSEMBLE_OUTPUT, raw):
         why = outcome.reason or "no assemble output its contract accepts"
+    if why is not None:
         message = f"the kernel/build assemble reply of {name} has {why}"[:4000]
         return KernelAssembly(name, finding=error(REPLY_INVALID, name, message, subject=ASSEMBLY_MODEL))
     return KernelAssembly(name, KernelBuildAssembleOutput.model_validate(raw), tuple(outcome.artifacts))
@@ -162,9 +174,15 @@ def assemble_request(
     tree: ExportTree, geometry: Mapping[str, PartFiles], out_dir: Path
 ) -> KernelBuildAssembleInput | Finding:
     """The request of ``tree`` with the geometry of each part a leaf names, its outputs under ``out_dir``'s
-    ``models/<model>/``; ``build.assembly_incomplete`` when a leaf names a part with no geometry."""
+    ``models/<model>/``; ``build.assembly_incomplete`` when a leaf names a part with no geometry, or when no leaf
+    names a part, since a request has at least one part's geometry."""
     trees = tree.model_dump(mode="json", by_alias=True, exclude_none=True)
     named = sorted({*_leaf_parts(trees["product"]), *_leaf_parts(trees["scene"])})
+    if not named:
+        message = (
+            "the assembly places no part, so there is nothing to assemble and the build has no product files"
+        )
+        return error(ASSEMBLY_INCOMPLETE, ASSEMBLE_OUT, message, subject=ASSEMBLY_MODEL)
     missing = [pn for pn in named if pn not in geometry]
     if missing:
         message = f"the assembly names {', '.join(missing)}, which has no verified geometry in this build"
@@ -211,5 +229,16 @@ def assembled(
     empty = [key for key, artifact in files.items() if artifact.size == 0 or not artifact.data]
     if empty:
         message = f"the reply of {reply.provider} has no bytes at its {empty[0]} destination"
+        return error(REPLY_INVALID, reply.provider, message, subject=ASSEMBLY_MODEL)
+    (named,) = models
+    stale = [
+        key
+        for (key, _, _), file in zip(_FILES, named["files"], strict=True)
+        if file["sha256"] != files[key].sha256
+    ]
+    if stale:
+        message = (
+            f"the reply of {reply.provider} gives its {stale[0]} a sha256 that isn't the verified file's"
+        )
         return error(REPLY_INVALID, reply.provider, message, subject=ASSEMBLY_MODEL)
     return files

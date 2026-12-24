@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
-    "build.assembly_incomplete": "a leaf of the assembly names a part this build has no verified STEP and GLB for, so no assemble stage is sent and the build gets no receipt",
+    "build.assembly_incomplete": "a leaf of the assembly names a part this build has no verified STEP and GLB for, or the assembly places no part at all, so no assemble stage is sent and the build gets no receipt",
     "build.cancelled": "a build job's cancel was accepted before its receipt was published, so the job directory holds no receipt and the build gets no credit",
     "build.evidence_missing": "a finished build's job directory doesn't hold the receipt of that job and project, the checks its receipt names, or the outputs it lists, so the build gets no credit",
     "build.font_conflict": "a part binds font_path to another font than the first its kernel's stage pins, so the part isn't sent",

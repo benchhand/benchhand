@@ -80,7 +80,7 @@ __all__ = [
     "VERSION_UNKNOWN",
     "Job",
     "StagedInput",
-    "make_job_folder",
+    "make_new_job_folder",
     "open_job",
     "open_job_folder",
     "publish_in_job",
@@ -299,15 +299,25 @@ def publish_in_job(job: Job, relative: str, data: bytes) -> Path | Finding:
     return job.folder / relative
 
 
-def make_job_folder(job: Job, relative: str) -> Path | Finding:
-    """Make the folder ``relative``, a ``/``-separated path below the job directory, and each folder on the way,
-    each made and opened from the one above it with no link followed, so nothing is made through a link. Gives its
-    path, or ``build.path_refused`` when the job's folder is no longer the directory the job made or a folder on
-    the way is a link or no folder."""
+def make_new_job_folder(job: Job, relative: str) -> Path | Finding:
+    """Make the folder ``relative``, a ``/``-separated path below the job directory, each folder on the way made
+    when missing and opened from the one above it with no link followed, and its last folder new: made where no
+    entry of its name stands, so nothing a provider writes below it can land on a file or a link that was there
+    first. Gives its path, or ``build.path_refused`` when anything stands at its name already, when the job's
+    folder is no longer the directory the job made, or when a folder on the way is a link or no folder."""
+    *folders, name = relative.split("/")
     try:
-        os.close(_folder_below(job, relative.split("/"), relative))
+        fd = _folder_below(job, folders, relative)
     except _Refused as stopped:
         return stopped.finding
+    try:
+        os.mkdir(_entry_name(name, relative), 0o755, dir_fd=fd)
+    except FileExistsError:
+        return _path_refused(relative, "already exists, so it isn't a fresh folder")
+    except _Refused as stopped:
+        return stopped.finding
+    finally:
+        os.close(fd)
     return job.folder / relative
 
 

@@ -27,31 +27,38 @@ bhn-ni4ib.8).
    kernel failed, a part refused before dispatch and every part of a stage whose call failed is ``failed`` with
    the code and message that say why; a build cancelled between stages leaves the rest ``not_run``.
 3a. The assembly (:mod:`~benchhand_core.kernel.assemble_stage`): a build of every part that built them all, of a
-   version with an ``assembly.toml``, sends one ``assemble`` stage, in its own fresh folder ``assemble/``, with the
+   version with an assembly, in ``assembly.toml`` or split into ``assembly/*.toml`` as its loader reads it, sends
+   one ``assemble`` stage, in its own new folder ``assemble/``, made with nothing at its name before, with the
    assembly's product and scene trees (:func:`~benchhand_core.kernel.scene.load_scene`) and each leaf part's STEP
    and GLB where its kernel wrote them, with the sha256 of the verified copies. The product STEP and GLB are
-   published as ``step/product.step`` and ``viewer/product.glb``, and the payload's ``assembly`` is ``built``; the
-   scene files stay in the stage's folder. A stage that fails, a cancel before it, or a product file that isn't
-   its verified bytes when measured stops the build with that error and no receipt, every part still ``built``.
-   A build of some parts, or of a version with no assembly, sends none: its ``assembly`` is ``not_run``.
+   published as ``step/product.step`` and ``viewer/product.glb``; the scene files stay in the stage's folder, at
+   ``assemble/models/assembly/scene.step`` and ``scene.glb``. A stage that fails, a reply whose coverage isn't
+   ``pass`` or whose files aren't its verified artifacts, an assembly that places no part, a cancel before it, or
+   any of the four files that isn't its verified bytes when measured or when the receipt is due stops the build
+   with that error and no receipt, every part still ``built``. The payload's ``assembly`` is ``built`` only when
+   none of that happened. A build of some parts, or of a version with no assembly, sends none: its ``assembly`` is
+   ``not_run``.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
    core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present``, matched
    (:func:`~benchhand_core.checks.matching.match`) so each expected pair has exactly one result. The outputs are
    measured once (:func:`~benchhand_core.checks.outputs.measure`), contained, bounded and with no link followed,
    and that one measurement makes both ``outputs_present`` and the receipt's outputs. The same scan measures the
    STEP of each built part that isn't made, in its kernel's folder: no release output, so ``outputs_present``
-   doesn't count it, but the receipt lists it. Every built part's STEP must still be its kernel's verified bytes
-   there, else the part fails with ``build.output_changed``. A check this build doesn't run yet, such as
+   doesn't count it, but the receipt lists it, and so the two scene files of the assembly. Every built part's STEP
+   must still be its kernel's verified bytes there, else the part fails with ``build.output_changed``, and each
+   file of the assembly its verified bytes, else the build stops with it; a file that isn't its verified bytes
+   counts as missing for ``outputs_present``. A check this build doesn't run yet, such as
    ``readback``, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
    The outputs no bead builds yet, the report and the viewer's page, are ``output.missing``.
    ``checks.json`` (``store/checks``) holds the matched results.
 5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built and the
    assembly, when one was sent, did too: the job's
    and the project's ids, the sha256 of the ``checks.json`` bytes, the recipe, the expected pairs and each planned
-   output that holds bytes, then the STEP of each built part that isn't made, each with its sha256, size and
-   producer. Just before it, the build asks the job's commit gate (``ThreadWork.settle``): a cancel the job
-   service accepted first stops the build with ``build.cancelled``, and no receipt. An output that is no longer
-   the file measured, removed or replaced since, fails the build with ``build.output_changed``, and no receipt. So
+   output that holds bytes, then the STEP of each built part that isn't made, then the assembly's scene STEP and
+   GLB, each with its sha256, size and producer. Just before it, the build asks the job's commit gate
+   (``ThreadWork.settle``): a cancel the job service accepted first stops the build with ``build.cancelled``, and
+   no receipt. An output that is no longer the file measured, removed or replaced since, fails the build with
+   ``build.output_changed``, and no receipt, and a file of the assembly so withdraws its credit. So
    a job directory with a receipt has its checks and its outputs, and a job that failed a part, was cancelled or
    was killed before it has none: a job is credited only from its own receipt (ADR-0026), which
    :mod:`benchhand_core.kernel.build_evidence` checks again before any credit.
@@ -89,6 +96,7 @@ from benchhand_core.checks.outputs import (
 from benchhand_core.kernel.assemble_stage import (
     ASSEMBLE_OUT,
     ASSEMBLY_MODEL,
+    KEPT,
     PUBLISHED,
     BuildKernel,
     HostKernel,
@@ -112,11 +120,11 @@ from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.kernel.scene import load_scene
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.project.assembly import ASSEMBLY_FILE
+from benchhand_core.project.assembly import assembly_sources
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.job import (
     Job,
-    make_job_folder,
+    make_new_job_folder,
     open_job,
     open_job_folder,
     publish_in_job,
@@ -147,6 +155,7 @@ __all__ = [
 CHECKS_FILE = "checks.json"
 CHECKS_FORMAT = "benchhand.checks/1"
 CORE_PRODUCER = "benchhand"
+PROJECT = "project"
 KERNEL_OUT = "kernel"
 PLAN_OUT = "plan"
 PART_NOT_BUILT = "build.part_not_built"
@@ -177,10 +186,16 @@ class _Rows:
     geometry: dict[str, PartFiles] = field(default_factory=dict)
     kernels: set[KernelName] = field(default_factory=set)
     assembled: dict[str, str] = field(default_factory=dict)
-    """The sha256 of each product file the ``assemble`` stage published, by its role."""
-    assembly: str = "not_run"
+    """The verified sha256 of each of the four files of the ``assemble`` stage, by its role in the job directory:
+    the product files where they are published, the scene files where the stage wrote them."""
     assembly_error: Finding | None = None
-    """The error that stopped the ``assemble`` stage, or a product file changed since it was published."""
+    """The error that stopped the ``assemble`` stage, or a file of it changed since it was verified."""
+
+    @property
+    def assembly(self) -> str:
+        """``built`` while the ``assemble`` stage's four files are credited: published, measured as their verified
+        bytes and unchanged up to the receipt. Else ``not_run``."""
+        return "built" if self.assembled and self.assembly_error is None else "not_run"
 
     def fail(self, pn: str, code: str, message: str) -> None:
         """Record ``pn`` failed with ``code`` and ``message``, and the error the reply names it with."""
@@ -330,13 +345,13 @@ def _run_stage(kernel: PartsKernel, name: KernelName, pns: list[str], built: _Ro
 
 
 def _stage_folder(job: Job, name: KernelName, pns: Sequence[str]) -> Path | Finding:
-    """The stage's output folder ``kernel/<kernel>/`` and each part's folder in it, made from the job directory
-    with no link followed."""
-    folder = make_job_folder(job, f"{KERNEL_OUT}/{name.value}")
-    for pn in pns:
+    """The stage's output folder ``kernel/<kernel>/`` and each part's folder in it, each new, with nothing at its
+    name before, and made from the job directory with no link followed."""
+    folder = make_new_job_folder(job, f"{KERNEL_OUT}/{name.value}")
+    for each in ("parts", *(f"parts/{pn}" for pn in pns)):
         if isinstance(folder, Finding):
             break
-        made = make_job_folder(job, f"{KERNEL_OUT}/{name.value}/parts/{pn}")
+        made = make_new_job_folder(job, f"{KERNEL_OUT}/{name.value}/{each}")
         if isinstance(made, Finding):
             return made
     return folder
@@ -381,11 +396,12 @@ def _record_geometry(pn: str, staged: tuple[KernelName, Path, StageOutcome], bui
 def _assemble(kernel: BuildKernel, built: _Rows, call: BuildCall) -> None:
     """The ``assemble`` stage (:mod:`~benchhand_core.kernel.assemble_stage`) of a build of every part that built
     them all, for a version with an assembly. A build of some parts, or one where a part didn't build, sends none
-    and its assembly is ``not_run``; so is a version with no ``assembly.toml``."""
+    and its assembly is ``not_run``; so is a version with no assembly file at all, ``assembly.toml`` or any
+    ``assembly/*.toml``, as the assembly's loader finds them."""
     rows = built.rows.values()
     if call.parts is not None or not rows or any(row["state"] != "built" for row in rows):
         return
-    if not (built.job.source / ASSEMBLY_FILE).is_file():
+    if assembly_sources(built.job.source) == {}:
         return
     built.assembly_error = _assembly(kernel, built, call)
 
@@ -397,9 +413,10 @@ def _assembly(kernel: BuildKernel, built: _Rows, call: BuildCall) -> Finding | N
     loaded = load_scene(built.job.source, ASSEMBLY_MODEL)
     if isinstance(loaded, SceneRefused):
         return loaded.findings[0]
-    models = make_job_folder(built.job, f"{ASSEMBLE_OUT}/models/{ASSEMBLY_MODEL}")
-    if isinstance(models, Finding):
-        return models
+    for folder in (ASSEMBLE_OUT, f"{ASSEMBLE_OUT}/models", f"{ASSEMBLE_OUT}/models/{ASSEMBLY_MODEL}"):
+        made = make_new_job_folder(built.job, folder)
+        if isinstance(made, Finding):
+            return made
     out_dir = built.job.folder / ASSEMBLE_OUT
     stage = assemble_request(loaded.tree, built.geometry, out_dir)
     if isinstance(stage, Finding):
@@ -411,7 +428,8 @@ def _assembly(kernel: BuildKernel, built: _Rows, call: BuildCall) -> Finding | N
 def _assembly_reply(
     call: BuildCall, asked: tuple[Path, Any], reply: KernelAssembly, built: _Rows
 ) -> Finding | None:
-    """Account for the stage's ``reply`` and publish each product file as its build-tree role."""
+    """Account for the stage's ``reply``, publish each product file as its build-tree role and keep the verified
+    sha256 of all four, the scene files' at their roles in the stage's folder."""
     out_dir, stage = asked
     if reply.output is None:
         if call.cancelled():
@@ -426,7 +444,9 @@ def _assembly_reply(
             return published
         built.producers[role] = reply.provider
         built.assembled[role] = files[key].sha256
-    built.assembly = "built"
+    for key, role in KEPT.items():
+        built.producers[role] = reply.provider
+        built.assembled[role] = files[key].sha256
     return None
 
 
@@ -460,11 +480,12 @@ def _finish(
     record, flow = recorded
     expected = expected_set(CheckRegistry(), record, flow)
     plan = core_outputs(record.parts)
-    measured = _measured(job, (*plan, *_scene_steps(built)))
-    if isinstance(measured, Finding):
-        return measured
-    _changed_steps(measured, built)
-    _changed_products(measured, built)
+    taken = _measured(job, (*plan, *_scene_steps(built), *_assembly_scene(built)))
+    if isinstance(taken, Finding):
+        return taken
+    _changed_steps(taken, built)
+    _changed_assembly(taken, built)
+    measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
     matched = match(expected, [present])
     checks = BuildChecks.model_validate(
@@ -477,9 +498,16 @@ def _finish(
     stopped = None
     whole = built.assembly_error is None and all(row["state"] == "built" for row in built.rows.values())
     if whole:  # only a whole build gets its receipt
-        stopped = _receipt(call, job, (expected, measured, data), built.producers)
+        stopped = _receipt(call, job, (expected, measured, data), built)
         if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
             return stopped
+        if (
+            isinstance(stopped, Finding)
+            and stopped.code == OUTPUT_CHANGED
+            and stopped.path in built.assembled
+        ):
+            built.assembly_error = stopped  # a file of the assembly changed before the receipt: no credit
+            stopped = None
     findings = [*built.findings, *_missing(matched.results)]
     rows = tuple(built.rows[pn] for pn in _ordered(built.rows, order))
     errors = _errors(built, order, stopped)
@@ -540,25 +568,46 @@ def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
             built.fail(pn, OUTPUT_CHANGED, f"{role} isn't the verified STEP its kernel gave any more")
 
 
-def _changed_products(measured: Sequence[Measured], built: _Rows) -> None:
-    """Stop the build when a product file the measurement found missing or other than the bytes the ``assemble``
-    stage verified and published: no build is credited with a product file its kernel didn't give."""
+def _assembly_scene(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The scene STEP and GLB the ``assemble`` stage wrote and verified, in its folder: no release output, but the
+    evidence of the stage, so they are measured with the plan and the receipt lists them."""
+    return tuple(PlannedOutput(role, PROJECT) for role in KEPT.values() if role in built.assembled)
+
+
+def _changed_assembly(measured: Sequence[Measured], built: _Rows) -> None:
+    """Stop the build when a file of the ``assemble`` stage the measurement found missing or other than the bytes
+    the stage verified: no build is credited with an assembly its kernel didn't give."""
     found = {each.output.role: each.found for each in measured}
     for role, sha256 in sorted(built.assembled.items()):
         row = found.get(role)
         if built.assembly_error is None and (row is None or row.get("sha256") != sha256):
             message = f"{role} isn't the verified file the assemble stage gave any more"
-            built.assembly_error = error(OUTPUT_CHANGED, role, message, subject="project")
+            built.assembly_error = error(OUTPUT_CHANGED, role, message, subject=PROJECT)
+
+
+def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...]:
+    """The measurement with each built part's STEP and each file of the assembly that isn't its verified bytes
+    counted as missing, so ``outputs_present`` never counts a file the kernel didn't give."""
+    verified = {role: sha256 for role, sha256 in built.steps.values()} | built.assembled
+    return tuple(
+        each
+        if each.found is None
+        or each.output.role not in verified
+        or each.found.get("sha256") == verified[each.output.role]
+        else Measured(each.output, None)
+        for each in measured
+    )
 
 
 def _receipt(
     call: BuildCall,
     job: Job,
     measured: tuple[ExpectedSet, Sequence[Measured], bytes],
-    producers: Mapping[str, str],
+    built: _Rows,
 ) -> Finding | None:
     """Publish the receipt from the one measurement, after the commit gate: None once it is published, the
-    error of a build stopped first, or ``build.path_refused`` when the job's folder isn't its own any more."""
+    error of a build stopped first, or ``build.path_refused`` when the job's folder isn't its own any more. An
+    output changed since it was measured is named by the error, a file of the assembly first, when one changed."""
     expected, outputs, checks = measured
     root = open_job_folder(job)
     if isinstance(root, Finding):
@@ -568,8 +617,9 @@ def _receipt(
     finally:
         os.close(root)
     if changed:
-        message = f"{changed[0]} was removed or replaced after the build measured it, so it has no receipt"
-        return error(OUTPUT_CHANGED, changed[0], message[:_MESSAGE_MAX], subject="project")
+        first = next((role for role in changed if role in built.assembled), changed[0])
+        message = f"{first} was removed or replaced after the build measured it, so it has no receipt"
+        return error(OUTPUT_CHANGED, first, message[:_MESSAGE_MAX], subject=PROJECT)
     if not call.settle():
         message = "the build was cancelled before its receipt was published, so it has none"
         return error(BUILD_CANCELLED, KERNEL_OUT, message, subject="project")
@@ -577,7 +627,7 @@ def _receipt(
         job,
         checks_sha256=hashlib.sha256(checks).hexdigest(),
         expected=_pairs(expected),
-        outputs=_outputs(outputs, producers),
+        outputs=_outputs(outputs, built.producers),
     )
     return receipt if isinstance(receipt, Finding) else None
 
