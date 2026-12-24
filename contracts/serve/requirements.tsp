@@ -23,14 +23,14 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `serve/requirements.schema.json` (version `0.1.0`) is provisional and new (design-v8.8-m6 §M6.1; bead `bhn-bn3w.9.31`). Its root, `ServeRequirements`, is the body of `GET /api/requirements`: `version`, the saved version whose `requirements.toml` was read, `build_commit`, its kept build or null, and `requirements`, one `ServeRequirement` per requirement by id, at most 10,000: `id`, `requirement`, as `project/requirements`' `ProjectRequirement` without `verified_by`, `pairs`, each of its `verified_by` pairs in order with the kept build's `process/check-result` result for it or null, shown as evidence, and `outcome`. The outcome is the per-requirement outcome of M4.5's `requirements_met` evaluator (design-v8.7 §2 Requirements; bead `bhn-hdcaj.5`) for `version` and `build_commit`, one of four distinct states: `credited`, measured and met, `not_credited`, measured and not met, `unknown`, with a finding code and a message, and `waived`, an unknown the release approval waived, never measured. `credited`, `not_credited` and `waived` each carry the evaluator's own `requirements_met` result, at the `release` milestone, whose status is `pass`, `fail`, and `unknown` or `warn`. The route never infers an outcome from the pairs' raw statuses: a passing check can still fail its requirement, such as a 60 g part that passes `mass_target` against a requirement of at most 50 g. `credited` also needs a `quantity` and at least one pair, every pair with a result that is `pass`, so a pair with no result never reads as met, and a `waived` has no pair whose result is `fail`. With no kept build every pair's result is null and every outcome is `unknown`. **Dependency:** `requirements_met` isn't built yet (bead `bhn-hdcaj.5`), so until it is, the route answers every requirement `unknown` with `requirement.not_evaluated`. The author's `status` never gives credit. Migration note: none, because the contract is new.
+        `serve/requirements.schema.json` (version `0.1.0`) is provisional and new (design-v8.8-m6 §M6.1; bead `bhn-bn3w.9.31`). Its root, `ServeRequirements`, is the body of `GET /api/requirements`: `version`, the saved version whose `requirements.toml` was read, `build_commit`, its kept build or null, and `requirements`, one `ServeRequirement` per requirement by id, at most 10,000: `id`, the requirement's identity, `requirement`, as `project/requirements`' `ProjectRequirement` without `verified_by`, `pairs`, each of its `verified_by` pairs in order with the kept build's `process/check-result` result for it or null, shown as evidence and uncapped, as `verified_by` is, and `outcome`. The evaluation's `subject` is derived from `id`: the schema refuses one that differs from it in any digit. That the evaluation is the one `requirements_met` gave this row's requirement, joined by id and never by position, is a server invariant of M6.1a (bead `bhn-bn3w.9.1`) that JSON Schema can't express. The reply is bounded by its readers' caps on `requirements.toml`, 4 MiB, and on the kept build's `checks.json`, and a file past its cap answers `serve/error`'s 500, never a shorter list. The outcome is the per-requirement outcome of M4.5's `requirements_met` evaluator (design-v8.7 §2 Requirements; bead `bhn-hdcaj.5`) for `version` and `build_commit`, one of four distinct states: `credited`, measured and met, `not_credited`, measured and not met, `unknown`, with a finding code and a message, and `waived`, an unknown the release approval waived, never measured. `credited`, `not_credited` and `waived` each carry the evaluator's own `requirements_met` result, at the `release` milestone, whose status is `pass`, `fail`, and `unknown` or `warn`. The route never infers an outcome from the pairs' raw statuses: a passing check can still fail its requirement, such as a 60 g part that passes `mass_target` against a requirement of at most 50 g. `credited` also needs a `quantity` and at least one pair, every pair with a result that is `pass`, so a pair with no result never reads as met, and a `waived` has no pair whose result is `fail`. With no kept build every pair's result is null and every outcome is `unknown`. **Dependency:** `requirements_met` isn't built yet (bead `bhn-hdcaj.5`), so until it is, the route answers every requirement of a built version `unknown` with `requirement.not_evaluated`; with no kept build, `serve.not_built` comes first. The author's `status` never gives credit. Migration note: none, because the contract is new.
         """,
     }
   ]
 )
 namespace Serve.Requirements;
 
-/** Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). Each requirement's outcome is requirements_met's for version and build_commit, the evaluator of M4.5 (design-v8.7 §2 Requirements), never derived here from the pairs' results, which are only its evidence. Until that evaluator exists (bead bhn-hdcaj.5), every outcome is unknown with requirement.not_evaluated. The author's status = "met" is an assertion and never gives credit. With no kept build, build_commit is null, every pair's result is null and every outcome is unknown. The object is closed */
+/** Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). Each requirement's outcome is requirements_met's for version and build_commit, the evaluator of M4.5 (design-v8.7 §2 Requirements), never derived here from the pairs' results, which are only its evidence. Until that evaluator exists (bead bhn-hdcaj.5), every outcome of a built version is unknown with requirement.not_evaluated; with no kept build, the reason is serve.not_built, which comes first. The author's status = "met" is an assertion and never gives credit. With no kept build, build_commit is null, every pair's result is null and every outcome is unknown. The object is closed */
 @summary("ServeRequirements")
 @id("https://benchhand.dev/contracts/serve/requirements.schema.json")
 @extension("x-version", "0.1.0")
@@ -64,7 +64,7 @@ model ServeRequirements {
   requirements: ServeRequirement[];
 }
 
-/** One requirement with each of its verified_by pairs and the kept build's result for it, and its outcome. A credited requirement has a quantity and at least one pair, and every pair has a result and it is pass; a waived one has no pair whose result is fail. These only refuse an outcome the results contradict: the outcome itself is requirements_met's */
+/** One requirement with each of its verified_by pairs and the kept build's result for it, and its outcome. id is the requirement's identity, and the evaluation's subject is derived from it: the schema refuses an evaluation whose subject differs from id in any digit, so an outcome never names another requirement than its row. A credited requirement has a quantity and at least one pair, and every pair has a result and it is pass; a waived one has no pair whose result is fail. These only refuse an outcome the results contradict: the outcome itself is requirements_met's. Server invariant (M6.1a, bead bhn-bn3w.9.1), which JSON Schema can't express: the evaluation is requirements_met's result for this row's requirement, joined by id, never by position, and it judged this row's own pairs against this row's limit */
 @extension(
   "allOf",
   #[
@@ -116,6 +116,406 @@ model ServeRequirements {
           },
         },
       },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-0" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-0" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-1" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-1" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-2" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-2" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-3" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-3" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-4" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-4" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-5" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-5" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-6" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-6" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-7" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-7" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-8" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-8" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-9" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{ properties: #{ subject: #{ pattern: "^REQ-9" } } },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]0" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]0" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]1" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]1" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]2" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]2" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]3" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]3" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]4" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]4" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]5" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]5" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]6" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]6" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]7" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]7" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]8" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]8" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9]9" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9]9" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]0" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]0" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]1" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]1" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]2" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]2" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]3" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]3" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]4" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]4" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]5" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]5" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]6" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]6" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]7" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]7" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]8" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]8" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ id: #{ pattern: "^REQ-[0-9][0-9]9" } } },
+      then: #{
+        properties: #{
+          outcome: #{
+            properties: #{
+              evaluation: #{
+                properties: #{ subject: #{ pattern: "^REQ-[0-9][0-9]9" } },
+              },
+            },
+          },
+        },
+      },
     }
   ]
 )
@@ -125,8 +525,7 @@ model ServeRequirement {
   /** The requirement as project/requirements holds it, without verified_by: the pairs field lists each verified_by pair with its result */
   requirement: ServeRequirementRecord;
 
-  /** Each of the requirement's verified_by pairs, in verified_by order, at most 256, with the kept build's result for it: the evidence shown, never the source of the outcome */
-  @maxItems(256)
+  /** Each of the requirement's verified_by pairs, in verified_by order, with the kept build's result for it: the evidence shown, never the source of the outcome. Uncapped, as verified_by is, so every binding of a valid record is shown and none is cut: the reply is bounded by its readers' caps on requirements.toml (project/read's TOML_CAP_BYTES, 4 MiB) and on the kept build's checks.json, and a file past its cap answers serve/error's 500, never a shorter list */
   pairs: ServeVerifiedPair[];
 
   outcome: ServeRequirementOutcome;
@@ -167,7 +566,7 @@ model ServeRequirementNotCredited {
   evaluation: RequirementsMetFail;
 }
 
-/** No credit can be given, with the code that says why: requirement.not_evaluated until requirements_met exists or when it gave no result for the requirement, serve.not_built when the version has no kept build, or requirements_met's own reason, such as a pair with no result, an empty verified_by, or a scalar quantity with no limit. evaluation, when present, is requirements_met's unknown or warn result */
+/** No credit can be given, with the code that says why: serve.not_built when the version has no kept build, which comes before any other, requirement.not_evaluated until requirements_met exists or when it gave no result for the requirement, or requirements_met's own reason, such as a pair with no result, an empty verified_by, or a scalar quantity with no limit. evaluation, when present, is requirements_met's unknown or warn result */
 model ServeRequirementUnknown {
   credit: "unknown";
   reason: Common.Finding.FindingCode;
@@ -192,7 +591,7 @@ model ServeRequirementWaived {
   waiver_reason: string;
 }
 
-/** requirements_met's pass on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject */
+/** requirements_met's pass on one requirement: process/check-result's CheckResult at the release milestone, with the row's id as its subject */
 model RequirementsMetPass {
   milestone: "release";
   check: "requirements_met";
@@ -201,7 +600,7 @@ model RequirementsMetPass {
   ...RequirementsMetDetail;
 }
 
-/** requirements_met's fail on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject */
+/** requirements_met's fail on one requirement: process/check-result's CheckResult at the release milestone, with the row's id as its subject */
 model RequirementsMetFail {
   milestone: "release";
   check: "requirements_met";
@@ -210,7 +609,7 @@ model RequirementsMetFail {
   ...RequirementsMetDetail;
 }
 
-/** requirements_met's unknown or warn on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject */
+/** requirements_met's unknown or warn on one requirement: process/check-result's CheckResult at the release milestone, with the row's id as its subject */
 model RequirementsMetUnknown {
   milestone: "release";
   check: "requirements_met";
@@ -254,6 +653,7 @@ alias RequirementsMetDetail = OmitProperties<
               check: "mass_target",
               subject: "LMP-0004",
               status: "pass",
+              basis: "generic",
               measured: #{ quantity: "mass", value: 60, unit: "g" },
               message: "60 g, within 10 % of the 60 g target",
             },
@@ -326,10 +726,10 @@ alias RequirementsMetDetail = OmitProperties<
       #{
         id: "REQ-007",
         requirement: #{
-          text: "The head weighs at most 60 g",
+          text: "The head weighs at most 65 g",
           priority: "must",
           quantity: "mass",
-          limit: #{ max: 60, unit: "g" },
+          limit: #{ max: 65, unit: "g" },
         },
         pairs: #[
           #{
@@ -340,8 +740,9 @@ alias RequirementsMetDetail = OmitProperties<
               check: "mass_target",
               subject: "LMP-0004",
               status: "pass",
-              measured: #{ quantity: "mass", value: 58.2, unit: "g" },
-              message: "58.2 g, within 10 % of the 60 g target",
+              basis: "generic",
+              measured: #{ quantity: "mass", value: 60, unit: "g" },
+              message: "60 g, within 10 % of the 60 g target",
             },
           }
         ],
@@ -352,8 +753,8 @@ alias RequirementsMetDetail = OmitProperties<
             check: "requirements_met",
             subject: "REQ-007",
             status: "pass",
-            measured: #{ quantity: "mass", value: 58.2, unit: "g" },
-            message: "measured, met: 58.2 g against at most 60 g",
+            measured: #{ quantity: "mass", value: 60, unit: "g" },
+            message: "measured, met: 60 g against at most 65 g",
           },
         },
       },
@@ -374,6 +775,7 @@ alias RequirementsMetDetail = OmitProperties<
               check: "mass_target",
               subject: "LMP-0004",
               status: "pass",
+              basis: "generic",
               measured: #{ quantity: "mass", value: 60, unit: "g" },
               message: "60 g, within 10 % of the 60 g target",
             },

@@ -18,7 +18,7 @@ direction: right
     shape: sql_table
     "id": "ProjectRequirementId" { constraint: "req" }
     "requirement": "ServeRequirementRecord" { constraint: "req" }
-    "pairs": "ServeVerifiedPair[0..256]" { constraint: "req" }
+    "pairs": "ServeVerifiedPair[]" { constraint: "req" }
     "outcome": "ServeRequirementOutcome" { constraint: "req" }
   }
   "serve_requirements__ServeRequirementRecord": {
@@ -144,7 +144,7 @@ direction: right
 "aggregate__serve_requirements"."serve_requirements__ServeRequirementRecord"."limit" -> "stub__project_requirements__ProjectRequirementLimit": "limit [0..1]" { class: association }
 "aggregate__serve_requirements"."serve_requirements__ServeRequirement"."requirement" -> "aggregate__serve_requirements"."serve_requirements__ServeRequirementRecord": "requirement [1]" { class: composition }
 "aggregate__serve_requirements"."serve_requirements__ServeVerifiedPair"."result" -> "stub__process_check_result": "result [0..1]" { class: association }
-"aggregate__serve_requirements"."serve_requirements__ServeRequirement"."pairs" -> "aggregate__serve_requirements"."serve_requirements__ServeVerifiedPair": "pairs [0..256]" { class: composition }
+"aggregate__serve_requirements"."serve_requirements__ServeRequirement"."pairs" -> "aggregate__serve_requirements"."serve_requirements__ServeVerifiedPair": "pairs [0..*]" { class: composition }
 "aggregate__serve_requirements"."serve_requirements__RequirementsMetPass"."measured" -> "stub__process_check_result__CheckResultMeasured": "measured [0..1]" { class: association }
 "aggregate__serve_requirements"."serve_requirements__ServeRequirementCredited"."evaluation" -> "aggregate__serve_requirements"."serve_requirements__RequirementsMetPass": "evaluation [1]" { class: composition }
 "aggregate__serve_requirements"."serve_requirements__RequirementsMetFail"."measured" -> "stub__process_check_result__CheckResultMeasured": "measured [0..1]" { class: association }

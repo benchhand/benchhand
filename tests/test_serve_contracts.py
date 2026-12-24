@@ -7,7 +7,9 @@
 Every route has a published contract whose examples validate in Python and in the generated Ajv validator, the
 generated docs name each route, and the bodies that could read as a pass without one are refused: a compare
 part with no answer or with no kept build, a compare whose entity diff names other versions, a requirement credited
-without requirements_met's pass, a checks summary that contradicts its rows, and an event the stream doesn't send.
+without requirements_met's pass or with another requirement's, a checks summary that contradicts its rows, and an
+event the stream doesn't send. Every binding of a valid requirements.toml is representable, and the examples give
+one raw result per pair of a kept build.
 """
 
 from __future__ import annotations
@@ -209,11 +211,15 @@ def test_with_no_kept_build_the_added_and_removed_parts_are_still_given() -> Non
     assert not _refused("serve/diff", compare)
 
 
-def test_a_common_part_the_budget_did_not_reach_reads_unknown_never_approximate() -> None:
+def _budget_fallback_read_approximate() -> dict[str, Any]:
     compare = _example("serve/diff", 0)
-    exact = compare["parts"][1]
-    compare["parts"][1] = {**exact, "method": "approximate", "pitch_mm": 0.5}
+    compare["parts"][1] = {**compare["parts"][1], "method": "approximate", "pitch_mm": 0.5}
     compare["complete"] = False
+    return compare
+
+
+def test_a_common_part_the_budget_did_not_reach_reads_unknown_never_approximate() -> None:
+    compare = _budget_fallback_read_approximate()
     assert _refused("serve/diff", compare)
     compare["parts"][1] = {
         "pn": "LMP-0004",
@@ -314,27 +320,33 @@ def test_a_required_pair_with_no_result_leaves_the_requirement_unknown_even_when
     )
 
 
-def test_a_waived_unknown_stays_distinct_from_measured_credit() -> None:
+def _waived(change: str) -> dict[str, Any]:
+    """REQ-004's waived unknown, read as credited, waiving a pass, or waiving a pair whose result is fail."""
     body = _evaluated(0)
     (requirement,) = body["requirements"]
     assert requirement["outcome"]["credit"] == "waived"
-    assert not _refused("serve/requirements", body)
-    requirement["outcome"]["credit"] = "credited"
-    assert _refused("serve/requirements", body)
-    requirement["outcome"] = {
-        "credit": "waived",
-        "evaluation": _evaluation("pass", "REQ-004"),
-        "waiver_reason": "r",
-    }
-    assert _refused("serve/requirements", body)
+    if change == "read-credited":
+        requirement["outcome"]["credit"] = "credited"
+    elif change == "waives-a-pass":
+        requirement["outcome"]["evaluation"] = _evaluation("pass", "REQ-004")
+    else:
+        result = requirement["pairs"][0]["result"]
+        requirement["pairs"][0]["result"] = {k: v for k, v in result.items() if k != "reason"} | {
+            "status": "fail"
+        }
+    return body
 
 
-def test_a_fail_is_never_waived() -> None:
-    body = _evaluated(0)
-    (requirement,) = body["requirements"]
-    requirement["pairs"][0]["result"] = {**requirement["pairs"][0]["result"], "status": "fail"}
-    del requirement["pairs"][0]["result"]["reason"]
-    assert _refused("serve/requirements", body)
+WAIVER_MUTATIONS = ["read-credited", "waives-a-pass", "waives-a-fail"]
+
+
+def test_a_waived_unknown_is_accepted() -> None:
+    assert not _refused("serve/requirements", _evaluated(0))
+
+
+@pytest.mark.parametrize("change", WAIVER_MUTATIONS)
+def test_a_waived_unknown_stays_distinct_from_measured_credit_and_never_covers_a_fail(change: str) -> None:
+    assert _refused("serve/requirements", _waived(change))
 
 
 def test_a_credited_requirement_with_evaluator_pass_is_accepted() -> None:
@@ -364,15 +376,29 @@ def test_until_requirements_met_exists_every_requirement_reads_unknown_with_its_
     assert _refused("serve/requirements", body)
 
 
-def test_with_no_kept_build_a_requirement_can_not_be_credited_nor_hold_a_result() -> None:
+def _unbuilt(change: str) -> dict[str, Any]:
+    """REQ-007 with no kept build: still credited, unknown but holding its result, or unknown with none."""
     body = _evaluated(1)
     body["build_commit"] = None
-    assert _refused("serve/requirements", body)
     (requirement,) = body["requirements"]
-    requirement["outcome"] = {"credit": "unknown", "reason": "serve.not_built", "message": "no kept build"}
-    assert _refused("serve/requirements", body)
-    requirement["pairs"][0]["result"] = None
-    assert not _refused("serve/requirements", body)
+    if change != "credited":
+        requirement["outcome"] = {
+            "credit": "unknown",
+            "reason": "serve.not_built",
+            "message": "no kept build",
+        }
+    if change == "unknown":
+        requirement["pairs"][0]["result"] = None
+    return body
+
+
+NULL_BUILD_MUTATIONS = ["credited", "holds-a-result"]
+
+
+@pytest.mark.parametrize("change", NULL_BUILD_MUTATIONS)
+def test_with_no_kept_build_a_requirement_can_not_be_credited_nor_hold_a_result(change: str) -> None:
+    assert _refused("serve/requirements", _unbuilt(change))
+    assert not _refused("serve/requirements", _unbuilt("unknown"))
 
 
 def test_the_authors_met_status_alone_never_gives_credit() -> None:
@@ -381,6 +407,75 @@ def test_the_authors_met_status_alone_never_gives_credit() -> None:
     assert (requirement["requirement"]["status"], requirement["pairs"]) == ("met", [])
     requirement["outcome"] = {"credit": "credited", "evaluation": _evaluation("pass", "REQ-102")}
     assert _refused("serve/requirements", body)
+
+
+def _req_101_given_req_007s_outcome() -> dict[str, Any]:
+    """The review's swap: REQ-101's row with REQ-007's unmodified credited outcome."""
+    body = _evaluated(REQ_101)
+    (credited,) = _evaluated(1)["requirements"]
+    assert (credited["id"], credited["outcome"]["credit"]) == ("REQ-007", "credited")
+    body["requirements"][0]["outcome"] = credited["outcome"]
+    return body
+
+
+def test_an_outcome_can_not_credit_another_requirement_than_its_row() -> None:
+    assert _refused("serve/requirements", _req_101_given_req_007s_outcome())
+
+
+@pytest.mark.parametrize("subject", ["REQ-001", "REQ-111", "REQ-100", "REQ-007"])
+def test_an_evaluation_whose_subject_differs_from_its_row_in_any_digit_is_refused(subject: str) -> None:
+    body = _evaluated(REQ_101)
+    (requirement,) = body["requirements"]
+    requirement["outcome"]["evaluation"]["subject"] = subject
+    assert _refused("serve/requirements", body)
+    requirement["outcome"]["evaluation"]["subject"] = "REQ-101"
+    assert not _refused("serve/requirements", body)
+
+
+def _results_by_pair(bodies: list[dict[str, Any]]) -> dict[tuple[str, str, str], list[dict[str, Any]]]:
+    by_pair: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for body in bodies:
+        rows = [pair["result"] for r in body.get("requirements", []) for pair in r["pairs"]]
+        rows += body["checks"]["checks"] if "checks" in body else []
+        for result in filter(None, rows):
+            by_pair.setdefault((body["build_commit"], result["check"], result["subject"]), []).append(result)
+    return by_pair
+
+
+def test_the_examples_give_one_raw_result_per_pair_of_a_kept_build() -> None:
+    """A build's checks.json holds one result per (check, subject), so every example that shows a pair of the same
+    kept build shows the same result, REQ-101's 60 g mass_target on LMP-0004 included."""
+    bodies = [*_fixture_bodies("serve/requirements"), *_fixture_bodies("serve/checks")]
+    by_pair = _results_by_pair(bodies)
+    assert len(by_pair[("5" * 40, "mass_target", "LMP-0004")]) > 2
+    for pair, results in by_pair.items():
+        assert all(result == results[0] for result in results), pair
+    assert by_pair[("5" * 40, "mass_target", "LMP-0004")][0]["measured"]["value"] == 60
+
+
+def _fixture_bodies(stem: str) -> list[dict[str, Any]]:
+    return [
+        copy.deepcopy(body)
+        for case in _fixture(stem)
+        if case["schema_id"].endswith(".schema.json")
+        for body in case["valid"]
+    ]
+
+
+BINDINGS = [{"check": "mass_target", "subject": f"LMP-{n:04d}"} for n in range(257)]
+
+
+def _unbuilt_with_every_binding() -> dict[str, Any]:
+    body = _example("serve/requirements", 2)
+    body["requirements"][0]["pairs"] = [{**binding, "result": None} for binding in BINDINGS]
+    return body
+
+
+def test_every_binding_of_a_valid_record_is_given_with_no_cap_on_the_pairs() -> None:
+    (requirement,) = _example("serve/requirements", 2)["requirements"]
+    record = {requirement["id"]: {**requirement["requirement"], "verified_by": BINDINGS}}
+    assert violations("https://benchhand.dev/contracts/project/requirements.schema.json", record) == []
+    assert not _refused("serve/requirements", _unbuilt_with_every_binding())
 
 
 def test_the_events_are_exactly_the_stream_sends() -> None:
@@ -450,25 +545,35 @@ def _req_101_credited_from_its_raw_pass() -> dict[str, Any]:
     return body
 
 
-def test_the_generated_ajv_validators_refuse_the_review_regressions() -> None:
+def test_the_generated_ajv_validators_agree_on_the_review_regressions() -> None:
     """The page validates with the generated Ajv validators, so each regression the Python tests refuse is refused
-    there too, in one node run."""
+    there too, and each body they accept is accepted, in one node run."""
     refused = {
         "serve/diff": [
             _unbuilt_compare_read_unchanged(),
             _entities_to({"version": "@working"}),
             _entities_to({"version": "0.2.0", "version_commit": "6" * 40}),
+            _budget_fallback_read_approximate(),
         ],
         "serve/checks": [_checks_with_contradicting_counts()],
         "serve/requirements": [
             _req_101_credited_from_its_raw_pass(),
             _two_pairs({"credit": "credited", "evaluation": _evaluation("pass")}),
+            _req_101_given_req_007s_outcome(),
+            *(_waived(change) for change in WAIVER_MUTATIONS),
+            *(_unbuilt(change) for change in NULL_BUILD_MUTATIONS),
         ],
     }
-    calls = [
-        (REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js", "validate", instance)
-        for stem, instances in refused.items()
+    accepted = {"serve/requirements": [_unbuilt_with_every_binding(), _unbuilt("unknown")]}
+    cases = [
+        (stem, instance, verdict)
+        for verdict, bodies in ((False, refused), (True, accepted))
+        for stem, instances in bodies.items()
         for instance in instances
     ]
-    assert all(_refused(stem, instance) for stem, instances in refused.items() for instance in instances)
-    assert ajv_calls(calls) == [False] * len(calls)
+    assert [not _refused(stem, instance) for stem, instance, _ in cases] == [v for *_, v in cases]
+    calls = [
+        (REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js", "validate", instance)
+        for stem, instance, _ in cases
+    ]
+    assert ajv_calls(calls) == [v for *_, v in cases]

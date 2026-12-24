@@ -28,6 +28,7 @@
                     "check": "mass_target",
                     "subject": "LMP-0004",
                     "status": "pass",
+                    "basis": "generic",
                     "measured": {
                       "quantity": "mass",
                       "value": 60,
@@ -104,11 +105,11 @@
             {
               "id": "REQ-007",
               "requirement": {
-                "text": "The head weighs at most 60 g",
+                "text": "The head weighs at most 65 g",
                 "priority": "must",
                 "quantity": "mass",
                 "limit": {
-                  "max": 60,
+                  "max": 65,
                   "unit": "g"
                 }
               },
@@ -121,12 +122,13 @@
                     "check": "mass_target",
                     "subject": "LMP-0004",
                     "status": "pass",
+                    "basis": "generic",
                     "measured": {
                       "quantity": "mass",
-                      "value": 58.2,
+                      "value": 60,
                       "unit": "g"
                     },
-                    "message": "58.2 g, within 10 % of the 60 g target"
+                    "message": "60 g, within 10 % of the 60 g target"
                   }
                 }
               ],
@@ -139,10 +141,10 @@
                   "status": "pass",
                   "measured": {
                     "quantity": "mass",
-                    "value": 58.2,
+                    "value": 60,
                     "unit": "g"
                   },
-                  "message": "measured, met: 58.2 g against at most 60 g"
+                  "message": "measured, met: 60 g against at most 65 g"
                 }
               }
             },
@@ -166,6 +168,7 @@
                     "check": "mass_target",
                     "subject": "LMP-0004",
                     "status": "pass",
+                    "basis": "generic",
                     "measured": {
                       "quantity": "mass",
                       "value": 60,
@@ -252,6 +255,7 @@
                       "check": "mass_target",
                       "subject": "LMP-0004",
                       "status": "pass",
+                      "basis": "generic",
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
@@ -312,6 +316,7 @@
                       "check": "mass_target",
                       "subject": "LMP-0004",
                       "status": "pass",
+                      "basis": "generic",
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
@@ -373,6 +378,7 @@
                       "check": "mass_target",
                       "subject": "LMP-0004",
                       "status": "pass",
+                      "basis": "generic",
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
@@ -453,11 +459,11 @@
               {
                 "id": "REQ-007",
                 "requirement": {
-                  "text": "The head weighs at most 60 g",
+                  "text": "The head weighs at most 65 g",
                   "priority": "must",
                   "quantity": "mass",
                   "limit": {
-                    "max": 60,
+                    "max": 65,
                     "unit": "g"
                   }
                 },
@@ -470,12 +476,13 @@
                       "check": "mass_target",
                       "subject": "LMP-0004",
                       "status": "pass",
+                      "basis": "generic",
                       "measured": {
                         "quantity": "mass",
-                        "value": 58.2,
+                        "value": 60,
                         "unit": "g"
                       },
-                      "message": "58.2 g, within 10 % of the 60 g target"
+                      "message": "60 g, within 10 % of the 60 g target"
                     }
                   }
                 ],
@@ -488,10 +495,10 @@
                     "status": "pass",
                     "measured": {
                       "quantity": "mass",
-                      "value": 58.2,
+                      "value": 60,
                       "unit": "g"
                     },
-                    "message": "measured, met: 58.2 g against at most 60 g"
+                    "message": "measured, met: 60 g against at most 65 g"
                   }
                 }
               },
@@ -515,6 +522,7 @@
                       "check": "mass_target",
                       "subject": "LMP-0004",
                       "status": "pass",
+                      "basis": "generic",
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
@@ -592,11 +600,11 @@
               {
                 "id": "REQ-007",
                 "requirement": {
-                  "text": "The head weighs at most 60 g",
+                  "text": "The head weighs at most 65 g",
                   "priority": "must",
                   "quantity": "mass",
                   "limit": {
-                    "max": 60,
+                    "max": 65,
                     "unit": "g"
                   }
                 },
@@ -609,12 +617,13 @@
                       "check": "mass_target",
                       "subject": "LMP-0004",
                       "status": "pass",
+                      "basis": "generic",
                       "measured": {
                         "quantity": "mass",
-                        "value": 58.2,
+                        "value": 60,
                         "unit": "g"
                       },
-                      "message": "58.2 g, within 10 % of the 60 g target"
+                      "message": "60 g, within 10 % of the 60 g target"
                     }
                   }
                 ],
@@ -627,10 +636,10 @@
                     "status": "pass",
                     "measured": {
                       "quantity": "mass",
-                      "value": 58.2,
+                      "value": 60,
                       "unit": "g"
                     },
-                    "message": "measured, met: 58.2 g against at most 60 g"
+                    "message": "measured, met: 60 g against at most 65 g"
                   }
                 }
               },
@@ -654,6 +663,7 @@
                       "check": "mass_target",
                       "subject": "LMP-0004",
                       "status": "pass",
+                      "basis": "generic",
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
@@ -732,11 +742,11 @@
               {
                 "id": "REQ-007",
                 "requirement": {
-                  "text": "The head weighs at most 60 g",
+                  "text": "The head weighs at most 65 g",
                   "priority": "must",
                   "quantity": "mass",
                   "limit": {
-                    "max": 60,
+                    "max": 65,
                     "unit": "g"
                   }
                 },
@@ -749,12 +759,13 @@
                       "check": "mass_target",
                       "subject": "LMP-0004",
                       "status": "pass",
+                      "basis": "generic",
                       "measured": {
                         "quantity": "mass",
-                        "value": 58.2,
+                        "value": 60,
                         "unit": "g"
                       },
-                      "message": "58.2 g, within 10 % of the 60 g target"
+                      "message": "60 g, within 10 % of the 60 g target"
                     }
                   }
                 ],
@@ -767,10 +778,10 @@
                     "status": "pass",
                     "measured": {
                       "quantity": "mass",
-                      "value": 58.2,
+                      "value": 60,
                       "unit": "g"
                     },
-                    "message": "measured, met: 58.2 g against at most 60 g"
+                    "message": "measured, met: 60 g against at most 65 g"
                   }
                 }
               },
@@ -794,6 +805,7 @@
                       "check": "mass_target",
                       "subject": "LMP-0004",
                       "status": "pass",
+                      "basis": "generic",
                       "measured": {
                         "quantity": "mass",
                         "value": 60,

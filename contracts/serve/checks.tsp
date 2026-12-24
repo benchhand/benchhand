@@ -57,8 +57,8 @@ model ServeChecks {
           subject: "LMP-0004",
           status: "pass",
           basis: "generic",
-          measured: #{ quantity: "mass", value: 58.2, unit: "g" },
-          message: "58.2 g, within 10 % of the 60 g target",
+          measured: #{ quantity: "mass", value: 60, unit: "g" },
+          message: "60 g, within 10 % of the 60 g target",
         },
         #{
           milestone: "build",

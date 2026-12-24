@@ -57,7 +57,7 @@ class RequirementsMetUnknownStatus(Enum):
 
 class RequirementsMetPass(ContractModel):
     """
-    requirements_met's pass on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject
+    requirements_met's pass on one requirement: process/check-result's CheckResult at the release milestone, with the row's id as its subject
     """
 
     model_config = ConfigDict(
@@ -89,7 +89,7 @@ class RequirementsMetPass(ContractModel):
 
 class RequirementsMetFail(ContractModel):
     """
-    requirements_met's fail on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject
+    requirements_met's fail on one requirement: process/check-result's CheckResult at the release milestone, with the row's id as its subject
     """
 
     model_config = ConfigDict(
@@ -121,7 +121,7 @@ class RequirementsMetFail(ContractModel):
 
 class RequirementsMetUnknown(ContractModel):
     """
-    requirements_met's unknown or warn on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject
+    requirements_met's unknown or warn on one requirement: process/check-result's CheckResult at the release milestone, with the row's id as its subject
     """
 
     model_config = ConfigDict(
@@ -199,7 +199,7 @@ class ServeRequirementNotCredited(ContractModel):
 
 class ServeRequirementUnknown(ContractModel):
     """
-    No credit can be given, with the code that says why: requirement.not_evaluated until requirements_met exists or when it gave no result for the requirement, serve.not_built when the version has no kept build, or requirements_met's own reason, such as a pair with no result, an empty verified_by, or a scalar quantity with no limit. evaluation, when present, is requirements_met's unknown or warn result
+    No credit can be given, with the code that says why: serve.not_built when the version has no kept build, which comes before any other, requirement.not_evaluated until requirements_met exists or when it gave no result for the requirement, or requirements_met's own reason, such as a pair with no result, an empty verified_by, or a scalar quantity with no limit. evaluation, when present, is requirements_met's unknown or warn result
     """
 
     model_config = ConfigDict(
@@ -240,7 +240,7 @@ class ServeRequirementWaived(ContractModel):
 
 class ServeRequirement(ContractModel):
     """
-    One requirement with each of its verified_by pairs and the kept build's result for it, and its outcome. A credited requirement has a quantity and at least one pair, and every pair has a result and it is pass; a waived one has no pair whose result is fail. These only refuse an outcome the results contradict: the outcome itself is requirements_met's
+    One requirement with each of its verified_by pairs and the kept build's result for it, and its outcome. id is the requirement's identity, and the evaluation's subject is derived from it: the schema refuses an evaluation whose subject differs from id in any digit, so an outcome never names another requirement than its row. A credited requirement has a quantity and at least one pair, and every pair has a result and it is pass; a waived one has no pair whose result is fail. These only refuse an outcome the results contradict: the outcome itself is requirements_met's. Server invariant (M6.1a, bead bhn-bn3w.9.1), which JSON Schema can't express: the evaluation is requirements_met's result for this row's requirement, joined by id, never by position, and it judged this row's own pairs against this row's limit
     """
 
     model_config = ConfigDict(
@@ -255,9 +255,9 @@ class ServeRequirement(ContractModel):
     """
     The requirement as project/requirements holds it, without verified_by: the pairs field lists each verified_by pair with its result
     """
-    pairs: Annotated[list[ServeVerifiedPair], Field(max_length=256)]
+    pairs: list[ServeVerifiedPair]
     """
-    Each of the requirement's verified_by pairs, in verified_by order, at most 256, with the kept build's result for it: the evidence shown, never the source of the outcome
+    Each of the requirement's verified_by pairs, in verified_by order, with the kept build's result for it: the evidence shown, never the source of the outcome. Uncapped, as verified_by is, so every binding of a valid record is shown and none is cut: the reply is bounded by its readers' caps on requirements.toml (project/read's TOML_CAP_BYTES, 4 MiB) and on the kept build's checks.json, and a file past its cap answers serve/error's 500, never a shorter list
     """
     outcome: Annotated[
         ServeRequirementCredited
@@ -273,7 +273,7 @@ class ServeRequirement(ContractModel):
 
 class ServeRequirements(ContractModel):
     """
-    Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). Each requirement's outcome is requirements_met's for version and build_commit, the evaluator of M4.5 (design-v8.7 §2 Requirements), never derived here from the pairs' results, which are only its evidence. Until that evaluator exists (bead bhn-hdcaj.5), every outcome is unknown with requirement.not_evaluated. The author's status = "met" is an assertion and never gives credit. With no kept build, build_commit is null, every pair's result is null and every outcome is unknown. The object is closed
+    Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). Each requirement's outcome is requirements_met's for version and build_commit, the evaluator of M4.5 (design-v8.7 §2 Requirements), never derived here from the pairs' results, which are only its evidence. Until that evaluator exists (bead bhn-hdcaj.5), every outcome of a built version is unknown with requirement.not_evaluated; with no kept build, the reason is serve.not_built, which comes first. The author's status = "met" is an assertion and never gives credit. With no kept build, build_commit is null, every pair's result is null and every outcome is unknown. The object is closed
     """
 
     model_config = ConfigDict(

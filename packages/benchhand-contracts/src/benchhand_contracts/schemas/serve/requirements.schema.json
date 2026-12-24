@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/serve/requirements.schema.json",
   "title": "ServeRequirements",
-  "description": "Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). Each requirement's outcome is requirements_met's for version and build_commit, the evaluator of M4.5 (design-v8.7 §2 Requirements), never derived here from the pairs' results, which are only its evidence. Until that evaluator exists (bead bhn-hdcaj.5), every outcome is unknown with requirement.not_evaluated. The author's status = \"met\" is an assertion and never gives credit. With no kept build, build_commit is null, every pair's result is null and every outcome is unknown. The object is closed",
+  "description": "Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). Each requirement's outcome is requirements_met's for version and build_commit, the evaluator of M4.5 (design-v8.7 §2 Requirements), never derived here from the pairs' results, which are only its evidence. Until that evaluator exists (bead bhn-hdcaj.5), every outcome of a built version is unknown with requirement.not_evaluated; with no kept build, the reason is serve.not_built, which comes first. The author's status = \"met\" is an assertion and never gives credit. With no kept build, build_commit is null, every pair's result is null and every outcome is unknown. The object is closed",
   "x-route": "GET /api/requirements",
   "x-status": "provisional",
   "x-version": "0.1.0",
@@ -96,6 +96,7 @@
                 "check": "mass_target",
                 "subject": "LMP-0004",
                 "status": "pass",
+                "basis": "generic",
                 "measured": {
                   "quantity": "mass",
                   "value": 60,
@@ -172,11 +173,11 @@
         {
           "id": "REQ-007",
           "requirement": {
-            "text": "The head weighs at most 60 g",
+            "text": "The head weighs at most 65 g",
             "priority": "must",
             "quantity": "mass",
             "limit": {
-              "max": 60,
+              "max": 65,
               "unit": "g"
             }
           },
@@ -189,12 +190,13 @@
                 "check": "mass_target",
                 "subject": "LMP-0004",
                 "status": "pass",
+                "basis": "generic",
                 "measured": {
                   "quantity": "mass",
-                  "value": 58.2,
+                  "value": 60,
                   "unit": "g"
                 },
-                "message": "58.2 g, within 10 % of the 60 g target"
+                "message": "60 g, within 10 % of the 60 g target"
               }
             }
           ],
@@ -207,10 +209,10 @@
               "status": "pass",
               "measured": {
                 "quantity": "mass",
-                "value": 58.2,
+                "value": 60,
                 "unit": "g"
               },
-              "message": "measured, met: 58.2 g against at most 60 g"
+              "message": "measured, met: 60 g against at most 65 g"
             }
           }
         },
@@ -234,6 +236,7 @@
                 "check": "mass_target",
                 "subject": "LMP-0004",
                 "status": "pass",
+                "basis": "generic",
                 "measured": {
                   "quantity": "mass",
                   "value": 60,
@@ -294,7 +297,7 @@
   ],
   "$defs": {
     "ServeRequirement": {
-      "description": "One requirement with each of its verified_by pairs and the kept build's result for it, and its outcome. A credited requirement has a quantity and at least one pair, and every pair has a result and it is pass; a waived one has no pair whose result is fail. These only refuse an outcome the results contradict: the outcome itself is requirements_met's",
+      "description": "One requirement with each of its verified_by pairs and the kept build's result for it, and its outcome. id is the requirement's identity, and the evaluation's subject is derived from it: the schema refuses an evaluation whose subject differs from id in any digit, so an outcome never names another requirement than its row. A credited requirement has a quantity and at least one pair, and every pair has a result and it is pass; a waived one has no pair whose result is fail. These only refuse an outcome the results contradict: the outcome itself is requirements_met's. Server invariant (M6.1a, bead bhn-bn3w.9.1), which JSON Schema can't express: the evaluation is requirements_met's result for this row's requirement, joined by id, never by position, and it judged this row's own pairs against this row's limit",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -312,9 +315,8 @@
           "$ref": "#/$defs/ServeRequirementRecord"
         },
         "pairs": {
-          "description": "Each of the requirement's verified_by pairs, in verified_by order, at most 256, with the kept build's result for it: the evidence shown, never the source of the outcome",
+          "description": "Each of the requirement's verified_by pairs, in verified_by order, with the kept build's result for it: the evidence shown, never the source of the outcome. Uncapped, as verified_by is, so every binding of a valid record is shown and none is cut: the reply is bounded by its readers' caps on requirements.toml (project/read's TOML_CAP_BYTES, 4 MiB) and on the kept build's checks.json, and a file past its cap answers serve/error's 500, never a shorter list",
           "type": "array",
-          "maxItems": 256,
           "items": {
             "$ref": "#/$defs/ServeVerifiedPair"
           }
@@ -391,6 +393,726 @@
                             "const": "fail"
                           }
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-0"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-1"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-2"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-3"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-3"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-4"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-4"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-5"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-5"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-6"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-6"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-7"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-7"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-8"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-8"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-9"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-9"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]0"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]1"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]2"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]3"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]3"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]4"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]4"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]5"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]5"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]6"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]6"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]7"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]7"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]8"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]8"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9]9"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9]9"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]0"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]1"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]1"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]2"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]3"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]3"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]4"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]4"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]5"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]5"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]6"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]6"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]7"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]7"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]8"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]8"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "pattern": "^REQ-[0-9][0-9]9"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "evaluation": {
+                    "properties": {
+                      "subject": {
+                        "pattern": "^REQ-[0-9][0-9]9"
                       }
                     }
                   }
@@ -526,7 +1248,7 @@
       }
     },
     "ServeRequirementUnknown": {
-      "description": "No credit can be given, with the code that says why: requirement.not_evaluated until requirements_met exists or when it gave no result for the requirement, serve.not_built when the version has no kept build, or requirements_met's own reason, such as a pair with no result, an empty verified_by, or a scalar quantity with no limit. evaluation, when present, is requirements_met's unknown or warn result",
+      "description": "No credit can be given, with the code that says why: serve.not_built when the version has no kept build, which comes before any other, requirement.not_evaluated until requirements_met exists or when it gave no result for the requirement, or requirements_met's own reason, such as a pair with no result, an empty verified_by, or a scalar quantity with no limit. evaluation, when present, is requirements_met's unknown or warn result",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -578,7 +1300,7 @@
       }
     },
     "RequirementsMetPass": {
-      "description": "requirements_met's pass on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject",
+      "description": "requirements_met's pass on one requirement: process/check-result's CheckResult at the release milestone, with the row's id as its subject",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -623,7 +1345,7 @@
       }
     },
     "RequirementsMetFail": {
-      "description": "requirements_met's fail on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject",
+      "description": "requirements_met's fail on one requirement: process/check-result's CheckResult at the release milestone, with the row's id as its subject",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -668,7 +1390,7 @@
       }
     },
     "RequirementsMetUnknown": {
-      "description": "requirements_met's unknown or warn on one requirement: process/check-result's CheckResult at the release milestone, with the requirement's id as its subject",
+      "description": "requirements_met's unknown or warn on one requirement: process/check-result's CheckResult at the release milestone, with the row's id as its subject",
       "type": "object",
       "additionalProperties": false,
       "required": [

@@ -38,10 +38,10 @@ Example:
         "basis": "generic",
         "measured": {
           "quantity": "mass",
-          "value": 58.2,
+          "value": 60,
           "unit": "g"
         },
-        "message": "58.2 g, within 10 % of the 60 g target"
+        "message": "60 g, within 10 % of the 60 g target"
       },
       {
         "milestone": "build",
