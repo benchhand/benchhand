@@ -11,7 +11,8 @@ newest version's most recent ``model.build`` attempt, chosen from the job journa
 succeeded and its job directory holds its receipt, its checks and its outputs. Anything else leaves ``build`` out, so
 the condition is ``unknown`` with a ``flow.condition_unmet`` warning, never met, and an older attempt never stands
 in: a newer attempt that failed or whose evidence is gone, a build the journal holds no committed success row for, a
-project that moved since the version was saved, two attempts with no order, and evidence that can't be read.
+project that moved since the version was saved, a newest attempt with no admission order or of another host, and
+evidence that can't be read. Attempts are ordered by the journal's admission ``seq``, never by a clock or a job id.
 
 The project is lamp-fdm, saved once, and its kernel the fixture provider of ``api/test_build_tools.py``, whose build
 gives ``outputs_present`` a ``fail`` (no report or viewer): the shipped build condition over a credited build reads
@@ -26,18 +27,24 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import sqlite3
+import threading
 import tomllib
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_core.checks import outputs
 from benchhand_core.flow.advisory import read_facts
+from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs import service_journal
-from benchhand_core.kernel import build_evidence
+from benchhand_core.jobs.journal import JobJournal
+from benchhand_core.kernel import build_evidence, build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.project.open import Opened, handle_site, open_project
 from benchhand_core.project.ulid import new_ulid
@@ -46,7 +53,7 @@ from benchhand_core.tools.build_facts import build_reader
 from kernel.test_build_job import FakeKernel
 from project.save_support import World, saved, world
 
-from api.test_build_tools import KNUCKLE, Port, Server, make_server
+from api.test_build_tools import KNUCKLE, WAIT_SECONDS, Port, Server, make_server
 
 BUILT = 'build.checks.size() > 0 && build.checks.all(c, c.status == "pass")'
 """The shipped condition out of ``parts`` that reads the newest version's build."""
@@ -255,6 +262,96 @@ def test_a_build_a_service_with_an_unreadable_journal_ran_is_unknown(server: Ser
     _unknown_on_both(server)
 
 
+def _held_at_finish(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, threading.Event]:
+    """Hold the first build that reaches its checks and receipt there: the events it sets on arriving and waits on."""
+    arrived, release = threading.Event(), threading.Event()
+    real = build_job._finish
+
+    def finish(*args: Any, **kwargs: Any) -> Any:
+        if not arrived.is_set():
+            arrived.set()
+            assert release.wait(WAIT_SECONDS)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(build_job, "_finish", finish)
+    return arrived, release
+
+
+def _rows(server: Server) -> set[str]:
+    with sqlite3.connect(_database(server)) as journal:
+        return {job_id for (job_id,) in journal.execute("SELECT job_id FROM jobs")}
+
+
+def test_the_row_cap_never_prunes_a_newer_failed_build_while_an_older_success_stays(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: two builds through a provider process and a fresh service; nightly. Build A starts first and finishes
+    last, so the cap of one final row, which prunes by finish time, would delete the newer failed B and leave A as
+    the version's newest attempt (fix1 review P0 1)."""
+    monkeypatch.setattr(
+        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(journal_max_rows=1))
+    )
+    server.restart()
+    _at(server, "parts", CREDITED)
+    arrived, release = _held_at_finish(monkeypatch)
+    older = server.build({"version": server.version})
+    assert arrived.wait(WAIT_SECONDS)
+    newer = server.build({"version": server.version, "kernel": "build123d"})
+    assert server.finished(newer)["payload"]["status"] == "failed"
+    release.set()
+    assert server.finished(older)["payload"]["status"] == "succeeded"
+
+    server.restart()
+    _bind(server)
+
+    _unknown_on_both(server)
+    assert {older, newer} <= _rows(server)
+    assert (server.job_dir(older) / "receipt.json").is_file()
+
+
+def test_a_build_another_host_ran_is_unknown_as_jobs_result_refuses_it(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: a build through a provider process and a fresh service; nightly. The same intact files, read after
+    the host's name changed, as a synced project or a renamed machine shows them (fix1 review P0 4)."""
+    _at(server, "parts", CREDITED)
+    job_id = _built(server)
+    assert _guided(server) == ("pass", [])
+    name = socket.gethostname()
+    monkeypatch.setattr(socket, "gethostname", lambda: f"{name}-renamed")
+    server.restart()
+    _bind(server)
+
+    result = server.call("jobs.result", {"job_id": job_id})
+
+    assert (result["status"], [each["code"] for each in result.get("findings", [])]) == (
+        "error",
+        ["jobs.unverifiable"],
+    ), result
+    _unknown_on_both(server)
+
+
+def test_a_journal_an_earlier_build_wrote_opens_and_its_rows_have_no_order_until_a_new_build(
+    server: Server,
+) -> None:
+    """Over 1 s: two builds through a provider process; nightly. A journal with no admission table, as an earlier
+    build or the handoff from the state database leaves one, still opens; its build has no admission order, so it is
+    unknown, and a new build is ordered after it (bhn-ni4ib.9 fix2)."""
+    _at(server, "parts", CREDITED)
+    _built(server)
+    assert _guided(server) == ("pass", [])
+    server.close()
+    with sqlite3.connect(_database(server)) as journal:
+        journal.execute("DROP TABLE job_admissions")
+    server.start()
+    _bind(server)
+    assert server.service is not None and server.service.journal_off_reason is None
+
+    assert _guided(server) == ("unknown", UNMET)
+    _built(server)
+    assert _guided(server) == ("pass", [])
+
+
 def test_a_project_moved_since_its_version_was_saved_reads_no_build_from_before_the_move(
     tmp_path: Path,
 ) -> None:
@@ -283,7 +380,7 @@ def test_a_project_moved_since_its_version_was_saved_reads_no_build_from_before_
 
         assert not isinstance(facts, list), facts
         assert facts.activation["version"]["name"] == version
-        assert "build" not in facts.activation and "hw/lamp" in facts.unknown["build"]
+        assert "build" not in facts.activation and "build" in facts.unknown
         _unknown_on_both(fresh)
     finally:
         fresh.close()
@@ -309,36 +406,57 @@ def _outputs_pass(document: dict[str, Any]) -> None:
             row.pop("findings", None)
 
 
-def test_two_builds_started_in_the_same_millisecond_give_no_credit_to_either(
+def _made_once(job_id: str) -> Callable[[], str]:
+    """The next parent job's id ``job_id``; every later id, its children's, is a real one."""
+    real = service_journal.new_ulid
+    taken: list[str] = []
+
+    def made_id() -> str:
+        if taken:
+            return real()
+        taken.append(job_id)
+        return job_id
+
+    return made_id
+
+
+_PASSES = 'build.checks.exists(c, c.check == "outputs_present" && c.status == "pass")'
+"""A condition only the older build's rewritten checks pass."""
+
+
+def test_two_builds_started_in_the_same_millisecond_are_ordered_by_their_admission(
     server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Over 1 s: two builds through a provider process; nightly. The older build's id sorts above the newer's within
-    their millisecond, and only the older's checks pass the condition (review r1 P1 4)."""
-    passes = 'build.checks.exists(c, c.check == "outputs_present" && c.status == "pass")'
+    their millisecond, and only the older's checks pass the condition: the newer, admitted last, is the one read
+    (review r1 P1 4, fix1 review P0 2)."""
     made = new_ulid()[:10]
-    real = service_journal.new_ulid
-
-    def once(job_id: str) -> Callable[[], str]:
-        """The next parent job's id ``job_id``; every later id, its children's, is a real one."""
-        taken: list[str] = []
-
-        def made_id() -> str:
-            if taken:
-                return real()
-            taken.append(job_id)
-            return job_id
-
-        return made_id
-
-    _at(server, "parts", passes)
-    monkeypatch.setattr(service_journal, "new_ulid", once(f"{made}{'Z' * 16}"))
+    _at(server, "parts", _PASSES)
+    monkeypatch.setattr(service_journal, "new_ulid", _made_once(f"{made}{'Z' * 16}"))
     older = _built(server)
-    monkeypatch.setattr(service_journal, "new_ulid", once(f"{made}{'0' * 16}"))
+    monkeypatch.setattr(service_journal, "new_ulid", _made_once(f"{made}{'0' * 16}"))
     newer = _built(server)
     assert (older, newer) == (f"{made}{'Z' * 16}", f"{made}{'0' * 16}")
     _rewrite_checks(server, older, _outputs_pass)
 
-    assert _guided(server, passes) == ("unknown", UNMET)
+    assert _guided(server, _PASSES) == ("fail", UNMET)
+
+
+def test_a_later_failed_build_with_an_earlier_clock_than_the_passing_one_is_never_passed_over(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: two builds through a provider process; nightly. A clock stepped back between them gives the later
+    build, which fails, an id of an earlier millisecond than the passing build's (fix1 review P0 2)."""
+    made = new_ulid()[:9]
+    _at(server, "parts", _PASSES)
+    monkeypatch.setattr(service_journal, "new_ulid", _made_once(f"{made}Z{'0' * 16}"))
+    older = _built(server)
+    _rewrite_checks(server, older, _outputs_pass)
+    assert _guided(server, _PASSES) == ("pass", [])
+    monkeypatch.setattr(service_journal, "new_ulid", _made_once(f"{made}0{'0' * 16}"))
+    _failed_newer(server)
+
+    assert _guided(server, _PASSES) == ("unknown", UNMET)
 
 
 def _two_outputs(server: Server, job_id: str) -> tuple[Path, Path]:
@@ -456,6 +574,8 @@ def test_a_receipt_the_journal_records_no_succeeded_build_for_is_no_build(server
     _at(server, "parts", CREDITED)
 
     assert _guided(server) == ("unknown", UNMET)
+    _built(server)
+    assert _guided(server) == ("pass", [])
 
 
 def _store_lock(server: Server) -> Path:

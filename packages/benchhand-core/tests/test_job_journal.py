@@ -863,3 +863,35 @@ def test_a_fifo_sidecar_turns_the_journal_off_before_sqlite_opens_it(project: Pa
     os.mkfifo(project / ".benchhand" / "jobs.sqlite-wal")
     assert_off(open_journal(project), JournalOffReason.cannot_open)
     assert not (project / ".benchhand" / "jobs.sqlite").exists()
+
+
+def _build_of(job_id: str) -> JobJournalEntry:
+    return queued(job_id, key=None, kind="model/build", tool="model.build", arguments={"version": "0.1.0"})
+
+
+def test_the_prune_never_deletes_a_version_s_newest_admitted_build_while_an_older_one_stays(
+    project: Path,
+) -> None:
+    """bhn-ni4ib.9 fix2 (fix1 review P0 1): build A is admitted first and finishes last, so the cap of one final row,
+    which prunes by finish time, would leave A as its version's newest row. The prune keeps the newer B, and deletes
+    both once a newer C of the version has finished."""
+    settings = JobSettings(journal_max_rows=1)
+    database = JobsDatabaseFile(project, project_lock=folder_lock(project))
+    with closing(JobJournal(database, settings, ordered=(("model/build", "version"),))) as journal:
+        older = started(journal, _build_of("job000000001"))
+        newer = started(journal, _build_of("job000000002"))
+        journal.write(ended(newer, JobStatus.failed, ago(timedelta(hours=2))))
+        journal.write(ended(older, JobStatus.succeeded, ago(timedelta(hours=1))))
+
+        assert journal.prune() == Pruning()
+        newest = journal.newest_committed("model/build", ("version", "0.1.0"), 2)
+        entries = [each.entry for each in newest if isinstance(each.entry, JobJournalEntry)]
+        assert [(entry.job_id, entry.status) for entry in entries] == [
+            (newer.job_id, JobStatus.failed),
+            (older.job_id, JobStatus.succeeded),
+        ]
+
+        journal.write(ended(started(journal, _build_of("job000000003")), JobStatus.succeeded))
+        assert journal.prune() == Pruning((newer.job_id, older.job_id))
+    with closing(raw(project)) as connection:
+        assert connection.execute("SELECT job_id FROM job_admissions").fetchall() == [("job000000003",)]

@@ -308,11 +308,18 @@ def test_the_first_build_an_open_that_binds_the_session_starts_finds_a_kernel_in
     assert {each["state"] for each in result["result"]["payload"]["parts"]} == {"built"}
 
 
-def _build_condition(server: Served) -> tuple[str, str | None]:
-    """The result and reason of the shipped condition out of ``parts`` that reads the newest version's build."""
-    payload = _ok(server.call("flow.guide", {}))
+def _build_condition(server: Served) -> tuple[str, list[tuple[str, str]]]:
+    """The result of the shipped condition out of ``parts`` that reads the newest version's build, and the severity
+    and subject of each ``flow.condition_unmet`` finding of the guide."""
+    envelope = server.call("flow.guide", {})
+    payload = _ok(envelope)
     (found,) = [each for each in payload["conditions"] if each["cel"].startswith("build.checks.size()")]
-    return found["result"], found.get("reason")
+    unmet = [
+        (each["severity"], each["subject"])
+        for each in envelope.get("findings", [])
+        if each["code"] == "flow.condition_unmet"
+    ]
+    return found["result"], unmet
 
 
 def test_a_flow_condition_over_build_reads_the_build_the_server_s_own_job_service_made(
@@ -334,9 +341,5 @@ def test_a_flow_condition_over_build_reads_the_build_the_server_s_own_job_servic
     assert started["status"] == "pending", started
     assert _finished(server, started["job"]["jobId"])["status"] == "succeeded"
 
-    assert before == (
-        "unknown",
-        f"it reads build, and no build of the newest version {version} is credited: the job journal holds no "
-        "model.build of it",
-    )
-    assert _build_condition(server) == ("fail", None)
+    assert before[0] == "unknown" and ("warning", "detail") in before[1], before
+    assert _build_condition(server)[0] == "fail"

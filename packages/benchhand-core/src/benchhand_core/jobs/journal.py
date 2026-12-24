@@ -20,6 +20,14 @@ locked past `writer_wait_ms`, and any other failed write keep it on: a failed `w
 first-out queue, and every later call writes the queue first, in order (FR-008, critique C5). A call that would
 write while the queue can't be written raises `JournalBusy` instead of overtaking it.
 
+Each start's row is admitted in its start transaction: `job_admissions`, beside `jobs` in the same file, gives
+its job id the next `seq`, the order the journal admitted the rows in, which no clock or job id gives (M3.8,
+bead bhn-ni4ib.9). The journal creates that table when its first connection finds none, so a file an earlier
+build wrote, or a file whose rows the handoff copied, still opens; a row of either has no `seq`, and counts as
+admitted before every row that has one. The `jobs` table's form is unchanged, so `schema_mismatch` never
+looks at it. The prune keeps the order it gives: for each kind and starting-call argument the service names
+(`ordered`), it never deletes the newest admitted row of one argument's value while an older row of it stays.
+
 Nothing here quotes a row's values or a host path: errors and reports carry a rule or a reason, and a job id
 only once it matches the contract's `JobId`. One `JobJournal` serves one thread; the job service calls it
 under its lock.
@@ -79,6 +87,9 @@ _PROGRESS_STEPS = 1000
 # A fixed bound, not a setting. The writes held for the next call; past it a write raises JournalBusy, and none
 # held is dropped.
 JOURNAL_QUEUE_MAX = 256
+Ordered = tuple[tuple[str, str], ...]
+"""The attempts whose order the prune keeps: pairs of a job kind and the name of its starting call's argument
+whose value is the attempt's subject, such as `("model/build", "version")`."""
 
 
 class JournalOffReason(StrEnum):
@@ -170,6 +181,15 @@ class UnverifiableEntry:
 
     job_id: str | None
     rule: RowRule
+
+
+@dataclass(frozen=True)
+class Admitted:
+    """A committed row and the `seq` the journal admitted it with, None for a row admitted before the journal
+    kept the order, or by a build that didn't."""
+
+    seq: int | None
+    entry: JobJournalEntry | UnverifiableEntry
 
 
 @dataclass(frozen=True)
@@ -418,11 +438,13 @@ def _over_limits(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> 
     return final > max_rows or bool(aged)
 
 
-def _prune(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> Pruning:
+def _prune(connection: sqlite3.Connection, cutoff: str, max_rows: int, ordered: Ordered = ()) -> Pruning:
     """Delete the final rows that finished before `cutoff`, then, while more than `max_rows` final rows are left,
     the oldest final rows, by `finished_at` as a time and then by the order they turned final (FR-009, FR-055).
     The cap counts final rows only (data-model.md): a queued or running row is never a candidate and takes no
     place under it. A row is deleted only when it passes the read rules; one that doesn't is kept and reported.
+    The newest admitted attempt of an `ordered` subject stays while an older row of that subject does
+    (`_superseding`), so the table may stay over `max_rows` by those rows until the older rows go.
     A prune with neither limit passed returns before it takes the writer or sorts a row. The candidates are
     read as rowids, aged ones first and each part oldest first, and a row's entry is read only once the loop
     takes it, so the prune reads no entry it doesn't delete or report."""
@@ -449,8 +471,48 @@ def _prune(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> Prunin
             else:
                 pruned.append(entry.job_id)
         candidates.close()
+        kept_newest = _superseding(connection, frozenset(pruned), ordered)
+        pruned = [job_id for job_id in pruned if job_id not in kept_newest]
         connection.executemany("DELETE FROM jobs WHERE job_id = ?", [(job_id,) for job_id in pruned])
+        connection.executemany(
+            "DELETE FROM job_admissions WHERE job_id = ?", [(job_id,) for job_id in pruned]
+        )
     return Pruning(tuple(pruned), tuple(kept))
+
+
+def _superseding(connection: sqlite3.Connection, pruned: frozenset[str], ordered: Ordered) -> set[str]:
+    """The rows of `pruned` that are the newest admitted row of an `ordered` subject while a row of that subject
+    that isn't in `pruned` stays: deleting one would leave an older attempt as the subject's newest. A row with
+    no `seq` is older than every row with one; a subject with none has no newest to keep."""
+    if not pruned:
+        return set()
+    kept: set[str] = set()
+    for kind, name in ordered:
+        for members in _subjects(connection, kind, name).values():
+            sequenced = [(seq, job_id) for seq, job_id in members if seq is not None]
+            if not sequenced:
+                continue
+            _seq, newest = max(sequenced)
+            if newest in pruned and any(job_id not in pruned for _seq, job_id in members):
+                kept.add(newest)
+    return kept
+
+
+def _subjects(
+    connection: sqlite3.Connection, kind: str, name: str
+) -> dict[str, list[tuple[int | None, str]]]:
+    """The `seq` and job id of each row whose entry is of `kind`, by the JSON of its starting call's argument
+    `name`. A row whose entry isn't JSON names no subject, and the read rules report it anyway."""
+    rows = connection.execute(
+        "SELECT job_admissions.seq, jobs.job_id, json_quote(json_extract(jobs.entry, ?)) FROM jobs"
+        " LEFT JOIN job_admissions ON job_admissions.job_id = jobs.job_id"
+        " WHERE json_valid(jobs.entry) AND json_extract(jobs.entry, '$.kind') IS ?",
+        (f"$.arguments.{json.dumps(name)}", kind),
+    )
+    subjects: dict[str, list[tuple[int | None, str]]] = {}
+    for seq, job_id, subject in rows:
+        subjects.setdefault(subject, []).append((seq, job_id))
+    return subjects
 
 
 def _row_at(connection: sqlite3.Connection, rowid: int) -> tuple[Any, ...]:
@@ -462,18 +524,27 @@ def _row_at(connection: sqlite3.Connection, rowid: int) -> tuple[Any, ...]:
 
 
 def _newest_of(connection: sqlite3.Connection, kind: str, argument: tuple[str, str], count: int) -> list[Any]:
-    """The rows of the newest ``count`` job ids, highest first, whose entry is of ``kind`` with ``argument``, a name
-    and its value, or whose entry isn't JSON, so that it may be one. The CASE reads an entry as JSON only once
-    ``json_valid`` takes it."""
+    """The `seq` and the row of the `count` newest admitted rows, highest `seq` first and those with none last, whose
+    entry is of ``kind`` with ``argument``, a name and its value, or whose entry isn't JSON, so that it may be one.
+    The CASE reads an entry as JSON only once ``json_valid`` takes it."""
     name, value = argument
     return connection.execute(
-        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
+        "SELECT job_admissions.seq, CAST(jobs.job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
         " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs"
+        " LEFT JOIN job_admissions ON job_admissions.job_id = jobs.job_id"
         " WHERE CASE WHEN json_valid(entry)"
         " THEN json_extract(entry, '$.kind') IS ? AND json_extract(entry, ?) IS ? ELSE 1 END"
-        " ORDER BY job_id DESC LIMIT ?",
+        " ORDER BY job_admissions.seq IS NULL, job_admissions.seq DESC LIMIT ?",
         (kind, f"$.arguments.{json.dumps(name)}", value, count),
     ).fetchall()
+
+
+def _seqs_of(connection: sqlite3.Connection, job_ids: tuple[str, ...]) -> dict[str, int]:
+    rows = connection.execute(
+        "SELECT job_id, seq FROM job_admissions WHERE job_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(job_ids),),
+    )
+    return dict(rows.fetchall())
 
 
 def _unfinished_rows(connection: sqlite3.Connection) -> list[tuple[Any, ...]]:
@@ -596,6 +667,11 @@ class StartTransaction:
         except sqlite3.IntegrityError as error:
             unique = getattr(error, "sqlite_errorname", "") == "SQLITE_CONSTRAINT_UNIQUE"
             raise RowRefused(RowRule.one_live_claim if unique else RowRule.duplicate_job) from None
+        # Admitted in the same transaction: a row a kill leaves always has its seq. A seq left by a row an earlier
+        # build pruned without its admission is replaced, so the newest start always holds the highest seq.
+        self._connection.execute(
+            "INSERT OR REPLACE INTO job_admissions (job_id) VALUES (?)", (columns.job_id,)
+        )
 
     def _clear_claim(self, job_id: str, new: _Columns) -> None:
         claim_key, old = _changeable(self._connection, job_id)
@@ -617,10 +693,13 @@ class JobJournal:
         settings: JobSettings | None = None,
         *,
         queue_max: int = JOURNAL_QUEUE_MAX,
+        ordered: Ordered = (),
     ) -> None:
+        """`ordered` names the attempts whose order the prune keeps (`Ordered`, the module's rules)."""
         if queue_max < 1:
             raise ValueError("the journal's queue holds at least one write")
         self._database = database
+        self._ordered = tuple(ordered)
         # Without settings, each field takes its default, the default of its registry entry (jobs/limits.py).
         self._settings = settings.model_copy() if settings is not None else JobSettings()
         self._queue_max = queue_max
@@ -788,15 +867,18 @@ class JobJournal:
         row = self._run(partial(_row, job_id=job_id))
         return None if row is None else _verified(row)
 
-    def newest_committed(
-        self, kind: str, argument: tuple[str, str], count: int
-    ) -> tuple[JobJournalEntry | UnverifiableEntry, ...]:
-        """The committed rows of the ``count`` highest job ids whose entry is of ``kind`` and whose starting call's
-        argument ``argument[0]`` is ``argument[1]``, highest first, each read as `reread` reads a row: never from the
-        queue, and writing nothing. A row whose entry isn't JSON may be one, so it is among them, unverifiable.
-        Raises `JournalError` when the read fails, `JournalUnavailable` when the journal is off."""
+    def newest_committed(self, kind: str, argument: tuple[str, str], count: int) -> tuple[Admitted, ...]:
+        """The committed rows of the ``count`` newest admitted rows whose entry is of ``kind`` and whose starting
+        call's argument ``argument[0]`` is ``argument[1]``, highest `seq` first and those with none last, each read
+        as `reread` reads a row: never from the queue, and writing nothing. A row whose entry isn't JSON may be one,
+        so it is among them, unverifiable. Raises `JournalError` when the read fails, `JournalUnavailable` when the
+        journal is off."""
         rows = self._run(partial(_newest_of, kind=kind, argument=argument, count=count))
-        return tuple(_verified(row) for row in rows)
+        return tuple(Admitted(row[0], _verified(row[1:])) for row in rows)
+
+    def admitted(self, job_ids: tuple[str, ...]) -> dict[str, int]:
+        """The committed `seq` of each of ``job_ids`` that has one, read as `newest_committed` reads."""
+        return self._run(partial(_seqs_of, job_ids=job_ids)) if job_ids else {}
 
     def prune(self) -> Pruning:
         """Delete the finished rows whose `finishedAt` is older than `journal_retention_days`, then the oldest
@@ -808,17 +890,30 @@ class JobJournal:
             raise JournalBusy()
         settings = self._settings
         cutoff = _cutoff(settings.journal_retention_days)
-        return self._run(partial(_prune, cutoff=cutoff, max_rows=settings.journal_max_rows))
+        return self._run(
+            partial(_prune, cutoff=cutoff, max_rows=settings.journal_max_rows, ordered=self._ordered)
+        )
 
     def _conn(self) -> sqlite3.Connection:
         if self._off is not None:
             raise JournalUnavailable(self._off)
         if self._connection is None:
             try:
-                self._connection = self._database.connect(self._settings.writer_wait_ms)
+                connection = self._database.connect(self._settings.writer_wait_ms)
             except JournalUnavailable as off:
                 self._turn_off(off.reason)
                 raise
+            try:
+                # The order the journal admitted its rows in (the module's rules); a file an earlier build wrote has
+                # none yet.
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS job_admissions"
+                    " (seq INTEGER PRIMARY KEY, job_id TEXT UNIQUE NOT NULL) STRICT"
+                )
+            except sqlite3.Error as error:
+                connection.close()
+                raise self._failed(error) from None
+            self._connection = connection
         return self._connection
 
     def _run[T](self, operation: Callable[[sqlite3.Connection], T]) -> T:

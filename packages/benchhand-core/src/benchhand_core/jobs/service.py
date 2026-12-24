@@ -41,7 +41,13 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, NoReturn
 
-from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntry, JobStatus, ProcessIdentity
+from benchhand_contracts.models.jobs.job_schema import (
+    JobHandle,
+    JobJournalEntry,
+    JobStatus,
+    OwnToolJobKind,
+    ProcessIdentity,
+)
 from benchhand_contracts.models.jobs.tools_schema import JobResult
 
 from benchhand_core.jobs import service_journal, service_lifecycle, service_reads
@@ -62,6 +68,7 @@ from benchhand_core.jobs.journal import (
     JournalOffReason,
     JournalUnavailable,
     JournalWrite,
+    Ordered,
     RowRefused,
     RowRule,
     StartTransaction,
@@ -115,6 +122,10 @@ from benchhand_core.jobs.specs import (  # noqa: F401 - re-exported after the sp
 from benchhand_core.jobs.work import BoundedLog, JobWork, WaitTimedOut, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.storage.atomic import make_dirs, write_atomic
+
+ORDERED_ATTEMPTS: Ordered = ((OwnToolJobKind.model_build.value, "version"),)
+"""The attempts whose order the journal's prune keeps (journal.py, `Ordered`): a `model.build` of one version, whose
+newest admitted attempt is that version's build fact (M3.8, tools/build_facts.py)."""
 
 
 def _launcher_of(spec: JobSpec | WorkSpec) -> WorkLauncher:
@@ -258,7 +269,9 @@ class JobService:
         if identity is None:
             raise Unsupported("this process has no identity")
         self._owner = ProcessIdentity(pid=os.getpid(), identity=identity)
-        self._journal = JobJournal(JobsDatabaseFile(self.project_root, project_lock=project_lock))
+        self._journal = JobJournal(
+            JobsDatabaseFile(self.project_root, project_lock=project_lock), ordered=ORDERED_ATTEMPTS
+        )
         self.start_report = self._open()
 
     _locked = service_lifecycle._locked
