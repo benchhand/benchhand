@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Where each agent host keeps its MCP registration, and what ``benchhand install`` writes there (spec 009, FR-003;
+spec 41, FR-003; bead bhn-dvcjf.9).
+
+The formats are the hosts' own, read from their documentation and not from memory:
+
+- Claude Code, https://code.claude.com/docs/en/mcp. A project's servers are the ``mcpServers`` object of
+  ``.mcp.json`` at the project's root. User-scoped servers are stored in ``~/.claude.json``, in the same
+  ``mcpServers`` object. An entry with no ``type`` is a stdio server: ``command`` and ``args``. The file's
+  startup limit ``MCP_TIMEOUT`` is an environment variable of the whole host, and a per-server ``timeout`` limits a
+  tool call, not the start, so no per-server startup setting exists to write.
+- Claude Desktop, https://modelcontextprotocol.io/docs/develop/connect-local-servers. The ``mcpServers`` object of
+  ``claude_desktop_config.json``: ``~/Library/Application Support/Claude/`` on macOS, ``%APPDATA%\\Claude\\`` on
+  Windows and ``~/.config/Claude/`` on Linux. The entry is ``command`` and ``args``. The docs name no startup
+  timeout setting, so none is written (docs/client-support.md: it times out a call before 75 s).
+
+Both hosts take one stdio entry as ``command`` and ``args``, so one entry shape serves both. The server's key is
+``benchhand``. The command is the installed program's absolute path, so a host never depends on its own ``PATH``."""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from benchhand_contracts.models.harness.install_schema import Harness, Scope
+
+__all__ = [
+    "SERVERS_KEY",
+    "SERVER_KEY",
+    "HostPlaces",
+    "benchhand_executable",
+    "config_file",
+    "file_label",
+    "desired_entry",
+    "entry_command",
+]
+
+SERVER_KEY = "benchhand"
+"""The name of the server in the host's ``mcpServers`` object."""
+SERVERS_KEY = "mcpServers"
+PROJECT_FILE = ".mcp.json"
+USER_FILE = ".claude.json"
+DESKTOP_FILE = "claude_desktop_config.json"
+
+
+@dataclass(frozen=True)
+class HostPlaces:
+    """What a host's file is found from: the home folder, the process environment, the project folder of a project
+    registration and the platform name (``sys.platform``)."""
+
+    home: Path | None
+    environ: Mapping[str, str]
+    project_root: Path | None
+    platform: str = sys.platform
+
+
+def benchhand_executable() -> Path | None:
+    """The ``benchhand`` program of the environment this code runs in, as an absolute path that keeps the
+    environment's own folder: its ``bin`` (``Scripts`` on Windows) beside the running Python, which a link
+    resolved to its target would leave. None when no such file is there."""
+    name = "benchhand.exe" if sys.platform == "win32" else "benchhand"
+    found = Path(os.path.abspath(sys.executable)).parent / name
+    return found if found.is_file() else None
+
+
+def desired_entry(executable: Path, project_root: Path | None) -> dict[str, object]:
+    """The ``command`` and ``args`` that start ``benchhand mcp``, with ``--project`` for a project registration."""
+    args = ["mcp"] if project_root is None else ["mcp", "--project", str(project_root)]
+    return {"command": str(executable), "args": args}
+
+
+def entry_command(entry: Mapping[str, object]) -> tuple[str, list[str]] | None:
+    """The ``command`` and ``args`` of a registered entry, or None when they aren't a text and a list of texts."""
+    command, args = entry.get("command"), entry.get("args", [])
+    if not isinstance(command, str) or not isinstance(args, list):
+        return None
+    if not all(isinstance(each, str) for each in args):
+        return None
+    return command, list(args)
+
+
+def desktop_file(places: HostPlaces) -> Path | None:
+    """Claude Desktop's configuration file on ``places.platform``, or None without the folder it lies below."""
+    if places.platform == "win32":
+        appdata = places.environ.get("APPDATA")
+        return None if not appdata else Path(appdata) / "Claude" / DESKTOP_FILE
+    if places.home is None:
+        return None
+    if places.platform == "darwin":
+        return places.home / "Library" / "Application Support" / "Claude" / DESKTOP_FILE
+    return places.home / ".config" / "Claude" / DESKTOP_FILE
+
+
+def config_file(harness: Harness, scope: Scope, places: HostPlaces) -> Path | None:
+    """The file a registration of ``harness`` for ``scope`` is in, or None when its folder is unknown: no home, or
+    no project for a project registration of Claude Code. Claude Desktop has only the user's file."""
+    if harness is Harness.claude_desktop:
+        return desktop_file(places)
+    if scope is Scope.project:
+        return None if places.project_root is None else places.project_root / PROJECT_FILE
+    return None if places.home is None else places.home / USER_FILE
+
+
+def file_label(path: Path, home: Path | None) -> str:
+    """How a finding or a report names a host's file: ``~/...`` below ``home``, else the absolute path. The folder
+    of a project registration is the user's own, so it is shown whole (FR-065)."""
+    if home is not None and path.is_relative_to(home):
+        return f"~/{path.relative_to(home).as_posix()}"
+    return str(path)

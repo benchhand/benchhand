@@ -14,10 +14,9 @@ Every command takes `--limit NAME=VALUE` (see [Limits](#limits)). Each command t
 | --- | --- | --- | --- | --- |
 | `mcp [--http] [--project DIR]` | Starts the MCP server (spec 24). | none, a launcher | 3 | Not built: it needs spec 24's server entry. |
 | `serve [--project DIR] [--open]` | Starts the preview host (spec 38). | none, a launcher | 5 | Not built. |
-| `install --harness X [--user\|--project DIR]` | Writes the host registration that spec 41 defines. | declared by spec 41 | 6 | Not built. |
+| `install --harness X [--user\|--project DIR] [--dry-run]` | Registers benchhand with an agent host: merges one `benchhand` server into the host's own MCP configuration, which starts the installed program with `mcp`, and with `--project DIR` for a project. | `admin` (`harness.install`) | 6 | Built for `claude-code` and `claude-desktop`. [Install](#install). |
 | `doctor [--allow-unsupported]` | Checks this machine, and gives the fix for each prerequisite that isn't met. Installs, downloads and starts nothing. | `read` (`env.doctor`) | 3 | Built. `doctor --warm` is Phase 4. |
 | `setup [--yes]` | Plans the steps that install what is missing, and runs them with consent. | `admin` (`env.setup`) | 3 | Not built. |
-| `policy get`, `policy set` | Reads or changes a gate's policy through spec 001's tools. | `read`, `admin` | 3 | Not built. |
 | `rules compile` | Compiles each rule list under a folder into its bundle (spec 002). | `admin` (`rules.compile`) | 3 | The tool is built; the command isn't. |
 | `debug call TOOL [JSON]` | Calls a tool through the same chain as an MCP call, with surface `debug`. | none, a runner | 3 | Built for tools that finish in one call; the wait for a job is not. |
 | `config list`, `config get`, `config set` | Shows and writes the [limits](#limits) in `benchhand.toml`. | `admin` | 3 | Built. |
@@ -25,11 +24,30 @@ Every command takes `--limit NAME=VALUE` (see [Limits](#limits)). Each command t
 | `<provider> <name>` | Each `[cli]` entry of a provider manifest, mounted under the provider's name. A provider named like a core command isn't mounted. | by the entry | 4 | Not built. |
 | `inspect`, `measure`, `parts list`, `parts show`, `diff`, `view`, `docs`, `standards search`, `standards show`, `docset list`, `docset show`, `docset unknowns`, `docset preview` | One read-only subcommand for each read-only tool, generated from the tool's descriptor and contracts. Each appears when its tool is registered. | `read` | 3 | Each arrives with its tool. |
 
-No command moves the flow or writes a gate decision, except `debug call`, which goes through the server's tools. Only `policy set` and `debug call` may write under the record folder. `setup` writes only the main line, `rules compile` only the bundle of each list it compiles, and `config set` only a `benchhand.toml`.
+No command moves the flow or writes a gate decision, except `debug call`, which goes through the server's tools. Only `debug call` may write under the record folder. `setup` writes only the main line, `rules compile` only the bundle of each list it compiles, `config set` only a `benchhand.toml`, and `install` only the `benchhand` entry of a host's own MCP configuration file.
 
-`doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call`, the `config` commands and the read-only subcommands offer `--json`.
+`doctor`, `setup`, `install`, `rules compile`, `debug call`, the `config` commands and the read-only subcommands offer `--json`.
 
 An `admin` tool runs only from its command. The registry leaves it out of the `mcp` and `debug` surfaces, so the MCP server doesn't offer it and `debug call` refuses it.
+
+### `install`
+
+`benchhand install --harness HOST [--user | --project DIR] [--dry-run]` registers benchhand with an agent host. It runs the admin tool `harness.install` ([contract](contract/generated/harness/install.md)) and prints its envelope.
+
+| Host | `--harness` | File | Format source |
+| --- | --- | --- | --- |
+| Claude Code, in a project | `claude-code --project DIR` | `DIR/.mcp.json` | [Claude Code MCP docs](https://code.claude.com/docs/en/mcp), project scope |
+| Claude Code, for the user | `claude-code --user` | `~/.claude.json` | the same page, user scope |
+| Claude Desktop | `claude-desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows, `~/.config/Claude/claude_desktop_config.json` on Linux | [MCP: connect to local servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
+
+- The entry is `{"command": "<absolute path of the installed benchhand>", "args": ["mcp"]}` under `mcpServers.benchhand`. A registration with `--project DIR` has `"args": ["mcp", "--project", "DIR"]`, and `DIR` must hold a `benchhand.toml`. Claude Desktop has only the user's file, so `--project` there adds the argument and writes the same file.
+- Claude Code needs `--user` or `--project DIR`, not both. Claude Desktop needs neither.
+- The command is the `benchhand` beside the Python that runs the install, so the host doesn't depend on its own `PATH`. Run `install` again after the environment moves or `uv` replaces it.
+- It merges. Every other server, every other key and the entry's own other keys stay in their order. It writes through a temporary file and a rename, a file behind a link is written where the link points, and a file that another writer changed during the run is refused.
+- A file that isn't a JSON object, whose `mcpServers` or `benchhand` isn't an object, or that is over 32 MiB is refused with a finding that names it, and nothing is written. Exit 1.
+- A second run changes nothing (`unchanged`). `--dry-run` shows what would change (`would create`, `would update`) and writes nothing.
+- Neither host documents a startup-timeout setting: Claude Code's `MCP_TIMEOUT` is an environment variable of the whole host, and a server's `timeout` limits a tool call. So `install` writes none. Claude Desktop ends a call before 75 s ([client support](client-support.md)), which job handles cover (ADR-0018).
+- `doctor` reports each registration that `install` wrote (`host.claude_desktop`, `host.claude_code`, `host.claude_code_project`): `pass` while its command is this benchhand and its first argument `mcp`, `fail` with the `install` command to run otherwise. With none, one `skip` check. The other hosts of [ADR-0009](adr/0009-first-class-hosts.md) are not built.
 
 ### `debug call`
 

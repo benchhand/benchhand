@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -47,10 +48,12 @@ def v8_view(contracts: Path) -> list[str]:
 class Served:
     """The installed `benchhand mcp` started in `cwd`, initialized, with its state under `home`."""
 
-    def __init__(self, venv: Path, cwd: Path, home: Path) -> None:
+    def __init__(self, venv: Path, cwd: Path, home: Path, command: Sequence[str] | None = None) -> None:
+        """``command`` is the program and arguments to start, by default the venv's ``benchhand mcp``; a registration
+        of a host gives its own, started exactly as the host would."""
         environ = {"PATH": str(venv / "bin"), "HOME": str(home), "BENCHHAND_STATE_DIR": str(home / "state")}
         self._process = subprocess.Popen(  # noqa: S603 - the installed console script, with fixed arguments
-            [str(venv / "bin" / "benchhand"), "mcp"],
+            list(command) if command is not None else [str(venv / "bin" / "benchhand"), "mcp"],
             cwd=cwd,
             env=environ,
             stdin=subprocess.PIPE,

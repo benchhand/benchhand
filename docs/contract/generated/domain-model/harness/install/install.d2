@@ -1,0 +1,35 @@
+...@../../classes
+direction: right
+
+"harness_install": {
+  class: document
+  label: "install  «document»"
+  shape: sql_table
+  "harness": "Harness = claude-code|claude-desktop" { constraint: "req" }
+  "scope": "Scope = user|project"
+  "dry_run": "boolean"
+}
+"aggregate__harness_install__InstallResult": {
+  class: aggregate
+  label: "InstallResult"
+  "harness_install__InstallResult": {
+    class: owned
+    label: "InstallResult  «type»"
+    shape: sql_table
+    "harness": "Harness = claude-code|claude-desktop" { constraint: "req" }
+    "config_file": "string" { constraint: "req" }
+    "change": "Change = created|updated|unchanged" { constraint: "req" }
+    "dry_run": "boolean" { constraint: "req" }
+    "registration": "Registration" { constraint: "req" }
+    "previous": "Registration"
+  }
+  "harness_install__Registration": {
+    class: owned
+    label: "Registration  «type»"
+    shape: sql_table
+    "command": "string" { constraint: "req" }
+    "args": "string[]" { constraint: "req" }
+  }
+}
+
+"aggregate__harness_install__InstallResult"."harness_install__InstallResult" -> "aggregate__harness_install__InstallResult"."harness_install__Registration": "registration [1]\nprevious [0..1]" { class: composition }

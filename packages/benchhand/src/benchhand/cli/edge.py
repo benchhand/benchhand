@@ -140,7 +140,7 @@ PROVIDER_AUTHORITY = frozenset({RULES_COMPILE})
 which may write beside a policy provider's lists (spec 009, FR-043). Such a call runs that discovery only when its
 classification needs it, inside a project or outside one, and outside a project no other call runs it, so none reads a
 provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
-V8_COMMANDS = frozenset({("setup",), ("rules", "compile")})
+V8_COMMANDS = frozenset({("setup",), ("rules", "compile"), ("install",), ("doctor",)})
 """The commands that bind a project on the v8 layout as well as on the old one, each by its command path. A folder
 that ``design/`` marks is an old-layout project, and the command serves it as before: ``setup``'s storage source
 plans from ``design/product.yaml`` there alone (``env.steps.StorageSource``). Any other folder is a project when its
@@ -148,7 +148,9 @@ plans from ``design/product.yaml`` there alone (``env.steps.StorageSource``). An
 run's session is then a v8 one (``OneShotSession.on_v8``). The folder's project state is judged where a command
 writes it, by the v8 opener's ``inspect_project`` (``cel.compile.publish_project_bundle``): on a v8 session every
 hard refusal of the opener, ``project.old_layout`` and ``git.enclosing_repo`` among them, refuses the write, and
-only a folder no open has recorded yet writes under the folder lock. Every other one-shot
+only a folder no open has recorded yet writes under the folder lock. ``install`` registers a v8 project, whose
+``benchhand.toml`` ``benchhand mcp --project`` needs, and ``doctor`` reads that project's ``.mcp.json`` registration
+(``harness.check``). Every other one-shot
 command resolves its project by ``design/`` alone (``resolve_project``)."""
 CONFIG_REPORTERS = frozenset({("doctor",)})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by

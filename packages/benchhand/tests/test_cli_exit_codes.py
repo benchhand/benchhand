@@ -162,6 +162,10 @@ SWEEP = [
     # `mcp` given nothing serves stdin until it ends, so the sweep gives it only arguments that stop it first.
     (["mcp"], ["--no-such-option"], USAGE, "No such option"),
     (["mcp"], ["\x00"], USAGE, "unexpected extra argument"),
+    (["install"], [], USAGE, "Missing option"),
+    (["install"], ["--harness", "no-such-host"], USAGE, "Invalid value"),
+    (["install"], ["--harness", "claude-code"], USAGE, "claude-code needs --user or --project DIR"),
+    (["install"], ["--harness", "claude-code", "--user", "--project", "."], USAGE, "not both"),
     (["config", "list"], [], OK, "chain.max_arguments_bytes = 1048576 (default)"),
     (["config", "list"], ["--no-such-option"], USAGE, "No such option"),
     (["config", "get"], [], USAGE, "Missing argument"),
