@@ -280,7 +280,7 @@
               "$ref": "#/$defs/provider.protocol.KernelAbsPath"
             },
             "record": {
-              "description": "The part's PartBuildRecord",
+              "description": "The part's PartBuildRecord (record/part-build), whose metrics.per_solid holds each solid's box and pose, measured from the STEP file the kernel wrote (protocol 2.11.0)",
               "$ref": "#/$defs/provider.protocol.KernelAbsPath"
             },
             "features": {

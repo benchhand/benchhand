@@ -39,14 +39,16 @@ and composes each placement in the assembly's frame, where the document holds on
 each link at its local pose. The two agree on the effective instances, which the FreeCAD tests check, by FreeCAD's
 own composition of each link's placement, against the kernel's instance paths and world placements. The objects are
 sorted by Label, as the readback sorts them. The groups, the joints and the construction frames of later beads
-(M4.19, M4.20) are not in the tree yet. Nothing here imports FreeCAD (FR-034).
+(M4.19, M4.20) are not in the tree yet. Nothing here imports FreeCAD (FR-034). :func:`measured_solids` gives the counts,
+poses and boxes of the parts' build records (``PartBuildMetrics.per_solid``), which the kernel measured of each STEP
+it wrote, so a built version's tree checks the geometry with a measurement that isn't FreeCAD's (bead bhn-hdcaj.35).
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentExportInput,
@@ -56,6 +58,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentProperties,
     CadAppRotation,
 )
+from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 
 ASSEMBLY_LABEL: Final = "Assembly"
 ASSEMBLY_TYPE: Final = "Assembly::AssemblyObject"
@@ -103,6 +106,38 @@ def bound_boxes_agree(expected: Sequence[float], found: Sequence[float]) -> bool
         and all(math.isfinite(each) for each in (*expected, *found))
         and all(abs(a - b) < BOUND_BOX_TOLERANCE_MM for a, b in zip(expected, found, strict=True))
     )
+
+
+class MeasuredSolids(NamedTuple):
+    """What ``expected_document_tree`` takes of the parts' builds: each part's solid count, its solids' poses and
+    their boxes, by part number."""
+
+    solids: dict[str, int]
+    poses: dict[str, list[list[float]]]
+    bounds: dict[str, list[list[float]]]
+
+
+def measured_solids(records: Mapping[str, PartBuildRecord]) -> MeasuredSolids:
+    """The solids of each part as its build record holds them, by part number: ``metrics.solids`` and, of
+    ``metrics.per_solid``, the kernel's box and pose of each solid, which it measured from the STEP file it wrote
+    (record/part-build 0.3.0, provider protocol 2.11.0). A tree made with them checks the geometry. Raises
+    ``DocumentTreeError`` for a record that holds no ``per_solid``, as one from an older kernel provider or of a part
+    of more than 1,000 solids doesn't, or one that doesn't number its solids, so no tree stands in for the boxes."""
+    found = MeasuredSolids({}, {}, {})
+    for pn, record in records.items():
+        metrics = record.metrics
+        if record.pn != pn:
+            raise DocumentTreeError(f"the build record given for {pn} is the record of {record.pn}")
+        if metrics.per_solid is None:
+            raise DocumentTreeError(f"the build record of {pn} measures no solid, so its solids have no expected box")
+        if len(metrics.per_solid) != metrics.solids:
+            raise DocumentTreeError(
+                f"the build record of {pn} has {metrics.solids} solids and measures {len(metrics.per_solid)}"
+            )
+        found.solids[pn] = metrics.solids
+        found.poses[pn] = [list(each.pose) for each in metrics.per_solid]
+        found.bounds[pn] = [list(each.bounds_mm) for each in metrics.per_solid]
+    return found
 
 
 def expected_document_tree(

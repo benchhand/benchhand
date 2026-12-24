@@ -406,7 +406,7 @@ class Outputs(ContractModel):
     """
     record: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
     """
-    The part's PartBuildRecord
+    The part's PartBuildRecord (record/part-build), whose metrics.per_solid holds each solid's box and pose, measured from the STEP file the kernel wrote (protocol 2.11.0)
     """
     features: Annotated[str | None, Field(max_length=4096, min_length=2, pattern="^/")] = None
     """

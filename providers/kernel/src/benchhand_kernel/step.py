@@ -72,6 +72,9 @@ class ReadBack:
     faces: int
     volume_mm3: float
     bounds_mm: tuple[tuple[float, float, float], tuple[float, float, float]]
+    per_solid: tuple[measure.SolidMeasure, ...] = ()
+    """Each solid's box and pose, in the order of ``measure.solid_measures``, taken before anything meshes the
+    shape."""
     shape: Any = field(default=None, compare=False, repr=False)
     """The shape the file reads back as, an OCCT ``TopoDS_Shape``: what the part's GLB is made from and checked
     against."""
@@ -218,5 +221,6 @@ def read_step(path: Path) -> ReadBack:
         measure.count_faces(shape),
         measure.mass_of(shape).volume_mm3,
         measure.bounds_of(shape),
+        measure.solid_measures(shape),
         shape,
     )

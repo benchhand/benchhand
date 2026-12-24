@@ -568,7 +568,7 @@ In diagram 2.
 | `step` | `KernelAbsPath` | yes |  |
 | `glb` | `KernelAbsPath` | yes |  |
 | `manufactureStep` | `KernelAbsPath` | no |  |
-| `record` | `KernelAbsPath` | yes | The part's PartBuildRecord |
+| `record` | `KernelAbsPath` | yes | The part's PartBuildRecord (record/part-build), whose metrics.per_solid holds each solid's box and pose, measured from the STEP file the kernel wrote (protocol 2.11.0) |
 | `features` | `KernelAbsPath` | no | The part's features document (store/features FeaturesDocument), holding this part alone. When it is given, the worker calls the model's drawing_features(params, shape) on the built shape, writes the document, with no feature when the model defines no such hook, and lists it under the role features. A result that breaks store/features' DrawingFeaturesResult fails the part with kernel.features_invalid (design-v8.7 §2 Features) |
 
 ### `KernelPartRequest.manufacture`

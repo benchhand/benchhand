@@ -17,6 +17,7 @@ Relationships in diagram 1:
 | part-build | composition via `kernel` | part-build.kernel | 1 |
 | part-build | composition via `outputs` | PartBuildOutput | 1..8 |
 | PartBuildMetrics | composition via `bounds_mm` | PartBuildMetrics.bounds_mm | 1 |
+| PartBuildMetrics | composition via `per_solid` | PartBuildSolid | 0..1000 |
 | part-build | composition via `metrics` | PartBuildMetrics | 1 |
 | part-build | composition via `readback` | part-build.readback | 1 |
 | part-build | composition via `glb` | PartBuildGlbLayout | 1 |
@@ -64,6 +65,7 @@ The part's measurements, read back from its STEP file
 | `solids` | `integer` | yes |  |
 | `faces` | `integer` | yes |  |
 | `bounds_mm` | `object` | yes | The axis-aligned bounds, in mm |
+| `per_solid` | `PartBuildSolid[1..1000]` | no | Each solid of the STEP file, in the order OCC's reader gives them, which FreeCAD's Shape.Solids follows: its box and its pose. Absent from a record of a part of more than 1,000 solids, and from one that a kernel provider before provider protocol 2.11.0 wrote; such a record gives no expected document tree that checks the geometry |
 
 ### `PartBuildMetrics.bounds_mm`
 
@@ -71,6 +73,15 @@ The part's measurements, read back from its STEP file
 |---|---|---|---|
 | `min` | `number[3]` | yes |  |
 | `max` | `number[3]` | yes |  |
+
+### `PartBuildSolid`
+
+One solid of a part's STEP file, measured by the kernel from the file it wrote
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bounds_mm` | `number[6]` | yes | The box of the solid's geometry in the part's frame, [xmin, ymin, zmin, xmax, ymax, zmax] in mm: without its triangulation or its tolerance (OCC's BRepBndLib::AddOptimal, as FreeCAD's optimalBoundingBox(False, False) reads it) |
+| `pose` | `number[16]` | yes | The solid's location in the part's frame, a 4×4 row-major matrix: the Placement FreeCAD gives the solid when it reads the STEP file |
 
 ### `part-build.readback`
 

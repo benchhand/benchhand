@@ -76,24 +76,22 @@ class BoundsMm(ContractModel):
     max: Annotated[list[float], Field(max_length=3, min_length=3)]
 
 
-class PartBuildMetrics(ContractModel):
+class PartBuildSolid(ContractModel):
     """
-    The part's measurements, read back from its STEP file
+    One solid of a part's STEP file, measured by the kernel from the file it wrote
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    volume_mm3: Annotated[float, Field(ge=0.0)]
+    bounds_mm: Annotated[list[float], Field(max_length=6, min_length=6)]
     """
-    The volume, in mm³
+    The box of the solid's geometry in the part's frame, [xmin, ymin, zmin, xmax, ymax, zmax] in mm: without its triangulation or its tolerance (OCC's BRepBndLib::AddOptimal, as FreeCAD's optimalBoundingBox(False, False) reads it)
     """
-    solids: Annotated[int, Field(ge=0)]
-    faces: Annotated[int, Field(ge=0)]
-    bounds_mm: BoundsMm
+    pose: Annotated[list[float], Field(max_length=16, min_length=16)]
     """
-    The axis-aligned bounds, in mm
+    The solid's location in the part's frame, a 4×4 row-major matrix: the Placement FreeCAD gives the solid when it reads the STEP file
     """
 
 
@@ -131,6 +129,31 @@ class PartBuildOutput(ContractModel):
     """
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     step_data_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+
+
+class PartBuildMetrics(ContractModel):
+    """
+    The part's measurements, read back from its STEP file
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    volume_mm3: Annotated[float, Field(ge=0.0)]
+    """
+    The volume, in mm³
+    """
+    solids: Annotated[int, Field(ge=0)]
+    faces: Annotated[int, Field(ge=0)]
+    bounds_mm: BoundsMm
+    """
+    The axis-aligned bounds, in mm
+    """
+    per_solid: Annotated[list[PartBuildSolid] | None, Field(max_length=1000, min_length=1)] = None
+    """
+    Each solid of the STEP file, in the order OCC's reader gives them, which FreeCAD's Shape.Solids follows: its box and its pose. Absent from a record of a part of more than 1,000 solids, and from one that a kernel provider before provider protocol 2.11.0 wrote; such a record gives no expected document tree that checks the geometry
+    """
 
 
 class PartBuildRecord(ContractModel):

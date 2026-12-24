@@ -59,6 +59,8 @@ CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
 MAX_WARNINGS = 64
 MAX_TEXT = 4000
+MAX_PER_SOLID = 1000
+"""The most solids a record measures one by one (``PartBuildMetrics.per_solid``)."""
 
 
 def _relative(model: Path, project_root: str) -> str:
@@ -101,6 +103,14 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _per_solid(read: step.ReadBack) -> dict[str, Any]:
+    """The record's ``per_solid``: each solid's box and pose, or nothing for a part of none or of more than
+    ``MAX_PER_SOLID``, whose record then gives no expected document tree that checks the geometry."""
+    if not 0 < len(read.per_solid) <= MAX_PER_SOLID:
+        return {}
+    return {"per_solid": [{"bounds_mm": list(each.bounds_mm), "pose": list(each.pose)} for each in read.per_solid]}
+
+
 def _record(
     request: dict[str, Any],
     read: step.ReadBack,
@@ -136,6 +146,7 @@ def _record(
             "solids": read.solids,
             "faces": read.faces,
             "bounds_mm": {"min": list(low), "max": list(high)},
+            **_per_solid(read),
         },
         "readback": {
             "valid": read.valid,
