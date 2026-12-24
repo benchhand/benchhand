@@ -1497,8 +1497,48 @@ def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> No
     assert PYPI["if"] == f"github.repository == 'benchhand/benchhand' && {PUBLISH_IF}"
     assert STABLE_RELEASE["outputs"] == {"id": "${{ steps.lookup.outputs.id || steps.draft.outputs.id }}"}
     order = [s.get("id") or s.get("uses", "").split("@")[0] for s in steps(PYPI)]
-    assert order[-4:] == ["verify", "plan", "pypa/gh-action-pypi-publish", "confirm"]
+    assert order[-6:] == [
+        "verify",
+        "astral-sh/setup-uv",
+        "package-contents",
+        "plan",
+        "pypa/gh-action-pypi-publish",
+        "confirm",
+    ]
     assert step(PYPI, "verify")["env"]["RELEASE_ID"] == "${{ needs.release.outputs.id }}"
+
+
+def test_a_failed_package_check_fails_the_step_and_the_tool_gets_block_mode_and_no_pythonpath(
+    tmp_path: Path,
+) -> None:
+    """Runs the step's script, with its env block over the job's own, against a stand-in `uv` that records what the
+    tool would have got and exits 7 as a denied path does."""
+    check = step(PYPI, "package-contents")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "uv").write_text(
+        '#!/bin/sh\nprintf "%s\\n" "[$PYTHONPATH]" "$CIWF_MODE" "$CIWF_DIST_DIR" > "$OUT/seen"\nexit 7\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "uv").chmod(0o755)
+    # The job's PYTHONPATH points at tools/release; the step's env block replaces it.
+    step_env = {k: v.replace("${{ github.workspace }}", str(tmp_path)) for k, v in check["env"].items()}
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "OUT": str(tmp_path),
+        "PYTHONPATH": "tools/release",
+        **step_env,
+    }
+    done = subprocess.run(  # noqa: S603
+        ["bash", "-eo", "pipefail", "-c", check["run"]],  # noqa: S607
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == 7, done.stdout + done.stderr
+    assert (tmp_path / "seen").read_text(encoding="utf-8").split() == ["[]", "block", f"{tmp_path}/dist"]
 
 
 def test_the_pypi_job_uses_the_trusted_publishers_environment_and_oidc_with_no_token() -> None:

@@ -27,18 +27,28 @@ version: '3.55'
 # Every command runs with nounset.
 set: [nounset]
 
-# The shared hygiene tasks (ci-workflows v3.7.0, docs/hygiene.md#local): `hygiene`, `hygiene:diff`, `hygiene:staged` and
+# The shared hygiene tasks (ci-workflows v3.8.0, docs/hygiene.md#local): `hygiene`, `hygiene:diff`, `hygiene:staged` and
 # `hygiene:baseline`, flattened into this namespace. .taskrc.yml trusts github.com. The pre-commit and pre-push hooks
 # `hygiene-staged` and `hygiene-deps` call them. `none` makes a local run report and exit 0, as CI's hygiene job does
 # for its warn-only checks; an empty value would mean `all`. No HYGIENE_CHECKS here: under Task 3.55 a root
 # HYGIENE_CHECKS would override the one the pre-push hook passes.
+# `package:contents` (ci-workflows v3.8.0, docs/package-contents.md#local) builds every publishable package and fails
+# on an agent or tooling path (.pi/, .beads/, specs/, AGENTS.md, .github/, Taskfile.yml and the rest of the deny list)
+# in an sdist or wheel. It blocks by default and is no prek hook: it runs `uv build` per pyproject.
 includes:
   hygiene:
-    taskfile: https://github.com/sjors-agentic/ci-workflows.git//taskfiles/hygiene.yml?ref=v3.7.0
+    taskfile: https://github.com/sjors-agentic/ci-workflows.git//taskfiles/hygiene.yml?ref=v3.8.0
+    flatten: true
+  package:
+    taskfile: https://github.com/sjors-agentic/ci-workflows.git//taskfiles/package.yml?ref=v3.8.0
     flatten: true
 
 vars:
   HYGIENE_ENFORCE: none
+  # The directories `package:contents` builds. The root is the uv workspace (packages/*, providers/kernel and
+  # providers/freecad); the other three are the uv projects of their own that the release builds from their folders
+  # (`release_gate pypi-inventory`, kind `own`).
+  PACKAGE_CONTENTS_PATHS: . providers/sheet-flatmat providers/solver-calculix providers/topopt-scikit
   # The same globs as ci.yml's `hygiene` job (exclude-paths), so a local run and CI give the same findings.
   HYGIENE_EXCLUDE: |
     reference/**

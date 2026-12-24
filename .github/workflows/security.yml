@@ -21,6 +21,8 @@ name: security
 #   backstop for a commit made without the hooks. On a pull request and a merge group, ci.yml's `lint` job scans only
 #   the new commits (`task secrets-range`, which also scans merge resolutions), so the part is off on a pull request.
 #   .gitleaks.toml and .gitleaksignore list the false positives.
+# - package-contents: off here. ci.yml's `package-contents` job runs it at `block`, so that the required `check` judges it
+#   on a pull request and in the merge queue.
 # - security (actionlint, the pin check, Scorecard, trivy, checkov): off, as before the fold. ci.yml's hooks already
 #   lint the workflows and their pins (`task lint-workflows`), and the repository has no Dockerfile, Kubernetes
 #   manifest or Terraform for the rest.
@@ -39,7 +41,7 @@ permissions:
 
 jobs:
   static-checks:
-    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf # v3.8.0
     permissions:
       contents: read
       actions: read # the security part's Scorecard; the caller must grant what the called workflow declares

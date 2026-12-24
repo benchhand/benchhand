@@ -559,6 +559,27 @@ jobs:
             echo "::error::the files to upload aren't exactly release ${RELEASE_ID}'s wheels and sdists with their sha256 digests; nothing goes to PyPI"
             exit 1
           fi
+      # Before the upload, the wheels and sdists are listed and any agent or tooling path in them (.pi/, .beads/, specs/,
+      # AGENTS.md, .github/, Taskfile.yml and the rest of the deny list in ci-workflows docs/package-contents.md) fails
+      # the job, so nothing goes to PyPI. pypa/gh-action-pypi-publish stays the uploader, so trusted publishing is as
+      # before; this is the check actions/publish-pypi runs before its upload (`python -m ciwf.package_contents dists`
+      # in block mode, which only reads the archives in CIWF_DIST_DIR), pinned to the same v3.8.0 commit as the
+      # callers. PYTHONPATH is emptied: the job's own points at tools/release.
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - name: No agent or tooling path in the wheels and sdists
+        id: package-contents
+        env:
+          PYTHONPATH: ""
+          CIWF_MODE: block
+          CIWF_DIST_DIR: ${{ github.workspace }}/dist
+        run: |
+          set -euo pipefail
+          uv tool run --python 3.12 --exclude-newer "2026-12-21T00:00:00Z" \
+            --from "git+https://github.com/sjors-agentic/ci-workflows@63a8cb9af0ad46cc45a2ea78c8176a1be8b8cbdf" \
+            python -m ciwf.package_contents dists
       # Before the first upload, and inside the pypi-publish group, PyPI is asked what it holds of each project's
       # version. It is the last read before the upload, so it sees each file another tag's job uploaded and confirmed.
       # A file it has with the same

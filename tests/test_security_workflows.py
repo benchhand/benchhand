@@ -15,8 +15,11 @@ from typing import Any
 import pytest
 import taskfile_support
 import yaml
+from release_gate.pypi import OWN, inventory
 
-WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOWS = ROOT / ".github" / "workflows"
+CI_NEEDS = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]["check"]["needs"]
 
 
 def call(name: str, job: str) -> dict[str, Any]:
@@ -75,6 +78,31 @@ def test_the_folded_job_keeps_the_parts_the_separate_workflows_ran() -> None:
     # The security part (actionlint, pins, trivy, checkov) never ran here; the fold does not switch it on.
     assert with_["security"] is False
     assert with_["supply-chain-report-only"] == "zizmor"
+
+
+def test_the_package_check_blocks_in_ci_yml_alone_and_builds_every_project_the_release_builds() -> None:
+    # In ci.yml, so the required `check` judges it on a pull request and in the merge queue (security.yml has no
+    # `merge_group` trigger); security.yml leaves the part off.
+    job = call("ci.yml", "package-contents")
+    with_ = job["with"]
+    used = SHARED.match(job["uses"])
+    assert used is not None
+    assert used["name"] == "static-checks.yml"
+    assert "package-contents" in CI_NEEDS
+    assert {name: with_[name] for name in ("supply-chain", "security", "secrets-scan")} == dict.fromkeys(
+        ("supply-chain", "security", "secrets-scan"), False
+    )
+    assert with_["package-contents"] == "block"
+    assert "package-contents" not in call("security.yml", "static-checks")["with"]
+
+    paths = with_["package-contents-paths"].split()
+    # The root is the uv workspace, whose members the check finds itself; the own projects are listed.
+    own = {str(source.folder) for source in inventory(ROOT) if source.kind == OWN}
+    assert own
+    assert paths[0] == "."
+    assert set(paths[1:]) == own
+    # `task package:contents` reads the same directories, so a local run checks what CI checks.
+    assert taskfile_support.taskfile()["vars"]["PACKAGE_CONTENTS_PATHS"].split() == paths
 
 
 def test_the_flake_report_reads_the_junit_artifacts_ci_uploads_outside_pull_requests() -> None:
