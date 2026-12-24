@@ -292,16 +292,17 @@ def _install_unit(op: AssemblyOperation, unit: str, run: _Run) -> None:
 
 def _advance(resolved: Resolved, run: _Run) -> None:
     """One step's change to its own build's state. A part that is a unit's id is no occurrence: only a unit install
-    moves it, and a step of another kind that names one is `assembly.sub_build_part_kind`."""
+    moves it, and a step of another kind that names one is `assembly.sub_build_part_kind`. Every kind that may carry
+    `closes` encloses what it names, a joining step's as a close's: no later step of the build reaches it."""
     op, part, _into, closes = resolved
     if op.installs_unit:
         _install_unit(op, part, run)
-        return
-    if op.installs and not op.names_unit:
-        run.put(op.sub_build, part)
-    if op.removes:
-        run.take(op.sub_build, part)
-    if op.kind == "close":
+    else:
+        if op.installs and not op.names_unit:
+            run.put(op.sub_build, part)
+        if op.removes:
+            run.take(op.sub_build, part)
+    if closes:
         run.changed(op.sub_build)
         closed = run.closed[op.sub_build]
         for ref in closes:
@@ -428,6 +429,10 @@ class BuildFacts:
     interface_ends: Mapping[str, InterfaceEnds] | None = None
     # Each placed occurrence -> its part number, which a part number end of an interface names (FR-016).
     part_numbers: Mapping[str, str] = field(default_factory=dict)
+    # The joints with an end, parent or child, known to name no occurrence: a unit-joining step that verifies one
+    # shows no joint between placed parts (FR-024). A record leaves it empty, as its joints check blocks such a
+    # joint; a project's TOML has no such backstop, so its order check names them.
+    dangling_joints: frozenset[str] = frozenset()
 
     def at_interface_end(self, ends: InterfaceEnds, occurrence: str) -> bool:
         """Whether `occurrence` is at one of the ends: an `@` end resolves to it, or a part number end is its PN."""

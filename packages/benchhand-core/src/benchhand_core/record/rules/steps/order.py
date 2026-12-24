@@ -84,6 +84,13 @@ def _predecessor_problems(op: AssemblyOperation, position: Mapping[str, int]) ->
     return problems
 
 
+def predecessor_problems(operations: Operations) -> dict[str, list[Problem]]:
+    """Each step id -> the problems of its predecessors: one that names no step, or one that comes after it. They
+    need only the step ids and their order, so a caller that can make no build state still has them [C-09]."""
+    position = {op.id: op.index for op in operations.items}
+    return {op.id: _predecessor_problems(op, position) for op in operations.items}
+
+
 def _reached(step: StepState, context: _Context) -> tuple[str | None, ...]:
     """The occurrences a step reaches: its part and its receiver, or for a unit install its receiver and the members
     the install moves (#334 `reached`). A unit's id is no occurrence, even when an occurrence has the same id."""
@@ -94,14 +101,11 @@ def _reached(step: StepState, context: _Context) -> tuple[str | None, ...]:
 
 
 def _enclosed(step: StepState, context: _Context) -> list[str]:
-    """What the step reaches that an earlier close of its build encloses; a close may close into its own receiver.
-    A unit's members count from the receiving build's closures (#334 test_a_main_closure_before_the_unit_install)."""
-    op = step.operation
-    return [
-        ref
-        for ref in _reached(step, context)
-        if ref is not None and ref in step.closed and not (op.kind == "close" and ref == step.into)
-    ]
+    """What the step reaches that an earlier step of its build encloses, its receiver too: no later step reaches a
+    part a step's `closes` lists (assembly.tsp `closes`), whichever kind encloses it, and a close's own `closes`
+    take effect only after it. A unit's members count from the receiving build's closures (#334
+    test_a_main_closure_before_the_unit_install)."""
+    return [ref for ref in _reached(step, context) if ref is not None and ref in step.closed]
 
 
 def _closed_problems(step: StepState, enclosed: list[str]) -> list[Problem]:
@@ -186,10 +190,9 @@ def _presence_problems(step: StepState, enclosed: list[str], context: _Context) 
 
 
 def _closes_problems(step: StepState, installers: Installers) -> list[Problem]:
-    """Each part a close encloses that is not in place; one installed later fails at that later step instead."""
+    """Each part a step's `closes` encloses that is not in place, a joining step's as a close's; one installed later
+    fails at that later step instead."""
     op = step.operation
-    if op.kind != "close":
-        return []
     return [
         Problem(
             "assembly.part_absent",
@@ -313,13 +316,18 @@ def _doubt(step: StepState, context: _Context, order: CureOrder) -> str | None:
 
 def _step_row(step: StepState, context: _Context, taken: set[str]) -> tuple[JsonDict, list[JsonDict]]:
     """One step's order outcome and its findings. A step whose references name no single occurrence still has its
-    hold's own findings (the cure figures need no occurrence) and a place's cited interface missing from the read
-    interfaces (no end is judged): they fail it, else it is unknown."""
+    predecessors judged (they need only the step ids and their order), its hold's own findings (the cure figures need
+    no occurrence) and a place's cited interface missing from the read interfaces (no end is judged): they fail it,
+    else it is unknown."""
     op = step.operation
     obligation = f"assembly.order@op:{op.id}"
     order = _cure_order(op)
     if op.id in context.state.unresolved and op.kind != "bench":
-        problems = [*_hold_problems(op, order), *_place_interface_missing(step, context)]
+        problems = [
+            *_predecessor_problems(op, context.position),
+            *_hold_problems(op, order),
+            *_place_interface_missing(step, context),
+        ]
         mine = _step_findings(op, problems, obligation, taken)
         if mine:
             return _outcome(obligation, mine), mine

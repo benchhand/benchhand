@@ -94,6 +94,9 @@ RETAINED_BY_UNKNOWN = "assembly.retained_by_unknown"
 RETAINED_BY_NOT_JOINING = "assembly.retained_by_not_joining"
 
 
+RETAINED_PART_ABSENT = "assembly.retained_part_absent"
+
+
 PLACE_INTERFACE_END = "assembly.place_interface_end"
 
 
@@ -161,6 +164,9 @@ class _Context:
     unit_bases: Mapping[str, tuple[str, int, frozenset[str]]] = field(default_factory=dict)
     # Each step id -> its step state, for a place's `retained_by` (FR-018).
     steps_by_id: Mapping[str, StepState] = field(default_factory=dict)
+    # (build, occurrence) -> the indices of the steps that take it out of that build, in record order: a retainer
+    # after one of them holds no placement made before it (FR-018).
+    removals: Mapping[tuple[str | None, str], tuple[int, ...]] = field(default_factory=dict)
 
     def build(self, step: StepState) -> Build:
         return self.state.builds[step.build]
@@ -208,10 +214,13 @@ def _unit_bases(
 def _context(operations: Operations, state: AssemblyState, facts: BuildFacts | None) -> _Context:
     installers, first_installs = _installers(state)
     first: dict[tuple[str | None, str], int] = {}
+    removals: dict[tuple[str | None, str], list[int]] = {}
     for step in state.steps:
         op = step.operation
         for ref in _claimed(op, step.part, step.into, step.closes):
             first.setdefault((step.build, ref), op.index)
+        if op.removes and not op.names_unit:
+            removals.setdefault((step.build, step.part), []).append(op.index)
     position = {op.id: op.index for op in operations.items}
     return _Context(
         state,
@@ -223,6 +232,7 @@ def _context(operations: Operations, state: AssemblyState, facts: BuildFacts | N
         first_installs,
         _unit_bases(state, first_installs),
         {step.operation.id: step for step in state.steps},
+        {key: tuple(indices) for key, indices in removals.items()},
     )
 
 
@@ -445,6 +455,15 @@ def _unit_joint_end(step: StepState, context: _Context) -> list[Problem]:
                 "the step names no joint of the record, so its unit's base can't be shown to be the joint's part end",
                 "the joint that holds the unit is unknown, so the unit may be joined through a member instead of its base",
                 "set verify_joint to the record's joint whose child is the base occurrence of the unit the step installs",
+            )
+        ]
+    if op.verify_joint in facts.dangling_joints:
+        return [
+            Problem(
+                SUB_BUILD_JOINT_END,
+                "the joint the step verifies has an end that names no placed part, so it joins nothing known",
+                "the joint holds nothing known of the unit or its receiver, so the unit's base isn't shown to be joined",
+                "name placed parts at both of the joint's ends, the unit's base as its child",
             )
         ]
     child = facts.joint_children.get(op.verify_joint)

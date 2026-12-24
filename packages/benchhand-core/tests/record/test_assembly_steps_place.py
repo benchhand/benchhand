@@ -28,6 +28,7 @@ from .assembly_steps_support import (
     codes,
     look,
     order,
+    placed_and_facts,
     put,
     unit_record,
     unit_steps,
@@ -92,6 +93,32 @@ def test_a_place_retained_by_a_later_fasten_in_its_build_gives_no_finding() -> N
     report = order([place_tab(retained_by=["fasten-lid"]), FASTEN_LID], tab_record())
     assert codes(report) == []
     assert report.outcome("assembly.order@op:place-tab")["outcome"] == "pass"
+
+
+def test_retained_part_absent_for_a_retainer_that_comes_once_the_part_is_removed() -> None:
+    """FR-018: the tab is placed, taken off again, and only then is the lid fastened that retains it. The fasten holds
+    nothing of the tab, so the place fails; fastened before the tab comes off, it passes."""
+    pull = {"id": "pull-tab", "kind": "disassemble", "part": "@tab", "into": HOUSING, "direction": [0, 0, 1]}
+    removed = order([place_tab(retained_by=["fasten-lid"]), pull, FASTEN_LID], tab_record())
+    assert codes(removed, "place-tab") == ["assembly.retained_part_absent"]
+    held = order([place_tab(retained_by=["fasten-lid"]), FASTEN_LID, pull], tab_record())
+    assert held.outcome("assembly.order@op:place-tab")["outcome"] == "pass"
+
+
+def test_a_retainer_after_the_part_is_removed_holds_no_earlier_placement() -> None:
+    """FR-018 and FR-020: the tab is placed, taken off and placed again before the lid is fastened. The fasten holds
+    the second placement only: the first fails and gives the fasten no coverage, whether or not the tab is put back."""
+    pull = {"id": "pull-tab", "kind": "disassemble", "part": "@tab", "into": HOUSING, "direction": [0, 0, 1]}
+    again = place_tab(id="place-tab-again", retained_by=["fasten-lid"])
+    steps = [place_tab(retained_by=["fasten-lid"]), pull, again, FASTEN_LID]
+    report = order(steps, tab_record())
+    assert codes(report, "place-tab") == ["assembly.retained_part_absent"]
+    assert report.outcome("assembly.order@op:place-tab-again")["outcome"] == "pass"
+    placed, facts = placed_and_facts(tab_record())
+    held = ops.placements({"operations": steps}, placed, facts)
+    assert (held["place-tab"].retainers, held["place-tab-again"].retainers) == ((), ("fasten-lid",))
+    removed = ops.placements({"operations": steps[:2] + steps[3:]}, placed, facts)
+    assert removed["place-tab"].retainers == ()
 
 
 @pytest.mark.parametrize(

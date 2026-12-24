@@ -293,7 +293,7 @@ class Present(AbstractSet[str]):
 @dataclass(frozen=True)
 class StepState:
     """One step in sequence with the assembly state just before it: the occurrences present and the
-    enclosed ones (occurrence -> the close step that enclosed it). `part`, `into` and `closes` are resolved
+    enclosed ones (occurrence -> the step whose `closes` enclosed it). `part`, `into` and `closes` are resolved
     occurrence ids (the raw references without an inventory)."""
 
     operation: AssemblyOperation
@@ -329,7 +329,7 @@ class Build:
     present: Present  # in place after its last step
     closed: Mapping[
         str, str
-    ]  # after its last step: each enclosed occurrence -> the close step that encloses it
+    ]  # after its last step: each enclosed occurrence -> the step whose `closes` encloses it
     unit_installs: tuple[str, ...] = ()  # the steps that install its unit, in record order
     benches: tuple[AssemblyOperation, ...] = ()  # its bench steps, in record order
     # A sub-build: the occurrences its unit's first install moved into the receiving build, none existing.
