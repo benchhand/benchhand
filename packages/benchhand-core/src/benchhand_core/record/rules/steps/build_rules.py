@@ -117,6 +117,9 @@ UNDECIDED_PLACE_ROLE = (
 )
 
 
+UNPLACED_RETAINER = "a step the place's retained_by names has a part that names no single occurrence, so what it holds isn't known"
+
+
 UNREAD_INTERFACE_ENDS = (
     "the record's interfaces aren't known, so whether the interface the place step cites has the placed part at one "
     "of its ends is unknown"

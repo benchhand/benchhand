@@ -398,9 +398,10 @@ class ProjectOperation(ContractModel):
         Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
         | Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]
         | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]
+        | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*@[a-z][a-z0-9_-]*$")]
     )
     """
-    The part the step moves or works on, or the subassembly id of a sub-build that a place or joining step installs as one unit
+    The part the step moves or works on, or a sub-build's unit that a place or joining step installs as one unit: its subassembly id, or one placement of it as the subassembly id, `@` and the id of the occurrence that places it
     """
     sub_build: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
     """

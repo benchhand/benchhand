@@ -277,6 +277,8 @@ def _retainer_problem(step: StepState, ident: str, context: _Context) -> Problem
             "the named step doesn't hold the placed part, so it can shift or fall out",
             "name a joining step of the same build that comes later, and before the build's unit is installed",
         )
+    if retainer.operation.id in context.state.unplaced:
+        return None  # what it joins isn't known, so the place is undecided (`order._place_doubt`), never credited
     if _retained_lost(step, retainer, context):
         return Problem(
             RETAINED_PART_ABSENT,
@@ -303,7 +305,10 @@ def _retained_lost(step: StepState, retainer: StepState, context: _Context) -> b
 
 def accepts_retainer(step: StepState, retainer: StepState, context: _Context) -> bool:
     """FR-018: whether `retainer` holds the placement `step` made: a later joining step of its build, before its
-    unit's install, while that placement is still in place."""
+    unit's install, while that placement is still in place. A retainer whose part names no single occurrence holds
+    nothing known."""
+    if retainer.operation.id in context.state.unplaced:
+        return False
     return _retains(step, retainer, context) and not _retained_lost(step, retainer, context)
 
 

@@ -10,7 +10,7 @@ direction: right
     shape: sql_table
     "id": "ProjectEntityId" { constraint: "req" }
     "kind": "ProjectOperationKind" { constraint: "req" }
-    "part": "ProjectPartRef or ProjectEntityId" { constraint: "req" }
+    "part": "ProjectPartRef or ProjectEntityId or ProjectUnitPlacementRef" { constraint: "req" }
     "sub_build": "ProjectEntityId"
     "into": "ProjectPartRef"
     "interface": "ProjectInterfaceId"

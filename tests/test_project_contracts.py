@@ -399,8 +399,10 @@ OPERATION_SHAPES = (
     "ProjectInsertionPath",
     "ProjectCure",
     "ProjectRetainingSteps",
+    "ProjectUnitPlacementRef",
 )
-"""The shapes project/assembly 0.2.0 adds for ADR-0021's operations (M4.8)."""
+"""The shapes project/assembly 0.2.0 adds for ADR-0021's operations (M4.8), and 0.3.0's unit@placement reference
+(bhn-la0f7)."""
 
 
 @pytest.mark.parametrize("name", OPERATION_SHAPES)
