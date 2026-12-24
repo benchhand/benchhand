@@ -207,6 +207,8 @@ text for `mise`.
 
 ### User Story 4 - The user changes the gate modes, and only through `policy set` (Priority: P2)
 
+*Removed 2026-12-24 (owner, bead `bhn-dvcjf.9`): the commands no longer exist.*
+
 The user reads the gate modes and the rigor with `benchhand policy get`, and changes them with `benchhand
 policy set`. No MCP tool and no other command changes them. Each change writes a decision record.
 
@@ -338,30 +340,33 @@ install one whose name matches a core command.
 
 - **FR-001**: The CLI MUST offer these commands, and no others of its own:
   - `mcp`, `serve` and `install`, the launchers and the host registration;
-  - `doctor`, `setup`, `policy get`, `policy set`, `rules compile` and `debug call`;
+  - `doctor`, `setup`, `rules compile` and `debug call`;
   - `config list`, `config get` and `config set`;
   - `version`;
   - `record migrate`, behind the `record-migration` flag;
   - each provider's declared subcommands;
   - the read-only subcommands of FR-049.
+  *Amended 2026-12-24 (owner, bead `bhn-dvcjf.9`).* `policy get` and `policy set` are removed from this list, and with them FR-040 to FR-042 and User Story 4: design-v8.7 §17 has no gate mode, so the commands have nothing to act on. `policy` stays a reserved name (`cli.app.CORE_COMMANDS`).
   *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* `record migrate` is removed from this list, and the `record-migration` flag from the shipped flags: the command is deleted and its code kept unexposed (`benchhand_core.record.migrate`). The name `record` stays reserved, so no provider mounts under it.
 
   This list settles the catalogue's open question `cli-command-list`. (Source: ADR-0001 and its amendment;
   design plan D1 and section 7; ADR-0020; the catalogue's `cli` list.) The owner kept `record migrate` on
   2026-11-27.
 - **FR-002**: No command MAY move the flow or write a gate decision except through `debug call`, which goes
-  through the server's tools. Only `policy set`, `record migrate` and `debug call` MAY write under the
+  through the server's tools. Only `record migrate` and `debug call` MAY write under the
   project's record folder, and `setup` MAY write only the main line of FR-039. `rules compile` MUST write
   only the bundle of each list it compiles, where spec 002 places it. `config set` MAY write only a
   `benchhand.toml`. (Sources: ADR-0001, constitution I,
   spec 002 clarify 2026-11-28, spec 003 plan Q2, owner 009 Q6 and ADR-0024.)
   *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* `record migrate` no longer exists, so it is not among the commands that may write.
+  *Amended 2026-12-24 (owner, bead `bhn-dvcjf.9`).* `policy set` no longer exists (FR-001), so it is not among them either. `install` MAY write only the `benchhand` server entry of a host's own MCP configuration file (FR-003).
 - **FR-003**: `mcp [--http] [--project DIR]` MUST start the MCP server of spec 24. `serve [--project DIR]
   [--open]` MUST start the preview host of spec 38. `install --harness X [--user|--project DIR]` MUST write
   the host registration that spec 41 defines, and spec 41 declares its descriptor. For each of the three,
   the CLI MUST only parse the arguments, decide the flags and hand over. The container options of `mcp`
   and `install` are distribution's (list item 42). (Source: design plan D1, D4, D10 and sections 7 and 10;
   owner, 2026-11-28, clarify.)
+  *Built 2026-12-24 (owner, bead `bhn-dvcjf.9`).* `install --harness X [--user|--project DIR] [--dry-run]` is built for `claude-code` and `claude-desktop`. It runs the admin descriptor `harness.install`, declared in `contracts/harness/install.tsp` (FR-054). It merges one `benchhand` server entry into the host's own JSON configuration: `.mcp.json` of the project or `~/.claude.json` for Claude Code, and `claude_desktop_config.json` for Claude Desktop. The entry starts the installed `benchhand` program by its absolute path with `mcp`, and with `--project DIR` for a project registration. It keeps every other server and key, writes through a temporary file and a rename, refuses a file that is a link, isn't a JSON object or holds JSON it can't keep exactly with a finding that names it and writes nothing, and changes nothing on a second run. `--project DIR` is resolved as `benchhand mcp --project` resolves it, by a contained `benchhand.toml`, and Claude Code with no option registers the working directory (FR-011). Claude Code's user file follows `CLAUDE_CONFIG_DIR`. `--dry-run` reports the change. Neither host documents a startup-timeout setting, so none is written. The other hosts of ADR-0009 are not built yet, and an unknown `--harness` is a usage error.
 - **FR-004**: `version` MUST print the installed benchhand version. (Source: `cli.py:28` on `main`.)
 
 **Shared behaviour**
@@ -386,7 +391,7 @@ install one whose name matches a core command.
   pointer, and for an unreadable file it is the file alone. It MUST never print a traceback. For a command
   that runs a tool, the validation step of spec 011 gives that finding, and the CLI adds no validation of its
   own. A finding this spec produces MUST follow FR-065. (Source: RULE-08; IR-085; spec 011; analyze C5, S3.)
-- **FR-008**: `doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call`, the `config`
+- **FR-008**: `doctor`, `setup`, `install`, `rules compile`, `debug call`, the `config`
   commands and the read-only subcommands MUST offer `--json`. With it, stdout MUST hold exactly one result envelope in the
   envelope contract of spec 008, and progress and logs MUST go to stderr, on every row of FR-064 that prints an
   envelope. FR-064 is the authority for both modes: a usage error prints nothing on stdout, with `--json` or
@@ -531,6 +536,8 @@ install one whose name matches a core command.
 
 **Gate policy**
 
+*Removed 2026-12-24 (owner, bead `bhn-dvcjf.9`).* `policy get` and `policy set` no longer exist, so FR-040 to FR-042 and User Story 4 describe no command. design-v8.7 §17 has no gate mode, so the commands have nothing to act on. The text stays as the history of the decision.
+
 - **FR-040**: `policy get` MUST print each gate's mode, the default mode and the rigor, and, for each
   relaxation, the decision that records it. It MUST read them through the policy service of spec 001.
   Without a policy file, every gate MUST show `ask` and the rigor `standard`. (Source: design plan D3;
@@ -632,8 +639,9 @@ install one whose name matches a core command.
 
   There is no `provider.trust` descriptor (FR-078; ADR-0026).
 
-  The read tool behind `policy get` is spec 001's `policy.get`. The admin operation behind `policy set` is
-  spec 001's `policy.set`, which this spec runs and doesn't declare. The descriptor of `install` is spec 41's.
+  The descriptor of `install` is spec 41's: `harness.install`, access `admin`, phase 6, in
+  `contracts/harness/install.tsp`, run by `benchhand install`. Its payload is the file written, the change
+  (`created`, `updated` or `unchanged`) and the registration.
   (Source: spec 011, FR-002, FR-006 to FR-008 and FR-011; owner, 2026-11-28; lead, 2026-11-28, from spec
   001's plan, Q3.)
 - **FR-055**: No `admin` descriptor of FR-054 MAY be registered as an MCP tool. Each MUST run only from its
@@ -661,11 +669,16 @@ install one whose name matches a core command.
 
   Clarified 2026-12-21: the stamp covers the files that can change the operation's result; reads made to
   start the CLI and the reads of a run refused before it produces anything are outside it.
+
+  Clarified 2026-12-24: `env.doctor` reads the host configurations of `benchhand install`. A project's
+  `.mcp.json` is under the project root, so the stamp lists it with the bytes read. The user's host files lie
+  outside every root and are read as the state of the machine, as `uv --version` runs, so the stamp doesn't list
+  them.
 - **FR-059**: A refusal of any operation of FR-054 MUST be an envelope, `error` with findings or `refused`
   with a reason and a next action, never a raised error. No operation MAY use an audit entry as an input.
   (Source: spec 011, conformance items 10 and 11.)
 - **FR-060**: The catalogue entries of this spec's commands MUST use the descriptor vocabularies: `setup`,
-  `doctor --warm`, `policy set`, `rules compile`, and the `config` commands access `admin`,
+  `doctor --warm`, `install`, `rules compile`, and the `config` commands access `admin`,
   and `doctor` access `read`. `mcp
   --container`, `install --container` and `doctor --clean` MUST move to the distribution capability. (Source:
   spec 011, FR-016; owner, 2026-11-28, clarify.)
@@ -852,6 +865,8 @@ install one whose name matches a core command.
   *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct failure class: malformed input of each kind the parser distinguishes (exit 1, FR-064), a usage error and an infrastructure error (each exit 2); and the negative cases that must not exit 2, an ordinary tool error (first finding not `infra.*`) and a refusal, each exiting 1. An `infra.*` finding makes an error exit 2 only as the first finding, so one case has an `infra.*` finding after another. A command inventory can't prove that distinction, so the full listing of commands is checked once statically for the rest.
 - **SC-006**: 0 MCP tools change a gate mode, the default or the rigor, and 100% of `policy set` calls that
   set `design_freeze` or `release` to `auto` are refused with nothing written.
+
+  *Removed 2026-12-24 (owner, bead `bhn-dvcjf.9`).* `policy set` no longer exists (FR-001), so this criterion is history and measures nothing.
 
   *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: a `policy set` that sets `design_freeze` to `auto`, one that sets `release` to `auto`, and an MCP tool that tries a gate mode. That no MCP tool changes a gate mode, the default or the rigor is checked once statically over the registered tools.
 - **SC-007**: For every tool of Phase 3 that both the `debug` and the `mcp` surfaces offer, `debug call` and a

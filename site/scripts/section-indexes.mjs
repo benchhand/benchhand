@@ -34,6 +34,7 @@ const AREAS = [
   { dir: "jobs", title: "Jobs", intro: "A unit of work that benchhand runs on a provider." },
   { dir: "config", title: "Config", intro: "The configuration file, `benchhand.toml`: the user's and the project's, and the settings tables other areas define." },
   { dir: "env", title: "Environment", intro: "The arguments and results of `benchhand doctor` and `benchhand setup`: the machine's prerequisites, and the plan that installs what is missing." },
+  { dir: "harness", title: "Harness", intro: "The arguments and result of `benchhand install`, which writes an agent host's registration of `benchhand mcp`." },
   { dir: "rules", title: "Rules", intro: "The arguments and result of `benchhand rules compile`, which compiles rule lists into their bundles." },
   { dir: "selection", title: "Selection", intro: "The arguments and payload of `selection.assess`, the read-only assessment of a project's manufacturing selection." },
   { dir: "solver", title: "Solver", intro: "The report of one static analysis: the values per mesh level, the exclusion zone, the load checks and the measured values of a converged solve." },

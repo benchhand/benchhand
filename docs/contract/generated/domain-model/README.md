@@ -144,6 +144,12 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`flow/rules`](flow/rules.md) |
 | [`flow/view`](flow/view.md) |
 
+### `harness`
+
+| Contract |
+|---|
+| [`harness/install`](harness/install.md) |
+
 ### `jobs`
 
 | Contract |

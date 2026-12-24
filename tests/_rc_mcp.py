@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -72,9 +72,18 @@ def open_or_init(served: Served, project: Path) -> dict[str, Any]:
 class Served:
     """The installed `benchhand mcp` started in `cwd`, initialized, with its state under `home`, and with the
     variables of `extra` (none by default) beside the three it is given, such as the pause points of a kill test or
-    the hold log of the hold-cost test."""
+    the hold log of the hold-cost test. ``command`` is the program and arguments to start, by default the venv's
+    ``benchhand mcp``; a registration of a host gives its own, started exactly as the host would."""
 
-    def __init__(self, venv: Path, cwd: Path, home: Path, extra: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        venv: Path,
+        cwd: Path,
+        home: Path,
+        extra: Mapping[str, str] | None = None,
+        *,
+        command: Sequence[str] | None = None,
+    ) -> None:
         environ = {
             "PATH": str(venv / "bin"),
             "HOME": str(home),
@@ -82,7 +91,7 @@ class Served:
             **(extra or {}),
         }
         self._process = subprocess.Popen(  # noqa: S603 - the installed console script, with fixed arguments
-            [str(venv / "bin" / "benchhand"), "mcp"],
+            list(command) if command is not None else [str(venv / "bin" / "benchhand"), "mcp"],
             cwd=cwd,
             env=environ,
             stdin=subprocess.PIPE,

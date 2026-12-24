@@ -48,6 +48,7 @@ import "./drawing/main.tsp";
 import "./env/main.tsp";
 import "./envelope/main.tsp";
 import "./flow/main.tsp";
+import "./harness/main.tsp";
 import "./jobs/main.tsp";
 import "./kernel/main.tsp";
 import "./model/main.tsp";
