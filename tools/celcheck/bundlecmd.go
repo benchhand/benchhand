@@ -97,6 +97,21 @@ func checkProjectPath(command string, given bool, project, arg string) error {
 	return nil
 }
 
+// checkRootFD refuses a --root-fd on any command but compile, or without the --root and --out it publishes into, or
+// that can't name an inherited folder: a descriptor below 3 is standard input, output or error.
+func checkRootFD(command string, opts options) error {
+	if opts.rootFD == 0 {
+		return nil
+	}
+	if command != "compile" || opts.root == "" || opts.out == "" {
+		return errors.New("--root-fd names the folder of --root that a compile publishes its --out bundle into, and needs both")
+	}
+	if opts.rootFD < 3 {
+		return fmt.Errorf("--root-fd %d is a standard stream, not an inherited folder", opts.rootFD)
+	}
+	return nil
+}
+
 // checkListPath refuses a list file whose own path doesn't end in .cel.toml, before anything opens it. Standard
 // input has no path to check; --file names it instead.
 func checkListPath(arg string) error {
@@ -148,7 +163,7 @@ func runCompile(verified *profile.Verified, built *cel.Env, opts options, arg st
 	if err != nil {
 		return loadFailure(err, stdout, stderr)
 	}
-	if err := bundle.Publish(bundle.Location{Root: opts.root, Path: destination, Scope: scope}, data); err != nil {
+	if err := bundle.Publish(bundle.Location{Root: opts.root, RootFD: opts.rootFD, Path: destination, Scope: scope}, data); err != nil {
 		return loadFailure(err, stdout, stderr)
 	}
 	return 0

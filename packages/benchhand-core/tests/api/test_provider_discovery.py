@@ -454,6 +454,35 @@ def test_settings_beats_an_entry_point_of_the_same_name(tmp_path: Path, site: Pa
     assert "entry point dup of dup-dist" in finding(found, "provider.name_collision").message
 
 
+def test_the_policy_folders_are_the_listed_and_registered_policy_providers_folders(
+    tmp_path: Path, site: Path
+) -> None:
+    """``rules compile`` may write beside a provider's lists only in these folders (spec 009, FR-043): a built-in
+    policy provider, one that declares no policy kind and one a name collision refused have none."""
+    write_manifest(tmp_path / "builtin" / "shipped", "shipped", hooks=(("policy", "evaluate"),))
+    write_manifest(tmp_path / "user" / "listed", "listed", hooks=(("policy", "evaluate"),))
+    write_manifest(tmp_path / "user" / "solver", "solver")
+    write_manifest(tmp_path / "user" / "twin", "twin", hooks=(("policy", "evaluate"),))
+    register(
+        site, "reg-dist", "reg = reg_pkg:main", "reg_pkg", manifest_text("reg", hooks=(("policy", "x"),))
+    )
+    register(
+        site, "twin-dist", "twin = twin_pkg:main", "twin_pkg", manifest_text("twin", hooks=(("policy", "x"),))
+    )
+    user = listed(
+        "listed/benchhand-provider.toml", "solver/benchhand-provider.toml", "twin/benchhand-provider.toml"
+    )
+    found = run(tmp_path, site, user + 'select = ["reg"]\n')
+
+    assert sorted(discovery_module.policy_folders(found)) == sorted(
+        [
+            (tmp_path / "user" / "listed").resolve(),
+            (site / "reg_pkg").resolve(),
+            (tmp_path / "user" / "twin").resolve(),
+        ]
+    )
+
+
 def test_two_settings_manifests_with_one_name_are_both_refused_and_every_source_is_named(
     tmp_path: Path, site: Path
 ) -> None:

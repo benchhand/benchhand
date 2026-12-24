@@ -9,11 +9,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from benchhand_core.env.setup_tool import env_setup_body
 from benchhand_core.env.tools import env_doctor_body
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.providers import ProviderHost
-from benchhand_core.tools.wiring.shared import not_built
+from benchhand_core.tools.wiring.shared import built_factory, not_built
 
 
 def _env_doctor(inputs: RunInputs) -> ToolBody:
@@ -26,10 +27,15 @@ def _env_doctor(inputs: RunInputs) -> ToolBody:
     return env_doctor_body(inputs, providers=host, reserved=getattr(inputs, "reserved_names", frozenset()))
 
 
+def _env_setup(inputs: RunInputs) -> ToolBody:
+    """Spec 009's ``env.setup`` body, over the run's inputs, with the run's record bound in force."""
+    return built_factory(lambda: env_setup_body(inputs))(inputs)
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "env.doctor": _env_doctor,
-        "env.setup": not_built("env.setup"),  # STUB(bhn-wqqi)
+        "env.setup": _env_setup,
         "env.warm": not_built("env.warm"),  # STUB(bhn-mol-rk7c.1)
     }
 )

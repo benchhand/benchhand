@@ -804,7 +804,8 @@ def fake_tool(folder: Path, body: str = "", *, real: Path | None = None) -> Path
 
 class Project:
     """A synthetic project folder with one project list, a few files that no compile may touch and, as the
-    tests need, a bundle."""
+    tests need, a bundle. It holds no ``design/``, the prototype's layout, which a project's compile refuses as
+    ``project.old_layout`` (``compile.publish_project_bundle``)."""
 
     def __init__(self, root: Path, file: str = LIST) -> None:
         self.root = root
@@ -812,7 +813,7 @@ class Project:
         (root / "rules" / file).parent.mkdir(parents=True)
         shutil.copy(FIXTURES / LIST, root / "rules" / file)
         for name in (
-            "design/product.yaml",
+            "parts/lamp.FCStd",
             "out/sealed/lamp.bin",
             "out/released/lamp.bin",
             ".benchhand/flow.json",

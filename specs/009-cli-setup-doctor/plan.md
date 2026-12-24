@@ -59,7 +59,7 @@ Phase 5, and `install` with spec 41 in Phase 6.
 
 **Storage**: none of its own. `doctor` writes only the audit entry that the chain writes. `setup` writes through
 spec 003's services: the managed files, and `storage.main_line` in the record's `product.yaml`. `rules compile`
-writes the bundles next to the lists, or for a project's lists under `.benchhand/rules/` through the host's
+writes the bundles next to the lists, a project's in its `rules/` through the host's
 compile (spec 002). `config set` writes a `benchhand.toml` through `tomlkit`, and nothing else
 writes the configuration.
 
@@ -467,7 +467,7 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
   FR-040 to FR-042, and its FR-030 keeps the policy change CLI-only.
 - Spec 002: FR-040 and FR-041 give one compile operation, run by the host for a project's own lists and by this
   spec's command for providers and CI, with the bundle next to the list. This spec's command also runs the
-  host's compile on a project's `design/rules/` (owner, 009 Q6), so it is a second caller of the one path.
+  host's compile on a project's `rules/` (owner, 009 Q6), so it is a second caller of the one path.
 - Spec 003: B7 records the main line and B8 restores the managed files, both called by setup (003 plan, M9).
 - Spec 004: `JobSettings.journal_retention_days` (004 plan, Contracts) is the table FR-062 now composes.
 - Spec 005: the profile's `fea` block (`contracts/record/product.tsp:214`) gates the solver check.

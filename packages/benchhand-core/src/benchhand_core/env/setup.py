@@ -32,9 +32,10 @@ from __future__ import annotations
 
 import errno
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from io import BufferedIOBase
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -130,6 +131,15 @@ def installed_sources() -> tuple[StepSource, ...]:
     return (StorageSource(), UvSource(), SystemLibrariesSource(), SolverSource())
 
 
+Opener = Callable[[Path], BufferedIOBase]
+"""Opens a file of the project for reading, as spec 011's ``ToolReport.open_input`` does, so the call's stamp names
+the bytes read through it (FR-058)."""
+Reported = Callable[[Mapping[str, str]], None]
+"""Tells the call's report the project files a source read by itself, each by its project-relative path with the
+sha256 of the bytes read, as ``storage.ignores.stale_managed_files`` hands them (spec 003, FR-051), so the stamp
+names them too (FR-058)."""
+
+
 @dataclass(frozen=True)
 class SetupContext:
     """What a source plans and runs against: the resolved project root, and the home folder that ``~`` stands
@@ -140,6 +150,12 @@ class SetupContext:
     state: dict[str, object] = field(default_factory=dict, compare=False, repr=False)
     """What a source keeps for this one call: the planner makes a new context for each call, so nothing a source
     keeps here reaches the next call."""
+    opener: Opener | None = field(default=None, compare=False, repr=False)
+    """How a source reads a project file its plan depends on, once, so the stamp names the very bytes it planned
+    from; None outside a tool call, where the source reads the file itself."""
+    reported: Reported | None = field(default=None, compare=False, repr=False)
+    """Where a source reports a project file it read by itself, such as a managed file it compared; None outside a
+    tool call."""
 
     def display(self, path: Path) -> str:
         """``path`` as a plan shows it, with ``~`` for the home folder."""
@@ -255,9 +271,17 @@ class _Plan:
 class SetupPlanner:
     """Plans and runs the steps of ``sources``, in their order, for the ``env.setup`` body."""
 
-    def __init__(self, sources: Iterable[StepSource], home: Path | None) -> None:
+    def __init__(
+        self,
+        sources: Iterable[StepSource],
+        home: Path | None,
+        opener: Opener | None = None,
+        reported: Reported | None = None,
+    ) -> None:
         self._sources = tuple(sources)
         self._home = home
+        self._opener = opener
+        self._reported = reported
 
     def plan(self, root: Path) -> SetupOutcome:
         """The plan for the project at ``root``, running nothing: the first call of research R8."""
@@ -285,7 +309,7 @@ class SetupPlanner:
 
     def _plan(self, root: Path) -> _Plan:
         resolved, cause = _resolved_root(root)
-        context = SetupContext(resolved, self._home)
+        context = SetupContext(resolved, self._home, opener=self._opener, reported=self._reported)
         if cause is not None:
             return _Plan(context, (), (_root_failure(cause),), SOURCE_FAILED)
         planned: list[_Planned] = []

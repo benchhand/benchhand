@@ -505,6 +505,38 @@ func TestPublishRenamesRelativeToTheOpenedFolder(t *testing.T) {
 	}
 }
 
+// With RootFD, the root is the folder the caller opened: a root moved after that open, and left behind as a link
+// to a sibling tree that holds a bundle at the same path, takes nothing there, and the bundle goes into the folder
+// the descriptor holds, at its new place.
+func TestPublishIntoAnInheritedRootDescriptorFollowsTheFolderNotItsPath(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	path := filepath.Join(root, "a", "x.celbundle.json")
+	sibling := filepath.Join(parent, "sibling")
+	seedBundle(t, path, "the root's older bundle")
+	seedBundle(t, filepath.Join(sibling, "a", "x.celbundle.json"), "the sibling's own bundle")
+	handle, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = handle.Close() }()
+	if err := os.Rename(root, root+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sibling, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := Publish(Location{Root: root, RootFD: int(handle.Fd()), Path: path}, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(sibling, "a", "x.celbundle.json")); string(got) != "the sibling's own bundle" {
+		t.Errorf("the sibling's bundle holds %q", got)
+	}
+	if got := readFile(t, filepath.Join(root+".moved", "a", "x.celbundle.json")); string(got) != "new" {
+		t.Errorf("the opened root's bundle holds %q", got)
+	}
+}
+
 func TestPublishRefusesAPathOutsideTheRootAndALinkOutOfIt(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()

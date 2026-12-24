@@ -10,8 +10,8 @@ stopped at the copy's parent, and it is checked to be in its state by what git r
 runnable tool of its family with its seed arguments on the copy, and ``recheck.verify`` once more on HEAD, through
 the debug entry, judged on O1 to O5 and O7 with O6 on the sample and on the literal result each state gives; a
 call that changes ``.git`` fails O5. Families and skips are F6's (``test_f06_tree_damage.py``). Today the
-``flow`` family (``flow.guide``), the ``project`` family (``project.open``), the ``recheck`` family and the
-``version`` family run."""
+``env`` family (``env.doctor``), the ``flow`` family (``flow.guide``), the ``project`` family (``project.open``),
+the ``recheck`` family and the ``version`` family run."""
 
 from __future__ import annotations
 
@@ -90,6 +90,10 @@ V8_VERSION_TOOLS = frozenset({"version.diff", "version.list", "version.restore",
 V8_OLD_LAYOUT = ExpectedOutcome("error", ("project.old_layout",))
 """The v8 version tools in every git state: the inspection of the seeded project, the prototype's layout (C-33),
 refuses before any git read."""
+DOCTOR = ExpectedOutcome("ok", (), verdict="fail")
+"""``env.doctor`` in every git state: it reads only design/product.yaml (its FEA check) and no git. The debug worker's
+host passes no environment, so uv isn't found (a required fail) and the render provider isn't installed (a required
+unknown): the report fails with no findings, as F01's seed states and F6's ``UNDAMAGED_OUTCOMES`` table gives."""
 COMMITTED = json.dumps({"committed": True})
 VERIFY_ON_HEAD = {"recheck.verify": (COMMITTED,)}
 
@@ -105,6 +109,8 @@ def f07_expected(value: Any, tool: str, arguments: str) -> ExpectedOutcome:
         return V8_OLD_LAYOUT
     if tool == "flow.guide":
         return OPEN_GUIDE
+    if tool == "env.doctor":
+        return DOCTOR
     staged, committed, stamp = OUTCOMES[GitState(value["state"])]
     if tool == "recheck.stamp":
         return stamp

@@ -105,3 +105,24 @@ func TestAnInvalidProjectPathIsAUsageError(t *testing.T) {
 		})
 	}
 }
+
+// --root-fd is for a compile that publishes its --out bundle into --root, and names an inherited folder, never a
+// standard stream: any other use is a usage error, and nothing is compiled or written.
+func TestARootFDOutsideACompileIntoARootIsAUsageError(t *testing.T) {
+	root := t.TempDir()
+	list := writeFile(t, filepath.Join(root, "d.cel.toml"), []byte(refusedText))
+	for name, args := range map[string][]string{
+		"check":    {"check", "--scope", filepath.Join(celPackageData, gateScope+".profile.json"), "--root-fd", "3", "true"},
+		"no_out":   {"compile", "--scope", dispatchManifest(), "--kind", "dispatch", "--root", root, "--root-fd", "3", list},
+		"no_root":  {"compile", "--scope", dispatchManifest(), "--kind", "dispatch", "--root-fd", "3", list},
+		"a_stream": {"compile", "--scope", dispatchManifest(), "--kind", "dispatch", "--root", root, "--out", filepath.Join(root, "d.celbundle.json"), "--root-fd", "1", list},
+		"negative": {"compile", "--scope", dispatchManifest(), "--kind", "dispatch", "--root", root, "--out", filepath.Join(root, "d.celbundle.json"), "--root-fd", "-1", list},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := runTool(args...)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, "--root-fd") {
+				t.Fatalf("exit %d, stdout %q, stderr %q; want exit 2 and a usage error naming --root-fd", code, stdout, stderr)
+			}
+		})
+	}
+}

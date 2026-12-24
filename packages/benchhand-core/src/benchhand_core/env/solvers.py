@@ -57,6 +57,7 @@ from pydantic import ValidationError
 from benchhand_core.env.setup import (
     SOLVER_STEP_PREFIX,
     SOLVER_UNVERIFIED,
+    Opener,
     SetupContext,
     StepOutcome,
 )
@@ -65,7 +66,9 @@ from benchhand_core.freecad.lookup import INSTALL_RECORD, INSTALL_SCHEMA_ID, run
 from benchhand_core.freecad.versions import download_for, shipped, version_key
 from benchhand_core.jobs.identity import Unsupported
 from benchhand_core.jobs.process import SupervisedProcess
-from benchhand_core.project.load import load_part
+from benchhand_core.middleware.containment import InputOutsideRoots
+from benchhand_core.project.load import PART, judge, load_part, part_file
+from benchhand_core.project.read import TOML_CAP_BYTES, decode
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage.inside import (
     FileOverCapError,
@@ -230,7 +233,7 @@ class SolverSource:
         self._host = Host.current() if host is None else host
 
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
-        if not _has_load_cases(context.root):
+        if not _has_load_cases(context.root, context.opener):
             return []
         bundles, skipped = pinned_installs(self._host)
         installed = {tool.name: self._installed(tool, bundles) for tool in TOOLS}
@@ -416,19 +419,38 @@ def _part_names(parts: Path) -> list[str]:
     return names
 
 
-def _has_load_cases(root: Path) -> bool:
+def _has_load_cases(root: Path, opener: Opener | None = None) -> bool:
     """Whether any part of the project at ``root`` has a ``[[load_case]]``. A project with no ``parts`` folder has
-    none. A part file that can't be read as a document, or more than ``MAX_PARTS`` parts, raises: what the plan
-    needs can't be told, and it is never read as nothing."""
+    none. Each part file it reads is read once, through ``opener`` in a tool call, so the stamp names the bytes that
+    decided the plan (spec 009, FR-058). A part file that can't be read as a document, or more than ``MAX_PARTS``
+    parts, raises: what the plan needs can't be told, and it is never read as nothing."""
     parts = root / "parts"
     if not parts.is_dir():
         return False
     for name in sorted(_part_names(parts)):
         if not (parts / name / "part.toml").exists():
             continue
-        document = load_part(root, name).document
+        document = _part_document(root, name, opener)
         if document is None:
             raise PartUnreadable
         if document.get("load_case"):
             return True
     return False
+
+
+def _part_document(root: Path, name: str, opener: Opener | None) -> dict[str, object] | None:
+    """The document of the part ``name``, or None when it can't be read as one. Without ``opener`` the project's own
+    loader reads it; with one, the file is placed inside the project as that loader places it, read once through
+    ``opener`` within the loader's cap, and those bytes are parsed, so the stamp and the plan see one read."""
+    if opener is None:
+        return load_part(root, name).document
+    relative = part_file(name)
+    try:
+        with opener(inside(root, relative)) as handle:
+            data = handle.read(TOML_CAP_BYTES + 1)
+    except (PathOutsideRootError, InputOutsideRoots, OSError):
+        return None
+    if len(data) > TOML_CAP_BYTES:
+        return None
+    text = decode(relative, data)
+    return None if isinstance(text, Finding) else judge(relative, text, PART).document

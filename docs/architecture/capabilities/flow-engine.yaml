@@ -419,13 +419,15 @@ cli:
       gate policy (spec 011, FR-018).
   - name: rules compile
     capability: cel-rule-pipeline
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/rules.py#rules_compile
     phase: 3
     access: admin
     role: admin
     source:
-      kind: plan
-      ref: docs/design-plan.md#7-cli-d1
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/rules.py#rules_compile
     open_questions:
       - user-bundle-location
 
