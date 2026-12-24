@@ -73,6 +73,7 @@ from benchhand_core.freecad.lock import (
     read_lock,
 )
 from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
+from benchhand_core.providers.environments.key import ResolvedDistribution
 from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
 from benchhand_core.providers.environments.runner import Bounds, ToolStopped, run_tool
 
@@ -401,19 +402,34 @@ def _placeholder_lines(
             f"{', '.join(sorted(members))} are {where} for this provider",
             state="finished",
         )
+    problem = placeholder_form_problem(lock, resolved)
+    if problem is not None:
+        raise EnvironmentBuildFailure(problem, state="finished")
+    return lines
+
+
+def placeholder_form_problem(lock: str, resolved: Collection[ResolvedDistribution]) -> str | None:
+    """Why the pins of ``lock`` (parsed as ``resolved``) that hold the placeholder's sha256 aren't of the one form
+    the runtime replaces, or None when they are (or there are none): each must hold that sha256 alone, be its
+    distribution's one pin and be on a physical line of its own, ``<name>==<version> --hash=sha256:<the empty
+    file's>``. ``check-dist`` reads a release's kernel locks with it, so it passes only a lock the host starts."""
+    marked = [d for d in resolved if UNPUBLISHED_SHA256 in d.sha256]
+    pinned = sorted(_normalised(d.name) for d in marked)
+    if not pinned:
+        return None
     named = [_normalised(d.name) for d in resolved]
+    lines = sorted(_normalised(m["name"]) for m in _UNPUBLISHED_LINE.finditer(lock))
     if (
         any(d.sha256 != (UNPUBLISHED_SHA256,) for d in marked)
         or any(named.count(name) != 1 for name in pinned)
-        or sorted(_normalised(m["name"]) for m in lines) != pinned
+        or lines != pinned
     ):
-        raise EnvironmentBuildFailure(
+        return (
             f"the lock pins {', '.join(sorted(set(pinned)))} at the unpublished placeholder, each of which must "
             "be its one pin, on a line of its own, with no other hash: <name>==<version> --hash=sha256:<the "
-            "empty file's>",
-            state="finished",
+            "empty file's>"
         )
-    return lines
+    return None
 
 
 _SUMS_LINE = re.compile(r"(?P<sha256>[0-9a-f]{64}) [ *](?P<name>[^/\\]+)")

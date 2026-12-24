@@ -29,9 +29,11 @@ can't pin that wheel's sha256: its bytes are part of the wheel. The stamp sets e
 distributions (``KERNEL_PINS``) to that version, keeping the empty file's sha256; an installed host takes each of
 those wheels from the release's wheelhouse, checked against its ``SHA256SUMS`` (lead ruling of 2026-12-23,
 bhn-qhi2r; ``benchhand_core.freecad.workspace``, ``INSTALLED_PROVIDERS``). The stamp reads each lock once, for its
-sha256 and its stamp, and writes the kernel files only while each still holds the text it read. ``check_kernel_dist``
-checks the manifests and locks the built ``benchhand-kernel`` wheel ships: the builder installs from a lock, never
-from a manifest's ``dependencies``, so only this check sees a stale ``benchhand-kernel`` pin there.
+sha256 and its stamp, and writes the kernel files only while each still holds the bytes it read, line endings and
+all. ``check_kernel_dist`` checks the manifests and locks the built ``benchhand-kernel`` wheel ships: the builder
+installs from a lock, never from a manifest's ``dependencies``, so only this check sees a stale ``benchhand-kernel``
+pin there. It checks each lock's placeholder lines with the runtime's own check
+(``benchhand_core.freecad.workspace.placeholder_form_problem``), so it passes only a lock the host starts.
 
 Before it writes anything, ``stamp`` refuses a lock whose bytes don't hash to the sha256 the manifest's
 ``[environment.lock]`` declares, so a changed lock is never blessed with a new digest. It writes each stamped lock
@@ -138,6 +140,12 @@ def _normalise(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def _project(requirement: str) -> str:
+    """The normalised project name a requirement string names, whitespace around it ignored."""
+    found = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", requirement)
+    return _normalise(found[1]) if found else ""
+
+
 def stamp_text(text: str, version: str, internal: set[str]) -> str:
     """`text` (a pyproject.toml) with its version set to `version` and each bare dependency on an `internal`
     package pinned to it. Raises ValueError unless the version was the placeholder and the result reads back."""
@@ -183,7 +191,7 @@ def stamp(root: Path, version: str, *, wheel_sha256: WheelSha256 | None = None) 
     for name in KERNEL_PROVIDERS:
         if (root / KERNEL_MANIFESTS / f"{name}.toml").is_file():
             kernels.update(stamp_kernel(root / KERNEL_MANIFESTS, name, version))
-    _write_unchanged(kernels, "kernel", "read it")  # checked before any file is written
+    _write_unchanged(kernels, "kernel", "read it", exact=True)  # checked before any file is written
     for path, text in texts.items():
         path.write_text(text, encoding="utf-8")
     written = [*kernels, *texts]
@@ -204,7 +212,7 @@ def stamp_kernel(folder: Path, name: str, version: str) -> dict[Path, tuple[str,
     `version` with that sha256. The lock is read once, for its sha256 and its stamp, so an edit can't be blessed.
     Refuses a lock that doesn't hash to the manifest's sha256 and a manifest or lock that isn't at the placeholder."""
     manifest = folder / f"{name}.toml"
-    before = _read(manifest)
+    before = _exact(manifest)
     declared = tomllib.loads(before).get("environment", {})
     if declared.get("lock", {}).get("path") != f"locks/{name}.txt":
         raise ValueError(f"the {name} manifest's lock path isn't locks/{name}.txt")
@@ -239,6 +247,11 @@ def _own_builtin(root: Path, provider: OwnProvider) -> Path:
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def _exact(path: Path) -> str:
+    """``path``'s text as its bytes hold it: line endings are kept, so a conversion is a change."""
+    return path.read_bytes().decode("utf-8")
 
 
 def stamp_manifest_version(text: str, version: str, what: str = "FreeCAD") -> str:
@@ -353,16 +366,24 @@ def stamp_own_lock(
     _write_unchanged({lock: (read, text), manifest: (before, stamped)}, provider.name)
 
 
-def _write_unchanged(files: dict[Path, tuple[str, str]], what: str, during: str = "built its wheels") -> None:
+def _write_unchanged(
+    files: dict[Path, tuple[str, str]], what: str, during: str = "built its wheels", *, exact: bool = False
+) -> None:
     """Write each of ``files`` its stamped text, once each still holds the text the stamp read from it: an edit
-    made while the stamp built the wheels (or did what ``during`` says) is refused, never overwritten."""
-    changed = [path.name for path, (read, _) in files.items() if _read(path) != read]
+    made while the stamp built the wheels (or did what ``during`` says) is refused, never overwritten. With
+    ``exact``, the text was read as its bytes hold it (``_exact``), so the recheck and the write are byte for byte
+    too, and a change of line endings alone is refused as well."""
+    held = _exact if exact else _read
+    changed = [path.name for path, (read, _) in files.items() if held(path) != read]
     if changed:
         raise ValueError(
             f"the {what} {' and '.join(changed)} changed while the stamp {during}; it was left as it is"
         )
     for path, (_, stamped) in files.items():
-        path.write_text(stamped, encoding="utf-8")
+        if exact:
+            path.write_bytes(stamped.encode("utf-8"))
+        else:
+            path.write_text(stamped, encoding="utf-8")
 
 
 def built_wheel_sha256(root: Path, name: str) -> str:
@@ -621,8 +642,8 @@ def check_kernel_dist(dist: Path, version: str) -> list[str]:
     """What is wrong with the kernel providers in `dist` (spec 016, FR-063): the built ``benchhand-kernel`` wheel
     must be at `version` and ship each of ``KERNEL_PROVIDERS``' manifests, each at `version` with its one pin of
     benchhand's own, ``benchhand-kernel==<version>``, and its lock, which must hash to the manifest's sha256 and pin
-    each of ``KERNEL_PINS`` once, at `version` with the empty file's sha256 alone, and no other distribution at that
-    sha256 or of benchhand's. An empty list means they agree."""
+    each of ``KERNEL_PINS`` once, at `version` with the empty file's sha256 alone on a line of its own, and no other
+    distribution at that sha256 or of benchhand's. An empty list means they agree."""
     wheel = _wheels_by_name(dist).get(KERNEL_PROJECT)
     if wheel is None:
         return [f"dist: no {KERNEL_PROJECT} wheel"]
@@ -646,7 +667,7 @@ def _kernel_problems(wheel: Path, name: str, version: str) -> list[str]:
         return [f"the {name} manifest is unreadable ({err})"]
     environment = manifest.get("environment", {})
     problems = [] if manifest.get("version") == version else [f"{where} is at {manifest.get('version')!r}"]
-    own = [pin for pin in environment.get("dependencies", []) if _normalise(pin).startswith("benchhand")]
+    own = [pin for pin in environment.get("dependencies", []) if _project(pin).startswith("benchhand")]
     if own != [f"{KERNEL_PROJECT}=={version}"]:
         problems.append(f"{where} pins {own}, not {KERNEL_PROJECT}=={version} alone (FR-063)")
     declared = environment.get("lock", {})
@@ -666,7 +687,8 @@ def _kernel_problems(wheel: Path, name: str, version: str) -> list[str]:
 def _kernel_lock_problems(text: str, where: str, version: str) -> list[str]:
     """What is wrong with a kernel lock's pins of benchhand's own, read as the runtime reads them: each of
     ``KERNEL_PINS`` once, at `version` and the empty file's sha256 alone, and no other pin at that sha256 or of
-    benchhand's."""
+    benchhand's; once those agree, each placeholder pin on a line of the one form the runtime replaces."""
+    from benchhand_core.freecad.workspace import placeholder_form_problem
     from benchhand_core.providers.environments.builder import DEFAULT_INDEX
     from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
 
@@ -681,7 +703,8 @@ def _kernel_lock_problems(text: str, where: str, version: str) -> list[str]:
     )
     expected = [(name, version, (UNPUBLISHED_SHA256,)) for name in KERNEL_PINS]
     if own == expected:
-        return []
+        problem = placeholder_form_problem(text, resolved)  # the runtime's own check of the line form
+        return [] if problem is None else [f"{where} is refused as the runtime reads it: {problem}"]
     pins = ", ".join(
         f"{name}=={found}" + (" (placeholder)" if UNPUBLISHED_SHA256 in sha else "")
         for name, found, sha in own

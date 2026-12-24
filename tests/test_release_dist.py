@@ -19,6 +19,8 @@ from pathlib import Path
 import pytest
 import release_gate.dist as release_gate_dist
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS
+from benchhand_core.freecad.workspace import INSTALLED_PROVIDERS, uv_lock_with_wheelhouse_wheels
+from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
 from contracts_gen.breaking import last_release_tag
 from release_gate.cli import main as release_gate
 from release_gate.dist import (
@@ -346,14 +348,25 @@ def test_stamping_never_blesses_a_kernel_lock_edited_after_its_sha256_was_read(
     assert manifest.read_bytes() == (ROOT / KERNEL_MANIFESTS / "kernel-cadquery.toml").read_bytes()
 
 
+@pytest.mark.parametrize(
+    ("file", "edit"),
+    [
+        (f"locks/{KERNEL_PROVIDERS[-1]}.txt", lambda data: data + b"# an edit made while the stamp runs\n"),
+        (f"locks/{KERNEL_PROVIDERS[-1]}.txt", lambda data: data.replace(b"\n", b"\r\n")),
+        (f"{KERNEL_PROVIDERS[-1]}.toml", lambda data: data.replace(b"\n", b"\r\n")),
+    ],
+    ids=["lock-comment", "lock-crlf", "manifest-crlf"],
+)
 def test_stamping_refuses_a_kernel_lock_edited_after_its_stamp_was_made_and_keeps_the_edit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file: str, edit: Callable[[bytes], bytes]
 ) -> None:
     """An edit made after the last kernel's stamp is ready and before the stamp writes is refused, not overwritten,
-    and no kernel file is written."""
+    and no kernel file is written. An editor's change of line endings alone is an edit too: the stamp compares
+    the bytes (PR #1139 review)."""
     _copy_workspace(tmp_path)
-    lock = tmp_path / KERNEL_MANIFESTS / "locks" / f"{KERNEL_PROVIDERS[-1]}.txt"
-    edited = lock.read_bytes() + b"# an edit made while the stamp runs\n"
+    lock = tmp_path / KERNEL_MANIFESTS / file
+    edited = edit(lock.read_bytes())
+    assert edited != lock.read_bytes()
     real = release_gate_dist.stamp_kernel
 
     def stamping(folder: Path, name: str, version: str) -> dict[Path, tuple[str, str]]:
@@ -779,6 +792,15 @@ def test_the_kernel_dist_check_passes_the_manifests_and_locks_as_the_release_sta
             {"manifest": _in_cadquery('sha256 = "', 'sha256 = "0')},
             f"{CADQUERY_LOCK} doesn't hash to {CADQUERY_MANIFEST}'s lock sha256",
         ),
+        (
+            {
+                "manifest": _in_cadquery(
+                    '"benchhand-kernel==0.3.0rc1"', '"benchhand-kernel==0.3.0rc1", " benchhand-kernel==0.0.0"'
+                )
+            },
+            f"{CADQUERY_MANIFEST} pins ['benchhand-kernel==0.3.0rc1', ' benchhand-kernel==0.0.0'], not "
+            "benchhand-kernel==0.3.0rc1 alone (FR-063)",
+        ),
     ],
     ids=[
         "manifest-pin",
@@ -787,6 +809,7 @@ def test_the_kernel_dist_check_passes_the_manifests_and_locks_as_the_release_sta
         "lock-mixed-hash",
         "lock-real-hash",
         "lock-sha256",
+        "manifest-stale-pin-with-leading-space",
     ],
 )
 def test_the_kernel_dist_check_names_a_manifest_or_lock_the_release_didnt_stamp(
@@ -794,6 +817,36 @@ def test_the_kernel_dist_check_names_a_manifest_or_lock_the_release_didnt_stamp(
 ) -> None:
     _kernel_wheel(tmp_path, tmp_path / "scratch", **edits)
     assert check_kernel_dist(tmp_path, "0.3.0rc1") == [problem]
+
+
+def test_the_kernel_dist_check_names_a_placeholder_pin_wrapped_onto_a_continuation_line_the_runtime_refuses(
+    tmp_path: Path,
+) -> None:
+    """A requirements formatter can wrap a pin's hash onto a continuation line and keep its parsed name, version
+    and hash. The host replaces a placeholder only on a line of its own and refuses this lock, so check-dist names it
+    with the runtime's own check (PR #1139 review)."""
+    one_line = f"benchhand-sdk==0.3.0rc1 --hash=sha256:{EMPTY_SHA256}\n"
+    wrapped = f"benchhand-sdk==0.3.0rc1 \\\n    --hash=sha256:{EMPTY_SHA256}\n"
+    wheel = _kernel_wheel(tmp_path, tmp_path / "scratch", lock=_in_cadquery(one_line, wrapped))
+    with zipfile.ZipFile(wheel) as archive:
+        lock = archive.read(f"{kernel_member('kernel-cadquery')}/locks/kernel-cadquery.txt").decode()
+    assert wrapped in lock
+    assert one_line not in lock
+    assert check_kernel_dist(tmp_path, "0.3.0rc1") == [
+        f"{CADQUERY_LOCK} is refused as the runtime reads it: the lock pins benchhand-contracts, benchhand-kernel, "
+        "benchhand-provider, benchhand-sdk at the unpublished placeholder, each of which must be its one pin, on a line of its own, with no other hash: "
+        "<name>==<version> --hash=sha256:<the empty file's>"
+    ]
+    builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure, match="on a line of its own"):
+        uv_lock_with_wheelhouse_wheels(
+            builder,
+            lock,
+            hashlib.sha256(lock.encode()).hexdigest(),
+            pins=INSTALLED_PROVIDERS["kernel-cadquery"].pins,
+            wheelhouse=tmp_path / "house",
+        )
+    assert not (tmp_path / "cache").exists()
 
 
 def _flatmat_dist(dist: Path, manifest_version: str, edit: Callable[[str], str] = lambda lock: lock) -> None:
