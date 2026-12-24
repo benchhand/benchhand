@@ -232,7 +232,9 @@ def test_every_other_event_plans_the_celcheck_wheel_whatever_the_diff(tmp_path: 
     assert json.loads(run_plan(tmp_path, event, changed=("docs/a.md",))["plan"])["celcheck-wheel"] is True
 
 
-def test_the_celcheck_wheel_job_runs_macos_outside_pull_requests_and_the_queue_and_publishes_nothing() -> None:
+def test_the_celcheck_wheel_job_adds_macos_outside_pull_requests_and_the_queue_and_publishes_nothing() -> (
+    None
+):
     job = JOBS["celcheck-wheel"]
     os_expression = job["strategy"]["matrix"]["os"]
 
