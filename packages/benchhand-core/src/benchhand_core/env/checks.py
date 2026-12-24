@@ -510,7 +510,7 @@ def _owner_missing(id: str, title: str, owner: str, required: bool, what: str) -
 
 
 CHROMIUM_PLACEHOLDER = _owner_missing("chromium", "Chromium", "render-provider", True, "render provider")
-"""Swap bhn-f2gy."""
+"""The render provider's check, until its provider reports Chromium."""
 VIEWER_PLACEHOLDER = _owner_missing("viewer.threejs", "Viewer three.js cache", "viewer", False, "viewer")
 """Spec 39, Phase 5; not required."""
 
