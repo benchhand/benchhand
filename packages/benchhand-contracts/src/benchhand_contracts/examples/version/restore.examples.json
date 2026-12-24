@@ -43,17 +43,24 @@
       "schema_id": "https://benchhand.dev/contracts/version/restore.schema.json#/$defs/VersionRestorePayload",
       "valid": [
         {
-          "version": "0.1.0",
-          "to": "2222222222222222222222222222222222222222"
+          "direction": "resume",
+          "to": "2222222222222222222222222222222222222222",
+          "version": "0.1.0"
+        },
+        {
+          "direction": "abort",
+          "to": "5555555555555555555555555555555555555555",
+          "version": null
         }
       ],
       "invalid": [
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/version",
+          "pointer": "/direction",
           "instance": {
-            "to": "2222222222222222222222222222222222222222"
+            "to": "2222222222222222222222222222222222222222",
+            "version": "0.1.0"
           }
         },
         {
@@ -61,18 +68,50 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "version": "0.1.0",
+            "direction": "resume",
             "to": "2222222222222222222222222222222222222222",
+            "version": "0.1.0",
             "x-conformance-unknown": true
           }
         },
         {
           "example": 0,
           "mutation": "wrong-type",
-          "pointer": "/version",
+          "pointer": "/direction",
           "instance": {
-            "version": 12345,
-            "to": "2222222222222222222222222222222222222222"
+            "direction": 12345,
+            "to": "2222222222222222222222222222222222222222",
+            "version": "0.1.0"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/direction",
+          "instance": {
+            "to": "5555555555555555555555555555555555555555",
+            "version": null
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "direction": "abort",
+            "to": "5555555555555555555555555555555555555555",
+            "version": null,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/direction",
+          "instance": {
+            "direction": 12345,
+            "to": "5555555555555555555555555555555555555555",
+            "version": null
           }
         }
       ]

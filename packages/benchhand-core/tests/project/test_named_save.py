@@ -29,7 +29,10 @@ from benchhand_core.project import capture, entities, git_locks, named_save, pen
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.named_save import Saved, SaveRequest, SaveStopped, save_version
-from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.open import Opened, Refused, open_project
+from benchhand_core.project.plan import Replayed
+from benchhand_core.project.plan_records import result_ref
+from benchhand_core.project.restore import restore_version
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.version_tree import gitignore_bytes
 from git_support import git, plain_git, snapshot
@@ -37,6 +40,7 @@ from git_support import git, plain_git, snapshot
 from .save_support import (
     World,
     codes,
+    drop_from_version,
     killed_at,
     locks,
     pending,
@@ -258,6 +262,87 @@ def test_eio_after_the_commit_point_publishes_the_version_and_the_next_mutator_s
     assert isinstance(drafted, Drafted)
     assert [finding.code for finding in drafted.findings] == ["save.settled", "git.branch_skipped"]
     assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+
+
+def test_a_retry_whose_tag_was_deleted_is_result_stale_and_makes_no_tag_again(bracket: World) -> None:
+    """A tag deleted with ordinary git leaves its save's stored result: a retry of that save is step 1's, which
+    credits no version, and nothing is published again under the op_id."""
+    saved(bracket.save("the first bracket"))
+    (bracket.folder / "spec.md").write_text("A wider bracket.\n")
+    op_id = new_ulid()
+    second = saved(bracket.save("a wider bracket", op_id=op_id))
+    bracket.git("tag", "-d", second.tag)
+    before = bracket.git("for-each-ref", "refs/benchhand/")
+
+    retried = stopped(bracket.save("a wider bracket", op_id=op_id))
+
+    assert (retried.finding.code, retried.published) == ("save.result_stale", False)
+    assert tags(bracket.root) == ["v0.1.0"]
+    assert bracket.git("for-each-ref", "refs/benchhand/") == before  # <W>/head and the result ref included
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+
+
+def test_a_save_under_a_restores_op_id_is_refused_before_any_tag(bracket: World) -> None:
+    """A restore's stored result holds the op_id: a save under it would leave that reply for its retry, so it is
+    refused before the commit point, and the result and the tags stay."""
+    saved(bracket.save("the first bracket"))
+    (bracket.folder / "spec.md").write_text("A wider bracket.\n")
+    op_id = new_ulid()
+    restored = restore_version(bracket.open(), "0.1.0", op_id)
+    assert isinstance(restored, Replayed) and restored.finished, restored
+    (bracket.folder / "spec.md").write_text("A taller bracket.\n")
+    before = bracket.git("for-each-ref", "refs/benchhand/")
+
+    refused = stopped(bracket.save("a taller bracket", op_id=op_id))
+
+    assert (refused.finding.code, refused.published) == ("write.record_invalid", False)
+    assert refused.finding.subject == result_ref(bracket.site(), op_id)
+    assert tags(bracket.root) == ["v0.1.0"]
+    assert bracket.git("for-each-ref", "refs/benchhand/") == before
+    assert (locks(bracket.root), pending(bracket.root)) == ([], [])
+
+
+def test_a_save_after_a_version_that_lost_an_entity_document_is_previous_damaged(bracket: World) -> None:
+    """The previous version's entity documents must give its manifest's entities_sha256: one dropped from its tree
+    since is a damaged version, never an entity the next save reads as added, and no version is made."""
+    saved(bracket.save("the first bracket"))
+    drop_from_version(bracket.root, "v0.1.0", ".benchhand/version/entities/parameter/P-0001/width.json")
+    (bracket.folder / "spec.md").write_text("A wider bracket.\n")
+
+    refused = stopped(bracket.save("a wider bracket"))
+
+    assert (refused.finding.code, refused.published) == ("save.previous_damaged", False)
+    assert tags(bracket.root) == ["v0.1.0"]
+
+
+def test_a_settlement_never_credits_another_reply_under_the_op_id(bracket: World) -> None:
+    """A published save whose settlement waits finds another save's reply under its op_id: the settlement is
+    refused, and the record, the lock and that result stay, so no retry is given the other save's reply."""
+    first = new_ulid()
+    saved(bracket.save("the first bracket", op_id=first))
+    (bracket.folder / "spec.md").write_text("A wider bracket.\n")
+
+    def failing() -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    op_id = new_ulid()
+    with _at("step8.recorded", failing):
+        kept = stopped(bracket.save("a wider bracket", op_id=op_id))
+    assert (kept.finding.code, kept.published) == ("save.write_failed", True)
+    names = bracket.git("for-each-ref", "--format=%(refname)", "refs/benchhand/").splitlines()
+    first_result = next(name for name in names if "/results/" in name and name.endswith(f"/{first}"))
+    foreign = first_result.removesuffix(first) + op_id  # no open runs before it, which would settle the save
+    bracket.git("update-ref", foreign, bracket.git("rev-parse", first_result))
+
+    refused = open_project(bracket.folder)
+
+    assert isinstance(refused, Refused) and refused.finding.code == "save.write_failed", refused
+    assert (tags(bracket.root), locks(bracket.root), len(pending(bracket.root))) == (
+        ["v0.1.0", "v0.1.1"],
+        ["HEAD.lock"],
+        1,
+    )
+    assert bracket.git("rev-parse", foreign) == bracket.git("rev-parse", first_result)
 
 
 @pytest.mark.parametrize(("ref", "published"), [("pending-save", False), ("refs/tags/v0.1.0", True)])

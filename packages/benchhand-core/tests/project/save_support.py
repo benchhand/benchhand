@@ -325,6 +325,27 @@ def killed_at(scratch: Path, action: Callable[[], Saved | SaveStopped], point: s
     child.kill()
 
 
+def drop_from_version(root: Path, tag: str, path: str) -> None:
+    """Point the version tag ``tag`` at a copy of its version commit whose tree lacks ``path``, by a tag object that
+    is the old one's bytes with only its target changed, so the tag message and the manifest stay as the save wrote
+    them: a version damaged as an ordinary git rewrite could leave it."""
+    repo = pygit2.Repository(str(root))
+    name = f"refs/tags/{tag}"
+    old = repo.references[name].target
+    commit = repo[old].peel(pygit2.Commit)
+    index = pygit2.Index()
+    index.read_tree(commit.tree)
+    index.remove(path)
+    tree = index.write_tree(repo)
+    copy = repo.create_commit(None, commit.author, commit.committer, commit.message, tree, commit.parent_ids)
+    kind, data = repo.odb.read(old)
+    assert kind == pygit2.enums.ObjectType.TAG
+    retagged = repo.odb.write(
+        kind, data.replace(f"object {commit.id}\n".encode(), f"object {copy}\n".encode(), 1)
+    )
+    repo.references.create(name, retagged, force=True)
+
+
 def tree_entry(repo: pygit2.Repository, commit: str, path: str) -> tuple[str, int] | None:
     """The blob id and mode at ``path`` in ``commit``'s tree, or None."""
     tree = repo.revparse_single(commit).peel(pygit2.Tree)

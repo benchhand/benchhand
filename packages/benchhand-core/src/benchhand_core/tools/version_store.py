@@ -9,15 +9,19 @@ Each body is the MCP surface of a core, and adds no rule of its own:
 
 - ``version.save`` runs the named save (:func:`~benchhand_core.project.named_save.save_version`) with the machine
   library of the run's environment and home. A version saved, or found again by its ``op_id``, is ``ok`` with the
-  save's findings; a refusal, and a save whose version exists and whose settlement waits for the next open or
-  mutator, is an error with the core's findings, as the core gave them.
+  save's findings and ``published: true``; a refusal, and a save whose version exists and whose settlement waits for
+  the next open or mutator, is an error with the core's findings, as the core gave them, and the core's
+  ``published``: false when no tag was made, true when it was.
 - ``version.list`` lists the project's saved versions (:func:`~benchhand_core.project.versions.saved_versions`),
   each with the facts of its manifest, in semver order, and the mainline version the next save follows. A tag that
-  names the project and isn't a version a save of it wrote is left out, with ``version.tag_damaged``.
+  names the project and isn't a version a save of it wrote is left out, with ``version.tag_damaged``. Past
+  :data:`LISTED_CAP` versions the newest are listed, with ``version.list_capped``.
 - ``version.diff`` gives :func:`~benchhand_core.project.version_diff.diff_versions`.
-- ``version.restore`` runs :func:`~benchhand_core.project.restore.restore_version`. A plan that finished is ``ok``;
-  one that stopped with its intent kept, as after a ``write.conflict``, is an error with the plan's findings, and
-  ``write.interrupted`` when none of them is an error, so a restore never reads as done before its files are.
+- ``version.restore`` runs :func:`~benchhand_core.project.restore.restore_version`. A plan that finished gives the
+  reply it stored, its direction and the commit it ended at: ``resume`` is ``ok`` with the version that commit's
+  manifest names, and ``abort`` an error with ``restore.aborted``. One that stopped with its intent kept, as after
+  a ``write.conflict``, is an error with the plan's findings, and ``write.interrupted`` when none of them is an
+  error, so a restore never reads as done before its files are.
 
 The project must be open in this worktree; one that isn't is the inspection's refusal, such as
 ``project.not_opened``, and nothing is written."""
@@ -43,6 +47,7 @@ from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.project.named_save import Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, handle_site, inspect_project
+from benchhand_core.project.plan import ABORT
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.restore import restore_version
 from benchhand_core.project.suggest import semver_core
@@ -58,6 +63,8 @@ from benchhand_core.record.finding import error, warning
 from benchhand_core.storage.lock import StorageBusyError
 
 __all__ = [
+    "LISTED_CAP",
+    "LIST_CAPPED",
     "TAG_DAMAGED",
     "version_diff_body",
     "version_list_body",
@@ -66,8 +73,12 @@ __all__ = [
 ]
 
 TAG_DAMAGED = "version.tag_damaged"
+LIST_CAPPED = "version.list_capped"
+LISTED_CAP = 10_000
+"""The most versions ``version.list`` returns, as its contract's ``versions`` holds them: the newest."""
 ARGUMENT_INVALID = "chain.validation.argument_invalid"
 INTERRUPTED = "write.interrupted"
+ABORTED = "restore.aborted"
 RECORD_INVALID = "write.record_invalid"
 _NO_PROJECT = "the call names no project, so it has no versions to read or write"
 _PROJECT = "."
@@ -76,8 +87,8 @@ type Directory = Callable[[], Path | None]
 """Where the machine library is, asked once per call."""
 
 
-def _error(findings: Sequence[Finding]) -> Envelope:
-    return build(ResultParts(status=EnvelopeStatus.error, findings=list(findings)))
+def _error(findings: Sequence[Finding], payload: dict[str, Any] | None = None) -> Envelope:
+    return build(ResultParts(status=EnvelopeStatus.error, payload=payload, findings=list(findings)))
 
 
 def _ok(payload: dict[str, Any], findings: Sequence[Finding] = ()) -> Envelope:
@@ -135,7 +146,7 @@ def version_save_body(directory: Directory) -> ToolBody:
             return _error([busy.finding()])
         if isinstance(result, Saved):
             return _ok(_save_payload(result), result.findings)
-        return _error([result.finding, *result.findings])
+        return _error([result.finding, *result.findings], {"published": result.published})
 
     return body
 
@@ -162,6 +173,7 @@ def _save_payload(saved: Saved) -> dict[str, Any]:
             "reasons": [reason.model_dump(mode="json", exclude_none=True) for reason in suggestion.reasons],
         },
         "retried": saved.retried,
+        "published": True,
     }
 
 
@@ -179,19 +191,41 @@ def version_list_body() -> ToolBody:
             return site
         repo = site.store.repo
         saved = saved_versions(repo, site.project_id, site.project_path)
-        listed: list[dict[str, Any]] = []
         findings = [_damaged(tag) for tag in sorted(saved.elsewhere, key=lambda each: each.name)]
-        for tag in sorted(saved.tags, key=_semver_order):
-            entry = _listed(repo, tag)
-            if entry is None:
-                findings.append(_unreadable(tag))
-            else:
-                listed.append(entry)
+        listed, left_out = _newest(repo, sorted(saved.tags, key=_semver_order), findings)
+        if left_out:
+            findings.append(_capped(left_out))
         previous = ProjectVersions(saved.tags, ()).previous()
         payload = {"versions": listed, "previous": None if previous is None else previous.version}
         return _ok(payload, findings)
 
     return body
+
+
+def _newest(
+    repo: pygit2.Repository, tags: Sequence[VersionTag], findings: list[Finding]
+) -> tuple[list[dict[str, Any]], int]:
+    """The entries of the newest :data:`LISTED_CAP` readable versions of ``tags``, in semver order, and how many
+    readable versions older than them are left out. Each version whose manifest can't be read adds its warning to
+    ``findings``; past the cap no manifest is read."""
+    listed: list[dict[str, Any]] = []
+    for index in range(len(tags) - 1, -1, -1):
+        if len(listed) == LISTED_CAP:
+            return listed[::-1], index + 1
+        entry = _listed(repo, tags[index])
+        if entry is None:
+            findings.append(_unreadable(tags[index]))
+        else:
+            listed.append(entry)
+    return listed[::-1], 0
+
+
+def _capped(left_out: int) -> Finding:
+    message = (
+        f"the project has more saved versions than the {LISTED_CAP:,} version.list returns, so it lists the newest "
+        f"{LISTED_CAP:,} and leaves out the {left_out:,} older tags"
+    )
+    return warning(LIST_CAPPED, _PROJECT, message)
 
 
 def _semver_order(tag: VersionTag) -> tuple[tuple[int, int, int], int, str]:
@@ -316,10 +350,7 @@ def version_restore_body() -> ToolBody:
             return _error([result])
         findings = [*result.findings, *result.notes]
         if result.finished and result.to is not None:
-            restored = _restored(opened, result.to)
-            if restored is None:
-                return _error([_not_a_version(arguments.op_id), *findings])
-            return _ok({"version": restored, "to": result.to}, findings)
+            return _finished(opened, result.direction, result.to, arguments.op_id, findings)
         if not any(each.severity is Severity.error for each in findings):
             findings.insert(0, _stopped(arguments.version))
         return _error(findings)
@@ -327,27 +358,53 @@ def version_restore_body() -> ToolBody:
     return body
 
 
+def _finished(opened: Opened, direction: str, to: str, op_id: str, findings: list[Finding]) -> Envelope:
+    """The reply of a restore whose plan finished, as it stored it: ``resume`` is ``ok`` with the version ``to``'s
+    own manifest names, read from the commit and never from the tags; ``abort`` is an error with
+    ``restore.aborted``, and the files are back at the draft ``to``."""
+    if direction == ABORT:
+        payload = {"direction": direction, "to": to, "version": None}
+        return _error([_aborted(op_id), *findings], payload)
+    restored = _restored(opened, to)
+    if restored is None:
+        return _error([_not_a_version(op_id), *findings])
+    return _ok({"direction": direction, "to": to, "version": restored}, findings)
+
+
 def _restored(opened: Opened, to: str) -> str | None:
-    """The saved version whose commit is ``to``: the version the restore's reply names, which a retry of its
-    ``op_id`` gives as it was stored, whatever version the retry names."""
+    """The version the commit ``to`` is, by the manifest it holds for this project: what the restore's stored reply
+    names, which a retry of its ``op_id`` gives whatever version the retry names, and whatever tags exist now."""
     site = handle_site(opened)
     if isinstance(site, Finding):
         return None
-    saved = saved_versions(site.store.repo, site.project_id, site.project_path)
-    return next((tag.version for tag in sorted(saved.tags, key=_semver_order) if str(tag.commit) == to), None)
+    repo = site.store.repo
+    commit = repo.get(to)
+    if not isinstance(commit, pygit2.Commit):
+        return None
+    manifest = read_manifest(repo, commit.id, site.project_path)
+    return None if manifest is None or manifest.project_id != site.project_id else manifest.version
 
 
 def _not_a_version(op_id: str) -> Finding:
     message = (
-        f"the restore's reply under {op_id} names a commit that is no saved version of this project, so the call "
-        "can't say which version the files match"
+        f"the restore's reply under {op_id} names a commit that holds no version manifest of this project, so the "
+        "call can't say which version the files match"
     )
     return error(RECORD_INVALID, _PROJECT, message, subject=op_id)
 
 
+def _aborted(op_id: str) -> Finding:
+    message = (
+        f"the restore under {op_id} was gone back on by an abort: the project's files are as they were before it, "
+        "and no version was restored; a new restore takes a new op_id"
+    )
+    return error(ABORTED, _PROJECT, message, subject=op_id)
+
+
 def _stopped(version: str) -> Finding:
     message = (
-        f"the restore of {version} stopped before every file was written, and its write plan is kept; finish it "
-        "with --resume or go back with --abort"
+        f"the restore of {version} stopped before every file was written, and its write plan is kept, which blocks "
+        "every benchhand write in this worktree; no tool or command of this release finishes it yet, and the files "
+        "it moved are kept under .benchhand/recovered/, which benchhand recovered list names"
     )
     return error(INTERRUPTED, _PROJECT, message, subject=version)

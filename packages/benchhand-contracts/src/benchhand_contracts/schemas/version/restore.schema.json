@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/version/restore.schema.json",
   "title": "benchhand version.restore arguments, provisional",
-  "description": "Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, and the payload is VersionRestorePayload",
+  "description": "Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,8 +18,8 @@
       "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
     },
     "op_id": {
-      "description": "A ULID you make for each new call; a retry with the same op_id returns the first reply",
-      "$ref": "../store/intent.schema.json#/$defs/Ulid"
+      "description": "A ULID you make now for each new call; a retry with the same op_id returns the first reply",
+      "$ref": "save.schema.json#/$defs/OperationId"
     }
   },
   "examples": [
@@ -30,25 +30,45 @@
   ],
   "$defs": {
     "VersionRestorePayload": {
-      "description": "What version.restore returns once its plan finished: the version restored and to, the version commit the project's files now match",
+      "description": "What version.restore returns once its plan finished, as the restore stored it: direction, resume when the project's files reached the version and abort when a replay went back, to, the commit the plan ended at, and version, the saved version to's own manifest names, or null after an abort, when to is the draft taken before the restore. An abort is the envelope's error, with restore.aborted",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "version",
-        "to"
+        "direction",
+        "to",
+        "version"
       ],
       "properties": {
-        "version": {
-          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        "direction": {
+          "enum": [
+            "resume",
+            "abort"
+          ]
         },
         "to": {
           "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "examples": [
         {
-          "version": "0.1.0",
-          "to": "2222222222222222222222222222222222222222"
+          "direction": "resume",
+          "to": "2222222222222222222222222222222222222222",
+          "version": "0.1.0"
+        },
+        {
+          "direction": "abort",
+          "to": "5555555555555555555555555555555555555555",
+          "version": null
         }
       ]
     }

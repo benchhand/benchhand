@@ -63,6 +63,7 @@ CODES: Mapping[str, str] = {
     "semver.subassembly_changed": "a subassembly changed: its title or parent is a patch, its role a minor bump",
     "semver.subassembly_removed": "a subassembly was removed, which is a minor bump",
     "version.entities_damaged": "an entity document of a version compared isn't what a save writes, bounded RFC 8785 JSON with the schema and key of its path, so the versions aren't compared",
+    "version.list_capped": "the project has more saved versions than version.list returns, so it lists the newest and names how many older ones it left out",
     "version.snapshot_damaged": "a machine snapshot of a version compared isn't what a save writes, a bounded snapshot of the process its manifest names, with the sha256 its manifest records, so the versions aren't compared",
     "version.tag_damaged": "a tag names this project and isn't a version a save of it wrote, or was saved from a folder no record names, so version.list leaves it out",
     "version.unknown": "no saved version of this project has the name the call asks for, so nothing was compared",

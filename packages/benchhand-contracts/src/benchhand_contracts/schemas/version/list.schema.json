@@ -4,7 +4,7 @@
   "title": "benchhand version.list arguments, provisional",
   "description": "Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.1.1",
   "type": "object",
   "additionalProperties": false,
   "examples": [
@@ -12,7 +12,7 @@
   ],
   "$defs": {
     "VersionListPayload": {
-      "description": "What version.list returns: the project's saved versions in semver order, and previous, the mainline version the next save follows, or null before the first",
+      "description": "What version.list returns: the project's saved versions in semver order, at most its newest 10,000, and previous, the mainline version the next save follows, or null before the first",
       "type": "object",
       "additionalProperties": false,
       "required": [

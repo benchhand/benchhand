@@ -9,6 +9,7 @@ import "@typespec/json-schema";
 import "../store/intent.tsp";
 import "../store/manifest.tsp";
 import "../tool/descriptor.tsp";
+import "./save.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -17,6 +18,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.2.0",
+      note: """
+        `version/restore.schema.json` moves from 0.1.0 to 0.2.0, a breaking change, announced by the minor version while the contract is 0.x (review of bead `bhn-gp6tx.12`). The payload, `VersionRestorePayload`, gives the stored reply as the core stored it: `direction`, `resume` or `abort`, `to`, the commit the plan ended at, and `version`, the saved version that commit's own manifest names, read from the commit and never from the tags, so a tag removed since doesn't change the reply; `version` is null after an abort, when `to` is the draft taken before the restore. A restore finished by `resume` is `ok`; one finished by `abort` is an error with `restore.aborted` and the same payload. `op_id` is now `Version.Save.OperationId`, a ULID whose first character is at most 7, so the schema refuses an ID above 128 bits at `/op_id`. The descriptor names `op_id` as its `idempotency_key`, so the audit and provenance digests of the arguments leave it out. Migration note: a consumer reads `version` and `to` as before, and `direction`.
+        """,
+    },
     #{
       version: "0.1.0",
       note: """
@@ -30,10 +37,11 @@ namespace Version.Restore;
 const versionRestoreTool: Tool.Descriptor.ToolDescriptor = #{
   name: "version.restore",
   title: "Restore a saved version",
-  description: "Puts the open project's files back as a saved version holds them. First it takes a draft of every file it will change, so nothing in the folder is lost, then it writes each file through a write plan: a file an editor changed meanwhile gives write.conflict and keeps its bytes, and the plan waits for benchhand's --resume or --abort. Git's HEAD, the branch and the index are never touched. op_id is a ULID you make for each new call: a retry with the same op_id returns the first reply and changes nothing. A version this project hasn't saved is restore.version_unknown, and an interrupted write plan is write.interrupted, each with nothing changed. Takes the project lock.",
+  description: "Puts the open project's files back as a saved version holds them. First it takes a draft of every file it will change, so nothing in the folder is lost, then it writes each file through a write plan: a file an editor changed meanwhile gives write.conflict and keeps its bytes, and the plan's intent stays, which blocks every benchhand write in this worktree; no tool or command of this release finishes it yet. Git's HEAD, the branch and the index are never touched. op_id is a ULID you make now for each new call: a retry with the same op_id returns the first reply and changes nothing, and one made more than 30 days ago with no stored reply is op.expired. The payload's direction is resume when the files reached the version, and abort when a replay went back to the draft, which is an error with restore.aborted. A version this project hasn't saved is restore.version_unknown, and an interrupted write plan, this op_id's included, is write.interrupted, each with nothing changed. Takes the project lock.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
+  idempotency_key: "op_id",
   phase: 3,
   v8_layout: true,
   annotations: #{
@@ -44,10 +52,10 @@ const versionRestoreTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, and the payload is VersionRestorePayload */
+/** Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now */
 @summary("benchhand version.restore arguments, provisional")
 @id("https://benchhand.dev/contracts/version/restore.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionRestoreTool)
 @extension("x-tool-payload", VersionRestorePayload)
@@ -56,14 +64,15 @@ model VersionRestoreInput {
   @maxLength(256)
   version: Store.Manifest.ManifestSemver;
 
-  /** A ULID you make for each new call; a retry with the same op_id returns the first reply */
-  op_id: Store.Intent.Ulid;
+  /** A ULID you make now for each new call; a retry with the same op_id returns the first reply */
+  op_id: Version.Save.OperationId;
 }
 
-/** What version.restore returns once its plan finished: the version restored and to, the version commit the project's files now match */
+/** What version.restore returns once its plan finished, as the restore stored it: direction, resume when the project's files reached the version and abort when a replay went back, to, the commit the plan ended at, and version, the saved version to's own manifest names, or null after an abort, when to is the draft taken before the restore. An abort is the envelope's error, with restore.aborted */
 model VersionRestorePayload {
-  version: Store.Manifest.ManifestSemver;
+  direction: "resume" | "abort";
   to: Store.Intent.ObjectId;
+  version: Store.Manifest.ManifestSemver | null;
 }
 
 @@example(
@@ -72,5 +81,17 @@ model VersionRestorePayload {
 );
 @@example(
   VersionRestorePayload,
-  #{ version: "0.1.0", to: "2222222222222222222222222222222222222222" }
+  #{
+    direction: "resume",
+    to: "2222222222222222222222222222222222222222",
+    version: "0.1.0",
+  }
+);
+@@example(
+  VersionRestorePayload,
+  #{
+    direction: "abort",
+    to: "5555555555555555555555555555555555555555",
+    version: null,
+  }
 );

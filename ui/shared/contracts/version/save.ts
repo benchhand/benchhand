@@ -2,6 +2,14 @@
 // Source: contracts/version/save.tsp
 
 /**
+ * A ULID as benchhand makes one for each new call: 26 characters of Crockford's base 32 whose first is at most 7, so its value fits in 128 bits, the ID a save or a restore takes. Make it at the call: a restore refuses an op_id made more than 30 days ago with no stored reply as op.expired
+ */
+export type OperationId = string;
+/**
+ * What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, and VersionSaveStopped on error, which says whether the version's tag is published
+ */
+export type VersionSavePayload = VersionSaved | VersionSaveStopped;
+/**
  * What step 8 of a named save decided for the branch, the index and the worktree files. outcome integrated moved them to C; skipped left them, with the reason; checkout_not_updated saved the version and left the checkout, with the reason (design-v8.7 §12). worktree_conflicts lists each worktree-plan path whose bytes step 4 kept as the user's, and recovered each slot step 4 named as write.recovered: for integrated, where the index holds C's blob for each path, and for checkout_not_updated once step 4 ran; a skip ran no step 4 and has neither. integrated has no reason, and each other outcome has one of its own
  */
 export type SaveDisposition = {
@@ -35,7 +43,7 @@ export type SaveDisposition = {
 };
 
 /**
- * Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written
+ * Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written
  */
 export interface VersionSaveInput {
   /**
@@ -52,9 +60,9 @@ export interface VersionSaveInput {
   version?: string;
 }
 /**
- * What version.save returns: the version and its tag, the tag object and the version commit, base, the commit the version follows in git, or null in an unborn repository, the disposition of the branch, worktree-file and index update, the save checks, the suggestion, and retried, true when the op_id found the reply of an earlier save
+ * A version saved, or found again by its op_id: the version and its tag, the tag object and the version commit, base, the commit the version follows in git, or null in an unborn repository, the disposition of the branch, worktree-file and index update, the save checks, the suggestion, retried, true when the op_id found the reply of an earlier save, and published, always true
  */
-export interface VersionSavePayload {
+export interface VersionSaved {
   /**
    * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
    */
@@ -76,6 +84,10 @@ export interface VersionSavePayload {
   checks: CheckResult[];
   suggestion: SaveSuggestion;
   retried: boolean;
+  /**
+   * The version's tag is published: always true for a saved version
+   */
+  published: true;
 }
 /**
  * A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder
@@ -222,4 +234,13 @@ export interface ManifestBumpReason {
    */
   subject?: string;
   ambiguous?: true;
+}
+/**
+ * A save that stopped, with the core's findings on the envelope: published is false when no version was made, before the commit point, and true when the version's tag is published and its settlement waits for the next open or benchhand write, which a retry with the same op_id finishes
+ */
+export interface VersionSaveStopped {
+  /**
+   * Whether the version's tag is published: false, no version was made; true, the version is saved and its settlement waits
+   */
+  published: boolean;
 }

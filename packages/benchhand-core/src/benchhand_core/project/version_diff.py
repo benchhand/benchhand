@@ -8,13 +8,16 @@
 saved_versions`), whatever the tag prefix is now, and reads its tree bounded, as the save reads ``previous``
 (:func:`~benchhand_core.project.versions.baseline_of`):
 
-- **Entities.** The entity documents of both trees go to :func:`~benchhand_core.project.suggest.diff_entities`,
+- **Entities.** Each tree's entity documents must give its manifest's ``entities_sha256``, so a document lost,
+  added or changed since the save is ``version.entities_damaged``, never a change. The entity documents of both
+  trees go to :func:`~benchhand_core.project.suggest.diff_entities`,
   which gives each change with the values each side holds and the bump reasons of the version table.
-- **Machine snapshots.** Each process either manifest's ``machines`` table names is compared by the sha256 the
-  manifests record. A snapshot that differs is read from its tree at ``.benchhand/version/machines/<process>.json``:
-  one past :data:`~benchhand_core.project.suggest.DOCUMENT_CAP_BYTES`, whose bytes aren't the sha256 its manifest
-  records, or that isn't a ``store/machine-snapshot`` of that process is ``version.snapshot_damaged``, and nothing is
-  compared. Each field of the snapshot's machine, its ``id`` and its ``provenance`` that differs by its RFC 8785
+- **Machine snapshots.** Each snapshot either manifest's ``machines`` table names is read from its tree at
+  ``.benchhand/version/machines/<process>.json``, also when both manifests record the same sha256, since equal
+  strings say only what each tree should hold: one missing, past
+  :data:`~benchhand_core.project.suggest.DOCUMENT_CAP_BYTES`, whose bytes aren't the sha256 its manifest records,
+  or that isn't a ``store/machine-snapshot`` of that process is ``version.snapshot_damaged``, and nothing is
+  compared. Snapshots whose recorded sha256 differ are compared field by field. Each field of the snapshot's machine, its ``id`` and its ``provenance`` that differs by its RFC 8785
   bytes is one change, with the reason ``machine.changed``, the suggester's machine row.
 
 The diff's reasons are the entity side's and ``machine.changed`` for each process whose snapshot differs, merged as
@@ -147,7 +150,8 @@ def _side(repo: pygit2.Repository, tags: tuple[VersionTag, ...], version: str) -
     if read is None:
         message = (
             f"the tree of version {version} isn't what a save writes: its manifest or its entity documents are "
-            "past their readers' caps or break their shapes, so the versions aren't compared"
+            "past their readers' caps, break their shapes, or aren't the documents its manifest's entities_sha256 "
+            "names, so the versions aren't compared"
         )
         return error(ENTITIES_DAMAGED, _PROJECT, message, subject=version)
     baseline, _ = read
@@ -157,15 +161,16 @@ def _side(repo: pygit2.Repository, tags: tuple[VersionTag, ...], version: str) -
 def _machines(repo: pygit2.Repository, old: _Side, new: _Side) -> tuple[MachineChange, ...] | Finding:
     changes: list[MachineChange] = []
     for process in sorted(old.machines.keys() | new.machines.keys()):
-        if old.machines.get(process) == new.machines.get(process):
-            continue
+        # both snapshots are read and checked whatever their manifests record: equal hash strings name the bytes
+        # each tree should hold, and a tree that lost or changed them is damaged, never equal
         before = _snapshot(repo, old, process)
         if isinstance(before, Finding):
             return before
         after = _snapshot(repo, new, process)
         if isinstance(after, Finding):
             return after
-        changes.extend(_fields(process, before, after))
+        if old.machines.get(process) != new.machines.get(process):
+            changes.extend(_fields(process, before, after))
     return tuple(changes)
 
 

@@ -3,14 +3,45 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-from pydantic import ConfigDict, Field
+from enum import Enum
 from benchhand_contracts.base import ContractModel
+from pydantic import ConfigDict, Field, StringConstraints
+from typing import Annotated
+
+
+class Direction(Enum):
+    resume = "resume"
+    abort = "abort"
+
+
+class VersionRestorePayload(ContractModel):
+    """
+    What version.restore returns once its plan finished, as the restore stored it: direction, resume when the project's files reached the version and abort when a replay went back, to, the commit the plan ended at, and version, the saved version to's own manifest names, or null after an abort, when to is the draft taken before the restore. An abort is the envelope's error, with restore.aborted
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    direction: Direction
+    to: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    A git object id: 40 lowercase hex digits
+    """
+    version: (
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+            ),
+        ]
+        | None
+    )
 
 
 class VersionRestoreInput(ContractModel):
     """
-    Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, and the payload is VersionRestorePayload
+    Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now
     """
 
     model_config = ConfigDict(
@@ -28,31 +59,7 @@ class VersionRestoreInput(ContractModel):
     """
     The saved version to restore, such as 0.1.0
     """
-    op_id: Annotated[str, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")]
+    op_id: Annotated[str, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")]
     """
-    A ULID you make for each new call; a retry with the same op_id returns the first reply
-    """
-
-
-class VersionRestorePayload(ContractModel):
-    """
-    What version.restore returns once its plan finished: the version restored and to, the version commit the project's files now match
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    version: Annotated[
-        str,
-        Field(
-            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
-        ),
-    ]
-    """
-    A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
-    """
-    to: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
-    """
-    A git object id: 40 lowercase hex digits
+    A ULID you make now for each new call; a retry with the same op_id returns the first reply
     """

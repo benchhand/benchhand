@@ -46,7 +46,7 @@ Use it to change a project file that exists and has a contract: `benchhand.toml`
 
 ## version.save
 
-Use it when the user wants to keep the project as it is now, after a change worth naming: pass a short `message` that says what changed, and a new `op_id`, a ULID you make for this save. Leave `version` out to take the suggested one, unless the user asks for another. When the reply is lost, call it again with the same `op_id`: it returns the first reply and makes no second version. Read the `suggestion`'s reasons: one that is `ambiguous` is a change to confirm with the user. `save.no_change` means nothing changed since the last version. Create a machine with `machine.new` first when the reply says `machine.missing`.
+Use it when the user wants to keep the project as it is now, after a change worth naming: pass a short `message` that says what changed, and a new `op_id`, a ULID you make for this save. Leave `version` out to take the suggested one, unless the user asks for another. When the reply is lost, call it again with the same `op_id`: it returns the first reply and makes no second version. On an error with a payload, read its `published`: `false` means no version was made, and `true` means the version is saved and its settlement waits, so call it again with the same `op_id` to finish it. Read the `suggestion`'s reasons: one that is `ambiguous` is a change to confirm with the user. `save.no_change` means nothing changed since the last version. Create a machine with `machine.new` first when the reply says `machine.missing`.
 
 ## version.list
 
@@ -58,7 +58,7 @@ Use it to show the user what changed between two saved versions, such as before 
 
 ## version.restore
 
-Use it only when the user asks to go back to a saved version: it replaces the project's files with that version's. Benchhand drafts the files first, so nothing is lost. Pass a new `op_id`; a retry with the same one returns the first reply. When it gives `write.conflict`, an editor saved a file meanwhile: tell the user, who finishes the restore with benchhand's `--resume` or goes back with `--abort`.
+Use it only when the user asks to go back to a saved version: it replaces the project's files with that version's. Benchhand drafts the files first, so nothing is lost. Pass a new `op_id`, made now; a retry with the same one returns the first reply, and `restore.aborted` means that restore was gone back on. When it gives `write.conflict` or `write.interrupted`, the restore stopped partway and its write plan blocks every benchhand write in this worktree. No tool or command of this release finishes it yet: tell the user which files it names, and that `benchhand recovered list` shows the files it moved aside.
 
 ## record.validate
 

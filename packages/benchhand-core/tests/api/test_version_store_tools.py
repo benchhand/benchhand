@@ -13,9 +13,11 @@ repository of its own, and the machine library lives in the test's home folder."
 
 from __future__ import annotations
 
+import errno
 import json
 import shutil
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -39,9 +41,16 @@ from benchhand_core.middleware import (
     build_chain,
 )
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.middleware.digest import arguments_digest
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.tools import version_store
 from git_support import git, plain_git
+from project.plan_support import Child, head, intent_exists, site_at
+from project.restore_support import restoring
+from project.save_support import drop_from_version
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
 
@@ -340,7 +349,7 @@ def test_version_restore_puts_the_first_versions_files_back_and_a_retry_returns_
 
     restored = _ok(world.call("version.restore", {"version": "0.1.0", "op_id": op_id}))
 
-    assert restored == {"version": "0.1.0", "to": first["version_commit"]}
+    assert restored == {"direction": "resume", "to": first["version_commit"], "version": "0.1.0"}
     assert (world.root / PART).read_text(encoding="utf-8") == BRACKET[PART]
     again = world.call("version.restore", {"version": "0.1.1", "op_id": op_id})
     assert _ok(again) == restored
@@ -352,3 +361,209 @@ def test_version_restore_of_a_version_the_project_has_not_saved_changes_nothing(
 
     assert (result["status"], _codes(result)) == ("error", ["restore.version_unknown"])
     assert (world.root / PART).read_text(encoding="utf-8") == BRACKET[PART]
+
+
+# --- the review's regressions (bead bhn-gp6tx.12, fix 1) ----------------------------------------------------------
+
+
+def _refs(world: World) -> str:
+    return git(world.root, "for-each-ref", "refs/benchhand/")
+
+
+def _two_versions(world: World) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    """0.1.0, then 0.1.1 after a parameter change with the same printer: the first payload, the op_id of the
+    second save and its payload."""
+    first = _ok(world.save("the first bracket"))
+    world.edit_part("width = 20.0", "width = 22.5")
+    op_id = new_ulid()
+    return first, op_id, _ok(world.save("a wider bracket", op_id))
+
+
+def _fault(point: str, number: int, text: str) -> AbstractContextManager[None]:
+    def hook(name: str) -> None:
+        if name == point:
+            raise OSError(number, text)
+
+    return fault_hook(hook)
+
+
+def test_a_restore_retried_before_the_replay_of_its_kill_after_the_result_is_interrupted(
+    world: World,
+) -> None:
+    """Killed after its result and before ``<W>/head`` moved and the intent went: the retry with its op_id is an
+    error, write.interrupted, and moves nothing; once --resume finished it, the same op_id is ok, to T."""
+    first = _ok(world.save("the first bracket"))
+    world.edit_part("width = 20.0", "width = 22.5")
+    _ok(world.save("a wider bracket"))
+    op_id = new_ulid()
+    child = Child(world.root, restoring("0.1.0", op_id), ["result.created"])
+    child.wait_for("result.created")
+    child.kill()
+    d = head(world.root)
+    refs = _refs(world)
+
+    early = world.call("version.restore", {"version": "0.1.0", "op_id": op_id})
+
+    assert (early["status"], _codes(early)) == ("error", ["write.interrupted"])
+    assert (head(world.root), intent_exists(world.root), _refs(world)) == (d, True, refs)
+    resumed = replay(site_at(world.root), RESUME)
+    assert isinstance(resumed, Replayed) and resumed.finished, resumed
+    again = _ok(world.call("version.restore", {"version": "0.1.0", "op_id": op_id}))
+    assert again == {"direction": "resume", "to": first["version_commit"], "version": "0.1.0"}
+    assert (head(world.root), intent_exists(world.root)) == (first["version_commit"], False)
+
+
+def test_a_restore_retried_after_an_abort_gives_the_abort_and_its_draft(world: World) -> None:
+    _ok(world.save("the first bracket"))
+    world.edit_part("width = 20.0", "width = 22.5")
+    _ok(world.save("a wider bracket"))
+    op_id = new_ulid()
+    point = "displaced(parts/P-0001/part.toml)"
+    child = Child(world.root, restoring("0.1.0", op_id), [point])
+    child.wait_for(point)
+    child.kill()
+    aborted = replay(site_at(world.root), ABORT)
+    assert isinstance(aborted, Replayed) and aborted.finished, aborted
+
+    retried = world.call("version.restore", {"version": "0.1.0", "op_id": op_id})
+
+    assert (retried["status"], _codes(retried)) == ("error", ["restore.aborted"])
+    assert retried["payload"] == {"direction": "abort", "to": aborted.to, "version": None}
+    assert "width = 22.5" in (world.root / PART).read_text(encoding="utf-8")
+
+
+def test_a_restore_retried_after_its_tag_was_deleted_still_names_its_version(world: World) -> None:
+    first, _, _ = _two_versions(world)
+    op_id = new_ulid()
+    restored = _ok(world.call("version.restore", {"version": "0.1.0", "op_id": op_id}))
+    git(world.root, "tag", "-d", "v0.1.0")
+
+    again = world.call("version.restore", {"version": "0.1.0", "op_id": op_id})
+
+    assert (
+        _ok(again) == restored == {"direction": "resume", "to": first["version_commit"], "version": "0.1.0"}
+    )
+
+
+def test_enospc_before_the_commit_point_is_an_error_with_published_false_and_no_tag(world: World) -> None:
+    with _fault("step5.objects", errno.ENOSPC, "No space left on device"):
+        result = world.save("the first bracket")
+
+    assert (result["status"], _codes(result)[0], result["payload"]) == (
+        "error",
+        "save.write_failed",
+        {"published": False},
+    )
+    assert git(world.root, "tag", "--list") == ""
+
+
+def test_eio_after_the_commit_point_is_published_and_a_retry_returns_the_same_tag_object(
+    world: World,
+) -> None:
+    op_id = new_ulid()
+    with _fault("step8.recorded", errno.EIO, "Input/output error"):
+        result = world.save("the first bracket", op_id)
+
+    assert (result["status"], _codes(result)[0], result["payload"]) == (
+        "error",
+        "save.write_failed",
+        {"published": True},
+    )
+    assert git(world.root, "tag", "--list") == "v0.1.0"
+    tag_object = git(world.root, "rev-parse", "refs/tags/v0.1.0")
+    retried = _ok(world.save("the first bracket", op_id))
+    assert (retried["version"], retried["tag_object"], retried["retried"], retried["published"]) == (
+        "0.1.0",
+        tag_object,
+        True,
+        True,
+    )
+    assert git(world.root, "tag", "--list") == "v0.1.0"
+
+
+def test_a_save_retried_after_its_tag_was_deleted_is_result_stale_and_makes_no_tag(world: World) -> None:
+    _, op_id, _ = _two_versions(world)
+    git(world.root, "tag", "-d", "v0.1.1")
+    head_before, refs = git(world.root, "rev-parse", "HEAD"), _refs(world)
+
+    result = world.save("a wider bracket", op_id)
+
+    assert (result["status"], _codes(result), result["payload"]) == (
+        "error",
+        ["save.result_stale"],
+        {"published": False},
+    )
+    assert git(world.root, "tag", "--list") == "v0.1.0"
+    assert (git(world.root, "rev-parse", "HEAD"), _refs(world)) == (head_before, refs)
+
+
+def test_a_save_under_a_restores_op_id_is_refused_before_any_tag(world: World) -> None:
+    _two_versions(world)
+    op_id = new_ulid()
+    _ok(world.call("version.restore", {"version": "0.1.0", "op_id": op_id}))
+    world.edit_part("width = 20.0", "width = 25.0")
+    tags, refs = git(world.root, "tag", "--list"), _refs(world)
+
+    result = world.save("a still wider bracket", op_id)
+
+    assert (result["status"], _codes(result), result["payload"]) == (
+        "error",
+        ["write.record_invalid"],
+        {"published": False},
+    )
+    assert (git(world.root, "tag", "--list"), _refs(world)) == (tags, refs)
+
+
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [
+        (f"{VERSION_DIR}machines/fdm.json", "version.snapshot_damaged"),
+        (f"{VERSION_DIR}entities/parameter/P-0001/width.json", "version.entities_damaged"),
+    ],
+    ids=["snapshot", "entity document"],
+)
+def test_a_diff_of_a_version_that_lost_a_file_its_manifest_names_is_damaged_never_equal(
+    world: World, path: str, code: str
+) -> None:
+    _two_versions(world)
+    drop_from_version(world.root, "v0.1.1", path)
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "0.1.1"})
+
+    assert (result["status"], _codes(result)) == ("error", [code])
+
+
+def test_an_op_id_past_128_bits_is_refused_at_op_id_before_the_body(world: World) -> None:
+    for tool, arguments in (
+        ("version.save", {"message": "a save"}),
+        ("version.restore", {"version": "0.1.0"}),
+    ):
+        result = world.call(tool, {**arguments, "op_id": "8" + "0" * 25})
+        assert (result["status"], _codes(result)) == ("error", ["chain.validation.argument_invalid"]), result
+        assert result["findings"][0]["argument"]["pointer"] == "/op_id", result
+
+
+def test_the_audit_digest_of_a_save_or_a_restore_leaves_the_op_id_out() -> None:
+    registry, _chain = build_chain(Inputs(), defined_flags=FLAGS, enabled_flags=())
+    listed = registry.view(Surface.mcp)
+    for tool, arguments in (
+        ("version.save", {"message": "a save"}),
+        ("version.restore", {"version": "0.1.0"}),
+    ):
+        key = listed[tool].idempotency_key
+        digests = {arguments_digest({**arguments, "op_id": new_ulid()}, key) for _ in range(2)}
+        assert len(digests) == 1, tool
+
+
+def test_version_list_past_its_cap_lists_the_newest_and_names_how_many_it_left_out(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_versions(world)
+    world.edit_part("width = 22.5", "width = 25.0")
+    _ok(world.save("a still wider bracket"))
+    monkeypatch.setattr(version_store, "LISTED_CAP", 2)
+
+    listed = world.call("version.list", {})
+
+    assert [each["version"] for each in _ok(listed)["versions"]] == ["0.1.1", "0.1.2"]
+    assert (_codes(listed), _ok(listed)["previous"]) == (["version.list_capped"], "0.1.2")

@@ -10,7 +10,10 @@
 1. **The op_id first [FI-8].** The folder must still hold the worktree it was opened in, found again under the lock
    (``project.stale_open``), and be where this worktree records the project (a copy is ``project.moved``). A stored
    result of the ``op_id`` is returned as it was stored, and nothing is touched: a retry after a lost reply, or
-   after a ``--resume`` or ``--abort`` finished the restore, gets that outcome. A stored result of another kind of
+   after a ``--resume`` or ``--abort`` finished the restore, gets that outcome. While ``<W>/intent`` still carries
+   the ``op_id``, as a kill after the result and before the intent's deletion leaves it, the retry is
+   ``write.interrupted`` instead, and nothing is touched: ``<W>/head`` isn't at T yet, and the intent blocks every
+   write until a replay finishes it. A stored result of another kind of
    call under the ``op_id``, a named save's included, is ``write.record_invalid``. An interrupted plan, this
    ``op_id``'s included, is ``write.interrupted``. An ``op_id`` whose ULID time is more than
    :data:`RESULT_MAX_AGE_DAYS` old, when results are pruned, is ``op.expired``: it can only be a retry whose result
@@ -192,7 +195,8 @@ def _retried(site: PlanSite, op_id: str) -> Replayed | Finding | None:
         return _not_a_restore(site, op_id, "named save") if isinstance(saved, SaveResultRecord) else stored
     if stored.kind != Kind.restore:
         return _not_a_restore(site, op_id, f"{stored.kind.value} call")
-    return stored_reply(site, stored)
+    reply = stored_reply(site, stored)  # write.interrupted while the intent still carries the op_id
+    return reply if isinstance(reply, Replayed) else reply.model_copy(update={"severity": Severity.error})
 
 
 def _not_a_restore(site: PlanSite, op_id: str, what: str) -> Finding:

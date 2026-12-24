@@ -23,7 +23,7 @@ Types of other contracts, drawn as stubs: [`store/manifest`](../store/manifest.m
 
 ### `VersionListPayload`
 
-What version.list returns: the project's saved versions in semver order, and previous, the mainline version the next save follows, or null before the first
+What version.list returns: the project's saved versions in semver order, at most its newest 10,000, and previous, the mainline version the next save follows, or null before the first
 
 | Field | Type | Required | Description |
 |---|---|---|---|

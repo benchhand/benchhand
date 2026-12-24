@@ -3,16 +3,31 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-from pydantic import ConfigDict, Field, StringConstraints
+from typing import Annotated, Literal
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 from ..store import pending_save_schema
 from ..process import check_result_schema
 
 
+class VersionSaveStopped(ContractModel):
+    """
+    A save that stopped, with the core's findings on the envelope: published is false when no version was made, before the commit point, and true when the version's tag is published and its settlement waits for the next open or benchhand write, which a retry with the same op_id finishes
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    published: bool
+    """
+    Whether the version's tag is published: false, no version was made; true, the version is saved and its settlement waits
+    """
+
+
 class VersionSaveInput(ContractModel):
     """
-    Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written
+    Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written
     """
 
     model_config = ConfigDict(
@@ -24,7 +39,7 @@ class VersionSaveInput(ContractModel):
     """
     What the version holds, in a line or a few: it goes into the manifest and the version commit's message
     """
-    op_id: Annotated[str, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")]
+    op_id: Annotated[str, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")]
     """
     A ULID you make for each new save; a retry with the same op_id returns the first reply
     """
@@ -40,9 +55,9 @@ class VersionSaveInput(ContractModel):
     """
 
 
-class VersionSavePayload(ContractModel):
+class VersionSaved(ContractModel):
     """
-    What version.save returns: the version and its tag, the tag object and the version commit, base, the commit the version follows in git, or null in an unborn repository, the disposition of the branch, worktree-file and index update, the save checks, the suggestion, and retried, true when the op_id found the reply of an earlier save
+    A version saved, or found again by its op_id: the version and its tag, the tag object and the version commit, base, the commit the version follows in git, or null in an unborn repository, the disposition of the branch, worktree-file and index update, the save checks, the suggestion, retried, true when the op_id found the reply of an earlier save, and published, always true
     """
 
     model_config = ConfigDict(
@@ -75,3 +90,14 @@ class VersionSavePayload(ContractModel):
     checks: list[check_result_schema.CheckResult]
     suggestion: pending_save_schema.SaveSuggestion
     retried: bool
+    published: Literal[True]
+    """
+    The version's tag is published: always true for a saved version
+    """
+
+
+class VersionSavePayload(RootModel[VersionSaved | VersionSaveStopped]):
+    root: VersionSaved | VersionSaveStopped
+    """
+    What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, and VersionSaveStopped on error, which says whether the version's tag is published
+    """

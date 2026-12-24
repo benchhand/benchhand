@@ -334,10 +334,15 @@ def _result(site: PlanSite, record: PendingSaveRecord, disposition: SaveDisposit
 
 
 def _write_result(site: PlanSite, record: PendingSaveRecord, disposition: SaveDisposition) -> None:
-    """Step 9 (a): create the result, create-only. One that is there already is the same reply, written by a run
-    that may have died before its B2, so B2 runs again."""
+    """Step 9 (a): create the result, create-only. One that is there already counts only when it is this save's
+    reply, of its ``op_id`` and its tag object, written by a run that may have died before its B2, so B2 runs again.
+    Any other, such as another call's reply under the same ``op_id``, raises ``ValueError``: crediting it would
+    give a retry another reply than this save's, so the record stays and the settlement is refused."""
     name = result_ref(site, record.op_id)
     if site.store.repo.references.get(name) is not None:
+        found = read_save_result(site, record.op_id)
+        if not isinstance(found, SaveResultRecord) or found.reply.tag_object != record.tag_object:
+            raise ValueError(f"{name} holds another reply than the save of {record.tag}")
         sync_ref(site.store, name)
         return
     data = _written(_result(site, record, disposition), "save-result", "save result", RESULT_CAP)

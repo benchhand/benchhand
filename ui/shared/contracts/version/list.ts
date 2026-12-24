@@ -6,7 +6,7 @@
  */
 export interface VersionListInput {}
 /**
- * What version.list returns: the project's saved versions in semver order, and previous, the mainline version the next save follows, or null before the first
+ * What version.list returns: the project's saved versions in semver order, at most its newest 10,000, and previous, the mainline version the next save follows, or null before the first
  */
 export interface VersionListPayload {
   /**

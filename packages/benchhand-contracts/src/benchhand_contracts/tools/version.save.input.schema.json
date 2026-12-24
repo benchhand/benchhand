@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.save.input.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/save.schema.json",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "title": "benchhand version.save arguments, provisional",
-  "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",
+  "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
@@ -25,7 +25,7 @@
     },
     "op_id": {
       "description": "A ULID you make for each new save; a retry with the same op_id returns the first reply",
-      "$ref": "#/$defs/store.intent.Ulid"
+      "$ref": "#/$defs/version.save.OperationId"
     },
     "version": {
       "description": "The version to save as, over the suggestion: a valid semver above the previous version",
@@ -40,15 +40,15 @@
     }
   ],
   "$defs": {
-    "store.intent.Ulid": {
-      "description": "A ULID, 26 characters of Crockford's base 32",
-      "type": "string",
-      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
-    },
     "store.manifest.ManifestSemver": {
       "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
       "type": "string",
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+    },
+    "version.save.OperationId": {
+      "description": "A ULID as benchhand makes one for each new call: 26 characters of Crockford's base 32 whose first is at most 7, so its value fits in 128 bits, the ID a save or a restore takes. Make it at the call: a restore refuses an op_id made more than 30 days ago with no stored reply as op.expired",
+      "type": "string",
+      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
     }
   }
 }

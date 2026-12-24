@@ -45,6 +45,7 @@ producers must add their reads to the taken-name check before they are enabled."
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
@@ -54,7 +55,9 @@ import pygit2
 from benchhand_contracts.models.store.manifest_schema import LineEdge, VersionManifest
 from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
 from benchhand_contracts.validation import violations
+from pydantic import JsonValue
 
+from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.project.manifest import ENTITIES_DIR, MANIFEST_FILE, PreviousVersion
 from benchhand_core.project.refs import TAG_MESSAGE_CAP, TAG_OBJECT_CAP
 from benchhand_core.project.suggest import DOCUMENT_CAP_BYTES, Baseline, semver_core
@@ -382,15 +385,27 @@ def _json(data: bytes) -> Any:
 
 def baseline_of(repo: pygit2.Repository, tag: VersionTag) -> tuple[Baseline, PreviousVersion] | None:
     """The suggester's baseline and the manifest's line edge of the version ``tag``, read bounded from its tree in
-    the folder its manifest was read in; None when its tree isn't what a save writes."""
+    the folder its manifest was read in; None when its tree isn't what a save writes, its entity documents' hashes
+    included: a document missing, added or changed since the save gives another ``entities_sha256`` than the
+    manifest's, so it never reads as an entity removed, added or changed."""
     manifest = None if not tag.owned or tag.commit is None else read_manifest(repo, tag.commit, tag.folder)
     if manifest is None or tag.commit is None:
         return None
     documents = _documents(repo, tag.commit, tag.folder)
-    if documents is None:
+    if documents is None or _entities_sha256(documents) != manifest.entities_sha256:
         return None
     edge = LineEdge(version=manifest.version, version_commit=str(tag.commit))
     return Baseline.of(manifest, documents), PreviousVersion(edge, manifest.parts)
+
+
+def _entities_sha256(documents: dict[str, bytes]) -> str:
+    """The manifest's ``entities_sha256`` of ``documents``, by their paths in the version tree: the sha256 of the
+    RFC 8785 bytes of each document's sha256 by its path below the entities folder, as the save derives it."""
+    digests: dict[str, JsonValue] = {
+        path.removeprefix(f"{ENTITIES_DIR}/"): hashlib.sha256(data).hexdigest()
+        for path, data in documents.items()
+    }
+    return canonical_sha256(digests)
 
 
 def _documents(repo: pygit2.Repository, commit: pygit2.Oid, project_path: str) -> dict[str, bytes] | None:

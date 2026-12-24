@@ -40,7 +40,7 @@
       ]
     },
     {
-      "schema_id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
+      "schema_id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSaved",
       "valid": [
         {
           "version": "0.1.1",
@@ -65,7 +65,8 @@
               }
             ]
           },
-          "retried": false
+          "retried": false,
+          "published": true
         }
       ],
       "invalid": [
@@ -95,7 +96,8 @@
                 }
               ]
             },
-            "retried": false
+            "retried": false,
+            "published": true
           }
         },
         {
@@ -126,6 +128,7 @@
               ]
             },
             "retried": false,
+            "published": true,
             "x-conformance-unknown": true
           }
         },
@@ -156,7 +159,53 @@
                 }
               ]
             },
-            "retried": false
+            "retried": false,
+            "published": true
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSaveStopped",
+      "valid": [
+        {
+          "published": false
+        },
+        {
+          "published": true
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/published",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "published": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/published",
+          "instance": {
+            "published": "not-a-boolean"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "published": true,
+            "x-conformance-unknown": true
           }
         }
       ]

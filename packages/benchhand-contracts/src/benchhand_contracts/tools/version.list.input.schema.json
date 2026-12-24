@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.list.input.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.1.1",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/list.schema.json",
-    "version": "0.1.0"
+    "version": "0.1.1"
   },
   "title": "benchhand version.list arguments, provisional",
   "description": "Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload",
