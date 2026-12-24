@@ -234,7 +234,6 @@ class _Build(_Parts):
         found: dict[str, Any] = {
             **self._joint_of(f"{JOINT}{named}"),
             "child": "unresolved" if facts is None else facts.joint_children.get(named),
-            "parent": "unresolved" if facts is None else facts.joint_parents.get(named),
         }
         step = self._steps.get(ident)
         if step is None or step.operation.names_unit:

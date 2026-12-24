@@ -168,6 +168,33 @@ def test_a_joining_install_through_a_joint_that_is_not_at_the_base_is_refused(tm
     assert _refusals(root) == [("migrate.sub_build_joint_end", "/operations/10", ARM_STEP)]
 
 
+def test_a_joining_install_through_a_joint_with_a_parent_inside_the_unit_keeps_the_validators_text(
+    tmp_path: Path,
+) -> None:
+    """J-001's child is the base, so the "no base child" advice would send the user back to it: the refusal keeps the
+    validator's own text, which names the parent, and its remedy."""
+    root = _unit_project(tmp_path, {**FASTEN, "verify_joint": "J-001"})
+    _edit(root, "assembly.yaml", lambda doc: doc["joints"][0].update(parent="LMP-0003"))  # a member of the arm
+    result = migrate(root)
+    assert result.status == MigrationStatus.refused
+    [refusal] = [f for f in result.refusals if f.code.startswith("migrate.")]
+    assert (refusal.code, refusal.pointer, refusal.subject) == (
+        "migrate.sub_build_joint_end",
+        "/operations/10",
+        ARM_STEP,
+    )
+    assert refusal.message == (
+        f"the step {ARM_STEP} joins a unit: the joint the step verifies has a member of its own unit as its "
+        "receiver end"
+    )
+    assert refusal.action == (
+        "Name as the joint's parent an occurrence outside the unit, on the side that receives it. Edit the joint in "
+        "the joints of assembly.yaml. Then migrate again."
+    )
+    assert "no joint" not in refusal.message
+    assert "assembly.sub_build_joint_end" in [f.code for f in result.remaining]
+
+
 def test_a_joining_install_through_a_joint_whose_child_is_the_base_migrates_clean(tmp_path: Path) -> None:
     root = _unit_project(tmp_path, {**FASTEN, "verify_joint": "J-001"})  # J-001's child is LMP-0002, the base
     result = migrate(root)

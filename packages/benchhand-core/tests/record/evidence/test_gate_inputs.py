@@ -27,7 +27,7 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 
 from ..test_existing_parts import MOUNT, edit, with_mount
-from .test_assembly_evidence import ACCESS, ORDER, PLACE, _add_steps, _assessed, _entries, _grow, _step
+from .test_assembly_evidence import ACCESS, LEVELS, ORDER, PLACE, _add_steps, _assessed, _entries, _grow, _step
 from .test_evidence import ledger_entry, write_ledger
 from .test_item_subjects import _write_bytes
 
@@ -455,6 +455,51 @@ def test_an_axis_only_edit_to_the_joint_a_fasten_verifies_stales_its_access_evid
     assert _assessed(root)[ident] == ("pass", ["EV-001 geometrically_manufacturable pass"])
     edit(root, "assembly.yaml", _joint_field("J-005", axis=[1, 0, 0]))
     assert _assessed(root)[ident] == ("stale", ["EV-001 relied on geometry that changed"])
+
+
+# The access fingerprints of tighten_cap verifying J-005, as origin/main (319cc5aaa) computes them on the lamp-arm
+# record with `_verified_fasten`. A fix of an order rule that read a joint's parent must not move them: an old
+# qualified access pass stays a pass (FR-028, spec 007).
+ACCESS_FINGERPRINTS_BEFORE_THE_JOINT_PARENT_RULE = {
+    "use_case": "6870640420413b8c96a65106baf041cea73e6d095b4cad7664cb5c583508aead",
+    "load": "ce135910659c159a3a0ccc25b8f51cab9ba29f26d24d7fd95b27eedb31331768",
+    "environment": "8a7c5363fcb28e05f9496e9b111a5243d02529879a7de1c370c1cc8a104df90a",
+    "material": "83274e78862226a7db9dbf4ed0d775f0190c58ad7dbf239ae6929e972068d2d1",
+    "condition": "1715cc16146b54c39a9e5eace28073e19eef755ee9e0ccf1c16b787ce974611a",
+    "process": "e707f4c399e888c172f03149d58810bc01a5a4d7f1dcab7cb6227b22169fdb8e",
+    "route": "1939466760ac4f9ebc530bf41d2dded524727065abd8565d99c9bc30c8839da5",
+    "capability": "48b50bfe9e3d74841a46e5496e93c5288154024bc28e7e9d278af65f859b8202",
+    "setup": "0d06b07bc64fbfb677e751a2a3509c76071758d2c321b7de5b45c92557a6cdf9",
+    "orientation": "71a5f3ede8919f5ad83ab8abce7225c364ecdb8f87ee7921a883f8d4fe84b12a",
+    "finish": "6c8e7e893a0517ac61ed2cb0e60ccdfd88ec60dd6528f9db682588b4486a9d35",
+    "geometry": "2d7acd89d40e34b518944b1ba05de0d754bd561824cf3ccda26dfbcdac0cfaa9",
+    "interface": "ffb5a1b8d62f0ee578438d5816538a39611140edc13071b53c81f326bde9e886",
+    "criterion": "5f80eadd06e0df00d2450ac89055adce79c8ee0db6b1b58138095f513d1b4a40",
+    "source": "8484303f9fc3f845fc1328cda8b8b4870dcc74e7e6cfe2a95b811edfcf4b4fa7",
+}
+
+
+def test_a_qualified_access_pass_stamped_before_the_joint_parent_rule_still_passes(
+    built: tuple[Path, str],
+) -> None:
+    """The unit-joint parent rule is an order rule: the joint's parent is no input of the access check, so the
+    ledger pass that origin/main stamped on a verified fasten stays `pass`, not `stale`."""
+    root, sha = built
+    edit(root, "assembly.yaml", _verified_fasten)
+    write_ledger(
+        root,
+        ledger_entry(
+            root,
+            sha,
+            id="EV-001",
+            obligation=f"{ACCESS}@{TIGHTEN_CAP}",
+            subject={"assembly_operation": "tighten_cap"},
+            level=LEVELS[ACCESS],
+            configuration={"version": "v1", "manifest_sha256": sha},
+            fingerprints=ACCESS_FINGERPRINTS_BEFORE_THE_JOINT_PARENT_RULE,
+        ),
+    )
+    assert _assessed(root)[f"{ACCESS}@{TIGHTEN_CAP}"] == ("pass", ["EV-001 geometrically_manufacturable pass"])
 
 
 def test_an_edit_to_a_joint_no_step_verifies_leaves_the_order_and_access_evidence_fresh(

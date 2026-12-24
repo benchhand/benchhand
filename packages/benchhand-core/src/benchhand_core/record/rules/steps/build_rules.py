@@ -53,6 +53,9 @@ SUB_BUILD_PART_KIND = "assembly.sub_build_part_kind"
 
 
 SUB_BUILD_JOINT_END = "assembly.sub_build_joint_end"
+# The text of the one `SUB_BUILD_JOINT_END` problem whose joint has the right child but a parent inside the unit: the
+# legacy migration keeps it, as the "no base child" advice it gives the other problems of the code would be wrong.
+UNIT_JOINT_PARENT_INSIDE = "the joint the step verifies has a member of its own unit as its receiver end"
 
 
 SUB_BUILD_BASE_ABSENT = "assembly.sub_build_base_absent"
@@ -489,7 +492,7 @@ def _unit_joint_parent(joint: str, unit: Build, facts: BuildFacts) -> list[Probl
     return [
         Problem(
             SUB_BUILD_JOINT_END,
-            "the joint the step verifies has a member of its own unit as its receiver end",
+            UNIT_JOINT_PARENT_INSIDE,
             "the unit is joined to one of its own members, so the joint holds nothing of the unit to its receiver",
             "name as the joint's parent an occurrence outside the unit, on the side that receives it",
         )

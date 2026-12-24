@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterable
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error
+from benchhand_core.record.rules.steps.build_rules import UNIT_JOINT_PARENT_INSIDE
 
 _ASSEMBLY = documents.legacy(documents.ASSEMBLY.path)
 
@@ -47,6 +48,18 @@ def _place_interface_end(finding: Finding) -> Finding:
 
 def _sub_build_joint_end(finding: Finding) -> Finding:
     step = finding.subject or finding.pointer or "(unnamed)"
+    if finding.message == UNIT_JOINT_PARENT_INSIDE:
+        remedy = finding.action or ""
+        # the joint has the base as its child already: the validator's own text names the parent as the fault
+        return error(
+            "migrate.sub_build_joint_end",
+            _ASSEMBLY,
+            f"the step {step} joins a unit: {finding.message}",
+            pointer=finding.pointer,
+            subject=finding.subject,
+            action=f"{remedy[:1].upper()}{remedy[1:].rstrip('.')}. Edit the joint in the joints of assembly.yaml. "
+            "Then migrate again.",
+        )
     return error(
         "migrate.sub_build_joint_end",
         _ASSEMBLY,
