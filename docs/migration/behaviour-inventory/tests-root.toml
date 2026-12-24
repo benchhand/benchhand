@@ -663,7 +663,7 @@ reason = "tools/storage_run --collect gate; object store dropped (M5.2 ports tes
 [[module]]
 path = "tests/test_hook_stages.py"
 disposition = "keep"
-reason = "git hook tooling: a push runs no fixer, and the hygiene hooks scan every package (bhn-wt9p3)"
+reason = "git hook tooling: the stages each hook runs at (a push runs no fixer), and the push hook scans every package (bhn-wt9p3)"
 
 [[module]]
 path = "tests/test_taskfile_inline_values.py"

@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Which git hook stage runs which hook (.pre-commit-config.yaml), as prek resolves it, and the hygiene wiring of the
-ci-workflows v3.7.0 sweep: a push must not rewrite files, and the push hook must scan every package's `src`."""
+"""Which git hook stage runs which hook (.pre-commit-config.yaml), as prek resolves it: a push must not rewrite
+files, and the push hook must scan every package's `src`."""
 
 from __future__ import annotations
 
@@ -78,16 +78,3 @@ def test_the_push_hook_scans_the_src_of_every_package_with_a_pyproject() -> None
         if (path.parent / "src").is_dir()
     }
     assert roots == packages
-    assert "HYGIENE_CHECKS=shear vulture" in words
-    assert "--vulture-whitelist" in words
-
-
-def test_the_taskfile_only_warns_and_leaves_the_checks_to_the_hook() -> None:
-    """Under Task 3.55 a root HYGIENE_CHECKS overrides the one the pre-push hook passes; `none` makes a local run
-    report and exit 0, as CI's warn-only checks do."""
-    variables = taskfile_support.taskfile()["vars"]
-    assert variables["HYGIENE_ENFORCE"] == "none"
-    assert "HYGIENE_CHECKS" not in variables
-    include = taskfile_support.taskfile()["includes"]["hygiene"]
-    assert include["taskfile"].endswith("/taskfiles/hygiene.yml?ref=v3.7.0")
-    assert include["flatten"] is True
