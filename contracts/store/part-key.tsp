@@ -154,7 +154,7 @@ scalar PluginVersion extends string;
       fdm: #{ enclosure: "none" },
     },
     machine: #{ process: "fdm", build_volume_mm: #[325, 320, 325] },
-    runtime_key: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+    runtime_key: "00000000000000000000000000000000000000000000000000000000000000b2",
     processes: #{ fdm: "0.1.0" },
     benchhand_version: "0.9.0",
   }
