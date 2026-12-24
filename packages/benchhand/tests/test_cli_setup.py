@@ -605,7 +605,9 @@ def test_setup_without_consent_on_a_host_without_uv_shows_one_manual_uv_install_
         ["setup.consent_missing"],
     )
     steps = [step for step in envelope["payload"]["steps"] if step["id"] == env_steps.UV_STEP]
-    assert [(step["id"], step["kind"], step["state"]) for step in steps] == [("uv.install", "manual", "planned")]
+    assert [(step["id"], step["kind"], step["state"]) for step in steps] == [
+        ("uv.install", "manual", "planned")
+    ]
 
 
 def test_the_uv_install_step_gives_installation_guidance(
@@ -627,6 +629,7 @@ def test_setup_on_a_host_without_uv_writes_nothing_and_raises_no_traceback(
 
     result = run(make_edge, ["setup", "--json"])
 
+    # The plan goes to stderr with --json, and the output holds both streams.
     assert result.exception is None or isinstance(result.exception, SystemExit)
-    assert "Traceback" not in result.output  # the plan goes to stderr with --json, so this covers both streams
+    assert "Traceback" not in result.output
     assert snapshot(tmp_path) == before  # not even the managed files of the old layout's storage step
