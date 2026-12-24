@@ -16,10 +16,15 @@ The working directory never binds while the client's roots may still come: :clas
 once ``roots_state`` leaves ``pending``, at the latest at one discovery deadline, ``server.roots_discovery_timeout_s``
 after the client's ``initialized`` (on 2026-07-28, after its first request). A tool call waits for that state, never
 past the deadline, so it never binds the working directory ahead of a root. Two roots that hold a record, neither
-the working directory, bind nothing: ``project.open`` names the project then. Only ``file:`` roots count. A
-candidate holds a record when its ``benchhand.toml``, with links resolved, is a regular file inside the resolved
-folder (FR-055, ``resolve_server_project``); that file isn't read. A root selects the project folder and nothing
-else: no client value sets a named root (FR-018).
+the working directory, bind nothing: ``project.open`` names the project then. Only ``file:`` roots of this host
+count, with no authority or ``localhost`` (:func:`file_root`). A candidate holds a record when its
+``benchhand.toml``, with links resolved, is a regular file inside the resolved folder (FR-055,
+``resolve_server_project``); that file isn't read. A root selects the project folder and nothing else: no client
+value sets a named root (FR-018).
+
+A binding the discovery makes while a ``project.open`` of another folder holds the session waits for that open
+(``ServerSession.offer``): the open has started writing its folder, so it binds, and the root binds only if it
+doesn't.
 
 The roots are asked outside any tool call: one ``roots/list`` after ``initialized`` when the client advertised
 ``roots``, and again on ``notifications/roots/list_changed`` while nothing is bound (FR-009). The 2026-07-28
@@ -38,9 +43,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import unquote, urlsplit
 
 import anyio
-from benchhand_core.middleware import BindRefused, BoundProject, ServerSession
+from benchhand_core.middleware import BoundProject, ServerSession
 from mcp_types import ClientCapabilities, ListRootsRequest
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel
@@ -53,6 +59,7 @@ __all__ = [
     "RootsDiscovery",
     "RootsState",
     "chosen_root",
+    "file_root",
 ]
 
 SANDBOX_STATE = "codex/sandbox-state"
@@ -121,23 +128,40 @@ class _Ambiguous:
 AMBIGUOUS = _Ambiguous()
 
 
-def _file_root(uri: str) -> Path | None:
-    """The folder of a ``file:`` root URI, or None for another scheme or a URI that names no absolute path."""
-    if not uri.startswith("file:"):
-        return None
+LOCAL_AUTHORITIES = frozenset({"", "localhost"})
+"""The authorities of a ``file:`` URI that name this host (RFC 8089): none, or ``localhost``."""
+
+
+def file_root(uri: str) -> Path | None:
+    """The local folder a ``file:`` root URI names, parsed here rather than by ``Path.from_uri``, which Python 3.12
+    lacks and which 3.13 reads ``file://host/a`` as ``//host/a``, a path POSIX resolves to ``/host/a``. None for
+    another scheme; an authority other than none or ``localhost``, which names another host; a query or fragment;
+    or a path that isn't absolute, starts with ``//``, doesn't decode as UTF-8 or holds a NUL."""
     try:
-        return Path.from_uri(uri)
-    except ValueError:
+        parts = urlsplit(uri)
+        if parts.scheme.lower() != "file" or parts.netloc.lower() not in LOCAL_AUTHORITIES:
+            return None
+        path = unquote(parts.path, errors="strict")
+    except (ValueError, UnicodeDecodeError):
         return None
+    if parts.query or parts.fragment or not path.startswith("/") or path.startswith("//") or "\0" in path:
+        return None
+    return Path(path)
+
+
+def _project_of(uri: str) -> Path | None:
+    """The project folder the root ``uri`` names, or None when it names no local folder that holds a record."""
+    folder = file_root(uri)
+    return None if folder is None else resolve_server_project(folder, folder)
 
 
 def chosen_root(uris: Iterable[str], working_directory: Path | None) -> Path | _Ambiguous | None:
     """The client root that binds (FR-026, step 2): the one ``file:`` root that holds a record, or, when several
-    do, the one equal to the working directory; ``AMBIGUOUS`` when several do and none is; None when none does."""
+    do, the one equal to the working directory; ``AMBIGUOUS`` when several do and none is; None when none does. A
+    root that names no local folder (:func:`file_root`) counts as one that holds no record."""
     found: dict[Path, None] = {}
     for uri in uris:
-        folder = _file_root(uri)
-        project = None if folder is None else resolve_server_project(folder, folder)
+        project = _project_of(uri)
         if project is not None:
             found[project] = None
     if len(found) <= 1:
@@ -238,10 +262,6 @@ class RootsDiscovery:
             self._bind(folder, "working_directory")
 
     def _bind(self, folder: Path, source: str) -> None:
-        """Bind ``folder`` when nothing is bound; a session already bound keeps its project (FR-028)."""
-        if self._session.binding() is not None:
-            return
-        try:
-            self._session.bind(folder, self._recorded(folder), source=source)
-        except BindRefused:
-            return
+        """Bind ``folder`` when nothing is bound; a session already bound keeps its project (FR-028). While a
+        ``project.open`` of another folder holds the session, the binding waits for it (``ServerSession.offer``)."""
+        self._session.offer(folder, self._recorded, source)

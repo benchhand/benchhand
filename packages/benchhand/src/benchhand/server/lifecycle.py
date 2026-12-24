@@ -10,7 +10,8 @@ a client's cancel, which only drops one call's response (FR-020). At ``T`` the s
 ``benchhand_core.jobs.process``), derived, not a setting. Then:
 
 1. **At ``T``** intake stops: no call is admitted, and the job thread's queue closes, so a queued job operation never
-   starts (its call gets the ``shutting-down`` refusal).
+   starts (its call gets the ``shutting-down`` refusal). Neither waits: not on a job service still opening, which
+   may wait on the project lock, nor on a running operation. The job service stays open until cleanup.
 2. **Until ``T`` plus the grace** the shutdown waits on the in-flight counter. It never joins a call's worker thread.
 3. **At ``T`` plus the grace** one stderr line goes out per call still running, naming only its tool, and cleanup
    starts: the job service's close (spec 004) and the provider hosts' close (spec 010), each on a thread of its own.
@@ -58,7 +59,7 @@ class Lifecycle:
     """The server's shutdown state (data-model.md, ``shutting_down``, ``exit_deadline``, ``in_flight``) and the
     thread that runs it. ``cleanup`` are the named steps of step 3, each run on a thread of its own; ``exit`` ends the
     process, ``os._exit`` for ``benchhand mcp``. With no ``exit``, shutdown ends once cleanup did and the server
-    returns, as an in-process server does."""
+    returns, as an in-process server does. ``clock`` gives the monotonic instants the deadlines are counted in."""
 
     def __init__(
         self,
@@ -67,13 +68,13 @@ class Lifecycle:
         *,
         stop_intake: Callable[[], None] | None = None,
         exit: Callable[[int], None] | None = None,  # noqa: A002 - the name the process exit goes by
-        diagnostics: TextIO | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._grace_s = grace_s
+        self._clock = clock
         self._cleanup = tuple(cleanup)
         self._stop_intake = stop_intake
         self._exit = exit
-        self._diagnostics = diagnostics
         self._events: queue.SimpleQueue[_End] = queue.SimpleQueue()
         self._lock = threading.Lock()
         self._numbers = count()
@@ -121,12 +122,12 @@ class Lifecycle:
 
     def _run(self) -> None:
         self._events.get()  # the first end signal, of either kind, is T
-        began = time.monotonic()
+        began = self._clock()
         self.exit_deadline = began + self._grace_s + STOP_ALLOWANCE_S
         with self._lock:
             self._stopped = True
         if self._stop_intake is not None:
-            self._stop_intake()
+            self._guarded("intake", self._stop_intake)
         self._until(began + self._grace_s, self._idle)
         self._report_abandoned()
         steps = [
@@ -148,7 +149,7 @@ class Lifecycle:
         """Wait until ``done`` holds or ``instant`` passes; a second signal moves the exit deadline, and ``instant``,
         to now."""
         while not done():
-            left = instant - time.monotonic()
+            left = instant - self._clock()
             if left <= 0:
                 return
             try:
@@ -156,7 +157,7 @@ class Lifecycle:
             except queue.Empty:
                 continue
             if event is _End.signal:
-                self.exit_deadline = time.monotonic()
+                self.exit_deadline = self._clock()
                 return
 
     def _guarded(self, name: str, step: Callable[[], None]) -> None:
@@ -169,7 +170,7 @@ class Lifecycle:
 
     def _say(self, text: str) -> None:
         """Write ``text`` to stderr on a thread the exit doesn't wait for, so a stderr nobody reads can't hold it."""
-        stream = self._diagnostics or sys.stderr
+        stream = sys.stderr
         threading.Thread(
             target=_write, args=(stream, text), name=f"{THREAD_NAME}-stderr", daemon=True
         ).start()

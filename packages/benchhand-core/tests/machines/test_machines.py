@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -81,6 +82,9 @@ class SessionSlot:
 
     def accepts(self, folder: Path) -> bool:
         return self.current.accepts(folder)
+
+    def reserved(self, folder: Path) -> AbstractContextManager[None]:
+        return self.current.reserved(folder)
 
     @property
     def v8_layout(self) -> bool:

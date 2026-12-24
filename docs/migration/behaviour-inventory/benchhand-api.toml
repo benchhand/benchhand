@@ -13,3 +13,9 @@ path = "packages/benchhand/tests/api/test_server_build.py"
 disposition = "port"
 bead = "M5.7g"
 reason = "new v8 test module, which turns kernel-tools on in a copy of flags.yaml: model.build, jobs.status and jobs.result through benchhand mcp's own job service and provider host, and the version an open after a restart builds once (bhn-ni4ib.8); the flags.yaml edit changes to flags.json"
+
+[[module]]
+path = "packages/benchhand/tests/api/test_server_lifecycle.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "new v8 test module, which turns kernel-tools on through test_server_build's copy of flags.yaml: benchhand mcp's shutdown on each end signal with a provider in a kernel request and its helper, a forced stop whose cleanup holds, and the restart that credits nothing of its job (bhn-q4i2r); the flags.yaml edit changes to flags.json"

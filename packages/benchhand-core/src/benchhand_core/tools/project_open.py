@@ -7,6 +7,9 @@
 Without ``folder`` it opens the session's bound project, or reports that none is bound. With ``folder`` it opens
 that folder and binds the session to it when none is bound. A session holds one project: a folder other than the
 bound one is refused with ``project.session_bound`` before anything is opened, and the session keeps its project.
+The open holds the session's first binding for its folder from before its first write until it has bound
+(``ProjectSession.reserved``): a root the server's discovery binds meanwhile waits for it, and a folder that bound
+before the hold refuses the open with ``project.session_bound``, nothing written (spec 014, FR-026).
 
 :func:`~benchhand_core.project.open.open_project` does the opening. A refusal it gives with a call that goes on,
 ``project.not_found``'s ``init``, ``git.enclosing_repo``'s ``adopt_repository``, and the plain open of
@@ -148,13 +151,15 @@ def project_open_body(
         folder = _folder(arguments, session, bound, read_only=read_only)
         if isinstance(folder, Envelope):
             return folder
-        opened = open_project(
-            folder, init=bool(arguments.init), adopt_repository=bool(arguments.adopt_repository)
-        )
+        try:
+            with session.reserved(folder):
+                opened = _opened(arguments, session, bound, folder)
+        except BindRefused:
+            return _session_bound(_BOUND_MESSAGE)
         if isinstance(opened, Refused):
             call.refused_folder = folder
             return _refused(opened)
-        binding = _bind(session, bound, folder, BoundProject(opened.project_id, opened.worktree_id))
+        opened, binding = opened
         if isinstance(binding, Envelope):
             return binding
         if opened.queued:
@@ -162,6 +167,19 @@ def project_open_body(
         return _payload(binding, opened, read_only=read_only)
 
     return body
+
+
+def _opened(
+    arguments: ProjectOpenInput, session: ProjectSession, bound: ProjectBinding | None, folder: Path
+) -> Refused | tuple[Opened, ProjectBinding | Envelope]:
+    """Open ``folder`` and bind the session to it, while the session holds its first binding for ``folder``: the
+    refusal of the open, or what it opened and the binding, or the envelope of a session that takes no binding."""
+    opened = open_project(
+        folder, init=bool(arguments.init), adopt_repository=bool(arguments.adopt_repository)
+    )
+    if isinstance(opened, Refused):
+        return opened
+    return opened, _bind(session, bound, folder, BoundProject(opened.project_id, opened.worktree_id))
 
 
 def _bind(

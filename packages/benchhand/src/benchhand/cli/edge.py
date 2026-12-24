@@ -693,7 +693,7 @@ def resolve_server_project(given: Path | None, cwd: Path) -> Path | None:
         folder = (cwd / given if given is not None else cwd).resolve()
         marker = (folder / PROJECT_FILE).resolve()
         return folder if marker.is_relative_to(folder) and marker.is_file() else None
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):  # ValueError: a path that holds a NUL
         return None
 
 

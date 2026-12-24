@@ -610,7 +610,7 @@ packages/benchhand/tests/api/test_provider_cli.py::test_mount_a_listed_provider_
 packages/benchhand/tests/api/test_provider_cli.py::test_mount_a_read_entry_is_in_help_with_its_summary_and_runs_through_chain_call_on_the_cli_surface  # 1.7 s slowest of 1 case
 packages/benchhand/tests/api/test_provider_cli.py::test_mount_a_uv_providers_read_entry_builds_its_environment_and_runs_while_its_admin_entry_stays_refused  # 1.8 s slowest of 1 case
 packages/benchhand/tests/api/test_provider_cli.py::test_mount_the_exit_code_comes_from_the_shared_table  # 1.6 s slowest of 5 cases
-packages/benchhand/tests/api/test_server_lifecycle.py  # 20 s slowest: each test runs benchhand mcp and a provider as processes, and SC-005 waits 15 s; needed for FR-006, no faster form, heavy tier
+packages/benchhand/tests/api/test_server_lifecycle.py  # 19 s slowest, the forced stop and its restart: each test runs benchhand mcp, a provider and its helper as processes; needed for FR-006, no faster form, heavy tier
 packages/benchhand/tests/server/test_job_thread.py::test_operations_from_max_in_flight_worker_threads_at_once_all_answer  # 1.1 s slowest of 1 case
 packages/benchhand/tests/test_cli_config.py::test_record_migrate_validates_its_copy_with_the_run_limits  # 1.2 s slowest of 1 case
 packages/benchhand/tests/test_cli_debug_call.py::test_debug_arguments_secret_absent  # 1.9 s slowest of 1 case

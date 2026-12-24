@@ -58,12 +58,18 @@ CLOSE_WAIT_S = 30.0
 
 class SessionJobs:
     """The job service of the session's bound project, on its job thread, opened by ``open_service`` on the first
-    operation that finds a project bound."""
+    operation that finds a project bound.
+
+    Two locks: ``_state`` guards the thread and the closed flag, and is never held while anything waits, so
+    ``stop_intake`` at the first end signal never waits for the service's open, which may wait on the project lock
+    (research R11); ``_opening`` lets one operation open the service at a time, and ``close`` waits for it, so a
+    service opened while shutdown began is still closed."""
 
     def __init__(self, session: ProjectSession, open_service: Callable[[Path], JobService]) -> None:
         self._session = session
         self._open_service = open_service
-        self._lock = threading.Lock()
+        self._state = threading.Lock()
+        self._opening = threading.Lock()
         self._thread: JobThread | None = None
         self._closed = False
 
@@ -74,34 +80,52 @@ class SessionJobs:
         binding = self._session.binding()
         if binding is None:
             raise JobServiceUnavailable("no project is bound, so no job service runs")
-        with self._lock:
+        found = self._started()
+        if found is not None:
+            return found
+        with self._opening:
+            found = self._started()
+            if found is not None:
+                return found
+            root = binding.root
+            try:
+                thread = JobThread.start(lambda: self._open_service(root))
+            except Exception as failure:  # noqa: BLE001 - any failure to open leaves the run without jobs
+                log.warning("the job service of the bound project didn't open: %s", type(failure).__name__)
+                raise JobServiceUnavailable("the job service of the bound project didn't open") from None
+            with self._state:
+                self._thread = thread
+                closed = self._closed
+            if closed:
+                # shutdown began during the open: the operation never runs, and close closes the service
+                thread.stop_intake()
+                raise JobServiceShuttingDown("the job service is shutting down")
+            return thread
+
+    def _started(self) -> JobThread | None:
+        """The job thread, once one started; raises ``JobServiceShuttingDown`` once shutdown began."""
+        with self._state:
             if self._closed:
                 raise JobServiceShuttingDown("the job service is shutting down")
-            if self._thread is None:
-                root = binding.root
-                try:
-                    self._thread = JobThread.start(lambda: self._open_service(root))
-                except Exception as failure:  # noqa: BLE001 - any failure to open leaves the run without jobs
-                    log.warning(
-                        "the job service of the bound project didn't open: %s", type(failure).__name__
-                    )
-                    raise JobServiceUnavailable("the job service of the bound project didn't open") from None
             return self._thread
 
     def stop_intake(self) -> None:
-        """Close the job thread's queue at the first end signal, without waiting: an operation not yet started is
-        refused as ``shutting-down``, and one that finds no thread is refused too (research R11)."""
-        with self._lock:
+        """Close the job thread's queue at the first end signal, without waiting, the service's open included: an
+        operation not yet started is refused as ``shutting-down``, and so is one that finds no thread or whose open
+        ends after this (research R11). The service stays open until ``close``."""
+        with self._state:
             self._closed = True
             thread = self._thread
         if thread is not None:
-            thread.close()
+            thread.stop_intake()
 
     def close(self) -> None:
-        """Close the job thread, if one started, and wait for the service's close."""
-        with self._lock:
+        """Close the job thread, once an open in progress ended, if one started, and wait for the service's close."""
+        with self._state:
             self._closed = True
-            thread, self._thread = self._thread, None
+        with self._opening:
+            with self._state:
+                thread, self._thread = self._thread, None
         if thread is not None:
             thread.close().result(CLOSE_WAIT_S)
 

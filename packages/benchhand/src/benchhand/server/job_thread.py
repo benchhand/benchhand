@@ -9,9 +9,10 @@ The thread opens the service, so the journal's SQLite connection is opened there
 first out. ``run`` hands an operation to the thread and returns its answer to the calling worker, so a connection
 is never used outside the thread that opened it, whichever worker thread a call runs on.
 
-At the first end signal, ``close`` closes the queue. An operation not yet started is never taken: its ``run``
+At the first end signal, ``stop_intake`` closes the queue. An operation not yet started is never taken: its ``run``
 raises ``JobServiceShuttingDown``, the ``shutting-down`` outcome. The operation running, if any, finishes; an active
-``jobs.cancel`` can take spec 004's whole stop allowance. The service's close is the last item the thread takes.
+``jobs.cancel`` can take spec 004's whole stop allowance. The service stays open until ``close``, at the shutdown's
+cleanup, after the grace: the service's close is the last item the thread takes.
 
 The thread holds no tool body: it runs whatever operation it is given, and the ``jobs.*`` bodies are bound in
 ``benchhand_core.tools.wiring``."""
@@ -46,7 +47,10 @@ class JobThread:
         self._open_service = open_service
         self._changed = threading.Condition()
         self._queue: deque[_Operation] = deque()
+        self._intake_closed = False
+        """Whether the queue takes no more operations, from the first end signal on."""
         self._closed = False
+        """Whether the thread closes the service once the operation running, if any, is done."""
         self._opened: Future[None] = Future()
         self._service_closed: Future[None] = Future()
         self._thread = threading.Thread(target=self._serve, name=THREAD_NAME, daemon=True)
@@ -78,23 +82,31 @@ class JobThread:
             raise RuntimeError("a job operation can't wait on the job thread")
         queued = _Operation(operation)
         with self._changed:
-            if self._closed:
+            if self._intake_closed:
                 raise JobServiceShuttingDown("the job service is shutting down")
             self._queue.append(queued)
             self._changed.notify()
         return queued.answer.result()
 
-    def close(self) -> Future[None]:
-        """Close the queue, at the first end signal; a later call changes nothing. Each operation not yet started
-        is refused with ``JobServiceShuttingDown``. Returns the service's close, done once the thread has closed
-        the service, with what that close raised."""
+    def stop_intake(self) -> None:
+        """Close the queue, at the first end signal, without waiting; a later call changes nothing. Each operation
+        not yet started is refused with ``JobServiceShuttingDown``, and so is every later one. The service stays
+        open: the operation running, if any, goes on, and ``close`` closes the service."""
         with self._changed:
-            refused = list(self._queue) if not self._closed else []
+            refused = list(self._queue)
             self._queue.clear()
-            self._closed = True
-            self._changed.notify()
+            self._intake_closed = True
         for operation in refused:
             operation.answer.set_exception(JobServiceShuttingDown("the job service is shutting down"))
+
+    def close(self) -> Future[None]:
+        """Stop intake, then have the thread close the service once the operation running, if any, is done; a later
+        call changes nothing. Returns the service's close, done once the thread has closed the service, with what
+        that close raised."""
+        self.stop_intake()
+        with self._changed:
+            self._closed = True
+            self._changed.notify()
         return self._service_closed
 
     def _next(self) -> _Operation | None:
@@ -108,7 +120,7 @@ class JobThread:
             service = self._open_service()
         except BaseException as error:
             with self._changed:
-                self._closed = True
+                self._intake_closed = self._closed = True
             self._service_closed.set_result(None)
             self._opened.set_exception(error)
             return

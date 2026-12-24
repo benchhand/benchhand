@@ -24,9 +24,10 @@ An edge module reaches this module only through ``benchhand_core.middleware``, t
 
 from __future__ import annotations
 
+import contextlib
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -90,6 +91,13 @@ class ProjectSession(Protocol):
         the session refuses is never written. It changes nothing."""
         ...
 
+    def reserved(self, folder: Path) -> contextlib.AbstractContextManager[None]:
+        """Hold the session's first binding for ``folder``, an absolute path, for the block, in which an open of it
+        writes and then binds it: until the block ends no other folder binds, so an open that started writing is
+        never refused for a folder that bound meanwhile (spec 014, FR-026). Raises ``BindRefused`` on entry, before
+        anything is written, when ``bind`` wouldn't take ``folder`` or another folder's open holds the binding."""
+        ...
+
     @property
     def v8_layout(self) -> bool:
         """Whether the session binds only a project on the v8 layout, a folder with ``benchhand.toml``
@@ -139,20 +147,45 @@ class OneShotSession:
     def accepts(self, folder: Path) -> bool:
         return self.start is not None and Path(os.path.realpath(folder)) == self.start.root
 
+    @contextlib.contextmanager
+    def reserved(self, folder: Path) -> Iterator[None]:
+        """Nothing binds after start, so the folder the session takes is its own, and nothing is held."""
+        if not self.accepts(folder):
+            raise BindRefused(self.start)
+        yield
+
     @property
     def v8_layout(self) -> bool:
         """``on_v8``: most commands resolve their project by ``design/``, the old layout."""
         return self.on_v8
 
 
+@dataclass(frozen=True)
+class _Offer:
+    """A binding the root discovery offered while an open of another folder held the session (FR-026)."""
+
+    root: Path
+    recorded: Callable[[Path], BoundProject | None]
+    source: str
+
+
 class ServerSession:
     """The one session of a server process (spec 014, FR-025 to FR-028): bound at start to ``start``, or unbound
-    until a ``project.open`` binds it once, as ``project_open``. While unbound it accepts any folder; once bound only
-    its own. The first bind is one atomic step, so of two racing calls one binding wins and stays (FR-026)."""
+    until a ``project.open`` or the root discovery binds it once. While unbound it accepts any folder; once bound only
+    its own. The first bind is one atomic step, so of two racing calls one binding wins and stays (FR-026).
+
+    An open holds the first binding for its folder from before its first write until it has bound
+    (:meth:`reserved`), so a binding that races it can't make it write a folder the session then refuses. While an
+    open holds it, another open's reservation and ``bind`` of another folder are refused, and the root discovery's
+    :meth:`offer` waits: the last one made binds once the open's hold ends with nothing bound, as when the open was
+    refused."""
 
     def __init__(self, start: ProjectBinding | None = None) -> None:
         self._binding = start
         self._lock = threading.Lock()
+        self._held: dict[Path, int] = {}
+        """The folders open calls hold the first binding for, each with the number of calls holding it."""
+        self._offer: _Offer | None = None
 
     def binding(self) -> ProjectBinding | None:
         with self._lock:
@@ -162,10 +195,13 @@ class ServerSession:
         self, folder: Path, project: BoundProject | None = None, *, source: str = "project_open"
     ) -> ProjectBinding:
         """``ProjectSession.bind``; an unbound session's new binding records ``source``, what bound it: ``project_open``
-        for ``project.open``, ``root`` or ``working_directory`` for the server's root discovery (FR-026)."""
+        for ``project.open``, ``root`` or ``working_directory`` for the server's root discovery (FR-026). A folder
+        other than the one an open holds the binding for is refused while it holds it."""
         root = Path(os.path.realpath(folder))
         with self._lock:
             if self._binding is None:
+                if self._held and root not in self._held:
+                    raise BindRefused(None)
                 self._binding = ProjectBinding(root, source, project)
             elif self._binding.root != root:
                 raise BindRefused(self._binding)
@@ -177,9 +213,62 @@ class ServerSession:
         with self._lock:
             return self._binding is None or Path(os.path.realpath(folder)) == self._binding.root
 
+    @contextlib.contextmanager
+    def reserved(self, folder: Path) -> Iterator[None]:
+        """``ProjectSession.reserved``. Opens of one folder may hold it together; an open of another folder is
+        refused while they do. A bound session holds nothing: its binding never changes."""
+        root = Path(os.path.realpath(folder))
+        with self._lock:
+            if self._binding is not None:
+                if self._binding.root != root:
+                    raise BindRefused(self._binding)
+                held = False
+            elif self._held and root not in self._held:
+                raise BindRefused(None)
+            else:
+                self._held[root] = self._held.get(root, 0) + 1
+                held = True
+        try:
+            yield
+        finally:
+            if held:
+                self._release(root)
+
+    def _release(self, root: Path) -> None:
+        """End one open's hold of ``root``; once no open holds the session, bind the waiting offer if it is still
+        unbound."""
+        with self._lock:
+            self._held[root] -= 1
+            if self._held[root] == 0:
+                del self._held[root]
+            offer = None
+            if not self._held:
+                offer, self._offer = self._offer, None
+        if offer is not None:
+            self.offer(offer.root, offer.recorded, offer.source)
+
+    def offer(self, folder: Path, recorded: Callable[[Path], BoundProject | None], source: str) -> None:
+        """The root discovery's binding of ``folder`` as ``source``, with what ``recorded`` reads of it, nothing
+        written: made now while the session is unbound and no open of another folder holds it; kept, in place of
+        an earlier offer, while one does, and made when its hold ends with nothing bound; dropped once bound."""
+        root = Path(os.path.realpath(folder))
+        while True:
+            with self._lock:
+                if self._binding is not None:
+                    return
+                if self._held and root not in self._held:
+                    self._offer = _Offer(root, recorded, source)
+                    return
+            try:
+                self.bind(root, recorded(root), source=source)
+            except BindRefused:
+                continue  # an open took the session meanwhile: wait for it, or stop once it bound
+            return
+
     @property
     def v8_layout(self) -> bool:
-        """True: the server binds only a v8 project, at start or through the v8 ``project.open``."""
+        """True: the server binds only a v8 project, at start, through the v8 ``project.open`` or the root
+        discovery."""
         return True
 
 

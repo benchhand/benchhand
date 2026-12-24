@@ -415,9 +415,10 @@ def no_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 @pytest.fixture
 def served_empty(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``mcp`` serves a client that sends nothing: standard input ends at once, as the server's tests give it."""
+    """``mcp`` serves a client that sends nothing: standard input ends at once, as the server's tests give it. The
+    process exit and the signal handlers ``benchhand mcp`` passes are dropped, so the shutdown returns to the test."""
     real = serve_module.serve
-    monkeypatch.setattr(serve_module, "serve", lambda edge: real(edge, stdin=io.BytesIO(b"")))
+    monkeypatch.setattr(serve_module, "serve", lambda edge, **_process: real(edge, stdin=io.BytesIO(b"")))
 
 
 @pytest.fixture

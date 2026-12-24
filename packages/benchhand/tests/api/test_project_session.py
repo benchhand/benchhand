@@ -13,12 +13,16 @@ on two pipes on a thread of its own, with a scripted client that may advertise `
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import queue
 import re
 import shutil
+import signal
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -30,7 +34,10 @@ import anyio
 import pytest
 from benchhand.cli.edge import Edge, build_edge
 from benchhand.server.serve import serve
+from benchhand.server.session import RootsDiscovery, file_root
 from benchhand_core.middleware import Surface
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.tools import project_open
 from test_server_stdio import LAMP_FDM, WAIT_S, host
 
 ROOTS = {"roots": {"listChanged": True}}
@@ -364,32 +371,232 @@ def test_no_client_root_sets_a_named_root(tmp_path: Path, clients: list[RootsCli
     )
 
 
-def test_a_late_root_and_a_project_open_that_race_give_one_binding_that_stays(
-    tmp_path: Path, clients: list[RootsClient]
-) -> None:
-    """Security review S7: the first answer is ambiguous, so nothing binds; then a changed root list and a
-    ``project.open`` of another folder race. One wins, and the session keeps it."""
-    first, second, opened = _lamp(tmp_path, "first"), _lamp(tmp_path, "second"), _lamp(tmp_path, "opened")
+PENDING_WRITE = """
+import os, signal, sys, tomllib
+from pathlib import Path
+from benchhand_core.project.faults import fault_hook
+from benchhand_core.project.onepath import OnePathWrite, sha256_of, write_one_path
+from benchhand_core.project.store import find_store
+from benchhand_core.storage.lock import hold_store_lock
+
+folder = Path(sys.argv[1])
+start = (folder / "spec.md").read_bytes()
+project_id = tomllib.loads((folder / "benchhand.toml").read_text())["project"]["id"]
+def kill(point):
+    if point == "plan.synced":
+        os.kill(os.getpid(), signal.SIGKILL)
+with hold_store_lock(find_store(folder).common_dir, project_id), fault_hook(kill):
+    write_one_path(folder, OnePathWrite("spec.md", sha256_of(start), b"# Lamp, edited\\n"))
+"""
+"""A one-path write of ``spec.md`` in the project ``argv[1]``, killed once its ``plan.json`` is synced, so the
+project's next open settles the write plan it left."""
+
+
+def _pending(tmp_path: Path, name: str) -> Path:
+    """A lamp copy opened with ``init``, holding the pending write plan of a one-path write a kill left."""
+    folder = _lamp(tmp_path, name)
+    assert isinstance(open_project(folder, init=True), Opened)
+    killed = subprocess.run([sys.executable, "-c", PENDING_WRITE, str(folder)], check=False)
+    assert killed.returncode == -signal.SIGKILL
+    assert list(folder.glob(".benchhand/tmp/write-*/plan.json")), "the kill left no write plan"
+    return folder
+
+
+def _tree(root: Path) -> dict[str, str]:
+    """Every entry under ``root``, its git dir and refs included: a file's sha256, a link's target, or ``folder``."""
+    entries: dict[str, str] = {}
+    for folder, folders, files in os.walk(root):
+        for name in (*folders, *files):
+            path = Path(folder) / name
+            key = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                entries[key] = f"link:{os.readlink(path)}"
+            else:
+                entries[key] = "folder" if path.is_dir() else hashlib.sha256(path.read_bytes()).hexdigest()
+    return entries
+
+
+@dataclass
+class Race:
+    """The changed root list that races an open: ``answered`` once the server has taken the answer that names
+    ``root``, whatever it bound."""
+
+    root: Path
+    answered: threading.Event = field(default_factory=threading.Event)
+
+
+def _raced_root(
+    tmp_path: Path, clients: list[RootsClient], monkeypatch: pytest.MonkeyPatch
+) -> tuple[RootsClient, Race]:
+    """A client whose first root answer names two records, so nothing binds, and whose next one names ``first``
+    alone, and the race of that next answer."""
+    first, second = _lamp(tmp_path, "first"), _lamp(tmp_path, "second")
+    race = Race(first)
+    taken = RootsDiscovery._found  # noqa: SLF001 - the one step after which the answer is taken
+
+    def found(discovery: RootsDiscovery, uris: list[str]) -> None:
+        taken(discovery, uris)
+        if uris == [first.as_uri()]:
+            race.answered.set()
+
+    monkeypatch.setattr(RootsDiscovery, "_found", found)
     script = Script(ROOTS, [[first.as_uri(), second.as_uri()], [first.as_uri()]])
     client = _start(clients, tmp_path, _empty(tmp_path, "work"), script)
     assert _opened(client) == (None, None)
+    return client, race
 
+
+def _in_background(client: RootsClient, folder: Path) -> tuple[threading.Thread, list[dict[str, Any]]]:
+    """``project.open`` of ``folder`` with ``init``, on a thread of its own: the thread, and the envelope once it
+    returned."""
+    answers: list[dict[str, Any]] = []
+    thread = threading.Thread(
+        target=lambda: answers.append(client.call("project.open", {"folder": str(folder), "init": True})),
+        daemon=True,
+    )
+    thread.start()
+    return thread, answers
+
+
+def test_a_changed_root_list_while_an_open_writes_waits_and_never_replaces_its_binding(
+    tmp_path: Path, clients: list[RootsClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1203 review r1 (P0), B first: ``project.open(B, init=true)`` pauses after its check, before its first
+    write; a changed root list names A meanwhile. The open holds the session, so it settles B's pending write plan
+    and binds B, and A, answered while it held, binds nothing.
+
+    PR-justified: near 1 s with its kill of a write; the one-binding rule (FR-026) keeps an open from writing a
+    folder its session then refuses, and a break there writes into the user's project, too late for the nightly
+    run."""
+    client, race = _raced_root(tmp_path, clients, monkeypatch)
+    opened = _pending(tmp_path, "opened")
+    entered, release = threading.Event(), threading.Event()
+
+    def paused(folder: Path, **options: bool) -> object:
+        entered.set()
+        assert release.wait(WAIT_S), "the test never released the open"
+        return open_project(folder, **options)
+
+    monkeypatch.setattr(project_open, "open_project", paused)
+    thread, answers = _in_background(client, opened)
+    assert entered.wait(WAIT_S), "the open never reached its first write"
     client.send({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"})
-    raced = client.call("project.open", {"folder": str(opened), "init": True})
-    deadline = time.monotonic() + WAIT_S
-    while script.asked < 2 and time.monotonic() < deadline:
-        time.sleep(0.02)
-    time.sleep(0.2)
+    assert race.answered.wait(WAIT_S), "the changed root list was never answered"
+    during = client.edge.session.binding()
+    release.set()
+    thread.join(WAIT_S)
 
-    assert script.asked == 2  # the changed list was asked for and answered
+    assert during is None
+    [raced] = answers
+    assert raced["status"] == "ok", raced
     binding = client.edge.session.binding()
     assert binding is not None
-    if raced["status"] == "ok":
-        assert (binding.root, binding.source) == (opened, "project_open")
-    else:
-        assert [finding["code"] for finding in raced["findings"]] == ["project.session_bound"]
-        assert (binding.root, binding.source) == (first, "root")
-    assert _opened(client) == (str(binding.root), binding.source)
+    assert (binding.root, binding.source) == (opened, "project_open")
+    assert list(opened.glob(".benchhand/tmp/write-*")) == []  # the open settled the write plan it held
+    assert _opened(client) == (str(opened), "project_open")
+
+
+def test_a_root_bound_after_an_open_s_check_refuses_the_open_before_it_writes(
+    tmp_path: Path, clients: list[RootsClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1203 review r1 (P0), A first: ``project.open(B, init=true)`` pauses right after its eligibility check,
+    and a changed root list binds A. The open is refused with ``project.session_bound``, and B's files, Git refs and
+    pending write plan are as they were.
+
+    PR-justified: near 1 s with its kill of a write; a refused open must write nothing into the folder it refused
+    (FR-026), and a break there writes into the user's project, too late for the nightly run."""
+    client, race = _raced_root(tmp_path, clients, monkeypatch)
+    opened = _pending(tmp_path, "opened")
+    before = _tree(opened)
+    session = client.edge.session
+    checked, release = threading.Event(), threading.Event()
+    accepts = session.accepts
+
+    def paused(folder: Path) -> bool:
+        answer = accepts(folder)
+        checked.set()
+        assert release.wait(WAIT_S), "the test never released the open"
+        return answer
+
+    monkeypatch.setattr(session, "accepts", paused)
+    thread, answers = _in_background(client, opened)
+    assert checked.wait(WAIT_S), "the open never checked its folder"
+    client.send({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"})
+    assert race.answered.wait(WAIT_S), "the changed root list was never answered"
+    release.set()
+    thread.join(WAIT_S)
+
+    [raced] = answers
+    assert [finding["code"] for finding in raced["findings"]] == ["project.session_bound"], raced
+    binding = session.binding()
+    assert binding is not None
+    assert (binding.root, binding.source) == (race.root, "root")
+    assert _tree(opened) == before
+    assert list(opened.glob(".benchhand/tmp/write-*/plan.json"))
+
+
+def test_on_python_3_12_a_root_binds_ahead_of_a_record_in_the_working_directory(
+    tmp_path: Path, clients: list[RootsClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1203 review r1 (P1): Python 3.12, which the package supports, has no ``Path.from_uri``; the root's URI
+    is still read, so the root outranks the working directory's record."""
+    monkeypatch.delattr(Path, "from_uri", raising=False)
+    lamp, here = _lamp(tmp_path, "lamp"), _lamp(tmp_path, "here")
+    client = _start(clients, tmp_path, here, Script(ROOTS, [[lamp.as_uri()]]))
+
+    assert _opened(client) == (str(lamp), "root")
+
+
+def test_a_root_whose_authority_names_another_host_never_binds_a_local_record(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """PR #1203 review r1 (P1): ``file://<first folder>/<rest>`` names ``/<rest>`` on the host ``<first folder>``.
+    Python 3.13's ``Path.from_uri`` reads it as ``//<first folder>/<rest>``, which POSIX resolves to the local
+    record; had it counted, two roots would hold a record and nothing would bind."""
+    remote, lamp = _lamp(tmp_path, "remote"), _lamp(tmp_path, "lamp")
+    authority, _, rest = remote.as_posix().removeprefix("/").partition("/")
+    assert rest, "the record's path needs a folder below its first one"
+    script = Script(ROOTS, [[f"file://{authority}/{rest}", lamp.as_uri()]])
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), script)
+
+    assert _opened(client) == (str(lamp), "root")
+
+
+def test_a_root_whose_path_holds_an_escaped_nul_is_skipped_and_the_next_root_binds(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """PR #1203 review r1 (P1): the NUL fails that root alone, never the answer's later roots."""
+    lamp = _lamp(tmp_path, "lamp")
+    nul = f"{_lamp(tmp_path, 'nul').as_uri()}%00"
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[nul, lamp.as_uri()]]))
+
+    assert _opened(client) == (str(lamp), "root")
+
+
+@pytest.mark.parametrize(
+    ("uri", "folder"),
+    [
+        ("file:///srv/lamp", "/srv/lamp"),
+        ("file:/srv/lamp", "/srv/lamp"),
+        ("file://localhost/srv/lamp", "/srv/lamp"),
+        ("FILE://LocalHost/srv/lamp", "/srv/lamp"),
+        ("file:///srv/my%20lamp", "/srv/my lamp"),
+        ("file://srv/lamp", None),
+        ("file://user@localhost/srv/lamp", None),
+        ("file://localhost:80/srv/lamp", None),
+        ("file:////srv/lamp", None),
+        ("file:srv/lamp", None),
+        ("file:///srv/lamp%00", None),
+        ("file:///srv/lamp%ff", None),
+        ("file:///srv/lamp?x=1", None),
+        ("file:///srv/lamp#top", None),
+        ("https://example.invalid/srv/lamp", None),
+    ],
+)
+def test_a_file_root_names_a_folder_of_this_host_only(uri: str, folder: str | None) -> None:
+    """PR #1203 review r1 (P1): the root's URI is parsed the same on every supported Python, ``Path.from_uri`` or
+    none: no authority or ``localhost`` (RFC 8089), an absolute path that decodes as UTF-8 and holds no NUL."""
+    assert file_root(uri) == (None if folder is None else Path(folder))
 
 
 def test_the_session_id_is_32_random_url_safe_bytes(tmp_path: Path, clients: list[RootsClient]) -> None:
