@@ -41,10 +41,9 @@ from typing import Any, Protocol
 
 import anyio
 from benchhand_core.middleware import BindRefused, BoundProject, ServerSession
-from mcp.shared.exceptions import MCPError
 from mcp_types import ClientCapabilities, ListRootsRequest
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from benchhand.cli.edge import resolve_server_project
 
@@ -199,7 +198,7 @@ class RootsDiscovery:
         with anyio.move_on_after(wait):
             try:
                 listed = await session.send_request(ListRootsRequest(), _ListedRoots)
-            except (MCPError, ValidationError, RuntimeError):
+            except Exception:  # noqa: BLE001 - any failed answer leaves the roots unavailable
                 listed = None
         if listed is None:
             self._unavailable()
