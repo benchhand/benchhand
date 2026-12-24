@@ -36,7 +36,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.intent_schema import PlanKind
 from benchhand_contracts.models.store.result_schema import PlanReply, ResultRecord
 
-from benchhand_core.flow.advisory import FlowFacts, conditions, read_facts, transition_to
+from benchhand_core.flow.advisory import BuildChecks, FlowFacts, conditions, read_facts, transition_to
 from benchhand_core.flow.findings import NO_TRANSITION, NOT_EARLIER, REASON_MISSING
 from benchhand_core.project.decision_links import slug_words
 from benchhand_core.project.decision_rename import draft_with_steps
@@ -168,9 +168,9 @@ def _settings(call: DecisionSite) -> _Settings | Finding:
     return _Settings(read, text, stage)
 
 
-def _facts(call: DecisionSite, settings: _Settings) -> FlowFacts | Finding:
+def _facts(call: DecisionSite, settings: _Settings, builds: BuildChecks | None = None) -> FlowFacts | Finding:
     opened = call.opened
-    facts = read_facts(call.folder, opened.project_id, opened.project_path, settings.stage)
+    facts = read_facts(call.folder, opened.project_id, opened.project_path, settings.stage, builds)
     return facts[0] if isinstance(facts, list) else facts
 
 
@@ -193,18 +193,19 @@ def _blocked(call: DecisionSite) -> Finding | None:
 # --- flow.advance -----------------------------------------------------------------------------------------------
 
 
-def advance(call: DecisionSite, op_id: str, to: str) -> Moved:
-    """Move the stage of the project ``call`` names to ``to``, along a transition out of the current stage."""
-    return _settled(call, lambda: _advance(call, op_id, to))
+def advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None = None) -> Moved:
+    """Move the stage of the project ``call`` names to ``to``, along a transition out of the current stage. The
+    reply's conditions read the newest version's build with ``builds``; None leaves ``build`` unknown."""
+    return _settled(call, lambda: _advance(call, op_id, to, builds))
 
 
-def _advance(call: DecisionSite, op_id: str, to: str) -> Moved:
+def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None) -> Moved:
     if (blocked := _blocked(call)) is not None:
         return _refused(blocked)
     settings = _settings(call)
     if isinstance(settings, Finding):
         return _refused(settings)
-    facts = _facts(call, settings)
+    facts = _facts(call, settings, builds)
     if isinstance(facts, Finding):
         return _refused(facts)
     if transition_to(facts.flow.flow, facts.stage, to) is None:

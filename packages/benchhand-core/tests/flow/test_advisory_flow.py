@@ -8,7 +8,8 @@
 Every condition only warns: ``flow.guide`` returns each condition of each transition out of the stage with a
 ``flow.condition_unmet`` warning for each one that fails or is unknown, ``flow.advance`` moves the stage whatever
 they say, and no reply refuses anything for a condition. A condition that reads ``build`` is ``unknown`` with its
-reason, never met, until M3.8 wires M3.7's results in. ``flow.loop_back`` goes back to an earlier stage and writes a
+reason, never met, when no build of the newest version is credited, as on a server with no job service
+(``flow/test_build_facts.py`` reads M3.7's results through one). ``flow.loop_back`` goes back to an earlier stage and writes a
 ``proposed`` decision with the stage change."""
 
 from __future__ import annotations
@@ -47,7 +48,10 @@ INTERFACE = {
     "next": "record.edit(interfaces.toml)",
 }
 EMPTIED = "requirements.toml doesn't load (record.empty), so what it holds isn't known"
-BUILD_UNKNOWN = "it reads build, and no build result of the newest version is read yet"
+BUILD_NO_VERSION = "it reads build, and the project's newest version isn't known, so neither is its build"
+NO_JOURNAL = (
+    "it reads build, and this run has no job journal to credit a build of the newest version 0.1.0 from"
+)
 VERSION_UNKNOWN = "it reads version, and the project has no named version whose save checks can be read"
 
 
@@ -141,7 +145,7 @@ def test_a_condition_that_reads_build_is_unknown_with_its_reason_never_met(
         (each["cel"][:13], each["result"], each.get("reason")) for each in guided["payload"]["conditions"]
     ] == [
         ("version.save_", "unknown", VERSION_UNKNOWN),
-        ("build.checks.", "unknown", BUILD_UNKNOWN),
+        ("build.checks.", "unknown", BUILD_NO_VERSION),
     ]
     assert guided["status"] == "ok"
     assert len(_unmet(guided)) == 2
@@ -373,7 +377,7 @@ def test_after_a_save_the_version_condition_reads_its_save_checks(
 
     version, build = guided["payload"]["conditions"]
     assert version["result"] in ("pass", "fail") and "reason" not in version
-    assert (build["result"], build["reason"]) == ("unknown", BUILD_UNKNOWN)
+    assert (build["result"], build["reason"]) == ("unknown", NO_JOURNAL)
 
 
 # --- flow.loop_back ---------------------------------------------------------------------------------------------
@@ -710,4 +714,4 @@ def test_a_save_check_row_that_breaks_its_contract_makes_only_version_unknown(
         "unknown",
         "it reads version, and what the project's files give for it isn't what a condition reads",
     )
-    assert (build["result"], build["reason"]) == ("unknown", BUILD_UNKNOWN)
+    assert (build["result"], build["reason"]) == ("unknown", NO_JOURNAL)

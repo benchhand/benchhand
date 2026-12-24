@@ -32,7 +32,9 @@ project folder, with no link followed and every read bounded:
 
 Anything else is ``build.evidence_missing``, which names what is missing, or ``build.reuse_unbound`` for a part row
 whose key the version commit no longer gives, and the build gets no credit. This is a
-build's own check: spec 004's kept-result read of any other kind still doesn't hash anything again (spec 004)."""
+build's own check: spec 004's kept-result read of any other kind still doesn't hash anything again (spec 004).
+:func:`credited_checks` is the same check, giving the ``checks.json`` results it read once it holds: the advisory
+flow engine's ``build`` facts (M3.8, :mod:`benchhand_core.tools.build_facts`)."""
 
 from __future__ import annotations
 
@@ -54,7 +56,7 @@ from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
-from benchhand_core.checks.outputs import PlannedOutput, measure
+from benchhand_core.checks.outputs import PlannedOutput, changed_since, measure
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_stage import STEP_ROLE
 from benchhand_core.kernel.part_plan import StagedFile
@@ -68,7 +70,7 @@ from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.versions import read_manifest, tree_prefix
 from benchhand_core.record.finding import error
 
-__all__ = ["EVIDENCE_MISSING", "REUSE_UNBOUND", "build_evidence"]
+__all__ = ["EVIDENCE_MISSING", "REUSE_UNBOUND", "build_evidence", "credited_checks"]
 
 EVIDENCE_MISSING = "build.evidence_missing"
 REUSE_UNBOUND = "build.reuse_unbound"
@@ -110,6 +112,16 @@ class _Version:
 def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | None) -> Finding | None:
     """None when the job directory of the build ``job_id`` below the project folder ``root`` holds the whole build
     its kept result ``kept`` reports (the module's rules); else ``build.evidence_missing``."""
+    found = credited_checks(root, job_id, kept)
+    return found if isinstance(found, Finding) else None
+
+
+def credited_checks(
+    root: Path | None, job_id: str, kept: Mapping[str, Any] | None
+) -> list[dict[str, Any]] | Finding:
+    """The check results of the ``checks.json`` of the build ``job_id``, as read once, when its job directory below
+    ``root`` holds the whole build its kept result ``kept`` reports (the module's rules); else
+    ``build.evidence_missing`` or ``build.reuse_unbound``, and no check of it counts."""
     shown = f"{JOB_DIRS}/{JOB_DIR_PREFIX}{job_id}"
     try:
         payload = _payload(kept, job_id)
@@ -118,7 +130,7 @@ def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | Non
         assert root is not None  # _project_id refuses no root
         folder = _job_folder(root, job_id)
         try:
-            receipt = _check_folder(folder, (job_id, project_id, commit))
+            receipt, checks = _check_folder(folder, (job_id, project_id, commit))
             _check_rows(receipt, payload)
             keyed = [row for row in receipt["parts"] if "key" in row]
             if keyed:
@@ -130,7 +142,7 @@ def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | Non
     except _Missing as missing:
         message = f"the build job {job_id} is credited with no build: {missing.why}"
         return error(missing.code, shown, message[:4000], subject=job_id, action=_ACTION)
-    return None
+    return list(checks["checks"])
 
 
 def _payload(kept: Mapping[str, Any] | None, job_id: str) -> Mapping[str, Any]:
@@ -155,8 +167,12 @@ def _project_id(root: Path | None) -> str:
 
 
 def _job_folder(root: Path, job_id: str) -> int:
-    """A descriptor of ``.benchhand/tmp/job-<job_id>/`` below ``root``, each folder opened with no link followed."""
-    fd = os.open(root, _ROOT)
+    """A descriptor of ``.benchhand/tmp/job-<job_id>/`` below ``root``, each folder opened with no link followed. A
+    root gone since the project was inspected is missing evidence too."""
+    try:
+        fd = os.open(root, _ROOT)
+    except OSError:
+        raise _Missing("its project folder can't be opened") from None
     try:
         for name in (*JOB_DIRS.split("/"), f"{JOB_DIR_PREFIX}{job_id}"):
             child = os.open(name, _FOLDER, dir_fd=fd)
@@ -211,9 +227,9 @@ def _document(data: bytes, schema: str, name: str) -> dict[str, Any]:
     return found
 
 
-def _check_folder(folder: int, expected: tuple[str, str, str]) -> dict[str, Any]:
-    """The receipt, the checks and the outputs in the open job directory ``folder``, against the job's id, the
-    project's and the reported version commit."""
+def _check_folder(folder: int, expected: tuple[str, str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The receipt and the checks document of the open job directory ``folder``, once its receipt, its checks and
+    its outputs hold against the job's id, the project's and the reported version commit."""
     job_id, project_id, commit = expected
     receipt = _document(_read(folder, RECEIPT_FILE), _RECEIPT, RECEIPT_FILE)
     named = (receipt["job_id"], receipt["project_id"], receipt["recipe"]["version_commit"])
@@ -225,10 +241,11 @@ def _check_folder(folder: int, expected: tuple[str, str, str]) -> dict[str, Any]
     checks = _read(folder, CHECKS_FILE)
     if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
         raise _Missing(f"its {CHECKS_FILE} isn't the one its receipt names")
-    if _document(checks, _CHECKS, CHECKS_FILE).get("version_commit") != commit:
+    document = _document(checks, _CHECKS, CHECKS_FILE)
+    if document.get("version_commit") != commit:
         raise _Missing(f"its {CHECKS_FILE} names another version commit")
     _check_outputs(folder, receipt["outputs"])
-    return receipt
+    return receipt, document
 
 
 def _check_rows(receipt: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
@@ -441,8 +458,19 @@ def _bounded(path: Path) -> bytes:
 
 
 def _check_outputs(folder: int, rows: list[dict[str, Any]]) -> None:
+    """Each output the receipt lists is the file it names, and every one of them is still the file measured once
+    all are measured, so outputs that never stood together, as a concurrent restore can leave, get no credit."""
     plan = [PlannedOutput(row["role"], row["subject"]) for row in rows]
-    for row, found in zip(rows, measure(plan, folder), strict=True):
-        measured = found.found
-        if measured is None or (measured["sha256"], measured["size"]) != (row["sha256"], row["size"]):
+    measured = measure(plan, folder)
+    for row, found in zip(rows, measured, strict=True):
+        if found.found is None or (found.found["sha256"], found.found["size"]) != (
+            row["sha256"],
+            row["size"],
+        ):
             raise _Missing(f"its output {row['role']} isn't the file its receipt names")
+    try:
+        changed = changed_since(measured, folder)
+    except OSError:
+        raise _Missing("its outputs can't be read again") from None
+    if changed:
+        raise _Missing(f"its output {changed[0]} changed while its outputs were read")
