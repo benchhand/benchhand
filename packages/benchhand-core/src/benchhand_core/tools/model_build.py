@@ -39,6 +39,7 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.jobs import Refused, Replayed, WorkLaunch, start_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, build_version
+from benchhand_core.kernel.fea_stage import HostSolver
 from benchhand_core.kernel.jobs import parent_start
 from benchhand_core.middleware import (
     CallState,
@@ -108,7 +109,7 @@ class _Building:
             kernel=arguments.kernel,
             settle=work.settle,
         )
-        return build_version(self._opened, kernel, call, self._host)
+        return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
 
 
 def _report(value: Mapping[str, Any]) -> bytes:

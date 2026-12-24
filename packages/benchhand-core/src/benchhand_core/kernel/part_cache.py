@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Final
 
 from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.part_cache_entry_schema import PartCacheEntry, PartCacheOutput
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
@@ -140,6 +141,8 @@ class KernelResult:
     version_commit: str
     job: str
     findings: Sequence[Finding] = ()
+    analyses: Sequence[AnalysisReport] = ()
+    """The solver report of each load case, for a part whose key document holds the solver's key."""
 
 
 @dataclass(frozen=True)
@@ -354,6 +357,8 @@ def _entry(key: str, result: KernelResult) -> PartCacheEntry:
         "made_by": {"version_commit": result.version_commit, "job": result.job},
         "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if result.analyses:
+        value["analyses"] = [each.model_dump(mode="json", exclude_none=True) for each in result.analyses]
     try:
         return PartCacheEntry.model_validate(value)
     except ValidationError as failure:

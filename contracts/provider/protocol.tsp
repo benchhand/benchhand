@@ -46,6 +46,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.13.0",
+      note: """
+        `provider/protocol.schema.json` 2.13.0 adds `peakClearanceMm` to `SolverSolveOutput` (design-v8.7 §6 Strength eligibility, C-06; M3.17, bead `bhn-ni4ib.18`): a lower bound on the distance in mm from the node of the largest von Mises stress outside the zone to the faces of the held and loaded groups, which the core's eligibility rule reads to tell a peak at the zone's edge from one inside the part. It is present only beside `maxVonMisesMpa`. A core that gets a stress without it can't rule out a peak at the zone's edge, so it gives the stress no strength credit.
+        Migration note: none: a request or result that 2.12.0 accepted still validates.
+        """,
+    },
+    #{
       version: "2.12.0",
       note: """
         `provider/protocol.schema.json` 2.12.0 adds what a `solver/solve` request carries in `input` and its result in `output` (design-v8.7 §6 Static analysis; M3.16, bead `bhn-ni4ib.17`): `SolverSolveInput`, the core's copy of a mesh and its group map, the material, the `held` groups, the `forces`, each a `SolverSolveForce` spread as a uniform traction over its group's faces, the triangles of the mesh's physical surface of the group's id, and `excludeMm`; and `SolverSolveOutput`, with the ccx version, the node count, one `SolverForceCheck` per force, with the deck's loads at the group's nodes that aren't held beside ccx's total there, the reaction, the nodes outside the zone, and the largest displacement and the largest von Mises stress outside the zone. A solve whose loads don't check has the code `fea.load_mismatch` (`SolverSolveCode`) and neither value. `SolverSolveParams` and `SolverSolveResult` are unchanged: the definitions are what `input` and `output` carry, so the change is additive.
@@ -202,7 +209,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.12.0")
+@extension("x-version", "2.13.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

@@ -418,7 +418,11 @@ def _read_back(problem: Problem, scratch: Path) -> Solved | Refused:
         return Solved({**output, "code": LOAD_MISMATCH}, mismatch)
     output["maxDisplacementMm"] = largest
     if outside:
-        output["maxVonMisesMpa"] = max(stress[node] for node in outside)
+        peak = max(stress[node] for node in outside)
+        output["maxVonMisesMpa"] = peak
+        output["peakClearanceMm"] = min(
+            problem.zone.clearance(problem.mesh.nodes[node]) for node in outside if stress[node] == peak
+        )
     return Solved(output, None)
 
 

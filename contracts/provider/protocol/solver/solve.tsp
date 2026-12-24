@@ -112,6 +112,7 @@ model SolverForceCheck {
     }
   ]
 )
+@extension("dependentRequired", #{ peakClearanceMm: #["maxVonMisesMpa"] })
 model SolverSolveOutput {
   /** The CalculiX version that solved the deck */
   @minLength(1)
@@ -140,6 +141,10 @@ model SolverSolveOutput {
   /** The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes */
   @minValue(0)
   maxVonMisesMpa?: float64;
+
+  /** A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06) */
+  @minValue(0)
+  peakClearanceMm?: float64;
 
   /** The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`) */
   @minValue(0)
@@ -192,6 +197,7 @@ union SolverSolveCode {
     reactionN: #[0, 0, 10],
     maxDisplacementMm: 2.0023,
     maxVonMisesMpa: 4.8004,
+    peakClearanceMm: 20.01,
     nodesOutsideZone: 44109,
   }
 );
