@@ -250,6 +250,9 @@ class ResolvedBuild:
     records: tuple[RootRecord, ...] = ()
     """The files the steps write at the environment's root, with their exact bytes: a folder whose file differs
     isn't reused."""
+    target: tuple[str, str] | None = None
+    """The interpreter's exact version and the platform tag the probe reported, which the key holds; None for an
+    environment with no interpreter."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -463,7 +466,9 @@ class EnvironmentBuilder:
             raise EnvironmentBuildFailure(
                 f"the resolved set can't be keyed: {error}", state="finished"
             ) from None
-        return ResolvedBuild(request, key, text, interpreter, resolved, request.files)
+        return ResolvedBuild(
+            request, key, text, interpreter, resolved, request.files, target=(version, platform)
+        )
 
     def _run(self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False) -> bytes:
         """A build tool's output once it succeeds. A tool that fails, or can't start, is a failed build."""

@@ -140,9 +140,13 @@ class KeyInputs:
     sheet: str | None
 
 
-def key_document(source: Path, request: KernelPartRequest, given: KeyInputs) -> PartKeyDocument | None:
+def key_document(
+    source: Path, request: KernelPartRequest, given: KeyInputs, *, digests: dict[Path, str] | None = None
+) -> PartKeyDocument | None:
     """The key document of the part ``request`` builds, read from the job's staged ``source``, or None when the part
-    has no key. ``ValueError`` when ``given.plugin`` isn't the part's process, or when the roles ``given.planned``
+    has no key. ``digests``, when given, keeps the sha256 of each staged file hashed, by its path, so one pass over
+    several parts of one source hashes a shared ``lib/`` file once. ``ValueError`` when ``given.plugin`` isn't the
+    part's process, or when the roles ``given.planned``
     gives the part's plugin aren't the ones that plugin plans for the part: the caller's bug."""
     if not eligible(given.runtime) or given.runtime.key is None:
         return None
@@ -163,7 +167,7 @@ def key_document(source: Path, request: KernelPartRequest, given: KeyInputs) -> 
             "schema": KEY_SCHEMA,
             "pn": request.pn,
             "request": _request(request),
-            "files": staged_files(source, request.pn),
+            "files": staged_files(source, request.pn, digests),
             "part": _consumed(part),
             "inputs": _bound_inputs(source, request),
             "outputs": _roles(request, planned),
@@ -282,16 +286,21 @@ def _consumed(part: PartFile) -> dict[str, Any]:
     return consumed
 
 
-def staged_files(source: Path, pn: str) -> dict[str, str]:
+def staged_files(source: Path, pn: str, digests: dict[Path, str] | None = None) -> dict[str, str]:
     """The sha256 of each staged file under ``parts/<pn>/`` and ``lib/``, by its path below ``source``, except
-    ``parts/<pn>/part.toml``. ``_NoKey`` for an entry that is neither a regular file nor a folder, such as a link:
+    ``parts/<pn>/part.toml``, each taken from ``digests`` when it holds the path and kept there once hashed.
+    ``_NoKey`` for an entry that is neither a regular file nor a folder, such as a link:
     the kernel could read other bytes through it than the ones hashed here."""
     found: dict[str, str] = {}
     left_out = part_file(pn)
     for top in (f"{PARTS_DIR}/{pn}", LIB_DIR):
         for relative, path in _walk(source, top):
-            if relative != left_out:
+            if relative == left_out:
+                continue
+            if digests is None:
                 found[relative] = file_sha256(path)
+            else:
+                found[relative] = digests.get(path) or digests.setdefault(path, file_sha256(path))
     return dict(sorted(found.items()))
 
 

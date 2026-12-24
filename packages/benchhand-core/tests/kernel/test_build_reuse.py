@@ -1,0 +1,913 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A build job reuses each part whose part-cache entry verifies, stores each part it built, and binds each reused
+part to its version in the receipt (design-v8.7 §9 Part cache, §14 M3.9; bead bhn-ni4ib.10).
+
+A saved ``lamp-fdm`` is built by the real ``build_version`` through its job directory, with the real part cache in
+the repository's common dir. The kernel is an in-process stand-in for the ``kernel/build`` hook whose STEP bytes
+are a digest of what the part's build reads: its request without paths, the bytes of each bound input it opens,
+its ``model.py`` and each ``lib/`` helper the model imports. So a part built from other inputs gets other bytes and
+a reused part keeps the bytes of the build that stored it. Its build record is a real ``record/part-build`` that
+lists the files it wrote. Spec 010's preflight accessor is faked with one environment key per provider."""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import os
+import re
+import shutil
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts import violations
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelBuildPartsInput,
+    KernelBuildPartsOutput,
+    KernelName,
+    KernelPartRequest,
+)
+from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_core.kernel import build_evidence as evidence
+from benchhand_core.kernel import build_job, part_key
+from benchhand_core.kernel.build_evidence import build_evidence
+from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
+from benchhand_core.kernel.part_key import part_key as key_of
+from benchhand_core.kernel.reuse import reused_paths
+from benchhand_core.project import job as job_module
+from benchhand_core.project.load import load_part
+from benchhand_core.project.store import Store, find_store, project_store_dir
+from benchhand_core.project.ulid import new_ulid
+from benchhand_core.providers import PinnedDistribution, Preflight
+from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, host_failure
+from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution
+from benchhand_core.providers.environments.lock import parse_resolved_set
+from project.save_support import World, saved, world
+
+from kernel.test_build_job import FakeKernel, artifact
+
+RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
+LAMP_PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
+CADQUERY, BUILD123D = "c" * 64, "b" * 64
+KEYS = {"kernel-cadquery": CADQUERY, "kernel-build123d": BUILD123D}
+FONT = "assets/fonts/base-engraving.ttf"
+ROLES = {
+    "step": "step",
+    "glb": "glb",
+    "record": "part-build",
+    "features": "features",
+    "manufactureStep": "manufacture-step",
+}
+CADQUERY_LOCK = Path(__file__).resolve().parents[4] / "providers/kernel/manifests/locks/kernel-cadquery.txt"
+LINUX = ("3.12.7", "linux-x86_64")
+MANUFACTURED = (
+    'model = "model.py"\nmanufacture = { relationship = "different", state = "flat", reason = "elastic_bending", '
+    "volume_rel_tolerance = 0.005 }\n"
+)
+_IMPORT = re.compile(r"^(?:from|import) lib\.(\w+)", re.MULTILINE)
+
+
+@dataclass
+class Accessor:
+    """Spec 010's preflight accessor, faked: the environment key of each provider ``keys`` names, over a pinned
+    kernel wheel, with its wheel sha256 unless ``wheel_hash`` is False, so it covers the provider's code, and the
+    resolved set ``resolved`` on Linux; a provider it doesn't name is refused."""
+
+    keys: Mapping[str, str] = field(default_factory=lambda: dict(KEYS))
+    wheel_hash: bool = True
+    resolved: tuple[ResolvedDistribution, ...] = ()
+
+    def preflight(self, name: str) -> Preflight:
+        key = self.keys.get(name)
+        if key is None:
+            raise host_failure(PROVIDER_ENVIRONMENT_FAILED, f"{name} has no environment key")
+        wheel = PinnedDistribution("benchhand-kernel", "0.3.0", ("1" * 64,) if self.wheel_hash else ())
+        return Preflight(name, EnvironmentKey(key), (wheel,), self.resolved, LINUX)
+
+
+def _read(part: KernelPartRequest) -> bytes:
+    """What the part's build reads, as bytes: its request without paths, the bytes of each bound input it opens,
+    its ``model.py`` and each ``lib/`` helper the model imports."""
+    model = Path(part.model)
+    source = model.parents[2]
+    text = model.read_text()
+    request = part.model_dump(mode="json", by_alias=True, exclude={"model", "outputs", "inputs"})
+    bound = {
+        name: hashlib.sha256(Path(ref.path).read_bytes()).hexdigest()
+        for name, ref in (part.inputs or {}).items()
+    }
+    lib = {
+        name: (source / "lib" / f"{name}.py").read_bytes().hex()
+        for name in sorted(set(_IMPORT.findall(text)))
+    }
+    read = {"request": request, "inputs": bound, "model": text, "lib": lib}
+    return json.dumps(read, sort_keys=True).encode()
+
+
+def step_of(part: KernelPartRequest) -> bytes:
+    return b"ISO-10303-21; " + hashlib.sha256(_read(part)).hexdigest().encode() + b"\n"
+
+
+def _record(part: KernelPartRequest, kernel: KernelName, files: Mapping[str, bytes]) -> dict[str, Any]:
+    """The part's build record, a valid ``record/part-build`` that lists the STEP, GLB and manufacturing STEP it
+    wrote, read back valid with its declared solids."""
+    listed = [("step", f"parts/{part.pn}.step"), ("glb", f"parts/{part.pn}.glb")]
+    if "manufactureStep" in files:
+        listed.append(("manufactureStep", f"parts/{part.pn}.manufacture.step"))
+    outputs: list[dict[str, Any]] = []
+    for key, path in listed:
+        row = {"path": path, "sha256": hashlib.sha256(files[key]).hexdigest()}
+        if path.endswith(".step"):
+            row["step_data_sha256"] = hashlib.sha256(b"DATA " + files[key]).hexdigest()
+        outputs.append(row)
+    return {
+        "pn": part.pn,
+        "kernel": {"name": kernel.value, "version": "2.5.2"},
+        "outputs": outputs,
+        "metrics": {
+            "volume_mm3": 1200.0,
+            "solids": 1,
+            "faces": 6,
+            "bounds_mm": {"min": [0, 0, 0], "max": [1, 1, 1]},
+        },
+        "readback": {"valid": True, "solids_match": True, "agreement": "agree"},
+        "glb": {"faces": 6, "edges_node": 1},
+        "warnings": [],
+    }
+
+
+@dataclass
+class Kernel(FakeKernel):
+    """:class:`FakeKernel` whose STEP is :func:`step_of` the part and whose build record is a real one. ``before``
+    runs on each part before the kernel reads it, ``tamper`` may change a part's record, ``omit`` names, by part,
+    an output the reply leaves out, and ``sent`` keeps each stage it was sent."""
+
+    before: Callable[[KernelPartRequest], None] | None = None
+    tamper: Callable[[str, dict[str, Any]], None] | None = None
+    omit: Mapping[str, str] = field(default_factory=dict)
+    sent: list[KernelBuildPartsInput] = field(default_factory=list)
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
+        self.sent.append(stage)
+        rows: list[dict[str, Any]] = []
+        artifacts: list[VerifiedArtifact] = []
+        for part in stage.parts:
+            if part.pn in self.failing:
+                failure = {"code": "kernel.model_failed", "message": f"{part.pn}'s model raised"}
+                rows.append({"pn": part.pn, "status": "fail", "error": failure, "warnings": []})
+                continue
+            if self.before is not None:
+                self.before(part)
+            artifacts.extend(self._files(kernel, out_dir, part))
+            record = Path(part.outputs.record).relative_to(out_dir).as_posix()
+            rows.append({"pn": part.pn, "status": "pass", "warnings": [], "record": record})
+        output = KernelBuildPartsOutput.model_validate(
+            {"stage": "parts", "kernel": {"name": kernel.value, "version": "0.13.0"}, "parts": rows}
+        )
+        return KernelParts(f"kernel-{kernel.value}", output, tuple(artifacts))
+
+    def _files(self, kernel: KernelName, out_dir: Path, part: KernelPartRequest) -> list[VerifiedArtifact]:
+        outputs = part.outputs.model_dump(by_alias=True, exclude_none=True)
+        step = step_of(part)
+        files = {"step": step, "glb": b"glTF " + step, "features": b'{"of": "' + part.pn.encode() + b'"}'}
+        if "manufactureStep" in outputs:
+            files["manufactureStep"] = b"ISO-10303-21; flat " + step
+        record = _record(part, kernel, files)
+        if self.tamper is not None:
+            self.tamper(part.pn, record)
+        files["record"] = json.dumps(record).encode()
+        return [
+            artifact(out_dir, outputs[key], role, files[key])
+            for key, role in ROLES.items()
+            if key in outputs and self.omit.get(part.pn) != key
+        ]
+
+    @property
+    def parts(self) -> list[str]:
+        """Every part the kernel was asked to build, in order."""
+        return [pn for _, _, pns in self.asked for pn in pns]
+
+
+def _lamp(tmp_path: Path) -> World:
+    return world(tmp_path, lamp=True)
+
+
+def _run(
+    project: World, version: str, accessor: Accessor | None = None, **options: Any
+) -> tuple[BuildDone, Kernel]:
+    """One build job of ``version`` with a :class:`Kernel` made from ``options``, whatever its outcome."""
+    kernel = Kernel(**{k: v for k, v in options.items() if k not in ("parts", "cancelled")})
+    call = BuildCall(version, new_ulid(), options.get("parts"), options.get("cancelled", lambda: False))
+    done = build_version(project.open(), kernel, call, accessor or Accessor())
+    assert isinstance(done, BuildDone), done
+    return done, kernel
+
+
+def _build(
+    project: World, version: str, accessor: Accessor | None = None, **options: Any
+) -> tuple[BuildDone, Kernel]:
+    done, kernel = _run(project, version, accessor, **options)
+    assert not done.failed, done.errors
+    return done, kernel
+
+
+def _save(project: World, version: str) -> str:
+    return saved(project.save(f"version {version}", version=version)).version
+
+
+def _edit(path: Path, old: str, new: str) -> None:
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new, 1))
+
+
+def _receipt(done: BuildDone) -> dict[str, Any]:
+    receipt = json.loads((done.job.folder / "receipt.json").read_bytes())
+    assert violations(RECEIPT, receipt) == []
+    return receipt
+
+
+def _rows(done: BuildDone) -> dict[str, dict[str, Any]]:
+    return {row["pn"]: row for row in _receipt(done)["parts"]}
+
+
+def _digests(done: BuildDone) -> dict[str, str]:
+    return {row["role"]: row["sha256"] for row in _receipt(done)["outputs"]}
+
+
+def _states(done: BuildDone) -> dict[str, str]:
+    return {row["pn"]: row["state"] for row in done.payload()["parts"]}
+
+
+def _step(done: BuildDone, pn: str) -> str:
+    """The sha256 the receipt records for ``pn``'s STEP, published or in its kernel's folder."""
+    rows = _receipt(done)["outputs"]
+    published = [row["sha256"] for row in rows if row["role"] == f"step/{pn}.step"]
+    found = published or [row["sha256"] for row in rows if row["role"].endswith(f"/{pn}/part.step")]
+    return found[0]
+
+
+def _cache(project: World) -> Path:
+    store = find_store(project.folder)
+    assert isinstance(store, Store)
+    return project_store_dir(store, project.open().project_id) / "part-cache"
+
+
+def _credit(project: World, done: BuildDone) -> object:
+    return build_evidence(project.folder, done.job_id, {"payload": done.payload()})
+
+
+def _code(found: object) -> str | None:
+    return getattr(found, "code", None)
+
+
+def _codes(done: BuildDone) -> list[str]:
+    return [each.code for each in (*done.findings, *done.errors)]
+
+
+def _files_of(done: BuildDone, pn: str) -> dict[str, bytes]:
+    """The bytes of each file of ``pn``'s part folder of its kernel's stage, by name."""
+    (folder,) = done.job.folder.glob(f"kernel/*/parts/{pn}")
+    return {path.name: path.read_bytes() for path in sorted(folder.iterdir())}
+
+
+def test_a_changed_part_alone_is_dispatched_and_every_other_made_part_is_reused(tmp_path: Path) -> None:
+    """PR-justified: design-v8.7 §9 Part cache, reuse never credits a part from other inputs; it is the one test of
+    a reused part keeping every stored byte while a changed one is built, and a wrong hit is false credit."""
+    project = _lamp(tmp_path)
+    first, _ = _build(project, _save(project, "0.1.0"))
+    _edit(project.folder / "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.2")
+
+    done, kernel = _build(project, _save(project, "0.2.0"))
+
+    assert kernel.parts == ["LMP-0004"]
+    assert _states(done) == {pn: "built" if pn == "LMP-0004" else "reused" for pn in LAMP_PARTS}
+    rows, before, outputs = (
+        _rows(done),
+        _digests(first),
+        {row["role"]: row for row in _receipt(done)["outputs"]},
+    )
+    for pn in LAMP_PARTS:
+        row = rows[pn]
+        document = PartKeyDocument.model_validate(row["key_document"])
+        assert row["key"] == key_of(document)
+        if pn == "LMP-0004":
+            assert (row["source"], "entry" in row) == ("built", False)
+            assert _step(done, pn) != _step(first, pn)
+            assert _files_of(done, pn) != _files_of(first, pn)
+            continue
+        assert (row["source"], row["entry"]) == ("reused", f"part-cache/{row['key']}")
+        assert _files_of(done, pn) == _files_of(first, pn)  # every role and the record, byte for byte
+        paths = reused_paths(document)
+        assert paths is not None
+        for path in paths.values():
+            stored = hashlib.sha256((first.job.folder / path).read_bytes()).hexdigest()
+            assert (outputs[path]["producer"], outputs[path]["sha256"]) == (row["entry"], stored)
+    assert outputs["step/LMP-0001.step"]["producer"] == rows["LMP-0001"]["entry"]
+    assert outputs["step/LMP-0001.step"]["sha256"] == before["step/LMP-0001.step"]
+    assert outputs["step/LMP-0004.step"]["producer"] == "kernel-cadquery"
+    ((_, _, stage),) = kernel.assembles
+    sent = {each.pn: (each.source.value, each.step.sha256) for each in stage.geometry}
+    assert sent == {pn: ("built" if pn == "LMP-0004" else "reused", _step(done, pn)) for pn in sent}
+    assert set(sent) == set(LAMP_PARTS)
+    assert done.assembly == "built"
+    assert _credit(project, done) is None
+
+
+def test_a_change_outside_every_part_key_reuses_every_part_and_runs_every_check_again(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    first, _ = _build(project, _save(project, "0.1.0"))
+    _edit(project.folder / "flow.toml", "tolerance_pct = 10", "tolerance_pct = 15")
+    _edit(
+        project.folder / "assembly.toml",
+        'type = "fixed"\nparent = "base"',
+        'type = "revolute"\nparent = "base"',
+    )
+    _edit(project.folder / "assembly.toml", "nominal = 0\nrange = [0, 0]", "nominal = 0\nrange = [-10, 10]")
+
+    done, kernel = _build(project, _save(project, "0.2.0"))
+
+    assert kernel.parts == []
+    assert set(_states(done).values()) == {"reused"}
+    assert {pn: _step(done, pn) for pn in LAMP_PARTS} == {pn: _step(first, pn) for pn in LAMP_PARTS}
+
+    def results(build: BuildDone) -> set[tuple[str, str, str]]:
+        checks = json.loads((build.job.folder / "checks.json").read_bytes())["checks"]
+        return {(each["check"], each["subject"], each["status"]) for each in checks}
+
+    assert ("joint_sweep", "j-007", "not_applicable") in results(first)
+    assert not any(
+        subject.startswith("j-007") and status == "not_applicable" for _, subject, status in results(done)
+    )
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    assert [(each["check"], each["subject"]) for each in checks] == [
+        (pair["check"], pair["subject"]) for pair in _receipt(done)["expected"]
+    ]
+    assert done.assembly == "built"
+
+
+def test_a_reused_output_misses_after_a_consumed_input_changes(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    first, _ = _build(project, _save(project, "0.1.0"))
+    font = project.folder / FONT
+    font.write_bytes(font.read_bytes() + b"\0\0\0\0")
+    changed = hashlib.sha256(font.read_bytes()).hexdigest()
+
+    done, kernel = _build(project, _save(project, "0.2.0"))
+
+    assert kernel.parts == ["LMP-0001"]
+    ((sent,),) = [stage.parts for stage in kernel.sent]
+    assert {name: ref.sha256 for name, ref in (sent.inputs or {}).items()} == {"font_path": changed}
+    assert _rows(done)["LMP-0001"]["key"] != _rows(first)["LMP-0001"]["key"]
+    assert _step(done, "LMP-0001") != _step(first, "LMP-0001")
+    assert _receipt(done)["recipe"]["inputs"]["font"] == changed
+    assert _states(done)["LMP-0004"] == "reused"
+
+
+def test_a_reused_output_misses_after_a_lib_helper_it_imports_changes(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    helper = project.folder / "lib" / "shade.py"
+    helper.parent.mkdir()
+    helper.write_text("WALL = 2.4\n")
+    model = project.folder / "parts/LMP-0004/model.py"
+    model.write_text(model.read_text() + "\nfrom lib.shade import WALL  # noqa: E402\n")
+    first, _ = _build(project, _save(project, "0.1.0"))
+    helper.write_text("WALL = 2.6\n")
+
+    done, kernel = _build(project, _save(project, "0.2.0"))
+
+    assert "LMP-0004" in kernel.parts
+    assert _states(done)["LMP-0004"] == "built"
+    assert _step(done, "LMP-0004") != _step(first, "LMP-0004")
+
+
+def test_a_machine_edit_misses_every_fdm_part_and_no_other(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    _build(project, _save(project, "0.1.0"))
+    _edit(project.library / "machines.toml", "bed_max_c = 120", "bed_max_c = 110")
+
+    _, kernel = _build(project, _save(project, "0.2.0"))
+
+    staged = project.folder
+    fdm = [pn for pn in LAMP_PARTS if (load_part(staged, pn).model or pytest.fail(pn)).process == "fdm"]
+    assert fdm
+    assert kernel.parts == fdm
+
+
+def _mixed(tmp_path: Path) -> World:
+    """The lamp with LMP-0003 built on build123d, a project of two kernels, and LMP-0004 in a different
+    manufacturing state, so its entry holds a manufacturing STEP."""
+    project = _lamp(tmp_path)
+    _edit(
+        project.folder / "parts/LMP-0003/part.toml",
+        'model = "model.py"',
+        'model = "model.py"\nkernel = "build123d"',
+    )
+    _edit(project.folder / "parts/LMP-0004/part.toml", 'model = "model.py"\n', MANUFACTURED)
+    return project
+
+
+@pytest.fixture(scope="module")
+def mixed(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """The two-kernel lamp saved as 0.1.0. A test that needs every entry warm builds it first, so no test depends
+    on what another one left in the part cache."""
+    project = _mixed(tmp_path_factory.mktemp("mixed"))
+    return project, _save(project, "0.1.0")
+
+
+@contextmanager
+def _evicted(project: World) -> Iterator[Path]:
+    """The part cache evicted: moved aside, then put back whatever the test left at its path, so the next test
+    finds the entries warm and stays as fast in any order."""
+    cache = _cache(project)
+    aside = cache.with_name("part-cache.aside")
+    held = cache.is_dir()
+    if held:
+        cache.rename(aside)
+    try:
+        yield cache
+    finally:
+        if cache.is_dir():
+            shutil.rmtree(cache)
+        cache.unlink(missing_ok=True)
+        if held:
+            aside.rename(cache)
+
+
+def _warm(project: World, version: str) -> BuildDone:
+    """A build that leaves every part's entry in the part cache, then one that reuses every part."""
+    _build(project, version)
+    done, kernel = _build(project, version)
+    assert kernel.parts == []
+    return done
+
+
+def test_a_new_environment_key_misses_every_part_of_that_kernel_alone(mixed: tuple[World, str]) -> None:
+    project, version = mixed
+    again = _warm(project, version)
+
+    rekeyed, kernel = _build(project, version, Accessor({**KEYS, "kernel-build123d": "e" * 64}))
+
+    assert kernel.parts == ["LMP-0003"]
+    assert [row["key_document"]["runtime_key"] for row in _receipt(rekeyed)["parts"]] == [
+        "e" * 64 if pn == "LMP-0003" else CADQUERY for pn in LAMP_PARTS
+    ]
+    assert [_credit(project, each) for each in (again, rekeyed)] == [None, None]
+
+
+@pytest.mark.parametrize(
+    "accessor",
+    [
+        pytest.param(Accessor({}), id="an accessor that refuses"),
+        pytest.param(Accessor(wheel_hash=False), id="a kernel wheel with no sha256"),
+    ],
+)
+def test_a_warm_entry_is_never_reused_without_a_key_that_covers_the_kernel(
+    mixed: tuple[World, str], accessor: Accessor
+) -> None:
+    project, version = mixed
+    _warm(project, version)
+
+    done, kernel = _build(project, version, accessor)
+
+    assert sorted(kernel.parts) == LAMP_PARTS
+    unkeyed = [each.subject for each in done.findings if each.code == "kernel.reuse_unkeyed"]
+    assert unkeyed == ["kernel-build123d", "kernel-cadquery"]
+    assert [("key" in row, row["source"]) for row in _receipt(done)["parts"]] == [(False, "built")] * 6
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "outputs/part.step",
+        "outputs/part.glb",
+        "outputs/features.json",
+        "outputs/manufacture.step",
+        "measurements.json",
+    ],
+)
+def test_a_damaged_entry_is_built_again_and_replaced(mixed: tuple[World, str], name: str) -> None:
+    project, version = mixed
+    key = _rows(_warm(project, version))["LMP-0004"]["key"]
+    stored = _cache(project) / key / name
+    good = stored.read_bytes()
+    stored.write_bytes(b"X" * len(good))
+
+    done, kernel = _build(project, version)
+
+    assert kernel.parts == ["LMP-0004"]
+    damaged = [each for each in done.findings if each.code == "cache.entry_damaged"]
+    assert [(each.subject, each.path) for each in damaged] == [("LMP-0004", f"part-cache/{key}")]
+    assert stored.read_bytes() == good
+    _, after = _build(project, version)
+    assert after.parts == []
+
+
+def test_an_entry_changed_after_its_lookup_publishes_the_bytes_the_lookup_verified(
+    mixed: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, version = mixed
+    key = _rows(_warm(project, version))["LMP-0004"]["key"]
+    stored = _cache(project) / key / "outputs" / "part.glb"
+    good = stored.read_bytes()
+    place = build_job.place
+
+    def changed_first(*args: Any) -> Any:
+        if args[2].pn == "LMP-0004":  # after its lookup verified the entry
+            stored.write_bytes(b"X" * len(good))
+        return place(*args)
+
+    monkeypatch.setattr(build_job, "place", changed_first)
+    try:
+        done, kernel = _build(project, version)
+    finally:
+        stored.write_bytes(good)
+
+    assert kernel.parts == []
+    assert _files_of(done, "LMP-0004")["part.glb"] == good
+    assert _credit(project, done) is None
+
+
+def test_a_blocked_part_cache_misses_builds_every_part_and_warns_of_each_store(
+    mixed: tuple[World, str],
+) -> None:
+    project, version = mixed
+    with _evicted(project) as cache:
+        cache.parent.mkdir(parents=True, exist_ok=True)  # a store no build has made yet
+        cache.write_bytes(b"not a folder")
+        done, kernel = _build(project, version)
+
+    assert sorted(kernel.parts) == LAMP_PARTS
+    damaged = sorted(each.subject or "" for each in done.findings if each.code == "cache.entry_damaged")
+    failed = sorted(each.subject or "" for each in done.findings if each.code == "cache.store_failed")
+    assert damaged == failed == LAMP_PARTS
+    assert _credit(project, done) is None
+
+
+def test_a_reused_build_is_credited_after_every_entry_is_evicted_and_with_no_provider(
+    mixed: tuple[World, str],
+) -> None:
+    project, version = mixed
+    done = _warm(project, version)
+    with _evicted(project):
+        assert _credit(project, done) is None
+    assert {row["source"] for row in _receipt(done)["parts"]} == {"reused"}
+
+
+@pytest.mark.parametrize(
+    ("pn", "name"),
+    [
+        pytest.param("LMP-0004", "build.json", id="its build record removed"),
+        pytest.param("LMP-0004", "part.glb", id="its GLB replaced"),
+        pytest.param("LMP-0004", "features.json", id="its features replaced"),
+        pytest.param("LMP-0004", "manufacture.step", id="its manufacturing STEP replaced"),
+        pytest.param("LMP-0009", "build.json", id="a scene part's build record removed"),
+        pytest.param("LMP-0004", "step/LMP-0004.step", id="its published STEP and its row removed"),
+    ],
+)
+def test_a_file_a_reused_entry_gave_that_changes_withdraws_the_credit(
+    mixed: tuple[World, str], pn: str, name: str
+) -> None:
+    project, version = mixed
+    done = _warm(project, version)
+    with _evicted(project):
+        assert _credit(project, done) is None
+        if name.startswith("step/"):
+            (done.job.folder / name).unlink()
+            _rewrite(done, lambda receipt: _unlisted(receipt, name))
+        elif name == "build.json":
+            (path,) = done.job.folder.glob(f"kernel/*/parts/{pn}/{name}")
+            path.unlink()
+        else:
+            (path,) = done.job.folder.glob(f"kernel/*/parts/{pn}/{name}")
+            path.write_bytes(b"X" * path.stat().st_size)
+
+        assert _code(_credit(project, done)) == "build.evidence_missing"
+
+
+def _unlisted(receipt: dict[str, Any], role: str) -> None:
+    """The receipt without its output row at ``role``, which it listed."""
+    kept = [output for output in receipt["outputs"] if output["role"] != role]
+    assert len(kept) == len(receipt["outputs"]) - 1
+    receipt["outputs"] = kept
+
+
+def test_a_file_a_reused_entry_gave_that_changes_before_the_receipt_fails_its_part(
+    mixed: tuple[World, str],
+) -> None:
+    project, version = mixed
+    _warm(project, version)
+    replaced: list[Path] = []
+
+    def replace_features() -> bool:
+        found = [
+            *Path(project.folder).glob(".benchhand/tmp/job-*/kernel/cadquery/parts/LMP-0004/features.json")
+        ]
+        for path in found:
+            if path not in replaced and not (path.parents[4] / "receipt.json").exists():
+                path.write_bytes(b"X" * path.stat().st_size)
+                replaced.append(path)
+        return False
+
+    done, kernel = _run(project, version, cancelled=replace_features)
+
+    assert kernel.parts == []
+    assert replaced
+    assert done.failed
+    assert _states(done)["LMP-0004"] == "failed"
+    assert "build.output_changed" in _codes(done)
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def _rewrite(done: BuildDone, change: Callable[[dict[str, Any]], None]) -> None:
+    path = done.job.folder / "receipt.json"
+    receipt = json.loads(path.read_bytes())
+    change(receipt)
+    path.write_bytes(json.dumps(receipt).encode())
+
+
+def _rekey(receipt: dict[str, Any], key: str) -> None:
+    """The first row's key ``key``, with the entry of that key named by its row and by every output of its own."""
+    row = receipt["parts"][0]
+    old, row["key"], row["entry"] = row["entry"], key, f"part-cache/{key}"
+    for output in receipt["outputs"]:
+        if output["producer"] == old:
+            output["producer"] = row["entry"]
+
+
+def _rekeyed_row(receipt: dict[str, Any]) -> None:
+    """A row whose key document names another model.py, with the key of that document."""
+    document = receipt["parts"][0]["key_document"]
+    document["files"]["parts/LMP-0001/model.py"] = "0" * 64
+    _rekey(receipt, key_of(PartKeyDocument.model_validate(document)))
+
+
+def _staged_model_edited(done: BuildDone) -> None:
+    model = done.job.folder / "source/parts/LMP-0001/model.py"
+    model.write_text(model.read_text() + "\nCHANGED = True\n")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(
+            lambda done: _rewrite(done, lambda receipt: _rekey(receipt, "0" * 64)),
+            id="a key its document doesn't give",
+        ),
+        pytest.param(
+            lambda done: _rewrite(done, _rekeyed_row), id="a key document the version's source doesn't give"
+        ),
+        pytest.param(_staged_model_edited, id="a staged model the key document doesn't hash"),
+    ],
+)
+def test_a_part_row_the_version_doesnt_give_gets_no_credit(
+    mixed: tuple[World, str], change: Callable[[BuildDone], None]
+) -> None:
+    project, version = mixed
+    done = _warm(project, version)
+    assert _receipt(done)["parts"][0]["source"] == "reused"
+    assert _credit(project, done) is None
+    change(done)
+
+    assert _code(_credit(project, done)) == "build.reuse_unbound"
+
+
+def _drop_reuse_fields(receipt: dict[str, Any]) -> None:
+    for name in ("entry", "measurements_sha256"):
+        receipt["parts"][0].pop(name)
+
+
+def _unkey(receipt: dict[str, Any]) -> None:
+    for name in ("key", "key_document", "entry", "measurements_sha256"):
+        receipt["parts"][0].pop(name)
+
+
+def _other_entry(receipt: dict[str, Any]) -> None:
+    first, second = receipt["parts"][:2]
+    first["entry"] = second["entry"]
+
+
+def _other_producer(receipt: dict[str, Any]) -> None:
+    first, second = receipt["parts"][:2]
+    (output,) = [each for each in receipt["outputs"] if each["role"] == f"step/{first['pn']}.step"]
+    output["producer"] = second["entry"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda receipt: receipt["parts"].pop(0), id="its part row dropped"),
+        pytest.param(_drop_reuse_fields, id="its reuse fields removed"),
+        pytest.param(_unkey, id="its key and reuse fields removed"),
+        pytest.param(lambda receipt: receipt["parts"].append(receipt["parts"][0]), id="its row duplicated"),
+        pytest.param(_other_entry, id="another part's entry"),
+        pytest.param(_other_producer, id="an output produced by another part's entry"),
+    ],
+)
+def test_a_receipt_whose_part_rows_dont_match_its_build_gets_no_credit(
+    mixed: tuple[World, str], change: Callable[[dict[str, Any]], None]
+) -> None:
+    project, version = mixed
+    done = _warm(project, version)
+    assert _credit(project, done) is None
+    _rewrite(done, change)
+
+    assert _code(_credit(project, done)) == "build.evidence_missing"
+
+
+def test_a_job_directory_holding_another_versions_source_and_key_binds_nothing(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    first, _ = _build(project, _save(project, "0.1.0"))
+    _edit(project.folder / "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.2")
+    other, _ = _build(project, _save(project, "0.2.0"))
+    assert _rows(first)["LMP-0004"]["key"] != _rows(other)["LMP-0004"]["key"]
+    source = first.job.folder / "source"
+    shutil.rmtree(source)
+    shutil.copytree(other.job.folder / "source", source)
+    theirs = _rows(other)["LMP-0004"]
+
+    _rewrite(
+        first,
+        lambda receipt: receipt.update(
+            parts=[theirs if row["pn"] == "LMP-0004" else row for row in receipt["parts"]]
+        ),
+    )
+
+    assert _code(_credit(project, first)) == "build.reuse_unbound"
+
+
+def test_a_source_folder_replaced_by_a_link_to_a_copy_binds_nothing(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    done, _ = _build(project, _save(project, "0.1.0"))
+    source = done.job.folder / "source"
+    shutil.copytree(source, done.job.folder / "copy")
+    shutil.rmtree(source)
+    os.symlink("copy", source)
+
+    assert _code(_credit(project, done)) == "build.evidence_missing"
+
+
+def _edit_model(part: KernelPartRequest) -> None:
+    model = Path(part.model)
+    model.write_text(model.read_text() + "\nCHANGED = True\n")
+
+
+def test_a_source_edit_while_the_kernel_builds_stores_nothing_under_the_key(tmp_path: Path) -> None:
+    """PR-justified: the part cache is shared and outlives the job, so an entry that holds geometry its key doesn't
+    name poisons every later build of that version (design-v8.7 §9 Store); nightly is too late."""
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    first, _ = _build(project, version, parts=["LMP-0004"], before=_edit_model)
+    assert [each.subject for each in first.findings if each.code == "cache.source_changed"] == ["LMP-0004"]
+    assert "key" not in _rows(first)["LMP-0004"]
+
+    done, kernel = _build(project, version, parts=["LMP-0004"])
+
+    assert kernel.parts == ["LMP-0004"]
+    assert _step(done, "LMP-0004") != _step(first, "LMP-0004")
+    (sent,) = kernel.asked[0][2]
+    assert sent == "LMP-0004"
+    original = (done.job.folder / "source/parts/LMP-0004/model.py").read_text()
+    assert "CHANGED" not in original
+
+
+def _other_step(pn: str, record: dict[str, Any]) -> None:
+    if pn == "LMP-0004":
+        record["outputs"][0]["sha256"] = "0" * 64
+
+
+def _readback_one(pn: str, record: dict[str, Any]) -> None:
+    if pn == "LMP-0004":
+        record["readback"]["valid"] = 1
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        pytest.param(_other_step, id="a record of another STEP"),
+        pytest.param(_readback_one, id="a read-back valid of 1"),
+    ],
+)
+def test_a_build_record_that_doesnt_hold_for_its_files_is_never_stored(
+    tmp_path: Path, tamper: Callable[[str, dict[str, Any]], None]
+) -> None:
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    first, _ = _build(project, version, tamper=tamper)
+    assert not (_cache(project) / _rows(first)["LMP-0004"]["key"]).exists()
+
+    _, kernel = _build(project, version)
+
+    assert kernel.parts == ["LMP-0004"]
+
+
+def _resolved(cadquery: str) -> tuple[ResolvedDistribution, ...]:
+    locked = parse_resolved_set(
+        CADQUERY_LOCK.read_text(encoding="utf-8"), default_index="https://pypi.org/simple"
+    )
+    return tuple(
+        dataclasses.replace(each, version=cadquery) if each.name == "cadquery" else each for each in locked
+    )
+
+
+def test_a_hit_whose_inline_header_the_environment_doesnt_satisfy_is_refused(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    model = project.folder / "parts/LMP-0004/model.py"
+    header = '# /// script\n# requires-python = ">=3.12,<3.13"\n# dependencies = ["cadquery==2.4.0"]\n# ///\n'
+    model.write_text(header + model.read_text())
+    version = _save(project, "0.1.0")
+    warm, _ = _build(project, version, Accessor(resolved=_resolved("2.4.0")))
+    assert (_cache(project) / _rows(warm)["LMP-0004"]["key"]).is_dir()
+
+    done, kernel = _run(project, version, Accessor(resolved=_resolved("2.8.0")))
+
+    assert "LMP-0004" not in kernel.parts
+    assert _states(done)["LMP-0004"] == "failed"
+    assert "kernel.header_incompatible" in _codes(done)
+    assert done.failed
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def test_a_receipt_past_the_bound_its_reader_reads_is_never_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    first, _ = _build(project, version)
+    receipt = len((first.job.folder / "receipt.json").read_bytes())
+    checks = len((first.job.folder / "checks.json").read_bytes())
+    assert checks < receipt
+    bound = (checks + receipt) // 2
+    monkeypatch.setattr(job_module, "RECEIPT_MAX_BYTES", bound, raising=False)
+    monkeypatch.setattr(evidence, "DOCUMENT_MAX_BYTES", bound)
+
+    done, _ = _run(project, version)
+
+    assert done.failed
+    assert "build.receipt_too_large" in _codes(done)
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def test_one_binding_pass_hashes_a_shared_lib_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _lamp(tmp_path)
+    helper = project.folder / "lib" / "shade.py"
+    helper.parent.mkdir()
+    helper.write_text("WALL = 2.4\n")
+    done, _ = _build(project, _save(project, "0.1.0"))
+    hashed: list[Path] = []
+    digest = part_key.file_sha256
+
+    def counted(path: Any) -> str:
+        hashed.append(Path(path))
+        return digest(path)
+
+    monkeypatch.setattr(part_key, "file_sha256", counted)
+
+    assert _credit(project, done) is None
+    assert [path.name for path in hashed].count("shade.py") == 1
+
+
+def test_only_the_verified_parts_of_a_build_that_fails_one_are_stored(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    failed, _ = _run(project, version, failing={"LMP-0001"})
+    assert _states(failed)["LMP-0001"] == "failed"
+
+    done, kernel = _build(project, version)
+
+    assert kernel.parts == ["LMP-0001"]
+    assert _states(done) == {pn: "built" if pn == "LMP-0001" else "reused" for pn in LAMP_PARTS}
+
+
+def test_a_stage_whose_reply_lacks_a_part_output_stores_none_of_its_parts(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    failed, _ = _run(project, version, omit={"LMP-0004": "glb"})
+    assert failed.failed
+
+    _, kernel = _build(project, version)
+
+    assert sorted(kernel.parts) == LAMP_PARTS
+
+
+def test_the_verified_parts_of_a_build_whose_assembly_fails_are_stored(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    failed, _ = _run(project, version, assembly="fail")
+    assert failed.failed and set(_states(failed).values()) == {"built"}
+
+    done, kernel = _build(project, version)
+
+    assert kernel.parts == []
+    assert set(_states(done).values()) == {"reused"}

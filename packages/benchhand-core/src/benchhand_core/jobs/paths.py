@@ -40,6 +40,9 @@ OWNER_FILE = "owner.json"
 """A job directory's ``store/job-owner`` record: the process that owns it."""
 RECEIPT_FILE = "receipt.json"
 """A build job's ``store/receipt``, published last: the job directory holds a whole build."""
+RECEIPT_MAX_BYTES = 64 << 20
+"""The most bytes of a receipt: 64 MiB. The writer publishes none past it and the reader reads none past it, so a
+build never reports a receipt its own credit check can't read."""
 
 
 def job_logs(root: Path) -> Path:

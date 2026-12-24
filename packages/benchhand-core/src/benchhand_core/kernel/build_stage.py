@@ -212,12 +212,14 @@ def parts_of(name: str, outcome: HookOutcome) -> KernelParts:
 
 @dataclass
 class StageOutcome:
-    """What the reply of one stage says of each part asked: the verified STEP and GLB of each part built, and the
-    error of each part that failed, whose code and message its row takes."""
+    """What the reply of one stage says of each part asked: the verified STEP and GLB of each part built, every
+    verified output of it by role (``files``), which the part cache stores, and the error of each part that failed,
+    whose code and message its row takes."""
 
     steps: dict[str, VerifiedArtifact] = field(default_factory=dict)
     failed: dict[str, Finding] = field(default_factory=dict)
     glbs: dict[str, VerifiedArtifact] = field(default_factory=dict)
+    files: dict[str, dict[str, VerifiedArtifact]] = field(default_factory=dict)
 
 
 def stage_outcome(out_dir: Path, stage: KernelBuildPartsInput, reply: KernelParts) -> StageOutcome:
@@ -285,6 +287,7 @@ def _match(
             outcome.failed[part.pn] = error(REPLY_INVALID, reply.provider, message, subject=part.pn)
         else:
             outcome.steps[part.pn] = step
+            outcome.files[part.pn] = dict(matched[part.pn])
             glb = matched[part.pn].get(GLB_ROLE)
             if glb is not None:
                 outcome.glbs[part.pn] = glb
