@@ -254,8 +254,10 @@ Each is rechecked when the dependency is added.
   - A client cancel only drops the response of its call (R4, FR-020).
   - Shutdown starts on end of input, or on SIGTERM, SIGINT or SIGHUP, at instant `T`. It fixes one absolute exit
     deadline: `T` plus `server.shutdown_grace_s`, plus spec 004's stop allowance. The allowance is the longest one
-    process stop can take, its TERM-to-KILL grace plus its stop margin, 2 s plus 5 s today
-    (`packages/benchhand-core/src/benchhand_core/jobs/process.py:26`). It is derived, not a new setting.
+    job stop can take: its TERM-to-KILL grace plus the longer of its stop margin, for a command, and a build job's
+    stop allowance, for a build whose provider request ends only after the protocol's cancel grace and its group's
+    kill (`packages/benchhand-core/src/benchhand_core/kernel/build_stage.py`, `STOP_ALLOWANCE_S`). That is 2 s
+    plus 15.75 s today. It is derived, not a new setting.
   - **Calls.** Intake stops at `T`. The server waits on the in-flight counter until `T` plus the grace. It never
     joins a call's worker thread.
   - **The job thread.** At `T` its queue closes. An operation that hasn't started is never dequeued: its port
