@@ -193,7 +193,7 @@ def test_a_document_nested_past_the_cap_is_one_finding_and_its_keys_are_not_inde
         raise AssertionError("the keys of a document nested past the cap are indexed")
 
     monkeypatch.setattr(load, "key_positions", indexed)
-    deep = "[" + ".".join(["a"] * 500) + "]\nx = 1\n"
+    deep = "[" + ".".join(["a"] * 500) + "]\n"
 
     loaded = judge("part.toml", deep, load.PART)
 
