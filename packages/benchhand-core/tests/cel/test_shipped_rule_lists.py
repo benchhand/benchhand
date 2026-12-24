@@ -28,6 +28,7 @@ from benchhand_core.cel import CelHost
 from benchhand_core.cel import compile as celcompile
 from benchhand_core.cel.bundle import LoadedBundle, Origin, RuleListSource
 from benchhand_core.cel.rule_lists import RuleListResult, evaluate_rule_list, load_rule_lists
+from task_support import TaskEnv
 
 from .test_rule_lists import celcheck as celcheck  # noqa: F401 - the fixture
 
@@ -177,26 +178,7 @@ def _need_task_and_go() -> None:
     pytest.skip(message)
 
 
-def _go_caches() -> dict[str, str]:
-    """Go's module and build caches as the real home has them. The package's conftest points HOME at a temporary
-    folder, and `go` would find no module there; read at import, before that."""
-    if not shutil.which("go"):
-        return {}
-    ran = subprocess.run(  # noqa: S603
-        ["go", "env", "GOMODCACHE", "GOCACHE"],  # noqa: S607
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    modcache, _, gocache = ran.stdout.strip().partition("\n")
-    return {"GOMODCACHE": modcache, "GOCACHE": gocache} if ran.returncode == 0 and gocache else {}
-
-
-GO_CACHES = _go_caches()
-
-
-def _task(name: str, folder: Path) -> subprocess.CompletedProcess[str]:
+def _task(name: str, folder: Path, task_env: TaskEnv) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603
         ["task", name, "--", str(folder)],  # noqa: S607
         cwd=REPO_ROOT,
@@ -204,20 +186,20 @@ def _task(name: str, folder: Path) -> subprocess.CompletedProcess[str]:
         text=True,
         timeout=300,
         check=False,
-        env={**os.environ, **GO_CACHES},
+        env=task_env(),
     )
 
 
-def _check_bundles(folder: Path) -> subprocess.CompletedProcess[str]:
-    return _task("cel-bundles-check", folder)
+def _check_bundles(folder: Path, task_env: TaskEnv) -> subprocess.CompletedProcess[str]:
+    return _task("cel-bundles-check", folder, task_env)
 
 
-def _recompile(folder: Path) -> subprocess.CompletedProcess[str]:
-    return _task("cel-bundles-recompile", folder)
+def _recompile(folder: Path, task_env: TaskEnv) -> subprocess.CompletedProcess[str]:
+    return _task("cel-bundles-recompile", folder, task_env)
 
 
 @pytest.fixture(scope="module")
-def pristine_bundles(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def pristine_bundles(tmp_path_factory: pytest.TempPathFactory, task_env: TaskEnv) -> Path:
     """The shipped lists and bundles in a folder of the module, which both the bundle check and the recompile
     accept: that control runs once, and each test edits its own copy."""
     _need_task_and_go()
@@ -225,8 +207,8 @@ def pristine_bundles(tmp_path_factory: pytest.TempPathFactory) -> Path:
     for stem in STEMS.values():
         for suffix in (".cel.toml", ".celbundle.json"):
             shutil.copy(DATA / f"{stem}{suffix}", folder / f"{stem}{suffix}")
-    assert _check_bundles(folder).returncode == 0
-    assert _recompile(folder).returncode == 0
+    assert _check_bundles(folder, task_env).returncode == 0
+    assert _recompile(folder, task_env).returncode == 0
     return folder
 
 
@@ -236,10 +218,12 @@ def copied(pristine_bundles: Path, tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize("stem", STEMS.values())
-def test_editing_a_shipped_list_without_recompiling_fails_the_bundle_check(copied: Path, stem: str) -> None:
+def test_editing_a_shipped_list_without_recompiling_fails_the_bundle_check(
+    copied: Path, stem: str, task_env: TaskEnv
+) -> None:
     path = copied / f"{stem}.cel.toml"
     path.write_text(path.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
-    ran = _check_bundles(copied)
+    ran = _check_bundles(copied, task_env)
     assert ran.returncode != 0
     assert f"stale bundle: {copied / (stem + '.celbundle.json')}" in ran.stderr
     others = [other for other in STEMS.values() if other != stem]
@@ -248,13 +232,13 @@ def test_editing_a_shipped_list_without_recompiling_fails_the_bundle_check(copie
 
 @pytest.mark.parametrize("stem", STEMS.values())
 def test_a_bundle_that_differs_from_a_fresh_compile_fails_the_recompile_check(
-    copied: Path, stem: str
+    copied: Path, stem: str, task_env: TaskEnv
 ) -> None:
     # FR-021, FR-041: CI compiles each list with the pinned tool and requires the committed bundle to match byte for
     # byte. A bundle `verify` would still accept (same content, other bytes) differs from the compile.
     bundle = copied / f"{stem}.celbundle.json"
     bundle.write_bytes(bundle.read_bytes() + b"\n")
-    ran = _recompile(copied)
+    ran = _recompile(copied, task_env)
     assert ran.returncode != 0
     assert f"bundle differs from a fresh compile: {bundle}" in ran.stderr
     others = [other for other in STEMS.values() if other != stem]

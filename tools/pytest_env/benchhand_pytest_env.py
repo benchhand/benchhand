@@ -11,9 +11,11 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from task_support import TaskEnv, isolated_task_env
 
 # Hypothesis writes its unicode and constants caches to `.hypothesis/` in the working directory even with
 # `database=None`, and `reuse lint` running beside the tests flags them. Keep them outside the tree, under TMPDIR.
@@ -60,3 +62,16 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if is_heavy(item.nodeid, entries):
             item.add_marker(heavy)
+
+
+@pytest.fixture(scope="session")
+def task_env(tmp_path_factory: pytest.TempPathFactory) -> TaskEnv:
+    """The environment for a `task` a test spawns: ``task_env()`` is this process's environment, ``task_env(base)``
+    is `base`, each with Task's remote-include cache in a folder of this pytest process (an xdist worker has its own),
+    so that tests in other processes never clone into the same staging directory (bhn-og68a)."""
+    cache_home = tmp_path_factory.mktemp("task-xdg-cache")
+
+    def environment(base: Mapping[str, str] | None = None) -> dict[str, str]:
+        return isolated_task_env(cache_home, base)
+
+    return environment
