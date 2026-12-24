@@ -35,7 +35,7 @@ dependencies = ["benchhand-kernel==0.0.0", "cadquery==2.8.0", "cadquery-ocp==7.9
 
 [environment.lock]
 path = "locks/kernel-cadquery.txt"
-sha256 = "661eb5923b56ffc34ae0e9ae21252c1daf54ad9a8feea2c51daf239df2dedf72"
+sha256 = "73a00d1a7098dff8bb2824c6c447b8f771f70ef0b3732d0b3d2f9ea905c4061f"
 
 [needs]
 freecad = false

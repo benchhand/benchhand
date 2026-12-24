@@ -24,7 +24,13 @@ from benchhand_core.providers.environments.key import DirectSource
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from benchhand_core.providers.manifests import load_manifest
 from kernel_env import __main__ as cli
-from kernel_env.environments import Wheel, lock_bytes, store_wheel, suite_requires_python
+from kernel_env.environments import (
+    Wheel,
+    lock_bytes,
+    store_wheel,
+    suite_requires_python,
+    without_placeholders,
+)
 from kernel_env.locks import KERNEL_ROOT, REPO_ROOT, SUITES, LockError
 
 MANIFESTS = KERNEL_ROOT / "manifests"
@@ -303,6 +309,36 @@ def test_kernel_env_refuses_a_lock_that_does_not_hash_to_its_manifests_sha256(tm
         lock_bytes(SUITES["cadquery"], copy, test=False)
 
 
+@pytest.mark.parametrize("lock", ["kernel-cadquery.txt", "kernel-build123d.txt"])
+def test_each_manifest_lock_pins_benchhands_own_distributions_at_the_unpublished_placeholder(
+    lock: str,
+) -> None:
+    """The lock ships inside the benchhand-kernel wheel, so it can't pin that wheel's sha256 (lead ruling of
+    2026-12-23, bhn-qhi2r): it pins the four at the package's version and the empty file's sha256."""
+    text = (LOCKS / lock).read_text(encoding="utf-8")
+    resolved = {dist.name: dist for dist in parse_resolved_set(text, default_index="https://pypi.org/simple")}
+    empty = hashlib.sha256(b"").hexdigest()
+    assert {
+        name: (resolved[name].version, resolved[name].sha256)
+        for name in resolved
+        if name.startswith("benchhand")
+    } == {
+        "benchhand-contracts": ("0.0.0", (empty,)),
+        "benchhand-kernel": ("0.0.0", (empty,)),
+        "benchhand-provider": ("0.0.0", (empty,)),
+        "benchhand-sdk": ("0.0.0", (empty,)),
+    }
+    assert not any(
+        name.startswith("benchhand")
+        for name in {
+            dist.name
+            for dist in parse_resolved_set(
+                without_placeholders(text), default_index="https://pypi.org/simple"
+            )
+        }
+    )
+
+
 def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_with_that_hash(
     tmp_path: Path,
 ) -> None:
@@ -315,7 +351,7 @@ def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_w
 
     assert wheel == Wheel("benchhand-kernel", tmp_path / "store" / digest / built.name, digest)
     assert wheel.path.read_bytes() == b"a wheel's bytes"
-    text = wheel.pin() + (LOCKS / "kernel-build123d.txt").read_text(encoding="utf-8")
+    text = wheel.pin() + without_placeholders((LOCKS / "kernel-build123d.txt").read_text(encoding="utf-8"))
     resolved = {dist.name: dist for dist in parse_resolved_set(text, default_index="https://pypi.org/simple")}
     assert resolved["benchhand-kernel"].sha256 == (digest,)
     assert resolved["benchhand-kernel"].source == DirectSource(wheel.path.as_uri())

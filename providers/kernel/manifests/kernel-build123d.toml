@@ -47,7 +47,7 @@ dependencies = [
 
 [environment.lock]
 path = "locks/kernel-build123d.txt"
-sha256 = "e457dbbb74b03fc010141e2a972aaa5d9fe8dd3822b65bfbb492ca1f11b85f9d"
+sha256 = "5efb2fad67f87ed19438a08b6219015206601497c2c0f8e3d23ab3fc7eadfc5b"
 
 [needs]
 freecad = false
