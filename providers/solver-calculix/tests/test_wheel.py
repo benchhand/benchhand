@@ -29,6 +29,7 @@ SOURCE_FILES = {
     "benchhand_solver_calculix/msh.py",
     "benchhand_solver_calculix/notice.py",
     "benchhand_solver_calculix/provider.py",
+    "benchhand_solver_calculix/render.py",
     "benchhand_solver_calculix/results.py",
     "benchhand_solver_calculix/runs.py",
     "benchhand_solver_calculix/solving.py",
