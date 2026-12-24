@@ -142,14 +142,14 @@ class KitSolver:
 
 
 @contextmanager
-def _solver(tmp_path: Path) -> Iterator[KitSolver]:
+def _solver(tmp_path: Path, path: str | None = None) -> Iterator[KitSolver]:
     scratch = tmp_path / "kit"
     scratch.mkdir()
     root = tmp_path / "no-freecad"
     root.mkdir()
     env = {
         **provider_environment([]),
-        "PATH": os.environ["PATH"],
+        "PATH": path or os.environ["PATH"],
         "BENCHHAND_FREECAD_ROOT": str(root),
         "HOME": str(tmp_path),
     }
@@ -161,7 +161,7 @@ def _solver(tmp_path: Path) -> Iterator[KitSolver]:
         yield KitSolver(kit, session)
 
 
-def _build(tmp_path: Path, kernel: FixtureKernel) -> dict[str, CheckResult]:
+def _build(tmp_path: Path, kernel: FixtureKernel, path: str | None = None) -> dict[str, CheckResult]:
     """The FEA results of a saved copy of the fixture ``kernel`` names, built on the real solver, by check."""
     source = tmp_path / kernel.name
     shutil.copytree(FIXTURES / kernel.name, source, ignore=shutil.ignore_patterns("__pycache__"))
@@ -171,7 +171,7 @@ def _build(tmp_path: Path, kernel: FixtureKernel) -> dict[str, CheckResult]:
     (tmp_path / "w").mkdir()
     project = world(tmp_path / "w", source=source)
     version = saved(project.save("the part")).version
-    with _solver(tmp_path) as solver:
+    with _solver(tmp_path, path) as solver:
         done = build_version(project.open(), kernel, BuildCall(version, new_ulid()), solver=solver)
     assert isinstance(done, BuildDone), done
     found = {each.check: each for each in done.checks if each.check.startswith("fea.")}
@@ -213,3 +213,24 @@ def test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_
     assert stiffness.status.value == "pass"
     assert stiffness.measured is not None
     assert stiffness.measured.value > 0
+
+
+def test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed(tmp_path: Path) -> None:
+    """The real gmsh meshes the beam; a ``ccx`` ahead of the real one on ``PATH`` reports CalculiX 2.23, as ccx
+    does, and exits 1 when asked to solve."""
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    ccx = stub / "ccx"
+    banner = "\\n  This is Version 2.23\\n"
+    ccx.write_text(
+        f"#!/bin/sh\nif [ \"$1\" = -v ]; then printf '{banner}'; exit 201; fi\nexit 1\n", encoding="utf-8"
+    )
+    ccx.chmod(0o755)
+    found = _build(tmp_path, FixtureKernel(), f"{stub}:{os.environ['PATH']}")
+    for name in ("fea.strength", "fea.stiffness"):
+        assert (found[name].status.value, found[name].reason, found[name].measured) == (
+            "unknown",
+            "fea.solver_failed",
+            None,
+        )
+    assert (found["fea.stiffness"].report or {})["status"] == "failed"
