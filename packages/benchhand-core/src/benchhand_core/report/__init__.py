@@ -124,10 +124,13 @@ def _bom(report: BuildReport) -> bytes:
     return out.getvalue().encode("utf-8")
 
 
-def render_report(report: BuildReport) -> RenderedReport:
+def render_report(report: BuildReport, *, limit: int | None = None) -> RenderedReport:
     """The bytes of each report file by its path in the build tree. ``ReportRefusedError`` when Typst refuses or
-    warns."""
+    warns, or, given a ``limit``, when ``report.json`` alone is past it, before Typst sets anything."""
     text = _json(report)
+    size = len(text.encode("utf-8"))
+    if limit is not None and size > limit:
+        raise ReportRefusedError(f"{JSON_PATH} would be {size} bytes, past the {limit} a build output holds")
     return {
         JSON_PATH: text.encode("utf-8"),
         INDEX_PATH: _page(text),

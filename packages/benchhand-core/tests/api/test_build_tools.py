@@ -15,6 +15,9 @@ mcp``'s own wiring, with nothing injected, is ``packages/benchhand/tests/api/tes
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import io
 import json
 import select
 import shutil
@@ -30,13 +33,14 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.jobs import JobService
-from benchhand_core.kernel import build_job
+from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Surface
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.discovery import discover
+from benchhand_core.report import ReportRefusedError
 from benchhand_core.tools import thread_work
 from git_support import git
 from kernel.test_build_job import FakeKernel
@@ -237,7 +241,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     assert (payload["job_id"], payload["version"], payload["assembly"]) == (job_id, server.version, "built")
     assert {row["state"] for row in payload["parts"]} == {"built"}
     assert [f["code"] for f in kept["findings"]] == ["output.missing"], kept["findings"]
-    documents = ["report/report.json", "report/index.html", "report/report.pdf"]
+    documents = ["report/report.json", "report/index.html", "report/report.pdf", "report/bom.csv"]
     job = server.job_dir(job_id)
     receipt = json.loads((job / "receipt.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/store/receipt.schema.json", receipt) == []
@@ -499,7 +503,7 @@ import json, sys, time
 from pathlib import Path
 sys.path[:0] = json.loads(sys.argv[1])
 from api.test_build_tools import Server
-from benchhand_core.kernel import build_job
+from benchhand_core.kernel import build_documents, build_job
 tmp_path, folder, version = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
 real = build_job.write_receipt
 def paused(*args, **kwargs):
@@ -747,3 +751,118 @@ def test_a_provider_that_lists_integer_parameters_gets_an_integer_parameter_as_a
     parameters = _record_parameters(server, job_id, "LMP-0004")
     assert (type(parameters["grip_flutes"]), parameters["grip_flutes"]) == (int, 20)
     assert (type(parameters["knuckle_r"]), parameters["knuckle_r"]) == (float, 9.0)
+
+
+# ---- the viewer and the report at the API boundary (PR #1199 review r1, P0 and P1) ------------------------------
+
+DOCUMENTS = (
+    "viewer/index.html",
+    "report/report.json",
+    "report/index.html",
+    "report/report.pdf",
+    "report/bom.csv",
+)
+"""The files the core renders for a build with an assembly: the receipt of such a build lists each."""
+RECEIPT_SCHEMA = "https://benchhand.dev/contracts/store/receipt.schema.json"
+
+
+def _refused_report(*_: Any, **__: Any) -> Any:
+    raise ReportRefusedError("Typst refused the report: a stand-in error")
+
+
+@pytest.mark.parametrize(
+    ("wrong", "code"), [("assemble-short-bin", "build.viewer_refused"), (None, "build.report_refused")]
+)
+def test_a_build_whose_viewer_or_report_is_refused_is_never_credited_by_jobs_result_or_a_same_key_replay(
+    tmp_path: Path, lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch, wrong: str | None, code: str
+) -> None:
+    """PR #1199 review r1 (P0): through the real host, the product GLB's binary chunk runs past its end, or Typst
+    refuses the report. The job fails with that error and no receipt or document file; jobs.result gives the
+    failure, and a same-key replay starts a new build, never answering the failed one as succeeded. Over 1 s: a
+    provider process."""
+    if wrong is None:
+        monkeypatch.setattr(build_documents, "render_report", _refused_report)
+    server = make_server(tmp_path, *lamp, wrong=wrong)
+    try:
+        arguments = {"version": server.version, "idempotency_key": f"build:documents:{code}"}
+        job_id, kept = _failed_build(server, arguments)
+        replayed = server.call("model.build", arguments)
+    finally:
+        server.close()
+
+    assert kept["status"] == "error", kept
+    assert code in _codes(kept), kept
+    assert kept["payload"]["job_id"] == job_id
+    job = server.job_dir(job_id)
+    assert not (job / "receipt.json").exists()
+    assert [role for role in DOCUMENTS if (job / role).exists()] == []
+    replay = replayed.get("job") or {}
+    assert (replay.get("job_id"), replay.get("status")) != (job_id, "succeeded"), replayed
+    assert replay.get("job_id") != job_id, (
+        replayed
+    )  # the key starts a new build; the failed one is never replayed
+
+
+def _keyed(server: Server, key: str) -> tuple[str, dict[str, Any]]:
+    """A keyed build of the server's version that succeeded, and the arguments that replay it."""
+    arguments = {"version": server.version, "idempotency_key": key}
+    job_id = server.build(arguments)
+    assert server.finished(job_id)["payload"]["status"] == "succeeded"
+    assert _credited(server, job_id)
+    return job_id, arguments
+
+
+def _never_credited(server: Server, job_id: str, arguments: dict[str, Any]) -> None:
+    """jobs.status, jobs.result and a same-key replay are build.evidence_missing, before and after a restart."""
+    for _ in ("before the restart", "after it"):
+        again = server.call("model.build", arguments)
+        assert (again["status"], _codes(again), again.get("job")) == (
+            "error",
+            ["build.evidence_missing"],
+            None,
+        )
+        assert not _credited(server, job_id)
+        server.restart()
+
+
+def test_a_receipt_of_a_build_with_an_assembly_that_lists_no_document_is_never_credited(
+    server: Server,
+) -> None:
+    """PR #1199 review r1 (P0): a receipt the contract accepts, of the very job, project and checks, but with no
+    row of the viewer page or the report, as a build made before them wrote one. Its build reports an assembly, so
+    jobs.result and a same-key replay credit it with no document build. Over 1 s: a provider process."""
+    job_id, arguments = _keyed(server, "build:receipt:no-documents")
+    path = server.job_dir(job_id) / "receipt.json"
+    receipt = json.loads(path.read_bytes())
+    receipt["outputs"] = [row for row in receipt["outputs"] if row["role"] not in DOCUMENTS]
+    assert violations(RECEIPT_SCHEMA, receipt) == []
+    path.write_bytes(json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode() + b"\n")
+
+    _never_credited(server, job_id, arguments)
+
+
+def test_a_lamp_fdm_build_s_bom_csv_is_its_report_s_roll_up_and_is_credited_only_while_it_holds(
+    server: Server,
+) -> None:
+    """PR #1199 review r1 (P1): the build's report/bom.csv [C-30] has the report's PNs, revisions and quantities,
+    LMP-0010 "not orderable", and its receipt row has its sha256 and size. Once it is removed, jobs.result and a
+    same-key replay are build.evidence_missing. Over 1 s: a provider process."""
+    job_id, arguments = _keyed(server, "build:bom-csv")
+    job = server.job_dir(job_id)
+    data = (job / "report" / "bom.csv").read_bytes()
+    rows = list(csv.DictReader(io.StringIO(data.decode("utf-8"))))
+    report = json.loads((job / "report" / "report.json").read_bytes())
+    assert [(row["pn"], row["revision"], int(row["quantity"])) for row in rows] == [
+        (row["pn"], row["revision"], row["quantity"]) for row in report["bom"]
+    ]
+    assert {row["pn"]: row["sourcing"] for row in rows}["LMP-0010"] == "not orderable"
+    listed_csv = next(
+        row
+        for row in json.loads((job / "receipt.json").read_bytes())["outputs"]
+        if row["role"] == "report/bom.csv"
+    )
+    assert (listed_csv["sha256"], listed_csv["size"]) == (hashlib.sha256(data).hexdigest(), len(data))
+
+    (job / "report" / "bom.csv").unlink()
+
+    _never_credited(server, job_id, arguments)

@@ -4,8 +4,8 @@
 
 """The report of one build as ``report.json`` holds it (design-v8.7 §10 Reports, §14 M4.1; contract ``report/report``).
 
-:func:`build_report` reads the version's source tree once more for every part of the version's manifest and the product
-identity, and takes the BOM roll-up from the build's :class:`~benchhand_core.kernel.scene.Built`, each part's revision
+:func:`build_report` reads every part of the version's manifest and the product identity once, from the version's
+source tree or from the record a build read before any part ran (:class:`ReportSource`), and takes the BOM roll-up from the build's :class:`~benchhand_core.kernel.scene.Built`, each part's revision
 from the manifest, the build's matched check results (M3.2) and the solver reports it has. Every row keeps the
 part's authored designation, manufacturer, mpn and supplier apart, and derives its order identity and sourcing
 status by the bought-part rule (§2, C-10): a part that states unresolved sourcing, or names nothing a buyer can
@@ -29,7 +29,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartSourcingStatus, PartSupply
 from benchhand_contracts.models.report.report_schema import (
     BuildReport,
@@ -51,10 +53,11 @@ from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.checks.designation import designation_problem
 from benchhand_core.project.checks.loaded import RECORD_MISSING
 from benchhand_core.project.identity import Identity, Known, read_identity
-from benchhand_core.project.load import load_part
+from benchhand_core.project.load import Loaded, load_part
 from benchhand_core.project.settings import load_project_settings
+from benchhand_core.record.finding import error
 
-__all__ = ["BuildOutcome", "ReportRefusedError", "build_report"]
+__all__ = ["BuildOutcome", "ReportRefusedError", "ReportSource", "build_report"]
 
 FORMAT = "benchhand.report/1"
 SAFETY = "safety not assessed"
@@ -82,33 +85,46 @@ class BuildOutcome:
 
 
 @dataclass(frozen=True)
+class ReportSource:
+    """The files a report reads, each loaded once: ``benchhand.toml``, each part's record by its part number, and
+    the assembly. A build passes the record it read before any part ran, so its report describes those very files
+    whatever happens to the staged source after."""
+
+    settings: Loaded[BenchhandConfig]
+    parts: Mapping[str, Loaded[PartFile]]
+    assembly: Loaded[AssemblyFile]
+
+
+@dataclass(frozen=True)
 class _Order:
     identity: str | None
     sourcing: ReportSourcing
 
 
 def build_report(
-    root: Path, outcome: BuildOutcome, revisions: Mapping[str, PartRevision], version: str
+    source: Path | ReportSource, outcome: BuildOutcome, revisions: Mapping[str, PartRevision], version: str
 ) -> BuildReport:
-    """The report of ``outcome``, a build of ``version`` whose source tree is ``root``. ``revisions`` is the
-    manifest's parts, every part of the version. ``ReportRefusedError`` when a part or ``benchhand.toml`` doesn't
-    load, a part of the roll-up has no revision, a part repeats a load-case id, an expected FEA pair has no result,
-    or a solver report names no expected case or repeats one."""
+    """The report of ``outcome``, a build of ``version`` whose source tree is ``source``, or whose files ``source``
+    holds as they were read once. ``revisions`` is the manifest's parts, every part of the version.
+    ``ReportRefusedError`` when a part or ``benchhand.toml`` doesn't load, a part of the roll-up has no revision, a
+    part repeats a load-case id, an expected FEA pair has no result, or a solver report names no expected case or
+    repeats one."""
     built = outcome.built
     pns = sorted(set(revisions) | {each.pn for each in built.instances} | {line.pn for line in built.bom})
-    parts = _parts(root, pns)
+    pinned = source if isinstance(source, ReportSource) else _read_source(source, pns)
+    parts = _parts(pinned, pns)
     return BuildReport.model_validate(
         {
             "format": FORMAT,
             "version": version,
-            "identity": _identity(root),
+            "identity": _identity(pinned.settings),
             "safety": SAFETY,
             "bom": [_row(line, parts[line.pn], revisions) for line in built.bom],
             "furnished": [
                 _furnished(pn, part) for pn, part in parts.items() if part.supply is PartSupply.existing
             ],
             "analyses": _analyses(parts, outcome.checks, outcome.analyses),
-            "sweeps": _sweeps(root, outcome.checks),
+            "sweeps": _sweeps(pinned.assembly, outcome.checks),
         }
     )
 
@@ -156,17 +172,23 @@ def _cases(parts: Mapping[str, PartFile]) -> list[tuple[str, str]]:
     return cases
 
 
-def _sweeps(root: Path, checks: Iterable[CheckResult]) -> list[ReportSweep]:
+def _read_source(root: Path, pns: Iterable[str]) -> ReportSource:
+    """The report's files in the source tree ``root``, each read once by its loader."""
+    return ReportSource(
+        load_project_settings(root), {pn: load_part(root, pn) for pn in pns}, load_assembly(root)
+    )
+
+
+def _sweeps(assembly: Loaded[AssemblyFile], checks: Iterable[CheckResult]) -> list[ReportSweep]:
     swept = [each for each in checks if each.check == JOINT_SWEEP]
     if not swept:
         return []
-    joints = _joint_ids(root)
+    joints = _joint_ids(assembly)
     return [_sweep(each, joints) for each in swept]
 
 
-def _joint_ids(root: Path) -> set[str]:
+def _joint_ids(loaded: Loaded[AssemblyFile]) -> set[str]:
     """The ids of the record's joints, read from its assembly. A project with no assembly file has none."""
-    loaded = load_assembly(root)
     if loaded.model is not None:
         return set(loaded.model.joint or {})
     if [finding.code for finding in loaded.findings] == [RECORD_MISSING]:
@@ -197,12 +219,17 @@ def _matched(results: Mapping[tuple[str, str], CheckResult], check: str, subject
     return found
 
 
-def _parts(root: Path, pns: Iterable[str]) -> dict[str, PartFile]:
+def _parts(source: ReportSource, pns: Iterable[str]) -> dict[str, PartFile]:
     parts: dict[str, PartFile] = {}
     findings: list[Finding] = []
     for pn in pns:
-        loaded = load_part(root, pn)
-        if loaded.model is None:
+        loaded = source.parts.get(pn)
+        if loaded is None:
+            path = f"parts/{pn}/part.toml"
+            findings.append(
+                error(RECORD_MISSING, path, f"{path} isn't in the record the report reads", subject=pn)
+            )
+        elif loaded.model is None:
             findings.extend(loaded.findings)
         else:
             parts[pn] = loaded.model
@@ -211,8 +238,7 @@ def _parts(root: Path, pns: Iterable[str]) -> dict[str, PartFile]:
     return parts
 
 
-def _identity(root: Path) -> ReportIdentity:
-    loaded = load_project_settings(root)
+def _identity(loaded: Loaded[BenchhandConfig]) -> ReportIdentity:
     if loaded.model is None:
         raise ReportRefusedError("benchhand.toml doesn't load, so no report is built", loaded.findings)
     identity: Identity = read_identity(loaded.model.project)

@@ -13,7 +13,10 @@ project folder, with no link followed and every read bounded:
 - its ``receipt.json``, a regular file the ``store/receipt`` schema accepts, that names this job, this project and
   the version commit the kept payload names;
 - its ``checks.json``, whose bytes hash to the receipt's ``checks_sha256`` and which names the same version commit;
-- each output the receipt lists, a regular file at its role that hashes to its ``sha256`` and ``size``.
+- each output the receipt lists, a regular file at its role that hashes to its ``sha256`` and ``size``;
+- for a build with an assembly, as its kept payload or its receipt's ``viewer/product.glb`` says, a row for every
+  document the core renders: the viewer's page and each file of the report (``checks.outputs.DOCUMENT_ROLES``), so
+  a receipt written before the build made them is no document build.
 
 Anything else is ``build.evidence_missing``, which names what is missing, and the build gets no credit. This is a
 build's own check: spec 004's kept-result read of any other kind still doesn't hash anything again (spec 004)."""
@@ -31,7 +34,7 @@ from typing import Any
 
 from benchhand_contracts import Finding, violations
 
-from benchhand_core.checks.outputs import PlannedOutput, measure
+from benchhand_core.checks.outputs import DOCUMENT_ROLES, PlannedOutput, measure
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.record.finding import error
@@ -48,6 +51,7 @@ _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 _ACTION = "Build the version again with model.build."
+_PRODUCT_GLB = "viewer/product.glb"
 
 
 class _Missing(Exception):
@@ -63,12 +67,12 @@ def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | Non
     its kept result ``kept`` reports (the module's rules); else ``build.evidence_missing``."""
     shown = f"{JOB_DIRS}/{JOB_DIR_PREFIX}{job_id}"
     try:
-        commit = _reported_commit(kept, job_id)
+        commit, assembled = _reported_commit(kept, job_id)
         project_id = _project_id(root)
         assert root is not None  # _project_id refuses no root
         folder = _job_folder(root, job_id)
         try:
-            _check_folder(folder, (job_id, project_id, commit))
+            _check_folder(folder, (job_id, project_id, commit), assembled=assembled)
         finally:
             os.close(folder)
     except _Missing as missing:
@@ -77,14 +81,15 @@ def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | Non
     return None
 
 
-def _reported_commit(kept: Mapping[str, Any] | None, job_id: str) -> str:
+def _reported_commit(kept: Mapping[str, Any] | None, job_id: str) -> tuple[str, bool]:
+    """The version commit the kept payload names, and whether it reports its assembly built."""
     payload = kept.get("payload") if isinstance(kept, Mapping) else None
     if not isinstance(payload, Mapping) or payload.get("job_id") != job_id:
         raise _Missing("its kept result holds no build payload of this job")
     commit = payload.get("version_commit")
     if not isinstance(commit, str):
         raise _Missing("its kept result names no version commit")
-    return commit
+    return commit, payload.get("assembly") == "built"
 
 
 def _project_id(root: Path | None) -> str:
@@ -143,9 +148,9 @@ def _document(data: bytes, schema: str, name: str) -> dict[str, Any]:
     return found
 
 
-def _check_folder(folder: int, expected: tuple[str, str, str]) -> None:
+def _check_folder(folder: int, expected: tuple[str, str, str], *, assembled: bool) -> None:
     """The receipt, the checks and the outputs in the open job directory ``folder``, against the job's id, the
-    project's and the reported version commit."""
+    project's and the reported version commit; a build ``assembled`` needs a row for each document too."""
     job_id, project_id, commit = expected
     receipt = _document(_read(folder, RECEIPT_FILE), _RECEIPT, RECEIPT_FILE)
     named = (receipt["job_id"], receipt["project_id"], receipt["recipe"]["version_commit"])
@@ -159,7 +164,19 @@ def _check_folder(folder: int, expected: tuple[str, str, str]) -> None:
         raise _Missing(f"its {CHECKS_FILE} isn't the one its receipt names")
     if _document(checks, _CHECKS, CHECKS_FILE).get("version_commit") != commit:
         raise _Missing(f"its {CHECKS_FILE} names another version commit")
+    _check_documents(receipt["outputs"], assembled=assembled)
     _check_outputs(folder, receipt["outputs"])
+
+
+def _check_documents(rows: list[dict[str, Any]], *, assembled: bool) -> None:
+    """A build with an assembly, as its payload or its receipt's product GLB says, lists every document the core
+    renders; a receipt with no row of one isn't the receipt of a whole build with an assembly."""
+    roles = {row["role"] for row in rows}
+    if not assembled and _PRODUCT_GLB not in roles:
+        return
+    missing = [role for role in DOCUMENT_ROLES if role not in roles]
+    if missing:
+        raise _Missing(f"its receipt lists no {missing[0]}, which a build with an assembly holds")
 
 
 def _check_outputs(folder: int, rows: list[dict[str, Any]]) -> None:

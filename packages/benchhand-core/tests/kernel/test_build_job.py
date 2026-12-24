@@ -12,8 +12,12 @@ generated contracts. The end-to-end run through the real provider host is ``api/
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
+import io
 import json
+import os
+import struct
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,12 +33,13 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsOutput,
     KernelName,
 )
-from benchhand_core.kernel import build_job
+from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import error
+from benchhand_core.report import ReportRefusedError
 from project.save_support import World, saved, world
 
 CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
@@ -47,8 +52,15 @@ MADE = ["LMP-0001", "LMP-0004"]
 """The lamp's made parts: the plan has a STEP role for each, and the scene's other parts stay in the kernel's folder."""
 SCENE_STEP = "kernel/cadquery/parts/LMP-0003/part.step"
 """The STEP of LMP-0003, a part with a model that isn't made: it stays in its kernel's folder."""
-DOCUMENTS = ["viewer/index.html", "report/report.json", "report/index.html", "report/report.pdf"]
-"""The viewer's page and the report's files, which the core renders and publishes for a build with an assembly."""
+DOCUMENTS = [
+    "viewer/index.html",
+    "report/report.json",
+    "report/index.html",
+    "report/report.pdf",
+    "report/bom.csv",
+]
+"""The viewer's page and the report's files, its BOM CSV among them, which the core renders and publishes for a
+build with an assembly."""
 RECEIPT_ROLES = [
     *(f"step/{pn}.step" for pn in MADE),
     "step/product.step",
@@ -75,12 +87,36 @@ def step_of(pn: str) -> bytes:
     return f"ISO-10303-21; the STEP of {pn}\n".encode()
 
 
-def glb_of(text: str) -> bytes:
-    """A whole GLB 2.0 file with one JSON chunk that names ``text``."""
-    document = json.dumps({"asset": {"version": "2.0"}, "extras": {"of": text}}).encode()
-    document += b" " * (-len(document) % 4)
-    chunk = len(document).to_bytes(4, "little") + b"JSON" + document
-    return b"glTF" + (2).to_bytes(4, "little") + (12 + len(chunk)).to_bytes(4, "little") + chunk
+def glb_of(text: str, *, short_bin: bool = False) -> bytes:
+    """A whole GLB 2.0 file of one triangle, a mesh a loader reads from its binary chunk, whose JSON names ``text``.
+    With ``short_bin`` the binary chunk declares more bytes than the file holds after it, and the outer length is
+    still the file's own: a GLB whose mesh can't be read."""
+    blob = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    document = {
+        "asset": {"version": "2.0"},
+        "extras": {"of": text},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "LMP-0001", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0, 0, 0],
+                "max": [1, 1, 0],
+            }
+        ],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(blob)}],
+        "buffers": [{"byteLength": len(blob)}],
+    }
+    data = json.dumps(document).encode()
+    data += b" " * (-len(data) % 4)
+    declared = len(blob) + (64 if short_bin else 0)
+    body = struct.pack("<I", len(data)) + b"JSON" + data + struct.pack("<I", declared) + b"BIN\0" + blob
+    return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
 
 
 def assembled_of(key: str) -> bytes:
@@ -109,7 +145,7 @@ class FakeKernel:
     bytes ``step_of(pn)``, except the parts of ``failing``, and records each stage it was sent. It answers an
     ``assemble`` stage with the four files at their destinations, ``assembled_of(key)``, unless ``assembly`` names a
     way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name; ``text-glb``, a
-    product GLB that is text, no GLB."""
+    product GLB that is text, no GLB; ``short-bin``, a product GLB whose binary chunk runs past its end."""
 
     failing: Collection[str] = ()
     asked: list[tuple[KernelName, Path, list[str]]] = field(default_factory=list)
@@ -151,6 +187,8 @@ class FakeKernel:
                 path = path.replace("product.step", "other.step")
             if key == "productGlb" and self.assembly == "text-glb":
                 data = b"the product GLB as text\n"
+            if key == "productGlb" and self.assembly == "short-bin":
+                data = glb_of("the productGlb of the assembly\n", short_bin=True)
             artifacts.append(artifact(out_dir, path, role, data))
             files.append({"path": outputs[key], "sha256": hashlib.sha256(data).hexdigest()})
         output = KernelBuildAssembleOutput.model_validate(
@@ -247,7 +285,36 @@ def test_a_lamp_fdm_build_publishes_its_viewer_of_the_product_glb_and_its_report
     assert [row["revision"] for row in report["bom"]] == ["A"] * len(LAMP_BOM)
     assert (folder / "report" / "report.pdf").read_bytes().startswith(b"%PDF-")
     assert b"benchhand.report/1" in (folder / "report" / "index.html").read_bytes()
-    assert not (folder / "report" / "bom.csv").exists()  # no planned role, so never an uncredited file
+
+
+def _bom_rows(folder: Path) -> list[dict[str, str]]:
+    return list(csv.DictReader(io.StringIO((folder / "report" / "bom.csv").read_text(encoding="utf-8"))))
+
+
+def test_a_lamp_fdm_build_publishes_its_bom_csv_from_the_report_s_roll_up_and_lists_it_in_its_receipt(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1199 review r1 (P1): the kept build's report/bom.csv [C-30] is rendered with the report, from the same
+    roll-up: each row's PN, revision and quantity are the report's, LMP-0010 reads "not orderable", and the receipt
+    lists the CSV with its sha256 and size."""
+    project, version, _ = lamp
+
+    done = _built(project, version)
+
+    folder = done.job.folder
+    report = _json(folder / "report" / "report.json")
+    rows = _bom_rows(folder)
+    assert [(row["pn"], row["revision"], int(row["quantity"])) for row in rows] == [
+        (row["pn"], row["revision"], row["quantity"]) for row in report["bom"]
+    ]
+    assert {row["pn"]: row["sourcing"] for row in rows}["LMP-0010"] == "not orderable"
+    data = (folder / "report" / "bom.csv").read_bytes()
+    receipt = {row["role"]: row for row in _json(folder / "receipt.json")["outputs"]}
+    assert (receipt["report/bom.csv"]["sha256"], receipt["report/bom.csv"]["size"]) == (
+        hashlib.sha256(data).hexdigest(),
+        len(data),
+    )
+    assert receipt["report/bom.csv"]["producer"] == "benchhand"
 
 
 def test_the_environment_lock_and_the_print_hints_are_output_missing_and_no_check_reads_pass(
@@ -267,17 +334,49 @@ def test_the_environment_lock_and_the_print_hints_are_output_missing_and_no_chec
     assert [finding.code for finding in done.findings] == ["output.missing"]
 
 
-def test_a_product_glb_that_isn_t_a_glb_publishes_no_viewer_page_and_its_role_is_missing(
-    lamp: tuple[World, str, pygit2.Oid],
+def _no_documents(done: BuildDone) -> None:
+    """The build failed with no receipt and holds no file of its viewer or its report."""
+    assert done.failed
+    assert not (done.job.folder / "receipt.json").exists()
+    assert [role for role in DOCUMENTS if (done.job.folder / role).exists()] == []
+
+
+@pytest.mark.parametrize("way", ["text-glb", "short-bin"])
+def test_a_product_glb_that_isn_t_a_whole_glb_fails_the_build_with_build_viewer_refused_and_no_receipt(
+    lamp: tuple[World, str, pygit2.Oid], way: str
 ) -> None:
+    """PR #1199 review r1 (P0, P1): the product GLB is text, or a GLB whose outer length is its own but whose
+    binary chunk declares more bytes than it holds, so a loader can't read its mesh. The build has no viewer page,
+    fails with build.viewer_refused and gets no receipt; the report isn't published either."""
     project, version, _ = lamp
 
-    done = _built(project, version, FakeKernel(assembly="text-glb"))
+    done = _built(project, version, FakeKernel(assembly=way))
 
-    assert not (done.job.folder / "viewer" / "index.html").exists()
-    assert _present(done)["report"]["missing"] == ["viewer/index.html", "env/lock.txt", "print/hints.json"]
-    assert [finding.code for finding in done.findings] == ["build.viewer_refused", "output.missing"]
-    assert (done.job.folder / "report" / "report.json").is_file()
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.viewer_refused", "viewer/index.html")
+    ]
+    _no_documents(done)
+    assert done.payload()["assembly"] == "built"
+
+
+def test_a_report_the_renderer_refuses_fails_the_build_with_build_report_refused_and_no_receipt(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1199 review r1 (P0): Typst refuses the report. The build fails with build.report_refused, publishes no
+    file of the report or the viewer, and gets no receipt."""
+    project, version, _ = lamp
+
+    def refused(*_: Any, **__: Any) -> Any:
+        raise ReportRefusedError("Typst refused the report: a stand-in error")
+
+    monkeypatch.setattr(build_documents, "render_report", refused)
+
+    done = _built(project, version)
+
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.report_refused", "report/report.json")
+    ]
+    _no_documents(done)
 
 
 def test_a_part_the_kernel_fails_is_failed_with_its_code_and_has_no_step_output(
@@ -384,35 +483,84 @@ def test_a_step_removed_after_the_checks_and_before_the_receipt_leaves_no_receip
     assert done.assembly == ("built" if step in ("step/LMP-0001.step", SCENE_STEP) else "not_run")
     assert (done.job.folder / "checks.json").is_file()
     assert not (done.job.folder / "receipt.json").exists()
+    # PR #1199 review r1 (P1): a build with no receipt keeps no viewer or report it published
+    assert [role for role in DOCUMENTS if (done.job.folder / role).exists()] == []
 
 
-def test_a_link_at_a_planned_output_to_a_sibling_worktree_is_missing_and_never_credited(
-    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("role", "seeded"),
+    [
+        ("report/report.json", "a link to a sibling's report"),
+        ("viewer/index.html", "a regular file"),
+        ("report/report.pdf", "a regular file"),
+        ("report/bom.csv", "a regular file"),
+    ],
+)
+def test_an_entry_already_at_a_document_role_fails_the_build_and_is_never_overwritten_or_credited(
+    lamp: tuple[World, str, pygit2.Oid],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    role: str,
+    seeded: str,
 ) -> None:
-    """A link at the planned ``report/report.json`` leads to a sibling worktree's report: the build publishes no
-    report over it, the one measurement opens no link, so the role is missing in ``checks.json`` and the receipt
-    lists no such output, nor any other file of the report."""
+    """PR #1199 review r1 (P0): another writer's file stands at a document role before the build publishes it, a
+    link to a sibling worktree's report or a regular file, the report's last roles among them. The build writes
+    nothing over it, fails with build.path_refused and gets no receipt; outputs_present counts the role missing, and
+    every document file the build published itself is withdrawn, the foreign bytes kept."""
     project, version, _ = lamp
     foreign = tmp_path / "sibling" / ".benchhand" / "tmp" / "job-other" / "report" / "report.json"
     foreign.parent.mkdir(parents=True)
     foreign.write_text('{"a": "report of another worktree"}')
 
-    def link(folder: Path) -> None:
-        (folder / "report").mkdir()
-        (folder / "report" / "report.json").symlink_to(foreign)
+    def seed(folder: Path) -> None:
+        (folder / role).parent.mkdir()
+        if seeded == "a regular file":
+            (folder / role).write_bytes(b"another writer's bytes\n")
+        else:
+            (folder / role).symlink_to(foreign)
 
-    _after_open_job(monkeypatch, link)
+    _after_open_job(monkeypatch, seed)
 
     done = _built(project, version)
 
-    present = next(each for each in done.checks if each.check == "outputs_present")
-    assert "report/report.json" in (present.report or {})["missing"]
-    receipt = _json(done.job.folder / "receipt.json")
-    assert [row["role"] for row in receipt["outputs"]] == [
-        role for role in RECEIPT_ROLES if not role.startswith("report/")
-    ]
+    assert [(finding.code, finding.path) for finding in done.errors] == [("build.path_refused", role)]
+    assert role in _present(done)["report"]["missing"]
+    assert not (done.job.folder / "receipt.json").exists()
     assert foreign.read_text() == '{"a": "report of another worktree"}'
-    assert "build.path_refused" in [finding.code for finding in done.findings]
+    if seeded == "a regular file":
+        assert (done.job.folder / role).read_bytes() == b"another writer's bytes\n"
+    assert [each for each in DOCUMENTS if each != role and (done.job.folder / each).exists()] == []
+
+
+def test_a_viewer_page_replaced_after_it_was_published_and_before_the_measurement_fails_the_build(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1199 review r1 (P0): the build published its viewer page, and another writer replaces it before the one
+    measurement. The measurement finds bytes the build didn't publish: the build fails with build.output_changed,
+    outputs_present counts the page missing, the replacing file stays as it is, and there is no receipt."""
+    project, version, _ = lamp
+    measured = build_job._measured
+    replacing = b"<html>another writer's page</html>\n"
+
+    def replaced(job: Any, plan: Any) -> Any:
+        page = job.folder / "viewer" / "index.html"
+        aside = page.with_name("aside.html")
+        aside.write_bytes(replacing)
+        os.replace(aside, page)
+        return measured(job, plan)
+
+    monkeypatch.setattr(build_job, "_measured", replaced)
+
+    done = _built(project, version)
+
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.output_changed", "viewer/index.html")
+    ]
+    assert done.failed
+    assert "viewer/index.html" in _present(done)["report"]["missing"]
+    assert (done.job.folder / "viewer" / "index.html").read_bytes() == replacing
+    assert not (done.job.folder / "receipt.json").exists()
+    assert [role for role in DOCUMENTS[1:] if (done.job.folder / role).exists()] == []
 
 
 def test_a_kernel_folder_replaced_by_a_link_gets_no_provider_write(
@@ -527,6 +675,10 @@ def test_a_build_of_some_parts_sends_no_assemble_stage(lamp: tuple[World, str, p
     assert isinstance(done, BuildDone)
     assert (kernel.assembles, done.assembly) == ([], "not_run")
     assert not (done.job.folder / "step" / "product.step").exists()
+    # PR #1199 review r1 (P2): the skipped documents say why
+    skipped = [(each.code, each.path) for each in done.findings if each.code == "build.documents_skipped"]
+    assert skipped == [("build.documents_skipped", "parts")]
+    assert (done.job.folder / "receipt.json").is_file()
 
 
 @pytest.mark.parametrize(
@@ -670,6 +822,9 @@ def test_a_file_of_the_assembly_changed_before_the_measurement_withdraws_the_ass
     )
     assert (role in present["report"]["missing"]) is role.startswith(("step/", "viewer/"))
     assert not (done.job.folder / "receipt.json").exists()
+    # PR #1199 review r1 (P1): documents made of an assembly that lost its credit are withdrawn, and missing
+    assert [each for each in DOCUMENTS if (done.job.folder / each).exists()] == []
+    assert [each for each in DOCUMENTS if each in present["report"]["missing"]] == DOCUMENTS
 
 
 def test_an_assembly_that_places_no_part_fails_the_build_with_a_named_finding(tmp_path: Path) -> None:
@@ -784,3 +939,119 @@ def test_a_scene_file_removed_after_the_measurement_of_a_build_with_a_failed_par
     ]
     assert (done.failed, done.assembly, done.payload()["assembly"]) == (True, "not_run", "not_run")
     assert not (done.job.folder / "receipt.json").exists()
+
+
+# ---- PR #1199 review r1: the documents' record, their bounds, and the plan before dispatch ----------------------
+
+
+@dataclass
+class _RetitlingAssembly(FakeKernel):
+    """A kernel that, while it answers the assemble stage, puts another valid title in the job's staged
+    benchhand.toml, replaced whole as an editor saves it."""
+
+    def build_assemble(
+        self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
+    ) -> KernelAssembly:
+        settings = out_dir.parent / "source" / "benchhand.toml"
+        edited = settings.read_text().replace('title = "Lamp arm"', 'title = "Desk lamp, edited"')
+        assert edited != settings.read_text()
+        aside = settings.with_name("benchhand.toml.edit")
+        aside.write_text(edited)
+        os.replace(aside, settings)
+        return super().build_assemble(kernel, out_dir, stage)
+
+
+def test_a_title_edited_in_the_staged_source_during_the_assembly_isn_t_in_the_report_of_the_saved_version(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1199 review r1 (P1): the staged benchhand.toml gets another title while the assemble stage runs. The
+    report is made from the record the build read before any part ran, so it names the saved version's title,
+    "Lamp arm", under that version, never the edited one."""
+    project, version, _ = lamp
+
+    done = _built(project, version, _RetitlingAssembly())
+
+    assert not done.failed, done.errors
+    report = _json(done.job.folder / "report" / "report.json")
+    assert (report["version"], report["identity"]["title"]) == (version, "Lamp arm")
+
+
+def test_a_viewer_page_past_the_bound_once_its_glb_is_inlined_is_never_rendered_and_fails_the_build(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1199 review r1 (P1): the product GLB fits the bound of a build output on its own, but the viewer's page
+    with it inlined doesn't. The build sizes the page before rendering it: the renderer is never called, the build
+    fails with build.viewer_refused, and neither the page nor a receipt exists."""
+    project, version, _ = lamp
+    rendered: list[bytes] = []
+    monkeypatch.setattr(
+        build_documents, "DOCUMENT_MAX_BYTES", len(assembled_of("productGlb")) + 16, raising=False
+    )
+    monkeypatch.setattr(build_documents, "render_viewer", lambda glb: rendered.append(glb) or "")
+
+    done = _built(project, version)
+
+    assert rendered == []
+    assert [finding.code for finding in done.errors] == ["build.viewer_refused"]
+    _no_documents(done)
+
+
+def test_a_report_file_one_byte_past_the_bound_fails_the_build_with_no_report_file_published(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1199 review r1 (P1): the report's renderer gives a PDF one byte past the bound of a build output. The
+    build refuses it before publishing any file of the report: build.report_refused, no report file, no receipt."""
+    project, version, _ = lamp
+    limit = 8 << 20
+    render = build_documents.render_report
+
+    def oversized(report: Any, **kwargs: Any) -> Any:
+        return {**render(report, **kwargs), "report/report.pdf": b"%PDF-" + b"x" * (limit - 4)}
+
+    monkeypatch.setattr(build_documents, "DOCUMENT_MAX_BYTES", limit, raising=False)
+    monkeypatch.setattr(build_documents, "render_report", oversized)
+
+    done = _built(project, version)
+
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.report_refused", "report/report.pdf")
+    ]
+    _no_documents(done)
+
+
+def test_a_build_plans_its_outputs_before_it_sends_any_stage(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1199 review r1 (P2): every output is planned before dispatch (design-v8.7 §2 Required outputs): the plan
+    is made once, before the kernel is sent its first stage."""
+    project, version, _ = lamp
+    kernel = FakeKernel()
+    planned: list[int] = []
+    plan = build_job.core_outputs
+
+    def planning(parts: Any) -> Any:
+        planned.append(len(kernel.asked))
+        return plan(parts)
+
+    monkeypatch.setattr(build_job, "core_outputs", planning)
+
+    done = _built(project, version, kernel)
+
+    assert (planned, done.failed) == ([0], False)
+
+
+def test_a_version_with_no_assembly_builds_with_its_documents_skipped_for_that_reason(tmp_path: Path) -> None:
+    """PR #1199 review r1 (P2): a version with no assembly file sends no assemble stage, so the build has no
+    viewer or report; a warning on assembly.toml says why, beside their output.missing, and the build of every part
+    still gets its receipt."""
+    project = world(tmp_path, lamp=True)
+    (project.folder / "assembly.toml").unlink()
+    version = saved(project.save("the lamp, no assembly yet")).version
+
+    done = _built(project, version)
+
+    skipped = [(each.code, each.path) for each in done.findings if each.code == "build.documents_skipped"]
+    assert skipped == [("build.documents_skipped", "assembly.toml")]
+    assert [role for role in DOCUMENTS if role in _present(done)["report"]["missing"]] == DOCUMENTS
+    assert (done.failed, done.assembly) == (False, "not_run")
+    assert (done.job.folder / "receipt.json").is_file()

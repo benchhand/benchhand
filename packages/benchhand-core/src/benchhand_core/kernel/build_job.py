@@ -55,12 +55,18 @@ bhn-ni4ib.8).
    file of the assembly its verified bytes, else the build stops with it; a file that isn't its verified bytes
    counts as missing for ``outputs_present``. A check this build doesn't run yet, such as
    ``readback``, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
-   A build whose assembly is credited publishes its viewer page and its report first
-   (:mod:`~benchhand_core.kernel.build_documents`), so the one measurement holds them; a build with no credited
-   assembly has neither, and they are ``output.missing``, as is a document that can't be rendered.
+   The plan is made once from the record, before any stage is sent. A build whose assembly is credited, its files
+   still their verified bytes, publishes its viewer page and its report first
+   (:mod:`~benchhand_core.kernel.build_documents`), rendered from the record the build read before any part ran, so
+   the one measurement holds them; each must be the very bytes the build published, else ``build.output_changed``.
+   A document that can't be rendered or published (``build.viewer_refused``, ``build.report_refused``,
+   ``build.path_refused``) stops the build with no receipt. A build that sent no assemble stage, of some parts or of a
+   version with no assembly, has neither, with the warning ``build.documents_skipped``, and a document role counts
+   as ``output.missing`` unless the documents are credited. A build that ends with no receipt withdraws the document
+   files it published, each only while its role still holds those bytes.
    ``checks.json`` (``store/checks``) holds the matched results.
 5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built and the
-   assembly, when one was sent, did too: the job's
+   assembly, when one was sent, did too, with both its documents: the job's
    and the project's ids, the sha256 of the ``checks.json`` bytes, the recipe, the expected pairs and each planned
    output that holds bytes, then the STEP of each built part that isn't made, then the assembly's scene STEP and
    GLB, each with its sha256, size and producer. Just before it, the build asks the job's commit gate
@@ -72,8 +78,8 @@ bhn-ni4ib.8).
    :mod:`benchhand_core.kernel.build_evidence` checks again before any credit.
 
 Every file goes through :func:`~benchhand_core.project.job.publish_in_job`: create-only, whole or not at all, below
-the job directory opened again from the project folder with no link followed. Attach, the process plugins and the
-the process plugins are later beads (M4.3, M3.6)."""
+the job directory opened again from the project folder with no link followed. Attach and the process plugins are
+later beads (M4.3, M3.6)."""
 
 from __future__ import annotations
 
@@ -93,6 +99,7 @@ from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
+    DOCUMENT_ROLES,
     OUTPUT_MISSING,
     Measured,
     PlannedOutput,
@@ -114,7 +121,12 @@ from benchhand_core.kernel.assemble_stage import (
     assembled,
     assembling_kernel,
 )
-from benchhand_core.kernel.build_documents import publish_documents
+from benchhand_core.kernel.build_documents import (
+    DocumentInputs,
+    Documents,
+    publish_documents,
+    withdraw_documents,
+)
 from benchhand_core.kernel.build_stage import (
     REPLY_INVALID,
     STEP_ROLE,
@@ -126,11 +138,11 @@ from benchhand_core.kernel.build_stage import (
     stage_outcome,
 )
 from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
-from benchhand_core.kernel.scene import Built, load_scene
+from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.project.assembly import assembly_sources
-from benchhand_core.project.checks.loaded import load_project
+from benchhand_core.project.assembly import ASSEMBLY_FILE, assembly_sources
+from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, load_project
 from benchhand_core.project.job import (
     SOURCE_DIR,
     Job,
@@ -141,9 +153,11 @@ from benchhand_core.project.job import (
     publish_in_job,
     write_receipt,
 )
+from benchhand_core.project.load import Loaded
 from benchhand_core.project.open import Opened
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import error, warning
+from benchhand_core.report.build import ReportSource
 
 __all__ = [
     "BUILD_CANCELLED",
@@ -175,6 +189,7 @@ KERNEL_MISMATCH = "kernel.kernel_mismatch"
 OUTPUT_CHANGED = "build.output_changed"
 BUILD_CANCELLED = "build.cancelled"
 SOURCE_CHANGED = "build.source_changed"
+DOCUMENTS_SKIPPED = "build.documents_skipped"
 _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 """A part number, as the kernel protocol's ``KernelPartNumber`` has it."""
 _MESSAGE_MAX = 4000
@@ -193,6 +208,9 @@ class _Rows:
     assembly_source: dict[str, bytes] | Finding
     """The bytes of the staged ``assembly.toml`` and ``assembly/*.toml``, by path, as the build read them with its
     record before any part ran, or the refusal of that read: they decide whether an assembly is sent."""
+    pinned: LoadedProject
+    """The staged record as the build read it once, before any part ran: the assembly's scene and the report are
+    made from it, never from a later read of the staged source."""
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
     producers: dict[str, str] = field(default_factory=dict)
     steps: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -206,9 +224,26 @@ class _Rows:
     assembly_error: Finding | None = None
     """The error that stopped the ``assemble`` stage, or a file of it changed since it was verified."""
     scene: Built | None = None
-    """The assembly's trees the ``assemble`` stage was sent, over the staged source: the report's BOM."""
+    """The assembly's trees the ``assemble`` stage was sent, over the record the build read: the report's BOM."""
     product_glb: bytes | None = None
     """The verified bytes of the product GLB the ``assemble`` stage gave: the viewer's model."""
+    documents: Documents = field(default_factory=Documents)
+    """The viewer's and the report's files this build published, with their sha256 and size, and the error that
+    stopped them or a file of them changed since."""
+    receipted: bool = False
+    """True once the receipt is published: until then, the documents are withdrawn when the build ends."""
+
+    @property
+    def documents_credited(self) -> bool:
+        """True while the documents count: the assembly is credited, every part built, and every file of both
+        documents is published with no error."""
+        rows = self.rows.values()
+        return (
+            self.assembly == "built"
+            and self.documents.error is None
+            and set(self.documents.published) == set(DOCUMENT_ROLES)
+            and all(row["state"] == "built" for row in rows)
+        )
 
     @property
     def assembly(self) -> str:
@@ -291,10 +326,12 @@ def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> Build
         return job
     inputs = {name: StagedFile(staged.path, staged.sha256) for name, staged in job.inputs.items()}
     planned = part_stages(job.source, inputs, job.folder / PLAN_OUT, parts=call.parts, make_folders=False)
-    record, flow = _record(job.source)
+    pinned = load_project(job.source)
+    record, flow = _record(pinned)
+    plan = core_outputs(record.parts)  # every output is planned before any stage is sent
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     sources = assembly_sources(job.source)
-    built = _Rows(job, inputs, call.cancelled, made, sources, findings=list(job.findings))
+    built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings))
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
     order = list(call.parts) if call.parts is not None else None
@@ -307,7 +344,11 @@ def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> Build
             continue
         _run_stage(kernel, name, pns, built)
     _assemble(kernel, built, call)
-    return _finish(call, built, (record, flow), order)
+    try:
+        return _finish(call, built, (record, flow, plan), order)
+    finally:
+        if not built.receipted:  # a build with no receipt keeps no document of its own
+            withdraw_documents(job, built.documents.published)
 
 
 def _nothing_to_build(version: str) -> Finding:
@@ -456,16 +497,25 @@ def _assembly(kernel: BuildKernel, built: _Rows, call: BuildCall) -> Finding | N
 
 
 def _staged_scene(built: _Rows) -> Built | Finding:
-    """The assembly's trees over the staged source, when its assembly files are still the bytes the build read with
-    its record; ``build.source_changed`` when one is gone, new or other, or the loader's first refusal."""
+    """The assembly's trees over the record the build read before any part ran, when its staged assembly files are
+    still the bytes the build read with it; ``build.source_changed`` when one is gone, new or other, or the loader's
+    first refusal."""
     before, now = built.assembly_source, assembly_sources(built.job.source)
     if before != now:
         changed = _changed_sources(before, now)
         path = f"{SOURCE_DIR}/{changed[0]}" if changed else SOURCE_DIR
         message = f"{path} is gone or changed since the build read its record, so it sends no assemble stage"
         return error(SOURCE_CHANGED, path, message, subject=PROJECT)
-    loaded = load_scene(built.job.source, ASSEMBLY_MODEL)
+    pinned = built.pinned
+    loaded = scene_of(pinned.assembly, lambda pn: pinned.parts.get(pn) or _no_part(pn), ASSEMBLY_MODEL)
     return loaded.findings[0] if isinstance(loaded, SceneRefused) else loaded
+
+
+def _no_part(pn: str) -> Loaded[Any]:
+    """The loader's answer for a part the record the build read holds no file of."""
+    path = f"parts/{pn}/part.toml"
+    missing = error(RECORD_MISSING, path, f"{path} isn't in the record the build read", subject=pn)
+    return Loaded(path, None, None, (missing,))
 
 
 def _changed_sources(before: Mapping[str, bytes] | Finding, now: Mapping[str, bytes] | Finding) -> list[str]:
@@ -523,20 +573,23 @@ def _record_part(pn: str, step: tuple[KernelName, VerifiedArtifact], provider: s
 
 
 def _finish(
-    call: BuildCall, built: _Rows, recorded: tuple[Record, Any], order: Sequence[str] | None
+    call: BuildCall,
+    built: _Rows,
+    recorded: tuple[Record, Any, Sequence[PlannedOutput]],
+    order: Sequence[str] | None,
 ) -> BuildDone | Finding:
-    """The checks and the receipt of the parts ``built``: one measurement of the outputs, ``checks.json`` from it,
-    then ``receipt.json`` last, from the same measurement."""
+    """The checks and the receipt of the parts ``built``: one measurement of the outputs planned before dispatch,
+    ``checks.json`` from it, then ``receipt.json`` last, from the same measurement."""
     job = built.job
-    record, flow = recorded
+    record, flow, plan = recorded
     expected = expected_set(CheckRegistry(), record, flow)
-    built.findings.extend(_documents(built, expected))
-    plan = core_outputs(record.parts)
+    _documents(call, built, expected)
     taken = _measured(job, (*plan, *_scene_steps(built), *_assembly_scene(built)))
     if isinstance(taken, Finding):
         return taken
     _changed_steps(taken, built)
     _changed_assembly(taken, built)
+    _changed_documents(taken, built)
     measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
     matched = match(expected, [present])
@@ -547,50 +600,118 @@ def _finish(
     written = publish_in_job(job, CHECKS_FILE, data)
     if isinstance(written, Finding):
         return written
-    stopped = None
-    whole = built.assembly_error is None and all(row["state"] == "built" for row in built.rows.values())
-    if whole:  # only a whole build gets its receipt
-        stopped = _receipt(call, job, (expected, measured, data), built)
-        if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
-            return stopped
-        if (
-            isinstance(stopped, Finding)
-            and stopped.code == OUTPUT_CHANGED
-            and stopped.path in built.assembled
-        ):
-            built.assembly_error = stopped  # a file of the assembly changed before the receipt: no credit
-            stopped = None
-    elif (
-        built.assembly_error is None
-    ):  # no receipt is due, so no recheck ran: the assembly's credit needs its own
-        built.assembly_error = _assembly_rechecked(job, measured, built)
+    stopped = _settled(call, built, (expected, measured, data))
+    if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
+        return stopped
     findings = [*built.findings, *_missing(matched.results)]
     rows = tuple(built.rows[pn] for pn in _ordered(built.rows, order))
     errors = _errors(built, order, stopped)
-    return BuildDone(
-        job,
-        call.job_id,
-        rows,
-        matched.results,
-        tuple(findings),
-        errors,
-        stopped is not None or built.assembly_error is not None,
-        built.assembly,
+    failed = stopped is not None or built.assembly_error is not None or built.documents.error is not None
+    return BuildDone(job, call.job_id, rows, matched.results, tuple(findings), errors, failed, built.assembly)
+
+
+def _settled(
+    call: BuildCall, built: _Rows, measured: tuple[ExpectedSet, Sequence[Measured], bytes]
+) -> Finding | None:
+    """The receipt of a whole build, or the recheck of the assembly's files of a build that gets none: the error
+    that stopped the receipt, or None. A file of the assembly changed since it was measured withdraws the
+    assembly's credit instead."""
+    whole = (
+        built.assembly_error is None
+        and built.documents.error is None
+        and all(row["state"] == "built" for row in built.rows.values())
     )
+    if not whole:
+        if (
+            built.assembly_error is None
+        ):  # no receipt is due, so no recheck ran: the assembly's credit needs its own
+            built.assembly_error = _assembly_rechecked(built.job, measured[1], built)
+        return None
+    stopped = _receipt(call, built.job, measured, built)
+    if isinstance(stopped, Finding) and stopped.code == OUTPUT_CHANGED and stopped.path in built.assembled:
+        built.assembly_error = stopped  # a file of the assembly changed before the receipt: no credit
+        return None
+    return stopped
 
 
-def _documents(built: _Rows, expected: ExpectedSet) -> list[Finding]:
-    """The viewer and the report of a build whose assembly is credited, published before the outputs are measured;
-    a build with no credited assembly has neither."""
+def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet) -> None:
+    """Publish the viewer and the report of a build whose assembly is credited, once its files are still the
+    verified bytes, before the outputs are measured. A build that sent no assemble stage, of some parts or of a
+    version with no assembly, has neither, and a warning says why."""
     if built.assembly != "built" or built.scene is None or built.product_glb is None:
-        return []
-    return publish_documents(built.job, built.scene, built.product_glb, match(expected, []).results)
+        skipped = _skipped(call, built)
+        if skipped is not None:
+            built.findings.append(skipped)
+        return
+    held = _assembly_held(built)
+    if held is not None:
+        built.assembly_error = held
+        return
+    inputs = DocumentInputs(
+        built.scene, built.product_glb, match(expected, []).results, _report_source(built)
+    )
+    built.documents = publish_documents(built.job, inputs)
+
+
+def _report_source(built: _Rows) -> ReportSource:
+    pinned = built.pinned
+    return ReportSource(pinned.settings, pinned.parts, pinned.assembly)
+
+
+def _skipped(call: BuildCall, built: _Rows) -> Finding | None:
+    """Why a build has no viewer or report when it sent no assemble stage, for a reason other than an error."""
+    if call.parts is not None:
+        path, why = (
+            "parts",
+            "it builds some parts, so it sends no assemble stage; build every part to get them",
+        )
+    elif built.assembly_source == {}:
+        path, why = (
+            ASSEMBLY_FILE,
+            "the version has no assembly, so there is no product GLB to view or BOM to report",
+        )
+    else:
+        return None
+    message = f"the build has no viewer page or report: {why}"
+    return warning(DOCUMENTS_SKIPPED, path, message, subject=PROJECT)
+
+
+def _assembly_held(built: _Rows) -> Finding | None:
+    """``build.output_changed`` when a file of the assembly isn't its verified bytes any more, so no document is
+    made from an assembly that lost its credit; the refusal of the job's folder; else None."""
+    fd = open_job_folder(built.job)
+    if isinstance(fd, Finding):
+        return fd
+    try:
+        taken = measure([PlannedOutput(role, PROJECT) for role in sorted(built.assembled)], fd)
+    finally:
+        os.close(fd)
+    for each in taken:
+        if each.found is None or each.found.get("sha256") != built.assembled[each.output.role]:
+            message = f"{each.output.role} isn't the verified file the assemble stage gave any more"
+            return error(OUTPUT_CHANGED, each.output.role, message, subject=PROJECT)
+    return None
+
+
+def _changed_documents(measured: Sequence[Measured], built: _Rows) -> None:
+    """Stop the build when a document file the measurement found missing or other than the bytes this build
+    published there: no build is credited with a document it didn't write."""
+    found = {each.output.role: each.found for each in measured}
+    for role, (sha256, size) in built.documents.published.items():
+        row = found.get(role)
+        if built.documents.error is None and (
+            row is None or (row.get("sha256"), row.get("size")) != (sha256, size)
+        ):
+            message = f"{role} isn't the file the build published any more, so the build has no receipt"
+            changed = error(OUTPUT_CHANGED, role, message, subject=PROJECT)
+            built.documents = Documents(built.documents.published, changed)
 
 
 def _errors(built: _Rows, order: Sequence[str] | None, stopped: Finding | None) -> tuple[Finding, ...]:
     """An error for each part that didn't build, in the rows' order, then the assembly's, then the receipt's."""
     errors = [built.errors[pn] for pn in _ordered(built.rows, order) if pn in built.errors]
-    return tuple(each for each in (*errors, built.assembly_error, stopped) if each is not None)
+    stops = (built.assembly_error, built.documents.error, stopped)
+    return tuple(each for each in (*errors, *stops) if each is not None)
 
 
 def _ordered(rows: Mapping[str, Any], order: Sequence[str] | None) -> list[str]:
@@ -651,16 +772,25 @@ def _changed_assembly(measured: Sequence[Measured], built: _Rows) -> None:
 
 def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...]:
     """The measurement with each built part's STEP and each file of the assembly that isn't its verified bytes
-    counted as missing, so ``outputs_present`` never counts a file the kernel didn't give."""
+    counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and each document role
+    counted as missing unless the documents are credited and it holds the very bytes this build published."""
     verified = {role: sha256 for role, sha256 in built.steps.values()} | built.assembled
+    published = built.documents.published if built.documents_credited else {}
     return tuple(
-        each
-        if each.found is None
-        or each.output.role not in verified
-        or each.found.get("sha256") == verified[each.output.role]
-        else Measured(each.output, None)
+        Measured(each.output, None)
+        if each.found is not None and not _holds(each.found, verified, published)
+        else each
         for each in measured
     )
+
+
+def _holds(
+    found: Mapping[str, object], verified: Mapping[str, str], published: Mapping[str, tuple[str, int]]
+) -> bool:
+    role = str(found["role"])
+    if role in DOCUMENT_ROLES:
+        return published.get(role) == (found.get("sha256"), found.get("size"))
+    return role not in verified or found.get("sha256") == verified[role]
 
 
 def _receipt(
@@ -693,7 +823,10 @@ def _receipt(
         expected=_pairs(expected),
         outputs=_outputs(outputs, built.producers),
     )
-    return receipt if isinstance(receipt, Finding) else None
+    if isinstance(receipt, Finding):
+        return receipt
+    built.receipted = True
+    return None
 
 
 def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
@@ -717,8 +850,7 @@ def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) ->
     return error(OUTPUT_CHANGED, changed[0], message[:_MESSAGE_MAX], subject=PROJECT)
 
 
-def _record(source: Path) -> tuple[Record, Any]:
-    loaded = load_project(source)
+def _record(loaded: LoadedProject) -> tuple[Record, Any]:
     parts = {pn: each.model for pn, each in loaded.parts.items() if each.model is not None}
     return Record(parts, loaded.assembly.model), loaded.flow.model
 

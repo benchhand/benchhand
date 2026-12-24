@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -57,7 +57,7 @@ from benchhand_contracts.models.provider.protocol_schema import ExportTree, Expo
 from pydantic import ValidationError
 
 from benchhand_core.project.assembly import ASSEMBLY_FILE, load_assembly
-from benchhand_core.project.load import load_part
+from benchhand_core.project.load import Loaded, load_part
 from benchhand_core.record.finding import error
 from benchhand_core.record.rules import run_limits
 from benchhand_core.record.rules.assembly import MAX_OCCURRENCES, MAX_SUBASSEMBLIES, SizeLimits
@@ -529,7 +529,15 @@ def load_scene(root: Path, model: str) -> Built | Refused:
     """``build_scene`` for the project at ``root``: its assembly and the part record of every part number the
     assembly names, each read by its loader. A file the loaders refuse or find wrong gives its findings and no
     trees."""
-    loaded = load_assembly(root)
+    return scene_of(load_assembly(root), lambda pn: load_part(root, pn), model)
+
+
+def scene_of(
+    loaded: Loaded[AssemblyFile], part_of: Callable[[str], Loaded[PartFile]], model: str
+) -> Built | Refused:
+    """``build_scene`` over an assembly ``loaded`` already and the part record ``part_of`` gives for each part number
+    it names, such as the record a build read once before any part ran. A file the loaders refused or found wrong
+    gives its findings and no trees."""
     if loaded.model is None:
         return Refused(loaded.findings)
     named = {each.pn for each in (loaded.model.occurrence or {}).values() if each.pn}
@@ -537,7 +545,7 @@ def load_scene(root: Path, model: str) -> Built | Refused:
     parts: dict[str, PartFile] = {}
     findings: list[Finding] = []
     for pn in sorted(named):
-        part = load_part(root, pn)
+        part = part_of(pn)
         if part.model is None:
             findings.extend(part.findings)
         else:
