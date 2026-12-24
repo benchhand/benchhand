@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/flow.guide.output.schema.json",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuidePayload",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -967,6 +967,56 @@
         }
       ]
     },
+    "flow.guide.GuideCondition": {
+      "description": "One condition of a transition out of the current stage, as one call evaluated it (design-v8.7 §5 Flow graph). result is pass, fail, or unknown when the condition reads a fact the project doesn't have yet, such as build before a build of the newest version exists, or its evaluation gave no value; reason says why. A fail or unknown condition comes with a flow.condition_unmet warning and never refuses anything. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "to",
+        "pointer",
+        "cel",
+        "message",
+        "next",
+        "result"
+      ],
+      "properties": {
+        "to": {
+          "description": "The stage the transition leads to",
+          "$ref": "#/$defs/project.flow.FlowName"
+        },
+        "pointer": {
+          "description": "The condition's place in the flow it came from, /transitions/<n>/when/<m>: the project's flow.toml, or the shipped flow when flow.toml has no [[stages]]",
+          "type": "string",
+          "pattern": "^/transitions/[0-9]+/when/[0-9]+$"
+        },
+        "cel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "description": "What the condition says while it fails or is unknown",
+          "type": "string",
+          "minLength": 1
+        },
+        "next": {
+          "description": "The action that meets it",
+          "type": "string",
+          "minLength": 1
+        },
+        "result": {
+          "enum": [
+            "pass",
+            "fail",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "description": "Why the result is unknown: the absent fact it reads, or that the evaluation gave no value",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "flow.guide.GuideNoProjectPayload": {
       "description": "The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed",
       "type": "object",
@@ -1086,6 +1136,22 @@
           "items": {
             "$ref": "#/$defs/flow.gate-state"
           }
+        },
+        "conditions": {
+          "description": "Each condition of each transition out of the current stage, as this call evaluated it. Absent for reference guidance",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flow.guide.GuideCondition"
+          }
+        },
+        "fidelity": {
+          "description": "The form-check fidelity that the fidelity rule list gives the current stage. Absent for reference guidance",
+          "enum": [
+            "F0",
+            "F1",
+            "F2",
+            "F3"
+          ]
         }
       },
       "examples": [
@@ -1308,6 +1374,11 @@
       "description": "A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.",
       "type": "string",
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$"
+    },
+    "project.flow.FlowName": {
+      "description": "A stage id or rule-list name",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
     },
     "provider.protocol.AbsPath": {
       "description": "Absolute POSIX path.",

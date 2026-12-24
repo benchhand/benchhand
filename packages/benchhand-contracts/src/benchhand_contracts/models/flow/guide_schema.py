@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, RootModel
 from benchhand_contracts.base import ContractModel
 from ..record import common_schema
+from enum import Enum
 from . import gate_state_schema
 
 
@@ -50,6 +51,89 @@ class GuideTool(ContractModel):
     note: Annotated[str, Field(min_length=1)]
     """
     The note from guides/tools.md
+    """
+
+
+class Fidelity(Enum):
+    """
+    The form-check fidelity that the fidelity rule list gives the current stage. Absent for reference guidance
+    """
+
+    f0 = "F0"
+    f1 = "F1"
+    f2 = "F2"
+    f3 = "F3"
+
+
+class Result(Enum):
+    pass_ = "pass"
+    fail = "fail"
+    unknown = "unknown"
+
+
+class GuideCondition(ContractModel):
+    """
+    One condition of a transition out of the current stage, as one call evaluated it (design-v8.7 §5 Flow graph). result is pass, fail, or unknown when the condition reads a fact the project doesn't have yet, such as build before a build of the newest version exists, or its evaluation gave no value; reason says why. A fail or unknown condition comes with a flow.condition_unmet warning and never refuses anything. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    to: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    The stage the transition leads to
+    """
+    pointer: Annotated[str, Field(pattern="^/transitions/[0-9]+/when/[0-9]+$")]
+    """
+    The condition's place in the flow it came from, /transitions/<n>/when/<m>: the project's flow.toml, or the shipped flow when flow.toml has no [[stages]]
+    """
+    cel: Annotated[str, Field(min_length=1)]
+    message: Annotated[str, Field(min_length=1)]
+    """
+    What the condition says while it fails or is unknown
+    """
+    next: Annotated[str, Field(min_length=1)]
+    """
+    The action that meets it
+    """
+    result: Result
+    reason: Annotated[str | None, Field(min_length=1)] = None
+    """
+    Why the result is unknown: the absent fact it reads, or that the evaluation gave no value
+    """
+
+
+class GuideNoProjectPayload(ContractModel):
+    """
+    The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    goal: Annotated[str, Field(min_length=1)]
+    """
+    The first paragraph of the fragment
+    """
+    role: Annotated[str, Field(min_length=1)]
+    """
+    The role asked for, or lead
+    """
+    fragment: Annotated[
+        str, Field(pattern="^guides/[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*\\.md(#[a-z0-9][a-z0-9-]*)?$")
+    ]
+    """
+    The fragment rendered, such as guides/open-project.md
+    """
+    steps: Annotated[str, Field(min_length=1)]
+    """
+    The fragment's Markdown
+    """
+    tools: list[GuideTool]
+    """
+    The tools relevant now, each with its note
     """
 
 
@@ -100,38 +184,13 @@ class GuideProjectPayload(ContractModel):
     """
     The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061)
     """
-
-
-class GuideNoProjectPayload(ContractModel):
+    conditions: list[GuideCondition] | None = None
     """
-    The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed
+    Each condition of each transition out of the current stage, as this call evaluated it. Absent for reference guidance
     """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    goal: Annotated[str, Field(min_length=1)]
+    fidelity: Fidelity | None = None
     """
-    The first paragraph of the fragment
-    """
-    role: Annotated[str, Field(min_length=1)]
-    """
-    The role asked for, or lead
-    """
-    fragment: Annotated[
-        str, Field(pattern="^guides/[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*\\.md(#[a-z0-9][a-z0-9-]*)?$")
-    ]
-    """
-    The fragment rendered, such as guides/open-project.md
-    """
-    steps: Annotated[str, Field(min_length=1)]
-    """
-    The fragment's Markdown
-    """
-    tools: list[GuideTool]
-    """
-    The tools relevant now, each with its note
+    The form-check fidelity that the fidelity rule list gives the current stage. Absent for reference guidance
     """
 
 
