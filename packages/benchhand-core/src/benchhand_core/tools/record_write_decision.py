@@ -25,7 +25,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.record.write_decision_schema import RecordWriteDecisionArguments as Arguments
 
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.middleware import CallState, Envelope, ToolBody
+from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.decision_rename import update_decision
 from benchhand_core.project.decision_write import (
     DecisionChange,
@@ -41,6 +41,7 @@ from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.record.finding import error
+from benchhand_core.tools.write_replay import bound_project, stale_binding
 
 __all__ = ["NO_PROJECT", "TOOL", "answer", "decision_site", "record_write_decision_body"]
 
@@ -69,11 +70,16 @@ _ERROR_CODES = frozenset(
 """The codes of a result that is no refusal of the call: it can't run, or benchhand can't read its own record."""
 
 
-def decision_site(root: Path | None) -> DecisionSite | Finding:
-    """The open project in ``root``, read without writing; the finding of a call with none."""
+def decision_site(root: Path | None, session: ProjectSession | None = None) -> DecisionSite | Finding:
+    """The open project in ``root``, read without writing; the finding of a call with none, and
+    ``project.stale_open`` when ``root`` is ``session``'s folder and now holds another project or worktree than the
+    session bound, such as another worktree added at its path, so no write reaches it."""
     opened = None if root is None else inspect_project(root)
     if not isinstance(opened, Opened):
         return error(NO_PROJECT, DECISIONS_DIR, _NO_PROJECT)
+    bound = None if session is None or root is None else bound_project(session, root)
+    if (stale := stale_binding(opened, bound)) is not None:
+        return stale
     store = find_store(opened.folder)
     if not isinstance(store, Store):
         return error(NO_PROJECT, DECISIONS_DIR, _NO_PROJECT)
@@ -124,8 +130,11 @@ def _new(arguments: Arguments, today: datetime.date) -> NewDecision:
     )
 
 
-def record_write_decision_body(today: Callable[[], datetime.date] = datetime.date.today) -> ToolBody:
-    """The body of ``record.write_decision``, dating a new decision with the day ``today`` gives."""
+def record_write_decision_body(
+    session: ProjectSession | None = None, today: Callable[[], datetime.date] = datetime.date.today
+) -> ToolBody:
+    """The body of ``record.write_decision``, dating a new decision with the day ``today`` gives; a session's
+    folder that holds another project or worktree than ``session`` bound is ``project.stale_open``."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -134,7 +143,7 @@ def record_write_decision_body(today: Callable[[], datetime.date] = datetime.dat
         if arguments.status is not None and arguments.status.value in APPROVED:
             refusal = error(APPROVAL_MISSING, DECISIONS_DIR, _APPROVAL, pointer="/status")
             return _failed([refusal], "record.approve_decision", _APPROVE)
-        site = decision_site(call.context.project_root)
+        site = decision_site(call.context.project_root, session)
         if isinstance(site, Finding):
             return _failed([site], TOOL, _AGAIN)
         if arguments.decision_id is None:

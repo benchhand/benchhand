@@ -13,6 +13,7 @@ from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.tools.flow_guide import flow_guide_body
 from benchhand_core.tools.flow_migrate import flow_migrate_body
+from benchhand_core.tools.flow_moves import flow_advance_body, flow_loop_back_body
 from benchhand_core.tools.wiring.shared import built_factory, not_built
 
 
@@ -26,9 +27,24 @@ _flow_migrate = built_factory(flow_migrate_body)
 """Spec 001's ``flow.migrate`` body. It fails closed with ``flow.migration.profile_unavailable`` until bhn-fl87
 loads the hybrid profile, and the flow-migration flag gates the tool."""
 
+
+def _flow_advance(inputs: RunInputs) -> ToolBody:
+    """``flow.advance``: the stage moves along a transition whatever its conditions say (design-v8.7 §5 Flow graph),
+    on the project the run's session bound."""
+    return built_factory(lambda: flow_advance_body(inputs.session))(inputs)
+
+
+def _flow_loop_back(inputs: RunInputs) -> ToolBody:
+    """``flow.loop_back``: back to an earlier stage, with a proposed decision, in one write plan (§5 Loop back), on
+    the project the run's session bound."""
+    return built_factory(lambda: flow_loop_back_body(inputs.session))(inputs)
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
+        "flow.advance": _flow_advance,
         "flow.guide": _flow_guide,
+        "flow.loop_back": _flow_loop_back,
         "flow.impact": not_built("flow.impact"),  # STUB(bhn-wn9bm)
         "flow.migrate": _flow_migrate,
     }

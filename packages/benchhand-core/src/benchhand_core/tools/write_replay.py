@@ -48,7 +48,7 @@ from benchhand_core.project.refs import RefSyncError
 from benchhand_core.tools.project_open import SESSION_BOUND
 from benchhand_core.tools.project_open import TOOL as PROJECT_OPEN
 
-__all__ = ["stale_binding", "write_replay_body"]
+__all__ = ["bound_project", "stale_binding", "write_replay_body"]
 
 
 def _refused(finding: Finding, settled: list[Finding]) -> Envelope:
@@ -123,8 +123,8 @@ def stale_binding(opened: Opened, bound: BoundProject | None) -> Finding | None:
     return Finding(code=STALE_OPEN, severity=Severity.error, subject="project", message=message)
 
 
-def _bound(session: ProjectSession, folder: Path) -> BoundProject | None:
-    """What the session bound in ``folder``, when the call replays the session's own folder; None otherwise, and
+def bound_project(session: ProjectSession, folder: Path) -> BoundProject | None:
+    """What the session bound in ``folder``, when the call works on the session's own folder; None otherwise, and
     while no open of it recorded a project."""
     binding = session.binding()
     return binding.project if binding is not None and binding.root == folder else None
@@ -160,6 +160,6 @@ def write_replay_body(inputs: RunInputs) -> ToolBody:
         folder = _folder(call, arguments.folder)
         if not isinstance(folder, Path):
             return folder
-        return _run(folder, arguments.direction.value, _bound(session, folder))
+        return _run(folder, arguments.direction.value, bound_project(session, folder))
 
     return body

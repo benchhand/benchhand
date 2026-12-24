@@ -140,7 +140,7 @@ def stage_state(stage: Stage, **changes: Any) -> FlowState:
     fields: dict[str, Any] = {
         "stage": stage,
         "gates": read_gate_states([GateRecord(gate, "open"), GateRecord("ground_done", "approved")]),
-        "next_actions": [action("flow.transition", {"gate": gate}, needs_user=True), action("record.read")],
+        "next_actions": [action("flow.advance", {"gate": gate}, needs_user=True), action("record.read")],
         "checks": ["record.validate"],
     }
     return FlowState(**(fields | changes))
@@ -244,7 +244,7 @@ def test_every_stage_and_role(stage: Stage, role: str) -> None:
     names = [tool["tool"] for tool in payload["tools"]]
     listed = listed_by_fragment(payload["steps"])
     assert listed, "every shipped fragment lists its tools"
-    assert names == list(dict.fromkeys(["record.validate", *listed, "flow.transition", "record.read"]))
+    assert names == list(dict.fromkeys(["record.validate", *listed, "flow.advance", "record.read"]))
     assert payload["open_gates"] == [{"gate": OPEN_GATE[stage], "state": "open"}]
     assert result.envelope.next_actions[0] == state.next_actions[0]
 
@@ -254,14 +254,7 @@ def test_tool_order_for_one_role() -> None:
         tool["tool"]
         for tool in call(stage_state(Stage.concept), role="cad-concept-designer").payload["tools"]
     ]
-    assert names == [
-        "record.validate",
-        "concept.add_variant",
-        "concept.set_primitive",
-        "concept.check",
-        "flow.transition",
-        "record.read",
-    ]
+    assert names == ["record.validate", "record.read", "flow.advance"]
 
 
 def test_role_without_fragment_gets_lead() -> None:
@@ -318,7 +311,7 @@ def test_profile_and_policy_suppress_checks() -> None:
         checks_off=off,
         next_actions=[
             action("fea.static"),
-            action("flow.transition", {"gate": "analysis"}),
+            action("flow.advance", {"gate": "analysis"}),
             action("fits.stackup"),
             action("recheck.verify"),
         ],
@@ -330,7 +323,7 @@ def test_profile_and_policy_suppress_checks() -> None:
         assert check not in tools
         assert check not in called
     assert "record.validate" in tools
-    assert called == ["flow.transition"]
+    assert called == ["flow.advance"]
 
 
 def test_no_project() -> None:

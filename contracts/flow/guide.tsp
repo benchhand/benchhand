@@ -11,6 +11,7 @@
 
 import "@typespec/json-schema";
 import "../record/common.tsp";
+import "../project/flow.tsp";
 import "../tool/descriptor.tsp";
 import "./flow.tsp";
 import "./gate-state.tsp";
@@ -22,6 +23,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.5.0",
+      note: """
+        `flow/guide.schema.json` 0.5.0 gives `GuideProjectPayload` three optional fields, filled for live guidance by the advisory flow engine (design-v8.7 §5 Flow graph; M3.8; bead `bhn-ni4ib.38`). `conditions` lists each condition of each transition out of the current stage as a `GuideCondition`: the stage it leads `to`, its `pointer` in the flow it came from, its `cel`, `message` and `next`, its `result`, `pass`, `fail` or `unknown`, and for `unknown` a `reason`. `fidelity` is the form-check fidelity the `fidelity` rule list gives the stage, `F0` to `F3`. `flow_stage` names the stage of a project's own flow.toml that the shipped flow doesn't hold, for live guidance, where `stage` names the shipped stage whose guidance stands in. `flow.advance` returns the same `GuideCondition` for the transition it took. Every condition only warns: a `fail` or `unknown` one comes with a `flow.condition_unmet` warning, never a refusal. The fields are optional, so the change is additive. Migration note: none.
+        """,
+    },
     #{
       version: "0.4.0",
       note: """
@@ -66,7 +73,7 @@ const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source */
 @summary("benchhand guide request, provisional")
 @id("https://benchhand.dev/contracts/flow/guide.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 @extension("x-tool", flowGuideTool)
 @extension("x-tool-payload", GuidePayload)
@@ -101,12 +108,15 @@ union GuidePayload {
 
 /** The guide with a project open: where the project is, the steps for a role, the tools relevant now and the open gates. The object is closed */
 model GuideProjectPayload {
-  /** The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true */
+  /** The stage the guidance is for: the project's current stage for live guidance, or the shipped stage whose guidance stands in for flow_stage; the stage asked for when `reference` is true */
   stage: Records.Common.stage;
 
   /** The stage's goal: the first paragraph of the lead fragment */
   @minLength(1)
   goal: string;
+
+  /** For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise */
+  flow_stage?: global.Project.Flow.FlowName;
 
   /** The role asked for, or lead */
   @minLength(1)
@@ -131,6 +141,39 @@ model GuideProjectPayload {
 
   /** The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061) */
   open_gates: global.Flow.GateState.GateState[];
+
+  /** Each condition of each transition out of the current stage, as this call evaluated it. Absent for reference guidance */
+  conditions?: GuideCondition[];
+
+  /** The form-check fidelity that the fidelity rule list gives the current stage. Absent for reference guidance */
+  fidelity?: "F0" | "F1" | "F2" | "F3";
+}
+
+/** One condition of a transition out of the current stage, as one call evaluated it (design-v8.7 §5 Flow graph). result is pass, fail, or unknown when the condition reads a fact the project doesn't have yet, such as build before a build of the newest version exists, or its evaluation gave no value; reason says why. A fail or unknown condition comes with a flow.condition_unmet warning and never refuses anything. The object is closed */
+model GuideCondition {
+  /** The stage the transition leads to */
+  to: global.Project.Flow.FlowName;
+
+  /** The condition's place in the flow it came from, /transitions/<n>/when/<m>: the project's flow.toml, or the shipped flow when flow.toml has no [[stages]] */
+  @pattern("^/transitions/[0-9]+/when/[0-9]+$")
+  pointer: string;
+
+  @minLength(1)
+  cel: string;
+
+  /** What the condition says while it fails or is unknown */
+  @minLength(1)
+  message: string;
+
+  /** The action that meets it */
+  @minLength(1)
+  next: string;
+
+  result: "pass" | "fail" | "unknown";
+
+  /** Why the result is unknown: the absent fact it reads, or that the evaluation gave no value */
+  @minLength(1)
+  reason?: string;
 }
 
 /** The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed */

@@ -86,7 +86,7 @@ def test_current_stage_is_live_guidance_without_marker() -> None:
     assert "reference" not in named.payload
     assert named.payload == call(state).payload
     assert named.payload["open_gates"] == [{"gate": "layout_freeze", "state": "open"}]
-    assert [item.tool for item in named.envelope.next_actions] == ["flow.transition", "record.read"]
+    assert [item.tool for item in named.envelope.next_actions] == ["flow.advance", "record.read"]
 
 
 def test_non_current_stage_has_no_gate_advice() -> None:
@@ -111,12 +111,8 @@ def test_reference_tools_are_the_fragments_listed_tools() -> None:
     reference = call(stage_state(Stage.ground), stage="concept", role="cad-concept-designer").payload
     live = [tool["tool"] for tool in payload["tools"]]
     listed = [tool["tool"] for tool in reference["tools"]]
-    assert listed == [
-        "concept.add_variant",
-        "concept.set_primitive",
-        "concept.check",
-    ]
-    assert live == ["record.validate", *listed, "flow.transition", "record.read"]
+    assert listed == ["record.read"]
+    assert live == list(dict.fromkeys(["record.validate", *listed, "flow.advance", "record.read"]))
 
 
 def test_stage_with_no_project_is_reference_guidance() -> None:

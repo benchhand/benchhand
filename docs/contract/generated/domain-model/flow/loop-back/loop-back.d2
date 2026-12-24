@@ -1,0 +1,26 @@
+...@../../classes
+direction: right
+
+"flow_loop_back": {
+  class: document
+  label: "loop-back  «document»"
+  shape: sql_table
+  "op_id": "OpUlid" { constraint: "req" }
+  "stage": "FlowName" { constraint: "req" }
+  "reason": "string" { constraint: "req" }
+}
+"flow_loop_back__FlowLoopBackPayload": {
+  class: owned
+  label: "FlowLoopBackPayload  «type»"
+  shape: sql_table
+  "direction": "enum resume|abort" { constraint: "req" }
+  "stage": "FlowName"
+  "decision": "DecisionReply"
+}
+"stub__store_result__DecisionReply": {
+  class: stub
+  label: "DecisionReply\n(store/result)"
+  link: "../../store/result/result.svg"
+}
+
+"flow_loop_back__FlowLoopBackPayload"."decision" -> "stub__store_result__DecisionReply": "decision [0..1]" { class: association }

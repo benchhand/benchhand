@@ -29,7 +29,7 @@ class WriteReplayed(ContractModel):
     to: Annotated[str | None, Field(pattern="^[0-9a-f]{40}$")]
 
 
-class Direction4(Enum):
+class Direction5(Enum):
     """
     resume finishes the plan at its target, and abort goes back to its start; resume unless the user asked to go back or resume was refused
     """
@@ -51,7 +51,7 @@ class WriteReplayInput(ContractModel):
     """
     The project folder, which benchhand replay passes: the working directory or --project DIR, resolved. Leave it out on MCP, where the call works on the open project
     """
-    direction: Direction4
+    direction: Direction5
     """
     resume finishes the plan at its target, and abort goes back to its start; resume unless the user asked to go back or resume was refused
     """

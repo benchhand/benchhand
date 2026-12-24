@@ -26,7 +26,8 @@ start bytes, so a path is classified by the sha256 of its bytes against those of
    an editor moved or removed the file, and nothing is recreated; it is done on abort, which has nothing of its own
    to put back and leaves the editor's file where it is. A retitle's resume also refuses, before its first path and
    before the old file's deletion, while a file in ``decisions/`` other than the plan's old and new ones holds the
-   decision's id. In the retitle's own run, either refusal runs every path back in the abort direction and deletes
+   decision's id, and so does a loop back's resume while another file holds its new decision's id. In the retitle's
+   own run, either refusal runs every path back in the abort direction and deletes
    the intent with no result, so nothing of the plan stays live. A restore keeps the rule above. Each read of a
    path, a slot's check and the completion's hashing included, takes at most the bytes of the larger side of the
    path, and one more: a longer file is neither start nor goal.
@@ -97,6 +98,7 @@ import contextlib
 import errno
 import hashlib
 import os
+import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
@@ -135,6 +137,7 @@ from benchhand_core.project.plan_records import (
     write_result,
 )
 from benchhand_core.project.refs import delete_ref, sync_deleted, sync_ref, update_ref
+from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.slots import (
     CROSS_DEVICE,
     OTHER,
@@ -251,6 +254,8 @@ class Replayed:
     findings: tuple[Finding, ...]
     to: str | None = None
     decision: DecisionReply | None = None
+    stage: str | None = None
+    """A flow loop back's stage once it finished, None for another plan or for the first stage."""
     notes: tuple[Finding, ...] = field(default=(), kw_only=True)
     """The call's own warnings, such as a settlement's or a capture's, which aren't part of the plan's reply: a
     retry of the ``op_id`` gives the stored reply's ``findings`` and none of these."""
@@ -552,9 +557,9 @@ def replay_directions(site: PlanSite) -> Directions | None:
     """Read-only: the directions a replay of the interrupted plan of ``<W>/intent`` may take, by the checks
     :func:`replay` makes before anything moves (:func:`_before_moves`, the same function), writing nothing and
     taking no lock: another project folder's intent, a stored result it can't read or of another plan, a stored
-    reply in the other direction, a checkout change for resume, a slot record of the plan it can't read, and, for a
-    decision retitle's resume with no stored reply, a file in ``decisions/`` other than the plan's that holds the
-    decision's id. None when no plan is interrupted or the intent can't be read, which :func:`interrupted` names. A
+    reply in the other direction, a checkout change for resume, a slot record of the plan it can't read, and, for the
+    resume with no stored reply of a decision retitle or a loop back, a file in ``decisions/`` other than the plan's
+    that holds the decision's id. None when no plan is interrupted or the intent can't be read, which :func:`interrupted` names. A
     replay can still stop at a path that an editor changes meanwhile."""
     found = read_intent(site)
     if found is None or isinstance(found, Finding):
@@ -646,8 +651,10 @@ def _run_paths(
 ) -> tuple[list[Finding], bool]:
     """Every path of the intent ``planned`` names in plan order, on the plan's slots it holds, stopping at the first one that stops: the
     findings, and whether one stopped.
-    ``recheck`` runs right before the first path's install. A decision retitle's resume checks where its decision
-    is first, and again before it removes the old file (:func:`_id_elsewhere`). In a ``live`` run, a file of the
+    ``recheck`` runs right before the first path's install. The resume of a retitle or a loop back checks where its
+    decision is first, again right after it installs a decision file of its own, and again before it removes the old
+    file (:func:`_id_elsewhere`): a file an editor gave the id meanwhile stops the run there, and the plan's file just
+    installed is taken back, so the editor's file is the id's only one. In a ``live`` run, a file of the
     plan that an editor moved away raises ``_MovedAway``."""
     intent, entries = planned
     findings: list[Finding] = []
@@ -662,13 +669,37 @@ def _run_paths(
         findings.extend(found)
         if any(finding.code in _STOPS for finding in found):
             return findings, True
+        if (taken := _added_elsewhere(site, intent, entry, direction, live=live)) is not None:
+            return [*findings, *taken], True
     return findings, False
 
 
+def _added_elsewhere(
+    site: PlanSite, intent: IntentRecord, entry: PlanPath, direction: str, *, live: bool
+) -> list[Finding] | None:
+    """Right after the resume installed ``entry``, a decision file the plan adds: None while no other file holds
+    its id. Else the plan's file is taken back, by the abort direction's steps for that path alone, which leave a file
+    an editor changed meanwhile in place, and the findings are those steps' and the ``write.conflict`` that names the
+    other file; the stage never moves past it, and the intent stays for another replay. In a ``live`` run it raises
+    ``_MovedAway``, which runs the whole plan back."""
+    if direction != RESUME or entry.target == _ABSENT or entry.path not in _own_decision_paths(intent):
+        return None
+    elsewhere = _id_elsewhere(site, intent, direction, live=live)
+    if elsewhere is None:
+        return None
+    slots = read_slots(site.folder, intent.plan_id)
+    if isinstance(slots, Finding):
+        return [slots, elsewhere]
+    mine = [slot for slot in slots if slot.record.path == entry.path]
+    back = _run_path(site, _Path(intent, entry, _sides(site, intent, entry, ABORT), mine))
+    return [*back, elsewhere]
+
+
 def _id_elsewhere(site: PlanSite, intent: IntentRecord, direction: str, *, live: bool) -> Finding | None:
-    """For a decision retitle's resume: ``write.conflict`` when a file in ``decisions/`` other than the plan's old
-    and new ones holds the decision's id, as when an editor moved the new file to a third slug while the plan was
-    interrupted, so the resume recreates no second file of the id; ``_MovedAway`` in a ``live`` run."""
+    """For the resume of a plan that adds a decision file, a retitle or a loop back: ``write.conflict`` when a file
+    in ``decisions/`` other than the plan's own ones holds the decision's id, as when an editor moved a retitle's new
+    file to a third slug, or wrote a decision of that number under another slug, while the plan was interrupted, so
+    the resume makes no second file of the id; ``_MovedAway`` in a ``live`` run."""
     own = _own_decision_paths(intent)
     if direction != RESUME or not own:
         return None
@@ -688,9 +719,14 @@ def _id_elsewhere(site: PlanSite, intent: IntentRecord, direction: str, *, live:
     return finding
 
 
+_ID_PLANS = frozenset({PlanKind.decision_rename, PlanKind.flow_loop_back})
+"""The plans that add a decision file under an id: a retitle's new file, and a loop back's new decision."""
+
+
 def _own_decision_paths(intent: IntentRecord) -> list[str]:
-    """The decision files a retitle's plan renames, the new one and the old one; none for another plan."""
-    if intent.kind is not PlanKind.decision_rename:
+    """The decision files a plan adds or removes: a retitle's new one and old one, or a loop back's new one; none
+    for another plan."""
+    if intent.kind not in _ID_PLANS:
         return []
     return [
         entry.path
@@ -1048,6 +1084,7 @@ def _complete(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, directio
             recovered=recovered,
             recovered_omitted=0,
             decision=_decision(site, intent, direction),
+            stage=_stage(site, intent, direction),
         ),
     )
     stored = write_result(site, result)
@@ -1059,9 +1096,10 @@ def _complete(site: PlanSite, commit: pygit2.Oid, intent: IntentRecord, directio
 
 def _decision(site: PlanSite, intent: IntentRecord, direction: str) -> DecisionReply | None:
     """A decision retitle's reply in ``direction``: the decision file the plan installs there, the new one on
-    resume and the old one on abort, read from its blob, with the documents whose links changed on resume. None
-    for another plan, or a blob that holds no decision of its file name's id."""
-    if intent.kind is not PlanKind.decision_rename:
+    resume and the old one on abort, read from its blob, with the documents whose links changed on resume; a flow
+    loop back's, the decision it adds, on resume only. None for another plan, or a blob that holds no decision of
+    its file name's id."""
+    if intent.kind not in (PlanKind.decision_rename, PlanKind.flow_loop_back):
         return None
     for entry in intent.plan:
         before, after = (entry.expect, entry.target) if direction == RESUME else (entry.target, entry.expect)
@@ -1074,8 +1112,31 @@ def _decision(site: PlanSite, intent: IntentRecord, direction: str) -> DecisionR
         current = parsed(entry.path, slug, blob.data, name[:6])
         if isinstance(current, Finding):
             return None
+        if intent.kind is PlanKind.flow_loop_back:
+            return reply_of(current, created=True)
         both = [step.path for step in intent.plan if _ABSENT not in (step.expect, step.target)]
         return reply_of(current, created=False, rewritten=both if direction == RESUME else ())
+    return None
+
+
+def _stage(site: PlanSite, intent: IntentRecord, direction: str) -> str | None:
+    """A flow loop back's stage in ``direction``: ``[flow] stage`` of the ``benchhand.toml`` the plan installs
+    there, read from its blob; None for another plan, or a ``benchhand.toml`` that names no stage."""
+    if intent.kind is not PlanKind.flow_loop_back:
+        return None
+    for entry in intent.plan:
+        side = entry.target if direction == RESUME else entry.expect
+        if entry.path != CONFIG_FILE or side == _ABSENT:
+            continue
+        blob = site.store.repo[pygit2.Oid(hex=side)]
+        assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
+        try:
+            settings = tomllib.loads(blob.data.decode("utf-8"))
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+            return None
+        flow = settings.get("flow")
+        stage = flow.get("stage") if isinstance(flow, dict) else None
+        return stage if isinstance(stage, str) else None
     return None
 
 
@@ -1118,7 +1179,12 @@ def _reply(site: PlanSite, stored: ResultRecord) -> Replayed | Finding:
         )
         findings.append(_finding(RECOVERED, message, severity=Severity.warning))
     return Replayed(
-        stored.reply.direction.value, True, tuple(findings), stored.reply.to, stored.reply.decision
+        stored.reply.direction.value,
+        True,
+        tuple(findings),
+        stored.reply.to,
+        stored.reply.decision,
+        stored.reply.stage,
     )
 
 

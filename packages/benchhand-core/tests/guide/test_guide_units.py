@@ -27,7 +27,7 @@ TWIN_PART = RecordItem("part", "PN-0003")
 TWIN_VARIANT = RecordItem("concept_variant", "PN-0003")
 ITEMS = [FIRST, SECOND, VARIANT, TWIN_PART, TWIN_VARIANT]
 
-TRANSITION = action("flow.transition", {"gate": "parts"}, needs_user=True)
+TRANSITION = action("flow.advance", {"gate": "parts"}, needs_user=True)
 FIRST_VALIDATE = action("record.validate", {"part": "PN-0001"})
 FIRST_SHOW = action("parts.show", {"pn": "PN-0001"})
 SECOND_BLOCKER = action("record.add_part", {"pn": "PN-0002"}, needs_user=True)

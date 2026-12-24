@@ -90,6 +90,10 @@ V8_VERSION_TOOLS = frozenset({"version.diff", "version.list", "version.restore",
 V8_OLD_LAYOUT = ExpectedOutcome("error", ("project.old_layout",))
 """The v8 version tools in every git state: the inspection of the seeded project, the prototype's layout (C-33),
 refuses before any git read."""
+FLOW_MOVES = frozenset({"flow.advance", "flow.loop_back"})
+FLOW_NO_PROJECT = ExpectedOutcome("error", ("flow.migration.no_project",))
+"""The two flow moves in every git state: the seeded project, the prototype's layout (C-33), opens as no v8 project,
+so each ends in the flow's no-project error before any git read."""
 DOCTOR = ExpectedOutcome("ok", (), verdict="fail")
 """``env.doctor`` in every git state: it reads only design/product.yaml (its FEA check) and no git. The debug worker's
 host passes no environment, so uv isn't found (a required fail) and the render provider isn't installed (a required
@@ -109,6 +113,8 @@ def f07_expected(value: Any, tool: str, arguments: str) -> ExpectedOutcome:
         return V8_OLD_LAYOUT
     if tool == "flow.guide":
         return OPEN_GUIDE
+    if tool in FLOW_MOVES:
+        return FLOW_NO_PROJECT
     if tool == "env.doctor":
         return DOCTOR
     staged, committed, stamp = OUTCOMES[GitState(value["state"])]

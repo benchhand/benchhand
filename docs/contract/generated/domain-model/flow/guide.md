@@ -22,6 +22,7 @@ Relationships in diagram 2:
 |---|---|---|---|
 | GuideProjectPayload | composition via `tools` | GuideTool | 0..* |
 | GuideProjectPayload | association via `open_gates` | gate-state (flow/gate-state) | 0..* |
+| GuideProjectPayload | composition via `conditions` | GuideCondition | 0..* |
 | GuidePayload | inheritance (the source is the parent) | GuideProjectPayload | — |
 | GuideNoProjectPayload | composition via `tools` | GuideTool | 0..* |
 | GuidePayload | inheritance (the source is the parent) | GuideNoProjectPayload | — |
@@ -39,6 +40,22 @@ In diagram 1.
 | `role` | `string` | no | An agent profile, such as cad-part-designer. The service refuses a role that the flow doesn't name |
 | `unit` | `string` | no | One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold, and echoes the unit it validated. For reference guidance the unit narrows nothing: the steps and tools depend only on the stage and the role |
 | `stage` | `stage` | no | A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions |
+
+### `GuideCondition`
+
+In diagram 2.
+
+One condition of a transition out of the current stage, as one call evaluated it (design-v8.7 §5 Flow graph). result is pass, fail, or unknown when the condition reads a fact the project doesn't have yet, such as build before a build of the newest version exists, or its evaluation gave no value; reason says why. A fail or unknown condition comes with a flow.condition_unmet warning and never refuses anything. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `to` | `FlowName` | yes | The stage the transition leads to |
+| `pointer` | `string` | yes | The condition's place in the flow it came from, /transitions/\<n>/when/\<m>: the project's flow.toml, or the shipped flow when flow.toml has no [[stages]] |
+| `cel` | `string` | yes |  |
+| `message` | `string` | yes | What the condition says while it fails or is unknown |
+| `next` | `string` | yes | The action that meets it |
+| `result` | `enum pass\|fail\|unknown` | yes |  |
+| `reason` | `string` | no | Why the result is unknown: the absent fact it reads, or that the evaluation gave no value |
 
 ### `GuideTool`
 
@@ -67,8 +84,9 @@ The guide with a project open: where the project is, the steps for a role, the t
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `stage` | `stage` | yes | The stage the guidance is for: the project's current stage for live guidance, the stage asked for when `reference` is true |
+| `stage` | `stage` | yes | The stage the guidance is for: the project's current stage for live guidance, or the shipped stage whose guidance stands in for flow_stage; the stage asked for when `reference` is true |
 | `goal` | `string` | yes | The stage's goal: the first paragraph of the lead fragment |
+| `flow_stage` | `FlowName` | no | For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise |
 | `role` | `string` | yes | The role asked for, or lead |
 | `fragment` | `FlowGuideFragment` | yes | The fragment rendered, which shows when the lead's fragment stood in |
 | `reference` | `const true` | no | True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage |
@@ -76,6 +94,8 @@ The guide with a project open: where the project is, the steps for a role, the t
 | `steps` | `string` | yes | The fragment's Markdown |
 | `tools` | `GuideTool[]` | yes | The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance |
 | `open_gates` | `gate-state[]` | yes | The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061) |
+| `conditions` | `GuideCondition[]` | no | Each condition of each transition out of the current stage, as this call evaluated it. Absent for reference guidance |
+| `fidelity` | `enum F0\|F1\|F2\|F3` | no | The form-check fidelity that the fidelity rule list gives the current stage. Absent for reference guidance |
 
 ### `GuideNoProjectPayload`
 

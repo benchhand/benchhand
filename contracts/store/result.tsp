@@ -10,6 +10,7 @@
 
 import "@typespec/json-schema";
 import "../project/decision.tsp";
+import "../project/flow.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -18,6 +19,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.3.0",
+      note: """
+        `store/result.schema.json` 0.3.0 gives `PlanReply` an optional `stage`, the stage a `flow.loop_back` plan left `[flow] stage` at in the direction it finished, and lets its `decision` be the `proposed` decision a loop back added (design-v8.7 §5 Flow graph, Loop back; bead `bhn-ni4ib.38`). A retry of the loop back's `op_id` returns both from the result, without reading a commit that a later draft leaves unreachable. The field is optional, so the change is additive. Migration note: none; every 0.2.0 record reads as before.
+        """,
+    },
     #{
       version: "0.2.0",
       note: """
@@ -37,7 +44,7 @@ namespace Store.Result;
 /** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed */
 @summary("ResultRecord")
 @id("https://benchhand.dev/contracts/store/result.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model ResultRecord {
   format: "benchhand.result/1";
@@ -62,7 +69,7 @@ model UndeterminedReply {
   kept: ResultFilePath[];
 }
 
-/** The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply */
+/** The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply, or the decision a flow loop back added; stage is a flow loop back's stage once it finished */
 model PlanReply {
   direction: "resume" | "abort";
 
@@ -74,8 +81,11 @@ model PlanReply {
   @minValue(0)
   recovered_omitted: int32;
 
-  /** A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits */
+  /** A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits. For a flow loop back, the proposed decision it added, on resume only */
   decision?: DecisionReply;
+
+  /** A flow loop back's stage in the direction the plan finished: the stage it moved to on resume, the one it started from on abort. Absent for another plan, and for a benchhand.toml with no [flow] stage, which means the first stage */
+  stage?: global.Project.Flow.FlowName;
 }
 
 /** The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval */
