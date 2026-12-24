@@ -39,9 +39,16 @@ from benchhand_core.env.setup import (
     StepFailed,
     StepOutcome,
     StepSkipped,
+    installed_sources,
     render_plan,
 )
-from benchhand_core.env.steps import LIBRARIES_STEP, SystemLibrariesSource, read_os_release
+from benchhand_core.env.steps import (
+    LIBRARIES_STEP,
+    UV_STEP,
+    SystemLibrariesSource,
+    UvSource,
+    read_os_release,
+)
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.providers.environments.store import environments_folder
 
@@ -782,6 +789,38 @@ def test_linux_libraries_stay_manual_outside_debian_family(machine: Machine) -> 
 
 def test_no_libraries_step_off_linux(machine: Machine) -> None:
     assert libraries_planner(machine, {"ID": "ubuntu"}, linux=False).plan(machine.root).result.steps == []
+
+
+def test_a_host_without_uv_plans_installing_it_as_a_manual_step_that_stays_planned(
+    machine: Machine, tmp_path: Path
+) -> None:
+    """No uv on the PATH: the plan shows installing uv as a manual step, saying how to get it, and an approved run
+    leaves it planned and applies nothing."""
+    empty = tmp_path / "bin"
+    empty.mkdir()
+    planner = SetupPlanner([UvSource({"PATH": str(empty)})], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    (uv,) = outcome.result.steps
+    assert (uv.id, uv.kind.value, uv.state.value, uv.destination, uv.reason) == (
+        UV_STEP,
+        "manual",
+        "planned",
+        None,
+        "benchhand builds provider environments with uv, and no uv is on PATH: install uv with its official "
+        "installer or your system's package manager, then run benchhand setup again.",
+    )
+    assert outcome.result.applied is False
+    assert any(isinstance(source, UvSource) for source in installed_sources())
+
+
+def test_a_host_with_uv_plans_no_uv_step(machine: Machine, tmp_path: Path) -> None:
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "uv").write_text("#!/bin/sh\n", encoding="utf-8")
+    (folder / "uv").chmod(0o755)
+    assert SetupPlanner([UvSource({"PATH": str(folder)})], machine.home).plan(machine.root).result.steps == []
 
 
 def test_readable_os_release_is_parsed_and_unquoted(tmp_path: Path) -> None:

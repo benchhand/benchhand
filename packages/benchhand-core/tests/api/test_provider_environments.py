@@ -16,6 +16,7 @@ import base64
 import dataclasses
 import errno
 import faulthandler
+import fcntl
 import itertools
 import json
 import logging
@@ -44,6 +45,7 @@ from typing import Any, cast
 
 import benchhand_core.providers.builtin as builtin_package
 import benchhand_core.providers.environments.builder as builder_module
+import benchhand_core.providers.environments.runner as runner_module
 import platformdirs
 import pytest
 from benchhand_contracts import ProviderManifest
@@ -64,6 +66,7 @@ from benchhand_core.providers import (
 from benchhand_core.providers.deadlines import Deadlines
 from benchhand_core.providers.discovery import DiscoveredProvider, Discovery, Source, discover
 from benchhand_core.providers.environments.builder import (
+    PYTHON_INSTALL_LOCK,
     BuildRequest,
     BuiltEnvironment,
     EnvironmentBuilder,
@@ -875,7 +878,7 @@ def test_resolve_the_interpreter_probe_runs_no_site_hook_of_the_interpreter_it_p
     assert ran.exists()  # the hook runs at an ordinary start of this interpreter
     ran.unlink()
     builder = builder_in(tmp_path)
-    monkeypatch.setattr(builder, "_interpreter", lambda *_: str(python))
+    monkeypatch.setattr(builder, "_interpreter", lambda *_, **__: str(python))
     resolved = builder.resolve(request("synthpkg", lock=lock_for(wheels, "1.0")))
     assert len(resolved.key.digest) == 64  # the probe answered
     assert not ran.exists()
@@ -948,26 +951,233 @@ def test_build_a_locked_pin_on_no_index_installs_from_the_wheelhouse_and_fails_w
     assert answer(built, tmp_path, "from-house")["version"] == "3.0"
 
 
-def test_build_without_an_installed_matching_python_fails_naming_the_install_command_and_runs_nothing_else(
-    tmp_path: Path, fake_uv: FakeUv
+def test_build_without_an_installed_matching_python_installs_it_with_uv_then_finds_it(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
 ) -> None:
-    """``uv python find`` never downloads, so a host whose uv has no matching CPython gets the finding that names
-    ``uv python install`` with the spec; the build runs no other tool and leaves no folder."""
+    """``uv python find`` never downloads, so with no matching CPython the builder runs ``uv python install`` with
+    the spec, under the Python install lock and with no ``python3.x`` put in the user's ``bin``, then finds again."""
+    mark = tmp_path / "managed-python"
+    fake_uv.set(FAKE_UV_PYTHON_MARK=str(mark))
     builder = builder_in(tmp_path, fake_uv.path)
-    unmatched = BuildRequest("synthetic", "==3.99.*", ("synthpkg",), None, ())
+    resolved = builder.resolve(request("synthpkg", lock=lock_for(wheels, "1.0")), install_python=True)
+    assert fake_uv.commands() == ["python find", "python find", "python install", "python find"]
+    assert Path(resolved.interpreter).is_file()
+    assert mark.exists()
+    installs = [
+        each["arguments"] for each in fake_uv.arguments() if each["arguments"][:2] == ["python", "install"]
+    ]
+    assert installs == [["python", "install", "--no-bin", ">=3.12"]]
+    assert (environments_folder(builder.cache) / PYTHON_INSTALL_LOCK).is_file()
+
+
+@pytest.mark.parametrize(
+    ("settings", "said"),
+    [
+        ({"UV_PYTHON_DOWNLOADS": "never"}, "Python downloads are not allowed"),
+        ({"UV_PYTHON_DOWNLOADS": "automatic", "UV_OFFLINE": "1"}, "Network connectivity is disabled"),
+    ],
+    ids=["downloads never", "offline"],
+)
+def test_build_whose_uv_may_not_download_python_fails_naming_the_install_command_with_uvs_reason(
+    tmp_path: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch, settings: dict[str, str], said: str
+) -> None:
+    """Real uv, with only its managed Pythons and none installed: the install keeps uv's own download settings, so
+    it is refused, and the build fails with the finding that names ``uv python install`` and ends with uv's
+    reason. It runs no other tool and leaves no folder."""
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)  # `uv run` sets it, and uv would find its Python
+    monkeypatch.setenv("UV_PYTHON_PREFERENCE", "only-managed")
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(tmp_path / "no-pythons"))
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    builder = builder_in(tmp_path, fake_uv.path)
     with pytest.raises(EnvironmentBuildFailure) as failed:
-        builder.build(unmatched)
+        builder.build(request("synthpkg"))
     assert (failed.value.diagnostic, failed.value.code, failed.value.state) == (
         "provider-environment-failed",
         "infra.provider.environment_failed",
         "finished",
     )
-    assert (
-        "no installed Python satisfies '==3.99.*': run `uv python install '==3.99.*'`, then start the provider again"
-        in str(failed.value)
+    message, output = failed.value.message.split(f"\n{OUTPUT_LABEL}", 1)
+    assert message == (
+        "no installed Python satisfies '>=3.12' and uv couldn't install one: run `uv python install '>=3.12'`, "
+        "then start the provider again"
     )
-    assert fake_uv.commands() == ["python find"]
+    assert said in output
+    assert fake_uv.commands() == ["python find", "python find", "python install"]
     assert partial_folders(builder) == []
+
+
+def test_build_that_waits_for_another_python_install_finds_its_python_and_installs_none(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """Another server holds the Python install lock and installs the CPython meanwhile: the build waits for the
+    lock, finds the CPython once it has it, and runs no install of its own."""
+    mark = tmp_path / "managed-python"
+    fake_uv.set(FAKE_UV_PYTHON_MARK=str(mark))
+    builder = builder_in(tmp_path, fake_uv.path)
+    envs = environments_folder(builder.cache)
+    envs.mkdir(parents=True)
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(envs / PYTHON_INSTALL_LOCK)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "locked"
+        with ThreadPoolExecutor(1) as pool:
+            resolving = pool.submit(
+                builder.resolve, request("synthpkg", lock=lock_for(wheels, "1.0")), install_python=True
+            )
+            assert wait_until(lambda: fake_uv.commands() == ["python find"], WAIT_SECONDS)
+            mark.write_text("installed\n", encoding="utf-8")  # the other server's install
+            assert holder.stdin is not None
+            holder.stdin.close()
+            resolved = resolving.result(WAIT_SECONDS)
+    finally:
+        if holder.stdin is not None and not holder.stdin.closed:
+            holder.stdin.close()
+        holder.wait(WAIT_SECONDS)
+    assert fake_uv.commands() == ["python find", "python find"]
+    assert Path(resolved.interpreter).is_file()
+
+
+@dataclass
+class ScriptedTools:
+    """A fake monotonic clock and the build tools it times: each tool, in order, takes its seconds on the clock and
+    ends with its status and output, or is stopped as the runner stops it when the deadline passes during it. A
+    sleep (a lock wait's poll) moves the clock too, and ``release`` runs once the waits reach ``release_after``."""
+
+    uv: str
+    steps: list[tuple[str, float, int, bytes]]
+    now: float = 1000.0
+    ran: list[str] = field(default_factory=list)
+    slept: float = 0.0
+    release_after: float | None = None
+    release: Callable[[], None] | None = None
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.slept += seconds
+        if self.release is not None and self.release_after is not None and self.slept >= self.release_after:
+            self.release()
+            self.release = None
+
+    def run_tool(self, command: list[str], *, bounds: Bounds, **_options: Any) -> tuple[int, bytes]:
+        name = " ".join(command[1:3]) if command[0] == self.uv else "probe"
+        self.ran.append(name)
+        assert self.steps, f"ran {name} after the resolution's tools"
+        expected, seconds, code, output = self.steps.pop(0)
+        assert name == expected, f"ran {name}, expected {expected}"
+        self.now += seconds
+        if self.now >= bounds.due:
+            raise ToolStopped("the build passed its time limit", b"")
+        return code, output
+
+
+def scripted(
+    monkeypatch: pytest.MonkeyPatch, builder: EnvironmentBuilder, find: float, install: float
+) -> ScriptedTools:
+    """The tools of a resolution on a host with no matching CPython: a ``find`` of ``find`` seconds that finds none,
+    one under the install lock that finds none at once, an install of ``install`` seconds, a ``find`` that finds
+    this interpreter and its probe."""
+    tools = ScriptedTools(
+        builder.uv,
+        [
+            ("python find", find, 2, b""),
+            ("python find", 0.0, 2, b""),
+            ("python install", install, 0, b""),
+            ("python find", 0.0, 0, f"{sys.executable}\n".encode()),
+            ("probe", 0.0, 0, b"3.12.1 linux-x86_64\n"),
+        ],
+    )
+    monkeypatch.setattr(builder_module, "time", tools)
+    monkeypatch.setattr(runner_module, "time", tools)  # the deadline checks between tools read the same clock
+    monkeypatch.setattr(builder_module, "run_tool", tools.run_tool)
+    return tools
+
+
+SCRIPTED_LOCK = f"synthpkg==1.0 \\\n    --hash=sha256:{'1' * 64}\n"
+
+
+def test_build_whose_find_and_install_together_pass_the_time_limit_stops_and_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The find, the install and the second find share one deadline when the install lock is free at once: a find of
+    8 s and an install of 4 s under a limit of 10 s stop the build, though each alone is within it."""
+    builder = builder_in(tmp_path, "/scripted/uv", build_timeout_s=10.0, lock_wait_s=30.0)
+    tools = scripted(monkeypatch, builder, find=8.0, install=4.0)
+    with pytest.raises(EnvironmentBuildFailure) as failed:
+        builder.build(request("synthpkg", lock=SCRIPTED_LOCK))
+    assert (failed.value.code, failed.value.state) == ("infra.provider.environment_failed", "stopped")
+    assert failed.value.message.startswith("the build passed its time limit while `uv python install")
+    assert tools.ran == ["python find", "python find", "python install"]
+    assert [path.name for path in environments_folder(builder.cache).iterdir() if path.is_dir()] == []
+
+
+def test_build_whose_only_extra_time_is_the_wait_for_the_install_lock_resolves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait for the install lock is left out of the time limit: a find of 5 s, a wait of 4 s and an install of
+    3 s under a limit of 10 s resolve, though 12 s pass on the clock."""
+    builder = builder_in(tmp_path, "/scripted/uv", build_timeout_s=10.0, lock_wait_s=30.0)
+    envs = environments_folder(builder.cache)
+    envs.mkdir(parents=True)
+    holder = os.open(envs / PYTHON_INSTALL_LOCK, os.O_RDWR | os.O_CREAT)
+    fcntl.flock(holder, fcntl.LOCK_EX)  # another open file description: the builder's own flock waits for it
+    tools = scripted(monkeypatch, builder, find=5.0, install=3.0)
+    tools.release_after, tools.release = 4.0, lambda: os.close(holder)
+    try:
+        resolved = builder.resolve(request("synthpkg", lock=SCRIPTED_LOCK), install_python=True)
+    finally:
+        if tools.release is not None:
+            os.close(holder)
+    assert tools.slept >= 4.0
+    assert tools.ran == ["python find", "python find", "python install", "python find", "probe"]
+    assert resolved.interpreter == sys.executable
+
+
+def test_build_whose_python_install_passes_the_time_limit_names_the_install_and_stops(
+    tmp_path: Path, fake_uv: FakeUv
+) -> None:
+    """An install the time limit stops is a stopped build whose message names ``uv python install``, with the end of
+    uv's output cut at the tail's limit; it leaves no process."""
+    fake_uv.set(
+        FAKE_UV_PYTHON_MARK=str(tmp_path / "managed-python"),
+        FAKE_UV_NOISE="python install",
+        FAKE_UV_HOLD="python install",
+    )
+    builder = builder_in(tmp_path, fake_uv.path, build_timeout_s=2.0)
+    with pytest.raises(EnvironmentBuildFailure) as failed:
+        builder.build(request("synthpkg"))
+    message, output = failed.value.message.split(f"\n{OUTPUT_LABEL}", 1)
+    assert (failed.value.code, failed.value.state) == ("infra.provider.environment_failed", "stopped")
+    assert message == "the build passed its time limit while `uv python install --no-bin '>=3.12'` ran"
+    assert output.rstrip("\n").endswith("END-MARKER")
+    assert "START-MARKER" not in output
+    assert len(output.encode()) <= builder.tail_bytes
+    assert fake_uv.commands() == ["python find", "python find", "python install"]
+    assert_no_build_process(fake_uv)
+
+
+@pytest.mark.usefixtures("process_allowed")
+def test_build_whose_uv_is_gone_fails_naming_how_to_get_uv(tmp_path: Path) -> None:
+    """The uv found at the server's start was removed since: the build fails with a finding that says so and whose
+    fix names how to get uv, never a bare can't-run."""
+    gone = tmp_path / "bin" / "uv"
+    builder = builder_in(tmp_path, gone)
+    with pytest.raises(EnvironmentBuildFailure) as failed:
+        builder.build(request("synthpkg"))
+    assert (failed.value.code, failed.value.state, failed.value.message, failed.value.fix) == (
+        "infra.provider.environment_failed",
+        "finished",
+        f"this host's uv at {gone} can't be run (No such file or directory), so the build can't start",
+        "Install uv with its official installer or your system's package manager, then start the provider again.",
+    )
 
 
 def test_build_a_failing_build_gives_environment_failed_with_a_short_tail_unknown_hooks_and_leaves_others_alone(
@@ -1204,8 +1414,8 @@ def test_build_a_cancel_that_arrives_after_the_resolution_never_returns_a_finish
     cancel = threading.Event()
     resolve = EnvironmentBuilder._resolve
 
-    def resolve_then_cancel(*arguments: Any) -> Any:
-        plan = resolve(*arguments)
+    def resolve_then_cancel(*arguments: Any, **options: Any) -> Any:
+        plan = resolve(*arguments, **options)
         cancel.set()
         return plan
 
@@ -1483,7 +1693,12 @@ class GatedBuilder(EnvironmentBuilder):
     counting: threading.Lock = field(default_factory=threading.Lock)
 
     def resolve(
-        self, request: BuildRequest, *, progress: Any = None, cancel: threading.Event | None = None
+        self,
+        request: BuildRequest,
+        *,
+        progress: Any = None,
+        cancel: threading.Event | None = None,
+        install_python: bool = False,
     ) -> ResolvedBuild:
         name = request.provider
         with self.counting:
@@ -1495,7 +1710,9 @@ class GatedBuilder(EnvironmentBuilder):
             at_gate(self.resolve_gates.get(name), cancel)
             if name in self.resolve_errors:
                 raise self.resolve_errors[name]
-            resolved = super().resolve(request, progress=progress, cancel=cancel)
+            resolved = super().resolve(
+                request, progress=progress, cancel=cancel, install_python=install_python
+            )
             late = self.late_gates.get(name)
             if late is not None:
                 self.at_late_gate.set()

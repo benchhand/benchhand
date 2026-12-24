@@ -167,8 +167,9 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - Each check that warns, fails or is unknown carries its fix. A fix names `benchhand setup`, a `uv` command, or
     a manual step, and never mise (FR-010). A test scans every fix text the sources can produce.
   - Provisional texts (bhn-cegg, pending the owner): the fix and reason texts the sources produce beyond the
-    contract's examples. A fix carries no external URL. The `uv` fixes are "Install uv, then run benchhand
-    setup." and "Reinstall uv, then run benchhand doctor again.". The `uv` limit reasons say that `uv --version`
+    contract's examples. A fix carries no external URL. The `uv` fixes are "Install uv with its official installer
+    or your system's package manager, then run benchhand setup." (bhn-w4kce) and "Reinstall uv, then run benchhand
+    doctor again.". The `uv` limit reasons say that `uv --version`
     didn't end within the time limit or wrote more than the output cap, with the fix "Check that uv --version
     ends on its own, then run benchhand doctor again.". The placeholder checks say "The <owner> isn't
     installed." with the fix "Upgrade benchhand to a version with the <owner>.". The `fea.solver` check has

@@ -60,6 +60,7 @@ from benchhand_core.providers.calls import start_provider
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import Discovery, Source, check_launch, discover
 from benchhand_core.providers.environments.builder import (
+    PYTHON_INSTALL_LOCK,
     BuildRequest,
     EnvironmentBuilder,
     EnvironmentBuildFailure,
@@ -1049,7 +1050,12 @@ class HeldBuilder(EnvironmentBuilder):
     entered: threading.Event = dataclasses.field(default_factory=threading.Event)
 
     def resolve(
-        self, request: BuildRequest, *, progress: Any = None, cancel: threading.Event | None = None
+        self,
+        request: BuildRequest,
+        *,
+        progress: Any = None,
+        cancel: threading.Event | None = None,
+        install_python: bool = False,
     ) -> ResolvedBuild:
         self.entered.set()
         while not self.gate.wait(0.05) and not (cancel is not None and cancel.is_set()):
@@ -1889,6 +1895,39 @@ def test_preflight_of_a_provider_whose_interpreter_cant_be_found_raises_and_give
     finally:
         host.close()
     assert failed.value.code == "infra.provider.environment_failed"
+
+
+def test_preflight_on_a_host_without_the_locks_python_installs_nothing_and_a_build_of_it_installs_it(
+    tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """A preflight installs and downloads nothing: with no installed CPython that matches, it fails naming ``uv
+    python install``, runs only ``uv python find``, and leaves no install or install lock. The build of the same
+    request, the warmer's job, installs it."""
+    mark = tmp_path / "managed-python"
+    fake_uv.set(FAKE_UV_PYTHON_MARK=str(mark))
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=UV)
+    wanted = BuildRequest("beta", ">=3.12", ("synthpkg",), lock_for(wheels, "1.0"))
+    warmer = EnvironmentWarmer(EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache"), lambda _: wanted)
+    host = host_of(tmp_path, site, settings_text(("beta/benchhand-provider.toml",)), warmer=warmer)
+    envs = environments_folder(tmp_path / "cache")
+    try:
+        with pytest.raises(EnvironmentBuildFailure) as failed:
+            host.preflight("beta")
+        assert (failed.value.code, failed.value.state, failed.value.message) == (
+            "infra.provider.environment_failed",
+            "finished",
+            "no installed Python satisfies '>=3.12': run `uv python install '>=3.12'`, then start the provider again",
+        )
+        assert fake_uv.commands() == ["python find"]
+        assert not mark.exists()
+        assert not (envs / PYTHON_INSTALL_LOCK).exists()
+        built = warmer.environment(wanted)
+    finally:
+        host.close()
+    assert fake_uv.commands()[:4] == ["python find", "python find", "python find", "python install"]
+    assert mark.exists()
+    assert built.built
+    assert built.path.is_dir()
 
 
 @pytest.mark.usefixtures("offline_uv")

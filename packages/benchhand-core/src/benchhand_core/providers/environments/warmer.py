@@ -427,7 +427,7 @@ class EnvironmentWarmer:
 
     def _resolve_and_build(self, job: _Job) -> BuiltEnvironment | None:
         """Resolve the job's key, then give the folder found or build it. None when another job builds the key."""
-        resolved = self._builder.resolve(job.request, cancel=job.cancel)
+        resolved = self._builder.resolve(job.request, cancel=job.cancel, install_python=True)
         with self._lock:
             job.resolved = resolved
         if (found := self._builder.found(resolved)) is not None:

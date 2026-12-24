@@ -15,7 +15,11 @@ the test's interpreter. The variables, each naming a command as ``venv``, ``pyth
   nothing, and sleeps once it has written its noise;
 - ``FAKE_UV_SLOW``: the command sleeps ``FAKE_UV_SLOW_SECONDS`` before it runs the real one;
 - ``FAKE_UV_ARGV``: a file that gets, for each command, one JSON line with its arguments and the text of each
-  argument that names a regular file at that moment, so a test sees what a temporary file held.
+  argument that names a regular file at that moment, so a test sees what a temporary file held;
+- ``FAKE_UV_PYTHON_MARK``: a file that stands for a managed CPython: while it is absent, ``python find`` ends
+  with uv's status 2 and message for no matching interpreter, and ``python install`` creates it and ends with
+  status 0, running nothing; once it exists, ``python find`` runs the real one. With ``FAKE_UV_NOISE`` and
+  ``FAKE_UV_HOLD`` naming ``python install``, that install writes its noise and sleeps before it creates the file.
 """
 
 from __future__ import annotations
@@ -63,9 +67,29 @@ def noise() -> None:
     sys.stderr.flush()
 
 
+def python_mark() -> None:
+    """``FAKE_UV_PYTHON_MARK``: no matching CPython until ``python install`` has run."""
+    mark = os.environ.get("FAKE_UV_PYTHON_MARK")
+    if mark is None or os.path.exists(mark):
+        return
+    if NAME == "python find":
+        sys.stderr.write(f"error: No interpreter found for Python {ARGUMENTS[-1]} in managed installations\n")
+        sys.exit(2)
+    if NAME == "python install":
+        if chosen("FAKE_UV_NOISE"):
+            noise()
+        if chosen("FAKE_UV_HOLD"):
+            time.sleep(60)
+        with open(mark, "w", encoding="utf-8") as handle:
+            handle.write("installed\n")
+        sys.stderr.write("Installed Python 3.12 (stand-in)\n")
+        sys.exit(0)
+
+
 def main() -> None:
     record()
     record_arguments()
+    python_mark()
     if chosen("FAKE_UV_NOISE") or chosen("FAKE_UV_FAIL"):
         noise()
     if chosen("FAKE_UV_FAIL"):

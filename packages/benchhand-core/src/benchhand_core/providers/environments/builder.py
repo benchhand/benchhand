@@ -8,8 +8,13 @@ review S3 and S6).
 ``EnvironmentBuilder.build`` resolves a provider's dependencies, or takes the manifest's lock, into a resolved set
 and its environment key, then builds the key's folder once:
 
-1. ``uv python find`` names the interpreter (it never downloads: with none installed the build fails with a message
-   naming ``uv python install <spec>``), and a probe reads its exact version and platform tag. A lock is used as
+1. ``uv python find`` names the interpreter. It never downloads, so with none installed a build, and the warmer's
+   build job, runs ``uv python install <spec>`` once, under the Python install lock and the build's time and output
+   limits, and finds again; uv's own settings say whether it may download (``UV_PYTHON_DOWNLOADS=never``,
+   ``UV_OFFLINE``). The install is opt-in (``resolve``'s ``install_python``): a preflight's resolution installs
+   nothing and fails with the finding that names ``uv python install <spec>``. An install that fails, or is stopped,
+   is a failed build whose message names the command, with the end of uv's output. A probe reads the interpreter's
+   exact version and platform tag. A lock is used as
    it is. Without one, ``uv pip compile --generate-hashes`` resolves the dependencies, and the index and find-links
    it used are part of the set it writes, so the key covers them.
 2. ``fcntl.flock`` on ``<cache>/envs/<key>.lock`` gives one build per key across threads and servers. A caller that
@@ -27,7 +32,8 @@ limit or a lock wait that passes, or a cancel, ends the build's processes, remov
 warm-up state ``stopped``; any other failure leaves it ``finished``, with the failure (data-model, EnvironmentState).
 
 The two limits are the registry's ``providers.build_timeout_s`` and ``providers.build_lock_wait_s``. The time limit
-bounds the resolution and the build each, all the tools of a phase together. The lock wait is not counted in it.
+bounds the resolution and the build each, all the tools of a phase together: the resolution's find, install and
+second find share one deadline. The lock waits are not counted in it.
 
 A locked provider that is rebuilt after its folder was deleted gets the same key, because the key reads only the
 lock. An unlocked provider is resolved again on every call, so a rebuild may give another key: the result then
@@ -116,6 +122,12 @@ PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
 """The build progress line is cut like a ``$/progress`` message (FR-073)."""
 UV_NO_INTERPRETER = 2
 """The status of ``uv python find`` when no installed interpreter matches."""
+PYTHON_INSTALL_LOCK = "python-install.lock"
+"""The lock under ``<cache>/envs`` that one ``uv python install`` at a time holds, across builds and servers."""
+GET_UV = "install uv with its official installer or your system's package manager"
+"""How a host without uv gets it, which each finding about a missing uv names."""
+UV_MISSING_FIX = f"{GET_UV[0].upper()}{GET_UV[1:]}, then start the provider again."
+"""The fix of a start or a build that found no uv to run."""
 
 PROBE = "import sys, sysconfig; print('.'.join(map(str, sys.version_info[:3])), sysconfig.get_platform())"
 
@@ -128,12 +140,23 @@ class EnvironmentBuildFailure(ProviderFailure):
     """A failed build, as the host diagnostic ``provider-environment-failed``. ``state`` is the warm-up state it
     leaves: ``stopped`` when a bound passed or the build was cancelled, else ``finished`` with this failure."""
 
-    def __init__(
-        self, message: str, *, state: WarmState, output: bytes = b"", tail_bytes: int = TAIL_BYTES
+    def __init__(  # noqa: PLR0913 - the failure's fields, each keyword-only
+        self,
+        message: str,
+        *,
+        state: WarmState,
+        output: bytes = b"",
+        tail_bytes: int = TAIL_BYTES,
+        fix: str | None = None,
     ) -> None:
         shown = sinks.stderr_tail(output, _capped_tail(tail_bytes)).decode("utf-8") if output else ""
         text = f"{message}\nthe build output ended with:\n{shown}" if shown else message
-        super().__init__(PROVIDER_ENVIRONMENT_FAILED, "infra.provider.environment_failed", text)
+        super().__init__(
+            PROVIDER_ENVIRONMENT_FAILED,
+            "infra.provider.environment_failed",
+            text,
+            detail=None if fix is None else {"fix": fix},
+        )
         self.state: WarmState = state
         if shown:
             raw = shown.encode("utf-8")
@@ -249,6 +272,10 @@ class _Call:
         """Start a phase, the resolution or the build: its tools together get the time limit."""
         self.due = time.monotonic() + self.phase_seconds
 
+    def exclude(self, since: float) -> None:
+        """Leave out of the phase's time limit the lock wait that began at ``since``: the deadline moves by it."""
+        self.due += max(0.0, time.monotonic() - since)
+
     def check(self) -> None:
         """Raise ``ToolStopped`` when a bound has passed: the cancel, or the phase's time limit."""
         if (reason := self.bounds().stop_reason()) is not None:
@@ -287,9 +314,9 @@ class EnvironmentBuilder:
         progress: ProgressCallback | None = None,
         cancel: threading.Event | None = None,
     ) -> BuiltEnvironment:
-        """The finished environment of ``request``, built when it isn't there. Raises ``EnvironmentBuildFailure``,
-        which says the warm-up state it leaves."""
-        resolved = self.resolve(request, progress=progress, cancel=cancel)
+        """The finished environment of ``request``, built when it isn't there, installing the CPython its lock
+        needs when none is installed. Raises ``EnvironmentBuildFailure``, which says the warm-up state it leaves."""
+        resolved = self.resolve(request, progress=progress, cancel=cancel, install_python=True)
         return self.build_resolved(resolved, progress=progress, cancel=cancel)
 
     def resolve(
@@ -298,12 +325,15 @@ class EnvironmentBuilder:
         *,
         progress: ProgressCallback | None = None,
         cancel: threading.Event | None = None,
+        install_python: bool = False,
     ) -> ResolvedBuild:
-        """The key of ``request`` and what its build installs, under the time limit: it builds nothing. Raises
+        """The key of ``request`` and what its build installs, under the time limit: it builds nothing. With no
+        installed CPython that matches, it runs ``uv python install`` only when ``install_python`` is set, as a
+        build does; else it fails naming that command, and installs and downloads nothing. Raises
         ``EnvironmentBuildFailure``."""
         call, envs = self._begin(progress, cancel)
         try:
-            return self._resolve(request, call, envs)
+            return self._resolve(request, call, envs, install_python=install_python)
         except ToolStopped as stopped:
             raise _stopped(stopped, call) from None
 
@@ -418,10 +448,12 @@ class EnvironmentBuilder:
         )
         return earlier
 
-    def _resolve(self, request: BuildRequest, call: _Call, envs: Path) -> ResolvedBuild:
+    def _resolve(
+        self, request: BuildRequest, call: _Call, envs: Path, *, install_python: bool
+    ) -> ResolvedBuild:
         """The key, the resolved set and the interpreter of ``request``."""
         _refuse_aliases(request.files)
-        interpreter = self._interpreter(request.requires_python, call, envs)
+        interpreter = self._interpreter(request.requires_python, call, envs, install=install_python)
         version, platform = self._probe(interpreter, call, envs)
         text = request.lock if request.lock is not None else self._compile(request, interpreter, call, envs)
         try:
@@ -454,6 +486,12 @@ class EnvironmentBuilder:
                 held_fds=() if call.lock_fd is None else (call.lock_fd,),
             )
         except OSError as error:
+            if command[0] == self.uv and not os.access(self.uv, os.X_OK):
+                raise EnvironmentBuildFailure(
+                    f"this host's uv at {self.uv} can't be run ({error.strerror or error}), so the build can't start",
+                    state="finished",
+                    fix=UV_MISSING_FIX,
+                ) from None
             raise EnvironmentBuildFailure(f"can't run {command[0]!r}: {error}", state="finished") from None
 
     @staticmethod
@@ -465,28 +503,59 @@ class EnvironmentBuilder:
             tail_bytes=call.tail_bytes,
         )
 
-    def _interpreter(self, requires_python: str, call: _Call, envs: Path) -> str:
+    def _interpreter(self, requires_python: str, call: _Call, envs: Path, *, install: bool) -> str:
         """The interpreter ``uv python find`` names. ``find`` never downloads, so a host whose uv has not installed
-        a matching CPython gets ``_no_interpreter``, the one place to install it instead."""
+        a matching CPython gets one from ``_no_interpreter``, the one place that installs it, when ``install`` is
+        set; without it, the failure that names the install command."""
+        found = self._find(requires_python, call, envs)
+        if found is not None:
+            return found
+        if not install:
+            raise _no_python(requires_python, b"", call, tried=False)
+        return self._no_interpreter(requires_python, call, envs)
+
+    def _find(self, requires_python: str, call: _Call, envs: Path) -> str | None:
+        """The interpreter ``uv python find`` names, or None when no installed one matches."""
         command = [self.uv, "python", "find", requires_python]
         code, output = self._execute(command, call, envs)
         if code not in (0, UV_NO_INTERPRETER):
             raise self._failed(command, code, output, call)
         path = output.decode("utf-8", "replace").strip().splitlines() if code == 0 else []
-        if not path:
-            raise self._no_interpreter(requires_python, output, call)
-        return path[-1].strip()
+        return path[-1].strip() if path else None
 
-    @staticmethod
-    def _no_interpreter(requires_python: str, output: bytes, call: _Call) -> EnvironmentBuildFailure:
-        """No installed interpreter matches: a failed build whose message names the command that installs one."""
-        install = shlex.join(["uv", "python", "install", requires_python])
-        return EnvironmentBuildFailure(
-            f"no installed Python satisfies {requires_python!r}: run `{install}`, then start the provider again",
-            state="finished",
-            output=output,
-            tail_bytes=call.tail_bytes,
-        )
+    def _no_interpreter(self, requires_python: str, call: _Call, envs: Path) -> str:
+        """No installed interpreter matches: ``uv python install`` installs one under the Python install lock, so
+        two builds don't both install, and ``find`` names it. A build that waited finds what the other installed.
+        The install keeps uv's own download settings (``UV_PYTHON_DOWNLOADS``, ``UV_OFFLINE``) and puts no
+        ``python3.x`` in the user's ``bin`` folder. It fails with the finding that names the command, with the end
+        of uv's output; one stopped by the time limit or a cancel names it too. The first find, the install and the
+        second find share the phase's deadline; only the lock wait is left out of it."""
+        lock = envs / PYTHON_INSTALL_LOCK
+        waiting = time.monotonic()
+        with _build_lock(
+            lock, self.lock_wait_s, call.cancel, holder="another build's Python install"
+        ) as held:
+            call.exclude(waiting)
+            call.lock_fd = held
+            try:
+                if (found := self._find(requires_python, call, envs)) is not None:
+                    return found
+                code, output = self._install_python(requires_python, call, envs)
+                found = self._find(requires_python, call, envs) if code == 0 else None
+            finally:
+                call.lock_fd = None
+        if found is None:
+            raise _no_python(requires_python, output, call, tried=True)
+        return found
+
+    def _install_python(self, requires_python: str, call: _Call, envs: Path) -> tuple[int, bytes]:
+        """``uv python install``'s status and output. A stop names the command, keeping its reason and output."""
+        install = [self.uv, "python", "install", "--no-bin", requires_python]
+        try:
+            return self._execute(install, call, envs, show=True)
+        except ToolStopped as stopped:
+            shown = shlex.join(["uv", "python", "install", "--no-bin", requires_python])
+            raise ToolStopped(f"{stopped.reason} while `{shown}` ran", stopped.output) from None
 
     def _probe(self, interpreter: str, call: _Call, envs: Path) -> tuple[str, str]:
         """The interpreter's exact version and its platform tag, both part of the key. The probe runs isolated
@@ -590,6 +659,19 @@ class EnvironmentBuilder:
                 raise EnvironmentBuildFailure(str(failure), state=state) from None
 
 
+def _no_python(requires_python: str, output: bytes, call: _Call, *, tried: bool) -> EnvironmentBuildFailure:
+    """No installed interpreter matches, and uv couldn't install one when it ``tried``: a failed build whose message
+    names the command that installs one, with the end of the install's output."""
+    install = shlex.join(["uv", "python", "install", requires_python])
+    why = " and uv couldn't install one" if tried else ""
+    return EnvironmentBuildFailure(
+        f"no installed Python satisfies {requires_python!r}{why}: run `{install}`, then start the provider again",
+        state="finished",
+        output=output,
+        tail_bytes=call.tail_bytes,
+    )
+
+
 def _refuse_aliases(files: tuple[PinnedFile, ...]) -> None:
     """Fail a manifest with two file names that are one name when case is ignored: on a case-insensitive file
     system, one would land on the other."""
@@ -619,11 +701,16 @@ def _remove(path: Path) -> None:
 
 @contextmanager
 def _build_lock(  # noqa: ANN202 - a generator context
-    path: Path, wait_seconds: float, cancel: threading.Event
+    path: Path,
+    wait_seconds: float,
+    cancel: threading.Event,
+    *,
+    holder: str = "another build of this environment",
 ):
     """Hold ``flock`` on ``path``, waiting up to ``wait_seconds``, and give its descriptor. A cancel is checked
     before each try, and the wait limit before each try after the first, so a cancelled caller never takes the lock
-    and one that waited too long doesn't either. Either is a failed build that leaves the state ``stopped``."""
+    and one that waited too long doesn't either. Either is a failed build that leaves the state ``stopped``;
+    ``holder`` names what held the lock."""
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
         due = time.monotonic() + wait_seconds
@@ -635,7 +722,7 @@ def _build_lock(  # noqa: ANN202 - a generator context
                 )
             if not first and time.monotonic() >= due:
                 raise EnvironmentBuildFailure(
-                    f"another build of this environment held its lock for more than {wait_seconds:g} s",
+                    f"{holder} held its lock for more than {wait_seconds:g} s",
                     state="stopped",
                 )
             try:
