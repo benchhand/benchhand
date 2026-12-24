@@ -43,7 +43,7 @@ CODES: Mapping[str, str] = {
     "save.invalid": "a project file is unrepresentable: it isn't valid TOML, holds a value RFC 8785 can't, repeats an id, gives a key that can't name a file, or closes an assembly cycle",
     "save.path_alias": "two captured project paths differ only in case or Unicode normalisation, so a case-insensitive volume would hold one and no version can be saved",
     "save.source_ignored": "a named source file that a git ignore rule hides is captured all the same",
-    "solver.reply_too_large": "a solver/mesh or solver/density reply lists an artifact of a role its hook doesn't write, a role twice, or one past its role's cap, so none of it is copied",
+    "solver.reply_too_large": "a solver/mesh or solver/density reply lists one of its hook's roles twice, an artifact with no size or past its role's cap, or artifacts past the hook's caps together, so none of it is copied",
     "trial.identity_unverified": "a trial binds to a seal that can't be read, so the trial doesn't count",
     "trial.seal_integrity": "a trial binds to a seal that fails verification, so the trial doesn't count",
 }

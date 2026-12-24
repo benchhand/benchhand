@@ -139,6 +139,27 @@ def test_a_result_that_breaks_a_rule_joining_output_and_artifacts_is_output_inva
     assert assert_output_invalid(outcome).message == expected
 
 
+def test_artifacts_of_another_role_are_held_to_the_hooks_cap_before_any_is_copied(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    """The size gate leaves a role the hook doesn't write to the rules above, but still bounds it: the field and a
+    report advertised one byte past the field's 64 MiB cap together are refused before either is copied."""
+    report = FIELD_LISTING | {
+        "path": "@out/topopt/report.txt",
+        "role": "report",
+        "bytes": 64 * 1024**2 + 1 - len(VTU),
+    }
+
+    outcome, _ = density_call(session, tmp_path, {"artifacts": [FIELD_LISTING, report]})
+
+    assert outcome.failure is not None
+    assert (outcome.failure.code, outcome.failure.diagnostic) == (
+        "solver.reply_too_large",
+        "provider-output-invalid",
+    )
+    assert (outcome.coverage, outcome.artifacts, outcome.result) == ("unknown", (), None)
+
+
 def test_a_result_without_output_is_output_invalid(session: Callable[..., Session], tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
