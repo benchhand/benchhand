@@ -77,6 +77,7 @@ SOLVER = [
 ]
 """The bundle's solver cases, by name as pytest's JUnit report gives each, with its parameter."""
 MESH_MODULE = "test_mesh_gmsh"
+SOLVE_MODULE = "test_solve_ccx"
 WITNESS_CASE = "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output"
 MESH = [
     (
@@ -99,13 +100,25 @@ MESH = [
         "test_a_load_witness_left_from_an_earlier_step_on_a_face_with_another_normal_is_fea_feature_unknown",
     ),
     (MESH_MODULE, "test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face"),
-    ("test_solve_ccx", "test_at_the_finest_level_the_fea_beam_s_tip_deflection_lies_within_3_percent_of_euler_bernoulli_s_2_mm"),
-    ("test_solve_ccx", "test_at_the_finest_level_the_fea_bar_extends_within_2_percent_of_f_l_over_e_a_0_005_mm"),
-    ("test_solve_ccx", "test_with_a_20_mm_zone_the_largest_von_mises_stress_lies_within_5_percent_of_the_4_8_mpa_bending_stress"),
-    ("test_solve_ccx", "test_the_reaction_and_the_resultant_each_equal_the_applied_10_n_within_a_tenth_of_a_percent[beam]"),
-    ("test_solve_ccx", "test_the_reaction_and_the_resultant_each_equal_the_applied_10_n_within_a_tenth_of_a_percent[bar]"),
-    ("test_solve_ccx", "test_a_ccx_that_drops_the_load_is_unknown_with_fea_load_mismatch_and_no_value"),
-    ("test_solve_ccx", "test_two_solves_of_one_request_give_identical_numbers"),
+    (
+        SOLVE_MODULE,
+        "test_at_the_finest_level_the_fea_beam_s_tip_deflection_lies_within_3_percent_of_euler_bernoulli_s_2_mm",
+    ),
+    (SOLVE_MODULE, "test_at_the_finest_level_the_fea_bar_extends_within_2_percent_of_f_l_over_e_a_0_005_mm"),
+    (
+        SOLVE_MODULE,
+        "test_with_a_20_mm_zone_the_largest_von_mises_stress_lies_within_5_percent_of_the_4_8_mpa_bending_stress",
+    ),
+    (
+        SOLVE_MODULE,
+        "test_the_reaction_and_the_resultant_each_equal_the_applied_10_n_within_a_tenth_of_a_percent[beam]",
+    ),
+    (
+        SOLVE_MODULE,
+        "test_the_reaction_and_the_resultant_each_equal_the_applied_10_n_within_a_tenth_of_a_percent[bar]",
+    ),
+    (SOLVE_MODULE, "test_a_ccx_that_drops_the_load_is_unknown_with_fea_load_mismatch_and_no_value"),
+    (SOLVE_MODULE, "test_two_solves_of_one_request_give_identical_numbers"),
 ]
 """``solver/mesh`` with the bundle's gmsh and ``solver/solve`` with its ccx, from the solver provider's own report."""
 GREEN = ("install=success", "tests=success", "mesh=success")
