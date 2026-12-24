@@ -1,6 +1,5 @@
 # Git hooks, run by prek (pinned in mise.toml). `task hooks-install` installs them. CI runs them on every file
-# (`task hooks`) except `reuse`, `gitleaks`, `contracts`, `contracts-drift` and `tests`, which CI covers another way (see `task
-# hooks`). Each hook that checks the project calls the task CI calls, so the two can't diverge; the
+# through `task hooks`, which skips the hooks CI covers another way (its SKIP list is the one source). Each hook that checks the project calls the task CI calls, so the two can't diverge; the
 # generic ones below are prek's built-in versions of pre-commit-hooks.
 #
 # Pre-commit stays fast (no tests, no type check, no contract regeneration). Pre-push runs pyright, vulture, the
