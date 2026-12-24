@@ -161,6 +161,16 @@ def _candidate(base: Path) -> Candidate:
     return Candidate(root, dist, venv, version)
 
 
+def _python_dir() -> str:
+    """Where this runner's uv keeps its managed Pythons. The host finds an interpreter with ``uv python find``,
+    which never downloads one, so a user's host sees the Pythons their own uv installed (``uv python install 3.12``,
+    which the ``wheels`` job runs). The child's fresh HOME would hide them, so its ``UV_PYTHON_INSTALL_DIR`` names
+    this folder and nothing else of the runner's uv state."""
+    assert UV is not None
+    done = subprocess.run([UV, "python", "dir"], capture_output=True, text=True, check=True, timeout=60)
+    return done.stdout.strip()
+
+
 def _user(candidate: Candidate, tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     """A project of the user's in ``tmp_path``, the installed host's environment with fresh uv and benchhand caches
     and the candidate's wheel folder, and the benchhand cache folder."""
@@ -170,6 +180,7 @@ def _user(candidate: Candidate, tmp_path: Path) -> tuple[Path, dict[str, str], P
         "HOME": str(caches["home"]),
         "UV_CACHE_DIR": str(caches["uv-cache"]),
         "UV_NO_CONFIG": "1",
+        "UV_PYTHON_INSTALL_DIR": _python_dir(),
         "XDG_CONFIG_HOME": str(caches["config"]),
         "BENCHHAND_CACHE_DIR": str(caches["benchhand-cache"]),
         "BENCHHAND_STATE_DIR": str(caches["state"]),
