@@ -547,9 +547,7 @@ def test_cleanup_resets_a_damaged_journal_under_the_seals_own_lock(
 
     assert _collection_codes(outcome) == ["objects.collection_deferred"]
     assert layout.object_file(orphan_sha).is_file()
-    assert [
-        entry.name for entry in layout.machine.iterdir() if entry.name.startswith("jobs.sqlite.corrupt-")
-    ]
+    assert [entry.name for entry in layout.machine.iterdir() if entry.name.startswith("jobs.sqlite.corrupt-")]
 
 
 def test_cleanup_defers_the_collection_when_the_journal_is_unavailable(layout: ProjectLayout) -> None:
