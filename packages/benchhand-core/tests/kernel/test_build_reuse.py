@@ -36,6 +36,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_contracts.models.store.part_cache_entry_schema import PartCacheEntry
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_core.checks.outputs import DOCUMENT_ROLES
 from benchhand_core.kernel import build_evidence as evidence
 from benchhand_core.kernel import build_job, part_key
 from benchhand_core.kernel.build_evidence import build_evidence
@@ -336,6 +337,59 @@ def test_a_changed_part_alone_is_dispatched_and_every_other_made_part_is_reused(
     assert set(sent) == set(LAMP_PARTS)
     assert done.assembly == "built"
     assert _credit(project, done) is None
+
+
+def test_a_built_and_a_reused_part_copy_out_of_their_build_with_the_saved_part_file(tmp_path: Path) -> None:
+    """The source of a topology run (design-v8.7 §6 Topology optimisation; M3.21) from a build that reused parts:
+    the built LMP-0004, the reused made LMP-0001, whose receipt lists its published STEP and its kernel STEP, and
+    the reused scene part LMP-0009 each copy out as the STEP and features document the receipt lists, with the
+    version commit's ``part.toml``. A part with no row gets no copy."""
+    project = _lamp(tmp_path)
+    _build(project, _save(project, "0.1.0"))
+    _edit(project.folder / "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.2")
+    done, _ = _build(project, _save(project, "0.2.0"))
+    build = (done.job_id, str(done.job.version_commit))
+
+    for pn, state in (("LMP-0004", "built"), ("LMP-0001", "reused"), ("LMP-0009", "reused")):
+        assert _states(done)[pn] == state
+        into = tmp_path / "copies" / pn
+        into.mkdir(parents=True)
+        copied = evidence.copy_built_part(project.folder, build, pn, into, (1 << 30, 1 << 30))
+        assert isinstance(copied, evidence.BuiltPart), copied
+        assert (
+            copied.step.sha256 == _step(done, pn) == hashlib.sha256(copied.step.path.read_bytes()).hexdigest()
+        )
+        assert copied.features.path.read_bytes() == _files_of(done, pn)["features.json"]
+        assert copied.part_file == (project.folder / "parts" / pn / "part.toml").read_text()
+    (tmp_path / "copies" / "none").mkdir()
+    refused = evidence.copy_built_part(
+        project.folder, build, "LMP-9999", tmp_path / "copies" / "none", (1, 1)
+    )
+    assert _code(refused) == "build.evidence_missing"
+
+
+def test_a_receipt_of_a_build_with_an_assembly_that_lists_no_document_copies_no_part(tmp_path: Path) -> None:
+    """The rule of #1225 kept in the topology run's source (M3.21): a read with no kept payload still needs a row of
+    every document the core renders when its receipt lists the product GLB, so a receipt written before the build
+    made them, which the contract accepts, copies no part."""
+    project = _lamp(tmp_path)
+    done, _ = _build(project, _save(project, "0.1.0"))
+    roles = {row["role"] for row in _receipt(done)["outputs"]}
+    assert {"viewer/product.glb", *DOCUMENT_ROLES} <= roles
+
+    def no_documents(receipt: dict[str, Any]) -> None:
+        receipt["outputs"] = [row for row in receipt["outputs"] if row["role"] not in DOCUMENT_ROLES]
+
+    _rewrite(done, no_documents)
+    assert violations(RECEIPT, json.loads((done.job.folder / "receipt.json").read_bytes())) == []
+    into = tmp_path / "copy"
+    into.mkdir()
+    refused = evidence.copy_built_part(
+        project.folder, (done.job_id, str(done.job.version_commit)), "LMP-0004", into, (1 << 30, 1 << 30)
+    )
+
+    assert _code(refused) == "build.evidence_missing"
+    assert list(into.iterdir()) == []
 
 
 def test_a_change_outside_every_part_key_reuses_every_part_and_runs_every_check_again(tmp_path: Path) -> None:

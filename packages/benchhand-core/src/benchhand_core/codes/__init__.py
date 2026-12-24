@@ -89,6 +89,7 @@ from benchhand_core.codes import (
     setup,
     store,
     tool,
+    topopt,
     version_names,
     write,
 )
@@ -140,6 +141,7 @@ AREAS: tuple[ModuleType, ...] = (
     provider,
     setup,
     tool,
+    topopt,
 )
 """The area modules, each with its `CODES` and, where it has some, its `UNEMITTED` codes."""
 

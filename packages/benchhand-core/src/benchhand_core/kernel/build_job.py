@@ -64,8 +64,10 @@ bhn-ni4ib.8).
    measured once (:func:`~benchhand_core.checks.outputs.measure`), contained, bounded and with no link followed,
    and that one measurement makes both ``outputs_present`` and the receipt's outputs. The same scan measures the
    STEP of each built part that isn't made, in its kernel's folder: no release output, so ``outputs_present``
-   doesn't count it, but the receipt lists it, and so the two scene files of the assembly. Every built part's STEP
-   must still be its kernel's verified bytes there, else the part fails with ``build.output_changed``, and each
+   doesn't count it, but the receipt lists it, and so each built part's features document in its kernel's folder,
+   ``kernel/<kernel>/parts/<pn>/features.json``, and the two scene files of the assembly. Every built part's STEP
+   and features document must still be its kernel's verified bytes there, else the part fails with
+   ``build.output_changed``, and each
    file of the assembly its verified bytes, else the build stops with it; a file that isn't its verified bytes
    counts as missing for ``outputs_present``. A check this build doesn't run yet, such as
    ``readback``, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
@@ -83,10 +85,11 @@ bhn-ni4ib.8).
 5. ``receipt.json`` (``store/receipt``) is published last, and only when every requested part built and the
    assembly, when one was sent, did too, with both its documents (a reused part counts as built): the job's
    and the project's ids, the sha256 of the ``checks.json`` bytes, the recipe, the expected pairs and each planned
-   output that holds bytes, then the STEP of each built part that isn't made, then the assembly's scene STEP and
-   GLB, each with its sha256, size and producer. Just before it, the build asks the job's commit gate
-   (``ThreadWork.settle``): a cancel the job service accepted first stops the build with ``build.cancelled``, and
-   no receipt. An output that is no longer the file measured, removed or replaced since, fails the build with
+   output that holds bytes, then the STEP of each built part that isn't made, then each built part's features
+   document, then each other file a reused part's entry gave, then the assembly's scene STEP and GLB, each with its
+   sha256, size and producer. Just before it, the build asks the job's commit gate (``ThreadWork.settle``): a
+   cancel the job service accepted first stops the build with ``build.cancelled``, and no receipt. An output that
+   is no longer the file measured, removed or replaced since, fails the build with
    ``build.output_changed``, and no receipt, and a file of the assembly so withdraws its credit. So
    a job directory with a receipt has its checks and its outputs, and a job that failed a part, was cancelled or
    was killed before it has none: a job is credited only from its own receipt (ADR-0026), which
@@ -143,6 +146,7 @@ from benchhand_core.kernel.assemble_stage import (
 )
 from benchhand_core.kernel.build_documents import DocumentInputs, Documents, publish_documents
 from benchhand_core.kernel.build_stage import (
+    FEATURES_ROLE,
     GLB_ROLE,
     REPLY_INVALID,
     STEP_ROLE,
@@ -249,6 +253,8 @@ class _Rows:
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
     producers: dict[str, str] = field(default_factory=dict)
     steps: dict[str, tuple[str, str]] = field(default_factory=dict)
+    features: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """The role and verified sha256 of each built part's features document, where its kernel wrote it."""
     findings: list[Finding] = field(default_factory=list)
     errors: dict[str, Finding] = field(default_factory=dict)
     geometry: dict[str, PartFiles] = field(default_factory=dict)
@@ -629,6 +635,7 @@ def _ask_stage(
             built.fail(pn, failure.code, failure.message)
         else:
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
+            _record_features(pn, (name, outcome.files.get(pn, {}).get(FEATURES_ROLE)), reply.provider, built)
             _record_geometry(pn, (name, out_dir, outcome), built)
             if built.rows.get(pn, {}).get("state") == "built":
                 _record_built(pn, outcome, documents.get(pn), built)
@@ -757,6 +764,20 @@ def _record_part(pn: str, step: tuple[KernelName, VerifiedArtifact], provider: s
     built.rows[pn] = {"pn": pn, "state": "built"}
 
 
+def _record_features(
+    pn: str, features: tuple[KernelName, VerifiedArtifact | None], provider: str, built: _Rows
+) -> None:
+    """Keep the role and verified sha256 of the features document of ``pn``, built, where its kernel wrote it: no
+    release output, but what a later reader of the part's features, such as a topology run, is held to. It is
+    measured with the plan and listed in the receipt."""
+    name, artifact = features
+    if artifact is None or built.rows.get(pn, {}).get("state") != "built":
+        return
+    role = f"{KERNEL_OUT}/{name.value}/{artifact.name}"
+    built.producers[role] = provider
+    built.features.setdefault(pn, (role, artifact.sha256))
+
+
 def _finish(
     call: BuildCall,
     built: _Rows,
@@ -769,7 +790,8 @@ def _finish(
     record, flow, plan = recorded
     expected = expected_set(CheckRegistry(), record, flow)
     _documents(call, built, expected)
-    taken = _measured(job, (*plan, *_scene_steps(built), *_reused_files(built), *_assembly_scene(built)))
+    extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
+    taken = _measured(job, (*plan, *extra))
     if isinstance(taken, Finding):
         return taken
     _changed_steps(taken, built)
@@ -948,16 +970,22 @@ def _changed_reused(measured: Sequence[Measured], built: _Rows) -> None:
             )
 
 
+def _features(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The features document of each built part, in its kernel's folder, measured with the plan."""
+    return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.features.items()))
+
+
 def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
-    """Fail each built part whose STEP the measurement found missing or other than its kernel's verified bytes: a
-    part is never built from a STEP that isn't the one its kernel gave."""
+    """Fail each built part whose STEP or features document the measurement found missing or other than its
+    kernel's verified bytes: a part is never built from a STEP that isn't the one its kernel gave."""
     found = {each.output.role: each.found for each in measured}
-    for pn, (role, sha256) in sorted(built.steps.items()):
-        if built.rows.get(pn, {}).get("state") not in DONE:
-            continue
-        row = found.get(role)
-        if row is None or row.get("sha256") != sha256:
-            built.fail(pn, OUTPUT_CHANGED, f"{role} isn't the verified STEP its kernel gave any more")
+    for files, what in ((built.steps, "STEP"), (built.features, "features document")):
+        for pn, (role, sha256) in sorted(files.items()):
+            if built.rows.get(pn, {}).get("state") not in DONE:
+                continue
+            row = found.get(role)
+            if row is None or row.get("sha256") != sha256:
+                built.fail(pn, OUTPUT_CHANGED, f"{role} isn't the verified {what} its kernel gave any more")
 
 
 def _assembly_scene(built: _Rows) -> tuple[PlannedOutput, ...]:
@@ -978,10 +1006,12 @@ def _changed_assembly(measured: Sequence[Measured], built: _Rows) -> None:
 
 
 def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...]:
-    """The measurement with each built part's STEP and each file of the assembly that isn't its verified bytes
-    counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and each document role
-    counted as missing unless the documents are credited and it holds the very bytes this build published."""
-    verified = {role: sha256 for role, sha256 in built.steps.values()} | built.assembled
+    """The measurement with each built part's STEP and features document and each file of the assembly that isn't
+    its verified bytes counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and
+    each document role counted as missing unless the documents are credited and it holds the very bytes this build
+    published."""
+    verified = {role: sha256 for role, sha256 in (*built.steps.values(), *built.features.values())}
+    verified |= built.assembled
     published = built.documents.published if built.documents_credited else {}
     return tuple(
         Measured(each.output, None)
