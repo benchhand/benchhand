@@ -129,7 +129,9 @@ def measured_solids(records: Mapping[str, PartBuildRecord]) -> MeasuredSolids:
         if record.pn != pn:
             raise DocumentTreeError(f"the build record given for {pn} is the record of {record.pn}")
         if metrics.per_solid is None:
-            raise DocumentTreeError(f"the build record of {pn} measures no solid, so its solids have no expected box")
+            raise DocumentTreeError(
+                f"the build record of {pn} measures no solid, so its solids have no expected box"
+            )
         if len(metrics.per_solid) != metrics.solids:
             raise DocumentTreeError(
                 f"the build record of {pn} has {metrics.solids} solids and measures {len(metrics.per_solid)}"

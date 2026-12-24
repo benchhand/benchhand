@@ -108,7 +108,9 @@ def _per_solid(read: step.ReadBack) -> dict[str, Any]:
     ``MAX_PER_SOLID``, whose record then gives no expected document tree that checks the geometry."""
     if not 0 < len(read.per_solid) <= MAX_PER_SOLID:
         return {}
-    return {"per_solid": [{"bounds_mm": list(each.bounds_mm), "pose": list(each.pose)} for each in read.per_solid]}
+    return {
+        "per_solid": [{"bounds_mm": list(each.bounds_mm), "pose": list(each.pose)} for each in read.per_solid]
+    }
 
 
 def _record(
