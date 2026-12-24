@@ -66,8 +66,14 @@ model WriteReplayInput {
   direction: "resume" | "abort";
 }
 
-@@example(WriteReplayInput, #{ folder: "/home/ada/hw/lamp", direction: "resume" });
-@@example(WriteReplayInput, #{ folder: "/home/ada/hw/lamp", direction: "abort" });
+@@example(
+  WriteReplayInput,
+  #{ folder: "/home/ada/hw/lamp", direction: "resume" }
+);
+@@example(
+  WriteReplayInput,
+  #{ folder: "/home/ada/hw/lamp", direction: "abort" }
+);
 @@example(
   WriteReplayed,
   #{

@@ -177,3 +177,19 @@ def test_replay_with_no_interrupted_plan_is_refused(
     code, refused = _run(["replay", "--resume", "--project", str(planned.folder), "--json"], capsys)
 
     assert (code, refused["status"], _codes(refused)) == (1, "error", ["write.not_interrupted"])
+
+
+def test_resume_stopped_by_an_editors_file_keeps_the_intent_and_is_an_error_that_names_the_conflict(
+    planned: Planned, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An editor wrote ``part.toml`` after the kill took it away: the replay keeps those bytes and the plan stays
+    interrupted, so the call is not ok and says the plan did not finish."""
+    _killed_at(planned, f"displaced({PART})")
+    (planned.folder / PART).write_bytes(b"editor = 3\n")
+
+    code, stopped = _run(["replay", "--resume", "--project", str(planned.folder), "--json"], capsys)
+
+    assert (code, stopped["status"], "write.conflict" in _codes(stopped)) == (1, "error", True)
+    assert stopped["payload"] == {"direction": "resume", "finished": False, "to": None}
+    assert (planned.head(), planned.intent_exists()) == (planned.start, True)
+    assert (planned.folder / PART).read_bytes() == b"editor = 3\n"
