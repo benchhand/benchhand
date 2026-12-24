@@ -799,7 +799,7 @@ def at(monkeypatch: pytest.MonkeyPatch) -> Any:
         monkeypatch.setattr(
             Host,
             "current",
-            lambda: dataclasses.replace(real(), user_config_dir=where.user, checkout_manifests=()),
+            lambda: dataclasses.replace(real(), user_config_dir=where.user),
         )
 
     return place
@@ -1409,7 +1409,7 @@ def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(
 
 ECHO_DIR = Path(__file__).resolve().parents[2].parent / "benchhand-provider" / "examples" / "echo"
 """The reference provider: the only built-in provider until the Phase 4 providers exist."""
-BUILTIN_CLI = [("freecad", "probe", "read")]
+BUILTIN_CLI = [("freecad", "probe", "read"), ("solver-calculix", "probe", "read")]
 """Every ``cli`` entry of every built-in provider, as ``(provider, command, access)``. An entry a manifest declares
 that isn't here fails ``test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider``."""
 STAND_IN_CLI = [("echo", "probe", "read")]

@@ -8,8 +8,9 @@ wheel, and the subprocess helpers that drive it from outside this checkout.
 With BENCHHAND_RC_DIST set to a directory of release wheels, `install_wheels` installs those: the candidate workflow
 runs the acceptance tests against the wheels it is about to publish. Without it the wheels are built from this
 checkout. Either way every workspace wheel is installed by path, so no package of that name can come from an index.
-A release's ``benchhand-flatmat`` wheel, the sheet-flatmat provider, isn't a workspace wheel and isn't installed: the
-host builds that provider's own environment from its lock, so flatmat and OCP stay out of the host's.
+A release's wheel of a provider built from a folder of its own (``OWN_PROVIDERS``: ``benchhand-flatmat``,
+``benchhand-solver-calculix``, ``benchhand-topopt-scikit``) isn't a workspace wheel and isn't installed: the host builds
+that provider's own environment from its lock, so flatmat, OCP and scikit-topt stay out of the host's.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import tomllib
 from pathlib import Path
 from typing import IO
 
-from release_gate.dist import FLATMAT_FOLDER, stamp, workspace_packages
+from release_gate.dist import OWN_PROVIDERS, stamp, workspace_packages
 from release_gate.pypi import OWN, inventory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,11 +97,12 @@ def host_wheels(dist: Path) -> list[Path]:
 
 
 def copy_sources(target: Path) -> None:
-    """Every tracked file of the workspace's members and of providers/sheet-flatmat, from the working tree, and the
-    root's pyproject.toml: what the release's stamp and builds read."""
+    """Every tracked file of the workspace's members and of each provider folder of ``OWN_PROVIDERS``, from the
+    working tree, and the root's pyproject.toml: what the release's stamp and builds read."""
     members = [path.parent.relative_to(ROOT) for path in workspace_packages(ROOT).values()]
+    folders = [provider.folder for provider in OWN_PROVIDERS]
     listed = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "-z", *map(str, [*members, FLATMAT_FOLDER])],
+        ["git", "-C", str(ROOT), "ls-files", "-z", *map(str, [*members, *folders])],
         check=True,
         capture_output=True,
     ).stdout.decode()
@@ -116,6 +118,15 @@ def stamp_and_build(root: Path, dist: Path, version: str) -> None:
     assert UV is not None
     stamp(root, version)
     ok(root, UV, "build", "--all-packages", "--wheel", "--quiet", "--out-dir", dist, timeout=1800)
+    (dist / ".gitignore").unlink(missing_ok=True)
+
+
+def build_own_providers(root: Path, dist: Path) -> None:
+    """``uv build`` of each provider folder of ``OWN_PROVIDERS`` under `root`, as release-candidate.yml runs it, into
+    ``dist``."""
+    assert UV is not None
+    for provider in OWN_PROVIDERS:
+        ok(root, UV, "build", root / provider.folder, "--wheel", "--quiet", "--out-dir", dist, timeout=600)
     (dist / ".gitignore").unlink(missing_ok=True)
 
 

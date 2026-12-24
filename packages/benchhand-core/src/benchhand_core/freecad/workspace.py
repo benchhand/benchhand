@@ -24,13 +24,11 @@ The checkout is the folder ``benchhand_core`` runs from, when that folder is the
 of the workspace. An installed wheel's ``benchhand_core`` lives in a ``site-packages`` folder and has no checkout.
 
 A ``uv`` provider's lock may pin benchhand's own distributions the same way, one to a line,
-``<name>==<version> --hash=sha256:<the empty file's>``, as the sheet-flatmat provider's built-in ``requirements.txt``,
-``providers/solver-calculix/locks/requirements.txt`` and ``providers/topopt-scikit/locks/requirements.txt`` do. Only
-a provider ``CHECKOUT_PROVIDERS`` names, found built-in at the manifest that entry names in the checkout, gets wheels
-in their place, and only for the distributions that entry lists: the host decides that (``providers/host.py``), and
-every other lock goes to the builder as it is. The checkout's solver-calculix and topopt-scikit manifests lie under
-``providers/``, outside the built-in providers' folder: ``checkout_builtins`` names them, and the edge has discovery
-read them as built-in, so a user's checkout host starts them. A copy of one that a user lists stays theirs.
+``<name>==<version> --hash=sha256:<the empty file's>``, as the built-in ``requirements.txt`` of the sheet-flatmat,
+solver-calculix and topopt-scikit providers do. Only a provider ``CHECKOUT_PROVIDERS`` names, found built-in at the
+manifest that entry names in the checkout, gets wheels in their place, and only for the distributions that entry
+lists: the host decides that (``providers/host.py``), and every other lock goes to the builder as it is. A copy of one
+that a user lists stays theirs.
 ``uv_lock_with_workspace_wheels`` gives the lock text with each of those lines replaced by a direct pin of the wheel
 built from the entry's member of that name, so the host launches the provider from its shipped manifest in a
 checkout. Only the empty file's sha256 marks a pin as unpublished: a pin at ``0.0.0`` with a real wheel's sha256 is
@@ -104,7 +102,7 @@ CALCULIX_MEMBERS: Mapping[str, Path] = MappingProxyType(
         "benchhand-solver-calculix": Path("providers/solver-calculix"),
     }
 )
-"""The distributions ``providers/solver-calculix/locks/requirements.txt`` pins at the placeholder (M3.14a)."""
+"""The distributions the solver-calculix provider's built-in lock pins at the placeholder (M3.14a)."""
 TOPOPT_MEMBERS: Mapping[str, Path] = MappingProxyType(
     {
         "benchhand-contracts": Path("packages/benchhand-contracts"),
@@ -112,7 +110,7 @@ TOPOPT_MEMBERS: Mapping[str, Path] = MappingProxyType(
         "benchhand-topopt-scikit": Path("providers/topopt-scikit"),
     }
 )
-"""The distributions ``providers/topopt-scikit/locks/requirements.txt`` pins at the placeholder (M3.21a).
+"""The distributions the topopt-scikit provider's built-in lock pins at the placeholder (M3.21a).
 ``providers/topopt-scikit`` is a uv project of its own, outside the root workspace, but a checkout holds it."""
 CHECKOUT_PROVIDERS: Mapping[str, CheckoutProvider] = MappingProxyType(
     {
@@ -120,28 +118,14 @@ CHECKOUT_PROVIDERS: Mapping[str, CheckoutProvider] = MappingProxyType(
             CORE_PACKAGE / "providers/builtin/sheet-flatmat/benchhand-provider.toml", FLATMAT_MEMBERS
         ),
         "solver-calculix": CheckoutProvider(
-            Path("providers/solver-calculix/benchhand-provider.toml"), CALCULIX_MEMBERS
+            CORE_PACKAGE / "providers/builtin/solver-calculix/benchhand-provider.toml", CALCULIX_MEMBERS
         ),
         "topopt-scikit": CheckoutProvider(
-            Path("providers/topopt-scikit/benchhand-provider.toml"), TOPOPT_MEMBERS
+            CORE_PACKAGE / "providers/builtin/topopt-scikit/benchhand-provider.toml", TOPOPT_MEMBERS
         ),
     }
 )
 """Each ``uv`` provider, by name, whose lock a source checkout's wheels may stand in for, and which of its pins."""
-
-
-def checkout_builtins(package: Path | None = None) -> tuple[Path, ...]:
-    """The manifests discovery reads as built-in besides those of the built-in providers' folder: when the
-    ``benchhand_core`` at ``package`` (by default the one in use) runs from a source checkout that holds an entry's
-    members, the manifest each ``CHECKOUT_PROVIDERS`` entry names in that checkout, unless it lies in
-    ``benchhand_core``'s own package data, the built-in folder discovery reads anyway. An installed release has none.
-    A manifest that is missing is still named, so discovery records that it looked there."""
-    found: list[Path] = []
-    for entry in CHECKOUT_PROVIDERS.values():
-        checkout = source_checkout(package, members=entry.members)
-        if checkout is not None and not entry.manifest.is_relative_to(CORE_PACKAGE):
-            found.append(checkout / entry.manifest)
-    return tuple(found)
 
 
 def source_checkout(

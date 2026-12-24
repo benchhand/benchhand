@@ -19,9 +19,9 @@ from benchhand_provider.conformance import load_manifest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
 from benchhand_solver_calculix.catalogue import BUNDLES, host_platform
+from lock import MANIFEST
 
 FOLDER = Path(__file__).resolve().parents[1]
-MANIFEST = FOLDER / "benchhand-provider.toml"
 
 GMSH_VERSION_OUTPUT = "5.0.0\n"
 CCX_VERSION_OUTPUT = "\n  This is Version 2.24\n"

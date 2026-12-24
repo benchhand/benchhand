@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The provider's lock, ``locks/requirements.txt``, and the manifest's ``sha256`` of it.
+"""The provider's lock, ``requirements.txt`` beside the built-in manifest, and the manifest's ``sha256`` of it.
 
 ``uv export`` writes the lock from this project's ``uv.lock``: an exact, hashed pin of every distribution the
 provider needs from an index. The host builds the environment from exactly that: each requirement an exact pin or a
@@ -27,11 +27,13 @@ import tomllib
 from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent
-LOCK = FOLDER / "locks" / "requirements.txt"
-MANIFEST = FOLDER / "benchhand-provider.toml"
+ROOT = FOLDER.parents[1]
+BUILTIN = ROOT / "packages/benchhand-core/src/benchhand_core/providers/builtin/solver-calculix"
+LOCK = BUILTIN / "requirements.txt"
+MANIFEST = BUILTIN / "benchhand-provider.toml"
 WORKSPACE = {
-    "benchhand-contracts": FOLDER.parents[1] / "packages" / "benchhand-contracts",
-    "benchhand-provider": FOLDER.parents[1] / "packages" / "benchhand-provider",
+    "benchhand-contracts": ROOT / "packages" / "benchhand-contracts",
+    "benchhand-provider": ROOT / "packages" / "benchhand-provider",
     "benchhand-solver-calculix": FOLDER,
 }
 """benchhand's own distributions that the provider's environment holds, and the folder each is built from."""
@@ -77,7 +79,6 @@ def workspace_pins() -> str:
 def write_lock() -> None:
     """Write the lock and the manifest's ``sha256`` of it."""
     body = exported_lock().encode()
-    LOCK.parent.mkdir(exist_ok=True)
     LOCK.write_bytes(body)
     text = MANIFEST.read_text(encoding="utf-8")
     digest = hashlib.sha256(body).hexdigest()

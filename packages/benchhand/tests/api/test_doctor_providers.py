@@ -81,7 +81,6 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
     report: dict[str, Any],
 ) -> None:
     manifests = _checks(report, "provider.manifest.")
-    # From a checkout, the solver and topopt providers' manifests in providers/ are built-in too (checkout_builtins).
     assert list(manifests) == [
         "provider.manifest.freecad",
         "provider.manifest.sheet_flatmat",

@@ -4,6 +4,10 @@
 
 """The built-in providers' manifests, as package data: one `<provider>/benchhand-provider.toml` each.
 
-The folder is empty until the Phase 4 providers land. `task provider-conformance` runs the conformance kit against
-every manifest found here (spec 010 FR-060).
+`task provider-conformance` runs the conformance kit against every manifest found here (spec 010 FR-060).
 """
+
+SHIPPED: tuple[str, ...] = ("freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit")
+"""The folder of each built-in provider this package ships. Discovery looks for each one's manifest in any built-in
+folder, even when the provider's folder is missing, so restoring the folder later shows as a change: the provider
+found instead, such as an entry point of the same name, is then refused rather than run."""

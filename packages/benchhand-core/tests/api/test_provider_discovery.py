@@ -32,6 +32,7 @@ from typing import Any
 
 import benchhand_core.cel.rules_compile as rules_compile_module
 import benchhand_core.middleware.containment as containment_module
+import benchhand_core.providers.builtin as builtin_package
 import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.discovery as discovery_module
 import benchhand_core.providers.environments.builder as builder_module
@@ -2865,15 +2866,20 @@ def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a
     assert spawned == []
 
 
-def refused_after_a_manifest_appears(
-    host: ProviderHost, tmp_path: Path, site: Path, fake_uv: FakeUv, spawned: list[list[str]]
+def refused_after_a_manifest_appears(  # noqa: PLR0913 - the host, its fixtures and the provider's name
+    host: ProviderHost,
+    tmp_path: Path,
+    site: Path,
+    fake_uv: FakeUv,
+    spawned: list[list[str]],
+    name: str = "omega",
 ) -> None:
-    """The next call of ``omega``, its files opened and then leased, is refused as ``manifest_changed`` with the
+    """The next call of ``name``, its files opened and then leased, is refused as ``manifest_changed`` with the
     manifest that appeared named, and nothing is built or started."""
     try:
         with pytest.raises(ProviderFailure) as refused:
-            host.open_inputs(report_of(tmp_path, site), ["omega"])
-        lease = host.lease("omega", report=(on_disk := as_on_disk(host, "omega")).report, inputs=on_disk)
+            host.open_inputs(report_of(tmp_path, site), [name])
+        lease = host.lease(name, report=(on_disk := as_on_disk(host, name)).report, inputs=on_disk)
         outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2888,11 +2894,13 @@ def refused_after_a_manifest_appears(
     assert spawned == []  # nothing started
 
 
-def omega_host(tmp_path: Path, site: Path, fake_uv: FakeUv, user: str | None = None) -> ProviderHost:
+def omega_host(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, user: str | None = None, name: str = "omega"
+) -> ProviderHost:
     host = host_of(
         tmp_path, site, user, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
     )
-    assert [(each.name, each.source) for each in host.discover().providers] == [("omega", Source.ENTRY_POINT)]
+    assert [(each.name, each.source) for each in host.discover().providers] == [(name, Source.ENTRY_POINT)]
     return host
 
 
@@ -2933,6 +2941,19 @@ def test_a_built_in_manifest_created_after_discovery_in_a_folder_that_had_none_r
     refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
 
 
+@pytest.mark.parametrize("name", ["solver-calculix", "topopt-scikit"])
+def test_restoring_a_shipped_builtin_directory_refuses_the_cached_entry_point(
+    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # The built-in folder is there, but the shipped provider's own folder isn't: an entry point of the same name is
+    # found instead, and the restored folder's manifest outranks it.
+    register(site, "same-dist", f"{name} = same_pkg:main", "same_pkg", manifest_text(name, environment=UV))
+    (tmp_path / "builtin" / "idle").mkdir(parents=True)
+    host = omega_host(tmp_path, site, fake_uv, name=name)
+    write_manifest(tmp_path / "builtin" / name, name, environment=UV, command=UV_PROGRAM)
+    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch), name)
+
+
 def test_a_dangling_built_in_manifest_link_whose_target_is_created_after_discovery_refuses_the_call(
     tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2949,6 +2970,14 @@ def test_a_dangling_built_in_manifest_link_whose_target_is_created_after_discove
     refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
 
 
+def test_the_shipped_built_in_names_are_the_folders_of_the_package_that_hold_a_manifest() -> None:
+    package = Path(builtin_package.__file__).parent
+    held = sorted(
+        folder.name for folder in package.iterdir() if (folder / "benchhand-provider.toml").is_file()
+    )
+    assert held == sorted(builtin_package.SHIPPED)
+
+
 def test_discovery_records_the_presence_of_every_manifest_path_it_probes(tmp_path: Path, site: Path) -> None:
     register(site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega"))
     (tmp_path / "builtin" / "idle").mkdir(parents=True)
@@ -2957,6 +2986,10 @@ def test_discovery_records_the_presence_of_every_manifest_path_it_probes(tmp_pat
     assert looked == sorted(
         [
             ("built-in idle", tmp_path / "builtin" / "idle" / "benchhand-provider.toml", False),
+            *(
+                (f"built-in {name}", tmp_path / "builtin" / name / "benchhand-provider.toml", False)
+                for name in builtin_package.SHIPPED  # each shipped one, though its folder is missing
+            ),
             (
                 "providers.manifests gone/benchhand-provider.toml",
                 tmp_path / "user" / "gone" / "benchhand-provider.toml",

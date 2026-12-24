@@ -1,0 +1,347 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The built-in providers whose code is a uv project of its own, from a release candidate's own artifacts, installed
+outside this checkout (design-v8.7 §6 Sheet metal, Static analysis and Topology optimisation; C-15; M3.24;
+bhn-mlgww; docs/release/candidates.md, Install a candidate).
+
+With ``BENCHHAND_RC_DIST`` set, as the release workflows' smoke jobs set it, the candidate is that folder of the
+release's own wheels, at the version of its ``benchhand`` wheel, and nothing is stamped or built. Without it a copy
+of the checkout is stamped and built once, as release-candidate.yml does it: ``release_gate stamp``, ``uv build
+--all-packages`` and ``uv build`` of each provider's folder (``OWN_PROVIDERS``: sheet-flatmat, solver-calculix and
+topopt-scikit). Either way the host wheels go into a fresh venv outside the checkout, and each provider's
+distribution stays in the downloaded wheel folder. Each test then runs the installed host with fresh uv and
+benchhand caches: its edge finds the provider built-in in the installed ``benchhand_core`` and builds the provider's
+environment from the stamped lock, whose pins of benchhand's own three distributions are on no index.
+``BENCHHAND_WHEELHOUSE`` names the wheel folder, and the build takes them from there by their sha256; no checkout
+wheel takes a pin's place. The provider then answers one call: sheet-flatmat unfolds sheet-bracket's BRK-0001,
+solver-calculix answers ``benchhand solver-calculix probe`` over stand-in gmsh and ccx programs, and topopt-scikit
+answers a ``solver/density`` call on the cantilever. The builds and the installs of flatmat, OCP and scikit-topt
+make it a ``wheel`` test.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import zipfile
+from base64 import urlsafe_b64encode
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from _rc_wheels import (
+    UV,
+    build_own_providers,
+    copy_sources,
+    install_host,
+    ok_in,
+    outside_env,
+    stamp_and_build,
+)
+from release_gate.dist import FLATMAT, OWN_PROVIDERS, check_own_dist, own_version, wheel_metadata
+
+pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = "0.3.0rc1"
+"""The version the scratch candidate is stamped at, when no ``BENCHHAND_RC_DIST`` gives the release's wheels."""
+BRACKET = ROOT / FLATMAT.folder / "tests" / "fixtures" / "BRK-0001.step"
+"""sheet-bracket's BRK-0001: a 40 mm U of 2 mm DC01, 30 mm deep. At a K of 0.42 its flat length is
+32 + 2 * 16 + 2 * (pi / 2) * (2 + 0.42 * 2) = 72.922123 mm (packages/benchhand-core/tests/api/test_sheet_flatmat_host.py)."""
+CANTILEVER = ROOT / "providers" / "topopt-scikit" / "tests" / "fixtures"
+"""topopt-cantilever's mesh and group map: held at group 1, 100 N down on group 2 (providers/topopt-scikit)."""
+CALL = """
+import json, sys
+from pathlib import Path
+from benchhand.cli.edge import Host, build_edge
+from benchhand_core.middleware.step import ToolReport
+
+name, method, params = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+edge = build_edge(None, Host.current())
+host = edge.providers
+report = ToolReport(edge.context())
+inputs = host.open_inputs(report, [name])
+try:
+    found = {each.name: each.source.value for each in host.discover().providers}
+    with host.lease(name, report=report, inputs=inputs) as lease:
+        outcome = lease.call(method, params).result(1200)
+finally:
+    host.close()
+failure = outcome.failure
+print(json.dumps({
+    "source": found.get(name),
+    "failure": None if failure is None else str(failure),
+    "coverage": outcome.coverage,
+    "output": None if outcome.result is None else outcome.result["output"],
+    "artifacts": [[each.name, each.role] for each in outcome.artifacts],
+}))
+"""
+"""What the installed host runs from the project folder: the edge's own provider host, a lease on the provider named
+over the call's opened inputs, and one call, printed as JSON with the source discovery found the provider at."""
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """The candidate: the tree its providers' own versions come from, its wheel folder, the venv outside the checkout
+    that holds its host, and its version."""
+
+    root: Path
+    dist: Path
+    venv: Path
+    version: str
+
+
+def _release(root: Path, dist: Path) -> None:
+    """The candidate's stamp and builds on ``root``, as release-candidate.yml runs them, into ``dist``."""
+    stamp_and_build(root, dist, VERSION)
+    build_own_providers(root, dist)
+
+
+@pytest.fixture(scope="module")
+def candidate(tmp_path_factory: pytest.TempPathFactory) -> Candidate:
+    """The candidate, once for the module."""
+    return _candidate(tmp_path_factory.mktemp("candidate"))
+
+
+def _supplied_version(dist: Path) -> str:
+    """The version of the one ``benchhand`` wheel in the release's ``dist``: the candidate's."""
+    wheels = sorted(dist.glob("benchhand-*.whl"))
+    assert len(wheels) == 1, f"{dist} holds {len(wheels)} benchhand wheels, not one"
+    return wheel_metadata(wheels[0])[1]
+
+
+def _candidate(base: Path) -> Candidate:
+    """The release's wheels in ``BENCHHAND_RC_DIST``, or with none given a candidate stamped and built in ``base``,
+    and its host wheels installed into a fresh venv in ``base``, outside the checkout. Each provider's own wheel, and
+    its code, stays out of the host's venv."""
+    assert UV is not None
+    assert not base.resolve().is_relative_to(ROOT)
+    given = os.environ.get("BENCHHAND_RC_DIST")
+    if given:
+        root, dist = ROOT, Path(given)
+        version = _supplied_version(dist)
+    else:
+        root, dist, version = base / "root", base / "wheels", VERSION
+        root.mkdir()
+        copy_sources(root)
+        _release(root, dist)
+    for provider in OWN_PROVIDERS:
+        assert check_own_dist(dist, version, own_version(root, provider), provider) == [], provider.name
+    env = {**outside_env(), "UV_CACHE_DIR": str(base / "uv-cache"), "UV_NO_CONFIG": "1"}
+    venv = install_host(base, env, dist)
+    host_site = {path.name.split("-")[0] for path in venv.glob("lib/python*/site-packages/*.dist-info")}
+    own = {provider.project.replace("-", "_") for provider in OWN_PROVIDERS}
+    assert not (own | {"flatmat", "scikit_topt"}) & host_site  # the providers' code stays out of the host
+    return Candidate(root, dist, venv, version)
+
+
+def _user(candidate: Candidate, tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
+    """A project of the user's in ``tmp_path``, the installed host's environment with fresh uv and benchhand caches
+    and the candidate's wheel folder, and the benchhand cache folder."""
+    caches = {name: tmp_path / name for name in ("uv-cache", "benchhand-cache", "config", "state", "home")}
+    env = {
+        **outside_env(),
+        "HOME": str(caches["home"]),
+        "UV_CACHE_DIR": str(caches["uv-cache"]),
+        "UV_NO_CONFIG": "1",
+        "XDG_CONFIG_HOME": str(caches["config"]),
+        "BENCHHAND_CACHE_DIR": str(caches["benchhand-cache"]),
+        "BENCHHAND_STATE_DIR": str(caches["state"]),
+        "BENCHHAND_WHEELHOUSE": str(candidate.dist),
+    }
+    project = tmp_path / "project"
+    (project / "design").mkdir(parents=True)
+    (project / "out").mkdir()
+    return project, env, caches["benchhand-cache"]
+
+
+def _call(
+    candidate: Candidate, project: Path, env: dict[str, str], name: str, method: str, **params: Any
+) -> Any:
+    script = project.parent / "script" / "call.py"
+    script.parent.mkdir()
+    script.write_text(CALL, encoding="utf-8")
+    params = {"projectRoot": str(project), "outDir": str(project / "out"), **params}
+    out = ok_in(project, env, candidate.venv / "bin" / "python", script, name, method, json.dumps(params))
+    return json.loads(out.strip().splitlines()[-1])
+
+
+def _installed(cache: Path) -> set[str]:
+    """The distributions of every provider environment the host built under the benchhand ``cache``."""
+    return {path.name for path in (cache / "envs").glob("*/lib/python*/site-packages/*.dist-info")}
+
+
+def test_an_installed_candidate_builds_sheet_flatmat_from_its_wheel_folder_and_unfolds_sheet_bracket(
+    candidate: Candidate, tmp_path: Path
+) -> None:
+    project, env, cache = _user(candidate, tmp_path)
+    shutil.copyfile(BRACKET, project / "BRK-0001.step")
+    unfold = {
+        "step": str(project / "BRK-0001.step"),
+        "kFactor": 0.42,
+        "dxf": str(project / "out" / "BRK-0001.dxf"),
+    }
+    found = _call(candidate, project, env, "sheet-flatmat", "cad-app/unfold", input=unfold)
+
+    assert (found["source"], found["failure"], found["coverage"]) == ("builtin", None, "pass")
+    output = found["output"]
+    assert (output["flatSize"], len(output["bends"]), output["readback"]) == (
+        {"x": 72.922123, "y": 30.0},
+        2,
+        {"agrees": True, "problems": []},
+    )
+    assert found["artifacts"] == [["BRK-0001.dxf", "dxf"]]
+    own = own_version(candidate.root, FLATMAT)
+    assert {
+        f"benchhand_flatmat-{own}.dist-info",
+        f"benchhand_provider-{candidate.version}.dist-info",
+    } <= _installed(cache)
+    assert not (cache / "workspace-wheels").exists()  # no checkout wheel took a pin's place
+
+
+def _stand_in(folder: Path, name: str, output: str) -> None:
+    path = folder / name
+    path.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.write({output!r})\n", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+def test_an_installed_candidate_builds_solver_calculix_from_its_wheel_folder_and_its_probe_answers(
+    candidate: Candidate, tmp_path: Path
+) -> None:
+    """``benchhand solver-calculix probe``, run as the user runs the installed CLI. Stand-in gmsh 5.0.0 and ccx 2.24
+    on PATH are the only fakes; no FreeCAD install is there, so the provider takes them from PATH."""
+    project, env, cache = _user(candidate, tmp_path)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    _stand_in(tools, "gmsh", "5.0.0\n")
+    _stand_in(tools, "ccx", "\n  This is Version 2.24\n")
+    env |= {"PATH": f"{tools}{os.pathsep}{env['PATH']}", "BENCHHAND_FREECAD_ROOT": str(tmp_path / "freecad")}
+    benchhand = candidate.venv / "bin" / "benchhand"
+    done = subprocess.run(
+        [benchhand, "solver-calculix", "probe", "--json"],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=1800,
+    )
+    envelope = json.loads(done.stdout)
+    # A probe's coverage is unknown, so the run exits 1 (exit_codes.py): what matters is that it got that far.
+    assert (done.returncode, envelope["status"], envelope["verdict"]) == (1, "ok", "unknown"), done.stderr
+    assert envelope["payload"]["coverage"]["reason"].startswith("fea.solver_unverified")
+    tools_seen = envelope["payload"]["output"]["tools"]
+    assert {name: tool["reportedVersion"] for name, tool in tools_seen.items()} == {
+        "gmsh": "5.0.0",
+        "ccx": "2.24",
+    }
+    inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
+    assert {
+        ("package", "providers/builtin/solver-calculix/benchhand-provider.toml"),
+        ("package", "providers/builtin/solver-calculix/requirements.txt"),
+    } <= inputs
+    assert {
+        "benchhand_solver_calculix-0.1.0.dist-info",
+        f"benchhand_provider-{candidate.version}.dist-info",
+    } <= _installed(cache)
+    assert not (cache / "workspace-wheels").exists()
+
+
+def test_an_installed_candidate_builds_topopt_scikit_from_its_wheel_folder_and_answers_a_density_call(
+    candidate: Candidate, tmp_path: Path
+) -> None:
+    _answers_a_density_call(candidate, tmp_path)
+
+
+def _answers_a_density_call(candidate: Candidate, tmp_path: Path) -> None:
+    """Two iterations on the cantilever: the run stops short of converging, so it returns its field with
+    ``topopt.not_converged``, which is the provider's answer, not a failure of the start."""
+    project, env, cache = _user(candidate, tmp_path)
+    mesh, groups = project / "mesh.msh", project / "groups.json"
+    shutil.copyfile(CANTILEVER / "cantilever.msh", mesh)
+    shutil.copyfile(CANTILEVER / "cantilever.groups.json", groups)
+    density = {
+        "mesh": str(mesh),
+        "meshSha256": hashlib.sha256(mesh.read_bytes()).hexdigest(),
+        "groupMap": str(groups),
+        "material": {"eMpa": 2000.0, "nu": 0.35},
+        "cases": [{"id": "tip", "held": [1], "loads": [{"group": 2, "forceN": [0.0, -100.0, 0.0]}]}],
+        "keep": [],
+        "volumeFraction": 0.4,
+        "filterRadiusMm": 7.5,
+        "maxIterations": 2,
+        "field": str(project / "out" / "density.vtu"),
+    }
+    found = _call(candidate, project, env, "topopt-scikit", "solver/density", input=density)
+
+    assert (found["source"], found["failure"], found["coverage"]) == ("builtin", None, "unknown")
+    assert (found["output"]["iterations"], found["output"]["code"]) == (2, "topopt.not_converged")
+    assert found["artifacts"] == [["density.vtu", "density-field"]]
+    assert {
+        "benchhand_topopt_scikit-1.0.0.dist-info",
+        f"benchhand_provider-{candidate.version}.dist-info",
+    } <= _installed(cache)
+    assert not (cache / "workspace-wheels").exists()
+
+
+TOPOPT_MANIFEST = "benchhand_core/providers/builtin/topopt-scikit/benchhand-provider.toml"
+
+
+def _break_topopt_command(dist: Path) -> None:
+    """The benchhand-core wheel of ``dist`` rewritten with its topopt-scikit manifest's command naming a module no
+    wheel holds, and its RECORD line to match: a manifest ``check_own_dist`` passes, since its lock still agrees."""
+    (wheel,) = dist.glob("benchhand_core-*.whl")
+    with zipfile.ZipFile(wheel) as archive:
+        members = [(info, archive.read(info)) for info in archive.infolist()]
+    manifest = {info.filename: data for info, data in members}[TOPOPT_MANIFEST]
+    broken = manifest.replace(
+        b'"-m", "benchhand_topopt_scikit"]', b'"-m", "benchhand_topopt_scikit_missing"]'
+    )
+    assert broken != manifest
+    record = f"{TOPOPT_MANIFEST},{_record_hash(manifest)},{len(manifest)}"
+    wheel.unlink()
+    with zipfile.ZipFile(wheel, "w", zipfile.ZIP_DEFLATED) as archive:
+        for info, data in members:
+            if info.filename == TOPOPT_MANIFEST:
+                data = broken
+            elif info.filename.endswith(".dist-info/RECORD"):
+                fixed = f"{TOPOPT_MANIFEST},{_record_hash(broken)},{len(broken)}"
+                assert record in data.decode()
+                data = data.decode().replace(record, fixed).encode()
+            archive.writestr(info, data)
+
+
+def _record_hash(data: bytes) -> str:
+    return "sha256=" + urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+
+
+def test_release_smoke_uses_supplied_candidate_wheels(
+    candidate: Candidate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Given the release's wheels in ``BENCHHAND_RC_DIST``, the smoke starts the providers from those and builds
+    none of its own: in a complete wheel folder whose benchhand-core wheel's topopt-scikit manifest names a module no
+    wheel holds, the density call fails, and nothing was stamped or built."""
+
+    def refused(*_: object, **__: object) -> None:
+        raise RuntimeError("the smoke stamped or built a candidate of its own")
+
+    supplied = tmp_path / "supplied"
+    shutil.copytree(candidate.dist, supplied)
+    _break_topopt_command(supplied)
+    monkeypatch.setenv("BENCHHAND_RC_DIST", str(supplied))
+    monkeypatch.setitem(globals(), "stamp_and_build", refused)
+    monkeypatch.setitem(globals(), "_release", refused)
+    (tmp_path / "candidate").mkdir()
+    broken = _candidate(tmp_path / "candidate")
+    assert (broken.dist, broken.version) == (supplied, candidate.version)
+    (tmp_path / "user").mkdir()
+    with pytest.raises(AssertionError, match="infra.provider.exited: the provider exited"):
+        _answers_a_density_call(broken, tmp_path / "user")

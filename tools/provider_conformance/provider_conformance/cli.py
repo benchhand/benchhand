@@ -134,7 +134,11 @@ def run_provider(
     return manifest["name"], report.exit_code, report.to_text()
 
 
-OWN_PROJECT = {"sheet-flatmat": "task provider-sheet-flatmat"}
+OWN_PROJECT = {
+    "sheet-flatmat": "task provider-sheet-flatmat",
+    "solver-calculix": "task provider-solver-calculix",
+    "topopt-scikit": "task provider-topopt-scikit",
+}
 """The built-in providers that run in a uv project of their own, which this run's environment lacks, and the task that
 runs the kit against each one there."""
 

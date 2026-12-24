@@ -2,6 +2,11 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
+# The topopt-scikit provider (design-v8.7 §6 Topology optimisation; M3.21), whose code is the distribution
+# benchhand-topopt-scikit (providers/topopt-scikit). Discovery reads this file as package data; the host builds the
+# environment from requirements.txt beside it, which `providers/topopt-scikit/lock.py` writes. Its pins of benchhand's
+# own three distributions carry the empty file's sha256 until a release stamps each wheel's
+# (tools/release/release_gate/dist.py); from a source checkout the host builds those three wheels itself.
 name = "topopt-scikit"
 version = "1.0.0"
 summary = "Optimises a design space's density field with scikit-topt 0.3.15, a suggestion and never a check."
@@ -22,7 +27,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = ["benchhand-topopt-scikit"]
 
 [environment.lock]
-path = "locks/requirements.txt"
+path = "requirements.txt"
 sha256 = "7fb756e2cd6e1bfdea59d76b2435634583f1b7d992f639bef275e0ce77f74056"
 
 [needs]

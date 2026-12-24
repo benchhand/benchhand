@@ -6,9 +6,9 @@
 
 The provider's own suite starts the already-installed provider under the conformance kit, so it never reads the
 manifest's lock. Here a user runs ``benchhand solver-calculix probe`` in a project of theirs, with this checkout's
-``benchhand``: the CLI's edge (``Host.current()``, given no built-in folder) finds
-``providers/solver-calculix/benchhand-provider.toml`` built-in, at the path its ``CHECKOUT_PROVIDERS`` entry names
-(``checkout_builtins``), reads it and its lock as shipped, builds the environment with the real ``uv`` (the provider
+``benchhand``: the CLI's edge (``Host.current()``, given no built-in folder) finds the manifest built-in, in
+``benchhand_core``'s built-in folder at the path its ``CHECKOUT_PROVIDERS`` entry names, reads it and its lock as
+shipped, builds the environment with the real ``uv`` (the provider
 and benchhand's two packages it needs from wheels built from this checkout, the rest from the lock's hashed pins),
 starts ``python -m benchhand_solver_calculix`` from it and calls its ``probe`` entry. Stand-in ``gmsh`` and ``ccx``
 programs on PATH are the only fakes, except in the last test, which has none: it runs the real tools of a real
@@ -68,8 +68,8 @@ def _probe(capsys: pytest.CaptureFixture[str]) -> Any:
     assert envelope["payload"]["coverage"]["reason"].startswith("fea.solver_unverified")
     inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
     assert {
-        ("package", "solver-calculix/benchhand-provider.toml"),
-        ("package", "solver-calculix/locks/requirements.txt"),
+        ("package", "providers/builtin/solver-calculix/benchhand-provider.toml"),
+        ("package", "providers/builtin/solver-calculix/requirements.txt"),
     } <= inputs
     return envelope
 

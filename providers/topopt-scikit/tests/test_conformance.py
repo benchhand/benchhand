@@ -65,7 +65,7 @@ def test_the_manifest_declares_solver_density_with_a_uv_environment_and_a_lock()
     manifest = load_manifest(MANIFEST)
     assert manifest["hooks"] == [{"kind": "solver", "id": "density"}]
     assert manifest["environment"]["kind"] == "uv"
-    assert manifest["environment"]["lock"]["path"] == "locks/requirements.txt"
+    assert manifest["environment"]["lock"]["path"] == "requirements.txt"
 
 
 def test_the_manifest_ships_a_lock_whose_digest_matches_its_bytes() -> None:

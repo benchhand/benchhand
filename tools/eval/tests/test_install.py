@@ -35,8 +35,14 @@ TAG = "rc/v0.3.0-rc.10"
 COMMIT = "a" * 40
 HARNESS = "b" * 40
 HOST_WHEELS = ("benchhand-0.3.0rc10-py3-none-any.whl", "benchhand_core-0.3.0rc10-py3-none-any.whl")
-WHEELS = (*HOST_WHEELS, "benchhand_flatmat-1.1.0-py3-none-any.whl")
-"""The release's wheels: the host's, and the sheet-flatmat provider's, which only its own environment installs."""
+WHEELS = (
+    *HOST_WHEELS,
+    "benchhand_flatmat-1.1.0-py3-none-any.whl",
+    "benchhand_solver_calculix-0.1.0-py3-none-any.whl",
+    "benchhand_topopt_scikit-1.0.0-py3-none-any.whl",
+)
+"""The release's wheels: the host's, and those of the providers built from a folder of their own, which only each
+provider's own environment installs."""
 
 
 def release(folder: Path, sums: dict[str, str] | None = None) -> None:

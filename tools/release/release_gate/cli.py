@@ -85,30 +85,60 @@ def _in_workspace(args: argparse.Namespace) -> int:
 
 def _check_dist(args: argparse.Namespace) -> int:
     freecad = (args.root / dist.CORE_SOURCE / dist.FREECAD_BUILTIN / dist.MANIFEST_FILE).is_file()
-    flatmat = (args.root / dist.CORE_SOURCE / dist.FLATMAT_BUILTIN / dist.MANIFEST_FILE).is_file()
-    if (freecad or flatmat) and importlib.util.find_spec("benchhand_core") is None:
-        return _in_workspace(args)
-    packages = set(dist.workspace_packages(args.root))
     # Each PyPI project built from a folder of its own (benchhand-flatmat among them) is in `dist` at its own version.
     own = {
         source.project: source.version
         for source in pypi.inventory(args.root)
         if source.kind == pypi.OWN and source.version is not None
     }
+    providers = _own_providers(args.root, own)
+    if (freecad or providers) and importlib.util.find_spec("benchhand_core") is None:
+        return _in_workspace(args)
+    packages = set(dist.workspace_packages(args.root))
     problems = dist.check_dist(args.dist, args.version, packages, own)
     if freecad:
         problems += dist.check_freecad_dist(args.dist, args.version)
-    if flatmat and dist.FLATMAT_PROJECT not in own:
-        problems.append(
-            f"{dist.FLATMAT_FOLDER}: no {dist.FLATMAT_PROJECT} project for the sheet-flatmat lock to pin"
-        )
-    elif flatmat:
-        problems += dist.check_flatmat_dist(args.dist, args.version, own[dist.FLATMAT_PROJECT])
+    problems += _own_provider_problems(args, providers, own)
     for problem in problems:
         print(f"release-gate: {problem}", file=sys.stderr)
     if not problems:
         print(f"dist: one wheel and one sdist of each of {len(packages) + len(own)} packages, as stamped")
     return 1 if problems else 0
+
+
+def _own_providers(root: Path, own: dict[str, str]) -> list[dist.OwnProvider]:
+    """The built-in providers of ``OWN_PROVIDERS`` that ``check-dist`` checks: each whose built-in manifest is in the
+    source, and, on a tree whose benchhand-core holds the built-in providers' package, each whose distribution is a
+    PyPI project of its own there, whose manifest and lock must then be there too. A provider whose project has no
+    package on this tree, and no manifest, isn't in the release (#1082)."""
+    ships = (root / dist.CORE_SOURCE / dist.BUILTIN_PACKAGE).is_dir()
+    return [
+        provider
+        for provider in dist.OWN_PROVIDERS
+        if (ships and provider.project in own)
+        or (root / dist.CORE_SOURCE / provider.builtin / dist.MANIFEST_FILE).is_file()
+    ]
+
+
+def _own_provider_problems(
+    args: argparse.Namespace, providers: list[dist.OwnProvider], own: dict[str, str]
+) -> list[str]:
+    """What is wrong with each built-in provider of ``providers`` in the dist: refused when its distribution is no
+    PyPI project of its own on the tree, so nothing gives its lock's own pin, and when its project is there but its
+    built-in manifest or lock isn't in the source, so an installed host couldn't discover it."""
+    problems = []
+    for provider in providers:
+        if provider.project not in own:
+            problems.append(
+                f"{provider.folder}: no {provider.project} project for the {provider.name} lock to pin"
+            )
+            continue
+        for name in (dist.MANIFEST_FILE, dist.OWN_LOCK_FILE):
+            path = dist.CORE_SOURCE / provider.builtin / name
+            if not (args.root / path).is_file():
+                problems.append(f"{path}: missing, but the {provider.project} project is on the tree")
+        problems += dist.check_own_dist(args.dist, args.version, own[provider.project], provider)
+    return problems
 
 
 def _report(problems: list[str], done: str) -> int:
