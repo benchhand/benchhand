@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any, Final, NamedTuple
+from typing import Any, Final, NamedTuple, cast
 
 from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentExportInput,
@@ -106,6 +106,60 @@ def bound_boxes_agree(expected: Sequence[float], found: Sequence[float]) -> bool
         and all(math.isfinite(each) for each in (*expected, *found))
         and all(abs(a - b) < BOUND_BOX_TOLERANCE_MM for a, b in zip(expected, found, strict=True))
     )
+
+
+NUMBER_TOLERANCE: Final = 1e-9
+"""How far a number of a read-back tree other than a box's may be from the expected one: the design's tolerance for a
+placement, 1e-9 mm and 1e-9 of a rotation matrix's entry, which a material's density meets as FreeCAD stores it."""
+
+
+def tree_differences(expected: CadAppDocumentExportOutput, found: CadAppDocumentExportOutput) -> list[str]:
+    """What differs between two trees, sorted: ``label`` and ``meta`` for the document's own, and the Label of each
+    object that only one tree has, or whose type, parent or properties differ. A box is compared by
+    :func:`bound_boxes_agree`, every other number within ``NUMBER_TOLERANCE`` and all else exactly, so a readback that
+    omits a property the expected tree has, or holds one it hasn't, differs. An empty list is the same tree."""
+    differing = [name for name in ("label", "meta") if getattr(expected, name) != getattr(found, name)]
+    left = {each.label: each for each in expected.objects}
+    right = {each.label: each for each in found.objects}
+    if len(left) != len(expected.objects) or len(right) != len(found.objects):
+        differing.append("objects")  # a Label twice: no object can be told apart by it
+    differing += sorted(
+        label
+        for label in left.keys() | right.keys()
+        if label not in left or label not in right or not _same_object(left[label], right[label])
+    )
+    return differing
+
+
+def _same_object(expected: CadAppDocumentObject, found: CadAppDocumentObject) -> bool:
+    if (expected.type_id, expected.parent) != (found.type_id, found.parent):
+        return False
+    want = expected.properties.model_dump(by_alias=True, exclude_none=True)
+    have = found.properties.model_dump(by_alias=True, exclude_none=True)
+    if want.keys() != have.keys():
+        return False
+    return all(_same_value(name, want[name], have[name]) for name in want)
+
+
+def _same_value(name: str, expected: Any, found: Any) -> bool:
+    if name == "BoundBox":
+        return bound_boxes_agree(expected, found)
+    if isinstance(expected, dict) and isinstance(found, dict):
+        return expected.keys() == found.keys() and all(
+            _same_value(key, expected[key], found[key]) for key in expected
+        )
+    if isinstance(expected, list) and isinstance(found, list):
+        return len(expected) == len(found) and all(
+            _same_value(name, a, b) for a, b in zip(expected, found, strict=True)
+        )
+    if _number(expected) and _number(found):
+        a, b = float(cast("float", expected)), float(cast("float", found))
+        return math.isfinite(a) and math.isfinite(b) and abs(a - b) <= NUMBER_TOLERANCE
+    return bool(type(expected) is type(found) and expected == found)
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 class MeasuredSolids(NamedTuple):

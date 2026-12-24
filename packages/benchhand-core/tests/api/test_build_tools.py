@@ -236,7 +236,8 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     payload = kept["payload"]
     assert (payload["job_id"], payload["version"], payload["assembly"]) == (job_id, server.version, "built")
     assert {row["state"] for row in payload["parts"]} == {"built"}
-    assert [f["code"] for f in kept["findings"]] == ["output.missing"], kept["findings"]
+    codes = [f["code"] for f in kept["findings"]]
+    assert codes == ["build.document_refused", "output.missing"], kept["findings"]  # a project at the root
     job = server.job_dir(job_id)
     receipt = json.loads((job / "receipt.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/store/receipt.schema.json", receipt) == []

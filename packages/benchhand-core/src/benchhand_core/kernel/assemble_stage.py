@@ -34,6 +34,7 @@ from typing import Any, Protocol
 
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.provider.protocol_schema import (
+    CadAppDocumentExportInput,
     ExportTree,
     KernelBuildAssembleInput,
     KernelBuildAssembleOutput,
@@ -115,7 +116,14 @@ class BuildKernel(PartsKernel, Protocol):
 
 
 class HostKernel(HostPartsKernel):
-    """:class:`BuildKernel` over spec 010's provider host, as :class:`HostPartsKernel` sends a ``parts`` stage."""
+    """:class:`BuildKernel` over spec 010's provider host, as :class:`HostPartsKernel` sends a ``parts`` stage, and the
+    build's :class:`~benchhand_core.kernel.document_stage.DocumentExport` through the same host."""
+
+    def export_document(
+        self, out_dir: Path, scene: CadAppDocumentExportInput
+    ) -> HookOutcome | ProviderFailure:
+        asked = scene.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return self.request("freecad", out_dir, asked, "cad-app/document-export")
 
     def build_assemble(
         self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput

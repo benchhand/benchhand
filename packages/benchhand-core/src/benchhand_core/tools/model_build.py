@@ -108,7 +108,7 @@ class _Building:
             kernel=arguments.kernel,
             settle=work.settle,
         )
-        return build_version(self._opened, kernel, call)
+        return build_version(self._opened, kernel, call, kernel)
 
 
 def _report(value: Mapping[str, Any]) -> bytes:

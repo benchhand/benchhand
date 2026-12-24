@@ -142,6 +142,9 @@ class Job:
     findings: tuple[Finding, ...] = ()
     project_id: str = ""
     """The project the version is of, as its manifest and the handle both name it."""
+    project_path: str = "."
+    """The project folder's path in its repository that the version's manifest recorded at save, ``.`` for the
+    root: the build names the project's document after its last segment (C-45), never after the folder it runs in."""
 
 
 class _Refused(Exception):
@@ -247,6 +250,7 @@ def _stage(
         (info.st_dev, info.st_ino),
         skipped,
         opened.project_id,
+        manifest.project,
     )
 
 

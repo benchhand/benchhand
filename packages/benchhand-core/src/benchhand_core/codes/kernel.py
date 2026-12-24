@@ -14,6 +14,9 @@ from collections.abc import Mapping
 CODES: Mapping[str, str] = {
     "build.assembly_incomplete": "a leaf of the assembly names a part this build has no verified STEP and GLB for, or the assembly places no part at all, so no assemble stage is sent and the build gets no receipt",
     "build.cancelled": "a build job's cancel was accepted before its receipt was published, so the job directory holds no receipt and the build gets no credit",
+    "build.document_failed": "a build's cad-app/document-export call failed, or its reply isn't a pass with one verified document and a read-back tree its contract accepts, so the build has no FreeCAD document and its role is output.missing",
+    "build.document_mismatch": "a build's FreeCAD document reads back as another tree than the one its version's scene and the kernel's measured solids give, so it isn't published and its role is output.missing",
+    "build.document_refused": "a build's version has no scene a FreeCAD document can carry, such as a project saved at its repository's root, a material materials.toml doesn't hold or a part with no measured solids, so no cad-app/document-export request is sent",
     "build.evidence_missing": "a finished build's job directory doesn't hold the receipt of that job and project, the checks its receipt names, or the outputs it lists, so the build gets no credit",
     "build.font_conflict": "a part binds font_path to another font than the first its kernel's stage pins, so the part isn't sent",
     "build.input_mismatch": "a [build.inputs] file isn't staged as the version's source with the sha256 its manifest lists, or isn't a bounded regular file, so no job is made from it",

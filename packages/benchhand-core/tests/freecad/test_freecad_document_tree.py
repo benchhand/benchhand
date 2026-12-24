@@ -25,6 +25,7 @@ from benchhand_core.freecad.document_tree import (
     bound_boxes_agree,
     expected_document_tree,
     measured_solids,
+    tree_differences,
 )
 from benchhand_core.kernel.scene import Built, build_scene
 
@@ -605,3 +606,51 @@ def test_a_record_whose_readback_failed_gives_no_measured_solids(failed: str) ->
 
     with pytest.raises(DocumentTreeError, match="read-back"):
         measured_solids({"LMP-0001": record})
+
+
+def readback(tree: CadAppDocumentExportOutput, change: Any) -> CadAppDocumentExportOutput:
+    """``tree`` as a readback reports it, its wire form changed by ``change``."""
+    wire = tree.model_dump(mode="json", by_alias=True, exclude_none=True)
+    for each in wire["objects"]:
+        each.setdefault("parent", None)
+    change(wire)
+    return CadAppDocumentExportOutput.model_validate(wire)
+
+
+def objects(wire: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {each["label"]: each for each in wire["objects"]}
+
+
+def test_a_readback_equal_to_the_expected_tree_within_its_tolerances_has_no_difference() -> None:
+    tree = expected_document_tree(scene(), TWO, bounds=EVERY_BOX)
+
+    def nudged(wire: dict[str, Any]) -> None:
+        objects(wire)["arm"]["properties"]["Placement"][3] += 9e-10
+        objects(wire)["LMP-0001 solid 1"]["properties"]["BoundBox"][5] += 1.9e-7
+
+    assert tree_differences(tree, readback(tree, lambda _wire: None)) == []
+    assert tree_differences(tree, readback(tree, nudged)) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "differing"),
+    [
+        (lambda wire: objects(wire)["arm"]["properties"]["Placement"].__setitem__(3, 160 + 2e-9), ["arm"]),
+        (
+            lambda wire: objects(wire)["LMP-0004 solid"]["properties"]["BoundBox"].__setitem__(0, 2e-7),
+            ["LMP-0004 solid"],
+        ),
+        (lambda wire: objects(wire)["LMP-0001 solid 1"]["properties"].pop("Material"), ["LMP-0001 solid 1"]),
+        (lambda wire: objects(wire)["LMP-0004 solid"]["properties"].pop("BoundBox"), ["LMP-0004 solid"]),
+        (lambda wire: objects(wire)["head"].__setitem__("parent", "Assembly"), ["head"]),
+        (lambda wire: wire["objects"].remove(objects(wire)["cap"]), ["cap"]),
+        (lambda wire: wire["meta"].__setitem__("status", "APPROVED"), ["meta"]),
+        (lambda wire: wire.__setitem__("label", "lamp"), ["label"]),
+        (lambda wire: wire["objects"].append(dict(objects(wire)["cap"])), ["objects"]),
+    ],
+    ids=["placement", "box", "material", "no-box", "parent", "lost", "meta", "label", "twice"],
+)
+def test_a_readback_that_differs_names_what_differs(change: Any, differing: list[str]) -> None:
+    tree = expected_document_tree(scene(), TWO, bounds=EVERY_BOX)
+
+    assert tree_differences(tree, readback(tree, change)) == differing

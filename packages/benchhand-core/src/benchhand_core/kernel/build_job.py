@@ -44,6 +44,15 @@ bhn-ni4ib.8).
    none of that happened, whether or not a receipt is due: a build with a failed part rechecks the assembly's
    files too before it gives the assembly credit. A build of some parts, or of a version with no assembly, sends none: its ``assembly`` is
    ``not_run``.
+3b. The document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
+   ``DocumentExport`` (``model.build`` gives its host) of every part, of a version with an assembly, plans the role
+   ``cad/<project>.FCStd``, ``<project>`` being the last segment of the project path the version's manifest
+   recorded at save, so a version built in a checkout of another folder name plans the same role. Once its
+   assembly is built it sends the version's scene to ``cad-app/document-export`` in a new folder ``document/`` and
+   publishes the document at its role only when the reply is credited, its read-back tree the one the scene and
+   the kernel's measured solids give. A project saved at its repository's root records no name, so it plans no
+   document and says so (``build.document_refused``). A document that isn't credited is a finding and its role is
+   ``output.missing``; the receipt doesn't wait for it.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
    core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present``, matched
    (:func:`~benchhand_core.checks.matching.match`) so each expected pair has exactly one result. The outputs are
@@ -99,6 +108,12 @@ from benchhand_core.checks.outputs import (
     measure,
     outputs_present,
 )
+from benchhand_core.freecad.document_input import (
+    DOCUMENT_REFUSED,
+    document_input,
+    document_role,
+    project_name,
+)
 from benchhand_core.kernel.assemble_stage import (
     ASSEMBLE_OUT,
     ASSEMBLY_MODEL,
@@ -121,6 +136,14 @@ from benchhand_core.kernel.build_stage import (
     StageOutcome,
     provider_of,
     stage_outcome,
+)
+from benchhand_core.kernel.document_stage import (
+    DOCUMENT_OUT,
+    DOCUMENT_PROVIDER,
+    DocumentExport,
+    DocumentRequest,
+    expected_tree,
+    exported,
 )
 from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
 from benchhand_core.kernel.scene import Built, load_scene
@@ -202,6 +225,12 @@ class _Rows:
     the product files where they are published, the scene files where the stage wrote them."""
     assembly_error: Finding | None = None
     """The error that stopped the ``assemble`` stage, or a file of it changed since it was verified."""
+    records: dict[str, bytes] = field(default_factory=dict)
+    """The verified build record of each built part with geometry, by part number: the document's measured solids."""
+    document_role: str | None = None
+    """The role of the project's document, ``cad/<project>.FCStd``, once the build plans one."""
+    document: str | None = None
+    """The verified sha256 of the document published at ``document_role``, once its tree was the expected one."""
 
     @property
     def assembly(self) -> str:
@@ -275,10 +304,12 @@ class BuildCall:
     settle: Callable[[], bool] = lambda: True
 
 
-def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> BuildDone | Finding:
+def build_version(
+    opened: Opened, kernel: BuildKernel, call: BuildCall, document: DocumentExport | None = None
+) -> BuildDone | Finding:
     """Build ``call.version`` of the open project through a job directory: its parts on ``kernel``, then its
-    assembly, its checks and its receipt. Gives the finding that stopped it before any part was asked, such as
-    ``build.version_unknown``, or the finished build."""
+    assembly, its FreeCAD document through ``document`` when one is given, its checks and its receipt. Gives the
+    finding that stopped it before any part was asked, such as ``build.version_unknown``, or the finished build."""
     job = open_job(opened, call.version, job_id=call.job_id)
     if isinstance(job, Finding):
         return job
@@ -300,6 +331,8 @@ def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> Build
             continue
         _run_stage(kernel, name, pns, built)
     _assemble(kernel, built, call)
+    if document is not None:
+        _document(document, built, call)
     return _finish(call, built, (record, flow), order)
 
 
@@ -410,6 +443,8 @@ def _record_geometry(pn: str, staged: tuple[KernelName, Path, StageOutcome], bui
         return
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256)
     built.kernels.add(name)
+    if (record := outcome.records.get(pn)) is not None:
+        built.records[pn] = record.data
 
 
 def _assemble(kernel: BuildKernel, built: _Rows, call: BuildCall) -> None:
@@ -492,6 +527,54 @@ def _assembly_reply(
     return None
 
 
+def _document(document: DocumentExport, built: _Rows, call: BuildCall) -> None:
+    """The project's FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`) of a build of every part with
+    an assembly: its role is planned, named after the project path the version's manifest recorded (C-45), and the
+    document is published there only when its reply is credited. Any other outcome is a finding and no document."""
+    if call.parts is not None or not isinstance(built.assembly_source, dict) or not built.assembly_source:
+        return
+    project = project_name(built.job.project_path)
+    if project is None:
+        why = (
+            "the project was saved at its repository's root, so its manifest records no name for its document"
+        )
+        built.findings.append(
+            warning(DOCUMENT_REFUSED, KERNEL_OUT, f"the build has no FreeCAD document: {why}")
+        )
+        return
+    built.document_role = document_role(project)
+    if built.assembly != "built" or call.cancelled():
+        return
+    found = _exported_document(document, built, project)
+    if isinstance(found, Finding):
+        built.findings.append(found)
+        return
+    published = publish_in_job(built.job, built.document_role, found.data)
+    if isinstance(published, Finding):
+        built.findings.append(published)
+        return
+    built.producers[built.document_role] = DOCUMENT_PROVIDER
+    built.document = found.sha256
+
+
+def _exported_document(document: DocumentExport, built: _Rows, project: str) -> VerifiedArtifact | Finding:
+    """The scene of the version and its expected tree, the request in a new ``document/`` folder, and the credited
+    document of its reply, or the finding that says why there is none."""
+    job = built.job
+    steps = {pn: job.folder / role for pn, (role, _) in built.steps.items()}
+    scene = document_input(job.source, project, (job.version, str(job.version_commit)), steps)
+    if isinstance(scene, Finding):
+        return scene
+    expected = expected_tree(scene, built.records)
+    if isinstance(expected, Finding):
+        return expected
+    out_dir = make_new_job_folder(job, DOCUMENT_OUT)
+    if isinstance(out_dir, Finding):
+        return out_dir
+    request = DocumentRequest(document_role(project), out_dir, expected)
+    return exported(request, document.export_document(out_dir, scene))
+
+
 def _cancelled_before(what: str) -> Finding:
     message = f"the build was cancelled before {what}, so it has no receipt"
     return error(BUILD_CANCELLED, KERNEL_OUT, message, subject="project")
@@ -521,7 +604,7 @@ def _finish(
     job = built.job
     record, flow = recorded
     expected = expected_set(CheckRegistry(), record, flow)
-    plan = core_outputs(record.parts)
+    plan = (*core_outputs(record.parts), *_document_plan(built))
     taken = _measured(job, (*plan, *_scene_steps(built), *_assembly_scene(built)))
     if isinstance(taken, Finding):
         return taken
@@ -631,10 +714,18 @@ def _changed_assembly(measured: Sequence[Measured], built: _Rows) -> None:
             built.assembly_error = error(OUTPUT_CHANGED, role, message, subject=PROJECT)
 
 
+def _document_plan(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The project's document, when the build plans one: one output of the project."""
+    return () if built.document_role is None else (PlannedOutput(built.document_role, PROJECT),)
+
+
 def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...]:
-    """The measurement with each built part's STEP and each file of the assembly that isn't its verified bytes
-    counted as missing, so ``outputs_present`` never counts a file the kernel didn't give."""
+    """The measurement with each built part's STEP, each file of the assembly and the document that isn't its
+    verified bytes counted as missing, so ``outputs_present`` never counts a file the build didn't credit: a
+    document whose reply wasn't credited has no verified bytes, so it is missing whatever stands at its role."""
     verified = {role: sha256 for role, sha256 in built.steps.values()} | built.assembled
+    if built.document_role is not None:
+        verified[built.document_role] = built.document or ""
     return tuple(
         each
         if each.found is None
