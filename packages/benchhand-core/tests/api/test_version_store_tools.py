@@ -42,6 +42,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.digest import arguments_digest
+from benchhand_core.project import pending_save, plan, refs
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
@@ -413,6 +414,40 @@ def test_a_restore_retried_before_the_replay_of_its_kill_after_the_result_is_int
     assert (head(world.root), intent_exists(world.root)) == (first["version_commit"], False)
 
 
+def test_a_restore_whose_intent_delete_failed_its_sync_is_an_error_until_a_retry_syncs_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EIO at the B2 of the intent's delete, after the ref is gone: the call is an error with ``<W>/head`` at T and no
+    intent. A retry with the fault still there runs that B2 again and is the error too; once the fault is gone, the
+    retry is the first reply, to T, and no ref moves (ADR-0032 decision 23)."""
+    first, _, _ = _two_versions(world)
+    op_id = new_ulid()
+    barriers: list[str] = []
+    real = refs.sync_deleted
+
+    def failing(store: Any, name: str) -> None:
+        if name.endswith("/intent"):
+            barriers.append(name)
+            raise refs.RefSyncError(name, False, OSError(errno.EIO, "Input/output error"))
+        real(store, name)
+
+    for module in (refs, plan):  # delete_ref's own B2, and the retry's
+        monkeypatch.setattr(module, "sync_deleted", failing, raising=False)
+    restoring_it = {"version": "0.1.0", "op_id": op_id}
+
+    failed = world.call("version.restore", restoring_it)
+
+    assert (failed["status"], _codes(failed)) == ("error", ["store.sync_failed"]), failed
+    assert (head(world.root), intent_exists(world.root), len(barriers)) == (first["version_commit"], False, 1)
+    refs_after = _refs(world)
+    still = world.call("version.restore", restoring_it)
+    assert (still["status"], _codes(still), len(barriers)) == ("error", ["store.sync_failed"], 2), still
+    monkeypatch.undo()
+    again = _ok(world.call("version.restore", restoring_it))
+    assert again == {"direction": "resume", "to": first["version_commit"], "version": "0.1.0"}
+    assert (head(world.root), _refs(world)) == (first["version_commit"], refs_after)
+
+
 def test_a_restore_retried_after_an_abort_gives_the_abort_and_its_draft(world: World) -> None:
     _ok(world.save("the first bracket"))
     world.edit_part("width = 20.0", "width = 22.5")
@@ -479,6 +514,42 @@ def test_eio_after_the_commit_point_is_published_and_a_retry_returns_the_same_ta
         True,
     )
     assert git(world.root, "tag", "--list") == "v0.1.0"
+
+
+def test_a_save_whose_record_delete_failed_its_sync_is_an_error_until_a_retry_syncs_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EIO at the B2 of ``<W>/pending-save``'s delete, after the ref is gone: the save's own HEAD.lock is still
+    there, so a retry with the fault still there settles it, runs that B2 again and is the error too; once the
+    fault is gone, the retry is the first save's tag object, and no ref moves (ADR-0032 decision 23)."""
+    op_id = new_ulid()
+    barriers: list[str] = []
+    real = refs.sync_deleted
+
+    def failing(store: Any, name: str) -> None:
+        if name.endswith("/pending-save"):
+            barriers.append(name)
+            raise refs.RefSyncError(name, False, OSError(errno.EIO, "Input/output error"))
+        real(store, name)
+
+    for module in (refs, pending_save):  # delete_ref's own B2, and the settlement's
+        monkeypatch.setattr(module, "sync_deleted", failing)
+
+    failed = world.save("the first bracket", op_id)
+
+    assert (failed["status"], _codes(failed), failed["payload"], len(barriers)) == (
+        "error",
+        ["store.sync_failed"],
+        {"published": True},
+        1,
+    ), failed
+    tag_object, refs_after = git(world.root, "rev-parse", "refs/tags/v0.1.0"), _refs(world)
+    still = world.save("the first bracket", op_id)
+    assert (still["status"], _codes(still), len(barriers)) == ("error", ["store.sync_failed"], 2), still
+    monkeypatch.undo()
+    again = _ok(world.save("the first bracket", op_id))
+    assert (again["tag_object"], again["retried"]) == (tag_object, True)
+    assert (git(world.root, "tag", "--list"), _refs(world)) == ("v0.1.0", refs_after)
 
 
 def test_a_save_retried_after_its_tag_was_deleted_is_result_stale_and_makes_no_tag(world: World) -> None:

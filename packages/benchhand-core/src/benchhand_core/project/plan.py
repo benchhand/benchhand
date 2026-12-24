@@ -111,7 +111,7 @@ from benchhand_core.project.plan_records import (
     write_intent,
     write_result,
 )
-from benchhand_core.project.refs import delete_ref, sync_ref, update_ref
+from benchhand_core.project.refs import delete_ref, sync_deleted, sync_ref, update_ref
 from benchhand_core.project.slots import (
     CROSS_DEVICE,
     OTHER,
@@ -331,12 +331,16 @@ def stored_reply(site: PlanSite, stored: ResultRecord) -> Replayed | Finding:
     ``<W>/intent`` still carries that ``op_id``, ``write.interrupted``. A kill after the result was created and
     before the intent was deleted leaves ``<W>/head`` at the start and the intent blocking every write, so the
     stored reply isn't the outcome yet: a replay finishes it (design-v8.7 §5 Restore, step 1). An intent this
-    benchhand can't read is the refusal too."""
+    benchhand can't read is the refusal too. With no intent, the B2 of its delete runs again before the reply, since
+    the run that deleted it may have died, or failed, before that barrier (ADR-0032 decision 23): a failed sync
+    raises :class:`~benchhand_core.project.refs.RefSyncError`, and no reply is given."""
     found = read_intent(site)
     if isinstance(found, Finding):
         return found
     if found is not None and found[1].op_id == stored.op_id:
         return _interrupted(found[1])
+    if found is None:
+        sync_deleted(site.store, site.state.ref("intent"))
     return _reply(site, stored)
 
 

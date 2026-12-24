@@ -13,7 +13,9 @@
    after a ``--resume`` or ``--abort`` finished the restore, gets that outcome. While ``<W>/intent`` still carries
    the ``op_id``, as a kill after the result and before the intent's deletion leaves it, the retry is
    ``write.interrupted`` instead, and nothing is touched: ``<W>/head`` isn't at T yet, and the intent blocks every
-   write until a replay finishes it. A stored result of another kind of
+   write until a replay finishes it. With no intent, the B2 of its delete runs again before the stored result
+   counts, since the run that deleted it may have failed that barrier; a B2 that fails, here or in the plan, is
+   ``store.sync_failed``, and no success is reported. A stored result of another kind of
    call under the ``op_id``, a named save's included, is ``write.record_invalid``. An interrupted plan, this
    ``op_id``'s included, is ``write.interrupted``. An ``op_id`` whose ULID time is more than
    :data:`RESULT_MAX_AGE_DAYS` old, when results are pruned, is ``op.expired``: it can only be a retry whose result
@@ -68,9 +70,10 @@ from benchhand_core.project.capture import Captured, CapturedFile, Widened, capt
 from benchhand_core.project.drafts import captured_project_id, draft_captured, found_again
 from benchhand_core.project.open import STALE_OPEN, Opened, handle_site, recheck_site
 from benchhand_core.project.pause import pause
-from benchhand_core.project.pending_save import read_save_result
+from benchhand_core.project.pending_save import SYNC_FAILED, read_save_result
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, interrupted, run_plan, stored_reply
 from benchhand_core.project.plan_records import RECORD_INVALID, PlanSite, read_result, result_ref
+from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.ulid import is_ulid, ulid_ms
 from benchhand_core.project.versions import read_manifest, saved_versions, tree_prefix
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
@@ -131,6 +134,19 @@ def restore_version(
             return _restore(site, opened, version, op_id, now_ms)
     except StorageBusyError as busy:
         return busy.finding()
+    except RefSyncError as failed:
+        return _unsynced(failed)
+
+
+def _unsynced(failed: RefSyncError) -> Finding:
+    """A B2 that failed after its ref was written or deleted: no success is reported before that barrier holds
+    (ADR-0032 decision 23). A retry with the ``op_id`` runs the barrier again, or a ``--resume`` does while the
+    intent is kept."""
+    message = (
+        f"{failed.ref} couldn't be synced to disk, so the restore reports no success yet; a retry with the same op_id "
+        "syncs it again, or --resume does while the write plan is kept"
+    )
+    return Finding(code=SYNC_FAILED, severity=Severity.error, subject=failed.ref, message=message)
 
 
 def _restore(
