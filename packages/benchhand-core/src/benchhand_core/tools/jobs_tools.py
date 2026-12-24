@@ -1,0 +1,169 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``jobs.*`` tool bodies over the run's job service (spec 004, FR-029 to FR-032, FR-046 to FR-049; design-v8.7
+§14 M3.7, bead bhn-ni4ib.8).
+
+Each body runs one operation of :mod:`benchhand_core.jobs.operations` on the job thread and turns its typed outcome
+into the envelope:
+
+- ``jobs.status`` and ``jobs.cancel``: ``ok`` with the job's handle as the payload. An ``interrupted`` job, one whose
+  server stopped while it ran, names the call that started it as the next action, so the agent can run it again.
+- ``jobs.result``: ``ok`` with the ``JobResult``, the handle beside the kept, finalised result as kept.
+- ``jobs.start``: ``pending`` with the handle of the job it started, or of the queued or running job the same key
+  started; a finished job the key started is ``ok`` with a ``jobs.result`` next action. The kinds are the ones the
+  host registers, none in this release, so every kind is ``jobs.unknown_kind`` or, for a kind only its own tool
+  starts, such as ``model/build``, ``jobs.kind_requires_own_tool``.
+
+An id in neither memory nor the journal is an ``error`` with ``jobs.unknown_job``, and a job whose owner can't be
+checked from here an ``error`` with ``jobs.unverifiable``; every other refusal takes the status, finding and next
+actions the operation gives. A run with no job service refuses each call with ``jobs.journal_unavailable``."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.jobs.job_schema import JobStatus
+from benchhand_contracts.models.jobs.tools_schema import (
+    JobCancelInput,
+    JobResultInput,
+    JobStartInput,
+    JobStatusInput,
+)
+
+from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.jobs import (
+    Answered,
+    Delivered,
+    JobKinds,
+    JobService,
+    Refused,
+    Replayed,
+    cancel_job,
+    job_result,
+    job_status,
+    start_kind_job,
+)
+from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE
+from benchhand_core.middleware import CallState, Envelope, JobServicePort, JobServiceUnavailable, ToolBody
+from benchhand_core.record.finding import error
+
+__all__ = ["jobs_cancel_body", "jobs_result_body", "jobs_start_body", "jobs_status_body"]
+
+_RERUN = "the job was interrupted when its server stopped; make the call that started it again"
+_RESULT = "the job already finished; read its kept result"
+_NO_SERVICE = "this surface runs no job service, so no job can be started, followed or read"
+
+
+def _unavailable(tool: str) -> Envelope:
+    finding = error(JOURNAL_UNAVAILABLE, tool, _NO_SERVICE, subject=tool)
+    return build(ResultParts(status=EnvelopeStatus.refused, findings=[finding], reason=_NO_SERVICE))
+
+
+def _not_answered(outcome: object) -> Envelope:
+    """The envelope of an outcome that holds no answer: its finding, with the status and actions it names."""
+    if isinstance(outcome, Refused):
+        reason = outcome.finding.message if outcome.status is EnvelopeStatus.refused else None
+        parts = ResultParts(
+            status=outcome.status,
+            findings=[outcome.finding],
+            reason=reason,
+            next_actions=list(outcome.next_actions),
+        )
+        return build(parts)
+    finding = outcome.finding  # type: ignore[attr-defined] - Unknown and Unverifiable
+    return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+
+
+def _handle(outcome: object) -> Envelope:
+    if not isinstance(outcome, Answered):
+        return _not_answered(outcome)
+    actions = []
+    if outcome.rerun_call is not None:
+        call = outcome.rerun_call
+        actions.append(
+            EnvelopeNextAction(
+                tool=call.tool, arguments=dict(call.arguments), reason=_RERUN, needs_user=False
+            )
+        )
+    payload = outcome.handle.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, next_actions=actions))
+
+
+def _on_service[T](tool: str, jobs: JobServicePort, operation: Callable[[JobService], T]) -> T | Envelope:
+    try:
+        return jobs.run(operation)
+    except JobServiceUnavailable:
+        return _unavailable(tool)
+
+
+def jobs_status_body(*, jobs: JobServicePort) -> ToolBody:
+    """``jobs.status``: the handle of a job, from this server's memory or its judged journal row."""
+
+    def body(call: CallState) -> Envelope:
+        arguments = call.input
+        if not isinstance(arguments, JobStatusInput):
+            raise TypeError("jobs.status runs only on its validated arguments")
+        outcome = _on_service("jobs.status", jobs, lambda service: job_status(service, arguments.job_id))
+        return outcome if isinstance(outcome, Envelope) else _handle(outcome)
+
+    return body
+
+
+def jobs_cancel_body(*, jobs: JobServicePort) -> ToolBody:
+    """``jobs.cancel``: stop a job of this server; a job that already ended keeps its status."""
+
+    def body(call: CallState) -> Envelope:
+        arguments = call.input
+        if not isinstance(arguments, JobCancelInput):
+            raise TypeError("jobs.cancel runs only on its validated arguments")
+        outcome = _on_service("jobs.cancel", jobs, lambda service: cancel_job(service, arguments.job_id))
+        return outcome if isinstance(outcome, Envelope) else _handle(outcome)
+
+    return body
+
+
+def jobs_result_body(*, jobs: JobServicePort) -> ToolBody:
+    """``jobs.result``: a finished job's kept result beside its handle."""
+
+    def body(call: CallState) -> Envelope:
+        arguments = call.input
+        if not isinstance(arguments, JobResultInput):
+            raise TypeError("jobs.result runs only on its validated arguments")
+        outcome = _on_service("jobs.result", jobs, lambda service: job_result(service, arguments.job_id))
+        if isinstance(outcome, Envelope):
+            return outcome
+        if not isinstance(outcome, Delivered):
+            return _not_answered(outcome)
+        payload = outcome.payload.model_dump(mode="json", by_alias=True, exclude_unset=True)
+        return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
+
+    return body
+
+
+def jobs_start_body(*, jobs: JobServicePort, kinds: JobKinds) -> ToolBody:
+    """``jobs.start``: start a kind the host registered in ``kinds``, or replay the job the same key started."""
+
+    def body(call: CallState) -> Envelope:
+        request = call.input
+        if not isinstance(request, JobStartInput):
+            raise TypeError("jobs.start runs only on its validated arguments")
+        finaliser = call.job_finaliser()
+        outcome = _on_service(
+            "jobs.start", jobs, lambda service: start_kind_job(service, kinds, request, finaliser)
+        )
+        if isinstance(outcome, Envelope):
+            return outcome
+        if isinstance(outcome, Refused):
+            return _not_answered(outcome)
+        handle = outcome.handle
+        if isinstance(outcome, Replayed) and handle.status not in (JobStatus.queued, JobStatus.running):
+            action = EnvelopeNextAction(
+                tool="jobs.result", arguments={"job_id": handle.job_id}, reason=_RESULT, needs_user=False
+            )
+            return build(ResultParts(status=EnvelopeStatus.ok, payload={}, next_actions=[action]))
+        return build(ResultParts(status=EnvelopeStatus.pending, job=handle))
+
+    return body

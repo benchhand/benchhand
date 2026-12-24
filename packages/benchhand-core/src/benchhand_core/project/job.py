@@ -334,7 +334,10 @@ def _recipe_refusal(manifest: VersionManifest, commit: pygit2.Oid) -> Finding | 
     """``build.recipe_invalid`` when the receipt couldn't record the manifest's inputs, such as more of them than a
     recipe holds, so no job is made that could never get its receipt."""
     recipe = {
-        "recipe": {"version_commit": str(commit), "inputs": {n: e.sha256 for n, e in manifest.inputs.items()}},
+        "recipe": {
+            "version_commit": str(commit),
+            "inputs": {n: e.sha256 for n, e in manifest.inputs.items()},
+        },
         "expected": [],
         "outputs": [],
     }

@@ -146,6 +146,7 @@ class HostPartsKernel:
         with lease:
             pending = lease.call("kernel/build", params)
             outcome = self._wait(pending)
+        self._host.record_uses(self._report.context.call_id, pending.uses)
         for use in pending.uses:
             self._report.provider(use.name)
         return parts_of(name, outcome)

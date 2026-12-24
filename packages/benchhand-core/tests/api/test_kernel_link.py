@@ -51,7 +51,7 @@ def host(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[P
     write_manifest(
         tmp_path / "user" / "kernel",
         "kernel-build123d",
-        hooks=(("kernel", "inspect"), ("kernel", "export")),
+        hooks=(("kernel", "inspect"), ("kernel", "export"), ("kernel", "build")),
         command=(sys.executable, str(FIXTURE)),
     )
     site = tmp_path / "site"
