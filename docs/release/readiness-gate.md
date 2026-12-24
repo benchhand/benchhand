@@ -78,7 +78,7 @@ A `[[scenario]]` runs one trusted argv from `TRUSTED_SCENARIOS`, pinned like a c
 | Scenario id | Command | What it runs |
 | --- | --- | --- |
 | `gate-m1` | `uv run --locked pytest -m m1_gate -p no:cacheprovider` | rc.5's M1 gate, `tests/test_gate_m1.py`, from installed wheels on a copy of the owner's private `gate-test` record, whose folder `BENCHHAND_GATE_TEST` names: the v8 tool list, `project.open` (with `init` when `project.not_found` names it), `flow.guide`, `record.read` of `benchhand.toml` and each part's `part.toml`, and `env.doctor`. Without `BENCHHAND_GATE_TEST` it fails as "not run". |
-| `gate-m2` | `uv run --locked pytest -m m2_gate -p no:cacheprovider` | The M2 gate of rc.6 and rc.7, `tests/test_gate_m2.py`, from installed wheels on a copy of the same `gate-test` record: rc.6's flow. The part field it changes is the first number of the first made part's `[parameters]`, else that part's `title`. Without `BENCHHAND_GATE_TEST` it fails as "not run". |
+| `gate-m2` | `uv run --locked pytest -m m2_gate -p no:cacheprovider` | The M2 gate of rc.6, rc.7 and rc.8, `tests/test_gate_m2.py`, from installed wheels on a copy of the same `gate-test` record: rc.6's flow. The part field it changes is the first number of the first made part's `[parameters]`, else that part's `title`. Without `BENCHHAND_GATE_TEST` it fails as "not run". |
 
 The full test suite isn't a command item: the candidate workflow runs all of `ci.yml` on the tagged commit instead.
 
@@ -89,7 +89,7 @@ The acceptance tests carry the `wheel` marker as well as their candidate's marke
 1. Write the tests, marked `wheel` and `rcN`, in `tests/test_acceptance_rcN.py`. They install the workspace wheels into a fresh venv, and they use `BENCHHAND_RC_DIST` when it is set, as `tests/test_acceptance_rc1.py` does. They drive the candidate's components from outside the checkout.
 2. Register the marker in `[tool.pytest.ini_options] markers` in `pyproject.toml`.
 3. Add `"acceptance-rcN"` to `TRUSTED_COMMANDS` and a matching `[[command]]` to `release-gate.toml`, with the same argv and `rcN` as the marker.
-4. Set the candidate's `[[candidate]]` entry: `n`, `summary` (its phase summary path), `acceptance` (`acceptance-rcN`) and `cut` (the bead id of "Cut X.Y.Z-rc.N"). `release-gate.toml` already lists rc.1 to rc.11 with their cut beads. From rc.8 on, `summary` and `acceptance` are `""`, which means not set yet. Every tag that covers such a candidate fails: its own tag, each later one and the stable tag. None can pass before the lead sets both.
+4. Set the candidate's `[[candidate]]` entry: `n`, `summary` (its phase summary path), `acceptance` (`acceptance-rcN`) and `cut` (the bead id of "Cut X.Y.Z-rc.N"). `release-gate.toml` already lists rc.1 to rc.12 with their cut beads. From rc.9 on, `summary` and `acceptance` are `""`, which means not set yet. Every tag that covers such a candidate fails: its own tag, each later one and the stable tag. None can pass before the lead sets both.
 
 The earlier candidates' items stay. Every candidate runs every acceptance item so far, so rc.4 still proves what rc.1 did.
 
