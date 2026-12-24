@@ -59,11 +59,13 @@ DEP003 = [
 #
 # The suite runs in `mutants/`, where the source is rewritten, so a module whose tests read or enumerate the source
 # itself cannot pass there, and mutmut's stats run stops at the first failure (`-x`). Each ignored module, measured
-# in a copy with mutmut 3.10.0:
+# in a copy with mutmut 3.10.0 and with `CI=true`, as the caller's runner has it:
 #   test_codes, test_findings_catalogue  parse every source file of the package: the rewritten copy is ten times
 #                                        larger and their scan outlasts the test timeout
 #   storage/test_layout                  calls every method of ProjectLayout, mutant variants included
 #   storage/test_publication             its fault injection reads the unmutated call order
+#   viewer/test_viewer                   needs Chrome and `pnpm install` in ui/, which the caller's `setup` does not
+#                                        run; under CI the module fails instead of skipping
 #   test_provider_discovery, env/test_doctor, freecad/test_freecad_workspace, middleware/test_build and test_ports
 #                                        locate the providers, the checkout's wheels or the tool table by the
 #                                        installed package's own folder, which is `mutants/src` here
@@ -79,6 +81,7 @@ pytest_add_cli_args_test_selection = [
   "--ignore=tests/freecad/test_freecad_workspace.py",
   "--ignore=tests/middleware/test_build.py",
   "--ignore=tests/middleware/test_ports.py",
+  "--ignore=tests/viewer/test_viewer.py",
 ]
 # The stats run and the clean run each execute the whole suite once; serially that outlasts the job's time box. They get
 # one worker per core, at most 12: more workers starve the tests that kill a child at a named point of a timeout. mutmut
