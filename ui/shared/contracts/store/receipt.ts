@@ -30,7 +30,7 @@ export interface BuildReceipt {
    */
   expected: ReceiptExpected[];
   /**
-   * Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then each other file a reused part's entry gave, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000
+   * Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the features document of each built part in its kernel's folder, then each other file a reused part's entry gave, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000
    *
    * @maxItems 100000
    */

@@ -105,17 +105,30 @@ jobs:
           providers/solver-calculix/tests/test_solve_ccx.py
         env:
           BENCHHAND_TEST_GMSH_FROM_FREECAD: "1"
+      # The topology run end to end (M3.21): the core meshes a built part's STEP with the bundle's gmsh through
+      # solver-calculix and runs topopt-scikit on the mesh, each in the environment its shipped lock builds. The cases fail
+      # without the bundle's gmsh; the evidence step requires the step's outcome and each case passed in its report.
+      - name: The topology run with the bundle's gmsh
+        id: topopt
+        if: steps.install.outcome == 'success'
+        run: >-
+          uv run pytest -c pyproject.toml --rootdir . -p no:cacheprovider -rs --timeout=0
+          --junitxml=freecad-topopt-tests.xml providers/topopt-scikit/host_tests/test_topopt_run.py
+        env:
+          BENCHHAND_TEST_GMSH_FROM_FREECAD: "1"
       - name: The evidence record
         if: always()
         run: >-
           uv run python tools/ci/freecad_evidence.py --version "$FREECAD_VERSION" --platform "$MATRIX_PLATFORM"
-          --junit freecad-tests.xml --junit freecad-mesh-tests.xml --step "install=$INSTALL_OUTCOME"
-          --step "tests=$TESTS_OUTCOME" --step "mesh=$MESH_OUTCOME" --out "freecad-evidence-$MATRIX_PLATFORM.json"
+          --junit freecad-tests.xml --junit freecad-mesh-tests.xml --junit freecad-topopt-tests.xml
+          --step "install=$INSTALL_OUTCOME" --step "tests=$TESTS_OUTCOME" --step "mesh=$MESH_OUTCOME"
+          --step "topopt=$TOPOPT_OUTCOME" --out "freecad-evidence-$MATRIX_PLATFORM.json"
         env:
           MATRIX_PLATFORM: ${{ matrix.platform }}
           INSTALL_OUTCOME: ${{ steps.install.outcome }}
           TESTS_OUTCOME: ${{ steps.tests.outcome }}
           MESH_OUTCOME: ${{ steps.mesh.outcome }}
+          TOPOPT_OUTCOME: ${{ steps.topopt.outcome }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -124,4 +137,5 @@ jobs:
             freecad-evidence-${{ matrix.platform }}.json
             freecad-tests.xml
             freecad-mesh-tests.xml
+            freecad-topopt-tests.xml
           if-no-files-found: error

@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand_core.freecad.workspace import WHEELS_FOLDER
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
 from benchhand_core.providers import ProviderHost, builtin
@@ -32,6 +31,7 @@ from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.discovery import Source
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from benchhand_core.providers.environments.store import MARKER_FILE, environments_folder
+from support import checkout_edge
 
 FOLDER = Path(__file__).resolve().parents[1]
 MANIFEST = Path(builtin.__file__).resolve().parent / "topopt-scikit" / "benchhand-provider.toml"
@@ -53,22 +53,6 @@ def test_the_shipped_lock_is_a_resolved_set_the_host_can_key() -> None:
     assert names["scikit-topt"] == "0.3.15"
     assert {"benchhand-contracts", "benchhand-provider", "benchhand-topopt-scikit"} <= set(names)
     assert all(entry.sha256 for entry in resolved)
-
-
-def _edge(root: Path, monkeypatch: pytest.MonkeyPatch) -> Edge:
-    """The edge ``benchhand`` builds from this checkout in a project of the user's: ``Host.current()``, given no
-    built-in folder or manifest, with the user's folders, the environment cache and the project in ``root``, all
-    fresh. It reads the user's file as it is, so nothing lists the manifest."""
-    project = root / "project"
-    (project / "design").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(root / "home"))
-    for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
-        monkeypatch.setenv(name, str(root / "home" / name.lower()))
-    monkeypatch.setenv("BENCHHAND_CACHE_DIR", str(root / "cache"))
-    for name in ("BENCHHAND_STATE_DIR", "BENCHHAND_WHEELHOUSE"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.chdir(project)
-    return build_edge(None, Host.current())
 
 
 def _call(host: ProviderHost, root: Path, density_input: dict[str, Any]) -> tuple[HookOutcome, Path]:
@@ -98,7 +82,7 @@ def _call(host: ProviderHost, root: Path, density_input: dict[str, Any]) -> tupl
 def test_the_checkout_edge_finds_the_shipped_manifest_built_in_and_the_provider_answers_a_density_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    edge = _edge(tmp_path, monkeypatch)
+    edge = checkout_edge(tmp_path, monkeypatch)
     host = edge.providers
     assert host is not None
     cache = (tmp_path / "cache").resolve()

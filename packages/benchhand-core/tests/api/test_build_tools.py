@@ -38,8 +38,10 @@ from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Surface
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.providers import InputRoots, ProviderHost
+from benchhand_core.providers import InputRoots, ProviderHost, builtin
 from benchhand_core.providers.discovery import discover
+from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.report import ReportRefusedError
 from benchhand_core.tools import model_build, thread_work
 from git_support import git
@@ -67,6 +69,15 @@ KNUCKLE = "parts/LMP-0004/part.toml"
 
 
 @dataclass(frozen=True)
+class Shipped:
+    """The shipped built-in providers in place of an empty built-in folder, with the builder of any environment a
+    provider of them needs."""
+
+    root: Path
+    builder: EnvironmentBuilder
+
+
+@dataclass(frozen=True)
 class HostInputs(Inputs):
     """A run's inputs with the provider host the kernel tools bind."""
 
@@ -81,7 +92,7 @@ def _paths(tmp_path: Path) -> ConfigPaths:
     )
 
 
-def _host(tmp_path: Path, folder: Path, wrong: str | None) -> ProviderHost:
+def _host(tmp_path: Path, folder: Path, wrong: str | None, shipped: Shipped | None = None) -> ProviderHost:
     command = (sys.executable, str(FIXTURE), PROVIDER, *(() if wrong is None else (wrong,)))
     write_manifest(
         tmp_path / "user" / "kernel",
@@ -92,18 +103,17 @@ def _host(tmp_path: Path, folder: Path, wrong: str | None) -> ProviderHost:
     (tmp_path / "user" / "benchhand.toml").write_text(listed("kernel/benchhand-provider.toml"))
     for name in ("site", "builtin", "home"):
         (tmp_path / name).mkdir(exist_ok=True)
+    builtin = tmp_path / "builtin" if shipped is None else shipped.root
     roots = InputRoots(
-        project=folder,
-        user_config=tmp_path / "user",
-        package=(tmp_path / "builtin",),
-        provider=(tmp_path / "site",),
+        project=folder, user_config=tmp_path / "user", package=(builtin,), provider=(tmp_path / "site",)
     )
     return ProviderHost(
         load_config(_paths(tmp_path)),
         project_root=folder,
-        builtin_root=tmp_path / "builtin",
+        builtin_root=builtin,
         roots=[tmp_path / "site"],
         input_roots=roots,
+        builder=None if shipped is None else shipped.builder,
     )
 
 
@@ -124,13 +134,18 @@ class Server:
     folder: Path
     version: str
     wrong: str | None = None
+    shipped: Shipped | None = None
     service: JobService | None = None
     host: ProviderHost | None = None
     _call: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None
     closed: list[Any] = field(default_factory=list)
 
+    @property
+    def builtin(self) -> Path:
+        return self.tmp_path / "builtin" if self.shipped is None else self.shipped.root
+
     def start(self) -> Server:
-        self.host = _host(self.tmp_path, self.folder, self.wrong)
+        self.host = _host(self.tmp_path, self.folder, self.wrong, self.shipped)
         self.service = JobService(self.folder, grace_seconds=0.5)
         inputs = HostInputs(
             project_root=self.folder, session=ServerSession(), jobs=Port(self.service), providers=self.host
@@ -143,7 +158,7 @@ class Server:
         )
         found = discover(
             load_config(_paths(self.tmp_path)),
-            builtin_root=self.tmp_path / "builtin",
+            builtin_root=self.builtin,
             roots=[self.tmp_path / "site"],
         )
         packages = found.packages
@@ -156,7 +171,7 @@ class Server:
                 benchhand_version="0.0.0",
                 surface=Surface.mcp,
                 user_config_root=self.tmp_path / "user",
-                package_roots=(self.tmp_path / "builtin",),
+                package_roots=(self.builtin,),
                 provider_roots=packages,
             )
             result = chain.call(tool, json.dumps(arguments).encode(), context)
@@ -258,6 +273,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ("viewer/product.glb", PROVIDER),
         *((role, "benchhand") for role in documents),
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
+        *((f"kernel/cadquery/parts/{pn}/features.json", PROVIDER) for pn in sorted((*MADE, *SCENE))),
         (f"{SCENE_FILES}/scene.step", PROVIDER),
         (f"{SCENE_FILES}/scene.glb", PROVIDER),
     ]
@@ -274,6 +290,28 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     report = json.loads((job / "report" / "report.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/report/report.schema.json", report) == []
     assert report["version"] == server.version
+
+
+def test_a_plain_lamp_fdm_build_builds_neither_the_topology_nor_the_solver_environment(
+    tmp_path: Path, lamp: tuple[World, str]
+) -> None:
+    """Over 1 s: it starts a provider process. PR tier because it holds the one rule that a build never reaches the
+    shipped ``topopt-scikit`` and ``solver-calculix`` (design-v8.7 §6 Topology optimisation; M3.21): the host finds both
+    built-in, its builder is the real one with a ``uv`` that doesn't exist, and no environment is made."""
+    project, version = lamp
+    cache = tmp_path / "cache"
+    shipped = Shipped(Path(builtin.__file__).resolve().parent, EnvironmentBuilder("/nonexistent/uv", cache))
+    server = Server(tmp_path, project.folder, version, shipped=shipped).start()
+    try:
+        assert server.host is not None
+        found = {each.name for each in server.host.discover().providers}
+        status = server.finished(server.build({"version": version}))
+    finally:
+        server.close()
+
+    assert {"solver-calculix", "topopt-scikit", PROVIDER} <= found
+    assert status["payload"]["status"] == "succeeded", status
+    assert not environments_folder(cache).exists()
 
 
 def test_a_version_the_project_never_saved_fails_its_job_with_build_version_unknown(server: Server) -> None:
@@ -426,7 +464,8 @@ def test_a_part_that_isn_t_made_is_credited_only_while_its_step_in_the_kernel_s_
     step = server.job_dir(job_id) / "kernel" / "cadquery" / "parts" / "LMP-0003" / "part.step"
     receipt = json.loads((server.job_dir(job_id) / "receipt.json").read_bytes())
     assert [(row["role"], row["subject"]) for row in receipt["outputs"]] == [
-        ("kernel/cadquery/parts/LMP-0003/part.step", "LMP-0003")
+        ("kernel/cadquery/parts/LMP-0003/part.step", "LMP-0003"),
+        ("kernel/cadquery/parts/LMP-0003/features.json", "LMP-0003"),
     ]
     assert _credited(server, job_id)
 
