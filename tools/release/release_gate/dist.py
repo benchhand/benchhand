@@ -23,6 +23,13 @@ and each of the three pins to the sha256 of its wheel. ``check_own_dist`` checks
 manifest and lock of each against the built wheels, and ``check_dist`` takes each distribution's wheel and sdist at
 its own version, as it takes each PyPI project built from a folder of its own.
 
+The kernel providers' manifests and locks ship inside the ``benchhand-kernel`` wheel (spec 016, FR-063), so a lock
+can't pin that wheel's sha256: its bytes are part of the wheel. The stamp sets each manifest's ``version`` and its
+``benchhand-kernel`` pin to the release version, and each of the lock's placeholder pins of benchhand's own
+distributions (``KERNEL_PINS``) to that version, keeping the empty file's sha256; an installed host takes each of
+those wheels from the release's wheelhouse, checked against its ``SHA256SUMS`` (lead ruling of 2026-12-23,
+bhn-qhi2r; ``benchhand_core.freecad.workspace``, ``INSTALLED_PROVIDERS``).
+
 Before it writes anything, ``stamp`` refuses a lock whose bytes don't hash to the sha256 the manifest's
 ``[environment.lock]`` declares, so a changed lock is never blessed with a new digest. It writes each stamped lock
 and its manifest only while both still hold the text it read before it built the wheels, so an edit made in between
@@ -93,6 +100,13 @@ OWN_PROVIDERS = (
     OwnProvider("topopt-scikit", "benchhand-topopt-scikit", Path("providers/topopt-scikit")),
 )
 """Each built-in provider the stamp pins in its lock with the wheel of its own folder and the two it needs."""
+KERNEL_MANIFESTS = Path("providers/kernel/manifests")
+"""The folder of the kernel providers' manifests, whose locks are under ``locks/`` beside them."""
+KERNEL_PROVIDERS = ("kernel-build123d", "kernel-cadquery")
+KERNEL_PINS = ("benchhand-contracts", "benchhand-kernel", "benchhand-provider", "benchhand-sdk")
+"""benchhand's own distributions each kernel lock pins at the placeholder, as ``kernel_env.locks`` names them."""
+UNPUBLISHED_SHA256 = hashlib.sha256(b"").hexdigest()
+"""The sha256 of a placeholder pin, the empty file's: no wheel has it."""
 _LOCK_PIN = re.compile(
     r"^(?P<name>[a-z][a-z0-9-]*)==(?P<version>\S+) --hash=sha256:(?P<sha256>[0-9a-f]{64})$", re.M
 )
@@ -162,6 +176,9 @@ def stamp(root: Path, version: str, *, wheel_sha256: WheelSha256 | None = None) 
         builtin_dir = _own_builtin(root, provider)
         declared_lock_sha256(builtin_dir, OWN_LOCK_FILE, provider.name)
         own_lock_lines(_read(builtin_dir / OWN_LOCK_FILE), provider, own_version(root, provider), PLACEHOLDER)
+    kernels = [name for name in KERNEL_PROVIDERS if (root / KERNEL_MANIFESTS / f"{name}.toml").is_file()]
+    for name in kernels:
+        texts.update(stamp_kernel(root / KERNEL_MANIFESTS, name, version))
     for path, text in texts.items():  # every file is checked before any is written
         path.write_text(text, encoding="utf-8")
     written = list(texts)
@@ -175,6 +192,39 @@ def stamp(root: Path, version: str, *, wheel_sha256: WheelSha256 | None = None) 
     return written
 
 
+def stamp_kernel(folder: Path, name: str, version: str) -> dict[Path, str]:
+    """The stamped text of the kernel manifest ``name`` in ``folder`` and of its lock, by path: the manifest's
+    ``version`` and ``benchhand-kernel`` pin at `version` and its lock sha256 the stamped lock's; the lock's one pin
+    of each of ``KERNEL_PINS``, ``<name>==0.0.0 --hash=sha256:<the empty file's>``, at `version` with that sha256.
+    Refuses a lock that doesn't hash to the manifest's sha256 and a manifest or lock that isn't at the placeholder."""
+    manifest = folder / f"{name}.toml"
+    before = _read(manifest)
+    declared = tomllib.loads(before).get("environment", {})
+    if declared.get("lock", {}).get("path") != f"locks/{name}.txt":
+        raise ValueError(f"the {name} manifest's lock path isn't locks/{name}.txt")
+    lock = folder / "locks" / f"{name}.txt"
+    old = hashlib.sha256(lock.read_bytes()).hexdigest()
+    if old != declared["lock"].get("sha256"):
+        raise ValueError(f"the {name} lock doesn't hash to its manifest's sha256; nothing was stamped")
+    text = _read(lock)
+    for pin in KERNEL_PINS:
+        text, count = re.subn(
+            rf"^{re.escape(pin)}=={re.escape(PLACEHOLDER)} --hash=sha256:{UNPUBLISHED_SHA256}$",
+            f"{pin}=={version} --hash=sha256:{UNPUBLISHED_SHA256}",
+            text,
+            flags=re.M,
+        )
+        if count != 1:
+            raise ValueError(f"the {name} lock doesn't pin {pin} once at the placeholder {PLACEHOLDER}")
+    stamped = stamp_manifest_version(before, version, name)
+    pinned = f'"benchhand-kernel=={PLACEHOLDER}"'
+    if declared.get("dependencies", []).count(pinned.strip('"')) != 1 or stamped.count(pinned) != 1:
+        raise ValueError(f"the {name} manifest doesn't pin benchhand-kernel once at {PLACEHOLDER}")
+    stamped = stamped.replace(pinned, f'"benchhand-kernel=={version}"')
+    stamped = set_lock_sha256(stamped, old, hashlib.sha256(text.encode()).hexdigest())
+    return {manifest: stamped, lock: text}
+
+
 def _own_builtin(root: Path, provider: OwnProvider) -> Path:
     return root / CORE_SOURCE / provider.builtin
 
@@ -183,16 +233,16 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def stamp_manifest_version(text: str, version: str) -> str:
-    """The FreeCAD manifest `text` with its version set to `version`, as its provider project's is."""
+def stamp_manifest_version(text: str, version: str, what: str = "FreeCAD") -> str:
+    """The ``what`` manifest `text` with its version set to `version`, as its provider project's is."""
     found = tomllib.loads(text).get("version")
     if found != PLACEHOLDER:
-        raise ValueError(f"the FreeCAD manifest's version is {found!r}, not {PLACEHOLDER!r}")
+        raise ValueError(f"the {what} manifest's version is {found!r}, not {PLACEHOLDER!r}")
     stamped = re.sub(
         rf'^version = "{re.escape(PLACEHOLDER)}"$', f'version = "{version}"', text, count=1, flags=re.M
     )
     if tomllib.loads(stamped).get("version") != version:
-        raise ValueError(f"the stamped FreeCAD manifest doesn't read back as {version}")
+        raise ValueError(f"the stamped {what} manifest doesn't read back as {version}")
     return stamped
 
 

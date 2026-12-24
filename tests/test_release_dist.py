@@ -26,6 +26,8 @@ from release_gate.dist import (
     FLATMAT,
     FREECAD_BUILTIN,
     FREECAD_PINS,
+    KERNEL_MANIFESTS,
+    KERNEL_PROVIDERS,
     OWN_PROVIDERS,
     OwnProvider,
     check_dist,
@@ -179,6 +181,8 @@ def _copy_workspace(target: Path, *, sources: bool = False) -> None:
         for provider in OWN_PROVIDERS:
             builtin = CORE_SOURCE / provider.builtin
             files += [builtin / "benchhand-provider.toml", builtin / "requirements.txt"]
+        for kernel in KERNEL_PROVIDERS:
+            files += [KERNEL_MANIFESTS / f"{kernel}.toml", KERNEL_MANIFESTS / "locks" / f"{kernel}.txt"]
     for name in files:
         (target / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / name, target / name)
@@ -245,6 +249,69 @@ def test_the_own_providers_pin_benchhands_distributions_at_these_versions() -> N
         ),
         "topopt-scikit": (("benchhand-contracts", "benchhand-provider", "benchhand-topopt-scikit"), "1.0.0"),
     }
+
+
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+
+
+@pytest.mark.parametrize("kernel", KERNEL_PROVIDERS)
+def test_stamping_pins_each_kernel_manifest_at_the_release_and_keeps_its_locks_placeholder_hashes(
+    tmp_path: Path, kernel: str
+) -> None:
+    """FR-063 and the lead ruling of 2026-12-23 (bhn-qhi2r): the manifest and its lock ship in the benchhand-kernel
+    wheel, so the lock pins benchhand's own four at the release version with the empty file's sha256, and every other
+    pin stays as it is."""
+    _copy_workspace(tmp_path)
+    original = (ROOT / KERNEL_MANIFESTS / "locks" / f"{kernel}.txt").read_text(encoding="utf-8")
+    written = stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    manifest = tomllib.loads((tmp_path / KERNEL_MANIFESTS / f"{kernel}.toml").read_text(encoding="utf-8"))
+    lock = (tmp_path / KERNEL_MANIFESTS / "locks" / f"{kernel}.txt").read_text(encoding="utf-8")
+    assert manifest["version"] == "0.3.0rc1"
+    assert [pin for pin in manifest["environment"]["dependencies"] if pin.startswith("benchhand")] == [
+        "benchhand-kernel==0.3.0rc1"
+    ]
+    assert manifest["environment"]["lock"]["sha256"] == hashlib.sha256(lock.encode()).hexdigest()
+    assert [line for line in lock.splitlines() if line.startswith("benchhand-")] == [
+        f"benchhand-contracts==0.3.0rc1 --hash=sha256:{EMPTY_SHA256}",
+        f"benchhand-kernel==0.3.0rc1 --hash=sha256:{EMPTY_SHA256}",
+        f"benchhand-provider==0.3.0rc1 --hash=sha256:{EMPTY_SHA256}",
+        f"benchhand-sdk==0.3.0rc1 --hash=sha256:{EMPTY_SHA256}",
+    ]
+    assert lock.replace("==0.3.0rc1 --hash", "==0.0.0 --hash") == original
+    assert {KERNEL_MANIFESTS / f"{kernel}.toml", KERNEL_MANIFESTS / "locks" / f"{kernel}.txt"} <= {
+        path.relative_to(tmp_path) for path in written
+    }
+
+
+def test_stamping_refuses_a_kernel_lock_that_no_longer_hashes_to_its_manifests_sha256_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    _copy_workspace(tmp_path)
+    lock = tmp_path / KERNEL_MANIFESTS / "locks" / "kernel-cadquery.txt"
+    lock.write_text(lock.read_text(encoding="utf-8").replace("cadquery==2.8.0", "cadquery==2.8.1", 1))
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    with pytest.raises(ValueError, match="the kernel-cadquery lock doesn't hash to its manifest's sha256"):
+        stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+def test_stamping_refuses_a_kernel_lock_without_a_placeholder_pin_and_writes_nothing(tmp_path: Path) -> None:
+    _copy_workspace(tmp_path)
+    lock = tmp_path / KERNEL_MANIFESTS / "locks" / "kernel-build123d.txt"
+    manifest = tmp_path / KERNEL_MANIFESTS / "kernel-build123d.toml"
+    text = lock.read_text(encoding="utf-8").replace(
+        f"benchhand-sdk==0.0.0 --hash=sha256:{EMPTY_SHA256}\n", ""
+    )
+    lock.write_text(text, encoding="utf-8")
+    old = tomllib.loads(manifest.read_text(encoding="utf-8"))["environment"]["lock"]["sha256"]
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(old, hashlib.sha256(text.encode()).hexdigest()),
+        encoding="utf-8",
+    )
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    with pytest.raises(ValueError, match="doesn't pin benchhand-sdk once at the placeholder 0.0.0"):
+        stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
 
 
 def test_stamping_refuses_a_sheet_flatmat_lock_that_no_longer_hashes_to_its_manifests_sha256_and_writes_nothing(
