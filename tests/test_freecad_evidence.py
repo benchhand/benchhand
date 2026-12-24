@@ -76,6 +76,32 @@ SOLVER = [
     ),
 ]
 """The bundle's solver cases, by name as pytest's JUnit report gives each, with its parameter."""
+MESH_MODULE = "test_mesh_gmsh"
+WITNESS_CASE = "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output"
+MESH = [
+    (
+        MESH_MODULE,
+        "test_the_fea_beam_meshes_at_each_of_the_five_levels_and_each_level_has_more_nodes_than_the_last",
+    ),
+    (
+        MESH_MODULE,
+        "test_fixed_and_the_force_resolve_to_the_two_end_faces_and_each_holds_every_node_of_its_face",
+    ),
+    (
+        MESH_MODULE,
+        "test_two_runs_give_the_same_counts_groups_and_quality_and_each_map_names_its_mesh_s_digest",
+    ),
+    (MESH_MODULE, "test_a_step_gmsh_can_t_read_is_fea_mesh_failed"),
+    (MESH_MODULE, f"{WITNESS_CASE}[off-the-end-face]"),
+    (MESH_MODULE, f"{WITNESS_CASE}[on-the-end-face-s-edge]"),
+    (
+        MESH_MODULE,
+        "test_a_load_witness_left_from_an_earlier_step_on_a_face_with_another_normal_is_fea_feature_unknown",
+    ),
+    (MESH_MODULE, "test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face"),
+]
+"""``solver/mesh`` with the bundle's gmsh, from the solver provider's own report."""
+GREEN = ("install=success", "tests=success", "mesh=success")
 PASSED = report(REQUIRED)
 SKIPPED = report(REQUIRED, skipped=tuple(name for _, name in REQUIRED[:5]))
 
@@ -90,15 +116,27 @@ def repository(root: Path, files: dict[str, bytes]) -> Path:
     return root
 
 
-def run(tmp_path: Path, junit: str | None, *steps: str) -> tuple[int, dict[str, object]]:
-    """The tool run on this checkout for this machine's platform, with a JUnit report of ``junit`` (none for None)."""
+def run(tmp_path: Path, junit: str | list[str | None] | None, *steps: str) -> tuple[int, dict[str, object]]:
+    """The tool run on this checkout for this machine's platform, with a JUnit report of ``junit``, or one of each
+    of a list of them (none for None)."""
     platform = freecad_evidence.this_platform()
     assert platform is not None
-    report = tmp_path / "junit.xml"
-    if junit is not None:
-        report.write_text(junit)
+    given: list[str | None] = [junit] if isinstance(junit, str) else junit or [None]
+    reports = []
+    for index, body in enumerate(given):
+        reports.append(tmp_path / f"junit-{index}.xml")
+        if body is not None:
+            reports[-1].write_text(body)
     out = tmp_path / "evidence.json"
-    argv = ["--version", "1.1.4", "--platform", platform, "--junit", str(report), "--out", str(out)]
+    argv = [
+        "--version",
+        "1.1.4",
+        "--platform",
+        platform,
+        *(f"--junit={each}" for each in reports),
+        "--out",
+        str(out),
+    ]
     code = freecad_evidence.main([*argv, *(f"--step={step}" for step in steps)])
     return code, json.loads(out.read_text())
 
@@ -128,7 +166,7 @@ def test_paths_that_hold_no_tracked_file_are_refused(tmp_path: Path) -> None:
 def test_a_leg_whose_steps_succeeded_and_whose_tests_all_passed_is_a_pass_keyed_by_four_inputs(
     tmp_path: Path,
 ) -> None:
-    code, evidence = run(tmp_path, PASSED, "install=success", "tests=success")
+    code, evidence = run(tmp_path, PASSED, *GREEN)
 
     platform = freecad_evidence.this_platform()
     entry = shipped().find("1.1.4")
@@ -146,7 +184,7 @@ def test_a_leg_whose_steps_succeeded_and_whose_tests_all_passed_is_a_pass_keyed_
 
 
 def test_skipped_tests_are_no_evidence(tmp_path: Path) -> None:
-    code, evidence = run(tmp_path, SKIPPED, "install=success", "tests=success")
+    code, evidence = run(tmp_path, SKIPPED, *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         f"the tests ran {len(REQUIRED)} with 0 failed, 0 errors and 5 skipped; a pass needs at least one, all passed "
@@ -156,10 +194,11 @@ def test_skipped_tests_are_no_evidence(tmp_path: Path) -> None:
 
 
 def test_a_failed_install_and_no_junit_report_fail_the_leg(tmp_path: Path) -> None:
-    code, evidence = run(tmp_path, None, "install=failure", "tests=skipped")
+    code, evidence = run(tmp_path, None, "install=failure", "tests=skipped", "mesh=skipped")
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         "the step install gave failure",
+        "the step mesh gave skipped",
         "the step tests gave skipped",
         "the tests wrote no JUnit report",
     ]
@@ -174,32 +213,55 @@ def test_the_required_cases_are_the_base_checks_the_export_and_read_back_and_the
         ("test_document_export_freecad", EXPORT),
         ("test_release_freecad", CANDIDATE),
     ]
-    assert REQUIRED[7:] == SOLVER
+    assert REQUIRED[7:] == [*SOLVER, *MESH]
 
 
 def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> None:
-    """The seven cases of FreeCAD and the provider, all passed, with both steps a success: no evidence that the
+    """The seven cases of FreeCAD and the provider, all passed, with every step a success: no evidence that the
     bundle's gmsh and ccx start, so no pass."""
-    code, evidence = run(tmp_path, report(REQUIRED[:7]), "install=success", "tests=success")
+    code, evidence = run(tmp_path, report(REQUIRED[:7]), *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
-        f"the required case {module}::{name} is not in the report" for module, name in SOLVER
+        f"the required case {module}::{name} is not in the report" for module, name in [*SOLVER, *MESH]
     ]
 
 
-@pytest.mark.parametrize("missing", SOLVER, ids=lambda case: case[1])
+def test_a_leg_with_the_mesh_cases_in_their_own_report_is_a_pass(tmp_path: Path) -> None:
+    """The workflow's two reports: the root workspace's, and the solver provider's ``solver/mesh`` one."""
+    code, evidence = run(tmp_path, [report(REQUIRED[: -len(MESH)]), report(MESH)], *GREEN)
+    assert (code, evidence["result"], evidence["reasons"]) == (0, "pass", [])
+    assert evidence["tests"] == {"total": len(REQUIRED), "failures": 0, "errors": 0, "skipped": 0}
+
+
+def test_a_leg_whose_mesh_cases_all_skipped_or_whose_mesh_report_is_missing_is_not_qualified(
+    tmp_path: Path,
+) -> None:
+    """The review's gap (PR #1185, round 1): a mesh step whose every case skipped, as it does without a gmsh, left a
+    passing record, since its outcome and its report weren't evidence."""
+    skipped = report(MESH, skipped=tuple(name for _, name in MESH))
+    code, evidence = run(tmp_path, [report(REQUIRED[: -len(MESH)]), skipped], *GREEN)
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == [
+        f"the tests ran {len(REQUIRED)} with 0 failed, 0 errors and {len(MESH)} skipped; a pass needs at least one, "
+        "all passed and none skipped",
+        *(f"the required case {module}::{name} skipped" for module, name in MESH),
+    ]
+    (tmp_path / "none").mkdir()
+    code, evidence = run(tmp_path / "none", [report(REQUIRED[: -len(MESH)]), None], *GREEN)
+    assert (code, evidence["reasons"]) == (1, ["the tests wrote no JUnit report"])
+
+
+@pytest.mark.parametrize("missing", [*SOLVER, *MESH], ids=lambda case: case[1])
 def test_a_green_leg_without_any_one_solver_case_is_not_qualified(
     tmp_path: Path, missing: tuple[str, str]
 ) -> None:
-    code, evidence = run(
-        tmp_path, report([case for case in REQUIRED if case != missing]), "install=success", "tests=success"
-    )
+    code, evidence = run(tmp_path, report([case for case in REQUIRED if case != missing]), *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [f"the required case {missing[0]}::{missing[1]} is not in the report"]
 
 
 def test_a_missing_install_outcome_fails_the_leg(tmp_path: Path) -> None:
-    code, evidence = run(tmp_path, PASSED, "tests=success")
+    code, evidence = run(tmp_path, PASSED, "tests=success", "mesh=success")
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == ["the step install was not given"]
 
@@ -207,12 +269,16 @@ def test_a_missing_install_outcome_fails_the_leg(tmp_path: Path) -> None:
 def test_no_step_outcome_fails_the_leg_for_each_missing_step(tmp_path: Path) -> None:
     code, evidence = run(tmp_path, PASSED)
     assert (code, evidence["result"]) == (1, "fail")
-    assert evidence["reasons"] == ["the step install was not given", "the step tests was not given"]
+    assert evidence["reasons"] == [
+        "the step install was not given",
+        "the step tests was not given",
+        "the step mesh was not given",
+    ]
 
 
 def test_a_green_run_without_the_host_export_and_read_back_fails_the_leg(tmp_path: Path) -> None:
     base_only = report([case for case in REQUIRED if case[1] != EXPORT])
-    code, evidence = run(tmp_path, base_only, "install=success", "tests=success")
+    code, evidence = run(tmp_path, base_only, *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         f"the required case test_document_export_freecad::{EXPORT} is not in the report"
@@ -223,7 +289,7 @@ def test_a_green_run_without_the_installed_candidates_export_fails_the_leg(tmp_p
     """The checkout's export passes and the candidate's doesn't run: no evidence that an installed release builds
     the FreeCAD environment from its own wheels, so no pass."""
     without = report([case for case in REQUIRED if case[1] != CANDIDATE])
-    code, evidence = run(tmp_path, without, "install=success", "tests=success")
+    code, evidence = run(tmp_path, without, *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         f"the required case test_release_freecad::{CANDIDATE} is not in the report"
@@ -232,12 +298,12 @@ def test_a_green_run_without_the_installed_candidates_export_fails_the_leg(tmp_p
 
 def test_a_green_run_of_other_tests_fails_the_leg_for_every_required_case(tmp_path: Path) -> None:
     other = report([("test_other", "test_one")] * 5)
-    code, evidence = run(tmp_path, other, "install=success", "tests=success")
+    code, evidence = run(tmp_path, other, *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert len(evidence["reasons"]) == len(REQUIRED)  # type: ignore[arg-type]
 
 
 def test_a_required_case_that_failed_fails_the_leg(tmp_path: Path) -> None:
-    code, evidence = run(tmp_path, report(REQUIRED, failed=(EXPORT,)), "install=success", "tests=success")
+    code, evidence = run(tmp_path, report(REQUIRED, failed=(EXPORT,)), *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert f"the required case test_document_export_freecad::{EXPORT} failed" in evidence["reasons"]  # type: ignore[operator]

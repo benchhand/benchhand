@@ -48,8 +48,15 @@ model SolverVec3 is float64[];
 /**
  * What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The
  * host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap`
- * that isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no
- * `output`, as `fea.feature_unknown`.
+ * that isn't a plain path beneath the request's `outDir`. The provider refuses with `invalid-params`, before it
+ * writes anything, a `mesh` and `groupMap` that name one file, and either of them that names `step` or `features`,
+ * each compared by what it names on disk, not by its spelling, and it meshes one copy of `step` that it reads once.
+ * A feature with a witness point on no face of the STEP, on more than one, or on one face whose outward normal there
+ * isn't the patch's normal, resolves to no face, and is a `fail` with no `output`, as `fea.feature_unknown`. A
+ * mesh that gmsh refuses is a `fail` with no `output`, as `fea.mesh_failed`, and so is a mesh where no volume
+ * element has a face on the faces of a `loaded` group, as `fea.load_unapplied`: its force would reach no node of
+ * the volume. Each such `fail` is the hook's, never a check's: the `fea.strength` and `fea.stiffness` results of the
+ * load case are `unknown` with the same code and no `measured`.
  */
 model SolverMeshInput {
   /** The design space's solid, as a STEP */
@@ -112,6 +119,26 @@ model SolverMeshOutput {
   @minItems(1)
   @maxItems(64)
   groups: SolverGroupCount[];
+
+  /** The shape of the volume elements. Two runs of one request on one gmsh give the same counts, groups and quality */
+  quality?: SolverMeshQuality;
+}
+
+/**
+ * The shape quality of a mesh's volume elements, by the mean ratio of each element's four corner nodes:
+ * 12 (3 V)^(2/3) over the sum of the squares of its six edges. It is 1 for a regular tetrahedron and falls toward 0
+ * as the element flattens.
+ */
+model SolverMeshQuality {
+  /** The lowest mean ratio of any volume element */
+  @minValue(0)
+  @maxValue(1)
+  worst: float64;
+
+  /** The mean of the elements' mean ratios */
+  @minValue(0)
+  @maxValue(1)
+  mean: float64;
 }
 
 /** How many nodes and volume elements one group holds */
@@ -184,8 +211,11 @@ model SolverGroup {
       #{ id: 1, nodes: 25, elements: 32 },
       #{ id: 2, nodes: 25, elements: 32 }
     ],
+    quality: #{ worst: 0.41, mean: 0.83 },
   }
 );
+
+@@example(SolverMeshQuality, #{ worst: 0.41, mean: 0.83 });
 
 @@example(
   SolverGroup,

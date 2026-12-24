@@ -344,6 +344,7 @@ HANDOFF_BODIES = [
     "SolverMeshInput",
     "SolverGroupCount",
     "SolverMeshOutput",
+    "SolverMeshQuality",
     "SolverGroup",
     "SolverGroupMap",
     "SolverElasticMaterial",

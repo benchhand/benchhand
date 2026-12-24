@@ -129,6 +129,15 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The solver-calculix provider's fea-beam fixture (providers/solver-calculix/tests/fixtures/fea-beam/): BEAM-0001 of
+# tests/fixtures/fea-beam as CadQuery builds it, its STEP and the features.json the kernel writes beside it. Neither
+# file takes a header.
+[[annotations]]
+path = "providers/solver-calculix/tests/fixtures/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
 # The showcase assets: images, a GIF and drawing PDFs copied from a design's record for the docs site
 # (site/src/content/docs/showcases/). They cannot carry a comment. Add each showcase's folder here with its licence.
 [[annotations]]

@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.9.0",
+  "x-version": "2.10.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -8062,7 +8062,7 @@
       "minItems": 3
     },
     "SolverMeshInput": {
-      "description": "What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The\nhost checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap`\nthat isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no\n`output`, as `fea.feature_unknown`.",
+      "description": "What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The\nhost checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap`\nthat isn't a plain path beneath the request's `outDir`. The provider refuses with `invalid-params`, before it\nwrites anything, a `mesh` and `groupMap` that name one file, and either of them that names `step` or `features`,\neach compared by what it names on disk, not by its spelling, and it meshes one copy of `step` that it reads once.\nA feature with a witness point on no face of the STEP, on more than one, or on one face whose outward normal there\nisn't the patch's normal, resolves to no face, and is a `fail` with no `output`, as `fea.feature_unknown`. A\nmesh that gmsh refuses is a `fail` with no `output`, as `fea.mesh_failed`, and so is a mesh where no volume\nelement has a face on the faces of a `loaded` group, as `fea.load_unapplied`: its force would reach no node of\nthe volume. Each such `fail` is the hook's, never a check's: the `fea.strength` and `fea.stiffness` results of the\nload case are `unknown` with the same code and no `measured`.",
       "type": "object",
       "properties": {
         "step": {
@@ -8196,6 +8196,10 @@
           },
           "maxItems": 64,
           "minItems": 1
+        },
+        "quality": {
+          "description": "The shape of the volume elements. Two runs of one request on one gmsh give the same counts, groups and quality",
+          "$ref": "#/$defs/SolverMeshQuality"
         }
       },
       "required": [
@@ -8223,7 +8227,40 @@
               "nodes": 25,
               "elements": 32
             }
-          ]
+          ],
+          "quality": {
+            "worst": 0.41,
+            "mean": 0.83
+          }
+        }
+      ]
+    },
+    "SolverMeshQuality": {
+      "description": "The shape quality of a mesh's volume elements, by the mean ratio of each element's four corner nodes:\n12 (3 V)^(2/3) over the sum of the squares of its six edges. It is 1 for a regular tetrahedron and falls toward 0\nas the element flattens.",
+      "type": "object",
+      "properties": {
+        "worst": {
+          "description": "The lowest mean ratio of any volume element",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "mean": {
+          "description": "The mean of the elements' mean ratios",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "worst",
+        "mean"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "worst": 0.41,
+          "mean": 0.83
         }
       ]
     },
