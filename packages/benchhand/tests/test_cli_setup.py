@@ -584,16 +584,16 @@ def test_the_stamp_names_the_managed_files_the_storage_plan_compared(
 
 
 @pytest.fixture
-def host_without_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def host_without_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A ``PATH`` of one empty absolute folder, so no ``uv`` is found, as on a host that never installed it."""
     empty = tmp_path / "bin-without-uv"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
-    return empty
 
 
+@pytest.mark.usefixtures("host_without_uv")
 def test_setup_without_consent_on_a_host_without_uv_shows_one_manual_uv_install_step(
-    project: Path, make_edge: MakeEdge, host_without_uv: Path
+    project: Path, make_edge: MakeEdge
 ) -> None:
     """The installed command, over the installed step sources and no double, as bhn-tkym wired it (#1149, P0 2)."""
     result = run(make_edge, ["setup", "--json"])
@@ -610,9 +610,8 @@ def test_setup_without_consent_on_a_host_without_uv_shows_one_manual_uv_install_
     ]
 
 
-def test_the_uv_install_step_gives_installation_guidance(
-    project: Path, make_edge: MakeEdge, host_without_uv: Path
-) -> None:
+@pytest.mark.usefixtures("host_without_uv")
+def test_the_uv_install_step_gives_installation_guidance(project: Path, make_edge: MakeEdge) -> None:
     result = run(make_edge, ["setup", "--json"])
 
     [step] = [s for s in json.loads(result.stdout)["payload"]["steps"] if s["id"] == env_steps.UV_STEP]
@@ -622,8 +621,9 @@ def test_the_uv_install_step_gives_installation_guidance(
     )
 
 
+@pytest.mark.usefixtures("host_without_uv")
 def test_setup_on_a_host_without_uv_writes_nothing_and_raises_no_traceback(
-    project: Path, make_edge: MakeEdge, host_without_uv: Path, tmp_path: Path
+    project: Path, make_edge: MakeEdge, tmp_path: Path
 ) -> None:
     before = snapshot(tmp_path)
 
