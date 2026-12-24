@@ -27,6 +27,7 @@ CODES: Mapping[str, str] = {
     "build.path_refused": "a job's .benchhand or tmp folder is a link, its directory was replaced, a tree entry names no file of its folder, a model is outside its part's folder or the source passes the job's bounds, so nothing is written through it",
     "build.recipe_invalid": "a version's [build.inputs] can't be recorded in a build's receipt, such as more inputs than a recipe holds, so no job is made",
     "build.request_invalid": "a part's request passes the kernel protocol's bounds, such as its count of parameters, so the part isn't sent",
+    "build.source_changed": "a staged assembly file of a build job's source is gone, new or other than the bytes the build read with its record, so no assemble stage is sent and the build gets no receipt",
     "build.version_unknown": "a build names a version this project's named saves didn't write, so no job is made",
     "kernel.agreement_unknown": "the check of a part's GLB against its STEP read-back couldn't judge it, so the part passed with agreement unknown",
     "kernel.assembly_failed": "a model's product or scene file couldn't be written, or doesn't read back as its tree, so the assemble request wrote nothing",

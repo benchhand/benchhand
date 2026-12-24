@@ -620,3 +620,97 @@ def test_an_assembly_that_places_no_part_fails_the_build_with_a_named_finding(tm
     assert [finding.code for finding in done.errors] == ["build.assembly_incomplete"]
     assert (done.failed, done.assembly) == (True, "not_run")
     assert not (done.job.folder / "receipt.json").exists()
+
+
+# ---- bhn-excga (PR #1171 final review): writes inside the job folder while the assemble stage runs ---------------
+
+
+def test_a_file_written_at_an_assemble_destination_after_its_folder_is_made_is_refused_at_dispatch(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file lands at assemble/models/assembly/product.glb after the stage's folder was made new and before its
+    request is sent. The build refuses the stage with build.path_refused: no request, the file keeps its bytes, the
+    assembly is not_run and there is no receipt."""
+    project, version, _ = lamp
+    request = build_job.assemble_request
+
+    def then_write(tree: Any, geometry: Any, out_dir: Path) -> Any:
+        (out_dir / "models" / "assembly" / "product.glb").write_bytes(b"copied in first\n")
+        return request(tree, geometry, out_dir)
+
+    monkeypatch.setattr(build_job, "assemble_request", then_write)
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    assert kernel.assembles == []
+    assert [finding.code for finding in done.errors] == ["build.path_refused"]
+    assert (done.failed, done.assembly) == (True, "not_run")
+    assert (done.job.folder / "assemble/models/assembly/product.glb").read_bytes() == b"copied in first\n"
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+@dataclass
+class _RemovingAfterParts(FakeKernel):
+    """A kernel that removes ``gone``, a file of the job's staged source, once it answered the parts stage."""
+
+    gone: str = ""
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        parts = super().build_parts(kernel, out_dir, stage)
+        (out_dir.parent.parent / "source" / self.gone).unlink()
+        return parts
+
+
+def test_an_assembly_file_gone_from_the_staged_source_after_the_parts_fails_the_build(tmp_path: Path) -> None:
+    """The lamp's assembly is split into assembly/lamp.toml, which the build read with its record. The file is gone
+    from the job's source once the parts built: the build still owes an assembly, so it sends no assemble stage and
+    fails with build.source_changed, never a parts-only success with a receipt."""
+    project = world(tmp_path, lamp=True)
+    (project.folder / "assembly").mkdir()
+    (project.folder / "assembly.toml").rename(project.folder / "assembly" / "lamp.toml")
+    version = saved(project.save("the lamp, its assembly split")).version
+    kernel = _RemovingAfterParts(gone="assembly/lamp.toml")
+
+    done = _built(project, version, kernel)
+
+    assert kernel.assembles == []
+    assert [row["state"] for row in done.rows] == ["built"] * len(LAMP_PARTS)
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.source_changed", "source/assembly/lamp.toml")
+    ]
+    assert (done.failed, done.assembly) == (True, "not_run")
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def test_a_scene_file_removed_after_the_measurement_of_a_build_with_a_failed_part_withdraws_the_assembly_s_credit(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The assembly built, then LMP-0001's STEP is replaced before the measurement, so the part fails and no
+    receipt is due; the scene STEP is removed once checks.json is published. The build rechecks the assembly's files
+    anyway: the assembly is not_run in the payload, with build.output_changed after the part's error."""
+    project, version, _ = lamp
+    measured, publish = build_job._measured, build_job.publish_in_job
+
+    def damaged(job: Any, plan: Any) -> Any:
+        (job.folder / "step" / "LMP-0001.step").write_bytes(b"other bytes, not the ones the kernel gave\n")
+        return measured(job, plan)
+
+    def then_remove(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            (job.folder / SCENE_FILES[0]).unlink()
+        return published
+
+    monkeypatch.setattr(build_job, "_measured", damaged)
+    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
+
+    done = _built(project, version)
+
+    assert [row["state"] for row in done.rows if row["state"] != "built"] == ["failed"]
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.output_changed", "kernel"),
+        ("build.output_changed", SCENE_FILES[0]),
+    ]
+    assert (done.failed, done.assembly, done.payload()["assembly"]) == (True, "not_run", "not_run")
+    assert not (done.job.folder / "receipt.json").exists()

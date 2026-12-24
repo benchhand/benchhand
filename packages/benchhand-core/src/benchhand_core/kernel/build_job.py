@@ -30,13 +30,17 @@ bhn-ni4ib.8).
    version with an assembly, in ``assembly.toml`` or split into ``assembly/*.toml`` as its loader reads it, sends
    one ``assemble`` stage, in its own new folder ``assemble/``, made with nothing at its name before, with the
    assembly's product and scene trees (:func:`~benchhand_core.kernel.scene.load_scene`) and each leaf part's STEP
-   and GLB where its kernel wrote them, with the sha256 of the verified copies. The product STEP and GLB are
+   and GLB where its kernel wrote them, with the sha256 of the verified copies. Whether the version has an assembly
+   is decided from the assembly files the build read with its record, before any part ran; one gone or changed
+   since stops the build with ``build.source_changed``. A destination folder that holds any entry when the request
+   is due is refused with ``build.path_refused``, and nothing is sent. The product STEP and GLB are
    published as ``step/product.step`` and ``viewer/product.glb``; the scene files stay in the stage's folder, at
    ``assemble/models/assembly/scene.step`` and ``scene.glb``. A stage that fails, a reply whose coverage isn't
    ``pass`` or whose files aren't its verified artifacts, an assembly that places no part, a cancel before it, or
    any of the four files that isn't its verified bytes when measured or when the receipt is due stops the build
    with that error and no receipt, every part still ``built``. The payload's ``assembly`` is ``built`` only when
-   none of that happened. A build of some parts, or of a version with no assembly, sends none: its ``assembly`` is
+   none of that happened, whether or not a receipt is due: a build with a failed part rechecks the assembly's
+   files too before it gives the assembly credit. A build of some parts, or of a version with no assembly, sends none: its ``assembly`` is
    ``not_run``.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
    core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present``, matched
@@ -117,13 +121,15 @@ from benchhand_core.kernel.build_stage import (
     stage_outcome,
 )
 from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
+from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.kernel.scene import Refused as SceneRefused
-from benchhand_core.kernel.scene import load_scene
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.assembly import assembly_sources
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.job import (
+    SOURCE_DIR,
     Job,
+    empty_job_folder,
     make_new_job_folder,
     open_job,
     open_job_folder,
@@ -163,6 +169,7 @@ PART_UNKNOWN = "build.part_unknown"
 KERNEL_MISMATCH = "kernel.kernel_mismatch"
 OUTPUT_CHANGED = "build.output_changed"
 BUILD_CANCELLED = "build.cancelled"
+SOURCE_CHANGED = "build.source_changed"
 _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 """A part number, as the kernel protocol's ``KernelPartNumber`` has it."""
 _MESSAGE_MAX = 4000
@@ -178,6 +185,9 @@ class _Rows:
     inputs: Mapping[str, StagedFile]
     cancelled: Callable[[], bool]
     made: frozenset[str]
+    assembly_source: dict[str, bytes] | Finding
+    """The bytes of the staged ``assembly.toml`` and ``assembly/*.toml``, by path, as the build read them with its
+    record before any part ran, or the refusal of that read: they decide whether an assembly is sent."""
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)
     producers: dict[str, str] = field(default_factory=dict)
     steps: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -273,7 +283,8 @@ def build_version(opened: Opened, kernel: BuildKernel, call: BuildCall) -> Build
     planned = part_stages(job.source, inputs, job.folder / PLAN_OUT, parts=call.parts, make_folders=False)
     record, flow = _record(job.source)
     made = frozenset(pn for pn, _ in made_parts(record.parts))
-    built = _Rows(job, inputs, call.cancelled, made, findings=list(job.findings))
+    sources = assembly_sources(job.source)
+    built = _Rows(job, inputs, call.cancelled, made, sources, findings=list(job.findings))
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
     order = list(call.parts) if call.parts is not None else None
@@ -397,11 +408,11 @@ def _assemble(kernel: BuildKernel, built: _Rows, call: BuildCall) -> None:
     """The ``assemble`` stage (:mod:`~benchhand_core.kernel.assemble_stage`) of a build of every part that built
     them all, for a version with an assembly. A build of some parts, or one where a part didn't build, sends none
     and its assembly is ``not_run``; so is a version with no assembly file at all, ``assembly.toml`` or any
-    ``assembly/*.toml``, as the assembly's loader finds them."""
+    ``assembly/*.toml``, as the build read them with its record, before any part ran."""
     rows = built.rows.values()
     if call.parts is not None or not rows or any(row["state"] != "built" for row in rows):
         return
-    if assembly_sources(built.job.source) == {}:
+    if built.assembly_source == {}:
         return
     built.assembly_error = _assembly(kernel, built, call)
 
@@ -410,9 +421,9 @@ def _assembly(kernel: BuildKernel, built: _Rows, call: BuildCall) -> Finding | N
     """Send the stage and publish its product files: None once they are published, or the error that stopped it."""
     if call.cancelled():
         return _cancelled_before("its assembly")
-    loaded = load_scene(built.job.source, ASSEMBLY_MODEL)
-    if isinstance(loaded, SceneRefused):
-        return loaded.findings[0]
+    loaded = _staged_scene(built)
+    if isinstance(loaded, Finding):
+        return loaded
     for folder in (ASSEMBLE_OUT, f"{ASSEMBLE_OUT}/models", f"{ASSEMBLE_OUT}/models/{ASSEMBLY_MODEL}"):
         made = make_new_job_folder(built.job, folder)
         if isinstance(made, Finding):
@@ -421,8 +432,31 @@ def _assembly(kernel: BuildKernel, built: _Rows, call: BuildCall) -> Finding | N
     stage = assemble_request(loaded.tree, built.geometry, out_dir)
     if isinstance(stage, Finding):
         return stage
+    occupied = empty_job_folder(built.job, f"{ASSEMBLE_OUT}/models/{ASSEMBLY_MODEL}")
+    if occupied is not None:  # something wrote at a destination since the folder was made
+        return occupied
     reply = kernel.build_assemble(assembling_kernel(built.kernels), out_dir, stage)
     return _assembly_reply(call, (out_dir, stage), reply, built)
+
+
+def _staged_scene(built: _Rows) -> Built | Finding:
+    """The assembly's trees over the staged source, when its assembly files are still the bytes the build read with
+    its record; ``build.source_changed`` when one is gone, new or other, or the loader's first refusal."""
+    before, now = built.assembly_source, assembly_sources(built.job.source)
+    if before != now:
+        changed = _changed_sources(before, now)
+        path = f"{SOURCE_DIR}/{changed[0]}" if changed else SOURCE_DIR
+        message = f"{path} is gone or changed since the build read its record, so it sends no assemble stage"
+        return error(SOURCE_CHANGED, path, message, subject=PROJECT)
+    loaded = load_scene(built.job.source, ASSEMBLY_MODEL)
+    return loaded.findings[0] if isinstance(loaded, SceneRefused) else loaded
+
+
+def _changed_sources(before: Mapping[str, bytes] | Finding, now: Mapping[str, bytes] | Finding) -> list[str]:
+    """The paths whose bytes differ between two reads of the assembly's files, or none when either read failed."""
+    if isinstance(before, Finding) or isinstance(now, Finding):
+        return []
+    return sorted(path for path in {*before, *now} if before.get(path) != now.get(path))
 
 
 def _assembly_reply(
@@ -508,6 +542,10 @@ def _finish(
         ):
             built.assembly_error = stopped  # a file of the assembly changed before the receipt: no credit
             stopped = None
+    elif (
+        built.assembly_error is None
+    ):  # no receipt is due, so no recheck ran: the assembly's credit needs its own
+        built.assembly_error = _assembly_rechecked(job, measured, built)
     findings = [*built.findings, *_missing(matched.results)]
     rows = tuple(built.rows[pn] for pn in _ordered(built.rows, order))
     errors = _errors(built, order, stopped)
@@ -630,6 +668,27 @@ def _receipt(
         outputs=_outputs(outputs, built.producers),
     )
     return receipt if isinstance(receipt, Finding) else None
+
+
+def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
+    """``build.output_changed`` when a file of the ``assemble`` stage is no longer the file measured, removed or
+    replaced since, or the job's folder can't be opened again; None when each is, or when there is none."""
+    files = [each for each in measured if each.output.role in built.assembled]
+    if not files:
+        return None
+    root = open_job_folder(job)
+    if isinstance(root, Finding):
+        return root
+    try:
+        changed = changed_since(files, root)
+    finally:
+        os.close(root)
+    if not changed:
+        return None
+    message = (
+        f"{changed[0]} was removed or replaced after the build measured it, so the assembly has no credit"
+    )
+    return error(OUTPUT_CHANGED, changed[0], message[:_MESSAGE_MAX], subject=PROJECT)
 
 
 def _record(source: Path) -> tuple[Record, Any]:
