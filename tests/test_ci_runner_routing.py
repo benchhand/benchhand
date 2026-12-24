@@ -344,7 +344,7 @@ def test_the_browser_tests_run_in_a_job_of_their_own_and_install_chromium_on_eve
     assert not [step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/cache@")]
     installs = [run for run in runs if "playwright install" in run]
     assert installs, "the job installs no browser"
-    assert all("playwright install --with-deps chromium" in run for run in installs)
+    assert all("playwright install --with-deps --only-shell chromium" in run for run in installs)
 
 
 def test_the_lint_job_lints_the_ui_and_leaves_the_browser_tests_to_their_own_job() -> None:
