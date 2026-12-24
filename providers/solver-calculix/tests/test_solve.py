@@ -67,6 +67,7 @@ def test_a_solve_reads_back_the_largest_displacement_the_stress_outside_the_zone
         "reactionN": [0.0, 0.0, 10.0],
         "maxDisplacementMm": 2.0,
         "maxVonMisesMpa": 4.0,
+        "peakClearanceMm": 50.0,
         "nodesOutsideZone": 1,
     }
     assert solves(log) == [["-i", "job"]]
@@ -641,3 +642,13 @@ def test_a_zone_far_smaller_than_its_triangles_is_built_from_the_triangles_alone
     assert not zone.holds((30.0, 30.0, 0.0011))
     assert zone.holds((0.0009, 50.0, 50.0))
     assert not zone.holds((50.0, 50.0, 0.5))
+
+
+def test_a_peak_s_clearance_is_its_distance_to_the_nearest_triangle_less_that_triangle_s_bound() -> None:
+    """The clearance never exceeds the true distance to the surface: a flat triangle 3 mm away gives 3, and one
+    whose bound is 0.5 mm, 2 mm away, gives 1.5, the nearer of the two."""
+    flat = ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0))
+    curved = ((0.0, 0.0, 5.0), (10.0, 0.0, 5.0), (0.0, 10.0, 5.0))
+    assert Zone([(flat, 0.0)], 1.0).clearance((1.0, 1.0, 3.0)) == 3.0
+    assert Zone([(flat, 0.0), (curved, 0.5)], 1.0).clearance((1.0, 1.0, 3.0)) == 1.5
+    assert Zone([(flat, 0.0)], 1.0).clearance((1.0, 1.0, 0.0)) == 0.0

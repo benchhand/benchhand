@@ -15222,6 +15222,7 @@
           ],
           "maxDisplacementMm": 2.0023,
           "maxVonMisesMpa": 4.8004,
+          "peakClearanceMm": 20.01,
           "nodesOutsideZone": 44109
         },
         {
@@ -15290,6 +15291,7 @@
             ],
             "maxDisplacementMm": 2.0023,
             "maxVonMisesMpa": 4.8004,
+            "peakClearanceMm": 20.01,
             "nodesOutsideZone": 44109
           }
         },
@@ -15327,6 +15329,7 @@
             ],
             "maxDisplacementMm": 2.0023,
             "maxVonMisesMpa": 4.8004,
+            "peakClearanceMm": 20.01,
             "nodesOutsideZone": 44109,
             "x-conformance-unknown": true
           }
@@ -15365,6 +15368,7 @@
             ],
             "maxDisplacementMm": 2.0023,
             "maxVonMisesMpa": 4.8004,
+            "peakClearanceMm": 20.01,
             "nodesOutsideZone": 44109
           }
         },

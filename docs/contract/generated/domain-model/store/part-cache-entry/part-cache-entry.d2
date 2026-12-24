@@ -19,6 +19,7 @@ direction: right
     "findings": "finding[0..256]" { constraint: "req" }
     "made_by": "PartCacheMadeBy" { constraint: "req" }
     "at": "UtcTimestamp" { constraint: "req" }
+    "analyses": "analysis[0..64]"
   }
   "store_part_cache_entry__PartCacheOutput": {
     class: owned
@@ -49,6 +50,11 @@ direction: right
   label: "finding\n(common/finding)"
   link: "../../common/finding/finding.svg"
 }
+"stub__solver_analysis": {
+  class: stub
+  label: "analysis\n(solver/analysis)"
+  link: "../../solver/analysis/analysis.svg"
+}
 "stub__store_part_key": {
   class: stub
   label: "part-key\n(store/part-key)"
@@ -60,3 +66,4 @@ direction: right
 "aggregate__store_part_cache_entry"."store_part_cache_entry"."readback" -> "aggregate__store_part_cache_entry"."store_part_cache_entry__PartCacheReadback": "readback [1]" { class: composition }
 "aggregate__store_part_cache_entry"."store_part_cache_entry"."findings" -> "stub__common_finding": "findings [0..256]" { class: association }
 "aggregate__store_part_cache_entry"."store_part_cache_entry"."made_by" -> "aggregate__store_part_cache_entry"."store_part_cache_entry__PartCacheMadeBy": "made_by [1]" { class: composition }
+"aggregate__store_part_cache_entry"."store_part_cache_entry"."analyses" -> "stub__solver_analysis": "analyses [0..64]" { class: association }
