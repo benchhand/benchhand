@@ -64,16 +64,18 @@ names the project, this worktree records it in the folder, and its intent there 
 holds a copy of a project its own fresh id, through the one-path write, and records it in this worktree as a new
 project; the original's state, an interrupted restore included, is left alone. It takes the original project's lock
 first and then the new id's, always in that order, and under them it is ``project.pending_work`` while
-``<W>/intent`` or ``<W>/pending-save`` of the original exists and this worktree records the original in this folder
-or nowhere, and ``project.not_a_copy`` in the folder this worktree records the original in: only a copy gets a new
-id, so no folder is ever recorded under two ids. Folders are told apart by identity, device and inode once resolved,
-so a symlink left at the recorded path is the folder it points to, never another one that holds the project. The
-bytes the one-path write starts from must name the id the open read, else ``project.changed``. ``relocate`` moves
-``<W>/location`` to the folder by matching update, under the project's lock: it is ``project.pending_work`` while
-``<W>/intent`` or ``<W>/pending-save`` exists, before any ref changes, and ``project.moved`` while the recorded
-folder, another folder than this one, still holds a ``benchhand.toml`` with this id, a copy and not a move, or while
-it can't be told: a ``benchhand.toml`` there that can't be read as TOML, or a one-path write of that folder still
-pending. The move is published last: once the pending save is settled, under the same lock, the folder's own
+``<W>/intent`` or ``<W>/pending-save`` of the original exists, or a decision write a kill left in this folder with
+its reply in its plan, and this worktree records the original in this folder or nowhere, so such a reply is only
+ever stored under the original's id; and ``project.not_a_copy`` in the folder this worktree records the original in:
+only a copy gets a new id, so no folder is ever recorded under two ids. Folders are told apart by identity, device
+and inode once resolved, so a symlink left at the recorded path is the folder it points to, never another one that
+holds the project. The bytes the one-path write starts from must name the id the open read, else
+``project.changed``. ``relocate`` moves ``<W>/location`` to the folder by matching update, under the project's lock:
+it is ``project.pending_work`` while ``<W>/intent`` or ``<W>/pending-save`` exists, or a decision write's plan in the
+recorded folder, before any ref changes, and ``project.moved`` while the recorded folder, another folder than this
+one, still holds a ``benchhand.toml`` with this id, a copy and not a move, or while it can't be told: a
+``benchhand.toml`` there that can't be read as TOML, or a one-path write of that folder still pending. The move is
+published last: once the pending save is settled, under the same lock, the folder's own
 ``benchhand.toml`` is read again and must still name the project, and the location check must give the same answer,
 else ``project.changed``; a first open's new location is checked the same way."""
 
@@ -92,11 +94,13 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.project import store as stores
+from benchhand_core.project.decision_write import decision_recovery
 from benchhand_core.project.edit import set_key
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.onepath import (
     OnePathWrite,
     pending_paths,
+    pending_reply,
     recover_one_path_writes,
     sha256_of,
     write_one_path,
@@ -553,9 +557,11 @@ def _recover_owned(examined: _Examined, owner: str) -> tuple[_Examined, tuple[Fi
     with hold_existing_store_lock(store.common_dir, owner) as held:
         if held is None:
             return _pending_recovery(owner)
-        if (unreadable := _owned_unreadable(examined, store, owner)) is not None:
+        site = _owned_site(examined, store, owner)
+        if site is not None and (unreadable := _unreadable(site, interrupted(site))) is not None:
             return unreadable
-        recovered = recover_one_path_writes(examined.folder)
+        completion = None if site is None else decision_recovery(site)
+        recovered = recover_one_path_writes(examined.folder, completion=completion)
         if isinstance(recovered, Finding):
             return Refused(recovered)
         again = _examine(examined.folder)
@@ -583,15 +589,15 @@ def _recovering(store: Store, owner: str, examined: _Examined) -> _Examined:
     return replace(examined, project_id=owner, recovering=True)
 
 
-def _owned_unreadable(examined: _Examined, store: Store, owner: str) -> Refused | None:
-    """Before the recovery under the lock of project ``owner`` writes anything: an intent or a pending save of this
-    worktree's state of that project that this benchhand can't read refuses the open, as it does for a named
-    project, so no one-path write is replayed [C-40]."""
+def _owned_site(examined: _Examined, store: Store, owner: str) -> PlanSite | None:
+    """This worktree's site of project ``owner``, whose lock the recovery holds; None with no worktree id. Before
+    the recovery writes anything, an intent or a pending save of it that this benchhand can't read refuses the open,
+    as it does for a named project, so no one-path write is replayed [C-40]; and a decision write that a kill left
+    gets its result from its plan, as under a named project's lock (:func:`_locked_settings`) [C-17]."""
     worktree_id = stores.read_worktree_id(store)
     if not isinstance(worktree_id, str):
         return None
-    site = PlanSite(store, WorktreeState(owner, worktree_id), examined.folder, examined.project_path)
-    return _unreadable(site, interrupted(site))
+    return PlanSite(store, WorktreeState(owner, worktree_id), examined.folder, examined.project_path)
 
 
 def _checked(examined: _Examined, asked: _Asked) -> str | Refused | None:
@@ -622,8 +628,9 @@ def _checked(examined: _Examined, asked: _Asked) -> str | Refused | None:
 
 def _pending_work(site: PlanSite) -> bool:
     """Whether ``<W>/intent`` or ``<W>/pending-save`` of the site's state exists, one this benchhand can't read
-    included."""
-    return read_intent(site) is not None or read_pending(site) is not None
+    included, or the site's folder holds a decision write a kill left with its reply in its plan, which only a
+    recovery under this project's id may store (:func:`~benchhand_core.project.onepath.pending_reply`) [C-17]."""
+    return read_intent(site) is not None or read_pending(site) is not None or pending_reply(site.folder)
 
 
 def _enclosing(examined: _Examined, *, init: bool) -> Refused | None:
@@ -742,9 +749,11 @@ def _copy_refusal(store: Store, examined: _Examined) -> Refused | None:
         return None
     if _pending_work(site):
         message = (
-            f"an interrupted restore or named save of project {examined.project_id} is still pending, and no "
-            "other folder is known to hold the project, so this folder isn't given a new id and nothing was "
-            "written; finish it with --resume or --abort in the folder it names first"
+            f"an interrupted restore, named save or decision write of project {examined.project_id} is still "
+            "pending, and no other folder is known to hold the project, so this folder isn't given a new id and "
+            "nothing was written; finish it first under the project's own id: a restore or a named save with "
+            "--resume or --abort in the folder it names, a decision write by opening the project, moved back or "
+            "relocated here"
         )
         return Refused(_finding(PENDING_WORK, message))
     if seen.location is None:
@@ -829,10 +838,12 @@ def _locked_settings(examined: _Examined, site: PlanSite) -> tuple[_Examined, tu
     project that finished while this open waited for the lock can have changed it. A folder with no id was
     recovered under the right lock before (:func:`_recover_unnamed`). A project id other than the one locked is
     ``project.changed``; a folder whose id came from an interrupted plan (:func:`_recovering`) keeps it while the
-    file is still absent and the plan still names the folder."""
+    file is still absent and the plan still names the folder. A decision write that a kill left installed and
+    without its result gets the result from its plan
+    (:func:`~benchhand_core.project.decision_write.decision_recovery`) [C-17]."""
     recovered: list[Finding] = []
     if examined.project_id is not None:
-        found = recover_one_path_writes(examined.folder)
+        found = recover_one_path_writes(examined.folder, completion=decision_recovery(site))
         if isinstance(found, Finding):
             return Refused(found)
         recovered = found
@@ -913,9 +924,9 @@ def _relocate(
     original = store.workdir if recorded == ROOT_PATH else store.workdir / recorded
     if _pending_work(PlanSite(store, state, original, recorded)):
         message = (
-            f"an interrupted restore or named save of this project still names {original}, so the project wasn't "
-            "relocated and no ref changed; move the folder back, open it there to finish it with --resume or "
-            "--abort, then move it again"
+            f"an interrupted restore, named save or decision write of this project still names {original}, so the "
+            "project wasn't relocated and no ref changed; move the folder back, open it there to finish it, then "
+            "move it again"
         )
         return Refused(_finding(PENDING_WORK, message))
     held = _origin_holds(original, state.project_id, examined.folder)

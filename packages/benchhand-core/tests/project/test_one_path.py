@@ -66,14 +66,20 @@ def _project(tmp_path: Path) -> Path:
 
 
 def _write(
-    folder: Path, goal: bytes = GOAL, *, start: bytes | None = START, path: str = SPEC
+    folder: Path,
+    goal: bytes = GOAL,
+    *,
+    start: bytes | None = START,
+    path: str = SPEC,
+    limit: int | None = None,
 ) -> OnePathResult:
-    """A one-path write under the project's store lock, as a write tool runs it."""
+    """A one-path write under the project's store lock, as a write tool runs it, each read bounded by ``limit``."""
     store = find_store(folder)
     assert isinstance(store, Store)
     project_id = tomllib.loads((folder / "benchhand.toml").read_text())["project"]["id"]
+    started = None if start is None else sha256_of(start)
     with hold_store_lock(store.common_dir, project_id):
-        return write_one_path(folder, OnePathWrite(path, None if start is None else sha256_of(start), goal))
+        return write_one_path(folder, OnePathWrite(path, started, goal, limit=limit))
 
 
 def _rename_save(path: Path, data: bytes) -> None:
@@ -359,9 +365,9 @@ def test_a_retry_that_finds_the_goal_an_earlier_write_installed_syncs_its_folder
 
     real_finish = onepath._finish
 
-    def finishing(tmp: Path) -> None:
+    def finishing(tmp: Path, *, installed: bool) -> None:
         events.append("plan removed")
-        real_finish(tmp)
+        real_finish(tmp, installed=installed)
 
     monkeypatch.setattr(atomic, "_sync", recording)
     monkeypatch.setattr(onepath, "_finish", finishing)
@@ -406,9 +412,9 @@ def test_a_one_path_retry_syncs_the_parent_of_a_folder_left_by_a_failed_mkdir_sy
 
     real_finish = onepath._finish
 
-    def finishing(tmp: Path) -> None:
+    def finishing(tmp: Path, *, installed: bool) -> None:
         events.append("plan removed")
-        real_finish(tmp)
+        real_finish(tmp, installed=installed)
 
     monkeypatch.setattr(atomic, "_sync", recording)
     monkeypatch.setattr(onepath, "_finish", finishing)
@@ -1300,3 +1306,29 @@ def test_a_plan_json_with_a_newer_format_version_is_store_format_unknown_and_not
     assert "'benchhand.plan/2'" in refused.finding.message
     assert snapshot(tmp_path) == before
     assert not (folder / SPEC).exists()
+
+
+def test_the_recovery_of_a_bounded_write_reads_a_displaced_file_no_further_than_the_writes_limit(
+    tmp_path: Path,
+) -> None:
+    """The plan records the write's ``limit``: a displaced file an editor grew past it through a descriptor it held
+    is read no further by the next open's check, which names it ``oversize`` and links it back as any mismatch."""
+    folder = _project(tmp_path)
+    fd = _held(folder / SPEC)
+    limit = len(GOAL) + 1
+    _killed(_child(lambda: _write(folder, limit=limit), tmp_path / "signals", kill="displaced"))
+    assert json.loads(_plan(folder).read_text())["limit"] == limit
+    _append(fd, b"x" * limit)
+
+    opened = _opened(open_project(folder))
+
+    [slot] = _slots(folder)
+    assert _records(slot)[1] == {
+        "format": "benchhand.slot-check/1",
+        "sha256": "oversize",
+        "equals_start": False,
+        "put_back": "linked",
+    }
+    assert os.path.samefile(folder / SPEC, slot)
+    assert _codes(opened.findings) == []
+    assert _tmp_writes(folder) == []

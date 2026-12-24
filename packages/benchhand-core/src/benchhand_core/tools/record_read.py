@@ -41,6 +41,8 @@ from benchhand_contracts.models.record.read_schema import RecordReadInput, Recor
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
+from benchhand_core.project.decisions import decision_digest
+from benchhand_core.project.load import DECISIONS_DIR, parse_decision
 from benchhand_core.project.read import TOML_CAP_BYTES, Refused, read_resolved
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import PathOutsideRootError, inside
@@ -126,6 +128,17 @@ def _report(call: CallState, top: Path, file: Path, text: str) -> None:
         call.report.unstampable = "the record file was removed after it was read"
 
 
+def _decision_sha256(path: str, text: str) -> str | None:
+    """The digest an approval binds, for a file under ``decisions/`` that reads as a decision (design-v8.7 §5
+    Decisions); None for any other file."""
+    if not path.startswith(f"{DECISIONS_DIR}/"):
+        return None
+    loaded = parse_decision(path, text)
+    if loaded.model is None or loaded.document is None:
+        return None
+    return decision_digest(loaded.document, loaded.body or "")
+
+
 def _error(findings: list[Finding]) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.error, findings=findings))
 
@@ -151,9 +164,12 @@ def record_read_body() -> ToolBody:
         if isinstance(text, Finding):
             return _error([text])
         _report(call, top, file, text)
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         payload = RecordReadPayload(
-            path=path, text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest()
+            path=path, text=text, sha256=digest, decision_sha256=_decision_sha256(path, text)
         )
-        return build(ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json")))
+        return build(
+            ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json", exclude_none=True))
+        )
 
     return body

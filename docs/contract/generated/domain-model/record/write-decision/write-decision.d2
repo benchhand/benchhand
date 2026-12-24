@@ -1,41 +1,31 @@
 ...@../../classes
 direction: right
 
-"aggregate__record_write_decision": {
-  class: aggregate
-  label: "write-decision"
-  "record_write_decision": {
-    class: document
-    label: "write-decision  «document»"
-    shape: sql_table
-    "decision_id": "decision"
-    "title": "title"
-    "status": "DesignDecisionStatus = proposed|accepted|rejected|superseded"
-    "superseded_by": "decisions"
-    "slug": "string"
-    "body": "string"
-    "confirm": "SelectionConfirmation"
-  }
-  "record_write_decision__SelectionConfirmation": {
-    class: owned
-    label: "SelectionConfirmation  «type»"
-    shape: sql_table
-    "report_sha256": "sha256" { constraint: "req" }
-    "part": "pn" { constraint: "req" }
-    "candidate": "semantic_id" { constraint: "req" }
-  }
+"record_write_decision": {
+  class: document
+  label: "write-decision  «document»"
+  shape: sql_table
+  "op_id": "OpUlid" { constraint: "req" }
+  "decision_id": "ProjectDecisionId"
+  "sha256": "FileSha256"
+  "title": "ProjectNonblankText"
+  "body": "string"
+  "status": "ProjectDecisionStatus = proposed|accepted|rejected"
+  "supersedes": "ProjectDecisionId[0..100]"
+  "affects": "ProjectDecisionAffects[0..100]"
+  "slug": "string"
 }
 "record_write_decision__RecordWriteDecisionPayload": {
   class: owned
   label: "RecordWriteDecisionPayload  «type»"
   shape: sql_table
-  "decision": "decision" { constraint: "req" }
-  "path": "project_path" { constraint: "req" }
-  "title": "title" { constraint: "req" }
-  "status": "DesignDecisionStatus = proposed|accepted|rejected|superseded" { constraint: "req" }
-  "superseded_by": "decisions"
+  "decision": "ProjectDecisionId" { constraint: "req" }
+  "path": "ResultFilePath" { constraint: "req" }
+  "title": "ProjectNonblankText" { constraint: "req" }
+  "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
   "created": "boolean" { constraint: "req" }
-  "rewritten": "project_path[]" { constraint: "req" }
+  "rewritten": "ResultFilePath[]" { constraint: "req" }
+  "sha256": "string" { constraint: "req" }
+  "decision_sha256": "string" { constraint: "req" }
 }
 
-"aggregate__record_write_decision"."record_write_decision"."confirm" -> "aggregate__record_write_decision"."record_write_decision__SelectionConfirmation": "confirm [0..1]" { class: composition }

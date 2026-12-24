@@ -19,7 +19,7 @@ export type OpUlid = string;
 export type ReadLimit = number;
 
 /**
- * Provisional: a one-path write's plan, plan.json in .benchhand/tmp/write-<ulid>/, beside the goal's bytes in goal. path is the file the write replaces, relative to the project folder. start is the sha256 of the bytes the caller read there, or absent for a file the write creates; goal is the sha256 of the bytes it installs. op_id is the call's id, and allocated an id the write allocated, such as a new decision's number, when it allocated one [C-17]. limit is the most bytes of the path each read of the write takes, when the write was given one: the next open reads the path and the plan's slots no further, and a file past it is never start or goal. existing is true for a write that only replaces a file that exists: no step of it, nor of the next open's recovery, makes a folder of the path that is gone. A reader goes by format first, and refuses any other with store.format_unknown before it reads anything else [C-40]. The object is closed (design-v8.7 §5, One-path writes)
+ * Provisional: a one-path write's plan, plan.json in .benchhand/tmp/write-<ulid>/, beside the goal's bytes in goal. path is the file the write replaces, relative to the project folder. start is the sha256 of the bytes the caller read there, or absent for a file the write creates; goal is the sha256 of the bytes it installs. op_id is the call's id, and allocated an id the write allocated, such as a new decision's number, when it allocated one, and reply the reply a decision write gives [C-17]. limit is the most bytes of the path each read of the write takes, when the write was given one: the next open reads the path and the plan's slots no further, and a file past it is never start or goal. existing is true for a write that only replaces a file that exists: no step of it, nor of the next open's recovery, makes a folder of the path that is gone. A reader goes by format first, and refuses any other with store.format_unknown before it reads anything else [C-40]. The object is closed (design-v8.7 §5, One-path writes)
  */
 export interface OnePathPlan {
   format: "benchhand.plan/1";
@@ -31,4 +31,33 @@ export interface OnePathPlan {
   allocated?: string;
   limit?: ReadLimit;
   existing?: boolean;
+  reply?: DecisionReply;
+}
+/**
+ * A decision write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17]
+ */
+export interface DecisionReply {
+  /**
+   * A decision id, DR- and three digits
+   */
+  decision: string;
+  /**
+   * A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  path: string;
+  /**
+   * Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+   */
+  title: string;
+  /**
+   * A decision's status: proposed, accepted or rejected
+   */
+  status: "proposed" | "accepted" | "rejected";
+  created: boolean;
+  /**
+   * Items: A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  rewritten: string[];
+  sha256: string;
+  decision_sha256: string;
 }

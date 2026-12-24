@@ -38,13 +38,6 @@ class Pn(RootModel[str]):
     """
 
 
-class Decision(RootModel[str]):
-    root: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
-    """
-    A decision record id; design/decisions/DR-###-<slug>.md holds it
-    """
-
-
 class Sha256(RootModel[str]):
     root: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
