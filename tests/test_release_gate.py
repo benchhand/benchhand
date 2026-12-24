@@ -187,13 +187,13 @@ def test_a_candidate_with_nothing_set_yet_leaves_earlier_tags_and_untagged_runs_
     assert untagged.status == PASS and "needed before the tag: rc.2: no acceptance" in untagged.evidence
 
 
-def test_the_committed_candidates_fail_closed_past_rc5() -> None:
+def test_the_committed_candidates_fail_closed_past_rc6() -> None:
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
     cuts = [c.cut for c in gate.candidates(committed)]
     assert len(cuts) == 9 and all(cut.startswith("bhn-") for cut in cuts)
-    for tag in ("rc/v0.3.0-rc.1", "rc/v0.3.0-rc.2", "rc/v0.3.0-rc.3", "rc/v0.3.0-rc.4", "rc/v0.3.0-rc.5"):
+    for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 7)]:
         assert gate.check_candidate(committed, tag).status == PASS, tag
-    for tag in ("rc/v0.3.0-rc.6", "rc/v0.3.0-rc.9", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.7", "rc/v0.3.0-rc.9", "v0.3.0"):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
 
 
@@ -219,6 +219,18 @@ def test_the_committed_m1_candidate_names_its_owner_scenario_on_gate_test() -> N
     assert (rc5.acceptance, rc5.owner_scenario) == ("acceptance-rc5", "gate-m1")
     scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m1")
     assert tuple(scenario["run"]) == SCENARIO
+
+
+def test_the_committed_m2_candidate_names_its_owner_scenario_on_gate_test() -> None:
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    rc6 = next(c for c in gate.candidates(committed) if c.n == 6)
+    assert (rc6.summary, rc6.acceptance, rc6.owner_scenario) == (
+        "docs/phases/phase-2.md",
+        "acceptance-rc6",
+        "gate-m2",
+    )
+    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m2")
+    assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m2"]
 
 
 def test_only_the_full_gate_runs_the_owner_scenario_and_its_failure_fails_the_tag() -> None:

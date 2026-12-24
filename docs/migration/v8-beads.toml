@@ -420,3 +420,8 @@ title = "Machine seeds"
 id = "bhn-yxm1r.8"
 title = "Flow graph port (O3 (c)): flow.toml stages, CEL guards, transition and gate checks on the v8 layout; design-v8.3 gives it a milestone number"
 ledger = "bhn-yxm1r.8"
+
+[[bead]]
+id = "bhn-gp6tx.16"
+title = "M2.R: reconcile and gate, the M2 gate's release candidate rc.6 and its owner scenario"
+ledger = "bhn-gp6tx.16"

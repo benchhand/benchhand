@@ -482,6 +482,29 @@ def test_a_diff_of_working_while_a_restore_is_interrupted_is_write_interrupted_a
     assert (intent_exists(world.root), _disk(world)) == (True, before)
 
 
+def test_while_a_restore_is_interrupted_the_guide_names_write_replay_resume_until_the_replay_finishes_it(
+    world: World,
+) -> None:
+    """Every benchhand write waits for an interrupted plan, so the guide's next action is its replay, with resume, the
+    default guidance, and the stage guide's first step once the replay finished it (M2.R seam)."""
+    _two_versions(world)
+    point = f"displaced({PART})"
+    child = Child(world.root, restoring("0.1.0", new_ulid()), [point])
+    child.wait_for(point)
+    child.kill()
+    assert world.call("project.open", {"folder": str(world.root)})["status"] == "ok"
+
+    interrupted = world.call("flow.guide", {})
+    replayed = world.call("write.replay", {"direction": "resume"})
+    after = world.call("flow.guide", {})
+
+    assert [(a["tool"], a["arguments"], a["needs_user"]) for a in interrupted["next_actions"]] == [
+        ("write.replay", {"direction": "resume"}, False)
+    ]
+    assert (replayed["status"], intent_exists(world.root)) == ("ok", False)
+    assert [a["tool"] for a in after["next_actions"]] == ["env.doctor"]
+
+
 def test_a_restore_that_starts_and_finishes_during_the_capture_never_reads_as_a_part_removed(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

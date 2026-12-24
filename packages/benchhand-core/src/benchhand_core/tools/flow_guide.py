@@ -15,7 +15,9 @@ writing nothing (:func:`~benchhand_core.project.open.inspect_project`):
   ``refused_folder``, so its audit entry and chain log go to the user state directory, never into that folder, as
   ``project.open``'s do.
 - An open project: its stage, ``[flow] stage`` in ``benchhand.toml`` or the first stage, and the stage guide's
-  first step as the next action, ``env.doctor``, which checks that the build tools are ready.
+  first step as the next action, ``env.doctor``, which checks that the build tools are ready. While a write plan of
+  the project is interrupted (``write.interrupted``), every benchhand write waits for it, so the next action is
+  ``write.replay`` with direction ``resume`` instead, the default guidance; abort is the user's choice.
 
 STUB(M3.8): the advisory flow engine evaluates the transitions out of the stage and gives their ``next`` actions,
 the open gates and the checks; until it lands the state holds the stage and that one action. A stage name the
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.flow.guide_schema import GuideRequest
 from benchhand_contracts.models.record.common_schema import Stage
@@ -34,17 +37,23 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.guide.fragments import GuidePackage, GuideReader
 from benchhand_core.guide.service import FlowState, NoProject, guide
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
-from benchhand_core.project.open import Refused, inspect_project
+from benchhand_core.project.open import Opened, Refused, handle_site, inspect_project
+from benchhand_core.project.plan import INTERRUPTED, interrupted
 from benchhand_core.tools.project_open import needs_user
 
-__all__ = ["FIRST_ACTION", "OPEN", "OpenProjectSource", "flow_guide_body"]
+__all__ = ["FIRST_ACTION", "OPEN", "REPLAY", "OpenProjectSource", "flow_guide_body"]
 
 OPEN = "project.open"
 FIRST_ACTION = "env.doctor"
+REPLAY = "write.replay"
 _FIRST_STAGE = next(iter(Stage))
 _UNBOUND_REASON = "no project is open in this session; open the project's folder, or create a project in one"
 _OPEN_REASON = "open this session's project folder"
 _FIRST_REASON = "check that the environment is ready before any build, the stage guide's first step"
+_REPLAY_REASON = (
+    "a write plan of this project was interrupted, and no benchhand write runs until it is finished; resume reaches "
+    "its target, and abort, only when the user asked to go back or a resume is refused, goes back"
+)
 
 
 def _open(arguments: dict[str, object], reason: str, *, needs_user: bool) -> EnvelopeNextAction:
@@ -79,8 +88,18 @@ class OpenProjectSource:
             }
             reason = opened.finding.message if opened.next_arguments is not None else _OPEN_REASON
             return NoProject(next_actions=[_open(arguments, reason, needs_user=needs_user(arguments))])
-        first = EnvelopeNextAction(tool=FIRST_ACTION, arguments={}, reason=_FIRST_REASON, needs_user=False)
-        return FlowState(stage=_stage(opened.stage), next_actions=[first])
+        return FlowState(stage=_stage(opened.stage), next_actions=[_next_action(opened)])
+
+
+def _next_action(opened: Opened) -> EnvelopeNextAction:
+    """``write.replay`` with ``resume`` while a write plan of the project is interrupted, else the first step."""
+    site = handle_site(opened)
+    pending = None if isinstance(site, Finding) else interrupted(site)
+    if pending is not None and pending.code == INTERRUPTED:
+        return EnvelopeNextAction(
+            tool=REPLAY, arguments={"direction": "resume"}, reason=_REPLAY_REASON, needs_user=False
+        )
+    return EnvelopeNextAction(tool=FIRST_ACTION, arguments={}, reason=_FIRST_REASON, needs_user=False)
 
 
 def flow_guide_body(session: ProjectSession) -> ToolBody:

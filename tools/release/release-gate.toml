@@ -58,8 +58,11 @@ cut = "bhn-0lyy"
 
 [[candidate]]
 n = 6
-summary = ""
-acceptance = ""
+summary = "docs/phases/phase-2.md"
+acceptance = "acceptance-rc6"
+# The M2 gate (design-v8.7 §14): M2's flow on a copy of the same private gate-test record, run by the lead from
+# installed wheels with BENCHHAND_GATE_TEST naming the record's folder; without it the scenario fails.
+owner_scenario = "gate-m2"
 cut = "bhn-nc2h"
 
 [[candidate]]
@@ -105,6 +108,11 @@ id = "acceptance-rc5"
 title = "rc.5 acceptance: the installed wheels serve benchhand mcp, list the tools and open a copy of lamp-fdm"
 run = ["uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"]
 
+[[command]]
+id = "acceptance-rc6"
+title = "rc.6 acceptance: the installed wheels save lamp-fdm twice, diff, restore and replay a killed restore over benchhand mcp"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"]
+
 # Owner scenarios, each run only by the full gate (`task release-gate -- TAG`) for a candidate the tag covers, and
 # pinned like a command in TRUSTED_SCENARIOS in tools/release/release_gate/gate.py. Each needs a private record that
 # the lead names in the environment, so CI's `--commands-only` run never runs one.
@@ -112,3 +120,8 @@ run = ["uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"]
 id = "gate-m1"
 title = "M1 gate: the installed wheels serve benchhand mcp on a copy of the owner's gate-test record (BENCHHAND_GATE_TEST)"
 run = ["uv", "run", "--locked", "pytest", "-m", "m1_gate", "-p", "no:cacheprovider"]
+
+[[scenario]]
+id = "gate-m2"
+title = "M2 gate: the installed wheels save, diff, restore and replay a copy of the owner's gate-test record (BENCHHAND_GATE_TEST)"
+run = ["uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovider"]
