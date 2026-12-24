@@ -571,7 +571,7 @@ jobs:
       # skips the install.
       - name: Mesa's EGL for the solver-calculix render tests
         run: |
-          if ! ldconfig -p | grep -q 'libEGL.so.1'; then
+          if ! grep -q 'libEGL.so.1' <<<"$(ldconfig -p)"; then
             sudo apt-get update -qq
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
               libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0
