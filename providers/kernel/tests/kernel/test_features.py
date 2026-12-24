@@ -15,6 +15,7 @@ run in the kernel suites (``provider-conformance``), not on a pull request."""
 from __future__ import annotations
 
 import json
+import math
 import os
 import tomllib
 from pathlib import Path
@@ -33,6 +34,7 @@ if SUITE not in adapters.KERNELS:
 FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
 LAMP_LINK = FIXTURES / "lamp-link" / "parts" / "LMP-0002" / "model.py"
 FEA_BEAM = FIXTURES / "fea-beam" / "parts" / "BEAM-0001"
+LAMP_HEAD = FIXTURES / "lamp-fdm" / "parts" / "LMP-0004"
 
 BEAM = {
     "cadquery": (
@@ -302,3 +304,60 @@ def test_the_fea_beam_s_load_case_features_resolve_to_one_face_each_of_its_writt
         "load_end": [1],
     }
     assert faces["fixed_end"] != faces["load_end"]
+
+
+@pytest.mark.skipif(SUITE != "cadquery", reason="the rim is revolved with CadQuery")
+def test_a_point_on_a_rim_round_whose_arc_starts_past_300_degrees_is_on_its_face_of_the_read_back_step(
+    tmp_path: Path,
+) -> None:
+    """A half round of 2 mm radius revolved about the y axis, whose arc starts 300 degrees round its tube (the shade
+    rim of the lamp's LMP-0004 does). Its torus face reads back from the STEP with the plain bounding box short of
+    the face, so a point on it was out of that box and on no face; the optimal box holds it."""
+    import cadquery as cq  # noqa: PLC0415 - the build123d suite has no cadquery
+
+    angle = math.radians(300.0)
+    centre, radius = (44.0, 1.0), 2.0
+    start = (centre[0] + radius * math.cos(angle), centre[1] + radius * math.sin(angle))
+    end = (2 * centre[0] - start[0], 2 * centre[1] - start[1])
+    middle = (centre[0] - radius * math.sin(angle), centre[1] + radius * math.cos(angle))
+    rim = (
+        cq.Workplane("XY")
+        .moveTo(*start)
+        .threePointArc(middle, end)
+        .close()
+        .revolve(360.0, (0, 0, 0), (0, 1, 0))
+    )
+    path = tmp_path / "rim.step"
+    cq.exporters.export(rim, str(path))
+    shape = step.read_step(path).shape
+    turn = math.radians(45.0)
+    on_the_arc = [middle[0] * math.cos(turn), middle[1], -middle[0] * math.sin(turn)]
+
+    (faces,) = measure.faces_at(shape, [on_the_arc], 1e-6)
+
+    assert len(faces) == 1
+
+
+@pytest.mark.skipif(SUITE != "cadquery", reason="the lamp head's LMP-0004 is a CadQuery model")
+def test_the_lamp_head_builds_with_every_feature_witnessed_on_one_face_of_its_written_step(
+    tmp_path: Path,
+) -> None:
+    """The lamp-fdm fixture's LMP-0004 at its part.toml's parameters builds, and each witness of each feature its hook
+    names, the shade's ``rim_round`` included, is on exactly one face of the STEP the build wrote. The protocol's
+    float64 parameters hand the model ``grip_flutes`` as 20.0, a defect of the contract (a separate bead), so the
+    flute count is read through ``int``."""
+    record = tomllib.loads((LAMP_HEAD / "part.toml").read_text(encoding="utf-8"))
+    source = (LAMP_HEAD / "model.py").read_text(encoding="utf-8")
+    flutes = 'p["grip_flutes"]'
+    assert source.count(flutes) == 2
+    source = source.replace(flutes, f"int({flutes})")
+
+    out, built = run(tmp_path, source, pn="LMP-0004", parameters=record["parameters"])
+
+    assert built.parts[0]["status"] == "pass", built.parts[0]
+    document = json.loads((out / "parts/LMP-0004/features.json").read_text(encoding="utf-8"))
+    FeaturesDocument.model_validate(document)
+    features = document["parts"]["LMP-0004"]["features"]
+    assert features["rim_round"]["kind"] == "round"
+    faces = resolved(out, "LMP-0004", features)
+    assert {len(face) for patches in faces.values() for face in patches} == {1}

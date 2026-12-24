@@ -211,7 +211,8 @@ def boundary_distance(shape: Any, point: Sequence[float]) -> float:
 def faces_at(shape: Any, points: Sequence[Sequence[float]], tolerance_mm: float) -> list[list[int]]:
     """For each of ``points``, the B-rep indices of the faces of ``shape`` within ``tolerance_mm`` of it, in B-rep
     order. A face whose bounding box, from its surfaces and not a mesh, grown by the tolerance, leaves the point
-    out is never measured."""
+    out is never measured. The box is the optimal one: the plain one of a toroidal face read back from a STEP can
+    miss part of the face, which left a point on the face outside it."""
     from OCP.Bnd import Bnd_Box  # noqa: PLC0415
     from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
     from OCP.gp import gp_Pnt  # noqa: PLC0415
@@ -219,7 +220,7 @@ def faces_at(shape: Any, points: Sequence[Sequence[float]], tolerance_mm: float)
     boxes = []
     for face in _faces(shape):
         found = Bnd_Box()
-        BRepBndLib.Add_s(face, found, False)
+        BRepBndLib.AddOptimal_s(face, found, False, False)
         found.Enlarge(tolerance_mm)
         boxes.append((face, found))
     return [
