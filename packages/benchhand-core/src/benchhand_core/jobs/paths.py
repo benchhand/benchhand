@@ -5,7 +5,7 @@
 """Where the job service keeps its files below a project folder (design-v8.7 §§1, 9, 13 `jobs/`; M3.7).
 
 These are the job service's own names, so `jobs/` reads no project layout of another module (§13: M3.7 moves the
-journal off `storage.layout` and `storage.state`). All of it is local state under `.benchhand/`, which git ignores and
+journal off spec 003's layout and state database). All of it is local state under `.benchhand/`, which git ignores and
 no capture takes (§1)."""
 
 from __future__ import annotations

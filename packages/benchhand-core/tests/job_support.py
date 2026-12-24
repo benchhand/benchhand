@@ -148,12 +148,9 @@ def rows(project: Path) -> dict[str, dict[str, Any]]:
     return {job_id: json.loads(entry) for job_id, entry in found}
 
 
-def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overrides: Any) -> dict[str, Any]:
-    """Commit a `running` row of another service, one whose owner and supervisor ended unless `overrides` say
-    otherwise, through the journal itself. With `status="queued"`, the row stays queued with no process, as a start
-    killed between its commit and its spawn leaves it. Returns the entry."""
-    ended = pids.ended_pid()
-    leader = {"pid": ended, "identity": "ended"}
+def queued_entry(project: Path, job_id: str, owner: dict[str, Any], **overrides: Any) -> JobJournalEntry:
+    """A `queued` entry of job `job_id` owned by `owner` (`pid` and `identity`), as a start commits it: the
+    contract's first example with no process, no key and `overrides` (wire names)."""
     fields = {
         **json.loads(CONTRACT.read_text())["$defs"]["JobJournalEntry"]["examples"][0],
         "jobId": job_id,
@@ -165,12 +162,22 @@ def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overri
         "exitCode": None,
         "finishedAt": None,
         "host": socket.gethostname(),
-        "owner": leader,
+        "owner": owner,
         "process": None,
         "startedAt": None,
         "logPath": str(project / ".benchhand" / "logs" / "jobs" / f"{job_id}.log"),
     }
-    queued = JobJournalEntry.model_validate(fields | {k: v for k, v in overrides.items() if k != "process"})
+    return JobJournalEntry.model_validate(fields | overrides)
+
+
+def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overrides: Any) -> dict[str, Any]:
+    """Commit a `running` row of another service, one whose owner and supervisor ended unless `overrides` say
+    otherwise, through the journal itself. With `status="queued"`, the row stays queued with no process, as a start
+    killed between its commit and its spawn leaves it. Returns the entry."""
+    ended = pids.ended_pid()
+    leader = {"pid": ended, "identity": "ended"}
+    fields = {k: v for k, v in overrides.items() if k not in ("process", "owner")}
+    queued = queued_entry(project, job_id, overrides.get("owner", leader), **fields)
     journal = JobJournal(JobsDatabaseFile(project))
     try:
         with journal.start() as transaction:
