@@ -23,6 +23,18 @@ and each of the three pins to the sha256 of its wheel. ``check_own_dist`` checks
 manifest and lock of each against the built wheels, and ``check_dist`` takes each distribution's wheel and sdist at
 its own version, as it takes each PyPI project built from a folder of its own.
 
+The kernel providers' manifests and locks ship inside the ``benchhand-kernel`` wheel (spec 016, FR-063), so a lock
+can't pin that wheel's sha256: its bytes are part of the wheel. The stamp sets each manifest's ``version`` and its
+``benchhand-kernel`` pin to the release version, and each of the lock's placeholder pins of benchhand's own
+distributions (``KERNEL_PINS``) to that version, keeping the empty file's sha256; an installed host takes each of
+those wheels from the release's wheelhouse, checked against its ``SHA256SUMS`` (lead ruling of 2026-12-23,
+bhn-qhi2r; ``benchhand_core.freecad.workspace``, ``INSTALLED_PROVIDERS``). The stamp reads each lock once, for its
+sha256 and its stamp, and writes the kernel files only while each still holds the bytes it read, line endings and
+all. ``check_kernel_dist`` checks the manifests and locks the built ``benchhand-kernel`` wheel ships: the builder
+installs from a lock, never from a manifest's ``dependencies``, so only this check sees a stale ``benchhand-kernel``
+pin there. It checks each lock's placeholder lines with the runtime's own check
+(``benchhand_core.freecad.workspace.placeholder_form_problem``), so it passes only a lock the host starts.
+
 Before it writes anything, ``stamp`` refuses a lock whose bytes don't hash to the sha256 the manifest's
 ``[environment.lock]`` declares, so a changed lock is never blessed with a new digest. It writes each stamped lock
 and its manifest only while both still hold the text it read before it built the wheels, so an edit made in between
@@ -93,6 +105,13 @@ OWN_PROVIDERS = (
     OwnProvider("topopt-scikit", "benchhand-topopt-scikit", Path("providers/topopt-scikit")),
 )
 """Each built-in provider the stamp pins in its lock with the wheel of its own folder and the two it needs."""
+KERNEL_MANIFESTS = Path("providers/kernel/manifests")
+"""The folder of the kernel providers' manifests, whose locks are under ``locks/`` beside them."""
+KERNEL_PROVIDERS = ("kernel-build123d", "kernel-cadquery")
+KERNEL_PINS = ("benchhand-contracts", "benchhand-kernel", "benchhand-provider", "benchhand-sdk")
+"""benchhand's own distributions each kernel lock pins at the placeholder, as ``kernel_env.locks`` names them."""
+UNPUBLISHED_SHA256 = hashlib.sha256(b"").hexdigest()
+"""The sha256 of a placeholder pin, the empty file's: no wheel has it."""
 _LOCK_PIN = re.compile(
     r"^(?P<name>[a-z][a-z0-9-]*)==(?P<version>\S+) --hash=sha256:(?P<sha256>[0-9a-f]{64})$", re.M
 )
@@ -119,6 +138,12 @@ def workspace_packages(root: Path) -> dict[str, Path]:
 
 def _normalise(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _project(requirement: str) -> str:
+    """The normalised project name a requirement string names, whitespace around it ignored."""
+    found = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", requirement)
+    return _normalise(found[1]) if found else ""
 
 
 def stamp_text(text: str, version: str, internal: set[str]) -> str:
@@ -162,9 +187,14 @@ def stamp(root: Path, version: str, *, wheel_sha256: WheelSha256 | None = None) 
         builtin_dir = _own_builtin(root, provider)
         declared_lock_sha256(builtin_dir, OWN_LOCK_FILE, provider.name)
         own_lock_lines(_read(builtin_dir / OWN_LOCK_FILE), provider, own_version(root, provider), PLACEHOLDER)
-    for path, text in texts.items():  # every file is checked before any is written
+    kernels: dict[Path, tuple[str, str]] = {}
+    for name in KERNEL_PROVIDERS:
+        if (root / KERNEL_MANIFESTS / f"{name}.toml").is_file():
+            kernels.update(stamp_kernel(root / KERNEL_MANIFESTS, name, version))
+    _write_unchanged(kernels, "kernel", "read it", exact=True)  # checked before any file is written
+    for path, text in texts.items():
         path.write_text(text, encoding="utf-8")
-    written = list(texts)
+    written = [*kernels, *texts]
     if manifest.is_file():
         stamp_freecad_lock(root, builtin, version, wheel_sha256 or built_wheel_sha256)
         written.append(builtin / LOCK_FILE)
@@ -175,6 +205,42 @@ def stamp(root: Path, version: str, *, wheel_sha256: WheelSha256 | None = None) 
     return written
 
 
+def stamp_kernel(folder: Path, name: str, version: str) -> dict[Path, tuple[str, str]]:
+    """The text read from the kernel manifest ``name`` in ``folder`` and from its lock, and the stamped text of each,
+    by path: the manifest's ``version`` and ``benchhand-kernel`` pin at `version` and its lock sha256 the stamped
+    lock's; the lock's one pin of each of ``KERNEL_PINS``, ``<name>==0.0.0 --hash=sha256:<the empty file's>``, at
+    `version` with that sha256. The lock is read once, for its sha256 and its stamp, so an edit can't be blessed.
+    Refuses a lock that doesn't hash to the manifest's sha256 and a manifest or lock that isn't at the placeholder."""
+    manifest = folder / f"{name}.toml"
+    before = _exact(manifest)
+    declared = tomllib.loads(before).get("environment", {})
+    if declared.get("lock", {}).get("path") != f"locks/{name}.txt":
+        raise ValueError(f"the {name} manifest's lock path isn't locks/{name}.txt")
+    lock = folder / "locks" / f"{name}.txt"
+    raw = lock.read_bytes()
+    old = hashlib.sha256(raw).hexdigest()
+    if old != declared["lock"].get("sha256"):
+        raise ValueError(f"the {name} lock doesn't hash to its manifest's sha256; nothing was stamped")
+    read = raw.decode("utf-8")
+    text = read
+    for pin in KERNEL_PINS:
+        text, count = re.subn(
+            rf"^{re.escape(pin)}=={re.escape(PLACEHOLDER)} --hash=sha256:{UNPUBLISHED_SHA256}$",
+            f"{pin}=={version} --hash=sha256:{UNPUBLISHED_SHA256}",
+            text,
+            flags=re.M,
+        )
+        if count != 1:
+            raise ValueError(f"the {name} lock doesn't pin {pin} once at the placeholder {PLACEHOLDER}")
+    stamped = stamp_manifest_version(before, version, name)
+    pinned = f'"benchhand-kernel=={PLACEHOLDER}"'
+    if declared.get("dependencies", []).count(pinned.strip('"')) != 1 or stamped.count(pinned) != 1:
+        raise ValueError(f"the {name} manifest doesn't pin benchhand-kernel once at {PLACEHOLDER}")
+    stamped = stamped.replace(pinned, f'"benchhand-kernel=={version}"')
+    stamped = set_lock_sha256(stamped, old, hashlib.sha256(text.encode()).hexdigest())
+    return {manifest: (before, stamped), lock: (read, text)}
+
+
 def _own_builtin(root: Path, provider: OwnProvider) -> Path:
     return root / CORE_SOURCE / provider.builtin
 
@@ -183,16 +249,21 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def stamp_manifest_version(text: str, version: str) -> str:
-    """The FreeCAD manifest `text` with its version set to `version`, as its provider project's is."""
+def _exact(path: Path) -> str:
+    """``path``'s text as its bytes hold it: line endings are kept, so a conversion is a change."""
+    return path.read_bytes().decode("utf-8")
+
+
+def stamp_manifest_version(text: str, version: str, what: str = "FreeCAD") -> str:
+    """The ``what`` manifest `text` with its version set to `version`, as its provider project's is."""
     found = tomllib.loads(text).get("version")
     if found != PLACEHOLDER:
-        raise ValueError(f"the FreeCAD manifest's version is {found!r}, not {PLACEHOLDER!r}")
+        raise ValueError(f"the {what} manifest's version is {found!r}, not {PLACEHOLDER!r}")
     stamped = re.sub(
         rf'^version = "{re.escape(PLACEHOLDER)}"$', f'version = "{version}"', text, count=1, flags=re.M
     )
     if tomllib.loads(stamped).get("version") != version:
-        raise ValueError(f"the stamped FreeCAD manifest doesn't read back as {version}")
+        raise ValueError(f"the stamped {what} manifest doesn't read back as {version}")
     return stamped
 
 
@@ -295,16 +366,24 @@ def stamp_own_lock(
     _write_unchanged({lock: (read, text), manifest: (before, stamped)}, provider.name)
 
 
-def _write_unchanged(files: dict[Path, tuple[str, str]], what: str) -> None:
+def _write_unchanged(
+    files: dict[Path, tuple[str, str]], what: str, during: str = "built its wheels", *, exact: bool = False
+) -> None:
     """Write each of ``files`` its stamped text, once each still holds the text the stamp read from it: an edit
-    made while the stamp built the wheels is refused, never overwritten."""
-    changed = [path.name for path, (read, _) in files.items() if _read(path) != read]
+    made while the stamp built the wheels (or did what ``during`` says) is refused, never overwritten. With
+    ``exact``, the text was read as its bytes hold it (``_exact``), so the recheck and the write are byte for byte
+    too, and a change of line endings alone is refused as well."""
+    held = _exact if exact else _read
+    changed = [path.name for path, (read, _) in files.items() if held(path) != read]
     if changed:
         raise ValueError(
-            f"the {what} {' and '.join(changed)} changed while the stamp built its wheels; it was left as it is"
+            f"the {what} {' and '.join(changed)} changed while the stamp {during}; it was left as it is"
         )
     for path, (_, stamped) in files.items():
-        path.write_text(stamped, encoding="utf-8")
+        if exact:
+            path.write_bytes(stamped.encode("utf-8"))
+        else:
+            path.write_text(stamped, encoding="utf-8")
 
 
 def built_wheel_sha256(root: Path, name: str) -> str:
@@ -547,3 +626,89 @@ def check_own_dist(dist: Path, version: str, own: str, provider: OwnProvider) ->
         problem = _pin_problem(name, entries, expected, wheels.get(name), provider.name)
         problems += [problem] if problem else []
     return problems
+
+
+KERNEL_PROJECT = "benchhand-kernel"
+KERNEL_PACKAGE = "benchhand_kernel"
+"""The import package of ``benchhand-kernel``, whose folder of each kernel holds its manifest and lock (FR-063)."""
+
+
+def kernel_member(name: str) -> str:
+    """The folder of the kernel provider ``name``'s manifest inside the ``benchhand-kernel`` wheel."""
+    return f"{KERNEL_PACKAGE}/{name.removeprefix('kernel-')}"
+
+
+def check_kernel_dist(dist: Path, version: str) -> list[str]:
+    """What is wrong with the kernel providers in `dist` (spec 016, FR-063): the built ``benchhand-kernel`` wheel
+    must be at `version` and ship each of ``KERNEL_PROVIDERS``' manifests, each at `version` with its one pin of
+    benchhand's own, ``benchhand-kernel==<version>``, and its lock, which must hash to the manifest's sha256 and pin
+    each of ``KERNEL_PINS`` once, at `version` with the empty file's sha256 alone on a line of its own, and no other
+    distribution at that sha256 or of benchhand's. An empty list means they agree."""
+    wheel = _wheels_by_name(dist).get(KERNEL_PROJECT)
+    if wheel is None:
+        return [f"dist: no {KERNEL_PROJECT} wheel"]
+    try:
+        _, found, _ = wheel_metadata(wheel)
+    except _UNREADABLE as err:
+        return [f"{wheel.name}: unreadable ({err})"]
+    problems = [] if found == version else [f"{wheel.name}: version {found}, not {version}"]
+    for name in KERNEL_PROVIDERS:
+        problems += _kernel_problems(wheel, name, version)
+    return problems
+
+
+def _kernel_problems(wheel: Path, name: str, version: str) -> list[str]:
+    """What is wrong with the kernel provider ``name``'s manifest and lock in the ``benchhand-kernel`` `wheel`."""
+    folder = kernel_member(name)
+    where = f"{wheel.name}: {folder}/{MANIFEST_FILE}"
+    try:
+        manifest = tomllib.loads(_core_member(wheel, MANIFEST_FILE, folder))
+    except _UNREADABLE as err:
+        return [f"the {name} manifest is unreadable ({err})"]
+    environment = manifest.get("environment", {})
+    problems = [] if manifest.get("version") == version else [f"{where} is at {manifest.get('version')!r}"]
+    own = [pin for pin in environment.get("dependencies", []) if _project(pin).startswith("benchhand")]
+    if own != [f"{KERNEL_PROJECT}=={version}"]:
+        problems.append(f"{where} pins {own}, not {KERNEL_PROJECT}=={version} alone (FR-063)")
+    declared = environment.get("lock", {})
+    if declared.get("path") != f"locks/{name}.txt":
+        return [*problems, f"{where} names the lock {declared.get('path')!r}, not 'locks/{name}.txt'"]
+    try:
+        lock = _core_member(wheel, f"locks/{name}.txt", folder).encode()
+    except _UNREADABLE as err:
+        return [*problems, f"the {name} lock is unreadable ({err})"]
+    if hashlib.sha256(lock).hexdigest() != declared.get("sha256"):
+        return [*problems, f"{wheel.name}: {folder}/locks/{name}.txt doesn't hash to {where}'s lock sha256"]
+    return problems + _kernel_lock_problems(
+        lock.decode(), f"{wheel.name}: {folder}/locks/{name}.txt", version
+    )
+
+
+def _kernel_lock_problems(text: str, where: str, version: str) -> list[str]:
+    """What is wrong with a kernel lock's pins of benchhand's own, read as the runtime reads them: each of
+    ``KERNEL_PINS`` once, at `version` and the empty file's sha256 alone, and no other pin at that sha256 or of
+    benchhand's; once those agree, each placeholder pin on a line of the one form the runtime replaces."""
+    from benchhand_core.freecad.workspace import placeholder_form_problem
+    from benchhand_core.providers.environments.builder import DEFAULT_INDEX
+    from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
+
+    try:
+        resolved = parse_resolved_set(text, default_index=DEFAULT_INDEX)
+    except ResolvedSetError as err:
+        return [f"{where} is refused as the runtime reads it: {err}"]
+    own = sorted(
+        (_normalise(d.name), d.version, d.sha256)
+        for d in resolved
+        if UNPUBLISHED_SHA256 in d.sha256 or _normalise(d.name).startswith("benchhand")
+    )
+    expected = [(name, version, (UNPUBLISHED_SHA256,)) for name in KERNEL_PINS]
+    if own == expected:
+        problem = placeholder_form_problem(text, resolved)  # the runtime's own check of the line form
+        return [] if problem is None else [f"{where} is refused as the runtime reads it: {problem}"]
+    pins = ", ".join(
+        f"{name}=={found}" + (" (placeholder)" if UNPUBLISHED_SHA256 in sha else "")
+        for name, found, sha in own
+    )
+    return [
+        f"{where} pins {pins}, not each of {', '.join(KERNEL_PINS)} at {version} and the placeholder sha256"
+    ]

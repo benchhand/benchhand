@@ -17,8 +17,12 @@ environment from the stamped lock, whose pins of benchhand's own three distribut
 ``BENCHHAND_WHEELHOUSE`` names the wheel folder, and the build takes them from there by their sha256; no checkout
 wheel takes a pin's place. The provider then answers one call: sheet-flatmat unfolds sheet-bracket's BRK-0001,
 solver-calculix answers ``benchhand solver-calculix probe`` over stand-in gmsh and ccx programs, and topopt-scikit
-answers a ``solver/density`` call on the cantilever. The builds and the installs of flatmat, OCP and scikit-topt
-make it a ``wheel`` test.
+answers a ``solver/density`` call on the cantilever. The kernel providers ship in the installed ``benchhand-kernel``
+wheel (spec 016, FR-063), which registers both under the ``benchhand.providers`` entry point; their locks pin
+benchhand's own four distributions at the placeholder sha256, and the host fills those pins from the wheelhouse,
+checked against the release's ``SHA256SUMS``, before kernel-cadquery and kernel-build123d each build a box part
+(bhn-qhi2r).
+The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
 """
 
 from __future__ import annotations
@@ -46,7 +50,15 @@ from _rc_wheels import (
     outside_env,
     stamp_and_build,
 )
-from release_gate.dist import FLATMAT, OWN_PROVIDERS, check_own_dist, own_version, wheel_metadata
+from release_gate.cli import main as release_gate
+from release_gate.dist import (
+    FLATMAT,
+    OWN_PROVIDERS,
+    check_kernel_dist,
+    check_own_dist,
+    own_version,
+    wheel_metadata,
+)
 
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
@@ -100,9 +112,14 @@ class Candidate:
 
 
 def _release(root: Path, dist: Path) -> None:
-    """The candidate's stamp and builds on ``root``, as release-candidate.yml runs them, into ``dist``."""
+    """The candidate's stamp and builds on ``root``, as release-candidate.yml runs them, into ``dist``, and the
+    ``SHA256SUMS`` it publishes beside them (``sha256sum -- *``)."""
     stamp_and_build(root, dist, VERSION)
     build_own_providers(root, dist)
+    sums = [
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in sorted(dist.iterdir())
+    ]
+    (dist / "SHA256SUMS").write_text("".join(sums), encoding="utf-8")
 
 
 @pytest.fixture(scope="module")
@@ -135,12 +152,23 @@ def _candidate(base: Path) -> Candidate:
         _release(root, dist)
     for provider in OWN_PROVIDERS:
         assert check_own_dist(dist, version, own_version(root, provider), provider) == [], provider.name
+    assert check_kernel_dist(dist, version) == []
     env = {**outside_env(), "UV_CACHE_DIR": str(base / "uv-cache"), "UV_NO_CONFIG": "1"}
     venv = install_host(base, env, dist)
     host_site = {path.name.split("-")[0] for path in venv.glob("lib/python*/site-packages/*.dist-info")}
     own = {provider.project.replace("-", "_") for provider in OWN_PROVIDERS}
     assert not (own | {"flatmat", "scikit_topt"}) & host_site  # the providers' code stays out of the host
     return Candidate(root, dist, venv, version)
+
+
+def _python_dir() -> str:
+    """Where this runner's uv keeps its managed Pythons. The host finds an interpreter with ``uv python find``,
+    which never downloads one, so a user's host sees the Pythons their own uv installed (``uv python install 3.12``,
+    which the ``wheels`` job runs). The child's fresh HOME would hide them, so its ``UV_PYTHON_INSTALL_DIR`` names
+    this folder and nothing else of the runner's uv state."""
+    assert UV is not None
+    done = subprocess.run([UV, "python", "dir"], capture_output=True, text=True, check=True, timeout=60)
+    return done.stdout.strip()
 
 
 def _user(candidate: Candidate, tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
@@ -152,6 +180,7 @@ def _user(candidate: Candidate, tmp_path: Path) -> tuple[Path, dict[str, str], P
         "HOME": str(caches["home"]),
         "UV_CACHE_DIR": str(caches["uv-cache"]),
         "UV_NO_CONFIG": "1",
+        "UV_PYTHON_INSTALL_DIR": _python_dir(),
         "XDG_CONFIG_HOME": str(caches["config"]),
         "BENCHHAND_CACHE_DIR": str(caches["benchhand-cache"]),
         "BENCHHAND_STATE_DIR": str(caches["state"]),
@@ -292,31 +321,97 @@ def _answers_a_density_call(candidate: Candidate, tmp_path: Path) -> None:
     assert not (cache / "workspace-wheels").exists()
 
 
+BOXES = {
+    "kernel-cadquery": (
+        "cadquery",
+        "import cadquery as cq\n\nPARAMS = {}\n\n\ndef build(params):\n    return cq.Workplane('XY').box(10, 20, 30)\n",
+    ),
+    "kernel-build123d": (
+        "build123d",
+        "from build123d import Box\n\nPARAMS = {}\n\n\ndef build(params):\n    return Box(10, 20, 30)\n",
+    ),
+}
+"""Each kernel provider's fixture part: a 10 by 20 by 30 mm box in its kernel, as the kernel suites build it."""
+
+
+@pytest.mark.parametrize("name", sorted(BOXES))
+def test_an_installed_candidate_starts_each_kernel_provider_from_its_wheelhouse_and_builds_a_part(
+    candidate: Candidate, tmp_path: Path, name: str
+) -> None:
+    """The installed benchhand-kernel's entry point names the provider; its lock's pins of benchhand-contracts,
+    benchhand-kernel, benchhand-provider and benchhand-sdk take the candidate's wheels from the wheelhouse, and a
+    ``kernel/build`` of the ``parts`` stage builds the box. About 20 to 30 s, since it builds the kernel's whole
+    environment: a ``wheel`` test, which the merge queue and the release smoke run, never a PR's fast tier."""
+    project, env, cache = _user(candidate, tmp_path)
+    kernel, source = BOXES[name]
+    model = project / "parts" / "TST-0001" / "model.py"
+    model.parent.mkdir(parents=True)
+    model.write_text(source, encoding="utf-8")
+    folder = project / "out" / "parts" / "TST-0001"
+    folder.mkdir(parents=True)
+    outputs = {"step": folder / "part.step", "glb": folder / "part.glb", "record": folder / "build.json"}
+    part = {
+        "pn": "TST-0001",
+        "model": str(model),
+        "kernel": kernel,
+        "outputs": {role: str(path) for role, path in outputs.items()},
+        "expectedSolids": 1,
+    }
+    found = _call(
+        candidate, project, env, name, "kernel/build", input={"stage": "parts", "parts": [part], "workers": 1}
+    )
+
+    assert (found["source"], found["failure"], found["coverage"]) == ("entry-point", None, "pass"), found[
+        "failure"
+    ]
+    assert [(each["pn"], each["status"]) for each in found["output"]["parts"]] == [("TST-0001", "pass")]
+    assert json.loads(outputs["record"].read_text(encoding="utf-8"))["kernel"] == {
+        "name": kernel,
+        "version": {"build123d": "0.14.0", "cadquery": "2.8.0"}[kernel],
+    }
+    assert outputs["step"].read_text(encoding="utf-8").startswith("ISO-10303-21;")
+    assert {
+        f"{distribution}-{candidate.version}.dist-info"
+        for distribution in ("benchhand_contracts", "benchhand_kernel", "benchhand_provider", "benchhand_sdk")
+    } <= _installed(cache)
+    assert not (cache / "workspace-wheels").exists()
+
+
 TOPOPT_MANIFEST = "benchhand_core/providers/builtin/topopt-scikit/benchhand-provider.toml"
 
 
 def _break_topopt_command(dist: Path) -> None:
     """The benchhand-core wheel of ``dist`` rewritten with its topopt-scikit manifest's command naming a module no
     wheel holds, and its RECORD line to match: a manifest ``check_own_dist`` passes, since its lock still agrees."""
-    (wheel,) = dist.glob("benchhand_core-*.whl")
+    _rewrite(
+        dist,
+        "benchhand_core-*.whl",
+        TOPOPT_MANIFEST,
+        b'"-m", "benchhand_topopt_scikit"]',
+        b'"-m", "benchhand_topopt_scikit_missing"]',
+    )
+
+
+def _rewrite(dist: Path, pattern: str, member: str, old: bytes, new: bytes) -> None:
+    """The one wheel of ``dist`` that ``pattern`` matches, rewritten with ``old`` replaced by ``new`` in its
+    ``member``, and its RECORD line to match, as a wheel built that way would hold it."""
+    (wheel,) = dist.glob(pattern)
     with zipfile.ZipFile(wheel) as archive:
         members = [(info, archive.read(info)) for info in archive.infolist()]
-    manifest = {info.filename: data for info, data in members}[TOPOPT_MANIFEST]
-    broken = manifest.replace(
-        b'"-m", "benchhand_topopt_scikit"]', b'"-m", "benchhand_topopt_scikit_missing"]'
-    )
-    assert broken != manifest
-    record = f"{TOPOPT_MANIFEST},{_record_hash(manifest)},{len(manifest)}"
+    data = {info.filename: data for info, data in members}[member]
+    broken = data.replace(old, new)
+    assert broken != data
+    record = f"{member},{_record_hash(data)},{len(data)}"
     wheel.unlink()
     with zipfile.ZipFile(wheel, "w", zipfile.ZIP_DEFLATED) as archive:
-        for info, data in members:
-            if info.filename == TOPOPT_MANIFEST:
-                data = broken
+        for info, each in members:
+            if info.filename == member:
+                each = broken
             elif info.filename.endswith(".dist-info/RECORD"):
-                fixed = f"{TOPOPT_MANIFEST},{_record_hash(broken)},{len(broken)}"
-                assert record in data.decode()
-                data = data.decode().replace(record, fixed).encode()
-            archive.writestr(info, data)
+                fixed = f"{member},{_record_hash(broken)},{len(broken)}"
+                assert record in each.decode()
+                each = each.decode().replace(record, fixed).encode()
+            archive.writestr(info, each)
 
 
 def _record_hash(data: bytes) -> str:
@@ -345,3 +440,30 @@ def test_release_smoke_uses_supplied_candidate_wheels(
     (tmp_path / "user").mkdir()
     with pytest.raises(AssertionError, match="infra.provider.exited: the provider exited"):
         _answers_a_density_call(broken, tmp_path / "user")
+
+
+CADQUERY_MANIFEST = "benchhand_kernel/cadquery/benchhand-provider.toml"
+
+
+def test_check_dist_refuses_a_candidate_whose_kernel_manifest_pins_benchhand_kernel_at_the_placeholder(
+    candidate: Candidate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-063: each kernel manifest pins benchhand-kernel at the release. The builder installs from the lock, not
+    the manifest's dependencies, so only check-dist sees a stale pin: once one packaged manifest's pin is back at
+    0.0.0, with the wheel's RECORD to match, check-dist fails and names that manifest (PR #1139 review). A scratch
+    candidate holds wheels alone, so what check-dist says of the folder before the edit is the baseline."""
+    supplied = tmp_path / "dist"
+    shutil.copytree(candidate.dist, supplied, ignore=shutil.ignore_patterns("SHA256SUMS"))
+    check = ["check-dist", str(supplied), candidate.version, "--root", str(candidate.root)]
+    release_gate(check)
+    before = capsys.readouterr().err.splitlines()
+    assert not [line for line in before if "benchhand_kernel" in line]
+    pin = f'"benchhand-kernel=={candidate.version}"'.encode()
+    _rewrite(supplied, "benchhand_kernel-*.whl", CADQUERY_MANIFEST, pin, b'"benchhand-kernel==0.0.0"')
+
+    assert release_gate(check) == 1
+    added = [line for line in capsys.readouterr().err.splitlines() if line not in before]
+    assert added == [
+        f"release-gate: benchhand_kernel-{candidate.version}-py3-none-any.whl: {CADQUERY_MANIFEST} pins "
+        f"['benchhand-kernel==0.0.0'], not benchhand-kernel=={candidate.version} alone (FR-063)"
+    ]

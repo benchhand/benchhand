@@ -212,6 +212,24 @@ def test_finds_a_builtin_a_settings_and_an_entry_point_provider(tmp_path: Path, 
     assert found.findings == ()
 
 
+def test_an_entry_point_whose_manifest_is_a_built_in_providers_own_file_is_that_provider_and_no_collision(
+    tmp_path: Path, site: Path
+) -> None:
+    """Lead ruling of 2026-12-24 (bhn-qhi2r): an entry point whose manifest resolves to the real file of a built-in
+    is the same provider, kept as the built-in, with no finding; a different file of that name still collides."""
+    register(site, "same-dist", "alpha = same_pkg.alpha", "same_pkg/alpha", manifest_text("alpha"))
+    found = run(tmp_path, site, builtin_root=site / "same_pkg")
+    assert [(provider.name, provider.source) for provider in found.providers] == [("alpha", Source.BUILTIN)]
+    assert found.findings == ()
+
+    register(site, "other-dist", "alpha = other_pkg:main", "other_pkg", manifest_text("alpha"))
+    collided = run(tmp_path, site, builtin_root=site / "same_pkg")
+    assert [(provider.name, provider.source) for provider in collided.providers] == [
+        ("alpha", Source.BUILTIN)
+    ]
+    assert codes(collided) == ["provider.name_collision"]
+
+
 def test_dotted_entry_point_is_located_without_importing_its_packages(tmp_path: Path, site: Path) -> None:
     register(site, "dotted-dist", "dotted = disc_pkg.sub:obj", "disc_pkg/sub", manifest_text("dotted"))
     (site / "disc_pkg" / "sub" / "__init__.py").write_text("raise SystemExit('imported')")

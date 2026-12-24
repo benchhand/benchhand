@@ -5,7 +5,8 @@
 """A suite's environment, built through spec 010's environment builder (spec 016, FR-006; research R1).
 
 The lock text the builder gets is the suite's committed lock, or its test lock, with one direct pin in front for
-each workspace package its ``uv.lock`` takes from a folder: ``<name> @ file:///<wheel> --hash=sha256:<digest>``. Each
+each workspace package its ``uv.lock`` takes from a folder: ``<name> @ file:///<wheel> --hash=sha256:<digest>``, in
+place of the lock's placeholder pins of benchhand's own distributions (``locks.SHIPPED_PINS``). Each
 wheel is built from the checkout with ``uv build`` and stored once by its sha256 under the cache root, so the
 environment key covers the provider's own code by wheel hash, and a rebuild of the same sources finds the same
 environment. A manifest's lock is read once and checked against its sha256 before anything is built.
@@ -15,21 +16,35 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from benchhand_core.freecad.lock import UNPUBLISHED_SHA256
 from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder
 from benchhand_core.providers.environments.store import cache_root
 from benchhand_core.providers.manifests import load_manifest
 
-from kernel_env.locks import KERNEL_ROOT, LockError, Suite, export, folder_packages, project_requires_python
+from kernel_env.locks import (
+    KERNEL_ROOT,
+    SHIPPED_PINS,
+    LockError,
+    Suite,
+    export,
+    folder_packages,
+    project_requires_python,
+)
 
 WHEELS_FOLDER = "workspace-wheels"
 """The folder under the cache root that holds each built workspace wheel, under its sha256."""
 WHEEL_BUILD_TIMEOUT_S = 300
+_PLACEHOLDER_PIN = re.compile(
+    rf"^(?:{'|'.join(map(re.escape, SHIPPED_PINS))})==[^\s;\\]+ --hash=sha256:{UNPUBLISHED_SHA256}\n",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True)
@@ -102,6 +117,11 @@ def lock_bytes(suite: Suite, root: Path, *, test: bool) -> bytes:
     return data
 
 
+def without_placeholders(lock: str) -> str:
+    """``lock`` without its placeholder pins of ``SHIPPED_PINS``, whose checkout wheels take their place."""
+    return _PLACEHOLDER_PIN.sub("", lock)
+
+
 def suite_requires_python(suite: Suite, root: Path) -> str:
     """The suite's Python constraint: its lock project's, which must be its manifest's too."""
     constraint = project_requires_python(suite, root)
@@ -123,7 +143,7 @@ def build_environment(suite: Suite, *, test: bool, root: Path = KERNEL_ROOT) -> 
     lock = lock_bytes(suite, root, test=test).decode("utf-8")
     cache = cache_root(os.environ)
     wheels = build_wheels(folder_packages(suite.project(root)), cache / WHEELS_FOLDER)
-    text = "".join(wheel.pin() for wheel in wheels) + lock
+    text = "".join(wheel.pin() for wheel in wheels) + without_placeholders(lock)
     uv = shutil.which("uv")
     if uv is None:
         raise LockError("uv isn't on PATH")

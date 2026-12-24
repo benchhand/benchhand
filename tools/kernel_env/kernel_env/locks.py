@@ -10,7 +10,12 @@ environment for CPython 3.12, with the sha256 of each file. ``write_locks`` lock
 group. A manifest's lock lives in ``manifests/locks/``, so its path, ``locks/<manifest>.txt``, is relative to the
 manifest's folder, where spec 010's loader reads it, in the checkout and in the wheel alike; the test locks stay in
 ``locks/``. An export leaves out every package that ``uv.lock`` takes from a folder (the project itself and the
-workspace packages), which aren't published: ``environments.py`` adds them as wheels built from the checkout.
+workspace packages), which aren't published: ``environments.py`` adds them as wheels built from the checkout. A
+manifest's lock ships inside the ``benchhand-kernel`` wheel, so it can't pin that wheel's sha256: it pins each of
+``SHIPPED_PINS`` at the package's version and the empty file's sha256, the unpublished placeholder, on a line of its
+own. A release stamps their version and keeps the placeholder; an installed host takes the release's own wheel of
+each from its wheelhouse (``benchhand_core.freecad.workspace``, ``INSTALLED_PROVIDERS``; lead ruling of 2026-12-23,
+bhn-qhi2r).
 
 ``drift`` gives every way the committed files differ from what ``write_locks`` would write: a lock or test lock
 that isn't the export, a manifest whose lock sha256 isn't the lock's, a manifest whose ``requires-python`` isn't its
@@ -29,6 +34,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from benchhand_core.freecad.lock import UNPUBLISHED_SHA256
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 KERNEL_ROOT = REPO_ROOT / "providers" / "kernel"
 PACKAGE = "benchhand-kernel"
@@ -37,6 +44,9 @@ LOCK_TIMEOUT_S = 600
 _SHA_LINE = re.compile(r'^sha256 = "[0-9a-f]{64}"$', re.MULTILINE)
 _EXPORTED_PIN = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^\s;\\]+)", re.MULTILINE)
 _FOLDER_SOURCES = ("directory", "editable", "path", "virtual")
+SHIPPED_PINS = ("benchhand-contracts", "benchhand-kernel", "benchhand-provider", "benchhand-sdk")
+"""benchhand's own distributions a kernel environment runs, which a manifest's lock pins at the placeholder: the
+provider, the protocol and contracts it speaks, and the SDK the part models import (FR-043)."""
 
 
 @dataclass(frozen=True)
@@ -106,10 +116,23 @@ def folder_packages(project: Path) -> dict[str, Path]:
 
 def _header(suite: Suite, test: bool) -> str:
     what = f"the test lock of the {suite.name} suite" if test else f"the lock of {suite.manifest}"
-    return (
-        f"# {what[0].upper()}{what[1:]}, exported by `task kernel-lock` from locks/{suite.name}/uv.lock for CPython 3.12.\n"
-        "# The workspace packages are left out: `task kernel-env` adds each as a wheel built from the checkout.\n"
+    head = f"# {what[0].upper()}{what[1:]}, exported by `task kernel-lock` from locks/{suite.name}/uv.lock for CPython 3.12.\n"
+    if test or suite.manifest is None:
+        return (
+            head
+            + "# The workspace packages are left out: `task kernel-env` adds each as a wheel built from the checkout.\n"
+        )
+    return head + (
+        "# benchhand's own distributions are pinned at the unpublished placeholder: `task kernel-env` builds each\n"
+        "# from the checkout, and an installed host takes each from the release's wheelhouse (README.md, Locks).\n"
     )
+
+
+def placeholder_pins(root: Path) -> str:
+    """The lines of a manifest's lock that pin each of ``SHIPPED_PINS`` at the package's version and the empty
+    file's sha256."""
+    version = _package_version(root)
+    return "".join(f"{name}=={version} --hash=sha256:{UNPUBLISHED_SHA256}\n" for name in SHIPPED_PINS)
 
 
 def export(suite: Suite, root: Path, *, test: bool) -> str:
@@ -121,7 +144,8 @@ def export(suite: Suite, root: Path, *, test: bool) -> str:
     groups = ["--group", "test"] if test else []
     arguments = ["export", "--frozen", "--no-default-groups", *groups, "--no-emit-project", *left_out]
     arguments += ["--no-header", "--format", "requirements-txt", "--project", str(project)]
-    return _header(suite, test) + _run(arguments, EXPORT_TIMEOUT_S)
+    pins = "" if test or suite.manifest is None else placeholder_pins(root)
+    return _header(suite, test) + pins + _run(arguments, EXPORT_TIMEOUT_S)
 
 
 def _package_version(root: Path) -> str:
@@ -203,8 +227,8 @@ def _python_drift(suite: Suite, root: Path, environment: dict[str, object]) -> l
 
 
 def _pin_drift(suite: Suite, root: Path, environment: dict[str, object], lock: Path) -> list[str]:
-    """A manifest's dependencies against its lock project's, and each of its ``==`` pins against its lock, but
-    ``benchhand-kernel``, which the lock leaves out (a wheel built from the checkout)."""
+    """A manifest's dependencies against its lock project's, and each of its ``==`` pins against its lock, whose
+    placeholder pins ``benchhand-kernel`` at the package's version."""
     declared = environment.get("dependencies")
     if declared != manifest_dependencies(suite, root):
         return [f"{suite.manifest}.toml: its dependencies aren't its lock project's"]
@@ -213,7 +237,7 @@ def _pin_drift(suite: Suite, root: Path, environment: dict[str, object], lock: P
     for requirement in declared if isinstance(declared, list) else []:
         name, _, pinned = str(requirement).partition("==")
         version = pinned.partition(";")[0].strip()  # a pin with an environment marker, such as lib3mf's
-        if version and _canonical(name) != PACKAGE and locked.get(_canonical(name)) != version:
+        if version and locked.get(_canonical(name)) != version:
             problems.append(f"{suite.manifest}.toml: {lock.name} doesn't pin {requirement}")
     return problems
 

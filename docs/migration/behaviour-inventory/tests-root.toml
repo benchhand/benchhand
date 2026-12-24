@@ -561,7 +561,7 @@ reason = "release tooling"
 path = "tests/test_release_providers.py"
 disposition = "keep"
 bead = "M3.24"
-reason = "new v8 test module: a candidate installed outside the checkout, the release's own wheels when BENCHHAND_RC_DIST names them or else one stamped and built, builds sheet-flatmat, solver-calculix and topopt-scikit from its wheel folder and each answers a call (M3.24, bhn-mlgww)"
+reason = "new v8 test module: a candidate installed outside the checkout, the release's own wheels when BENCHHAND_RC_DIST names them or else one stamped and built, builds sheet-flatmat, solver-calculix and topopt-scikit from its wheel folder and each answers a call (M3.24, bhn-mlgww), and starts kernel-cadquery and kernel-build123d from its entry points with their placeholder pins filled from the checked wheelhouse, each building a part (bhn-qhi2r)"
 
 [[module]]
 path = "tests/test_release_freecad.py"

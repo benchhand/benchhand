@@ -202,19 +202,20 @@ def test_spec_010s_built_in_discovery_lists_the_manifest_and_imports_nothing_of_
         "from benchhand_core.providers.discovery import discover\n"
         "tmp = Path(sys.argv[1])\n"
         "paths = ConfigPaths(user_file=tmp / 'u.toml', project_file=tmp / 'p.toml', home=tmp / 'home')\n"
-        "found = discover(load_config(paths), roots=[])\n"
+        "found = discover(load_config(paths))\n"
         "print(json.dumps({'providers': [p.name for p in found.providers], 'findings': [f.code for f in found.findings],\n"
         "  'kinds': [k.value for p in found.providers for k in p.manifest.kinds],\n"
-        "  'imported': [m for m in ('benchhand_cad_app_freecad', 'benchhand_sheet_flatmat', 'flatmat', 'FreeCAD') "
-        "if m in sys.modules]}))\n"
+        "  'imported': [m for m in ('benchhand_cad_app_freecad', 'benchhand_sheet_flatmat', 'flatmat', 'FreeCAD', "
+        "'benchhand_kernel') if m in sys.modules]}))\n"
     )
     done = subprocess.run(
         [sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, check=False, cwd=tmp_path
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == (
-        '{"providers": ["freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit"], "findings": [], '
-        '"kinds": ["cli", "cad-app", "cad-app", "solver", "cli", "solver"], "imported": []}'
+        '{"providers": ["freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit", "kernel-build123d", '
+        '"kernel-cadquery"], "findings": [], '
+        '"kinds": ["cli", "cad-app", "cad-app", "solver", "cli", "solver", "kernel", "kernel"], "imported": []}'
     )
 
 
@@ -222,7 +223,7 @@ def test_discovery_lists_the_shipped_manifest_as_a_built_in_with_its_probe_entry
     paths = ConfigPaths(
         user_file=tmp_path / "u.toml", project_file=tmp_path / "p.toml", home=tmp_path / "home"
     )
-    found = discover(load_config(paths), roots=[])
+    found = discover(load_config(paths))
     (provider,) = (each for each in found.providers if each.name == "freecad")
     assert provider.source.value == "builtin"
     assert provider.path == MANIFEST

@@ -430,6 +430,10 @@ jobs:
       # in 2 of 15 merge-group runs).
       - name: CPython 3.11, which the FreeCAD wheel test needs
         run: uv python install 3.11
+      # The kernel providers' locks name CPython 3.12. The host finds it with `uv python find`, which never downloads,
+      # so the release smoke has the runner's uv provide it, as a user's own uv does.
+      - name: CPython 3.12, which the kernel providers' environments need
+        run: uv python install 3.12
       - name: Built wheels run outside the checkout
         run: task test-wheel
 

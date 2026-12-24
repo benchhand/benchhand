@@ -92,12 +92,19 @@ def _check_dist(args: argparse.Namespace) -> int:
         if source.kind == pypi.OWN and source.version is not None
     }
     providers = _own_providers(args.root, own)
-    if (freecad or providers) and importlib.util.find_spec("benchhand_core") is None:
-        return _in_workspace(args)
     packages = set(dist.workspace_packages(args.root))
+    # The kernel providers' manifests and locks ship in the benchhand-kernel wheel (spec 016, FR-063), on a tree
+    # that has them, as the stamp stamps them.
+    kernel = any(
+        (args.root / dist.KERNEL_MANIFESTS / f"{name}.toml").is_file() for name in dist.KERNEL_PROVIDERS
+    )
+    if (freecad or providers or kernel) and importlib.util.find_spec("benchhand_core") is None:
+        return _in_workspace(args)
     problems = dist.check_dist(args.dist, args.version, packages, own)
     if freecad:
         problems += dist.check_freecad_dist(args.dist, args.version)
+    if kernel:
+        problems += dist.check_kernel_dist(args.dist, args.version)
     problems += _own_provider_problems(args, providers, own)
     for problem in problems:
         print(f"release-gate: {problem}", file=sys.stderr)

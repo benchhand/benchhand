@@ -8,8 +8,11 @@ import os
 import signal
 from collections.abc import Iterator
 from contextlib import suppress
+from importlib import metadata
 from pathlib import Path
+from typing import Any
 
+import benchhand_core.providers.discovery as discovery_module
 import pytest
 from benchhand_core.jobs import JobService
 from job_support import Pids
@@ -25,6 +28,24 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if item.path.stem in LOOPBACK_MODULES:
             item.add_marker(pytest.mark.enable_socket)
+
+
+@pytest.fixture(autouse=True)
+def own_registrations_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The providers this environment's packages register, benchhand-kernel's two kernels (bhn-qhi2r), stay out of
+    the core's tests: each test registers what it discovers in a site-packages folder of its own. The checkout's
+    own discovery of them is tested at the edge (tests/test_freecad_package.py, packages/benchhand/tests)."""
+    real = metadata.entry_points
+    environment = {root.resolve() for root in discovery_module.provider_roots()}
+
+    def entry_points(**selection: Any) -> metadata.EntryPoints:
+        return metadata.EntryPoints(
+            point
+            for point in real(**selection)
+            if point.dist is None or Path(str(point.dist.locate_file(""))).resolve() not in environment
+        )
+
+    monkeypatch.setattr(discovery_module.metadata, "entry_points", entry_points)
 
 
 @pytest.fixture(autouse=True)

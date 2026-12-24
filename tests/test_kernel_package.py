@@ -24,7 +24,13 @@ from benchhand_core.providers.environments.key import DirectSource
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from benchhand_core.providers.manifests import load_manifest
 from kernel_env import __main__ as cli
-from kernel_env.environments import Wheel, lock_bytes, store_wheel, suite_requires_python
+from kernel_env.environments import (
+    Wheel,
+    lock_bytes,
+    store_wheel,
+    suite_requires_python,
+    without_placeholders,
+)
 from kernel_env.locks import KERNEL_ROOT, REPO_ROOT, SUITES, LockError
 
 MANIFESTS = KERNEL_ROOT / "manifests"
@@ -138,20 +144,41 @@ def test_the_wheel_of_benchhand_kernel_says_mpl_2_0_and_names_no_kernel(tmp_path
     assert "benchhand_kernel/__init__.py" in names
 
 
+IN_WHEEL = {
+    "manifests/kernel-cadquery.toml": "benchhand_kernel/cadquery/benchhand-provider.toml",
+    "manifests/locks/kernel-cadquery.txt": "benchhand_kernel/cadquery/locks/kernel-cadquery.txt",
+    "manifests/kernel-build123d.toml": "benchhand_kernel/build123d/benchhand-provider.toml",
+    "manifests/locks/kernel-build123d.txt": "benchhand_kernel/build123d/locks/kernel-build123d.txt",
+}
+"""Where the wheel ships each of ``SHIPPED``: each manifest where its entry point's module folder names it (spec 010's
+registered-provider route), with the lock it names beside it (bhn-qhi2r)."""
+
+
 def test_the_wheel_ships_both_manifests_with_the_lock_each_names_beside_it(tmp_path: Path) -> None:
     wheel = _build("wheel", tmp_path)
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
-        assert {f"benchhand_kernel/{name}" for name in SHIPPED} <= names
-        for name in SHIPPED:
-            assert archive.read(f"benchhand_kernel/{name}") == (KERNEL_ROOT / name).read_bytes(), name
-        for provider in ("kernel-cadquery", "kernel-build123d"):
+        assert set(IN_WHEEL) == set(SHIPPED)
+        assert set(IN_WHEEL.values()) <= names
+        for name, shipped_as in IN_WHEEL.items():
+            assert archive.read(shipped_as) == (KERNEL_ROOT / name).read_bytes(), name
+        for kernel in ("cadquery", "build123d"):
             manifest = tomllib.loads(
-                archive.read(f"benchhand_kernel/manifests/{provider}.toml").decode("utf-8")
+                archive.read(f"benchhand_kernel/{kernel}/benchhand-provider.toml").decode()
             )
             lock = manifest["environment"]["lock"]
-            shipped = archive.read(f"benchhand_kernel/manifests/{lock['path']}")
-            assert hashlib.sha256(shipped).hexdigest() == lock["sha256"], provider
+            shipped = archive.read(f"benchhand_kernel/{kernel}/{lock['path']}")
+            assert hashlib.sha256(shipped).hexdigest() == lock["sha256"], kernel
+        (entry_points,) = [name for name in names if name.endswith(".dist-info/entry_points.txt")]
+        assert archive.read(entry_points).decode().split() == [
+            "[benchhand.providers]",
+            "kernel-build123d",
+            "=",
+            "benchhand_kernel.build123d",
+            "kernel-cadquery",
+            "=",
+            "benchhand_kernel.cadquery",
+        ]
 
 
 def test_the_sdist_ships_both_manifests_and_their_locks(tmp_path: Path) -> None:
@@ -303,6 +330,36 @@ def test_kernel_env_refuses_a_lock_that_does_not_hash_to_its_manifests_sha256(tm
         lock_bytes(SUITES["cadquery"], copy, test=False)
 
 
+@pytest.mark.parametrize("lock", ["kernel-cadquery.txt", "kernel-build123d.txt"])
+def test_each_manifest_lock_pins_benchhands_own_distributions_at_the_unpublished_placeholder(
+    lock: str,
+) -> None:
+    """The lock ships inside the benchhand-kernel wheel, so it can't pin that wheel's sha256 (lead ruling of
+    2026-12-23, bhn-qhi2r): it pins the four at the package's version and the empty file's sha256."""
+    text = (LOCKS / lock).read_text(encoding="utf-8")
+    resolved = {dist.name: dist for dist in parse_resolved_set(text, default_index="https://pypi.org/simple")}
+    empty = hashlib.sha256(b"").hexdigest()
+    assert {
+        name: (resolved[name].version, resolved[name].sha256)
+        for name in resolved
+        if name.startswith("benchhand")
+    } == {
+        "benchhand-contracts": ("0.0.0", (empty,)),
+        "benchhand-kernel": ("0.0.0", (empty,)),
+        "benchhand-provider": ("0.0.0", (empty,)),
+        "benchhand-sdk": ("0.0.0", (empty,)),
+    }
+    assert not any(
+        name.startswith("benchhand")
+        for name in {
+            dist.name
+            for dist in parse_resolved_set(
+                without_placeholders(text), default_index="https://pypi.org/simple"
+            )
+        }
+    )
+
+
 def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_with_that_hash(
     tmp_path: Path,
 ) -> None:
@@ -315,7 +372,7 @@ def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_w
 
     assert wheel == Wheel("benchhand-kernel", tmp_path / "store" / digest / built.name, digest)
     assert wheel.path.read_bytes() == b"a wheel's bytes"
-    text = wheel.pin() + (LOCKS / "kernel-build123d.txt").read_text(encoding="utf-8")
+    text = wheel.pin() + without_placeholders((LOCKS / "kernel-build123d.txt").read_text(encoding="utf-8"))
     resolved = {dist.name: dist for dist in parse_resolved_set(text, default_index="https://pypi.org/simple")}
     assert resolved["benchhand-kernel"].sha256 == (digest,)
     assert resolved["benchhand-kernel"].source == DirectSource(wheel.path.as_uri())
