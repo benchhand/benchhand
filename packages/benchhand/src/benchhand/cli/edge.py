@@ -620,6 +620,7 @@ def _provider_host(
         roots=[_resolved(each) for each in host.provider_dirs],
         builder=_builder(host, limits),
         input_roots=roots,
+        uv_missing=host.uv is None,
     )
 
 

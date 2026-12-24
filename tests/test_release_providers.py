@@ -343,6 +343,28 @@ def test_an_installed_candidate_starts_each_kernel_provider_from_its_wheelhouse_
     ``kernel/build`` of the ``parts`` stage builds the box. About 20 to 30 s, since it builds the kernel's whole
     environment: a ``wheel`` test, which the merge queue and the release smoke run, never a PR's fast tier."""
     project, env, cache = _user(candidate, tmp_path)
+    _builds_a_box(candidate, project, env, cache, name)
+
+
+def test_an_installed_candidate_with_no_managed_python_installs_one_and_starts_the_kernel_provider(
+    candidate: Candidate, tmp_path: Path
+) -> None:
+    """A user whose uv has no Python of the lock's ``requires-python`` (an empty ``UV_PYTHON_INSTALL_DIR``, and only
+    managed Pythons, so the runner's own 3.12 isn't found): the host runs ``uv python install`` once, which
+    downloads the CPython, then builds kernel-build123d's environment and the box (bhn-w4kce). It downloads a CPython
+    and builds the kernel's whole environment: a ``wheel`` test, never a PR's fast tier."""
+    project, env, cache = _user(candidate, tmp_path)
+    pythons = tmp_path / "no-pythons"
+    pythons.mkdir()
+    env |= {"UV_PYTHON_INSTALL_DIR": str(pythons), "UV_PYTHON_PREFERENCE": "only-managed"}
+    _builds_a_box(candidate, project, env, cache, "kernel-build123d")
+    installed = [path.name for path in pythons.glob("cpython-*")]
+    assert installed and all(name.startswith("cpython-3.12") for name in installed), installed
+    assert not (tmp_path / "home" / ".local" / "bin").exists()  # --no-bin: no python3.12 on the user's PATH
+
+
+def _builds_a_box(candidate: Candidate, project: Path, env: dict[str, str], cache: Path, name: str) -> None:
+    """The kernel provider ``name`` of the installed candidate builds its fixture box from the ``parts`` stage."""
     kernel, source = BOXES[name]
     model = project / "parts" / "TST-0001" / "model.py"
     model.parent.mkdir(parents=True)

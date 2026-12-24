@@ -25,6 +25,7 @@ from benchhand.cli.app import CORE_COMMANDS
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck
 from benchhand_core.env.providers import NAME_RESERVED, provider_checks
+from benchhand_core.middleware.step import ToolReport
 from provider_world import World, manifest_text, world
 
 
@@ -209,3 +210,23 @@ def test_a_provider_with_no_cli_entry_named_like_a_core_command_has_nothing_refu
     assert [
         fact.value for fact in checks["provider.manifest.version"].facts or [] if fact.name == "code"
     ] == [NAME_RESERVED]
+
+
+def test_a_host_without_uv_refuses_a_uv_provider_with_a_finding_that_names_how_to_get_uv(
+    tmp_path: Path, edge_of: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No uv on PATH: the edge's host has no environment builder, and a lease on a uv provider is refused before
+    anything is built or started, with one finding whose fix says how to get uv."""
+    empty = tmp_path / "bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    uv = 'kind = "uv"\nrequires-python = ">=3.12"\ndependencies = ["synthpkg"]'
+    edge = edge_of(world(tmp_path, {"beta": manifest_text("beta", environment=uv)}))
+    host = edge.providers
+    report = ToolReport(edge.context())
+    failure = host.lease("beta", report=report, inputs=host.open_inputs(report, ["beta"])).failure
+    assert (failure.code, failure.message, failure.fix) == (
+        "infra.provider.environment_failed",
+        "beta is a uv provider and this host has no uv on PATH, so it isn't started",
+        "Install uv with its official installer or your system's package manager, then start the provider again.",
+    )

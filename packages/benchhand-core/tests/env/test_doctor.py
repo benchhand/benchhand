@@ -1399,7 +1399,9 @@ def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_pro
 
 # the provider checks over spec 010's real host (bhn-grp9; FR-019, FR-036)
 
-UV_MISSING_FIX = "Install uv, then run benchhand setup."
+UV_MISSING_FIX = (
+    "Install uv with its official installer or your system's package manager, then run benchhand setup."
+)
 MANIFEST_INVALID_FIX = "fix the manifest so it matches the provider/manifest schema"
 COLLISION_FIX = "rename the provider in its manifest, or remove all but one source"
 UNAUTHORIZED_FIX = "add the location to providers.manifests in the user's benchhand.toml"

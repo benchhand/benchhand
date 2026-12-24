@@ -27,6 +27,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorFact
 
 from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
+from benchhand_core.providers.environments.builder import GET_UV
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
 from benchhand_core.storage import system_git
@@ -161,7 +162,7 @@ UV_PROBE = Probe(program="uv", args=("--version",))
 """The only probe of Phase 3 (research R7): it writes nothing and uses no network."""
 
 _UV_VERSION = re.compile(rb"\Auv ([0-9]+\.[0-9]+\.[0-9]+(?:[-+.][0-9A-Za-z.]+)?)(?:\s|\Z)")
-_UV_MISSING_FIX = "Install uv, then run benchhand setup."
+_UV_MISSING_FIX = f"{GET_UV[0].upper()}{GET_UV[1:]}, then run benchhand setup."
 _UV_BROKEN_FIX = "Reinstall uv, then run benchhand doctor again."
 _UV_LIMIT_FIX = "Check that uv --version ends on its own, then run benchhand doctor again."
 _UV_TIMEOUT_CODE = "doctor.uv.probe_timeout"

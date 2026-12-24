@@ -64,6 +64,7 @@ from benchhand_core.providers import (
 from benchhand_core.providers.deadlines import Deadlines
 from benchhand_core.providers.discovery import DiscoveredProvider, Discovery, Source, discover
 from benchhand_core.providers.environments.builder import (
+    PYTHON_INSTALL_LOCK,
     BuildRequest,
     BuiltEnvironment,
     EnvironmentBuilder,
@@ -948,26 +949,110 @@ def test_build_a_locked_pin_on_no_index_installs_from_the_wheelhouse_and_fails_w
     assert answer(built, tmp_path, "from-house")["version"] == "3.0"
 
 
-def test_build_without_an_installed_matching_python_fails_naming_the_install_command_and_runs_nothing_else(
-    tmp_path: Path, fake_uv: FakeUv
+def test_build_without_an_installed_matching_python_installs_it_with_uv_then_finds_it(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
 ) -> None:
-    """``uv python find`` never downloads, so a host whose uv has no matching CPython gets the finding that names
-    ``uv python install`` with the spec; the build runs no other tool and leaves no folder."""
+    """``uv python find`` never downloads, so with no matching CPython the builder runs ``uv python install`` with
+    the spec, under the Python install lock and with no ``python3.x`` put in the user's ``bin``, then finds again."""
+    mark = tmp_path / "managed-python"
+    fake_uv.set(FAKE_UV_PYTHON_MARK=str(mark))
     builder = builder_in(tmp_path, fake_uv.path)
-    unmatched = BuildRequest("synthetic", "==3.99.*", ("synthpkg",), None, ())
+    resolved = builder.resolve(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert fake_uv.commands() == ["python find", "python find", "python install", "python find"]
+    assert Path(resolved.interpreter).is_file()
+    assert mark.exists()
+    installs = [
+        each["arguments"] for each in fake_uv.arguments() if each["arguments"][:2] == ["python", "install"]
+    ]
+    assert installs == [["python", "install", "--no-bin", ">=3.12"]]
+    assert (environments_folder(builder.cache) / PYTHON_INSTALL_LOCK).is_file()
+
+
+@pytest.mark.parametrize(
+    ("settings", "said"),
+    [
+        ({"UV_PYTHON_DOWNLOADS": "never"}, "Python downloads are not allowed"),
+        ({"UV_PYTHON_DOWNLOADS": "automatic", "UV_OFFLINE": "1"}, "Network connectivity is disabled"),
+    ],
+    ids=["downloads never", "offline"],
+)
+def test_build_whose_uv_may_not_download_python_fails_naming_the_install_command_with_uvs_reason(
+    tmp_path: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch, settings: dict[str, str], said: str
+) -> None:
+    """Real uv, with only its managed Pythons and none installed: the install keeps uv's own download settings, so
+    it is refused, and the build fails with the finding that names ``uv python install`` and ends with uv's
+    reason. It runs no other tool and leaves no folder."""
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)  # `uv run` sets it, and uv would find its Python
+    monkeypatch.setenv("UV_PYTHON_PREFERENCE", "only-managed")
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(tmp_path / "no-pythons"))
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    builder = builder_in(tmp_path, fake_uv.path)
     with pytest.raises(EnvironmentBuildFailure) as failed:
-        builder.build(unmatched)
+        builder.build(request("synthpkg"))
     assert (failed.value.diagnostic, failed.value.code, failed.value.state) == (
         "provider-environment-failed",
         "infra.provider.environment_failed",
         "finished",
     )
-    assert (
-        "no installed Python satisfies '==3.99.*': run `uv python install '==3.99.*'`, then start the provider again"
-        in str(failed.value)
+    message, output = failed.value.message.split(f"\n{OUTPUT_LABEL}", 1)
+    assert message == (
+        "no installed Python satisfies '>=3.12' and uv couldn't install one: run `uv python install '>=3.12'`, "
+        "then start the provider again"
     )
-    assert fake_uv.commands() == ["python find"]
+    assert said in output
+    assert fake_uv.commands() == ["python find", "python find", "python install"]
     assert partial_folders(builder) == []
+
+
+def test_build_that_waits_for_another_python_install_finds_its_python_and_installs_none(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """Another server holds the Python install lock and installs the CPython meanwhile: the build waits for the
+    lock, finds the CPython once it has it, and runs no install of its own."""
+    mark = tmp_path / "managed-python"
+    fake_uv.set(FAKE_UV_PYTHON_MARK=str(mark))
+    builder = builder_in(tmp_path, fake_uv.path)
+    envs = environments_folder(builder.cache)
+    envs.mkdir(parents=True)
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(envs / PYTHON_INSTALL_LOCK)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "locked"
+        with ThreadPoolExecutor(1) as pool:
+            resolving = pool.submit(builder.resolve, request("synthpkg", lock=lock_for(wheels, "1.0")))
+            assert wait_until(lambda: fake_uv.commands() == ["python find"], WAIT_SECONDS)
+            mark.write_text("installed\n", encoding="utf-8")  # the other server's install
+            assert holder.stdin is not None
+            holder.stdin.close()
+            resolved = resolving.result(WAIT_SECONDS)
+    finally:
+        if holder.stdin is not None and not holder.stdin.closed:
+            holder.stdin.close()
+        holder.wait(WAIT_SECONDS)
+    assert fake_uv.commands() == ["python find", "python find"]
+    assert Path(resolved.interpreter).is_file()
+
+
+@pytest.mark.usefixtures("process_allowed")
+def test_build_whose_uv_is_gone_fails_naming_how_to_get_uv(tmp_path: Path) -> None:
+    """The uv found at the server's start was removed since: the build fails with a finding that says so and whose
+    fix names how to get uv, never a bare can't-run."""
+    gone = tmp_path / "bin" / "uv"
+    builder = builder_in(tmp_path, gone)
+    with pytest.raises(EnvironmentBuildFailure) as failed:
+        builder.build(request("synthpkg"))
+    assert (failed.value.code, failed.value.state, failed.value.message, failed.value.fix) == (
+        "infra.provider.environment_failed",
+        "finished",
+        f"this host's uv at {gone} can't be run (No such file or directory), so the build can't start",
+        "Install uv with its official installer or your system's package manager, then start the provider again.",
+    )
 
 
 def test_build_a_failing_build_gives_environment_failed_with_a_short_tail_unknown_hooks_and_leaves_others_alone(

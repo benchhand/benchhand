@@ -35,7 +35,7 @@ MakeEdge = Callable[..., Edge]
 
 TEMPLATE_HW = Path(__file__).resolve().parents[3] / "reference/skills/cad-record/assets/project-template/hw"
 
-UV_FIX = "Install uv, then run benchhand setup."
+UV_FIX = "Install uv with its official installer or your system's package manager, then run benchhand setup."
 UV_SCRIPT = '#!/bin/sh\necho "uv 0.9.7 (0adb44480 2025-10-30)"\n'
 
 

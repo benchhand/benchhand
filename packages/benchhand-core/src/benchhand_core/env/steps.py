@@ -4,7 +4,10 @@
 
 """The Phase 3 setup step sources (spec 009, B5; research R8; FR-037, FR-039).
 
-Two sources plan steps for ``SetupPlanner``, with its step and source types:
+Three sources plan steps for ``SetupPlanner``, with its step and source types:
+
+- :class:`UvSource` plans a manual step to install uv when no ``uv`` is on the absolute ``PATH`` entries: the
+  provider environments are built with it, and setup doesn't install it.
 
 - :class:`SystemLibrariesSource` plans the Linux system libraries of the browser and OCP (FR-037): an automatic
   step on Debian-family systems, a manual step elsewhere, and no step off Linux. Phase 3 plans it only. Its run
@@ -17,6 +20,7 @@ exception, never a path or a value read from the host."""
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -27,6 +31,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.setup_schema import SetupStep
 
+from benchhand_core.env.probe import resolve_program
 from benchhand_core.env.setup import (
     MAIN_LINE_STEP,
     SetupContext,
@@ -35,6 +40,7 @@ from benchhand_core.env.setup import (
     StepOutcome,
     StepSkipped,
 )
+from benchhand_core.providers.environments.builder import GET_UV
 from benchhand_core.record import documents
 from benchhand_core.record.store import document_from_text, read_text, settled_transaction_state
 from benchhand_core.storage.git import NOT_A_REPOSITORY, current_branch
@@ -56,10 +62,13 @@ __all__ = [
     "NotBuilt",
     "StorageSource",
     "SystemLibrariesSource",
+    "UvSource",
     "parse_os_release",
     "read_os_release",
 ]
 
+UV_STEP = "uv.install"
+"""The manual step that installs uv, planned when no uv is on ``PATH``."""
 LIBRARIES_STEP = "system.libraries"
 """The Linux system libraries step's id, automatic or manual."""
 MANAGED_FILES_STEP = "storage.managed_files"
@@ -163,6 +172,41 @@ class SystemLibrariesSource:
 
     def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
         # STUB(bhn-f2gy): the Debian install runs here; Phase 3 only plans it.
+        raise NotBuilt
+
+
+class UvSource:
+    """The uv step: a manual step when no ``uv`` is on the absolute ``PATH`` entries of ``environ``, the caller's
+    environment, and none when one is. benchhand builds every provider environment with uv and doesn't ship it, so
+    the user installs it."""
+
+    name = UV_STEP
+
+    def __init__(self, environ: Mapping[str, str] | None = None) -> None:
+        self._environ = os.environ if environ is None else environ
+
+    def plan(self, context: SetupContext) -> Sequence[SetupStep]:  # noqa: ARG002 - the protocol's signature.
+        if resolve_program("uv", self._environ) is not None:
+            return []
+        reason = (
+            f"benchhand builds provider environments with uv, and no uv is on PATH: {GET_UV}, then run "
+            "benchhand setup again."
+        )
+        return [
+            SetupStep.model_validate(
+                {
+                    "id": UV_STEP,
+                    "title": "Install uv yourself",
+                    "reason": reason,
+                    "kind": "manual",
+                    "needs_freecad": False,
+                    "state": "planned",
+                }
+            )
+        ]
+
+    def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
+        # A manual step is never run (env/setup.py): reaching here is a bug, so it refuses.
         raise NotBuilt
 
 

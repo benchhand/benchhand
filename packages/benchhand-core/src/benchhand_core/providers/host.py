@@ -90,6 +90,7 @@ from benchhand_core.providers.discovery import (
     select_fix,
 )
 from benchhand_core.providers.environments.builder import (
+    UV_MISSING_FIX,
     BuildRequest,
     BuiltEnvironment,
     EnvironmentBuilder,
@@ -175,7 +176,8 @@ class ProviderHost:
     environment states the inspection reports; without one every environment reads ``missing``. ``builtin_root``
     and ``roots`` go to ``discover()``. ``freecad`` finds the interpreter of a ``freecad`` provider, and ``builder``
     builds its files-only environment; without a builder a ``freecad`` provider that lists files isn't started, and
-    a ``uv`` provider isn't started. ``input_roots`` are the folders of the named roots the call's context names, which
+    a ``uv`` provider isn't started. ``uv_missing`` says the host has no builder because it has no uv on ``PATH``, so
+    those refusals say how to get uv. ``input_roots`` are the folders of the named roots the call's context names, which
     place the files of ``input_files``. One lock guards the discovery, the managed providers and the close."""
 
     def __init__(  # noqa: PLR0913 - the loader output, the project and the three discovery inputs, each named
@@ -189,12 +191,14 @@ class ProviderHost:
         freecad: FreeCADPython | None = None,
         builder: EnvironmentBuilder | None = None,
         input_roots: InputRoots | None = None,
+        uv_missing: bool = False,
     ) -> None:
         from benchhand_core.freecad.locator import FreeCADLocator  # noqa: PLC0415 - it imports this package
 
         self._input_roots = input_roots or InputRoots(project=project_root)
         self._freecad: FreeCADPython = freecad or FreeCADLocator()
         self._builder = builder
+        self._uv_missing = uv_missing and builder is None
         self._loaded = loaded
         self._project_root = project_root
         self._warmer = warmer
@@ -285,7 +289,7 @@ class ProviderHost:
         refusal = (
             self._presence_refusal()
             or check_opened(name, inputs, checked, report)
-            or _unstartable(provider, self._builder)
+            or _unstartable(provider, self._builder, uv_missing=self._uv_missing)
         )
         if refusal is not None:
             return ProviderLease(None, None, refusal)
@@ -296,7 +300,12 @@ class ProviderHost:
             managed = self._managed.get(name)
             closing = threading.Event() if managed is None else managed.closing
             preparation = _Preparation(
-                self._freecad, self._builder, closing, inputs, self._addon_fetch_timeout_s
+                self._freecad,
+                self._builder,
+                closing,
+                inputs,
+                self._addon_fetch_timeout_s,
+                uv_missing=self._uv_missing,
             )
             start = _starter(provider, self._project_root, preparation)
             if managed is None:
@@ -427,15 +436,29 @@ def _not_runnable(discovery: Discovery, name: str) -> ProviderFailure:
     return provider_failure(HOOK_MISSING, f"no runnable provider is named {name}")
 
 
-def _unstartable(provider: DiscoveredProvider, builder: EnvironmentBuilder | None) -> ProviderFailure | None:
+def _unstartable(
+    provider: DiscoveredProvider, builder: EnvironmentBuilder | None, *, uv_missing: bool
+) -> ProviderFailure | None:
     """Why the host can't start ``provider`` at all, before it manages it: a ``uv`` provider on a host with no
     builder. None for any other."""
     if provider.manifest.environment.kind == "uv" and builder is None:
+        return _no_builder(provider.name, "is a uv provider", uv_missing=uv_missing)
+    return None
+
+
+def _no_builder(name: str, what: str, *, uv_missing: bool) -> ProviderFailure:
+    """The refusal of a start that needs the environment builder on a host that has none. With no uv on ``PATH``,
+    the reason, it says so and its fix says how to get uv."""
+    if uv_missing:
         return host_failure(
             PROVIDER_ENVIRONMENT_FAILED,
-            f"{provider.name} is a uv provider and this host has no environment builder, so it isn't started",
+            f"{name} {what} and this host has no uv on PATH, so it isn't started",
+            detail={"fix": UV_MISSING_FIX},
         )
-    return None
+    return host_failure(
+        PROVIDER_ENVIRONMENT_FAILED,
+        f"{name} {what} and this host has no environment builder, so it isn't started",
+    )
 
 
 def _distinct_files(files: Sequence[InputFile], *, by_owner: bool = False) -> tuple[InputFile, ...]:
@@ -459,6 +482,8 @@ class _Preparation:
     closing: threading.Event
     inputs: OpenedInputs
     addon_fetch_timeout_s: float
+    uv_missing: bool = False
+    """The host has no builder because it has no uv on ``PATH``."""
 
 
 def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Preparation) -> Starter:
@@ -546,10 +571,7 @@ def _freecad_environment(
     The provider's close cancels the build."""
     builder = preparation.builder
     if builder is None:
-        return host_failure(
-            PROVIDER_ENVIRONMENT_FAILED,
-            f"{provider.name} names a lock and this host has no environment builder, so it isn't started",
-        )
+        return _no_builder(provider.name, "names a lock", uv_missing=preparation.uv_missing)
     if found.version is None:
         return host_failure(
             PROVIDER_ENVIRONMENT_FAILED,
@@ -605,10 +627,7 @@ def _files_environment(
     manifest, as any other failed build is, never a spawn failure."""
     builder = preparation.builder
     if builder is None:
-        return host_failure(
-            PROVIDER_ENVIRONMENT_FAILED,
-            f"{provider.name} lists pinned files and this host has no environment builder, so it isn't started",
-        )
+        return _no_builder(provider.name, "lists pinned files", uv_missing=preparation.uv_missing)
     try:
         resolved = builder.resolve_files_only(_files_request(provider))
         return builder.build_resolved(resolved, cancel=preparation.closing)
@@ -649,10 +668,7 @@ def _uv_environment(
     path. The provider's close cancels the build."""
     builder = preparation.builder
     if builder is None:
-        return host_failure(
-            PROVIDER_ENVIRONMENT_FAILED,
-            f"{provider.name} is a uv provider and this host has no environment builder, so it isn't started",
-        )
+        return _no_builder(provider.name, "is a uv provider", uv_missing=preparation.uv_missing)
     lock = _lock_text(provider, preparation.inputs)
     if isinstance(lock, ProviderFailure):
         return lock
