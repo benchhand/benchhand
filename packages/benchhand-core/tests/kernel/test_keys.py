@@ -130,10 +130,6 @@ def _pinned(distributions: tuple[ResolvedDistribution, ...]) -> tuple[PinnedDist
     return tuple(PinnedDistribution(each.name, each.version, each.sha256) for each in distributions)
 
 
-HOST_IS_AN_ACCESSOR: type[EnvironmentKeys] = ProviderHost
-"""The type checker's proof that spec 010's host serves the accessor ``runtime`` asks."""
-
-
 def _kernel_wheel(sha256: str = KERNEL_WHEEL) -> ResolvedDistribution:
     return ResolvedDistribution(CODE, "0.3.0", (sha256,), PYPI)
 
@@ -421,6 +417,10 @@ def test_a_changed_assembler_wheel_misses_the_stored_assembly() -> None:
 
 
 def test_an_accessor_that_refuses_gives_no_key_and_nothing_is_reused(tmp_path: Path) -> None:
+    served: type[EnvironmentKeys] = (
+        ProviderHost  # the type checker's proof that spec 010's host is the accessor
+    )
+    assert served is ProviderHost
     refusing = FakeEnvironmentKeys({})
     unkeyed = runtime(PROVIDER, CODE, refusing)
     covered_key = part_key(_request(), FILES, _covered())
