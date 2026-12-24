@@ -37,9 +37,8 @@ def shape(found: dict[str, object] | Finding) -> tuple[str, str, int | None, int
     return (found.code, found.path or "", found.line, found.column, found.message)
 
 
-def test_a_dotted_key_past_the_cap_is_refused_at_its_line_before_the_parser_runs(
-    parser_unreached: None,
-) -> None:
+@pytest.mark.usefixtures("parser_unreached")
+def test_a_dotted_key_past_the_cap_is_refused_at_its_line_before_the_parser_runs() -> None:
     text = f"x = 1\n  {dotted(CAP + 1)} = 2\n"
 
     refused = parse_toml("part.toml", text)
@@ -53,7 +52,8 @@ def test_a_dotted_key_past_the_cap_is_refused_at_its_line_before_the_parser_runs
     )
 
 
-def test_a_distinct_key_per_line_past_the_cap_is_refused_at_the_first(parser_unreached: None) -> None:
+@pytest.mark.usefixtures("parser_unreached")
+def test_a_distinct_key_per_line_past_the_cap_is_refused_at_the_first() -> None:
     text = "".join(f"k{index}.{dotted(CAP)} = 1\n" for index in range(3))
 
     refused = parse_toml("part.toml", text)
@@ -72,7 +72,8 @@ def test_a_dotted_key_at_the_cap_is_parsed() -> None:
     assert node == {"a": 1}
 
 
-def test_a_key_under_a_header_counts_the_header_parts_too(parser_unreached: None) -> None:
+@pytest.mark.usefixtures("parser_unreached")
+def test_a_key_under_a_header_counts_the_header_parts_too() -> None:
     text = f"[{dotted(40)}]\nx = 1\n{dotted(25)} = 2\n"
 
     refused = parse_toml("part.toml", text)
@@ -98,13 +99,15 @@ def test_a_quoted_key_with_dots_is_one_part() -> None:
     assert parsed == {dotted(CAP + 10): {"b": 1}}
 
 
-def test_the_refusal_names_the_line_in_the_file_of_a_decisions_front_matter(parser_unreached: None) -> None:
+@pytest.mark.usefixtures("parser_unreached")
+def test_the_refusal_names_the_line_in_the_file_of_a_decisions_front_matter() -> None:
     refused = parse_toml("decisions/D-1.md", f"{dotted(CAP + 1)} = 1\n", line_offset=1)
 
     assert shape(refused)[2:4] == (2, 1)
 
 
-def test_a_loader_refuses_the_file_with_that_one_finding_and_no_document(parser_unreached: None) -> None:
+@pytest.mark.usefixtures("parser_unreached")
+def test_a_loader_refuses_the_file_with_that_one_finding_and_no_document() -> None:
     loaded = judge("part.toml", f"{dotted(CAP + 1)} = 1\n", load.PART)
 
     assert loaded.document is None
