@@ -10,7 +10,9 @@ provider ends at the end of its input, as the SDK's ``run`` does. Its ``kernel/b
 the provider's own process group, writes ``<pid>.json`` in the signals folder, naming the provider's pid and the
 helper's, and then never answers, so the build is a pending kernel request for as long as the provider runs. The
 helper ends on SIGTERM with mode ``quiet``; with mode ``deaf`` it writes ``<helper pid>.term`` and goes on, so only
-the supervisor's KILL after its grace ends it. Each file appears by a rename, so a reader never sees half of it.
+the supervisor's KILL after its grace ends it. With mode ``release`` the provider and its helper behave as with
+``quiet``, but the build ends once the file ``release`` appears in the signals folder: it raises, so the build job
+fails and keeps its result (``test_jobs_tools.py``). Each file appears by a rename, so a reader never sees half of it.
 ``inspect`` and ``export`` are declared, as the manifest lists them, and never called."""
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from benchhand_provider import Context, HookParamsBase, HookResultBase, Needs, Provider, ProviderOptions
@@ -58,7 +61,7 @@ def _publish(name: str, data: dict[str, object]) -> None:
 
 def _terminated(_signum: int, _frame: object) -> None:
     _publish(f"{os.getpid()}.term", {"mode": MODE})
-    if MODE == "quiet":
+    if MODE != "deaf":
         os._exit(0)
 
 
@@ -66,11 +69,16 @@ def _terminated(_signum: int, _frame: object) -> None:
 def build(_params: HookParamsBase, _ctx: Context) -> HookResultBase:
     command = (
         [sys.executable, "-c", HELPER]
-        if MODE == "quiet"
+        if MODE != "deaf"
         else [sys.executable, "-c", DEAF_HELPER, str(SIGNALS)]
     )
     helper = subprocess.Popen(command)  # noqa: S603 - the test's own fixed command
     _publish(f"{os.getpid()}.json", {"provider": os.getpid(), "helper": helper.pid})
+    if MODE == "release":
+        while not (SIGNALS / "release").exists():
+            time.sleep(0.02)
+        helper.terminate()
+        raise RuntimeError("the build was released to fail")
     threading.Event().wait()
     raise AssertionError("the build never answers")
 

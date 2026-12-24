@@ -6,13 +6,14 @@
 
 Shutdown starts at instant ``T``, the first end signal: end of input, SIGTERM, SIGINT or SIGHUP. It is separate from
 a client's cancel, which only drops one call's response (FR-020). At ``T`` the server fixes one exit deadline,
-``T`` plus ``server.shutdown_grace_s`` plus spec 004's stop allowance (its TERM-to-KILL grace and its stop margin,
-``benchhand_core.jobs.process``), derived, not a setting. Then:
+``T`` plus ``server.shutdown_grace_s`` plus the stop allowance (spec 004's TERM-to-KILL grace and the longer of its
+stop margin and a build job's stop allowance, ``STOP_ALLOWANCE_S``), derived, not a setting. Then:
 
 1. **At ``T``** intake stops: no call is admitted, and the job thread's queue closes, so a queued job operation never
    starts (its call gets the ``shutting-down`` refusal). Neither waits: not on a job service still opening, which
    may wait on the project lock, nor on a running operation. The job service stays open until cleanup.
-2. **Until ``T`` plus the grace** the shutdown waits on the in-flight counter. It never joins a call's worker thread.
+2. **Until ``T`` plus the grace** the shutdown waits on the in-flight counter, which counts a call until its answer is
+   written, so the exit never comes ahead of a reply the grace waits for. It never joins a call's worker thread.
 3. **At ``T`` plus the grace** one stderr line goes out per call still running, naming only its tool, and cleanup
    starts: the job service's close (spec 004) and the provider hosts' close (spec 010), each on a thread of its own.
 4. **When cleanup ends or the exit deadline passes**, whichever is first, the process exits 0 with ``os._exit``: the
@@ -39,11 +40,14 @@ from itertools import count
 from typing import TextIO
 
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, STOP_MARGIN_SECONDS
+from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S as BUILD_STOP_ALLOWANCE_S
 
 __all__ = ["END_SIGNALS", "STOP_ALLOWANCE_S", "Lifecycle"]
 
-STOP_ALLOWANCE_S = DEFAULT_GRACE_SECONDS + STOP_MARGIN_SECONDS
-"""Spec 004's stop allowance: the longest one process stop takes, its TERM-to-KILL grace plus its stop margin."""
+STOP_ALLOWANCE_S = DEFAULT_GRACE_SECONDS + max(STOP_MARGIN_SECONDS, BUILD_STOP_ALLOWANCE_S)
+"""The stop allowance: the longest one job's stop takes, spec 004's TERM-to-KILL grace plus the longer of its stop
+margin, for a command, and a build's stop allowance, for a build job whose provider request ends only after the
+provider's cancel grace and its group's kill (``benchhand_core.kernel.build_stage``)."""
 END_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 POLL_S = 0.05
 """How often the shutdown thread looks again at the in-flight count and at cleanup while it waits."""
@@ -111,9 +115,15 @@ class Lifecycle:
             return number
 
     def done(self, number: int) -> None:
-        """The worker of call ``number`` returned."""
+        """Call ``number`` is over: its answer was written, or it ended with none."""
         with self._lock:
             self._in_flight.pop(number, None)
+
+    @property
+    def in_flight(self) -> tuple[str, ...]:
+        """The tool of each call admitted and not yet over, in the order they were admitted."""
+        with self._lock:
+            return tuple(self._in_flight.values())
 
     def wait(self) -> None:
         """Wait until shutdown ends: with ``exit``, the process ends first, so this never returns."""

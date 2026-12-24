@@ -26,6 +26,7 @@ CODES: Mapping[str, str] = {
     "jobs.provider_not_approved": "a job kind's work names a provider that its registration doesn't list",
     "jobs.result_missing": "a job's kept result is gone or unreadable, so it can't be served",
     "jobs.result_too_large": "a job's result is over the result cap, so it is refused or wasn't kept",
+    "jobs.shutting_down": "the server's job thread took no more operations at its first end signal, so a job operation queued behind the running one never ran",
     "jobs.start_undetermined": "a job start's commit couldn't be confirmed, and nothing was spawned",
     "jobs.too_many_running": "the service already runs the most jobs it runs at once",
     "jobs.unknown_kind": "no job kind of that name is registered",
