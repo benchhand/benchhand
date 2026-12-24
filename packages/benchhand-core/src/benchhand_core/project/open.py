@@ -8,8 +8,9 @@
 plan is ``write.interrupted``, a warning of the open, and an intent whose format this benchhand doesn't read refuses
 the open with ``store.format_unknown``, before anything is written (bead bhn-gp6tx.2) [C-40]; then each one-path write
 that a kill left is recovered (bead bhn-gp6tx.3), and then a named save that a kill interrupted is settled and each
-stray benchhand token in this worktree's git locks unlinked (bead bhn-gp6tx.9). Under the same lock it runs Open step 4:
-each ``.benchhand/tmp/job-<ulid>/`` whose owner process is gone is removed (:mod:`benchhand_core.jobs.staging`;
+stray benchhand token in this worktree's git locks unlinked (bead bhn-gp6tx.9). Under the same lock, once it has
+checked again that the folder still holds the project it locked, it runs Open step 4: each
+``.benchhand/tmp/job-<ulid>/`` whose owner process is gone is removed (:mod:`benchhand_core.jobs.staging`;
 bead bhn-ni4ib.8). A pending-save record whose format
 this benchhand doesn't read refuses the open the same way, before anything is written. The rest of step 3 lands with
 the beads that write what it recovers (M2.10, M5). Each step below runs under the folder lock
@@ -798,15 +799,19 @@ def _open_locked(
     if isinstance(settled, Finding):
         return Refused(settled)
     recovered = (*recovered, *settled)
-    # Step 4: job directories whose owner is gone, under the lock this open holds (design-v8.7 §§5, 9).
-    remove_stale_staging(examined.folder, contextlib.nullcontext)
     edited = _write_settings(
         current, project_id if project_id != examined.project_id else None, opening.created_repo
     )
     if isinstance(edited, Finding):
         return Refused(edited)
-    if (unpublished := _republish_refusal(store, state, examined, asked, where)) is not None:
-        return unpublished
+    changed = _site_changed(store, state, examined, asked, where)
+    if changed is not None and _publishes(where):
+        return changed
+    if changed is None:
+        # Step 4: job directories whose owner is gone, under the lock this open holds (design-v8.7 §§5, 9), only
+        # while the folder still holds the project this open locked: an editor, a folder move or a new worktree at
+        # its path may have put another one there since, whose jobs aren't this lock's to judge.
+        remove_stale_staging(examined.folder, contextlib.nullcontext)
     _record_location(store, state, examined.project_path, where)
     return Opened(
         examined.folder,
@@ -876,14 +881,18 @@ def _location(store: Store, state: WorktreeState, examined: _Examined, asked: _A
     return _Where(recorded, move=True) if refused is None else refused
 
 
-def _republish_refusal(
+def _publishes(where: _Where) -> bool:
+    """Whether the open creates or moves the location."""
+    return where.recorded is None or where.move
+
+
+def _site_changed(
     store: Store, state: WorktreeState, examined: _Examined, asked: _Asked, where: _Where
 ) -> Refused | None:
-    """Immediately before the location is created or moved, under the same lock and after the pending save was
-    settled: the folder's ``benchhand.toml`` must still name the id the open records, and the location check must
-    give the answer it gave, else ``project.changed`` or that check's refusal. None when nothing is published."""
-    if where.recorded is not None and not where.move:
-        return None
+    """Immediately before Open step 4 and the location's creation or move, under the same lock and after the pending
+    save was settled: the folder's ``benchhand.toml`` must still name the id the open records, and the location
+    check must give the answer it gave, else ``project.changed`` or that check's refusal. An open that publishes
+    nothing is refused by neither, but leaves step 4 for the next open."""
     text = read_text(examined.folder, CONFIG_FILE) if os.path.lexists(examined.folder / CONFIG_FILE) else None
     again = _location(store, state, examined, asked)
     if isinstance(again, Refused):

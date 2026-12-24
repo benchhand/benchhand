@@ -182,7 +182,7 @@ def test_an_error_while_removing_is_reported_and_the_start_goes_on(
     def refuse_first(path: Path, *args: object, **kwargs: object) -> None:
         if Path(path).name == refused.name:
             raise PermissionError("denied")
-        real_rmtree(path)
+        real_rmtree(path, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(staging_module.shutil, "rmtree", refuse_first)
     kept = start(project, project_lock=folder_lock(project))

@@ -317,7 +317,8 @@ def test_relocate_refuses_another_projects_config_written_before_it_publishes(
     nested: Restorable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An editor replaces the moved folder's benchhand.toml with another project's while the open settles a pending
-    save, after the folder was checked: the location isn't moved to a folder that holds another project."""
+    save, after the folder was checked: the location isn't moved to a folder that holds another project, and Open
+    step 4 leaves that project's job directory, which has no owner record yet, where it is (PR #1137 review r1)."""
     project = clone(nested, tmp_path / "project")
     root = project.world.root
     moved = project.folder.parent / "moved"
@@ -325,9 +326,12 @@ def test_relocate_refuses_another_projects_config_written_before_it_publishes(
     locations = _locations(root)
     other = f'[project]\nid = "{new_ulid()}"\ntitle = "Another"\nunits = "mm"\n'.encode()
     settle = opening.settle_pending
+    sentinel = moved / ".benchhand" / "tmp" / f"job-{new_ulid()}" / "sentinel"
 
     def replaced_then_settled(site: PlanSite) -> object:
         (moved / "benchhand.toml").write_bytes(other)
+        sentinel.parent.mkdir(parents=True)
+        sentinel.write_bytes(b"the other project's job")
         return settle(site)
 
     monkeypatch.setattr(opening, "settle_pending", replaced_then_settled)
@@ -335,3 +339,4 @@ def test_relocate_refuses_another_projects_config_written_before_it_publishes(
     _refused(open_project(moved, relocate=True), "project.changed")
 
     assert ((moved / "benchhand.toml").read_bytes(), _locations(root)) == (other, locations)
+    assert sentinel.read_bytes() == b"the other project's job"

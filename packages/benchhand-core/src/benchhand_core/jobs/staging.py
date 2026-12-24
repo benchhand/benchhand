@@ -20,18 +20,25 @@ this order, and the first rule that fits decides:
 The removal is the one step of the job service that moves files, so it alone takes the project lock (the store
 lock of `storage.lock`), with the lock's 10 s bound, and only when a folder is stale or unknown. A lock held past
 the bound leaves every candidate in place and names it with `storage.busy`; Open step 4, which holds the lock
-already, passes `contextlib.nullcontext` and removes them (§5 Open). Under the lock each folder is judged again,
-since its owner may have published `owner.json` during the wait, and `shutil.rmtree`, which follows no link, removes
-it. A `tmp` that is a link, and a candidate that is a link or not a folder, are left without a report. An error is
-reported, never raised: the start goes on. Threat model: ADR-0026.
+already, passes `contextlib.nullcontext` and removes them (§5 Open), after it has checked its site again. Every
+judgement and removal is made relative to a descriptor of `tmp` opened from the project folder with no link
+followed, pinned again under the lock, as the creator's own cleanup removes by name in the `tmp` it made the folder
+in (`project/job.py`): a `tmp` or `.benchhand` swapped for a link to another worktree after a check leads nowhere
+else. Under the lock each folder is judged again, since its owner may have published `owner.json` during the wait,
+and `shutil.rmtree`, by its name in that descriptor and only while the name is still the folder judged, removes it.
+A `tmp` that is a link, and a candidate that is a link or not a folder, are left without a report. A malformed
+`owner.json`, one nested past the decoder's depth included, is `owner_unreadable`. An error is reported, never
+raised: the start goes on. Threat model: ADR-0026.
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
 import socket
+import stat
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -43,16 +50,20 @@ from benchhand_core.jobs.database import LockHold
 from benchhand_core.jobs.errors import LAUNCH_FAILED
 from benchhand_core.jobs.identity import Unsupported, process_runs
 from benchhand_core.jobs.journal import FINAL_STATUSES, JobJournal, JournalError, UnverifiableEntry
-from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, OWNER_FILE, job_dirs
+from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, OWNER_FILE
 from benchhand_core.jobs.recovery import OwnerState, judge_owner, of_another_host
+from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.project.ulid import is_ulid
-from benchhand_core.storage.inside import read_regular_below
 from benchhand_core.storage.lock import BUSY, StorageBusyError
 
 OWNER_MAX_BYTES = 4096
 """The most bytes of `owner.json` read: a record of three short fields."""
 _OWNER_SCHEMA = "https://benchhand.dev/contracts/store/job-owner.schema.json"
+_OWNER_MAX_DEPTH = 4  # the record is one object of scalars; a little room for a later format
 _UNKNOWN = "unknown"  # what `project/job.py` writes for a start identity or a host it couldn't read
+_ROOT_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+_FOLDER_FLAGS = _ROOT_FLAGS | os.O_NOFOLLOW
+_OWNER_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 # The safe action for every folder kept without a judgement, whatever the reason.
 STAGING_ACTION = "delete the folder by hand once no server runs for the project"
@@ -97,34 +108,91 @@ class UnjudgedStaging:
     action: str = STAGING_ACTION
 
 
-def _owner(root: Path, name: str) -> dict[str, object] | None:
-    """The job directory's `owner.json`, validated against its contract; None when it is absent. Raises ValueError
-    for one that isn't a regular file, is over the cap, or breaks its contract."""
-    parts = [*JOB_DIRS.split("/"), name, OWNER_FILE]
+def _owner(job: int) -> dict[str, object] | None:
+    """The `owner.json` of the open job directory `job`, validated against its contract; None when it is absent.
+    Raises ValueError for one that isn't a regular file, is over the cap, nests past the decoder's depth, or breaks
+    its contract."""
     try:
-        raw = read_regular_below(root, parts, OWNER_MAX_BYTES)
+        fd = os.open(OWNER_FILE, _OWNER_FLAGS, dir_fd=job)
     except FileNotFoundError:
         return None
-    except OSError as error:  # a link, a special file, a file over the cap, or a failed read
+    except OSError as error:  # a link, or a file that can't be opened
         raise ValueError("owner.json can't be read") from error
     try:
-        found = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("owner.json isn't a regular file")
+        raw = _read_capped(fd)
+    except OSError as error:
+        raise ValueError("owner.json can't be read") from error
+    finally:
+        os.close(fd)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("owner.json isn't UTF-8") from error
+    # Counted before the recursive decoder runs: a record of a few KiB can nest deep enough to exhaust a thread's
+    # stack or the interpreter's recursion bound, and the record is one flat object.
+    if nests_deeper_than(text, _OWNER_MAX_DEPTH):
+        raise ValueError("owner.json nests too deep")
+    try:
+        found = json.loads(text)
+    except (json.JSONDecodeError, RecursionError) as error:
         raise ValueError("owner.json isn't JSON") from error
     if violations(_OWNER_SCHEMA, found):
         raise ValueError("owner.json breaks its contract")
     return found
 
 
+def _read_capped(fd: int) -> bytes:
+    """At most `OWNER_MAX_BYTES` of `fd`; a longer file is an OSError (EFBIG)."""
+    chunks: list[bytes] = []
+    left = OWNER_MAX_BYTES + 1
+    while left > 0 and (chunk := os.read(fd, left)):
+        chunks.append(chunk)
+        left -= len(chunk)
+    if left <= 0:
+        raise OSError(errno.EFBIG, "owner.json is over its cap")
+    return b"".join(chunks)
+
+
 def judge_job_dir(root: Path, name: str, *, locked: bool = False) -> StagingJudgement:
     """The judgement of the direct child `name` of `.benchhand/tmp/` below the project folder `root`, by the
-    module's order. `locked` says the caller holds the project lock."""
-    if not (name.startswith(JOB_DIR_PREFIX) and is_ulid(name[len(JOB_DIR_PREFIX) :])):
-        return StagingJudgement(StagingState.unverifiable, UnjudgedReason.not_a_job_dir)
+    module's order. `locked` says the caller holds the project lock. A `tmp` that is absent or a link, or a child
+    that is absent, a link or not a folder, is `unverifiable` with no reason: there is no job directory to judge."""
+    tmp = _pinned_tmp(root)
+    if tmp is None:
+        return StagingJudgement(StagingState.unverifiable)
     try:
-        owner = _owner(root, name)
-    except ValueError:
-        return StagingJudgement(StagingState.unverifiable, UnjudgedReason.owner_unreadable)
+        return _judged(tmp, name, locked=locked)[0]
+    finally:
+        os.close(tmp)
+
+
+def staging_state(root: Path, name: str) -> StagingState:
+    """The state of the job directory `name` below the project folder `root`, judged without the project lock."""
+    return judge_job_dir(root, name).state
+
+
+def _judged(tmp: int, name: str, *, locked: bool) -> tuple[StagingJudgement, os.stat_result | None]:
+    """The judgement of `name` in the open `tmp` folder, and the identity of the folder judged. The folder is
+    opened from `tmp` with no link followed, and its `owner.json` from it, so what is judged is that folder."""
+    if not (name.startswith(JOB_DIR_PREFIX) and is_ulid(name[len(JOB_DIR_PREFIX) :])):
+        return StagingJudgement(StagingState.unverifiable, UnjudgedReason.not_a_job_dir), None
+    try:
+        job = os.open(name, _FOLDER_FLAGS, dir_fd=tmp)
+    except OSError:  # gone, a link or not a folder: no job directory to judge or report
+        return StagingJudgement(StagingState.unverifiable), None
+    try:
+        identity = os.fstat(job)
+        owner = _owner(job)
+    except (ValueError, OSError):
+        return StagingJudgement(StagingState.unverifiable, UnjudgedReason.owner_unreadable), None
+    finally:
+        os.close(job)
+    return _judged_owner(owner, locked=locked), identity
+
+
+def _judged_owner(owner: dict[str, object] | None, *, locked: bool) -> StagingJudgement:
     if owner is None:
         return StagingJudgement(StagingState.stale if locked else StagingState.unknown)
     pid, start, host = owner["pid"], owner["start_time"], owner["host"]
@@ -137,18 +205,29 @@ def judge_job_dir(root: Path, name: str, *, locked: bool = False) -> StagingJudg
     return StagingJudgement(StagingState.running if runs else StagingState.stale)
 
 
-def staging_state(root: Path, name: str) -> StagingState:
-    """The state of the job directory `name` below the project folder `root`, judged without the project lock."""
-    return judge_job_dir(root, name).state
-
-
-def _candidates(root: Path) -> list[str]:
-    """The folders directly below `.benchhand/tmp/`, by name; none when `tmp` is absent, a link or unreadable."""
-    folder = job_dirs(root)
+def _pinned_tmp(root: Path) -> int | None:
+    """`.benchhand/tmp/` below `root`, opened from the project folder with no link followed: the descriptor every
+    judgement and removal is made relative to. None when it is absent, a link, not a folder, or can't be opened."""
     try:
-        if folder.is_symlink() or not folder.is_dir():
-            return []
-        return sorted(entry.name for entry in os.scandir(folder) if entry.is_dir(follow_symlinks=False))
+        fd = os.open(root, _ROOT_FLAGS)
+    except OSError:
+        return None
+    for name in JOB_DIRS.split("/"):
+        try:
+            child = os.open(name, _FOLDER_FLAGS, dir_fd=fd)
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
+        fd = child
+    return fd
+
+
+def _candidates(tmp: int) -> list[str]:
+    """The folders directly in the open `tmp` folder, by name; none when it can't be read."""
+    try:
+        with os.scandir(tmp) as entries:
+            return sorted(entry.name for entry in entries if entry.is_dir(follow_symlinks=False))
     except OSError:
         return []
 
@@ -157,44 +236,57 @@ def remove_stale_staging(root: Path, project_lock: LockHold | None) -> tuple[Unj
     """Remove every stale job directory below the project folder `root`, under the project lock `project_lock`
     takes, and return the folders kept without a judgement or whose removal failed, by name. With no lock to take,
     a stale folder stays and is named with `staging.lock_unavailable`. Never raises."""
+    tmp = _pinned_tmp(root)
+    if tmp is None:
+        return ()
     unjudged: list[UnjudgedStaging] = []
     removable: list[str] = []
-    for name in _candidates(root):
-        judgement = judge_job_dir(root, name)
-        if judgement.state in (StagingState.stale, StagingState.unknown):
-            removable.append(name)
-        elif judgement.reason is not None:
-            unjudged.append(UnjudgedStaging(name, judgement.reason))
+    try:
+        for name in _candidates(tmp):
+            judgement = _judged(tmp, name, locked=False)[0]
+            if judgement.state in (StagingState.stale, StagingState.unknown):
+                removable.append(name)
+            elif judgement.reason is not None:
+                unjudged.append(UnjudgedStaging(name, judgement.reason))
+    finally:
+        os.close(tmp)
     if removable:
         unjudged.extend(_remove_under_lock(root, removable, project_lock))
     return tuple(unjudged)
 
 
 def _remove_under_lock(root: Path, names: list[str], project_lock: LockHold | None) -> list[UnjudgedStaging]:
+    """Under the project lock: `tmp` pinned again, since it may have been swapped during the wait, then each
+    folder judged again and removed relative to that descriptor."""
     if project_lock is None:
         return [UnjudgedStaging(name, UnjudgedReason.lock_unavailable) for name in names]
     try:
         with project_lock():
-            if job_dirs(root).is_symlink():  # swapped while the lock was awaited
+            tmp = _pinned_tmp(root)
+            if tmp is None:  # gone, or swapped for a link while the lock was awaited
                 return []
-            return [kept for name in names if (kept := _remove(root, name)) is not None]
+            try:
+                return [kept for name in names if (kept := _remove(tmp, name)) is not None]
+            finally:
+                os.close(tmp)
     except StorageBusyError:
         return [UnjudgedStaging(name, UnjudgedReason.storage_busy) for name in names]
     except OSError:  # a lock the file system lacks, or a lock folder that can't be made
         return [UnjudgedStaging(name, UnjudgedReason.lock_unavailable) for name in names]
 
 
-def _remove(root: Path, name: str) -> UnjudgedStaging | None:
-    """Under the project lock: `name` judged again and removed when still stale. None when it is gone, kept on
-    purpose, or removed; the report entry when it can't be judged now or `shutil.rmtree` failed."""
-    folder = job_dirs(root) / name
-    if folder.is_symlink():
-        return None
-    judgement = judge_job_dir(root, name, locked=True)
-    if judgement.state is not StagingState.stale:
+def _remove(tmp: int, name: str) -> UnjudgedStaging | None:
+    """Under the project lock: `name` in the pinned `tmp` judged again and removed when still stale, by its name in
+    that descriptor, and only while the name is still the folder judged. None when it is gone, kept on purpose, or
+    removed; the report entry when it can't be judged now or the removal failed."""
+    judgement, judged = _judged(tmp, name, locked=True)
+    if judgement.state is not StagingState.stale or judged is None:
         return None if judgement.reason is None else UnjudgedStaging(name, judgement.reason)
     try:
-        shutil.rmtree(folder)
+        now = os.stat(name, dir_fd=tmp, follow_symlinks=False)
+        if (now.st_dev, now.st_ino) != (judged.st_dev, judged.st_ino):
+            return None  # replaced since it was judged: judged again by the next start
+        shutil.rmtree(name, dir_fd=tmp)
     except FileNotFoundError:
         return None
     except OSError:

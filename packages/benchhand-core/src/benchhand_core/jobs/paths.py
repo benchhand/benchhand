@@ -18,6 +18,9 @@ DATABASE_NAME = "jobs.sqlite"
 """The jobs journal's SQLite file, in the machine folder."""
 JOBS_DATABASE = f"{STATE_FOLDER}/{DATABASE_NAME}"
 """The jobs journal, relative to the project folder, as a finding names it."""
+LEGACY_STATE_NAME = "state.sqlite"
+"""Spec 003's state database, in the machine folder, whose `jobs` table the journal was before M3.7 (handoff.py)."""
+LEGACY_STATE_DATABASE = f"{STATE_FOLDER}/{LEGACY_STATE_NAME}"
 JOB_LOGS = f"{STATE_FOLDER}/logs/jobs"
 """Each job's log, its default output and its kept result (spec 004 FR-006, FR-051)."""
 LEGACY_RUNS = f"{STATE_FOLDER}/runs"
@@ -32,8 +35,3 @@ OWNER_FILE = "owner.json"
 def job_logs(root: Path) -> Path:
     """The job logs folder of the project folder ``root``."""
     return root / JOB_LOGS
-
-
-def job_dirs(root: Path) -> Path:
-    """The folder of the build job directories of the project folder ``root``."""
-    return root / JOB_DIRS

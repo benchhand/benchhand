@@ -13,12 +13,21 @@ holds the `jobs` table alone. The rules of that database that the journal relies
 - **A kept table.** A file without a `jobs` table gets one. A `jobs` table whose statements differ from
   `JOBS_STATEMENTS`, a schema change, is never dropped: the file is kept as it is and the journal is off for the
   session with `schema_mismatch` (spec 003 FR-040, FR-041).
-- **Damage.** A file SQLite reports corrupt or not a database, a `quick_check` that fails, or sidecars left without
-  their database are moved aside to `jobs.sqlite.corrupt-<UTC stamp>`, with each sidecar under its own suffix, and a
-  fresh journal starts. The move runs only under the project lock (`storage.lock`'s store lock, which the caller
-  names as `project_lock`), after the file is diagnosed again under it, and only while no other connection holds the
-  file. Nothing is deleted. A lock held past its bound leaves the file in place and the journal busy; a database with
-  no project lock to take is off for the session with `torn`, never moved.
+- **The handoff.** The first open takes over the jobs that spec 003's `state.sqlite` holds, in the transaction that
+  settles the table (handoff.py).
+- **The open gate.** Every opener checks the names and opens the file under the open gate, `flock` on `.benchhand/`
+  shared, and a reset holds it exclusively while it diagnoses the file again, moves it and opens the fresh one, so no
+  opener checks or opens a name while a reset moves it. It is the gate spec 003's state database takes on the same
+  folder. Journal writes never take it; it is waited for up to the open's busy wait, then the journal is busy.
+- **Damage.** A file SQLite reports corrupt or not a database, a `quick_check` that fails again on a fresh connection
+  under the project lock and whose file then reads back whole, or sidecars left without their database are moved
+  aside to `jobs.sqlite.corrupt-<UTC stamp>`, with each sidecar under its own suffix, and a fresh journal starts. The
+  move runs only under the project lock (`storage.lock`'s store lock, which the caller names as `project_lock`) and
+  the open gate, and only while no other connection has the file open: it holds the file in SQLite's exclusive locking
+  mode, which an idle WAL connection or a reader also refuses. Every destination is checked before the first rename.
+  Nothing is deleted. A lock held past its bound, or a file another connection holds, leaves the file in place and the
+  journal busy; a database with no project lock to take is off for the session with `torn`, never moved. A reset, or
+  the end of one a kill cut short, that lost jobs reports them with `jobs.journal_reset`.
 - **Off with a reason.** A read-only file or folder, an unsafe file, a schema mismatch, or a file that can't be
   opened turns the journal off for the session with that reason (`JournalOffReason`); jobs still run, from memory
   (spec 004 FR-007).
@@ -32,23 +41,26 @@ Threat model (ADR-0026): honest mistakes, crashes and ordinary concurrent opens;
 from __future__ import annotations
 
 import errno
+import fcntl
 import os
 import re
 import sqlite3
 import stat
 import time
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from urllib.parse import quote
 
 from benchhand_contracts import Finding
 
+from benchhand_core.jobs.handoff import HANDED_OFF, JOURNAL_RESET, LegacyJobs, handed_off, open_legacy
 from benchhand_core.jobs.journal import (
     DAMAGED_CODES,
     JournalBusy,
+    JournalError,
     JournalOffReason,
     JournalUnavailable,
     failure_of,
@@ -75,10 +87,10 @@ JOBS_STATEMENTS = (
 """The `jobs` table and its index. The table is kept: a file that defines it otherwise is never changed."""
 SIDECARS = ("-wal", "-shm", "-journal")
 """The files SQLite keeps beside `jobs.sqlite`, by suffix."""
-JOURNAL_RESET = "jobs.journal_reset"
 LockHold = Callable[[], AbstractContextManager[object]]
 """How to take the project lock: a call that returns its context manager, which raises `StorageBusyError` past the
 lock's bound. A caller that already holds the lock passes `contextlib.nullcontext`."""
+_Gate = Callable[[], AbstractContextManager[object]]
 
 # A STRICT table refuses a value of another storage type, such as a BLOB claim beside a TEXT one, which UNIQUE and
 # every lookup would treat as a different key. SQLite has it since 3.37.0.
@@ -90,11 +102,22 @@ _NEW_FILE_MODE = 0o666  # narrowed by the umask, as any file the user's tools cr
 _QUICK_CHECK_S = 10.0
 _QUICK_CHECK_MAX_PAGES = 65_536
 _PROGRESS_STEPS = 100
+# The most a damage confirmation reads of `jobs.sqlite`: a longer file whose check fails is left in place, off.
+_CONFIRM_READ_MAX_BYTES = 64 << 20
+_READ_CHUNK = 1 << 20
+_GATE_POLL_S = 0.01
+_SQLITE_HEADER = b"SQLite format 3\x00"
+_FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _READ_ONLY_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
 
 
 class _Damaged(Exception):
     """Positive evidence that the file is damaged: what a move-aside needs."""
+
+
+class _CheckFailed(_Damaged):
+    """A `quick_check` that returned diagnostics: damage only once the file reads back whole, since SQLite reports
+    some read failures as diagnostic rows."""
 
 
 class JobsDatabaseFile:
@@ -121,34 +144,44 @@ class JobsDatabaseFile:
             raise JournalUnavailable(JournalOffReason.sqlite_too_old)
         folder = _machine_folder(self._root)
         try:
-            return _attempt(folder, wait_ms / 1000)
+            return _attempt(folder, wait_ms / 1000, self._findings)
         except _Damaged:
             return self._reset(wait_ms / 1000)
 
     def _reset(self, wait_s: float) -> sqlite3.Connection:
-        """Under the project lock: the folder and the file checked again, since another opener may have reset it
-        first, then a file still damaged moved aside and a fresh one opened."""
+        """Under the project lock, then the open gate held exclusively: the folder and the file checked again, since
+        another opener may have reset it first, then a file still damaged moved aside and a fresh one opened."""
         if self._lock is None:
             raise JournalUnavailable(JournalOffReason.torn)
         try:
             with self._lock():
                 folder = _machine_folder(self._root)
-                try:
-                    return _attempt(folder, wait_s)
-                except _Damaged:
-                    pass
-                with _held_file(folder / DATABASE_NAME, wait_s) as jobs:
-                    kept = _move_aside(folder)
-                if jobs is not False:
-                    self._findings.append(_reset_finding(kept, jobs))
-                try:
-                    return _attempt(folder, wait_s)
-                except _Damaged:
-                    raise JournalUnavailable(JournalOffReason.torn) from None
+                with _gate(folder, fcntl.LOCK_EX, wait_s):
+                    return _reset_gated(folder, wait_s, self._findings)
         except StorageBusyError:
             raise JournalBusy() from None
         except OSError:  # a lock that can't be taken at all: the damaged file stays where it is
             raise JournalUnavailable(JournalOffReason.torn) from None
+
+
+def _reset_gated(folder: Path, wait_s: float, findings: list[Finding]) -> sqlite3.Connection:
+    """The reset's diagnosis and move, the caller holding the project lock and the open gate, exclusive."""
+    try:
+        return _attempt(folder, wait_s, findings, gate_held=True)
+    except _CheckFailed:
+        _confirm_readable(folder / DATABASE_NAME)
+    except _Damaged:
+        pass
+    with _held_file(folder / DATABASE_NAME, wait_s) as jobs:
+        kept, completed = _move_aside(folder)
+    if completed:  # the end of a move a kill cut short: the copy it made whole holds what the journal lost
+        jobs = _kept_jobs(folder / kept, wait_s)
+    if jobs is not False:
+        findings.append(_reset_finding(kept, jobs))
+    try:
+        return _attempt(folder, wait_s, findings, gate_held=True)
+    except _Damaged:
+        raise JournalUnavailable(JournalOffReason.torn) from None
 
 
 def _reset_finding(kept: str, held: bool | None) -> Finding:
@@ -186,10 +219,38 @@ def _machine_folder(root: Path) -> Path:
     return folder
 
 
+@contextmanager
+def _gate(folder: Path, operation: int, wait_s: float) -> Iterator[None]:
+    """The open gate of `folder`: `flock` on a handle of it, `operation` shared or exclusive, waited for up to
+    `wait_s`, then `JournalBusy`. A folder that can't be opened or locked is the journal's error for it."""
+    try:
+        fd = os.open(folder, _FOLDER_FLAGS)
+    except OSError as error:
+        raise _os_off(error) from None
+    try:
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                fcntl.flock(fd, operation | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise JournalBusy() from None
+                time.sleep(_GATE_POLL_S)
+            except OSError as error:
+                raise _os_off(error) from None
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def _present(folder: Path) -> dict[str, bool]:
-    """Each of the database's names in `folder`, by suffix, and whether it is there. An entry that is a link or
-    a link is `unsafe_file`, since SQLite would open what it leads to, and any other entry that isn't a regular
-    file, such as a FIFO SQLite would block on, is `cannot_open`."""
+    """Each of the database's names in `folder`, by suffix, and whether it is there. An entry that is a link is
+    `unsafe_file`, since SQLite would open what it leads to, and any other entry that isn't a regular file, such as
+    a FIFO SQLite would block on, is `cannot_open`."""
     found: dict[str, bool] = {}
     for suffix in ("", *SIDECARS):
         try:
@@ -207,14 +268,19 @@ def _present(folder: Path) -> dict[str, bool]:
     return found
 
 
-def _attempt(folder: Path, wait_s: float) -> sqlite3.Connection:
-    """One checked open and its preparation. Raises `_Damaged` only on positive evidence of damage."""
-    present = _present(folder)
-    if not present[""] and any(present[suffix] for suffix in SIDECARS):
-        raise _Damaged  # a move-aside cut short, or a database deleted by hand: never open beside a stale WAL
-    connection = _connected(folder / DATABASE_NAME, wait_s)
+def _attempt(
+    folder: Path, wait_s: float, findings: list[Finding], *, gate_held: bool = False
+) -> sqlite3.Connection:
+    """One checked open and its preparation, the checks and the open under the open gate, shared, unless the caller
+    holds it exclusively. Raises `_Damaged` only on positive evidence of damage."""
+    shared: _Gate = nullcontext if gate_held else partial(_gate, folder, fcntl.LOCK_SH, wait_s)
+    with shared():
+        present = _present(folder)
+        if not present[""] and any(present[suffix] for suffix in SIDECARS):
+            raise _Damaged  # a move-aside cut short, or a database deleted by hand: never open beside a stale WAL
+        connection = _connected(folder / DATABASE_NAME, wait_s)
     try:
-        _prepare(connection)
+        _prepare(connection, folder, wait_s, shared, findings)
     except sqlite3.Error as error:
         _close_as_found(connection)
         raise _mapped(error) from None
@@ -275,9 +341,26 @@ def _close_as_found(connection: sqlite3.Connection) -> None:
     connection.close()
 
 
-def _prepare(connection: sqlite3.Connection) -> None:
-    """The integrity check, then the `jobs` table settled in one write that also proves the file writable."""
+def _prepare(
+    connection: sqlite3.Connection, folder: Path, wait_s: float, shared: _Gate, findings: list[Finding]
+) -> None:
+    """The integrity check, then the `jobs` table settled, and the handoff made once, in one write that also proves
+    the file writable. The state database is read in a transaction of its own, opened before this one begins."""
     _quick_check(connection)
+    legacy = LegacyJobs(None) if handed_off(connection) else open_legacy(folder, wait_s, shared)
+    try:
+        note = _settle(connection, legacy)
+    finally:
+        legacy.close()
+    if note is not None:
+        findings.append(note)
+    connection.execute("PRAGMA synchronous=FULL")
+
+
+def _settle(connection: sqlite3.Connection, legacy: LegacyJobs) -> Finding | None:
+    """One `BEGIN IMMEDIATE` transaction: the `jobs` table created or matched, the state database's jobs copied
+    unless the file holds the handoff's mark already, and the mark written. A write even when there is nothing to
+    copy, so a file that can't be written is found here."""
     connection.execute("BEGIN IMMEDIATE")
     try:
         found = _stored_statements(connection)
@@ -286,19 +369,19 @@ def _prepare(connection: sqlite3.Connection) -> None:
                 connection.execute(statement)
         elif found != _registered_form():
             raise JournalUnavailable(JournalOffReason.schema_mismatch)
-        # A write even when the table is there, so a file that can't be written is found here.
-        connection.execute("PRAGMA user_version = 1")
+        note = None if handed_off(connection) else legacy.copy_into(connection, _registered_form())
+        connection.execute(f"PRAGMA user_version = {HANDED_OFF}")
         connection.execute("COMMIT")
     finally:
         if connection.in_transaction:
             connection.execute("ROLLBACK")
-    connection.execute("PRAGMA synchronous=FULL")
+    return note
 
 
 def _quick_check(connection: sqlite3.Connection) -> None:
     """`PRAGMA quick_check`, skipped past the page budget. A check past its deadline leaves the file and the
-    journal busy; a check that fails is `_Damaged`, which the reset checks once more under the project lock on a
-    fresh connection before it moves anything."""
+    journal busy; a check that fails is `_CheckFailed`, which the reset checks once more under the project lock on
+    a fresh connection, and confirms by reading the file whole, before it moves anything."""
     if connection.execute("PRAGMA page_count").fetchone()[0] > _QUICK_CHECK_MAX_PAGES:
         return
     deadline = time.monotonic() + _QUICK_CHECK_S
@@ -310,7 +393,29 @@ def _quick_check(connection: sqlite3.Connection) -> None:
     if time.monotonic() > deadline:
         raise JournalBusy()
     if rows != [("ok",)]:
-        raise _Damaged
+        raise _CheckFailed
+
+
+def _confirm_readable(database: Path) -> None:
+    """A failed check is damage only if the file also reads back whole: read end to end, opened without following
+    a link and only as a regular file, up to `_CONFIRM_READ_MAX_BYTES`. A failed read, another kind of file or a
+    longer one leaves the file in place and the journal off with `cannot_open`."""
+    try:
+        fd = os.open(database, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        raise JournalUnavailable(JournalOffReason.cannot_open) from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise JournalUnavailable(JournalOffReason.cannot_open)
+        left = _CONFIRM_READ_MAX_BYTES + 1
+        while left > 0 and (chunk := os.read(fd, min(_READ_CHUNK, left))):
+            left -= len(chunk)
+    except OSError:
+        raise JournalUnavailable(JournalOffReason.cannot_open) from None
+    finally:
+        os.close(fd)
+    if left <= 0:
+        raise JournalUnavailable(JournalOffReason.cannot_open)
 
 
 def _stored_statements(connection: sqlite3.Connection) -> list[str]:
@@ -337,9 +442,11 @@ def _registered_form() -> list[str]:
 
 @contextmanager
 def _held_file(database: Path, wait_s: float) -> Iterator[bool | None]:
-    """Before a move-aside: `BEGIN EXCLUSIVE` on the damaged file, held until the move is done, and whether its
-    `jobs` table held a row. Another connection holding the file is `JournalBusy`, so the file stays. True when a
-    row is found, False when there is no file or no row, None when the damage leaves it unknown."""
+    """Before a move-aside: the damaged file held in SQLite's exclusive locking mode, until the move is done, and
+    whether its `jobs` table held a row. In WAL mode `BEGIN EXCLUSIVE` alone shuts out writers only; the exclusive
+    locking mode takes the file's own exclusive lock, which every other connection to it, a reader or an idle one,
+    holds off, so the file stays and the journal is busy. True when a row is found, False when there is no file, no
+    table or no row, None when the damage leaves it unknown."""
     if not os.path.lexists(database):
         yield False
         return
@@ -359,16 +466,67 @@ def _held_file(database: Path, wait_s: float) -> Iterator[bool | None]:
 
 def _exclusive_jobs(connection: sqlite3.Connection) -> bool | None:
     try:
+        connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        connection.execute("PRAGMA locking_mode = EXCLUSIVE")
         # Schema entries past a truncated file's end are passed over, so a `jobs` table on intact pages is found.
         connection.execute("PRAGMA writable_schema = ON")
         connection.execute("BEGIN EXCLUSIVE")
     except sqlite3.Error as error:
         _raise_unless_damage(error)
         return None
+    return _jobs_present(connection)
+
+
+def _jobs_present(connection: sqlite3.Connection) -> bool | None:
+    """Whether the file's `jobs` table has a row, probed on the table itself, since its index may be the damaged
+    page, and stopped at the first row: False with no such table, None when damage stops the read. Contention is
+    the journal's error for it."""
     try:
+        found = connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'jobs' COLLATE NOCASE"
+        ).fetchone()
+        if found is None:
+            return False
         return connection.execute("SELECT 1 FROM main.jobs NOT INDEXED LIMIT 1").fetchone() is not None
+    except sqlite3.Error as error:
+        _raise_unless_damage(error)
+        return None
+
+
+def _kept_jobs(kept: Path, wait_s: float) -> bool | None:
+    """`_jobs_present` on a kept copy that finishing a cut-short move made whole, read with its WAL, opened
+    read-only and closed without a checkpoint, so nothing in the copy or its sidecars changes; None when it can't be
+    read. A copy without SQLite's header isn't opened at all, so SQLite makes no index file beside it."""
+    if not _has_header(kept):
+        return None
+    try:
+        connection = sqlite3.connect(
+            f"file:{quote(os.fsdecode(kept))}?mode=ro", uri=True, timeout=wait_s, isolation_level=None
+        )
     except sqlite3.Error:
         return None
+    try:
+        connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        connection.execute("PRAGMA writable_schema = ON")
+        return _jobs_present(connection)
+    except (sqlite3.Error, JournalError):
+        return None
+    finally:
+        _close_as_found(connection)
+
+
+def _has_header(path: Path) -> bool:
+    """Whether the regular file `path` starts with SQLite's header string."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        return stat.S_ISREG(os.fstat(fd).st_mode) and os.read(fd, len(_SQLITE_HEADER)) == _SQLITE_HEADER
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
 
 
 def _raise_unless_damage(error: sqlite3.Error) -> None:
@@ -376,47 +534,51 @@ def _raise_unless_damage(error: sqlite3.Error) -> None:
         raise failure_of(error, opening=True) from None
 
 
-def _move_aside(folder: Path) -> str:
+def _move_aside(folder: Path) -> tuple[str, bool]:
     """Rename the database and each sidecar in `folder` to `jobs.sqlite.corrupt-<UTC stamp>`, each sidecar with its
-    own suffix, and return that name. The database goes first, so a move cut short leaves sidecars without their
-    file, which the next open moves after it, never a live file without its WAL. Nothing is deleted, and a name
-    already taken moves nothing more and leaves the journal off. Sidecars left without their database go after the
-    newest kept copy that lacks them, so a copy whose move a kill cut short is whole again."""
-    kept = _kept_name(folder)
-    for suffix in ("", *SIDECARS):
-        source, target = folder / (DATABASE_NAME + suffix), folder / (kept + suffix)
+    own suffix, and return that name and whether it was an existing copy that this move made whole. Every destination
+    is checked before the first rename, so a name already taken moves nothing and leaves the journal off. The
+    database goes first, so a move cut short leaves sidecars without their file, which the next open moves after it,
+    never a live file without its WAL. Sidecars left without their database go after the newest kept copy that lacks
+    them, so a copy whose move a kill cut short is whole again. Nothing is deleted."""
+    kept, completed = _kept_name(folder)
+    moving = [suffix for suffix in ("", *SIDECARS) if os.path.lexists(folder / (DATABASE_NAME + suffix))]
+    if any(os.path.lexists(folder / (kept + suffix)) for suffix in moving):
+        raise JournalUnavailable(JournalOffReason.cannot_open)
+    for suffix in moving:
         try:
-            _rename_new(source, target)
+            _rename_new(folder / (DATABASE_NAME + suffix), folder / (kept + suffix))
         except FileNotFoundError:
             continue
         except OSError:
             raise JournalUnavailable(JournalOffReason.cannot_open) from None
     with suppress(OSError):
         sync_folder(folder)
-    return kept
+    return kept, completed
 
 
-def _kept_name(folder: Path) -> str:
-    """The kept name for what `folder` holds now: a fresh stamp while the database is there, else the newest kept
-    copy that has the database but lacks one of the sidecars present, or a fresh stamp when none does."""
+def _kept_name(folder: Path) -> tuple[str, bool]:
+    """The kept name for what `folder` holds now, and whether it is an existing copy: a fresh stamp while the
+    database is there, else the newest kept copy that has the database but lacks each of the sidecars present, or a
+    fresh stamp when none does, as for a database deleted by hand."""
     fresh = f"{DATABASE_NAME}.corrupt-{datetime.now(UTC).strftime(_KEPT_STAMP)}"
     if os.path.lexists(folder / DATABASE_NAME):
-        return fresh
+        return fresh, False
     present = [suffix for suffix in SIDECARS if os.path.lexists(folder / (DATABASE_NAME + suffix))]
     stamped = re.compile(re.escape(DATABASE_NAME) + r"\.corrupt-\d{8}T\d{6}Z")
     try:
         copies = sorted((name for name in os.listdir(folder) if stamped.fullmatch(name)), reverse=True)
     except OSError:
-        return fresh
+        return fresh, False
     for copy in copies:
         if all(not os.path.lexists(folder / (copy + suffix)) for suffix in present):
-            return copy
-    return fresh
+            return copy, True
+    return fresh, False
 
 
 def _rename_new(source: Path, target: Path) -> None:
     """`source` to `target`, never over anything there. Where the system has no no-replace rename, a target that
-    exists is refused before a plain rename; the caller holds the project lock."""
+    exists is refused before a plain rename; the caller holds the project lock and the open gate."""
     if not os.path.lexists(source):
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(source))
     if rename_new(source, target):

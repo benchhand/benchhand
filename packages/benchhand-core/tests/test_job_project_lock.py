@@ -22,6 +22,7 @@ from pathlib import Path
 import pygit2
 import pytest
 from benchhand_core.jobs import JobService, UnjudgedStaging
+from benchhand_core.jobs import staging as staging_module
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.staging import STAGING_ACTION, UnjudgedReason
 from benchhand_core.project.open import Opened, open_project
@@ -139,3 +140,101 @@ def test_a_stale_job_directory_waits_for_the_project_lock(
     assert isinstance(reopened, Opened)
     assert not stale.exists()
     assert os.path.isdir(opened.folder / ".benchhand" / "tmp")
+
+
+def _owner_record(pid: int) -> dict[str, object]:
+    return {
+        "format": "benchhand.job-owner/1",
+        "pid": pid,
+        "start_time": process_identity(pid),
+        "host": socket.gethostname(),
+    }
+
+
+def test_open_removes_a_stale_job_directory_through_the_tmp_it_judged_not_a_link_swapped_in_after(
+    opened: Opened, pids: Pids, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1137 review r1: after Open has judged a job directory stale under its lock, `tmp` is swapped for a link to
+    another worktree's, which holds a live job of the same name. The removal is made in the `tmp` it judged, so the
+    other job and its output are left as they were."""
+    sleeper = pids.sleeper()
+    gone = pids.sleeper()
+    gone_owner = _owner_record(gone.pid)
+    gone.kill()
+    gone.wait()
+    name = f"job-{new_ulid()}"
+    stale = opened.folder / ".benchhand" / "tmp" / name
+    stale.mkdir(parents=True)
+    (stale / "owner.json").write_text(json.dumps(gone_owner))
+    (tmp_path / "other").mkdir()
+    other = open_project(tmp_path / "other", init=True)
+    assert isinstance(other, Opened)
+    live = other.folder / ".benchhand" / "tmp" / name
+    (live / "output").mkdir(parents=True)
+    (live / "owner.json").write_text(json.dumps(_owner_record(sleeper.pid)))
+    (live / "output" / "part.step").write_bytes(b"a build in progress")
+    real = staging_module.process_runs
+    judged: list[int] = []
+
+    def swapped_after_the_locked_judgement(pid: int, start: str) -> bool:
+        runs = real(pid, start)
+        judged.append(pid)
+        if judged.count(gone.pid) == 2:
+            tmp = opened.folder / ".benchhand" / "tmp"
+            tmp.rename(tmp.with_name("tmp-away"))
+            tmp.symlink_to(other.folder / ".benchhand" / "tmp")
+        return runs
+
+    monkeypatch.setattr(staging_module, "process_runs", swapped_after_the_locked_judgement)
+    reopened = open_project(opened.folder)
+    assert isinstance(reopened, Opened)
+    assert judged.count(gone.pid) == 2
+    assert (live / "output" / "part.step").read_bytes() == b"a build in progress"
+    assert json.loads((live / "owner.json").read_text())["pid"] == sleeper.pid
+    assert not (opened.folder / ".benchhand" / "tmp-away" / name).exists()
+
+
+# Open on a thread with a small stack, as a server's worker thread may have: 256 KiB, below macOS's 512 KiB default
+# for a secondary thread. It prints whether Open opened the project, or the error it raised.
+SMALL_STACK_OPEN = """
+import sys, threading
+from benchhand_core.project.open import Opened, open_project
+outcome = []
+def run():
+    try:
+        outcome.append(isinstance(open_project(sys.argv[1]), Opened))
+    except BaseException as error:
+        outcome.append(type(error).__name__)
+threading.stack_size(256 * 1024)
+thread = threading.Thread(target=run)
+thread.start()
+thread.join()
+print(outcome[0])
+"""
+
+
+def test_an_owner_record_nested_past_the_decoder_s_depth_is_unreadable_and_open_still_opens(
+    opened: Opened,
+) -> None:
+    """PR-justified: design-v8.7 §5 Open step 4 must never be stopped by a damaged job directory, and a crash there
+    stops every open of the project; about a second, for the child interpreter. PR #1137 review r1 P2: an
+    `owner.json` under the byte cap whose arrays nest 2,047 deep is an unreadable owner, kept and reported, never a
+    decoder that recurses until it raises `RecursionError` (Python 3.14) or overflows a small thread stack (3.12,
+    3.13). Open runs in a child process, so a crash is an exit code here."""
+    folder = opened.folder / ".benchhand" / "tmp" / f"job-{new_ulid()}"
+    folder.mkdir(parents=True)
+    nested = "[" * 2047 + "]" * 2047
+    assert len(nested) < 4096
+    (folder / "owner.json").write_text(nested)
+    child = subprocess.run(
+        [sys.executable, "-c", SMALL_STACK_OPEN, str(opened.folder)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert (child.returncode, child.stdout.strip()) == (0, "True"), child.stderr[-2000:]
+    assert (folder / "owner.json").read_text() == nested
+    with JobService(opened.folder) as service:
+        kept = service.start_report.unjudged_staging
+    assert kept == (UnjudgedStaging(folder.name, UnjudgedReason.owner_unreadable, STAGING_ACTION),)
