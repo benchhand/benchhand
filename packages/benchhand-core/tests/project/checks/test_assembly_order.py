@@ -479,6 +479,19 @@ def test_a_unit_joined_through_a_joint_whose_parent_names_no_occurrence_fails(tm
     assert findings(results["mount-unit"]) == [("fail", "assembly.sub_build_joint_end", "mount-unit")]
 
 
+def test_a_unit_joined_through_a_joint_whose_parent_is_another_member_of_the_unit_fails(
+    tmp_path: Path,
+) -> None:
+    """j-1's child is the unit's base, but its parent, the bearing, is another member of the same unit: the joint
+    holds nothing to the receiver, so mount-unit fails. The fixture as it stands, the parent the housing, passes."""
+    inside = copy.deepcopy(UNIT)
+    inside["tables"]["joint"]["j-1"]["parent"] = "bearing"
+    results = order(project(tmp_path / "inside", steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT), inside))
+    assert findings(results["mount-unit"]) == [("fail", "assembly.sub_build_joint_end", "mount-unit")]
+    twin = order(project(tmp_path / "twin", steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT), UNIT))
+    assert twin["mount-unit"].status.value == "pass"
+
+
 def test_a_hold_whose_duration_is_open_leaves_its_step_undecided(tmp_path: Path) -> None:
     """record test_assembly_steps_holds: a hold whose duration isn't a known positive time stays unknown (FR-025)."""
     hold = {

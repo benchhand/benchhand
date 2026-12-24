@@ -414,7 +414,7 @@ class BuildFacts:
     """What the build rules read from the rest of the record: its subassembly ids, and each occurrence's role as
     `roles.resolve_occurrences` resolves it (FR-021); the existing occurrences, whose part is `make_buy: existing`
     (FR-007, FR-008); and each joint's child occurrence, the part end of the joint a step's `verify_joint` names
-    (FR-024). An occurrence whose part record didn't read has no sourcing and isn't existing here: the reader's own
+    (FR-024), and each joint's parent, which must lie outside a joined unit. An occurrence whose part record didn't read has no sourcing and isn't existing here: the reader's own
     error on that part blocks the record. A joint whose child names no single occurrence has no child entry: the joints
     check's own error blocks it."""
 
@@ -433,6 +433,10 @@ class BuildFacts:
     # shows no joint between placed parts (FR-024). A record leaves it empty, as its joints check blocks such a
     # joint; a project's TOML has no such backstop, so its order check names them.
     dangling_joints: frozenset[str] = frozenset()
+    # Each joint's parent occurrence, the receiver end of the joint (FR-024): a unit-joining step's joint holds the
+    # unit to its receiver only when this end is outside the unit. A joint whose parent names no single occurrence has
+    # no entry, as for `joint_children`.
+    joint_parents: Mapping[str, str] = field(default_factory=dict)
 
     def at_interface_end(self, ends: InterfaceEnds, occurrence: str) -> bool:
         """Whether `occurrence` is at one of the ends: an `@` end resolves to it, or a part number end is its PN."""
@@ -482,10 +486,14 @@ def build_facts(
     existing = frozenset(ident for ident, found in resolved.items() if found.sourcing is MakeBuy.existing)
     subassemblies = frozenset(item.id for item in assembly.subassemblies)
     children: dict[str, str] = {}
+    parents: dict[str, str] = {}
     for joint in assembly.joints:
         child = placed.resolve(joint.child)
         if isinstance(child, Occurrence):
             children.setdefault(joint.id, child.id)
+        parent = placed.resolve(joint.parent)
+        if isinstance(parent, Occurrence):
+            parents.setdefault(joint.id, parent.id)
     return BuildFacts(
         subassemblies,
         types.MappingProxyType(roles),
@@ -494,4 +502,5 @@ def build_facts(
         frozenset(joint.id for joint in assembly.joints),
         None if interfaces is None else _interface_ends(interfaces, placed),
         types.MappingProxyType({ident: occurrence.pn for ident, occurrence in placed.occurrences.items()}),
+        joint_parents=types.MappingProxyType(parents),
     )
