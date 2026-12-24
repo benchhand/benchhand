@@ -38,9 +38,6 @@ dev = [
   "pytest-socket==0.7.0",
   "inline-snapshot==0.38.0",
 ]
-# What `task verapdf` needs beyond benchhand-core and its dependencies: the test runner and the timeout plugin its
-# `--timeout=0` names. The job syncs this group and the core package alone, with no `dev` group (bead bhn-s0qhw).
-verapdf = ["pytest>=8.3", "pytest-timeout==2.4.0"]
 
 [tool.ruff]
 line-length = 110

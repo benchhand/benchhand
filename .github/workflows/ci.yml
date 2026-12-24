@@ -150,8 +150,6 @@ jobs:
           # the packages it depends on), and the tool that writes the locks.
           KERNEL_LOCK: ^(providers/kernel/(pyproject\.toml|locks/.+|manifests/.+)|packages/[^/]+/pyproject\.toml|tools/kernel_env/.+)$
           EVENT: ${{ github.event_name }}
-          # The commit the merge group is built on; its diff to the group's commit is what the queue would land.
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
           HEAVY: ${{ steps.tier.outputs.heavy }}
           HEAVY_REASON: ${{ steps.tier.outputs.heavy-reason }}
         run: |
@@ -166,44 +164,35 @@ jobs:
           # `heavy` tests are out it saved under 3% of the recorded seconds for a code change, and it risked skipping
           # a test that reads a file outside its package (docs, specs, manifests).
           mode=full
-          # `verapdf` and `kernel-lock` run on a pull request and in the merge queue when the diff changes their inputs,
-          # and on no other event: a release candidate's `verapdf` job (release-candidate.yml) and the heavy tier's
-          # `provider-conformance` already run the same checks there (beads bhn-6e8x6, bhn-s0qhw). The queue's diff is
-          # the merge group's commit against its base; when that can't be listed, the queue plans both jobs rather than
-          # skip a check it could not judge.
+          # `verapdf` and `kernel-lock` run on a pull request that changes their inputs, and on every merge group: the
+          # queue tests the combined tree in full, and a diff against one entry's parent doesn't show what a change
+          # elsewhere in that tree does to their inputs (bead bhn-s0qhw). No other event plans them: a release candidate's
+          # `verapdf` job (release-candidate.yml) and the heavy tier's `provider-conformance` already run the same checks
+          # there (bead bhn-6e8x6).
           verapdf=false
           kernel_lock=false
-          listed=false
           if [ "$EVENT" = pull_request ]; then
             full=false
             wheels=false
             # NUL-separated, so git doesn't quote a path with non-ASCII characters; `--no-renames` lists the old path of
             # a rename too, so renaming a build hook away from its configured name still plans `wheels`.
             git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-            listed=true
             if grep -zEq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
+            if grep -zEq "$PR_CHECKS" "$RUNNER_TEMP/changed.txt"; then verapdf=true; kernel_lock=true; fi
+            if grep -zEq "$VERAPDF" "$RUNNER_TEMP/changed.txt"; then verapdf=true; fi
+            if grep -zEq "$KERNEL_LOCK" "$RUNNER_TEMP/changed.txt"; then kernel_lock=true; fi
+            echo "verapdf on this pull request: $verapdf; kernel-lock: $kernel_lock"
             mode="pr"
           else
             full=true
             wheels=true
-            # The checkout of a merge group holds its own commit alone, so the base comes from the remote, one commit deep.
-            if [ "$EVENT" = merge_group ] && [ -n "${BASE_SHA:-}" ] \
-              && { git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"; } \
-              && git diff --name-only --no-renames -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"; then
-              listed=true
-            elif [ "$EVENT" = merge_group ]; then
-              echo "::warning::the merge group's diff could not be listed; planning verapdf and kernel-lock"
+            if [ "$EVENT" = merge_group ]; then
               verapdf=true
               kernel_lock=true
+              echo "verapdf on this merge group: $verapdf; kernel-lock: $kernel_lock"
             fi
           fi
-          if [ "$listed" = true ]; then
-            if grep -zEq "$PR_CHECKS" "$RUNNER_TEMP/changed.txt"; then verapdf=true; kernel_lock=true; fi
-            if grep -zEq "$VERAPDF" "$RUNNER_TEMP/changed.txt"; then verapdf=true; fi
-            if grep -zEq "$KERNEL_LOCK" "$RUNNER_TEMP/changed.txt"; then kernel_lock=true; fi
-          fi
-          echo "verapdf on this $EVENT: $verapdf; kernel-lock: $kernel_lock"
           # `package-contents` (about 23 s) runs on every event but the nightly one: a pull request, the merge queue and a
           # release candidate build and check every project before anything lands or ships, and release.yml checks the
           # files it uploads. A nightly run of an unchanged `main` would repeat the merge queue's check.
@@ -518,10 +507,9 @@ jobs:
         run: task celcheck-wheel
 
   # The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`task verapdf`, bead bhn-hdcaj.31), on a pull
-  # request or a merge group that changes the drawing fixtures, the Typst templates, the drawing painter or the
-  # veraPDF pins (the plan's VERAPDF filter; beads bhn-6e8x6, bhn-s0qhw). A candidate's run has its own `verapdf` job
-  # in release-candidate.yml, so no other event plans this one. It syncs benchhand-core and the root's `verapdf`
-  # group, not every package. It downloads veraPDF and a Java runtime, each held to the sha256 of
+  # request that changes the drawing fixtures, the Typst templates, the drawing painter or the veraPDF pins (the
+  # plan's VERAPDF filter; bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw). A candidate's run has its own
+  # `verapdf` job in release-candidate.yml, so no other event plans this one. It downloads veraPDF and a Java runtime, each held to the sha256 of
   # tools/ci/verapdf-pins.toml, into a folder the task deletes.
   verapdf:
     needs: changes
@@ -533,14 +521,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
-      - run: uv sync --locked --package benchhand-core --no-dev --group verapdf
+      - run: uv sync --all-packages --locked
       - name: The golden part sheets through veraPDF (PDF/A-3a and PDF/UA-1)
         run: task verapdf
 
   # The kernel locks match their uv.lock files and manifests (`task kernel-lock -- --check`; providers/kernel/README.md),
-  # on a pull request or a merge group that changes the kernel locks, manifests or pyproject.toml, or a workspace
-  # package's pyproject.toml (the plan's KERNEL_LOCK filter; beads bhn-6e8x6, bhn-s0qhw). It is fast and writes
-  # nothing. The heavy tier's `provider-conformance` runs the same check, so no other event plans this job.
+  # on a pull request that changes the kernel locks, manifests or pyproject.toml, or a workspace package's
+  # pyproject.toml (the plan's KERNEL_LOCK filter; bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw). It is
+  # fast and writes nothing. The heavy tier's `provider-conformance` runs the same check, so no other event plans this
+  # job.
   kernel-lock:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['kernel-lock'] }}
