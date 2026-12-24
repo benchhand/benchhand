@@ -18,7 +18,7 @@ Type: object
 | `checks_sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The sha256 of the checks.json bytes the build published before this receipt |
 | `recipe` | [`BuildRecipe`](#buildrecipe) | yes |  |
 | `expected` | array of [`ReceiptExpected`](#receiptexpected) | yes | Each pair of the build's expected set, in its order, at most 100,000 `maxItems: 100000` |
-| `outputs` | array of [`ReceiptOutput`](#receiptoutput) | yes | Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000 `maxItems: 100000` |
+| `outputs` | array of [`ReceiptOutput`](#receiptoutput) | yes | Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then each other file a reused part's entry gave, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000 `maxItems: 100000` |
 | `parts` | array of [`ReceiptPart`](#receiptpart) | yes | One row for each part the build built or reused, in part-number order, at most 5,000 `maxItems: 5000` |
 
 No other properties are allowed.
@@ -68,20 +68,97 @@ Example:
 
 ### `ReceiptPart`
 
-One part a build built or reused: where its outputs came from and, for a part with a key, the key and its whole key document, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed (design-v8.7 §9 Part cache, Binding). The object is closed
+One part a build built or reused: a ReceiptBuiltPart or a ReceiptReusedPart, told apart by its source (design-v8.7 §9 Part cache, Binding)
+
+Type: [`ReceiptBuiltPart`](#receiptbuiltpart) or [`ReceiptReusedPart`](#receiptreusedpart)
+
+### `ReceiptBuiltPart`
+
+A part its kernel built in this build. For a part with a key, its key and its whole key document, so the key recomputes from the version's source and this row with no provider installed; a part with no key, or whose staged source changed while its kernel built it, names neither. The object is closed
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `pn` | [`ProjectPartNumber`](../project/shared.md#projectpartnumber) | yes |  |
-| `source` | one of `"built"`, `"reused"` | yes | built: its kernel built it in this build. reused: its outputs came from the part-cache entry this row names |
-| `key` | [`Sha256`](../provider/protocol.md#sha256) | no | The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key, which is never reused |
+| `source` | `"built"` | yes | built: its kernel built it in this build |
+| `key` | [`Sha256`](../provider/protocol.md#sha256) | no | The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key |
 | `key_document` | [`part-key.schema.json`](part-key.md) | no | The part's whole key document, present exactly when key is |
-| `entry` | string | no | The part-cache entry a reused part's outputs came from, part-cache/\<key> `pattern: "^part-cache/[0-9a-f]{64}$"` |
 | `measurements_sha256` | [`Sha256`](../provider/protocol.md#sha256) | no | The sha256 of the part's build record, the measurements the build consumed |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "pn": "LMP-0003",
+  "source": "built",
+  "measurements_sha256": "2b4d6f8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c"
+}
+```
+
+### `ReceiptReusedPart`
+
+A part whose outputs came from a part-cache entry: its key, its whole key document, the entry and the sha256 of the build record the entry gave, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed. Each file the entry gave is an output whose producer is the entry. The object is closed
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `pn` | [`ProjectPartNumber`](../project/shared.md#projectpartnumber) | yes |  |
+| `source` | `"reused"` | yes | reused: its outputs came from the part-cache entry this row names |
+| `key` | [`Sha256`](../provider/protocol.md#sha256) | yes | The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form |
+| `key_document` | [`part-key.schema.json`](part-key.md) | yes | The part's whole key document |
+| `entry` | string | yes | The part-cache entry the part's outputs came from, part-cache/\<key> `pattern: "^part-cache/[0-9a-f]{64}$"` |
+| `measurements_sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The sha256 of the part's build record, the entry's measurements, which the receipt lists among the outputs |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "pn": "LMP-0004",
+  "source": "reused",
+  "key": "8e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f",
+  "key_document": {
+    "schema": "benchhand.part-key/1",
+    "pn": "LMP-0004",
+    "request": {
+      "pn": "LMP-0004",
+      "kernel": "cadquery",
+      "expectedSolids": 1,
+      "parameters": {
+        "cap_wall": 3
+      },
+      "outputs": {
+        "step": "part.step",
+        "glb": "part.glb",
+        "record": "build.json"
+      }
+    },
+    "files": {
+      "parts/LMP-0004/model.py": "5b9f3c1d7e2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c"
+    },
+    "part": {
+      "material": "petg",
+      "process": "fdm",
+      "model": "model.py"
+    },
+    "inputs": {},
+    "outputs": [
+      "glb",
+      "step"
+    ],
+    "runtime_key": "00000000000000000000000000000000000000000000000000000000000000b2",
+    "processes": {},
+    "benchhand_version": "0.9.0"
+  },
+  "entry": "part-cache/8e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f",
+  "measurements_sha256": "3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e"
+}
+```
 
 ### `ReceiptExpected`
 

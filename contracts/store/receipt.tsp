@@ -24,7 +24,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.0",
       note: """
-        `store/receipt.schema.json` moves from 0.2.0 to 0.3.0, a breaking change, announced by the minor version while the contract is 0.x (design-v8.7 §3 Build tree, §9 Part cache; M3.9, bead `bhn-ni4ib.10`). `BuildReceipt` gains the required `parts`, one `ReceiptPart` for each part the build built or reused, in part-number order: its `pn`, its `source`, `built` when its kernel built it in this build or `reused` when its outputs came from a part-cache entry, and, for a part with a key, its `key`, its whole `key_document` (`store/part-key`), so the key recomputes from the version's source and the row after the entry is evicted and with no provider installed, and the `measurements_sha256` of the part's build record the build consumed. A reused row also names its `entry`, `part-cache/<key>`. A `ReceiptOutput`'s `producer` may name that entry, `part-cache/<key>`, for an output a reused part's entry gave. Migration note: a reader of a 0.2.0 receipt finds no `parts`; no build wrote one outside its job directory, so none is kept.
+        `store/receipt.schema.json` moves from 0.2.0 to 0.3.0, a breaking change, announced by the minor version while the contract is 0.x (design-v8.7 §3 Build tree, §9 Part cache; M3.9, bead `bhn-ni4ib.10`). `BuildReceipt` gains the required `parts`, one `ReceiptPart` for each part the build built or reused, in part-number order. A `ReceiptPart` is one of two closed objects, told apart by `source`. A `ReceiptBuiltPart`, `source: built`, is a part its kernel built in this build: its `pn`, the `measurements_sha256` of its build record and, for a part with a key, its `key` and its whole `key_document` (`store/part-key`), so the key recomputes from the version's source and the row with no provider installed; a part whose staged source changed while its kernel built it names no key. A `ReceiptReusedPart`, `source: reused`, is a part whose outputs came from a part-cache entry, and requires its `pn`, `key`, `key_document`, `entry`, `part-cache/<key>`, and the `measurements_sha256` of the build record the entry gave. A `ReceiptOutput`'s `producer` may name that entry, `part-cache/<key>`: every file a reused part's entry gave is an output, its STEP, GLB, features document, manufacturing STEP and build record, the files other than a made part's published STEP in its kernel's folder, listed after the other built parts' STEPs. Migration note: a reader of a 0.2.0 receipt finds no `parts`; no build wrote one outside its job directory, so none is kept.
         """,
     },
     #{
@@ -65,7 +65,7 @@ model BuildReceipt {
   @maxItems(100000)
   expected: ReceiptExpected[];
 
-  /** Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000 */
+  /** Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then each other file a reused part's entry gave, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000 */
   @maxItems(100000)
   outputs: ReceiptOutput[];
 
@@ -74,25 +74,49 @@ model BuildReceipt {
   parts: ReceiptPart[];
 }
 
-/** One part a build built or reused: where its outputs came from and, for a part with a key, the key and its whole key document, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed (design-v8.7 §9 Part cache, Binding). The object is closed */
-model ReceiptPart {
+/** One part a build built or reused: a ReceiptBuiltPart or a ReceiptReusedPart, told apart by its source (design-v8.7 §9 Part cache, Binding) */
+@oneOf
+union ReceiptPart {
+  ReceiptBuiltPart,
+  ReceiptReusedPart,
+}
+
+/** A part its kernel built in this build. For a part with a key, its key and its whole key document, so the key recomputes from the version's source and this row with no provider installed; a part with no key, or whose staged source changed while its kernel built it, names neither. The object is closed */
+model ReceiptBuiltPart {
   pn: Project.Shared.ProjectPartNumber;
 
-  /** built: its kernel built it in this build. reused: its outputs came from the part-cache entry this row names */
-  source: "built" | "reused";
+  /** built: its kernel built it in this build */
+  source: "built";
 
-  /** The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key, which is never reused */
+  /** The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key */
   key?: Provider.Protocol.Sha256;
 
   /** The part's whole key document, present exactly when key is */
   key_document?: Store.PartKey.PartKeyDocument;
 
-  /** The part-cache entry a reused part's outputs came from, part-cache/<key> */
-  @pattern("^part-cache/[0-9a-f]{64}$")
-  entry?: string;
-
   /** The sha256 of the part's build record, the measurements the build consumed */
   measurements_sha256?: Provider.Protocol.Sha256;
+}
+
+/** A part whose outputs came from a part-cache entry: its key, its whole key document, the entry and the sha256 of the build record the entry gave, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed. Each file the entry gave is an output whose producer is the entry. The object is closed */
+model ReceiptReusedPart {
+  pn: Project.Shared.ProjectPartNumber;
+
+  /** reused: its outputs came from the part-cache entry this row names */
+  source: "reused";
+
+  /** The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form */
+  key: Provider.Protocol.Sha256;
+
+  /** The part's whole key document */
+  key_document: Store.PartKey.PartKeyDocument;
+
+  /** The part-cache entry the part's outputs came from, part-cache/<key> */
+  @pattern("^part-cache/[0-9a-f]{64}$")
+  entry: string;
+
+  /** The sha256 of the part's build record, the entry's measurements, which the receipt lists among the outputs */
+  measurements_sha256: Provider.Protocol.Sha256;
 }
 
 /** One (check, subject) pair the build expects exactly one result for. The object is closed */
@@ -166,5 +190,45 @@ model BuildRecipe {
       }
     ],
     parts: #[#{ pn: "LMP-0001", source: "built" }],
+  }
+);
+
+@@example(
+  ReceiptBuiltPart,
+  #{
+    pn: "LMP-0003",
+    source: "built",
+    measurements_sha256: "2b4d6f8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c",
+  }
+);
+
+@@example(
+  ReceiptReusedPart,
+  #{
+    pn: "LMP-0004",
+    source: "reused",
+    key: "8e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f",
+    key_document: #{
+      schema: "benchhand.part-key/1",
+      pn: "LMP-0004",
+      request: #{
+        pn: "LMP-0004",
+        kernel: "cadquery",
+        expectedSolids: 1,
+        parameters: #{ cap_wall: 3.0 },
+        outputs: #{ step: "part.step", glb: "part.glb", record: "build.json" },
+      },
+      files: #{
+        `parts/LMP-0004/model.py`: "5b9f3c1d7e2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c",
+      },
+      part: #{ material: "petg", process: "fdm", `model`: "model.py" },
+      inputs: #{},
+      outputs: #["glb", "step"],
+      runtime_key: "00000000000000000000000000000000000000000000000000000000000000b2",
+      processes: #{},
+      benchhand_version: "0.9.0",
+    },
+    entry: "part-cache/8e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f",
+    measurements_sha256: "3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e",
   }
 );

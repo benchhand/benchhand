@@ -218,6 +218,12 @@ def parse_header(text: str, path: str) -> Header:
     return Header(python, requirements, _kernel(requirements, path))
 
 
+def has_script_block(text: str) -> bool:
+    """Whether ``text`` holds a PEP 723 ``# /// script`` block: a model with none pins nothing, and its kernel is
+    the one its ``part.toml`` or the project names."""
+    return any(found["type"] == "script" for found in _BLOCK.finditer(text))
+
+
 def read_header(file: Path, path: str) -> Header:
     """The header of ``file``, read once, at most ``MAX_MODEL_BYTES`` of it. ``path`` is its path relative to the
     project root, for the finding. Raises ``HeaderRefused`` for a file that can't be read or isn't UTF-8 text."""

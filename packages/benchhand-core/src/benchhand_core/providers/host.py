@@ -58,6 +58,7 @@ once, and refuses a settings or manifest file that changed since discovery with 
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import threading
 from collections.abc import Callable, Sequence
@@ -103,7 +104,12 @@ from benchhand_core.providers.environments.freecad import (
     FreeCADNotFound,
     FreeCADPython,
 )
-from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution, pinned_files
+from benchhand_core.providers.environments.key import (
+    EnvironmentKey,
+    IndexSource,
+    ResolvedDistribution,
+    pinned_files,
+)
 from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE, provider_files_variables
 from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
 from benchhand_core.providers.inputs import (
@@ -163,6 +169,21 @@ class Preflight:
     provider: str
     key: EnvironmentKey
     distributions: tuple[PinnedDistribution, ...]
+    resolved: tuple[ResolvedDistribution, ...] = ()
+    """The same set as the lock resolves it, with each entry's marker and extras, which a part's inline header is
+    checked against (FR-072); none when the host gives only the pins. Each entry's source is blanked: where it
+    comes from stays inside the builder's key, as for ``distributions``."""
+    target: tuple[str, str] | None = None
+    """The interpreter's exact version and the platform tag the key was computed for, such as ``("3.12.7",
+    "linux-x86_64")``; None when the host doesn't know them."""
+
+
+_NO_SOURCE = IndexSource("")
+"""The source each resolved entry a preflight gives holds: none, so no index, link or credential leaves the host."""
+
+
+def _unsourced(distribution: ResolvedDistribution) -> ResolvedDistribution:
+    return dataclasses.replace(distribution, source=_NO_SOURCE)
 
 
 def _pinned(distribution: ResolvedDistribution) -> PinnedDistribution:
@@ -401,7 +422,9 @@ class ProviderHost:
                 PROVIDER_ENVIRONMENT_FAILED,
                 f"{name} has no environment key: the host builds no environment for it",
             )
-        return Preflight(name, resolved.key, tuple(_pinned(each) for each in resolved.distributions))
+        pinned = tuple(_pinned(each) for each in resolved.distributions)
+        unsourced = tuple(_unsourced(each) for each in resolved.distributions)
+        return Preflight(name, resolved.key, pinned, unsourced, resolved.target)
 
     def close(self) -> None:
         """Shut every provider down, resident or not, and close the warmer: every provider is marked closing before

@@ -5,44 +5,54 @@
 """Part reuse in a build job, and its binding (design-v8.7 §9 Part cache, Reuse, Store, Binding; M3.9, bead
 bhn-ni4ib.10).
 
-A build asks spec 010's preflight accessor once per kernel provider for its runtime (:func:`keys.runtime`). A
+A build asks spec 010's preflight accessor once per kernel provider for its runtime (:func:`keys.runtime_of`). A
 provider whose runtime has no key reuses nothing, and the build reports ``kernel.reuse_unkeyed`` once for it. Each
 part of a keyed provider gets its key document (:func:`~benchhand_core.kernel.part_key.key_document`) over the job's
-staged source and the request the build would send, and :func:`~benchhand_core.kernel.part_cache.lookup` checks the
-entry of its key:
+staged source and the request the build would send. Its ``model.py``'s inline header, when it has one, is checked
+against the environment the accessor gave (:func:`header_refusal`, FR-020, FR-072): a header that environment
+doesn't satisfy, or can't be shown to, refuses the part, hit or miss. Then
+:func:`~benchhand_core.kernel.part_cache.lookup` checks the entry of its key:
 
 - a hit is *reused*: :func:`place` publishes exactly the bytes the lookup hashed at the destinations the part's
   request names in the stage's folder, its build record from the entry's ``measurements.json``, and no kernel sees
-  the part. Each output a reused part gives names the entry as its producer, ``part-cache/<key>``;
+  the part. Each of those files names the entry as its producer, ``part-cache/<key>``, and the build measures and
+  lists every one of them in the receipt (:func:`reused_paths` names where);
 - a miss is built, and :func:`stored` stores what its kernel gave once the host verified it: every role of its key
-  document and its build record, whose read-back must be valid with the declared solids. A store that fails is
-  ``cache.store_failed`` (warning), and the build goes on.
+  document and its build record, which must validate against ``record/part-build`` as its raw JSON, name the part,
+  list exactly the STEP, GLB and manufacturing STEP the host verified, and read back valid with the solids the
+  request declared. A store that fails is ``cache.store_failed`` (warning), and the build goes on. A part whose
+  staged inputs changed while its kernel built it (:func:`source_changed`) is ``cache.source_changed`` (warning) and
+  is stored under no key.
 
 No process plugin runs in a build job yet, so the key holds no plugin and no plugin role, and an entry holds the
 kernel's results alone; a part with a ``[[load_case]]`` or of the ``sheet`` process has no key, as no solver or sheet
 provider runs either.
 
-**Binding.** :func:`bound_key` recomputes a receipt row's key from the version's staged source and the row's key
-document, with the environment keys the row holds, so it needs no entry and no provider: a row whose key the source
-no longer gives is no evidence of the part."""
+**Binding.** :func:`bound_key` recomputes a receipt row's key document from the version's staged source and the
+row's key document, with the environment keys the row holds, so it needs no entry and no provider: a row whose key
+the source no longer gives is no evidence of the part. Its caller checks the staged files that document reads
+against the version commit."""
 
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import stat
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Final
 
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.provider.protocol_schema import KernelName, KernelPartRequest
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
-from pydantic import ValidationError
 
+from benchhand_core.kernel import header
 from benchhand_core.kernel.build_stage import provider_of
-from benchhand_core.kernel.keys import EnvironmentKeys, Runtime, reuse_unkeyed, runtime
+from benchhand_core.kernel.keys import EnvironmentKeys, Runtime, reuse_unkeyed, runtime_of
 from benchhand_core.kernel.part_cache import (
     CachedOutput,
     Hit,
@@ -50,24 +60,30 @@ from benchhand_core.kernel.part_cache import (
     PartCache,
     store,
 )
-from benchhand_core.kernel.part_key import KeyInputs, key_document, part_key
+from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, KeyInputs, key_document, part_key
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
 from benchhand_core.project.job import Job, publish_in_job
 from benchhand_core.project.store import Store
 from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.host import Preflight
 from benchhand_core.record.finding import error, warning
 from benchhand_core.storage.lock import StorageBusyError
 
 __all__ = [
     "CODE_DISTRIBUTION",
     "RECORD_ROLE",
+    "SOURCE_CHANGED",
     "STORE_FAILED",
     "PartReuse",
     "Reused",
     "bound_key",
+    "header_refusal",
     "part_reuse",
     "place",
     "producer_of",
+    "reused_paths",
+    "source_changed",
     "stored",
 ]
 
@@ -76,27 +92,34 @@ CODE_DISTRIBUTION: Final = "benchhand-kernel"
 CORE_DISTRIBUTION: Final = "benchhand-core"
 """The distribution of the core, which writes the request and converts the results: its version is keyed."""
 STORE_FAILED: Final = "cache.store_failed"
+SOURCE_CHANGED: Final = "cache.source_changed"
 RECORD_ROLE: Final = "part-build"
 """The role the kernel lists a part's build record under: the entry's ``measurements.json``."""
 _DESTINATIONS: Final = {
     "step": "step",
     "glb": "glb",
-    "manufacture-step": "manufacture_step",
+    MANUFACTURE_ROLE: "manufactureStep",
     "features": "features",
     RECORD_ROLE: "record",
 }
-"""The field of a request's ``outputs`` that names where each role's file goes."""
+"""The field of a request's ``outputs``, by its JSON name, that names where each role's file goes."""
+_RECORD_PATHS: Final = {"step": "{pn}.step", "glb": "{pn}.glb", MANUFACTURE_ROLE: "{pn}.manufacture.step"}
+"""The path below ``parts/`` a build record lists each geometry role at, as the kernel writes it."""
+_PART_BUILD: Final = "https://benchhand.dev/contracts/record/part-build.schema.json"
 _MEDIA: Final = "application/octet-stream"
+_FILE: Final = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 
 @dataclass(frozen=True)
 class PartReuse:
-    """What a build reuses and stores parts with: its project's part cache, each kernel's runtime and the core's
-    version."""
+    """What a build reuses and stores parts with: its project's part cache, each kernel's runtime, the core's
+    version, and the accessor's answer for each kernel, whose environment a part's inline header is checked
+    against."""
 
     cache: PartCache
     runtimes: Mapping[KernelName, Runtime]
     benchhand_version: str
+    environments: Mapping[KernelName, Preflight] = field(default_factory=dict)
 
     def document(self, source: Path, request: KernelPartRequest) -> PartKeyDocument | None:
         """The key document of the part ``request`` builds, or None when it has no key."""
@@ -108,10 +131,12 @@ class PartReuse:
 
 @dataclass(frozen=True)
 class Reused:
-    """A reused part: its key and each file published from its entry, by role, its build record included."""
+    """A reused part: its key, each file published from its entry, by role, its build record included, and the
+    path of each below the job directory."""
 
     key: str
     files: Mapping[str, VerifiedArtifact]
+    paths: Mapping[str, str]
 
 
 def _inputs(found: Runtime, benchhand_version: str) -> KeyInputs:
@@ -125,12 +150,16 @@ def part_reuse(
 ) -> tuple[PartReuse | None, list[Finding]]:
     """The build's reuse over the kernels it sends stages to, and ``kernel.reuse_unkeyed`` for each provider whose
     runtime has no key; None when the build reuses nothing at all: no repository store, no accessor or no core
-    version."""
+    version. The accessor is asked once per provider."""
     runtimes: dict[KernelName, Runtime] = {}
+    environments: dict[KernelName, Preflight] = {}
     findings: list[Finding] = []
     for kernel in sorted(kernels, key=lambda each: each.value):
         name = provider_of(kernel)
-        found = Runtime(name, None) if keys is None else runtime(name, CODE_DISTRIBUTION, keys)
+        answer = _preflight(keys, name)
+        if answer is not None:
+            environments[kernel] = answer
+        found = runtime_of(name, CODE_DISTRIBUTION, answer)
         unkeyed = reuse_unkeyed(found)
         if unkeyed is not None:
             findings.append(unkeyed)
@@ -142,7 +171,16 @@ def part_reuse(
         cache = PartCache.of(store, job.project_id)
     except ValueError:  # a project id no store folder can be named by
         return None, findings
-    return PartReuse(cache, runtimes, version), findings
+    return PartReuse(cache, runtimes, version, environments), findings
+
+
+def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:
+    if keys is None:
+        return None
+    try:
+        return keys.preflight(name)
+    except ProviderFailure:
+        return None
 
 
 def _core_version() -> str | None:
@@ -157,21 +195,83 @@ def producer_of(key: str) -> str:
     return f"part-cache/{key}"
 
 
+def header_refusal(request: KernelPartRequest, environment: Preflight | None) -> Finding | None:
+    """The refusal of the part ``request`` builds by its ``model.py``'s inline header (FR-020, FR-072): None for a
+    model with no ``# /// script`` block, which pins nothing, or one whose header names the request's kernel and
+    which the provider's ``environment`` satisfies. A header that can't be read, names another kernel, or that the
+    environment doesn't satisfy or can't be shown to, one with no interpreter or resolved set known, refuses it."""
+    path = f"parts/{request.pn}/{Path(request.model).name}"
+    try:
+        data = _model_bytes(Path(request.model))
+        text = data.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        message = f"{path} can't be read as UTF-8 text within {header.MAX_MODEL_BYTES} bytes for its header"
+        return error(header.HEADER_INVALID, path, message, subject=request.pn)
+    if not header.has_script_block(text):
+        return None
+    try:
+        parsed = header.PartHeader(request.pn, path, header.parse_header(text, path))
+    except header.HeaderRefused as refused:
+        return refused.finding.model_copy(update={"subject": request.pn})
+    found = list(header.kernel_mismatches(request.kernel, [parsed]))
+    if environment is None or environment.target is None or not environment.resolved:
+        message = (
+            f"{path}: the environment of {provider_of(request.kernel)} isn't known, so its header can't be shown "
+            "to fit it"
+        )
+        found.append(error(header.HEADER_INCOMPATIBLE, path, message, subject=request.pn))
+    else:
+        target = header.TargetEnvironment(*environment.target)
+        found.extend(header.incompatibilities(parsed, target, environment.resolved))
+    return found[0] if found else None
+
+
+def _model_bytes(path: Path) -> bytes:
+    """The bytes of the regular file ``path``, its last component opened with no link followed, within the bound
+    of a header read."""
+    with os.fdopen(os.open(path, _FILE), "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise OSError("not a regular file")
+        data = file.read(header.MAX_MODEL_BYTES + 1)
+    if len(data) > header.MAX_MODEL_BYTES:
+        raise OSError("past the bound")
+    return data
+
+
+def reused_paths(document: PartKeyDocument) -> dict[str, str] | None:
+    """Where a build publishes each file of the reused part of ``document`` below its job directory, by role: each
+    role of the document and its build record, in the part's folder of its kernel's stage,
+    ``kernel/<kernel>/parts/<pn>/``, at the file name its request keys. None when the document names no such
+    file for a role."""
+    outputs = document.request.get("outputs")
+    kernel = document.request.get("kernel")
+    if not isinstance(outputs, Mapping) or not isinstance(kernel, str):
+        return None
+    found: dict[str, str] = {}
+    for role in (*document.outputs, RECORD_ROLE):
+        name = outputs.get(_DESTINATIONS.get(role, ""))
+        if not isinstance(name, str):
+            return None
+        found[role] = f"kernel/{kernel}/parts/{document.pn}/{name}"
+    return found
+
+
 def place(job: Job, out_dir: Path, request: KernelPartRequest, hit: Hit) -> Reused | Finding | None:
     """Publish the entry ``hit`` of ``request``'s part at the destinations its request names below ``out_dir``:
     exactly the bytes the lookup hashed, each create-only. None when the request names no destination for a role
     of the entry, so the part is built instead; the finding of a write the job's folder refused."""
-    named = request.outputs.model_dump()
+    named = request.outputs.model_dump(by_alias=True)
     rows: list[tuple[str, bytes]] = [(row.role, data) for row, data in hit.outputs]
     rows.append((RECORD_ROLE, hit.measurements))
     planned: list[tuple[str, Path, bytes]] = []
     for role, data in rows:
-        field = _DESTINATIONS.get(role)
-        destination = None if field is None else named.get(field)
+        name = _DESTINATIONS.get(role)
+        destination = None if name is None else named.get(name)
         if destination is None:
             return None
         planned.append((role, Path(destination), data))
     files: dict[str, VerifiedArtifact] = {}
+    paths: dict[str, str] = {}
     for role, destination, data in planned:
         relative = destination.relative_to(job.folder).as_posix()
         try:
@@ -185,7 +285,24 @@ def place(job: Job, out_dir: Path, request: KernelPartRequest, hit: Hit) -> Reus
             return published
         name = destination.relative_to(out_dir).as_posix()
         files[role] = VerifiedArtifact(name, _MEDIA, role, len(data), hashlib.sha256(data).hexdigest(), data)
-    return Reused(hit.entry.key, files)
+        paths[role] = relative
+    return Reused(hit.entry.key, files, paths)
+
+
+def source_changed(
+    reuse: PartReuse, source: Path, request: KernelPartRequest, document: PartKeyDocument
+) -> Finding | None:
+    """``cache.source_changed`` when the staged inputs the key of ``document`` covers, read again now with the same
+    function, in the same order, no longer give that key: the kernel may have built from other bytes than the key
+    names, so nothing is stored under it. None when they still give it."""
+    again = reuse.document(source, request)
+    if again is not None and part_key(again) == part_key(document):
+        return None
+    message = (
+        f"{request.pn} built, but its staged source changed while its kernel built it, so its result isn't stored "
+        "in the part cache"
+    )
+    return warning(SOURCE_CHANGED, f"parts/{request.pn}", message, subject=request.pn)
 
 
 def stored(
@@ -196,16 +313,15 @@ def stored(
 ) -> Finding | None:
     """Store a built part's verified kernel outputs ``files``, by role, as the entry of ``document``'s key, made by
     the version commit and job ``made_by``. Nothing is stored for a part whose files lack a role of its key
-    document or its build record, or whose record doesn't read back valid with the declared solids, as no lookup
+    document or its build record, or whose record doesn't hold for them (:func:`_record_holds`), as no lookup
     would credit it. ``cache.store_failed`` when the store fails."""
     record = files.get(RECORD_ROLE)
     if record is None or any(role not in files for role in document.outputs):
         return None
-    readback = _readback(record.data, document.pn)
-    if readback is None:
+    if not _record_holds(record.data, document, files):
         return None
     outputs = [CachedOutput(role, Path(files[role].name).name, files[role].data) for role in document.outputs]
-    result = KernelResult(document, outputs, record.data, *readback, *made_by)
+    result = KernelResult(document, outputs, record.data, True, True, *made_by)
     try:
         store(cache, result)
     except (OSError, StorageBusyError, ValueError) as failure:
@@ -217,35 +333,55 @@ def stored(
     return None
 
 
-def _readback(data: bytes, pn: str) -> tuple[bool, bool] | None:
-    """The read-back of the part's build record, when it is the record of ``pn`` and reads back valid with the
-    declared solids; else None."""
+def _record_holds(data: bytes, document: PartKeyDocument, files: Mapping[str, VerifiedArtifact]) -> bool:
+    """Whether the build record ``data`` is one ``record/part-build`` accepts as its raw JSON, of the part of
+    ``document``, that lists exactly the STEP, GLB and manufacturing STEP of ``files`` with their verified sha256,
+    and that reads back valid with the solids the request declared."""
     try:
-        record = PartBuildRecord.model_validate_json(data)
-    except ValidationError:
-        return None
+        raw = json.loads(data)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(raw, dict) or violations(_PART_BUILD, raw):
+        return False
+    record = PartBuildRecord.model_validate(raw)
+    pn = document.pn
     if record.pn != pn or not (record.readback.valid and record.readback.solids_match):
-        return None
-    return record.readback.valid, record.readback.solids_match
+        return False
+    if record.metrics.solids != document.request.get("expectedSolids"):
+        return False
+    wanted = {
+        f"parts/{path.format(pn=pn)}": files[role].sha256
+        for role, path in _RECORD_PATHS.items()
+        if role in document.outputs
+    }
+    listed = {output.path: output.sha256 for output in record.outputs}
+    return listed == wanted and len(record.outputs) == len(wanted)
 
 
-def bound_key(source: Path, row: Mapping[str, Any], inputs: Mapping[str, StagedFile]) -> bool:
-    """Whether the receipt part ``row`` is bound to the version's staged ``source``: its key is its key document's,
-    and the key document :func:`key_document` gives the part over ``source``, with the bound ``inputs`` and the
-    environment keys the row's document holds, has that key too. No entry, no accessor and no provider is read."""
+def bound_key(
+    source: Path,
+    row: Mapping[str, Any],
+    inputs: Mapping[str, StagedFile],
+    digests: dict[Path, str] | None = None,
+) -> PartKeyDocument | None:
+    """The key document the receipt part ``row`` is bound to the version's staged ``source`` by, or None when it
+    isn't: its key must be its key document's, and the key document :func:`key_document` gives the part over
+    ``source``, with the bound ``inputs`` and the environment keys the row's document holds, must have that key
+    too. ``digests`` keeps each staged file's sha256 for the next row of one binding pass. No entry, no accessor
+    and no provider is read."""
     try:
         recorded = PartKeyDocument.model_validate(row["key_document"])
         if part_key(recorded) != row["key"]:
-            return False
+            return None
     except (KeyError, TypeError, ValueError):
-        return False
+        return None
     pn = recorded.pn
     if pn != row.get("pn"):
-        return False
+        return None
     planned = part_stages(source, inputs, source.parent / "binding", parts=[pn], make_folders=False)
     requests = [each for stage in planned.stages.values() for each in stage.parts if each.pn == pn]
     if len(requests) != 1:
-        return False
+        return None
     (request,) = requests
     found = Runtime(provider_of(request.kernel), recorded.runtime_key)
     given = KeyInputs(
@@ -257,7 +393,7 @@ def bound_key(source: Path, row: Mapping[str, Any], inputs: Mapping[str, StagedF
         sheet=recorded.sheet,
     )
     try:
-        document = key_document(source, request, given)
+        document = key_document(source, request, given, digests=digests)
     except ValueError:
-        return False
-    return document is not None and part_key(document) == row["key"]
+        return None
+    return document if document is not None and part_key(document) == row["key"] else None

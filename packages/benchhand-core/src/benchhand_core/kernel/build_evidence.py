@@ -14,14 +14,22 @@ project folder, with no link followed and every read bounded:
   the version commit the kept payload names;
 - its ``checks.json``, whose bytes hash to the receipt's ``checks_sha256`` and which names the same version commit;
 - each output the receipt lists, a regular file at its role that hashes to its ``sha256`` and ``size``;
-- each part row with a key bound to the version (design-v8.7 §9 Part cache, Binding; M3.9): its key is its key
-  document's, and :func:`~benchhand_core.kernel.reuse.bound_key` recomputes it from the job's staged source, the
-  ``[build.inputs]`` the version's manifest lists with the sha256 the receipt records, and the environment keys the
-  row holds. No part-cache entry and no provider is read, so an evicted entry or a host with no provider installed
-  changes nothing.
+- exactly one part row for each part the kept payload reports ``built`` or ``reused``, with that state as its
+  ``source`` (design-v8.7 §9 Part cache, Binding; M3.9). A reused row names its own entry, ``part-cache/<key>``, and
+  every file that entry gave is an output the receipt lists with the entry as its producer
+  (:func:`~benchhand_core.kernel.reuse.reused_paths`), its build record hashing to the row's
+  ``measurements_sha256``; no output of another part, and no output of a built part, names an entry;
+- each part row with a key bound to the version: its key is its key document's, and
+  :func:`~benchhand_core.kernel.reuse.bound_key` recomputes it from the job's staged source, a ``source`` folder
+  that is no link, the ``[build.inputs]`` the version commit's manifest lists with the sha256 it and the receipt
+  both record, and the environment keys the row holds. Each staged file that document reads, the part's files and
+  ``lib/``, its ``part.toml``, ``benchhand.toml``, ``materials.toml`` and its process's machine snapshot, must be
+  the version commit's, by the commit's manifest or its tree, so a job directory holding another version's source
+  binds nothing. No part-cache entry and no provider is read, so an evicted entry or a host with no provider
+  installed changes nothing; one pass hashes each staged file once.
 
 Anything else is ``build.evidence_missing``, which names what is missing, or ``build.reuse_unbound`` for a part row
-whose key the version no longer gives, and the build gets no credit. This is a
+whose key the version commit no longer gives, and the build gets no credit. This is a
 build's own check: spec 004's kept-result read of any other kind still doesn't hash anything again (spec 004)."""
 
 from __future__ import annotations
@@ -31,21 +39,28 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pygit2
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
+from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
 from benchhand_core.checks.outputs import PlannedOutput, measure
-from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE
+from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.part_plan import StagedFile
-from benchhand_core.kernel.reuse import bound_key
+from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
+from benchhand_core.machines.snapshot import SNAPSHOT_DIR
+from benchhand_core.middleware.digest import file_sha256
 from benchhand_core.project.job import SOURCE_DIR
 from benchhand_core.project.manifest import MANIFEST_FILE
 from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.project.store import Store, find_store
+from benchhand_core.project.versions import read_manifest, tree_prefix
 from benchhand_core.record.finding import error
 
 __all__ = ["EVIDENCE_MISSING", "REUSE_UNBOUND", "build_evidence"]
@@ -53,8 +68,14 @@ __all__ = ["EVIDENCE_MISSING", "REUSE_UNBOUND", "build_evidence"]
 EVIDENCE_MISSING = "build.evidence_missing"
 REUSE_UNBOUND = "build.reuse_unbound"
 CHECKS_FILE = "checks.json"
-DOCUMENT_MAX_BYTES = 64 << 20
-"""The most bytes of a receipt or ``checks.json`` read: 64 MiB, past the largest either contract holds."""
+DOCUMENT_MAX_BYTES = RECEIPT_MAX_BYTES
+"""The most bytes of a receipt or ``checks.json`` read: 64 MiB, the most a build's receipt writer publishes."""
+DONE = frozenset({"built", "reused"})
+"""The part states a kept payload reports a part's outputs with, each of which the receipt has a row for."""
+READ_FILES = ("benchhand.toml", "materials.toml")
+"""The project files a part's binding reads besides its own: the settings its request is planned from, and the
+material its key holds."""
+_ENTRY = "part-cache/"
 _RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
 _CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -72,30 +93,49 @@ class _Missing(Exception):
         self.code = code
 
 
+@dataclass(frozen=True)
+class _Version:
+    """The version commit a receipt names, as git holds it: its manifest of the project and its tree of the
+    project's folder."""
+
+    manifest: VersionManifest
+    tree: pygit2.Tree
+
+
 def build_evidence(root: Path | None, job_id: str, kept: Mapping[str, Any] | None) -> Finding | None:
     """None when the job directory of the build ``job_id`` below the project folder ``root`` holds the whole build
     its kept result ``kept`` reports (the module's rules); else ``build.evidence_missing``."""
     shown = f"{JOB_DIRS}/{JOB_DIR_PREFIX}{job_id}"
     try:
-        commit = _reported_commit(kept, job_id)
+        payload = _payload(kept, job_id)
+        commit = _reported_commit(payload)
         project_id = _project_id(root)
         assert root is not None  # _project_id refuses no root
         folder = _job_folder(root, job_id)
         try:
             receipt = _check_folder(folder, (job_id, project_id, commit))
+            _check_rows(receipt, payload)
+            keyed = [row for row in receipt["parts"] if "key" in row]
+            if keyed:
+                _source_folder(folder)
         finally:
             os.close(folder)
-        _check_parts(root / shown / SOURCE_DIR, receipt)
+        if keyed:
+            _check_parts(root, (root / shown / SOURCE_DIR, project_id), receipt, keyed)
     except _Missing as missing:
         message = f"the build job {job_id} is credited with no build: {missing.why}"
         return error(missing.code, shown, message[:4000], subject=job_id, action=_ACTION)
     return None
 
 
-def _reported_commit(kept: Mapping[str, Any] | None, job_id: str) -> str:
+def _payload(kept: Mapping[str, Any] | None, job_id: str) -> Mapping[str, Any]:
     payload = kept.get("payload") if isinstance(kept, Mapping) else None
     if not isinstance(payload, Mapping) or payload.get("job_id") != job_id:
         raise _Missing("its kept result holds no build payload of this job")
+    return payload
+
+
+def _reported_commit(payload: Mapping[str, Any]) -> str:
     commit = payload.get("version_commit")
     if not isinstance(commit, str):
         raise _Missing("its kept result names no version commit")
@@ -121,6 +161,14 @@ def _job_folder(root: Path, job_id: str) -> int:
         os.close(fd)
         raise _Missing("its job directory is gone, a link or no folder") from None
     return fd
+
+
+def _source_folder(folder: int) -> None:
+    """``_Missing`` unless the job directory's ``source`` is a folder, not a link: binding reads it by its path."""
+    try:
+        os.close(os.open(SOURCE_DIR, _FOLDER, dir_fd=folder))
+    except OSError:
+        raise _Missing(f"its {SOURCE_DIR} is gone, a link or no folder") from None
 
 
 def _read(folder: int, name: str) -> bytes:
@@ -178,28 +226,171 @@ def _check_folder(folder: int, expected: tuple[str, str, str]) -> dict[str, Any]
     return receipt
 
 
-def _check_parts(source: Path, receipt: Mapping[str, Any]) -> None:
-    """Each part row with a key bound to the version's staged ``source`` (the module's rules)."""
-    keyed = [row for row in receipt["parts"] if "key" in row]
-    if not keyed:
-        return
-    inputs = _staged_inputs(source, receipt["recipe"]["inputs"])
+def _check_rows(receipt: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
+    """The receipt's part rows against the kept payload and its outputs (the module's rules)."""
+    rows: Sequence[Mapping[str, Any]] = receipt["parts"]
+    _check_states(rows, payload)
+    entries = _entries(rows)
+    _check_producers(receipt["outputs"], entries)
+    for row in entries.values():
+        _check_reused(row, receipt["outputs"])
+
+
+def _check_states(rows: Sequence[Mapping[str, Any]], payload: Mapping[str, Any]) -> None:
+    """One row for each part the payload reports built or reused, with that state as its source."""
+    pns = [row["pn"] for row in rows]
+    if len(set(pns)) != len(pns):
+        raise _Missing("its receipt lists a part twice")
+    done = {
+        row.get("pn"): row.get("state")
+        for row in payload.get("parts") or ()
+        if isinstance(row, Mapping) and row.get("state") in DONE
+    }
+    if {row["pn"]: row["source"] for row in rows} != done:
+        raise _Missing("its receipt's part rows aren't the parts its kept result reports built or reused")
+
+
+def _entries(rows: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """Each reused row by the entry it names, which must be its own key's; a key always comes with its document."""
+    entries: dict[str, Mapping[str, Any]] = {}
+    for row in rows:
+        if ("key" in row) != ("key_document" in row):
+            raise _Missing(
+                f"its part row {row['pn']} names a key without its key document, or one without it"
+            )
+        if row["source"] != "reused":
+            continue
+        if row["entry"] != producer_of(row["key"]):
+            raise _Missing(f"its part row {row['pn']} names an entry other than its key's")
+        entries[row["entry"]] = row
+    return entries
+
+
+def _check_producers(outputs: Sequence[Mapping[str, Any]], entries: Mapping[str, Mapping[str, Any]]) -> None:
+    """No output names an entry but its own reused part's, and every output of a reused part names its entry."""
+    by_part = {row["pn"]: entry for entry, row in entries.items()}
+    for output in outputs:
+        producer, subject = output["producer"], output["subject"]
+        owner = entries.get(producer)
+        foreign = producer.startswith(_ENTRY) and (owner is None or owner["pn"] != subject)
+        if foreign or (subject in by_part and producer != by_part[subject]):
+            raise _Missing(f"its output {output['role']} names a producer its part row doesn't give it")
+
+
+def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) -> None:
+    """Every file the reused part's entry gave, listed at its path with the entry as its producer, its build
+    record the one ``measurements_sha256`` names."""
+    try:
+        document = PartKeyDocument.model_validate(row["key_document"])
+    except ValidationError:
+        raise _Missing(f"its part row {row['pn']} holds no key document") from None
+    paths = reused_paths(document)
+    if paths is None:
+        raise _Missing(f"its part row {row['pn']}'s key document names no file of its entry")
+    listed = {output["role"]: output for output in outputs}
+    for path in paths.values():
+        output = listed.get(path)
+        if output is None or output["producer"] != row["entry"] or output["subject"] != row["pn"]:
+            raise _Missing(f"its receipt doesn't list {path}, a file {row['pn']}'s entry gave")
+    if listed[paths["part-build"]]["sha256"] != row["measurements_sha256"]:
+        raise _Missing(f"its {paths['part-build']} isn't the build record {row['pn']}'s row names")
+
+
+def _check_parts(
+    root: Path, staged: tuple[Path, str], receipt: Mapping[str, Any], keyed: Sequence[Mapping[str, Any]]
+) -> None:
+    """Each part row with a key bound to the version commit through the staged ``source`` (the module's rules)."""
+    source, project_id = staged
+    version = _version(root, source, receipt["recipe"]["version_commit"], project_id)
+    inputs = _staged_inputs(source, receipt["recipe"]["inputs"], version.manifest)
+    digests: dict[Path, str] = {}
     for row in keyed:
-        if not bound_key(source, row, inputs):
-            why = f"its part row {row['pn']} names a key the version's source and the row don't give"
+        document = bound_key(source, row, inputs, digests)
+        if document is None or not _committed(source, document, version, digests):
+            why = f"its part row {row['pn']} names a key the version commit's source and the row don't give"
             raise _Missing(why, REUSE_UNBOUND)
 
 
-def _staged_inputs(source: Path, recorded: Mapping[str, str]) -> dict[str, StagedFile]:
-    """Each ``[build.inputs]`` file the version's manifest lists, at its staged path, with the sha256 the receipt
-    records; ``_Missing`` when the manifest doesn't read or lists other inputs than the receipt."""
+def _version(root: Path, source: Path, commit: str, project_id: str) -> _Version:
+    """The version commit's manifest of the project, read in the folder the staged manifest names, and its tree
+    of that folder; ``_Missing`` when git holds no such version of this project."""
+    store = find_store(root)
     try:
-        manifest = VersionManifest.model_validate_json(_bounded(source / MANIFEST_FILE))
+        staged = VersionManifest.model_validate_json(_bounded(source / MANIFEST_FILE))
     except (OSError, ValidationError):
         raise _Missing(f"its staged {MANIFEST_FILE} can't be read") from None
-    if set(manifest.inputs) != set(recorded):
-        raise _Missing(f"its staged {MANIFEST_FILE} lists other inputs than its receipt")
-    return {name: StagedFile(source / entry.path, recorded[name]) for name, entry in manifest.inputs.items()}
+    if not isinstance(store, Store):
+        raise _Missing("the project's repository can't be opened", REUSE_UNBOUND)
+    try:
+        oid = pygit2.Oid(hex=commit)
+        manifest = read_manifest(store.repo, oid, staged.project)
+        tree = store.repo[oid].peel(pygit2.Tree)
+        prefix = tree_prefix(staged.project).rstrip("/")
+        if prefix:
+            tree = store.repo[tree[prefix].id].peel(pygit2.Tree)
+    except (KeyError, ValueError, pygit2.GitError):
+        raise _Missing(
+            f"the repository holds no version commit {commit} of the project", REUSE_UNBOUND
+        ) from None
+    if manifest is None or manifest.project_id != project_id:
+        raise _Missing(f"the version commit {commit} holds no manifest of this project", REUSE_UNBOUND)
+    return _Version(manifest, tree)
+
+
+def _staged_inputs(
+    source: Path, recorded: Mapping[str, str], manifest: VersionManifest
+) -> dict[str, StagedFile]:
+    """Each ``[build.inputs]`` file the version commit's manifest lists, at its staged path, with the sha256 the
+    manifest records; ``_Missing`` when the receipt records other inputs or other sha256."""
+    if {name: entry.sha256 for name, entry in manifest.inputs.items()} != dict(recorded):
+        raise _Missing("its receipt records other inputs than its version commit's manifest", REUSE_UNBOUND)
+    return {name: StagedFile(source / entry.path, entry.sha256) for name, entry in manifest.inputs.items()}
+
+
+def _committed(source: Path, document: PartKeyDocument, version: _Version, digests: dict[Path, str]) -> bool:
+    """Whether each staged file the binding of ``document``'s part read is the version commit's: its files under
+    ``parts/<pn>/`` and ``lib/``, exactly the manifest's there, its ``part.toml`` and :data:`READ_FILES`, by the
+    manifest's sha256, and its process's machine snapshot by the commit's blob."""
+    pn = document.pn
+    own = f"parts/{pn}/part.toml"
+    listed = {
+        path: sha256
+        for path, sha256 in version.manifest.source.items()
+        if (path.startswith((f"parts/{pn}/", "lib/"))) and path != own
+    }
+    if document.files != listed:
+        return False
+    for path in (own, *READ_FILES):
+        if _staged_sha256(source / path, digests) != version.manifest.source.get(path):
+            return False
+    process = document.part.get("process")
+    if not isinstance(process, str):
+        return True
+    snapshot = f"{SNAPSHOT_DIR}/{process}.json"
+    return _staged_sha256(source / snapshot, digests) == _blob_sha256(version.tree, snapshot)
+
+
+def _staged_sha256(path: Path, digests: dict[Path, str]) -> str | None:
+    """The sha256 of the staged regular file ``path``, kept in ``digests``; None when there is none."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+    except FileNotFoundError:
+        return None
+    if path not in digests:
+        digests[path] = file_sha256(path)
+    return digests[path]
+
+
+def _blob_sha256(tree: pygit2.Tree, path: str) -> str | None:
+    """The sha256 of the blob at ``path`` in ``tree``, within the reader's bound; None when there is none."""
+    try:
+        entry = tree[path]
+    except KeyError:
+        return None
+    if not isinstance(entry, pygit2.Blob) or entry.size > DOCUMENT_MAX_BYTES:
+        return None
+    return hashlib.sha256(entry.data).hexdigest()
 
 
 def _bounded(path: Path) -> bytes:

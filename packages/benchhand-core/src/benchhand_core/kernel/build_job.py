@@ -89,7 +89,11 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
-from benchhand_contracts.models.provider.protocol_schema import KernelBuildPartsInput, KernelName
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelBuildPartsInput,
+    KernelName,
+    KernelPartRequest,
+)
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 
@@ -132,7 +136,17 @@ from benchhand_core.kernel.keys import EnvironmentKeys
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
-from benchhand_core.kernel.reuse import RECORD_ROLE, PartReuse, Reused, part_reuse, place, producer_of, stored
+from benchhand_core.kernel.reuse import (
+    RECORD_ROLE,
+    PartReuse,
+    Reused,
+    header_refusal,
+    part_reuse,
+    place,
+    producer_of,
+    source_changed,
+    stored,
+)
 from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.middleware.digest import canonical_json
@@ -219,6 +233,9 @@ class _Rows:
     """What the build reuses and stores parts with, or None when it reuses nothing."""
     parts: dict[str, dict[str, Any]] = field(default_factory=dict)
     """The receipt's row of each part built or reused, by part number (``store/receipt`` ``ReceiptPart``)."""
+    reused: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Each file a reused part's entry gave that no other row measures, by its role in the job directory: its part
+    and the sha256 of the bytes the lookup verified. They are measured with the plan and listed in the receipt."""
 
     @property
     def assembly(self) -> str:
@@ -391,29 +408,45 @@ def _run_stage(kernel: PartsKernel, name: KernelName, pns: list[str], built: _Ro
 
 def _reused(
     name: KernelName, out_dir: Path, stage: KernelBuildPartsInput, built: _Rows
-) -> dict[str, PartKeyDocument]:
+) -> dict[str, tuple[KernelPartRequest, PartKeyDocument]]:
     """Reuse each part of ``stage`` whose key's part-cache entry verifies, its files published where its request
-    names them, and give the key document of each other part with a key, which its build is stored under."""
-    documents: dict[str, PartKeyDocument] = {}
+    names them, and give the request and key document of each other part with a key, which its build is stored
+    under. A keyed part whose inline header the provider's environment doesn't satisfy is refused, hit or miss."""
+    documents: dict[str, tuple[KernelPartRequest, PartKeyDocument]] = {}
     if built.reuse is None:
         return documents
     for request in stage.parts:
         document = built.reuse.document(built.job.source, request)
         if document is None:
             continue
-        found = lookup(built.reuse.cache, document)
-        if isinstance(found, Hit):
-            placed = place(built.job, out_dir, request, found)
-            if isinstance(placed, Reused):
-                _record_reused(request.pn, (name, out_dir, placed), document, built)
-                continue
-            if isinstance(placed, Finding):
-                built.fail(request.pn, placed.code, placed.message)
-                continue
-        elif found.finding is not None:
-            built.findings.append(found.finding)
-        documents[request.pn] = document
+        refused = header_refusal(request, built.reuse.environments.get(name))
+        if refused is not None:
+            built.fail(request.pn, refused.code, refused.message)
+        elif not _reuse_one((name, out_dir), request, document, built):
+            documents[request.pn] = (request, document)
     return documents
+
+
+def _reuse_one(
+    stage: tuple[KernelName, Path], request: KernelPartRequest, document: PartKeyDocument, built: _Rows
+) -> bool:
+    """Reuse the part of ``request`` from its verified entry: True once it is reused or failed, False when it
+    missed and is built."""
+    assert built.reuse is not None  # the caller reuses only with a cache
+    name, out_dir = stage
+    found = lookup(built.reuse.cache, document)
+    if not isinstance(found, Hit):
+        if found.finding is not None:
+            built.findings.append(found.finding)
+        return False
+    placed = place(built.job, out_dir, request, found)
+    if isinstance(placed, Reused):
+        _record_reused(request.pn, (name, out_dir, placed), document, built)
+        return True
+    if isinstance(placed, Finding):
+        built.fail(request.pn, placed.code, placed.message)
+        return True
+    return False
 
 
 def _record_reused(
@@ -430,6 +463,11 @@ def _record_reused(
     built.rows[pn] = {"pn": pn, "state": "reused"}
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256, "reused")
     built.kernels.add(name)
+    measured = built.steps[pn][0]
+    for role, path in reused.paths.items():
+        built.producers[path] = producer
+        if path != measured:
+            built.reused[path] = (pn, reused.files[role].sha256)
     built.parts[pn] = {
         "pn": pn,
         "source": "reused",
@@ -444,19 +482,32 @@ def _dumped(document: PartKeyDocument) -> dict[str, Any]:
     return document.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-def _record_built(pn: str, outcome: StageOutcome, document: PartKeyDocument | None, built: _Rows) -> None:
-    """The receipt row of ``pn``, built by its kernel, and its store in the part cache when it has a key."""
+def _record_built(
+    pn: str,
+    outcome: StageOutcome,
+    document: tuple[KernelPartRequest, PartKeyDocument] | None,
+    built: _Rows,
+) -> None:
+    """The receipt row of ``pn``, built by its kernel, and its store in the part cache when it has a key and its
+    staged inputs still give that key: one changed while the kernel built it is stored under none, and its row
+    names no key."""
     files = outcome.files.get(pn, {})
     record = files.get(RECORD_ROLE)
     row: dict[str, Any] = {"pn": pn, "source": "built"}
     if record is not None:
         row["measurements_sha256"] = record.sha256
     if document is not None and built.reuse is not None:
-        row["key"] = part_key(document)
-        row["key_document"] = _dumped(document)
-        failed = stored(built.reuse.cache, document, files, (str(built.job.version_commit), built.job.job_id))
-        if failed is not None:
-            built.findings.append(failed)
+        request, keyed = document
+        changed = source_changed(built.reuse, built.job.source, request, keyed)
+        if changed is not None:
+            built.findings.append(changed)
+        else:
+            row["key"] = part_key(keyed)
+            row["key_document"] = _dumped(keyed)
+            made_by = (str(built.job.version_commit), built.job.job_id)
+            failed = stored(built.reuse.cache, keyed, files, made_by)
+            if failed is not None:
+                built.findings.append(failed)
     built.parts[pn] = row
 
 
@@ -478,7 +529,7 @@ def _ask_stage(
     name: KernelName,
     asked: tuple[Path, KernelBuildPartsInput],
     built: _Rows,
-    documents: Mapping[str, PartKeyDocument],
+    documents: Mapping[str, tuple[KernelPartRequest, PartKeyDocument]],
 ) -> None:
     out_dir, stage = asked
     pns = [each.pn for each in stage.parts]
@@ -625,10 +676,11 @@ def _finish(
     record, flow = recorded
     expected = expected_set(CheckRegistry(), record, flow)
     plan = core_outputs(record.parts)
-    taken = _measured(job, (*plan, *_scene_steps(built), *_assembly_scene(built)))
+    taken = _measured(job, (*plan, *_scene_steps(built), *_reused_files(built), *_assembly_scene(built)))
     if isinstance(taken, Finding):
         return taken
     _changed_steps(taken, built)
+    _changed_reused(taken, built)
     _changed_assembly(taken, built)
     measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
@@ -703,6 +755,27 @@ def _scene_steps(built: _Rows) -> tuple[PlannedOutput, ...]:
     return tuple(
         PlannedOutput(role, pn) for pn, (role, _) in sorted(built.steps.items()) if pn not in built.made
     )
+
+
+def _reused_files(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """Each file a reused part's entry gave that no other row measures: its GLB, features document, manufacturing
+    STEP and build record, and a made part's STEP in its kernel's folder. No release output, but the part's
+    evidence, so it is measured with the plan and its receipt lists it with the entry as its producer."""
+    return tuple(PlannedOutput(role, pn) for role, (pn, _) in sorted(built.reused.items()))
+
+
+def _changed_reused(measured: Sequence[Measured], built: _Rows) -> None:
+    """Fail each reused part a file of which the measurement found missing or other than the bytes the lookup
+    verified: a part is never reused from bytes its entry didn't give."""
+    found = {each.output.role: each.found for each in measured}
+    for role, (pn, sha256) in sorted(built.reused.items()):
+        if built.rows.get(pn, {}).get("state") != "reused":
+            continue
+        row = found.get(role)
+        if row is None or row.get("sha256") != sha256:
+            built.fail(
+                pn, OUTPUT_CHANGED, f"{role} isn't the verified file its part-cache entry gave any more"
+            )
 
 
 def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
