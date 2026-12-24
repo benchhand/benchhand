@@ -8,7 +8,8 @@ bhn-ni4ib.8).
 
 The project is lamp-fdm, saved once. Its kernel is ``kernel-cadquery``, a fixture provider
 (``fixtures/fake_kernel_provider.py``) whose ``kernel/build`` writes a fixed STEP, GLB, features file and build record
-per part, listed under their roles, or a reply wrong in one named way. The build is followed with ``jobs.status``
+per part, listed under their roles, or a reply wrong in one named way. ``kernel-build123d``, the same fixture, answers
+the build's joint sweep. The build is followed with ``jobs.status``
 and read with ``jobs.result``, and its job directory is found by the job id the call returned, never by a glob.
 A restart is a new job service and chain over the same folder, as a new server is. The run through ``benchhand
 mcp``'s own wiring, with nothing injected, is ``packages/benchhand/tests/api/test_server_build.py``."""
@@ -59,6 +60,8 @@ TESTS = Path(__file__).resolve().parents[1]
 SEARCH = [str(TESTS), str(TESTS.parents[2] / "tools" / "pytest_env")]
 """Where a child interpreter finds this module and the test helpers it imports, as pytest's ``pythonpath`` does."""
 PROVIDER = "kernel-cadquery"
+SWEEPER = "kernel-build123d"
+"""The provider the joint sweep goes to, the same fixture: only the build123d environment has python-fcl and pin."""
 MADE = ("LMP-0001", "LMP-0004")
 SCENE = ("LMP-0003", "LMP-0008", "LMP-0009", "LMP-0010")
 """The lamp's parts with a model that aren't made: each one's STEP stays in its kernel's folder."""
@@ -92,15 +95,16 @@ def _paths(tmp_path: Path) -> ConfigPaths:
     )
 
 
-def _host(tmp_path: Path, folder: Path, wrong: str | None, shipped: Shipped | None = None) -> ProviderHost:
+def _host(
+    tmp_path: Path, folder: Path, wrong: str | None, sweep: str | None = None, shipped: Shipped | None = None
+) -> ProviderHost:
     command = (sys.executable, str(FIXTURE), PROVIDER, *(() if wrong is None else (wrong,)))
-    write_manifest(
-        tmp_path / "user" / "kernel",
-        PROVIDER,
-        hooks=(("kernel", "inspect"), ("kernel", "export"), ("kernel", "build")),
-        command=command,
-    )
-    (tmp_path / "user" / "benchhand.toml").write_text(listed("kernel/benchhand-provider.toml"))
+    sweeper = (sys.executable, str(FIXTURE), SWEEPER, *(() if sweep is None else (sweep,)))
+    hooks = (("kernel", "inspect"), ("kernel", "export"), ("kernel", "build"))
+    write_manifest(tmp_path / "user" / "kernel", PROVIDER, hooks=hooks, command=command)
+    write_manifest(tmp_path / "user" / "sweep", SWEEPER, hooks=hooks, command=sweeper)
+    listing = listed("kernel/benchhand-provider.toml", "sweep/benchhand-provider.toml")
+    (tmp_path / "user" / "benchhand.toml").write_text(listing)
     for name in ("site", "builtin", "home"):
         (tmp_path / name).mkdir(exist_ok=True)
     builtin = tmp_path / "builtin" if shipped is None else shipped.root
@@ -134,6 +138,8 @@ class Server:
     folder: Path
     version: str
     wrong: str | None = None
+    sweep: str | None = None
+    """How the sweeper's ``joint_sweep`` reply is wrong, as ``wrong`` says the kernel's."""
     shipped: Shipped | None = None
     service: JobService | None = None
     host: ProviderHost | None = None
@@ -145,7 +151,7 @@ class Server:
         return self.tmp_path / "builtin" if self.shipped is None else self.shipped.root
 
     def start(self) -> Server:
-        self.host = _host(self.tmp_path, self.folder, self.wrong, self.shipped)
+        self.host = _host(self.tmp_path, self.folder, self.wrong, self.sweep, self.shipped)
         self.service = JobService(self.folder, grace_seconds=0.5)
         inputs = HostInputs(
             project_root=self.folder, session=ServerSession(), jobs=Port(self.service), providers=self.host
@@ -219,9 +225,12 @@ class Server:
         return answers[-1]
 
 
-def make_server(tmp_path: Path, project: World, version: str, wrong: str | None = None) -> Server:
-    """A started server over the saved ``project``, whose kernel's reply is wrong in the way ``wrong`` names."""
-    return Server(tmp_path, project.folder, version, wrong).start()
+def make_server(
+    tmp_path: Path, project: World, version: str, wrong: str | None = None, sweep: str | None = None
+) -> Server:
+    """A started server over the saved ``project``, whose kernel's reply is wrong in the way ``wrong`` names, and
+    its sweeper's in the way ``sweep`` does."""
+    return Server(tmp_path, project.folder, version, wrong, sweep).start()
 
 
 @pytest.fixture
@@ -290,6 +299,81 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     report = json.loads((job / "report" / "report.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/report/report.schema.json", report) == []
     assert report["version"] == server.version
+    swept = {each["subject"]: each for each in checks if each["check"] == "joint_sweep"}
+    assert {subject: (each["status"], each.get("measured")) for subject, each in swept.items()} == {
+        "j-003/low": ("pass", {"quantity": "travel", "value": 45.0, "unit": "deg"}),
+        "j-003/high": ("pass", {"quantity": "travel", "value": 45.0, "unit": "deg"}),
+        **{joint: ("not_applicable", None) for joint in ("j-007", "j-008", "j-009")},
+    }
+    reported = {each["result"]["subject"]: each["result"] for each in report["sweeps"]}
+    assert reported == swept  # the report holds the sweep's results, as checks.json does
+
+
+def _swept_checks(server: Server) -> dict[str, tuple[str, str | None, Any, str, Any]]:
+    """Build the server's version and give each ``joint_sweep`` result its ``checks.json`` holds, by subject: its
+    status, reason, measured travel, message and report."""
+    job_id = server.build({"version": server.version})
+    assert server.finished(job_id)["payload"]["status"] == "succeeded"
+    checks = json.loads((server.job_dir(job_id) / "checks.json").read_bytes())["checks"]
+    return {
+        each["subject"]: (
+            each["status"],
+            each.get("reason"),
+            each.get("measured"),
+            each["message"],
+            each.get("report"),
+        )
+        for each in checks
+        if each["check"] == "joint_sweep"
+    }
+
+
+def test_a_sweep_reply_whose_coverage_is_unknown_credits_no_side_and_keeps_its_reason(
+    tmp_path: Path, lamp: tuple[World, str]
+) -> None:
+    """The sweeper passes both 45° sides, each a valid row, with a coverage of ``unknown`` and the reason "high
+    endpoint not reached": the hook didn't finish the sweep, so neither side is credited and the reason stays."""
+    server = make_server(tmp_path, *lamp, sweep="sweep-coverage-unknown")
+    try:
+        swept = _swept_checks(server)
+    finally:
+        server.close()
+
+    for side in ("j-003/low", "j-003/high"):
+        status, reason, measured, message, report = swept[side]
+        assert (status, reason, measured) == ("unknown", "sweep.not_run", None)
+        assert "high endpoint not reached" in message
+        assert report == {"code": "kernel.coverage_unknown"}
+
+
+@pytest.mark.parametrize(
+    ("sweep", "high"),
+    [
+        ("sweep-measured-true", ("unknown", "sweep.not_run", None)),
+        (None, ("pass", None, {"quantity": "travel", "value": 1.0, "unit": "deg"})),
+    ],
+    ids=["a JSON true", "the number 1.0"],
+)
+def test_a_travel_the_sweeper_sends_as_a_json_true_is_never_read_as_one_degree(
+    tmp_path: Path, sweep: str | None, high: tuple[str, str | None, Any]
+) -> None:
+    """The lamp is saved with a head that turns 1° up. The sweeper's raw high row has two samples and a
+    ``measured`` of ``true``, which a lax parse reads as 1.0: the reply breaks its contract, so no side is swept.
+    The same reply with the number 1.0 passes."""
+    project: World = world(tmp_path, lamp=True)
+    assembly = project.folder / "assembly.toml"
+    text = assembly.read_text()
+    assert text.count("nominal = 0\nrange = [-45, 45]") == 1
+    assembly.write_text(text.replace("nominal = 0\nrange = [-45, 45]", "nominal = 0\nrange = [-45, 1]"))
+    server = make_server(tmp_path, project, saved(project.save("a short nod")).version, sweep=sweep)
+    try:
+        swept = _swept_checks(server)
+    finally:
+        server.close()
+
+    assert swept["j-003/high"][:3] == high
+    if sweep is not None:
+        assert swept["j-003/high"][4] == {"code": "kernel.reply_invalid"}
 
 
 def test_a_plain_lamp_fdm_build_builds_neither_the_topology_nor_the_solver_environment(

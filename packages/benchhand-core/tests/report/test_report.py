@@ -531,7 +531,7 @@ def _swept(root: Path, *subjects: dict[str, Any]) -> tuple[CheckResult, ...]:
             "values": {"subjects": list(subjects)},
         }
     )
-    found = sweep_results(assembly.joint or {}, output.values.subjects)
+    found = sweep_results(assembly.joint or {}, output.values.subjects, ())
     expected = expected_set(CheckRegistry(), record, build_list("joint_sweep")).built("joint_sweep")
     return match(expected, found).results
 
@@ -542,7 +542,7 @@ def _side(joint: str, side: str, **fields: Any) -> dict[str, Any]:
         "side": side,
         "unit": "deg",
         "deflection_mm": 0.05,
-        "samples": 46,
+        "samples": 91,
         "left_out": [],
         **fields,
     }

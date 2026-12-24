@@ -50,39 +50,19 @@ def _fixture_part(fixture: str, pn: str) -> Any:
 
 
 def _fixture_request(world: World, fixture: str) -> dict[str, Any]:
-    """A ``joint_sweep`` request of a fixture: its occurrences as §2 composes them, its joints and its interfaces."""
+    """The ``joint_sweep`` request of a fixture as a build sends it (``benchhand_core.checks.sweep.sweep_input``): its
+    occurrences as §2 composes them, its joints and its fit and contact interfaces, over the fixture's geometry."""
+    from benchhand_core.checks.sweep import sweep_input
     from benchhand_core.kernel.scene import Built, load_scene
-    from benchhand_core.project.assembly import load_assembly
+    from benchhand_core.project.checks.loaded import load_project
 
     built = load_scene(FIXTURES / fixture, fixture)
     assert isinstance(built, Built), built
-    loaded = load_assembly(FIXTURES / fixture)
-    assert loaded.document is not None, loaded.findings
-    interfaces = tomllib.loads((FIXTURES / fixture / "interfaces.toml").read_text(encoding="utf-8"))
-    return {
-        "operation": "joint_sweep",
-        "geometry": [
-            world.part(pn, _fixture_part(fixture, pn)) for pn in sorted({i.pn for i in built.instances})
-        ],
-        "occurrences": [
-            {"occurrence": i.path, "pn": i.pn, "placement": list(i.placement)} for i in built.instances
-        ],
-        "joints": [{"joint": name, **joint} for name, joint in loaded.document["joint"].items()],
-        "fits": [_fit(name, each) for name, each in interfaces.items()],
-    }
-
-
-def _fit(name: str, interface: dict[str, Any]) -> dict[str, Any]:
-    fit: dict[str, Any] = {
-        "id": name,
-        "kind": interface["kind"],
-        "a": interface["a"]["occ"],
-        "b": interface["b"]["occ"],
-    }
-    for end in ("a", "b"):
-        if "region" in interface[end]:
-            fit[f"{end}_region"] = interface[end]["region"]
-    return fit
+    loaded = load_project(FIXTURES / fixture)
+    assert loaded.assembly.model is not None and loaded.interfaces.model is not None
+    geometry = [world.part(pn, _fixture_part(fixture, pn)) for pn in sorted({i.pn for i in built.instances})]
+    joints, interfaces = loaded.assembly.model.joint or {}, loaded.interfaces.model.root
+    return sweep_input(joints, built.instances, interfaces, geometry)
 
 
 def _sweep(world: World, request: dict[str, Any]) -> dict[str, dict[str, Any]]:
