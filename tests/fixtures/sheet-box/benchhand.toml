@@ -1,0 +1,9 @@
+[project]
+title = "Sheet box"
+units = "mm"
+
+[build]
+kernel = "cadquery"
+
+[machines]
+sheet = "brake-a"

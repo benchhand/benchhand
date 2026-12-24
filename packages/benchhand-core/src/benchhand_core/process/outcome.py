@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""What one FDM check found, and how several findings settle into its one result (design-v8.7 §2 Check results).
+"""What one process check found, and how several findings settle into its one result (design-v8.7 §2 Check results),
+for the FDM and sheet plugins.
 
 A check looks at one thing at a time, such as the nozzle and then the bed, and records each as a :class:`Step`. The
 result takes the worst status of its steps, in the order fail, unknown, warn, pass: a known failure stays a failure

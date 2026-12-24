@@ -12,7 +12,9 @@ For each made part whose process has a plugin, it runs the operations the plugin
 results, its outputs and its BOM columns, and writes the bytes of each output whose role the plan gives that plugin
 for that part into the build tree. An output for any other role, or a second one for a role, is never written: it
 is returned as ``unplanned``, which ``outputs_present`` fails with ``output.unplanned``. A planned role the plugin
-returns nothing for holds no bytes, so ``outputs_present`` fails it with ``output.missing``.
+returns nothing for holds no bytes, so ``outputs_present`` fails it with ``output.missing``. A plugin with a second
+round of measurements (:class:`~benchhand_core.process.plugin.MeasuresFurther`) is asked for it once the first has
+run, and an output request that carries its own ``content`` is written as it is.
 
 A plugin's result counts only for an expected pair that plugin owns: the part it was run for and a check of its
 family that the expected set holds for that part, of the pair's milestone. Any other result, such as one for a core
@@ -38,7 +40,14 @@ from pydantic import BaseModel
 
 from benchhand_core.checks.expected import ExpectedSet, Parts
 from benchhand_core.checks.outputs import PlannedOutput, core_outputs
-from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements, ProcessPlugin
+from benchhand_core.process.plugin import (
+    MeasureRequest,
+    MeasuresFurther,
+    OutputRequest,
+    Part,
+    PartMeasurements,
+    ProcessPlugin,
+)
 from benchhand_core.process.registry import ProcessRegistry, resolved_material, typed
 from benchhand_core.record.finding import Finding, Severity
 
@@ -212,6 +221,28 @@ def _write(root: Path, role: str, data: bytes) -> None:
     target.write_bytes(data)
 
 
+def _bytes(context: BuildContext, part: Part, request: OutputRequest) -> bytes:
+    """The bytes of one planned output: the plugin's own ``content``, else what the build makes for the request."""
+    return request.content if request.content is not None else context.produce(part, request)
+
+
+def _measured(
+    plugin: ProcessPlugin,
+    part: Part,
+    material: BaseModel | None,
+    machine: BaseModel | None,
+    context: BuildContext,
+) -> PartMeasurements:
+    """The part's measurements: the plugin's first round, and a further one when it has one that depends on it."""
+    hints = _hints(plugin, part)
+    found = dict(context.measure(part, plugin.measurements(part, hints)))
+    if isinstance(plugin, MeasuresFurther):
+        further = plugin.measurements_after(part, hints, material, machine, found)
+        if further:
+            found.update(context.measure(part, further))
+    return found
+
+
 def _keep(plugin: ProcessPlugin, part: Part, checked: Sequence[CheckResult], into: _Run) -> None:
     for found in checked:
         if not into.plan.owns(plugin, part, found):
@@ -224,9 +255,9 @@ def _keep(plugin: ProcessPlugin, part: Part, checked: Sequence[CheckResult], int
 def _run_part(plugin: ProcessPlugin, part: Part, into: _Run) -> None:
     context = into.context
     pending = into.plan.roles_of(plugin, part)
-    measured = context.measure(part, plugin.measurements(part, _hints(plugin, part)))
     material = resolved_material(plugin, part, context.materials)
     machine = typed(plugin, "machine", context.machines.get(plugin.id), plugin.machine_model)
+    measured = _measured(plugin, part, material, machine, context)
     _keep(plugin, part, plugin.check(part, material, machine, measured), into)
     for request in plugin.outputs(part, material, machine, measured):
         output = PlannedOutput(request.role, part.pn, process=plugin.id)
@@ -234,7 +265,7 @@ def _run_part(plugin: ProcessPlugin, part: Part, into: _Run) -> None:
             into.unplanned.append(output)
             continue
         pending.discard(request.role)
-        _write(into.root, request.role, context.produce(part, request))
+        _write(into.root, request.role, _bytes(context, part, request))
         into.outputs.append(output)
     into.bom[part.pn] = dict(plugin.bom_columns(part, material, machine, measured))
     into.parts[plugin.id].append(part)

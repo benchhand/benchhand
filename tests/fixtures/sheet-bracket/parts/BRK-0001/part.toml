@@ -12,6 +12,8 @@ depth = 30.0
 flange_height = 20.0
 hole_diameter = 6.0
 relief_width = 1.5
+relief_into_base = true
+hole_x = 20.0
 
 [hints.sheet]
 punch = "straight-88"

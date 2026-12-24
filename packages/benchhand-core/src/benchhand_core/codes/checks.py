@@ -10,6 +10,11 @@ from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
     "bend.k_ambiguous": "two rows of a press brake's bend table have the same material, thickness to 0.01 mm, punch and die, so no K could be chosen between them and the machine isn't resolved or written",
+    "bend.k_missing": "a sheet part's unfold used DIN 6935, because the press brake's bend table has no single row for the part's material, measured thickness, punch and die, so sheet.k_factor is unknown with the generic basis",
+    "bend.no_order": "flatmat's bend-order search found no order in which the punch clears every flange of a sheet part, and names each collision, so sheet.bend_sequence fails",
+    "bend.search_limit": "flatmat's bend-order search of a sheet part ended at its node limit without an order, so no order is not shown to exist and sheet.bend_sequence is unknown",
+    "bend.sequence_unproven": "flatmat proposed a bend order for a sheet part, which is only a proposal, or found none and names no collision, so sheet.bend_sequence is unknown until it is waived at release",
+    "bend.tooling_missing": "a sheet part's punch and die aren't tools flatmat's catalogue holds, or the part names none, so no bend order is searched and the rules that need the tools did not run",
     "check.duplicate": "a build has more than one result for one (check, subject) pair, where exactly one is expected",
     "check.excluded": "an applicable check that its flow.toml list leaves out isn't assessed, so no pass, warn or not_applicable credits it and its result is unknown",
     "check.not_applicable_undeclared": "a check reported not_applicable where the check registry declares no such exemption, so its result is unknown",
@@ -18,6 +23,7 @@ CODES: Mapping[str, str] = {
     "check.subject_ambiguous": "the record names one subject of a check twice, such as two load cases of one part with one id, so no result can be told to be of one of them and the pair fails",
     "enclosure.not_required": "a made part's resolved material needs no enclosure, so the check registry declares fdm.enclosure not applicable to it",
     "hint.missing": "a part states none of the hints a process check judges, so the check has nothing to assess and its result is unknown",
+    "hints.missing": "a part has no hints table its process needs, such as [hints.sheet] naming a sheet part's punch and die, so the result is unknown",
     "interference.fit_boundary": "an overlap of two parts reaches the face of a fit region within the rounding of the kernel's bounds, so it can't be told inside the region and the result is unknown",
     "interference.fit_unlocalized": "two parts overlap and a fit interface that names them states no region, so the overlap can't be told from a collision and the result is unknown",
     "interference.reply_inconsistent": "the kernel's interference reply for a pair gives an overlap total that isn't the sum of its components, or a component box that is inside out, so the pair can't be judged and the result is unknown",
@@ -59,6 +65,7 @@ CODES: Mapping[str, str] = {
     "sweep.collision": "a joint's sweep found an unintended overlap at a pose before the end of its range, so the side fails with the travel certified clear up to it",
     "sweep.fit_boundary": "a joint's sweep found an overlap that reaches the face of a fit region, with no collision, so it can't be told inside the region and the result is unknown",
     "sweep.reply_inconsistent": "the kernel's sweep reply for a joint contradicts the record's joint table, such as a unit, a travel or a pose that doesn't fit the joint, so nothing is credited and the result is unknown",
+    "unfold.unproven": "flatmat's unfold of a sheet part isn't a verified pass, as it warned about a sharp bend of an assumed radius or a K outside its table, so no check that reads the flat pattern's bends can pass",
     "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",
     "wall.sampled": "a part's wall thickness is only sampled, which bounds nothing between samples, so a wall check that finds no thin sample is unknown and never a pass",
 }

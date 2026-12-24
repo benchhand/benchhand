@@ -1,0 +1,15 @@
+title = "Box"
+supply = "make"
+material = "dc01"
+process = "sheet"
+model = "model.py"
+
+[parameters]
+thickness = 1.5
+inner_radius = 1.5
+flat = 15.0
+width = 40.0
+
+[hints.sheet]
+punch = "straight-88"
+die = "v12"

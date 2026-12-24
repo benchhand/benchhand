@@ -766,7 +766,11 @@ def test_machine_edit_that_reshapes_a_tool_no_bend_row_names_is_written(world: W
     file = world.library / "machines.toml"
     spare = '\n[[brake-a.dies]]\nname = "v16"\nv_mm = 16\nangle_deg = 88\nshoulder_radius_mm = 1.5\n'
     file.write_bytes((BRACKET / "machines.toml").read_bytes() + spare.encode())
-    dies = [DIE, {"name": "v16", "v_mm": 20, "angle_deg": 88, "shoulder_radius_mm": 2.0}]
+    # The fixture's v12 has the 1.2 mm shoulder of flatmat's catalogue die (M3.25); the contract's example has 1.5.
+    dies = [
+        {**DIE, "shoulder_radius_mm": 1.2},
+        {"name": "v16", "v_mm": 20, "angle_deg": 88, "shoulder_radius_mm": 2.0},
+    ]
 
     result = world.call("machine.edit", {"id": "brake-a", "fields": {"dies": dies}})
     listed = world.call("machine.list", {})

@@ -17,13 +17,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.part_schema import PartFile
 from pydantic import BaseModel
 
-__all__ = ["MeasureRequest", "OutputRequest", "Part", "PartMeasurements", "ProcessPlugin"]
+__all__ = ["MeasureRequest", "MeasuresFurther", "OutputRequest", "Part", "PartMeasurements", "ProcessPlugin"]
 
 
 @dataclass(frozen=True)
@@ -51,12 +51,15 @@ class MeasureRequest:
 class OutputRequest:
     """One file the plugin asks for, for a role it planned: the kernel ``operation`` that makes the bytes, such as a
     mesh in print orientation, with its ``arguments``, or a hook of ``provider``. The core writes the bytes at
-    ``role`` in the build tree."""
+    ``role`` in the build tree. ``content``, when given, is the file's bytes themselves, a document the plugin
+    writes from what it measured, and the core writes it as it is: ``operation`` and ``provider`` then name only what
+    the content was read from."""
 
     role: str
     operation: str
     arguments: Mapping[str, Any] = field(default_factory=dict)
     provider: str | None = None
+    content: bytes | None = None
 
 
 # Each measurement's result, by its request's key.
@@ -116,4 +119,23 @@ class ProcessPlugin(Protocol):
         self, parts: Sequence[Part], machine: BaseModel | None, results: Sequence[CheckResult]
     ) -> Mapping[str, Any]:
         """The plugin's section of the report, over its ``parts`` and their ``results``."""
+        ...
+
+
+@runtime_checkable
+class MeasuresFurther(Protocol):
+    """A plugin with a second round of measurements, whose requests depend on what the first gave: the sheet plugin
+    reads a part's thickness from a first unfold, to pick the bend table's row for it. The core asks for the further
+    requests after it has run ``measurements``, with the resolved ``material`` and ``machine``, and runs them with
+    the same ``measure``; their results join the first round's under their own keys."""
+
+    def measurements_after(
+        self,
+        part: Part,
+        hints: BaseModel | None,
+        material: BaseModel | None,
+        machine: BaseModel | None,
+        measured: PartMeasurements,
+    ) -> Sequence[MeasureRequest]:
+        """The further operations to run for ``part``, none when the first round settles it."""
         ...
