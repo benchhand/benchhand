@@ -18,8 +18,9 @@ action; every other one is ``error`` with its finding. A refused open writes not
 recovery and its own writes, ``write.conflict`` and ``write.recovered``, are the ok envelope's findings.
 
 A session that takes no binding after start, a run of one command, refuses another folder before anything is
-opened, as a bound session does. A refused open sets ``CallState.refused_folder``, so the call's audit entry and
-chain log go to the user state directory, never into the folder it refused.
+opened, as a bound session does. A refused open sets ``CallState.refused_folder``, a refused reservation's
+included, so the call's audit entry and chain log go to the user state directory, never into the folder it
+refused.
 
 An open that succeeds hands the versions it queued (``Opened.queued``, design-v8.7 §5 Open step 5) to the run's
 ``QueuedBuilds`` once the open returned, so after the project lock is released: the server starts a ``model.build``
@@ -150,23 +151,43 @@ def project_open_body(
         bound = session.binding()
         folder = _folder(arguments, session, bound, read_only=read_only)
         if isinstance(folder, Envelope):
+            if bound is None and arguments.folder is not None:  # a session that takes no folder refused it
+                call.refused_folder = Path(os.path.realpath(arguments.folder))
             return folder
-        try:
-            with session.reserved(folder):
-                opened = _opened(arguments, session, bound, folder)
-        except BindRefused:
-            return _session_bound(_BOUND_MESSAGE)
-        if isinstance(opened, Refused):
-            call.refused_folder = folder
-            return _refused(opened)
-        opened, binding = opened
-        if isinstance(binding, Envelope):
-            return binding
+        held = _held_open(call, arguments, session, bound, folder)
+        if isinstance(held, Envelope):
+            return held
+        opened, binding = held
         if opened.queued:
             runner.dispatch(call.context, opened.folder, opened.queued)
         return _payload(binding, opened, read_only=read_only)
 
     return body
+
+
+def _held_open(
+    call: CallState,
+    arguments: ProjectOpenInput,
+    session: ProjectSession,
+    bound: ProjectBinding | None,
+    folder: Path,
+) -> Envelope | tuple[Opened, ProjectBinding]:
+    """Open ``folder`` while the session holds its first binding for it (``ProjectSession.reserved``): what it
+    opened and the binding, or the envelope of a refusal, which sets ``call.refused_folder`` when the folder was
+    refused, at the reservation or by the open."""
+    try:
+        with session.reserved(folder):
+            opened = _opened(arguments, session, bound, folder)
+    except BindRefused:
+        call.refused_folder = folder
+        return _session_bound(_BOUND_MESSAGE)
+    if isinstance(opened, Refused):
+        call.refused_folder = folder
+        return _refused(opened)
+    opened, binding = opened
+    if isinstance(binding, Envelope):
+        return binding
+    return opened, binding
 
 
 def _opened(

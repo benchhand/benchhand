@@ -207,6 +207,7 @@ def test_a_second_signal_moves_the_exit_deadline_to_now() -> None:
     clock.looked()
     clock.advance(3)
     assert _signal(lifecycle, exit_)
+    assert step.started.wait(WAIT_S)  # the exit may come before cleanup's first step records its start
     step.release.set()
 
     assert (lifecycle.exit_deadline, step.started_at, exit_.statuses) == (T + 3, T + 3, [0])

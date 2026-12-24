@@ -24,7 +24,8 @@ value sets a named root (FR-018).
 
 A binding the discovery makes while a ``project.open`` of another folder holds the session waits for that open
 (``ServerSession.offer``): the open has started writing its folder, so it binds, and the root binds only if it
-doesn't.
+doesn't. Each completed answer supersedes the binding the one before it offered, so a root the client withdrew,
+by an answer that selects another project or none, never binds once the open's hold ends.
 
 The roots are asked outside any tool call: one ``roots/list`` after ``initialized`` when the client advertised
 ``roots``, and again on ``notifications/roots/list_changed`` while nothing is bound (FR-009). The 2026-07-28
@@ -130,13 +131,20 @@ AMBIGUOUS = _Ambiguous()
 
 LOCAL_AUTHORITIES = frozenset({"", "localhost"})
 """The authorities of a ``file:`` URI that name this host (RFC 8089): none, or ``localhost``."""
+_RAW_CONTROLS = frozenset(map(chr, (*range(0x20), 0x7F)))
+"""The characters a URI never holds raw (RFC 3986): the C0 controls and DEL. ``urlsplit`` drops a raw TAB, CR or
+LF and any leading control or space, so a URI with one would name another folder than the one it spells."""
 
 
 def file_root(uri: str) -> Path | None:
     """The local folder a ``file:`` root URI names, parsed here rather than by ``Path.from_uri``, which Python 3.12
     lacks and which 3.13 reads ``file://host/a`` as ``//host/a``, a path POSIX resolves to ``/host/a``. None for
-    another scheme; an authority other than none or ``localhost``, which names another host; a query or fragment;
-    or a path that isn't absolute, starts with ``//``, doesn't decode as UTF-8 or holds a NUL."""
+    a URI holding a raw control character or a leading space, which ``urlsplit`` would drop; another scheme; an
+    authority other than none or ``localhost``, which names another host; a query or fragment; or a path that isn't
+    absolute, starts with ``//``, doesn't decode as UTF-8 or holds a NUL. A percent-encoded character, a control
+    included, is kept in the path."""
+    if uri.startswith(" ") or not _RAW_CONTROLS.isdisjoint(uri):
+        return None
     try:
         parts = urlsplit(uri)
         if parts.scheme.lower() != "file" or parts.netloc.lower() not in LOCAL_AUTHORITIES:
@@ -245,19 +253,26 @@ class RootsDiscovery:
             self._left_pending.set()
 
     def _found(self, uris: list[str]) -> None:
-        root = chosen_root(uris, self._working_directory)
+        """Bind what one completed answer selects. An answer that selects no project withdraws the binding an
+        earlier answer offered, which may still wait for an open's hold (``ServerSession.withdraw``)."""
+        root, source = chosen_root(uris, self._working_directory), "root"
+        if root is None:
+            root, source = self._recorded_working_directory(), "working_directory"
         if isinstance(root, Path):
-            self._bind(root, "root")
-        elif root is None:
-            self._bind_working_directory()
+            self._bind(root, source)
+        else:
+            self._session.withdraw()
         if self.state is RootsState.pending:
             self.state = RootsState.complete
             self._left_pending.set()
 
-    def _bind_working_directory(self) -> None:
+    def _recorded_working_directory(self) -> Path | None:
         if self._working_directory is None:
-            return
-        folder = resolve_server_project(None, self._working_directory)
+            return None
+        return resolve_server_project(None, self._working_directory)
+
+    def _bind_working_directory(self) -> None:
+        folder = self._recorded_working_directory()
         if folder is not None:
             self._bind(folder, "working_directory")
 

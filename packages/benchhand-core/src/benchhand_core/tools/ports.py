@@ -162,11 +162,13 @@ class OneShotSession:
 
 @dataclass(frozen=True)
 class _Offer:
-    """A binding the root discovery offered while an open of another folder held the session (FR-026)."""
+    """A binding the root discovery offered while an open of another folder held the session (FR-026), with the
+    number of the discovery answer that made it: it binds only while no later answer superseded it."""
 
     root: Path
     recorded: Callable[[Path], BoundProject | None]
     source: str
+    answer: int
 
 
 class ServerSession:
@@ -178,7 +180,8 @@ class ServerSession:
     (:meth:`reserved`), so a binding that races it can't make it write a folder the session then refuses. While an
     open holds it, another open's reservation and ``bind`` of another folder are refused, and the root discovery's
     :meth:`offer` waits: the last one made binds once the open's hold ends with nothing bound, as when the open was
-    refused."""
+    refused. Each discovery answer supersedes the offer before it, an answer that selects no project
+    (:meth:`withdraw`) included, and an offer binds only while it is the latest answer's."""
 
     def __init__(self, start: ProjectBinding | None = None) -> None:
         self._binding = start
@@ -186,6 +189,8 @@ class ServerSession:
         self._held: dict[Path, int] = {}
         """The folders open calls hold the first binding for, each with the number of calls holding it."""
         self._offer: _Offer | None = None
+        self._answer = 0
+        """The number of the root discovery's latest answer, an offer or a withdrawal."""
 
     def binding(self) -> ProjectBinding | None:
         with self._lock:
@@ -245,25 +250,51 @@ class ServerSession:
             if not self._held:
                 offer, self._offer = self._offer, None
         if offer is not None:
-            self.offer(offer.root, offer.recorded, offer.source)
+            self._publish(offer)
 
     def offer(self, folder: Path, recorded: Callable[[Path], BoundProject | None], source: str) -> None:
         """The root discovery's binding of ``folder`` as ``source``, with what ``recorded`` reads of it, nothing
         written: made now while the session is unbound and no open of another folder holds it; kept, in place of
-        an earlier offer, while one does, and made when its hold ends with nothing bound; dropped once bound."""
-        root = Path(os.path.realpath(folder))
+        an earlier offer, while one does, and made when its hold ends with nothing bound and no later answer
+        superseded it; dropped once bound."""
+        with self._lock:
+            self._answer += 1
+            answer = self._answer
+        self._publish(_Offer(Path(os.path.realpath(folder)), recorded, source, answer))
+
+    def withdraw(self) -> None:
+        """The root discovery's answer that selects no project: it supersedes the offer waiting for an open's hold,
+        which then never binds."""
+        with self._lock:
+            self._answer += 1
+            self._offer = None
+
+    def _publish(self, offer: _Offer) -> None:
+        """Bind ``offer`` while it is the latest answer's and the session is unbound with no open of another folder
+        holding it; keep it while one does. What ``recorded`` reads is read outside the lock, so the offer is
+        checked again, under it, as it binds."""
         while True:
+            if not self._current(offer):
+                return
+            project = offer.recorded(offer.root)
             with self._lock:
-                if self._binding is not None:
+                if self._binding is not None or offer.answer != self._answer:
                     return
-                if self._held and root not in self._held:
-                    self._offer = _Offer(root, recorded, source)
+                if not self._held or offer.root in self._held:
+                    self._binding = ProjectBinding(offer.root, offer.source, project)
                     return
-            try:
-                self.bind(root, recorded(root), source=source)
-            except BindRefused:
-                continue  # an open took the session meanwhile: wait for it, or stop once it bound
-            return
+            # an open of another folder took the session meanwhile: wait for it
+
+    def _current(self, offer: _Offer) -> bool:
+        """Whether ``offer`` may bind now: the session is unbound, it is the latest answer's, and no open of another
+        folder holds the session. While one does, it becomes the offer that waits for that hold."""
+        with self._lock:
+            if self._binding is not None or offer.answer != self._answer:
+                return False
+            if self._held and offer.root not in self._held:
+                self._offer = offer
+                return False
+            return True
 
     @property
     def v8_layout(self) -> bool:

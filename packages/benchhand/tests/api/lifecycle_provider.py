@@ -5,11 +5,13 @@
 """A kernel provider for ``test_server_lifecycle.py``: ``python lifecycle_provider.py <mode> <signals folder>``.
 
 Before it serves, it installs its SIGTERM handler: with mode ``quiet`` the handler writes ``<pid>.term`` in the
-signals folder and ends the process; with mode ``deaf`` it writes the file and the process goes on. Its
-``kernel/build`` starts a helper process in the provider's own process group, writes ``<pid>.json`` in the signals
-folder, naming the provider's pid and the helper's, and then never answers, so the build is a pending kernel request
-for as long as the provider runs. The file appears by a rename, so a reader never sees half of it. ``inspect`` and
-``export`` are declared, as the manifest lists them, and never called."""
+signals folder and ends the process; with mode ``deaf`` it writes the file and the process goes on. Either way the
+provider ends at the end of its input, as the SDK's ``run`` does. Its ``kernel/build`` starts a helper process in
+the provider's own process group, writes ``<pid>.json`` in the signals folder, naming the provider's pid and the
+helper's, and then never answers, so the build is a pending kernel request for as long as the provider runs. The
+helper ends on SIGTERM with mode ``quiet``; with mode ``deaf`` it writes ``<helper pid>.term`` and goes on, so only
+the supervisor's KILL after its grace ends it. Each file appears by a rename, so a reader never sees half of it.
+``inspect`` and ``export`` are declared, as the manifest lists them, and never called."""
 
 from __future__ import annotations
 
@@ -27,6 +29,19 @@ MODE = sys.argv[1]
 SIGNALS = Path(sys.argv[2])
 HELPER = "import time; time.sleep(600)"
 """A helper that answers nothing and ends on SIGTERM, as a child a real kernel starts does."""
+DEAF_HELPER = """
+import os, signal, sys, time
+from pathlib import Path
+
+def terminated(_signum, _frame):
+    partial = Path(sys.argv[1]) / f".{os.getpid()}.term.partial"
+    partial.write_text('{"mode": "deaf"}')
+    partial.rename(partial.with_name(f"{os.getpid()}.term"))
+
+signal.signal(signal.SIGTERM, terminated)
+time.sleep(600)
+"""
+"""A helper that takes SIGTERM, writes ``<pid>.term`` in the signals folder ``argv[1]`` and goes on."""
 
 provider = Provider(
     "kernel-cadquery",
@@ -49,7 +64,12 @@ def _terminated(_signum: int, _frame: object) -> None:
 
 @provider.hook("kernel", "build")
 def build(_params: HookParamsBase, _ctx: Context) -> HookResultBase:
-    helper = subprocess.Popen([sys.executable, "-c", HELPER])  # noqa: S603 - the test's own fixed command
+    command = (
+        [sys.executable, "-c", HELPER]
+        if MODE == "quiet"
+        else [sys.executable, "-c", DEAF_HELPER, str(SIGNALS)]
+    )
+    helper = subprocess.Popen(command)  # noqa: S603 - the test's own fixed command
     _publish(f"{os.getpid()}.json", {"provider": os.getpid(), "helper": helper.pid})
     threading.Event().wait()
     raise AssertionError("the build never answers")

@@ -434,6 +434,22 @@ def test_a_provider_that_answers_nothing_leaves_no_process_after_the_exit(
     assert _eventually_gone(reaper) == []
 
 
+def test_a_helper_that_goes_on_after_its_sigterm_is_killed_before_the_exit(
+    tmp_path: Path, reaper: set[int]
+) -> None:
+    """FR-006, normal stop, with the KILL fallback (PR #1203 review fix1): cleanup stops the provider, and its
+    supervisor sends the group SIGTERM, which the ``deaf`` helper takes and goes on after; the KILL after the grace
+    ends it, and the server exits 0 with nothing of the session left."""
+    world = _world(tmp_path, "deaf")
+    server, provider = _building(world)
+
+    _end(server, "SIGTERM")
+
+    assert server.exited() == 0
+    assert _remaining(reaper) == []
+    assert json.loads((world.signals / f"{provider.helper}.term").read_text()) == {"mode": "deaf"}
+
+
 def _builds(lamp: Path) -> list[dict[str, Any]]:
     """Every model/build row of the project's jobs journal, read straight from the file, in start order."""
     connection = sqlite3.connect(lamp / ".benchhand" / "jobs.sqlite")
@@ -445,15 +461,17 @@ def _builds(lamp: Path) -> list[dict[str, Any]]:
     return [entry for entry in entries if entry["kind"] == "model/build"]
 
 
+@pytest.mark.parametrize("mode", ["quiet", "deaf"])
 def test_a_forced_stop_leaves_its_job_to_the_supervisors_and_a_restart_credits_nothing_of_it(
-    tmp_path: Path, reaper: set[int]
+    tmp_path: Path, reaper: set[int], mode: str
 ) -> None:
     """FR-006, forced stop (security review S6; PR #1203 review r1, P2): both cleanup steps hold through the exit,
     so the server's own cleanup never reaches the job, the provider in its kernel request or its helper. The
-    server still exits 0 by its exit deadline, and the supervisors end all three once their owner is gone. A later
-    server's open of the same project then finds the job interrupted with no result, and queues its version
-    again."""
-    world = _world(tmp_path, "quiet")
+    server still exits 0 by its exit deadline, and the supervisors end all three once their owner is gone. With
+    ``deaf`` the helper takes the supervisor's SIGTERM and goes on, so only the KILL after the grace ends it (PR
+    #1203 review fix1). A later server's open of the same project then finds the job interrupted with no result,
+    and queues its version again."""
+    world = _world(tmp_path, mode)
     server, first = _building(world, Options(limits=("server.shutdown_grace_s=1",), hold_cleanup=True))
     [job] = _builds(world.lamp)
 
@@ -463,6 +481,8 @@ def test_a_forced_stop_leaves_its_job_to_the_supervisors_and_a_restart_credits_n
     assert sorted(server.cleanup.read_text().splitlines()) == ["job service", "provider"]
     assert _eventually_gone(reaper) == []
     assert not (_running(first.pid) or _running(first.helper))
+    if mode == "deaf":  # the helper took its TERM and went on: the KILL ended it
+        assert json.loads((world.signals / f"{first.helper}.term").read_text()) == {"mode": "deaf"}
     restarted, edge = _in_process(world)
     try:
         assert restarted.call("project.open", {})["status"] == "ok"
