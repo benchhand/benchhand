@@ -188,13 +188,13 @@ def test_a_candidate_with_nothing_set_yet_leaves_earlier_tags_and_untagged_runs_
     assert untagged.status == PASS and "needed before the tag: rc.2: no acceptance" in untagged.evidence
 
 
-def test_the_committed_candidates_fail_closed_past_rc6() -> None:
+def test_the_committed_candidates_fail_closed_past_rc7() -> None:
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
     cuts = [c.cut for c in gate.candidates(committed)]
-    assert len(cuts) == 9 and all(cut.startswith("bhn-") for cut in cuts)
-    for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 7)]:
+    assert len(cuts) == 11 and all(cut.startswith("bhn-") for cut in cuts)
+    for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 8)]:
         assert gate.check_candidate(committed, tag).status == PASS, tag
-    for tag in ("rc/v0.3.0-rc.7", "rc/v0.3.0-rc.9", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.8", "rc/v0.3.0-rc.11", "v0.3.0"):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
 
 
