@@ -62,7 +62,7 @@ INVENTORY_REFUSED = "kernel.inventory_refused"
 @dataclass(frozen=True)
 class ChosenEnvironment:
     """What a kernel's chosen manifest and lock select: the interpreter and platform, and the locked distributions
-    (``kernel.keys.ResolvedEnvironment.distributions``, which spec 010's accessor gives apart from the key)."""
+    (spec 010's preflight accessor, ``ProviderHost.preflight``, gives them apart from the key)."""
 
     target: TargetEnvironment
     distributions: tuple[ResolvedDistribution, ...]

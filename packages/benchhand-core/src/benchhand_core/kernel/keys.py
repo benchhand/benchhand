@@ -15,16 +15,14 @@ A key is the ``fingerprints.digest`` of every input the build or the assembly re
   of the provider that assembles.
 
 The runtime input of both is spec 010's environment key of the provider that builds or assembles (010 FR-030),
-which the host gives from the manifest and its lock before it starts the provider. Spec 010 owns the key's rule:
-this module asks its accessor for the key and hashes no distribution itself. The key covers the provider's code when
-the resolved set it was computed from names the provider's own distribution with its wheel sha256 (``Runtime``),
-and only then is a stored result eligible to stand in (``eligible``). The code digest a running provider reports in
-its ``initialize`` reply (010 FR-029) is provenance, kept on ``Runtime`` and never read by a key. With no key, or one
-that doesn't cover the code, every part and assembly of that provider is built again, and the build reports
-``kernel.reuse_unkeyed`` once with the provider's name. An absent key is never a match.
-
-The accessor isn't on ``main`` yet: ``NO_ENVIRONMENT_KEYS``, the stand-in marked ``STUB(bhn-cy83)``, gives no key,
-so nothing is reused until spec 010's preflight accessor lands and T025 swaps it in.
+which the host's preflight accessor, ``ProviderHost.preflight``, gives from the manifest and its lock before it
+starts the provider. Spec 010 owns the key's rule: this module asks the accessor for the key and hashes no
+distribution itself. The key covers the provider's code when the pinned distributions the key was computed from name
+the provider's own distribution with a wheel sha256 (``Runtime``), and only then is a stored result eligible to
+stand in (``eligible``). The code digest a running provider reports in its ``initialize`` reply (010 FR-029) is
+provenance, kept on ``Runtime`` and never read by a key. With no key, because the accessor refuses with a
+``ProviderFailure``, or with one that doesn't cover the code, every part and assembly of that provider is built
+again, and the build reports ``kernel.reuse_unkeyed`` once with the provider's name. An absent key is never a match.
 
 A key hit doesn't skip the checks before dispatch: ``decide_reuse`` takes their findings, keeps them, and never
 reuses a part that one of them refused (FR-017, FR-020, FR-028, FR-072).
@@ -44,7 +42,8 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.provider.protocol_schema import ExportTree, KernelPartRequest, PartGeometry
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 
-from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution
+from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.host import Preflight
 from benchhand_core.record.evidence.fingerprints import digest
 
 REUSE_UNKEYED = "kernel.reuse_unkeyed"
@@ -60,37 +59,13 @@ def primary_step_path(pn: str) -> str:
     return f"parts/{pn}.step"
 
 
-@dataclass(frozen=True)
-class ResolvedEnvironment:
-    """What spec 010's preflight accessor gives for a provider before it starts: its environment key, and apart
-    from it the resolved distributions the key was computed from (010 FR-030; spec 016 FR-072)."""
-
-    key: EnvironmentKey
-    distributions: tuple[ResolvedDistribution, ...]
-
-
 class EnvironmentKeys(Protocol):
-    """Spec 010's preflight accessor (bead bhn-cy83): a provider's environment key from its manifest and lock, once
-    the interpreter, the platform and the locked wheels are selected, before the environment is built or the
-    provider starts."""
+    """Spec 010's preflight accessor, as ``ProviderHost`` serves it: a provider's environment key and the pinned
+    distributions it covers, from its manifest and lock, before the environment is built or the provider starts."""
 
-    def resolve_environment(self, provider: str) -> ResolvedEnvironment | None:
-        """The provider's key and resolved distributions, or None when the host can't give them before it starts
-        the provider."""
+    def preflight(self, name: str) -> Preflight:
+        """The provider's key and pinned distributions; ``ProviderFailure`` when the host can't give them."""
         ...
-
-
-class _NoEnvironmentKeys:
-    """STUB(bhn-cy83): the stand-in for spec 010's preflight accessor, which isn't on main. It gives no key, so no
-    stored part or assembly stands in for a build. T025 replaces it with the accessor."""
-
-    def resolve_environment(self, provider: str) -> ResolvedEnvironment | None:
-        del provider
-        return None
-
-
-NO_ENVIRONMENT_KEYS: EnvironmentKeys = _NoEnvironmentKeys()
-"""STUB(bhn-cy83): the accessor every caller uses until spec 010's lands."""
 
 
 @dataclass(frozen=True)
@@ -111,16 +86,17 @@ def _normalised(name: str) -> str:
 def runtime(
     provider: str,
     code_distribution: str,
-    keys: EnvironmentKeys = NO_ENVIRONMENT_KEYS,
+    keys: EnvironmentKeys,
     *,
     reported_code_digest: str | None = None,
 ) -> Runtime:
     """The runtime of ``provider``, whose code ships as the distribution ``code_distribution``. Its key is the
-    environment key the accessor gives, when the resolved set names that distribution with a wheel sha256: such a
-    key covers the code. Otherwise it has no key: no accessor answer, or code installed from a folder, an editable
-    install or a VCS source, which has no wheel hash."""
-    resolved = keys.resolve_environment(provider)
-    if resolved is None:
+    environment key the accessor gives, when its pinned distributions name that distribution with a wheel sha256:
+    such a key covers the code. Otherwise it has no key: the accessor refused, or the code is installed from a
+    folder, an editable install or a VCS source, which has no wheel hash."""
+    try:
+        resolved = keys.preflight(provider)
+    except ProviderFailure:
         return Runtime(provider, None, reported_code_digest)
     wanted = _normalised(code_distribution)
     covered = any(_normalised(dist.name) == wanted and dist.sha256 for dist in resolved.distributions)

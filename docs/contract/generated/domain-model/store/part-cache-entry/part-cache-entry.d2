@@ -1,0 +1,62 @@
+...@../../classes
+direction: right
+
+"aggregate__store_part_cache_entry": {
+  class: aggregate
+  label: "part-cache-entry"
+  "store_part_cache_entry": {
+    class: document
+    label: "part-cache-entry  «document»"
+    shape: sql_table
+    "format": "const benchhand.part-cache-entry/1" { constraint: "req" }
+    "key": "Sha256" { constraint: "req" }
+    "key_document": "part-key" { constraint: "req" }
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "outputs": "PartCacheOutput[1..32]" { constraint: "req" }
+    "measurements_sha256": "Sha256" { constraint: "req" }
+    "reusable": "boolean" { constraint: "req" }
+    "readback": "PartCacheReadback" { constraint: "req" }
+    "findings": "finding[0..256]" { constraint: "req" }
+    "made_by": "PartCacheMadeBy" { constraint: "req" }
+    "at": "UtcTimestamp" { constraint: "req" }
+  }
+  "store_part_cache_entry__PartCacheOutput": {
+    class: owned
+    label: "PartCacheOutput  «type»"
+    shape: sql_table
+    "role": "string" { constraint: "req" }
+    "path": "string" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "size": "integer" { constraint: "req" }
+  }
+  "store_part_cache_entry__PartCacheReadback": {
+    class: owned
+    label: "PartCacheReadback  «type»"
+    shape: sql_table
+    "valid": "boolean" { constraint: "req" }
+    "solids_match": "boolean" { constraint: "req" }
+  }
+  "store_part_cache_entry__PartCacheMadeBy": {
+    class: owned
+    label: "PartCacheMadeBy  «type»"
+    shape: sql_table
+    "version_commit": "CommitId" { constraint: "req" }
+    "job": "JobId" { constraint: "req" }
+  }
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/finding.svg"
+}
+"stub__store_part_key": {
+  class: stub
+  label: "part-key\n(store/part-key)"
+  link: "../part-key/part-key.svg"
+}
+
+"aggregate__store_part_cache_entry"."store_part_cache_entry"."key_document" -> "stub__store_part_key": "key_document [1]" { class: association }
+"aggregate__store_part_cache_entry"."store_part_cache_entry"."outputs" -> "aggregate__store_part_cache_entry"."store_part_cache_entry__PartCacheOutput": "outputs [1..32]" { class: composition }
+"aggregate__store_part_cache_entry"."store_part_cache_entry"."readback" -> "aggregate__store_part_cache_entry"."store_part_cache_entry__PartCacheReadback": "readback [1]" { class: composition }
+"aggregate__store_part_cache_entry"."store_part_cache_entry"."findings" -> "stub__common_finding": "findings [0..256]" { class: association }
+"aggregate__store_part_cache_entry"."store_part_cache_entry"."made_by" -> "aggregate__store_part_cache_entry"."store_part_cache_entry__PartCacheMadeBy": "made_by [1]" { class: composition }

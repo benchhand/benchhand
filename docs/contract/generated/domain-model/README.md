@@ -306,6 +306,8 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/machine-snapshot`](store/machine-snapshot.md) |
 | [`store/manifest`](store/manifest.md) |
 | [`store/one-path-plan`](store/one-path-plan.md) |
+| [`store/part-cache-entry`](store/part-cache-entry.md) |
+| [`store/part-key`](store/part-key.md) |
 | [`store/pending-save`](store/pending-save.md) |
 | [`store/receipt`](store/receipt.md) |
 | [`store/recovered`](store/recovered.md) |
