@@ -579,11 +579,12 @@ async def bounded_stdio_server(
     stdin: BinaryIO | None = None,
     stdout: anyio.AsyncFile[str] | None = None,
     diagnostics: TextIO | None = None,
+    on_end_of_input: Callable[[], None] | None = None,
 ) -> AsyncIterator[tuple[ReadStream[SessionMessage | Exception], WriteStream[SessionMessage]]]:
     """Serve MCP over stdio, with requests read up to ``max_request_bytes`` each. Yields the read and write streams
     ``Server.run`` takes. With no ``stdin``, descriptor 0 is claimed as the SDK's transport claims it; with no
     ``stdout``, the SDK claims descriptor 1. Diagnostics go to ``diagnostics``, stderr by default. The read stream
-    ends at end of input."""
+    ends at end of input, which ``on_end_of_input`` is told of first."""
     if max_request_bytes < 1:
         raise ValueError(f"max_request_bytes must be at least 1, not {max_request_bytes}")
     release: Callable[[], None] | None = None
@@ -601,6 +602,8 @@ async def bounded_stdio_server(
                 async def read() -> None:
                     with reading:
                         await reader.run(incoming_writer)
+                        if on_end_of_input is not None:
+                            on_end_of_input()
 
                 group.start_soon(read)
                 group.start_soon(_relay, outgoing_reader, wire, requests)

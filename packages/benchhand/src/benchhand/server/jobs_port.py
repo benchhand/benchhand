@@ -88,6 +88,15 @@ class SessionJobs:
                     raise JobServiceUnavailable("the job service of the bound project didn't open") from None
             return self._thread
 
+    def stop_intake(self) -> None:
+        """Close the job thread's queue at the first end signal, without waiting: an operation not yet started is
+        refused as ``shutting-down``, and one that finds no thread is refused too (research R11)."""
+        with self._lock:
+            self._closed = True
+            thread = self._thread
+        if thread is not None:
+            thread.close()
+
     def close(self) -> None:
         """Close the job thread, if one started, and wait for the service's close."""
         with self._lock:

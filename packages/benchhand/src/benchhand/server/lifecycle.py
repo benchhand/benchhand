@@ -1,0 +1,181 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``benchhand mcp``'s shutdown (spec 014, FR-002, FR-006, SC-005; research R11; bead bhn-q4i2r).
+
+Shutdown starts at instant ``T``, the first end signal: end of input, SIGTERM, SIGINT or SIGHUP. It is separate from
+a client's cancel, which only drops one call's response (FR-020). At ``T`` the server fixes one exit deadline,
+``T`` plus ``server.shutdown_grace_s`` plus spec 004's stop allowance (its TERM-to-KILL grace and its stop margin,
+``benchhand_core.jobs.process``), derived, not a setting. Then:
+
+1. **At ``T``** intake stops: no call is admitted, and the job thread's queue closes, so a queued job operation never
+   starts (its call gets the ``shutting-down`` refusal).
+2. **Until ``T`` plus the grace** the shutdown waits on the in-flight counter. It never joins a call's worker thread.
+3. **At ``T`` plus the grace** one stderr line goes out per call still running, naming only its tool, and cleanup
+   starts: the job service's close (spec 004) and the provider hosts' close (spec 010), each on a thread of its own.
+4. **When cleanup ends or the exit deadline passes**, whichever is first, the process exits 0 with ``os._exit``: the
+   interpreter's join of its threads would otherwise wait on a blocked worker or the job thread.
+
+A second signal moves the exit deadline to now. No stderr write, the lines above included, holds the exit: they are
+written on a thread the exit doesn't wait for. A call still running at the exit has no audit entry (FR-006's named
+gap). A job or provider that cleanup didn't reach is ended by its own supervisor once its owner is gone
+(``benchhand_core.jobs.supervisor``; spec 010, FR-024); this module adds no supervisor.
+
+Signal handlers only put an event on a queue that is safe to use from one; the shutdown itself runs on its own
+daemon thread."""
+
+from __future__ import annotations
+
+import queue
+import signal
+import sys
+import threading
+import time
+from collections.abc import Callable, Sequence
+from enum import Enum
+from itertools import count
+from typing import TextIO
+
+from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, STOP_MARGIN_SECONDS
+
+__all__ = ["END_SIGNALS", "STOP_ALLOWANCE_S", "Lifecycle"]
+
+STOP_ALLOWANCE_S = DEFAULT_GRACE_SECONDS + STOP_MARGIN_SECONDS
+"""Spec 004's stop allowance: the longest one process stop takes, its TERM-to-KILL grace plus its stop margin."""
+END_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+POLL_S = 0.05
+"""How often the shutdown thread looks again at the in-flight count and at cleanup while it waits."""
+THREAD_NAME = "benchhand-shutdown"
+
+
+class _End(Enum):
+    input = "end of input"
+    signal = "signal"
+
+
+class Lifecycle:
+    """The server's shutdown state (data-model.md, ``shutting_down``, ``exit_deadline``, ``in_flight``) and the
+    thread that runs it. ``cleanup`` are the steps of step 3, each run on a thread of its own; ``exit`` ends the
+    process, ``os._exit`` for ``benchhand mcp``. With no ``exit``, shutdown ends once cleanup did and the server
+    returns, as an in-process server does."""
+
+    def __init__(
+        self,
+        grace_s: float,
+        cleanup: Sequence[Callable[[], None]],
+        *,
+        stop_intake: Callable[[], None] | None = None,
+        exit: Callable[[int], None] | None = None,  # noqa: A002 - the name the process exit goes by
+        diagnostics: TextIO | None = None,
+    ) -> None:
+        self._grace_s = grace_s
+        self._cleanup = tuple(cleanup)
+        self._stop_intake = stop_intake
+        self._exit = exit
+        self._diagnostics = diagnostics
+        self._events: queue.SimpleQueue[_End] = queue.SimpleQueue()
+        self._lock = threading.Lock()
+        self._numbers = count()
+        self._in_flight: dict[int, str] = {}
+        self._stopped = False
+        self.exit_deadline: float | None = None
+        """The monotonic instant by which the process exits, fixed at the first end signal."""
+        self._finished = threading.Event()
+        self._thread = threading.Thread(target=self._run, name=THREAD_NAME, daemon=True)
+
+    def start(self) -> None:
+        """Start the shutdown thread, which waits for the first end signal."""
+        self._thread.start()
+
+    def install_signal_handlers(self) -> None:
+        """Make SIGTERM, SIGINT and SIGHUP end signals. Only the main thread may install them."""
+        for each in END_SIGNALS:
+            signal.signal(each, self._signalled)
+
+    def _signalled(self, _signum: int, _frame: object) -> None:
+        self._events.put(_End.signal)  # SimpleQueue.put is safe in a signal handler
+
+    def end_of_input(self) -> None:
+        """The client's input ended: an end signal, unless shutdown has started already."""
+        self._events.put(_End.input)
+
+    def admit(self, tool: str) -> int | None:
+        """Count a call of ``tool`` in flight and give its number, or None once intake stopped."""
+        with self._lock:
+            if self._stopped:
+                return None
+            number = next(self._numbers)
+            self._in_flight[number] = tool
+            return number
+
+    def done(self, number: int) -> None:
+        """The worker of call ``number`` returned."""
+        with self._lock:
+            self._in_flight.pop(number, None)
+
+    def wait(self) -> None:
+        """Wait until shutdown ends: with ``exit``, the process ends first, so this never returns."""
+        while not self._finished.wait(POLL_S):
+            pass
+
+    def _run(self) -> None:
+        self._events.get()  # the first end signal, of either kind, is T
+        began = time.monotonic()
+        self.exit_deadline = began + self._grace_s + STOP_ALLOWANCE_S
+        with self._lock:
+            self._stopped = True
+        if self._stop_intake is not None:
+            self._stop_intake()
+        self._until(began + self._grace_s, self._idle)
+        self._report_abandoned()
+        steps = [
+            threading.Thread(target=step, name=f"{THREAD_NAME}-cleanup", daemon=True)
+            for step in self._cleanup
+        ]
+        for step in steps:
+            step.start()
+        self._until(self.exit_deadline, lambda: not any(step.is_alive() for step in steps))
+        self._finished.set()
+        if self._exit is not None:
+            self._exit(0)
+
+    def _idle(self) -> bool:
+        with self._lock:
+            return not self._in_flight
+
+    def _until(self, instant: float, done: Callable[[], bool]) -> None:
+        """Wait until ``done`` holds or ``instant`` passes; a second signal moves the exit deadline, and ``instant``,
+        to now."""
+        while not done():
+            left = instant - time.monotonic()
+            if left <= 0:
+                return
+            try:
+                event = self._events.get(timeout=min(POLL_S, left))
+            except queue.Empty:
+                continue
+            if event is _End.signal:
+                self.exit_deadline = time.monotonic()
+                return
+
+    def _report_abandoned(self) -> None:
+        """One stderr line per call still running, naming only its tool, written on a thread the exit doesn't
+        wait for, so a stderr nobody reads can't hold it."""
+        with self._lock:
+            tools = list(self._in_flight.values())
+        if not tools:
+            return
+        lines = "".join(f"benchhand: abandoned a running {tool} call at shutdown\n" for tool in tools)
+        stream = self._diagnostics or sys.stderr
+        threading.Thread(
+            target=_write, args=(stream, lines), name=f"{THREAD_NAME}-stderr", daemon=True
+        ).start()
+
+
+def _write(stream: TextIO, text: str) -> None:
+    try:
+        stream.write(text)
+        stream.flush()
+    except (OSError, ValueError):
+        return
