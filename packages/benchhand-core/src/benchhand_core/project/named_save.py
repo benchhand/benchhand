@@ -132,7 +132,12 @@ from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks
 from benchhand_core.project.drafts import captured_project_id, draft_captured
 from benchhand_core.project.entities import Unrepresentable, is_project_file, project_view
-from benchhand_core.project.explorations import is_sketch_path
+from benchhand_core.project.explorations import (
+    SketchJudge,
+    captured_sketch,
+    explorations_recorded,
+    is_exploration_container,
+)
 from benchhand_core.project.git_locks import (
     HEAD_LOCK,
     INDEX_LOCK,
@@ -334,6 +339,9 @@ class _Source(Mapping[str, bytes]):
 
     def __getitem__(self, path: str) -> bytes:
         return self.repo[self.blobs[path]].peel(pygit2.Blob).data
+
+    def __contains__(self, path: object) -> bool:
+        return path in self.blobs
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.blobs)
@@ -805,12 +813,17 @@ class _Save:
     def _judged(
         self, source: _Source
     ) -> tuple[dict[str, ResolvedMachine], list[Finding], tuple[CheckResult, ...]]:
-        """The machines the project uses and the save checks, both over the captured project files and the
-        rounds' sketches, a sketch the capture holds as a link a link there too."""
-        files = {path: source[path] for path in source if is_project_file(path) or is_sketch_path(path)}
+        """The machines the project uses and the save checks, both over the captured project files. A captured link
+        among them, or at ``explorations`` or a folder of it, is a link there too, so the checks never read through
+        it. When the run records explorations, each sketch a round names is judged from its captured blob, its size
+        read before any byte and one at a time, so no sketch enters the view."""
+        files = {path: source[path] for path in source if is_project_file(path)}
+        links = frozenset(path for path in source.links if path in files or is_exploration_container(path))
+        files.update((path, b"") for path in links - files.keys())
         machines: dict[str, ResolvedMachine] = {}
         findings: list[Finding] = list(self.library.findings)
-        with project_view(files, source.links.intersection(files)) as root:
+        judge = self._sketches(source) if explorations_recorded() else None
+        with project_view(files, links) as root:
             if isinstance(root, Unrepresentable):
                 raise _Refused(root.findings[0])
             view = load_machine_view(root)
@@ -820,8 +833,18 @@ class _Save:
                     machines[process] = resolved
                 else:
                     findings.extend(resolved)
-            checks = run_save_checks(load_project(root))
+            checks = run_save_checks(load_project(root, judge))
         return machines, findings, checks
+
+    def _sketches(self, source: _Source) -> SketchJudge:
+        """The judge of the captured sketches of ``source``, by their blobs' size, then their bytes."""
+
+        def judge(path: str) -> str | None:
+            oid = source.blobs.get(path)
+            size = None if oid is None or path in source.links else object_header(self.repo, oid)[1]
+            return captured_sketch(path, source.links, size, lambda: source[path])
+
+        return judge
 
     def _objects(
         self, pin: _Pin, captured: Captured, derived: DerivedVersion, named: _Named

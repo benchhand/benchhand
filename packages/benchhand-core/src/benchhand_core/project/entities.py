@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import math
 import os
 import tempfile
@@ -151,9 +152,13 @@ class _Loads:
         return loaded.document
 
 
-def derive_entities(capture: Mapping[str, bytes]) -> Entities | Unrepresentable:
+def derive_entities(
+    capture: Mapping[str, bytes], sketches: Mapping[str, str] | None = None
+) -> Entities | Unrepresentable:
     """The entities of the capture: each captured project-relative path with its bytes. A path the capture doesn't
-    hold is absent, so its entities are none. A path that isn't a normalised relative one is a caller's error."""
+    hold is absent, so its entities are none. A path that isn't a normalised relative one is a caller's error.
+    ``sketches`` is the sha256 of each captured sketch by its path, for a caller that keeps no sketch's bytes;
+    without it, each sketch a round names is hashed from the capture, one at a time."""
     project_files = {path: capture[path] for path in sorted(capture) if is_project_file(path)}
     aliases = _aliases(project_files)
     checked = {path: _preflight(path, data) for path, data in project_files.items()}
@@ -164,7 +169,19 @@ def derive_entities(capture: Mapping[str, bytes]) -> Entities | Unrepresentable:
     with _view(project_files) as root:
         if isinstance(root, Unrepresentable):
             return root
-        return _derive(root, list(project_files), settings or {}, capture)
+        return _derive(root, list(project_files), settings or {}, _sketch_digest(capture, sketches))
+
+
+def _sketch_digest(
+    capture: Mapping[str, bytes], sketches: Mapping[str, str] | None
+) -> Callable[[str], str | None]:
+    if sketches is not None:
+        return sketches.get
+
+    def digest(path: str) -> str | None:
+        return hashlib.sha256(capture[path]).hexdigest() if path in capture else None
+
+    return digest
 
 
 def is_project_file(relative: str) -> bool:
@@ -276,7 +293,7 @@ def _segments(relative: str) -> tuple[str, ...]:
 
 
 def _derive(
-    root: Path, sources: list[str], settings: dict[str, Any], capture: Mapping[str, bytes]
+    root: Path, sources: list[str], settings: dict[str, Any], digest: Callable[[str], str | None]
 ) -> Entities | Unrepresentable:
     loads = _Loads()
     documents = _documents(root, sources, loads)
@@ -289,7 +306,7 @@ def _derive(
     starts = _operation_starts(documents)
     for path, document in documents:
         if is_exploration_file(path):
-            _derive_exploration(collector, path, document, capture)
+            _derive_exploration(collector, path, document, digest)
         else:
             _derive_file(collector, loads, path, document, starts.get(path, 1))
     collector.check_folders()
@@ -473,7 +490,7 @@ def _derive_decision(collector: Collector, path: str, document: dict[str, Any], 
 
 
 def _derive_exploration(
-    collector: Collector, path: str, document: dict[str, Any], capture: Mapping[str, bytes]
+    collector: Collector, path: str, document: dict[str, Any], digest: Callable[[str], str | None]
 ) -> None:
     """An ``exploration.toml`` as the ``exploration`` entity of its folder's key, and a ``round-NN.toml`` as the
     ``round`` entity ``<key>/<NN>``, its concepts inline and ``sketches`` beside them: the sha256 of each sketch it
@@ -487,7 +504,7 @@ def _derive_exploration(
         collector.add(Entity("exploration", key, envelope("exploration", key, document)), path, ())
         return
     round_key = f"{key}/{number}"
-    built = envelope("round", round_key, document, sketches=sketch_digests(folder, document, capture))
+    built = envelope("round", round_key, document, sketches=sketch_digests(folder, document, digest))
     collector.add(Entity("round", round_key, built), path, ())
 
 

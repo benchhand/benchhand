@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -24,13 +24,20 @@ from benchhand_contracts.models.store.manifest_schema import (
     ManifestBump,
     ManifestBumpLevel,
 )
+from benchhand_core.machines.library import read_library
+from benchhand_core.project import capture, named_save
 from benchhand_core.project.capture import ProjectFiles, project_files
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks
 from benchhand_core.project.decisions import decision_digest
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.entities import Entities, derive_entities, project_view
-from benchhand_core.project.explorations import concept_total, load_exploration
+from benchhand_core.project.explorations import (
+    concept_total,
+    load_exploration,
+    on_disk,
+    record_explorations,
+)
 from benchhand_core.project.manifest import (
     DerivedVersion,
     PreviousVersion,
@@ -40,11 +47,22 @@ from benchhand_core.project.manifest import (
 )
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.suggest import Baseline, Suggestion, suggest
+from benchhand_core.project.version_diff import WORKING, VersionsDiff, diff_versions, read_working
 from git_support import git, plain_git
 
 from .checks.support import edit, findings, orderable_lamp, save_checks
+from .save_support import World, saved, world
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
+
+
+@pytest.fixture(autouse=True)
+def recorded() -> Iterator[None]:
+    """The run records explorations, as the CLI's ``explorations`` flag on decides."""
+    record_explorations(True)
+    yield
+    record_explorations(False)
+
 
 FOLDER = "explorations/EX-001-harness-anchor"
 EXPLORATION = f"{FOLDER}/exploration.toml"
@@ -165,7 +183,7 @@ def test_the_round_contract_loads_a_valid_round_to_its_generated_model(tmp_path:
     root = explored(tmp_path)
 
     loaded = load_exploration(
-        root, "EX-001-harness-anchor", ["exploration.toml", "round-01.toml", "round-02.toml"]
+        root, "EX-001-harness-anchor", ["exploration.toml", "round-01.toml", "round-02.toml"], on_disk(root)
     )
 
     model = loaded.rounds[0][1].model
@@ -232,14 +250,16 @@ def test_explorations_are_captured_with_their_sketches(tmp_path: Path) -> None:
     )
 
 
-def test_a_read_of_the_project_files_keeps_the_sketches_a_round_entity_digests(tmp_path: Path) -> None:
+def test_a_read_of_the_project_files_keeps_the_digest_of_each_sketch_and_never_its_bytes(
+    tmp_path: Path,
+) -> None:
     folder = explored(tmp_path)
     git(folder, "init", "-q", "-b", "main")
 
     read = project_files(pygit2.Repository(str(folder)), folder, ".")
 
     assert isinstance(read, ProjectFiles), read
-    assert read.files.get(SKETCH) == PNG
+    assert (SKETCH in read.files, read.sketches) == (False, {SKETCH: hashlib.sha256(PNG).hexdigest()})
 
 
 # Entities
@@ -303,6 +323,8 @@ def _exploration_change(change: str) -> Callable[[dict[str, bytes]], None]:
     def apply(files: dict[str, bytes]) -> None:
         if change == "fate":
             files[ROUND_2] = files[ROUND_2].replace(b'status = "dropped"', b'status = "open"')
+        elif change == "comment":
+            files[ROUND_2] = b"# Only a note\n" + files[ROUND_2]
         elif change == "sketch":
             files[SKETCH] = PNG + b"\x01"
         else:
@@ -315,6 +337,7 @@ def _exploration_change(change: str) -> Callable[[dict[str, bytes]], None]:
     ("change", "expected"),
     [
         ("fate", [{"code": "exploration.changed", "bump": "patch", "subject": "EX-001/02"}]),
+        ("comment", [{"code": "exploration.changed", "bump": "patch", "subject": "EX-001/02"}]),
         (
             "sketch",
             [
@@ -391,13 +414,38 @@ def _proposed_decision(root: Path) -> None:
     )
 
 
-UNREAD = {"EX-001/2": [("unknown", "references.input_invalid", f"{FOLDER}/round-2.toml")]}
-"""What references finds beside a misnamed round: its exploration isn't judged, as its order isn't known."""
+def _beside(name: str) -> Edit:
+    """Round 2's text in one more file of the folder, ``name``, beside the valid rounds."""
+    return lambda root: _write(root, f"{FOLDER}/{name}", ROUND_2_TEXT)
 
-CASES: list[tuple[str, Edit, str, tuple[str, str, str]]] = [
+
+_CRITERION = '[[criteria]]\nid = "cost"\nlabel = "Cost"\nweight = 1\n'
+_COST_TWICE = _CRITERION + '\n[[criteria]]\nid = "cost"\nlabel = "Price"\nweight = 2\n'
+
+Finding = tuple[str, str, str]
+OTHER: dict[str, list[Finding]] = {
+    "round-file-misnamed": [("unknown", "references.input_invalid", f"{FOLDER}/round-2.toml")],
+    "round-file-unnumbered": [("unknown", "references.input_invalid", f"{FOLDER}/round-.toml")],
+    "round-number-skipped": [
+        ("warn", "exploration.carry_missing", "EX-001/01"),
+        ("fail", "exploration.merge_target", "EX-001/01"),
+    ],
+    "criterion-twice": [("unknown", "references.input_invalid", ROUND_1)],
+    "concept-twice": [("unknown", "references.input_invalid", ROUND_2)],
+}
+"""What the other check finds beside a case's finding, by case: a misnamed round, or one that holds an id twice,
+leaves its exploration unjudged, and with round 2 missing, round 1's carry and merge have no next round."""
+
+CASES: list[tuple[str, Edit, str, Finding]] = [
     (
         "round-number-differs",
         _replace(ROUND_2, "round = 2", "round = 3"),
+        "schema",
+        ("fail", "exploration.round_number", "EX-001/02"),
+    ),
+    (
+        "round-number-integral-float",
+        _replace(ROUND_2, "round = 2", "round = 3.0"),
         "schema",
         ("fail", "exploration.round_number", "EX-001/02"),
     ),
@@ -406,6 +454,24 @@ CASES: list[tuple[str, Edit, str, tuple[str, str, str]]] = [
         _renumbered,
         "schema",
         ("fail", "exploration.round_number", "EX-001/03"),
+    ),
+    (
+        "round-file-unnumbered",
+        _beside("round-.toml"),
+        "schema",
+        ("fail", "exploration.round_number", "EX-001/"),
+    ),
+    (
+        "criterion-twice",
+        _replace(ROUND_1, _CRITERION, _COST_TWICE),
+        "schema",
+        ("fail", "exploration.duplicate_id", "EX-001/01"),
+    ),
+    (
+        "concept-twice",
+        _replace(ROUND_2, 'id = "shaft-root-b"', 'id = "shaft-root"'),
+        "schema",
+        ("fail", "exploration.duplicate_id", "EX-001/02"),
     ),
     (
         "round-file-misnamed",
@@ -502,11 +568,9 @@ CASES: list[tuple[str, Edit, str, tuple[str, str, str]]] = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("change", "check", "expected"), [case[1:] for case in CASES], ids=[case[0] for case in CASES]
-)
+@pytest.mark.parametrize(("case", "change", "check", "expected"), CASES, ids=[case[0] for case in CASES])
 def test_each_exploration_check_finds_its_failing_fixture(
-    tmp_path: Path, change: Edit, check: str, expected: tuple[str, str, str]
+    tmp_path: Path, case: str, change: Edit, check: str, expected: Finding
 ) -> None:
     root = explored(tmp_path)
     change(root)
@@ -515,7 +579,27 @@ def test_each_exploration_check_finds_its_failing_fixture(
 
     assert findings(results[check]) == [expected]
     other = "references" if check == "schema" else "schema"
-    assert findings(results[other]) == UNREAD.get(expected[2], [])
+    assert findings(results[other]) == OTHER.get(case, [])
+
+
+@pytest.mark.parametrize(
+    ("change", "pointer"),
+    [
+        (_replace(ROUND_2, "round = 2", "round = 3.0"), "/round"),
+        (_replace(ROUND_1, _CRITERION, _COST_TWICE), "/criteria/2/id"),
+        (_replace(ROUND_2, 'id = "shaft-root-b"', 'id = "shaft-root"'), "/concepts/1/id"),
+    ],
+    ids=["round-as-its-contract-reads-it", "criterion-twice", "concept-twice"],
+)
+def test_a_schema_finding_of_a_round_points_at_what_it_judges(
+    tmp_path: Path, change: Edit, pointer: str
+) -> None:
+    root = explored(tmp_path)
+    change(root)
+
+    schema = (save_checks(root)["schema"].report or {})["findings"]
+
+    assert [each["pointer"] for each in schema] == [pointer]
 
 
 def test_a_sketch_the_capture_holds_as_a_link_is_outside_in_the_save_s_view(tmp_path: Path) -> None:
@@ -523,7 +607,7 @@ def test_a_sketch_the_capture_holds_as_a_link_is_outside_in_the_save_s_view(tmp_
 
     with project_view(files, frozenset({SKETCH})) as root:
         assert isinstance(root, Path), root
-        results = {each.check: each for each in run_save_checks(load_project(root))}
+        results = {each.check: each for each in run_save_checks(load_project(root, on_disk(root)))}
 
     assert findings(results["references"]) == [("fail", "exploration.sketch_outside", "EX-001/01")]
 
@@ -541,3 +625,167 @@ def test_a_concept_with_a_missing_score_has_no_total() -> None:
     total = concept_total({"stiffness": 5}, [("stiffness", 3), ("cost", 1)], 5)
 
     assert (total.percent, total.scored, total.of) == (None, 1, 2)
+
+
+def test_criteria_that_hold_an_id_twice_give_no_total() -> None:
+    total = concept_total({"cost": 5}, [("cost", 3), ("cost", 2)], 5)
+
+    assert (total.percent, total.scored, total.of) == (None, 1, 2)
+
+
+# Named saves: what a version holds of an exploration, and what its checks read
+
+
+def _bracket(tmp_path: Path) -> World:
+    """The bracket project, committed and opened, with EX-001's two rounds beside it, uncommitted: round 1 names no
+    requirement, as the bracket has none, and round 2 no decision."""
+    bracket = world(tmp_path)
+    _write(bracket.folder, EXPLORATION, EXPLORATION_TEXT)
+    _write(bracket.folder, ROUND_1, ROUND_1_TEXT.replace('requirement = "REQ-001"\n', ""))
+    _write(
+        bracket.folder,
+        ROUND_2,
+        ROUND_2_TEXT.replace('decision = "DR-001"\n', "").replace("chosen", "dropped"),
+    )
+    _write(bracket.folder, SKETCH, PNG)
+    return bracket
+
+
+def _tree(bracket: World, commit: pygit2.Oid) -> pygit2.Tree:
+    return pygit2.Repository(str(bracket.root))[commit].peel(pygit2.Commit).tree
+
+
+def _held(tree: pygit2.Tree, path: str) -> bytes | None:
+    try:
+        return tree[path].peel(pygit2.Blob).data
+    except KeyError:
+        return None
+
+
+def _check_findings(found: named_save.Saved, check: str) -> list[tuple[str, str, str | None]]:
+    return findings(next(each for each in found.checks if each.check == check))
+
+
+def test_an_ignored_sketch_a_round_names_is_drafted_and_saved_and_an_unrelated_one_is_not(
+    tmp_path: Path,
+) -> None:
+    bracket = _bracket(tmp_path)
+    _write(bracket.folder, "assets/unrelated.png", PNG + b"\x02")
+    ignore = bracket.folder / ".gitignore"
+    ignore.write_text((ignore.read_text() if ignore.exists() else "") + "*.png\n")
+
+    drafted = take_draft(bracket.open())
+    version = saved(bracket.save())
+
+    assert isinstance(drafted, Drafted), drafted
+    assert drafted.draft is not None
+    for tree in (_tree(bracket, drafted.draft), _tree(bracket, version.version_commit)):
+        assert (_held(tree, SKETCH), _held(tree, "assets/unrelated.png")) == (PNG, None)
+    assert [each for each in _check_findings(version, "references") if "sketch" in each[1]] == []
+
+
+def _listed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every folder ``os.scandir`` or ``os.listdir`` lists from now on, resolved."""
+    seen: list[str] = []
+
+    def spied(real: Callable[..., Any]) -> Callable[..., Any]:
+        def call(target: Any = ".", *args: Any, **kwargs: Any) -> Any:
+            where = f"/proc/self/fd/{target}" if isinstance(target, int) else os.fspath(target)
+            seen.append(os.path.realpath(where))
+            return real(target, *args, **kwargs)
+
+        return call
+
+    monkeypatch.setattr(os, "scandir", spied(os.scandir))
+    monkeypatch.setattr(os, "listdir", spied(os.listdir))
+    return seen
+
+
+def test_a_linked_exploration_folder_fails_the_first_save_s_checks_and_is_never_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = explored(tmp_path / "outside") / FOLDER
+    bracket = world(tmp_path)
+    (bracket.folder / "explorations").mkdir()
+    os.symlink(outside, bracket.folder / FOLDER)
+    listed = _listed(monkeypatch)
+
+    version = saved(bracket.save())
+
+    assert _check_findings(version, "schema") == [("fail", "exploration.folder_linked", FOLDER)]
+    assert _check_findings(version, "references") == [("unknown", "references.input_invalid", FOLDER)]
+    assert str(outside.resolve()) not in listed
+
+
+_BUDGET = 512 * 1024
+"""The test's budget of bytes held at once: the project files and a few sketches, never all of them."""
+
+
+def _many_rounds(root: Path, rounds: int, sketches: int) -> None:
+    """EX-001 with ``rounds`` rounds of ``sketches`` dropped concepts each, every one with its own 8 KiB sketch."""
+    _write(root, EXPLORATION, EXPLORATION_TEXT)
+    for number in range(1, rounds + 1):
+        text = f'round = {number}\ntitle = "Round {number}"\ndate = "2026-12-{number:02d}"\n'
+        for index in range(sketches):
+            name = f"r{number:02d}-c{index:02d}"
+            text += (
+                f'\n[[concepts]]\nid = "{name}"\nlabel = "{name}"\nsketch = "sketches/{name}.png"\n'
+                'status = "dropped"\nreason = "Too many"\n'
+            )
+            _write(root, f"{FOLDER}/sketches/{name}.png", PNG + name.encode() + bytes(8 * 1024))
+        _write(root, f"{FOLDER}/round-{number:02d}.toml", text)
+
+
+def test_many_sketches_are_saved_and_compared_without_holding_them_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s, in the PR tier: it guards that a save and a working diff hold one sketch at a time, never every one
+    of an exploration, a loss of memory bound that a PR must catch before merge (133 sketches, as review r1 asks)."""
+    bracket = world(tmp_path)
+    _many_rounds(bracket.folder, 11, 12)
+    _write(bracket.folder, f"{FOLDER}/sketches/large.png", PNG + bytes(2 * 1024 * 1024))
+    round_11 = f"{FOLDER}/round-11.toml"
+    edit(bracket.folder, round_11, 'sketch = "sketches/r11-c00.png"', 'sketch = "sketches/large.png"')
+    monkeypatch.setattr(capture, "PROJECT_FILES_CAP", _BUDGET)
+    viewed: list[int] = []
+    real_view = named_save.project_view
+
+    def view(files: Any, links: frozenset[str] = frozenset()) -> Any:
+        viewed.append(sum(len(data) for data in files.values()))
+        return real_view(files, links)
+
+    monkeypatch.setattr(named_save, "project_view", view)
+
+    version = saved(bracket.save())
+    working = read_working(bracket.site(), read_library(bracket.library))
+    diffed = diff_versions(
+        pygit2.Repository(str(bracket.root)),
+        bracket.open().project_id,
+        ".",
+        (version.version, WORKING),
+        working,
+    )
+
+    assert _check_findings(version, "references") == [("fail", "exploration.sketch_too_large", "EX-001/11")]
+    assert viewed and max(viewed) < _BUDGET
+    assert isinstance(diffed, VersionsDiff), diffed
+
+
+def test_a_run_that_does_not_record_explorations_takes_no_new_folder_and_keeps_one_a_version_holds(
+    tmp_path: Path,
+) -> None:
+    bracket = _bracket(tmp_path)
+    first = saved(bracket.save())
+    later = "explorations/EX-002-cable-path"
+    _write(bracket.folder, f"{later}/exploration.toml", EXPLORATION_TEXT.replace("EX-001", "EX-002"))
+    edit(bracket.folder, ROUND_2, 'reason = "Two parts more"', 'reason = "Two more parts"')
+    record_explorations(False)
+
+    drafted = take_draft(bracket.open())
+
+    assert isinstance(drafted, Drafted), drafted
+    assert drafted.draft is not None
+    tree = _tree(bracket, drafted.draft)
+    assert _held(tree, f"{later}/exploration.toml") is None
+    assert _held(tree, ROUND_2) == (bracket.folder / ROUND_2).read_bytes()
+    assert _held(_tree(bracket, first.version_commit), SKETCH) == PNG

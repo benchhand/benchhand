@@ -6,17 +6,20 @@
 Design page", 2026-12-24, §1 Checks; bead bhn-bn3w.9.27, M6.10a). Each finding names the file, and a concept's
 names the concept, with a pointer to it. No check here credits anything: an exploration is never a release gate.
 
-- ``schema``: the folder is ``EX-nnn-<slug>`` with the id its ``exploration.toml`` holds
-  (``exploration.folder_name``); each round's ``round`` equals its file name's ``NN``, and the rounds run from 1 with
-  no number skipped (``exploration.round_number``); no score is above the exploration's ``scale``
-  (``exploration.score_range``). The contract failures are the loaders', as for every project file.
+- ``schema``: neither ``explorations`` nor a folder of it is a link (``exploration.folder_linked``); the folder is
+  ``EX-nnn-<slug>`` with the id its ``exploration.toml`` holds (``exploration.folder_name``); each round's ``round``,
+  as its contract reads it, equals its file name's ``NN``, and the rounds run from 1 with no number skipped
+  (``exploration.round_number``); no round holds a criterion id or a concept id twice (``exploration.duplicate_id``);
+  no score is above the exploration's ``scale`` (``exploration.score_range``). The contract failures are the
+  loaders', as for every project file.
 - ``references``: what a round names exists, in order. A round's date never comes before the previous one's; its
   ``decision`` and its criteria's ``requirement`` exist; a score names a criterion of the round; ``into`` names a
-  concept of the round or the next, and ``from`` one of the round or an earlier one; a sketch is a PNG, JPEG or WebP
+  concept of the round or the next numbered one, and ``from`` one of the round or an earlier one; a sketch is a PNG, JPEG or WebP
   of at most 2 MiB inside the folder; ``chosen`` needs the round's decision. A ``carried`` concept that the next
-  round doesn't hold, an earlier round that still holds an ``open`` one, and a ``chosen`` one whose decision isn't
-  accepted with a valid approval are warnings. An exploration with a file that breaks its contract isn't judged
-  here: it is ``unknown`` with ``references.input_invalid``, never a pass over a round that wasn't read."""
+  numbered round doesn't hold, an earlier round that still holds an ``open`` one, and a ``chosen`` one whose decision isn't
+  accepted with a valid approval are warnings. An exploration with a file that breaks its contract, a misnamed
+  round or an id held twice isn't judged here, nor is a folder that is a link: each is ``unknown`` with
+  ``references.input_invalid``, never a pass over a round that wasn't read."""
 
 from __future__ import annotations
 
@@ -41,6 +44,7 @@ from benchhand_core.project.explorations import (
     exploration_file,
     folder_key,
     folder_named,
+    repeated,
     round_number,
 )
 from benchhand_core.project.load import Loaded
@@ -51,9 +55,15 @@ _ACCEPTED = "accepted"
 
 def exploration_schema_issues(project: LoadedProject) -> Iterator[Issue]:
     """What the ``schema`` check finds in the explorations of ``project``, past their contract failures."""
+    for path in project.linked:
+        message = (
+            f"{path} is a link, so what it holds isn't read through it; replace the link with the folder"
+        )
+        yield issue(FAIL, "exploration.folder_linked", path, message, subject=path)
     for exploration in project.explorations:
         yield from _folder_issues(exploration)
         yield from _numbering_issues(exploration)
+        yield from _duplicate_issues(exploration)
         yield from _score_range_issues(exploration)
 
 
@@ -72,7 +82,7 @@ def _folder_issues(exploration: LoadedExploration) -> Iterator[Issue]:
 
 def _numbering_issues(exploration: LoadedExploration) -> Iterator[Issue]:
     """Each round file whose name isn't ``round-NN.toml``, whose ``round`` isn't its ``NN``, or that follows a
-    number no file holds."""
+    number no file holds. The ``round`` is the one the contract reads, so ``3.0`` is round 3, as the schema has it."""
     expected = 1
     for number, loaded in exploration.rounds:
         key = f"{exploration.key}/{number}"
@@ -81,8 +91,8 @@ def _numbering_issues(exploration: LoadedExploration) -> Iterator[Issue]:
             message = f"{loaded.path} isn't named round-NN.toml with NN from 01 to 99"
             yield issue(FAIL, "exploration.round_number", loaded.path, message, subject=key)
             continue
-        held = (loaded.document or {}).get("round")
-        if isinstance(held, int) and not isinstance(held, bool) and held != found:
+        held = None if loaded.model is None else loaded.model.round
+        if held is not None and held != found:
             message = f"{loaded.path} says round {held}, and its file name says round {found}"
             yield issue(
                 FAIL, "exploration.round_number", loaded.path, message, pointer=pointer("round"), subject=key
@@ -93,6 +103,24 @@ def _numbering_issues(exploration: LoadedExploration) -> Iterator[Issue]:
             )
             yield issue(FAIL, "exploration.round_number", loaded.path, message, subject=key)
         expected = found + 1
+
+
+def _duplicate_issues(exploration: LoadedExploration) -> Iterator[Issue]:
+    """Each criterion or concept of a round whose id an earlier one of the round holds."""
+    for number, loaded in exploration.rounds:
+        model, key = loaded.model, f"{exploration.key}/{number}"
+        if model is None:
+            continue
+        for field, what, ids in (
+            ("criteria", "criterion", [criterion.id for criterion in model.criteria or ()]),
+            ("concepts", "concept", [concept.id for concept in model.concepts]),
+        ):
+            for index in repeated(ids):
+                message = (
+                    f"{loaded.path} holds the {what} id {ids[index]} twice, so a name of it is ambiguous"
+                )
+                at = pointer(field, index, "id")
+                yield issue(FAIL, "exploration.duplicate_id", loaded.path, message, pointer=at, subject=key)
 
 
 def _score_range_issues(exploration: LoadedExploration) -> Iterator[Issue]:
@@ -125,6 +153,7 @@ class _Names:
 class _Round:
     path: str
     key: str
+    number: int
     model: RoundFile
 
     @property
@@ -147,7 +176,13 @@ class _Place:
 
     @property
     def next(self) -> _Round | None:
-        return self.rounds[self.index + 1] if self.index + 1 < len(self.rounds) else None
+        """The round numbered one past this, never a later one past a skipped number."""
+        after = self.rounds[self.index + 1] if self.index + 1 < len(self.rounds) else None
+        return after if after is not None and after.number == self.this.number + 1 else None
+
+    @property
+    def later(self) -> bool:
+        return self.index + 1 < len(self.rounds)
 
     @property
     def earlier(self) -> frozenset[str]:
@@ -157,6 +192,11 @@ class _Place:
 def exploration_references_issues(project: LoadedProject) -> Iterator[Issue]:
     """What the ``references`` check finds in the explorations of ``project``."""
     names = _names(project)
+    for path in project.linked:
+        message = (
+            f"{path} is a link, so the explorations it holds aren't read and what they name isn't checked"
+        )
+        yield issue(UNKNOWN, "references.input_invalid", path, message, subject=path)
     for exploration in project.explorations:
         rounds = _read_rounds(exploration)
         if rounds is None:
@@ -167,14 +207,14 @@ def exploration_references_issues(project: LoadedProject) -> Iterator[Issue]:
 
 
 def _read_rounds(exploration: LoadedExploration) -> tuple[_Round, ...] | None:
-    """The rounds in order, or ``None`` when a file of the exploration breaks its contract or a round's file name
-    gives no number, so the order the names depend on isn't known."""
+    """The rounds in order, or ``None`` when a file of the exploration breaks its contract, a round's file name
+    gives no number or a round holds an id twice, so the order or the concepts the names depend on aren't known."""
     if exploration.file.model is None or any(
         _unread_round(number, loaded) for number, loaded in exploration.rounds
     ):
         return None
     numbered = sorted(
-        (found, _Round(loaded.path, f"{exploration.key}/{number}", loaded.model))
+        (found, _Round(loaded.path, f"{exploration.key}/{number}", found, loaded.model))
         for number, loaded in exploration.rounds
         if loaded.model is not None and (found := round_number(number)) is not None
     )
@@ -182,7 +222,11 @@ def _read_rounds(exploration: LoadedExploration) -> tuple[_Round, ...] | None:
 
 
 def _unread_round(number: str, loaded: Loaded[RoundFile]) -> bool:
-    return loaded.model is None or round_number(number) is None
+    model = loaded.model
+    if model is None or round_number(number) is None:
+        return True
+    criteria = [criterion.id for criterion in model.criteria or ()]
+    return bool(repeated(criteria) or repeated([concept.id for concept in model.concepts]))
 
 
 def _unread(exploration: LoadedExploration) -> Iterator[Issue]:
@@ -194,7 +238,10 @@ def _unread(exploration: LoadedExploration) -> Iterator[Issue]:
 
 
 def _input_invalid(path: str) -> Issue:
-    message = f"{path} breaks its contract or isn't named round-NN.toml, so what its exploration names isn't checked"
+    message = (
+        f"{path} breaks its contract, isn't named round-NN.toml or holds an id twice, so what its exploration "
+        "names isn't checked"
+    )
     return issue(UNKNOWN, "references.input_invalid", path, message, subject=path)
 
 
@@ -316,7 +363,7 @@ def _fate_issues(place: _Place, index: int, concept: ProjectRoundConcept) -> Ite
     if status is ProjectConceptStatus.merged and concept.into not in this.ids | (
         after.ids if after else frozenset()
     ):
-        message = f"concept {concept.id} of {this.path} merged into {concept.into}, which no concept of this round or the next is"
+        message = f"concept {concept.id} of {this.path} merged into {concept.into}, which no concept of this round or the next numbered one is"
         yield issue(
             FAIL,
             "exploration.merge_target",
@@ -326,9 +373,9 @@ def _fate_issues(place: _Place, index: int, concept: ProjectRoundConcept) -> Ite
             subject=this.key,
         )
     if status is ProjectConceptStatus.carried and not _carried(concept.id, after):
-        message = f"concept {concept.id} of {this.path} is carried, and the next round holds no concept {concept.id} nor one from it"
+        message = f"concept {concept.id} of {this.path} is carried, and the next numbered round holds no concept {concept.id} nor one from it"
         yield issue(WARN, "exploration.carry_missing", this.path, message, pointer=at, subject=this.key)
-    if status is ProjectConceptStatus.open and after is not None:
+    if status is ProjectConceptStatus.open and place.later:
         message = f"concept {concept.id} of {this.path} is still open, though a later round exists"
         yield issue(WARN, "exploration.round_open", this.path, message, pointer=at, subject=this.key)
     if status is ProjectConceptStatus.chosen:
