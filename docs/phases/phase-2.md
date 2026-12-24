@@ -14,7 +14,8 @@ Hold of `HEAD.lock`, from the `link()` to the unlink, of 20 saves, each after on
 
 | Host | Median | Maximum | Run |
 |---|---|---|---|
-| Linux x86-64 (w1, a shared development host, ext4 or xfs not recorded) | 244.2 ms | 264.6 ms | one run of `tests/test_hold_cost.py` from wheels built at the branch head |
+| Linux x86-64 (w1, a shared development host, ext4 or xfs not recorded) | 244.2 ms | 264.6 ms | first run of `tests/test_hold_cost.py`, from wheels built at the branch head |
+| Linux x86-64 (same host) | 253.5 ms | 300.7 ms | a second run, to show the spread between runs |
 | macOS arm64 | not run | not run | dispatch the macos workflow and record its `HOLD COST` line here |
 
 The Linux host ran other lanes at the same time, and the hold is dominated by the syncs a save does while it holds the lock (the sync of the git dir and of the files it writes), so the number depends on the disk. It is not a figure for another machine.
