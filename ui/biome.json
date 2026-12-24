@@ -1,0 +1,20 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true, "root": ".." },
+  "files": {
+    "includes": [
+      "companion/**",
+      "viewer/**",
+      "!**/dist",
+      "!**/node_modules",
+      "!**/test-results",
+      "!companion/public",
+      "!companion/fixtures",
+      "!**/*.html"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
+  "javascript": { "formatter": { "quoteStyle": "double" } },
+  "linter": { "enabled": true },
+  "assist": { "enabled": false }
+}

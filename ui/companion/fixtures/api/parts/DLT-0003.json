@@ -1,0 +1,11 @@
+{
+  "part": {
+    "PN": "DLT-0003",
+    "make_buy": "make",
+    "material": "PETG, generic"
+  },
+  "params": {
+    "hook_len_mm": 19,
+    "hook_r_mm": 1.5
+  }
+}

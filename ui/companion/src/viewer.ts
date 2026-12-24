@@ -1,0 +1,591 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The model: the shown version's GLB, drawn by the Stage (stage.ts), with the change from the compared version
+// painted on it. Overlay adds the compared version's removed parts; side by side draws both on one camera. No
+// comparison shows the version alone, untinted. The open tab decides the paint: Checks paints parts with findings,
+// and otherwise the compare paints changed parts. Selected parts take the selection colour on every tab unless that
+// is turned off, and the other parts keep their change tint. Hidden parts are left out of every pane and its labels.
+// Part labels (labels.ts) follow the compare on every tab but Checks.
+
+import * as THREE from "three";
+import type { Version } from "./adapter/types";
+import { copy } from "./copy";
+import { byId, emptyState, errorState, fill, h, icon, iconButton, keepFocus } from "./dom";
+import { cameraMoving, clearLabels, placeLabels, setLabels } from "./labels";
+import { bindPicking } from "./pick";
+import {
+  byLabel,
+  changesBetween,
+  findingMarks,
+  nearestModel,
+  type PartChange,
+  type RecordModel,
+  referenceParts,
+  versionOf,
+} from "./record";
+import { isHidden, isSelected, set, state, subscribe } from "./state";
+import { type Look, loadScene, type PaintSpec, partOf, Stage } from "./stage";
+
+let stage: Stage | null = null;
+let rec: RecordModel | null = null;
+let changes = new Map<string, PartChange>(); // PN -> the change
+let marks = new Map<string, "fail" | "warn">(); // PN -> fail | warn
+let reference: Set<string> = new Set();
+let loadedKey = "";
+/** The newest draw. A draw that resumes after a newer one started leaves the viewer to it. */
+let drawn = 0;
+let lastSide = false;
+let labelled = false;
+let prevSelected: string[] = [];
+/** The part the pick menu previews, painted in the selection colour while it is hovered or focused. */
+let preview: string | null = null;
+let fromViewer = false;
+const model = (): RecordModel => {
+  if (!rec) throw new Error("the viewer is not initialised");
+  return rec;
+};
+const host = () => byId("viewer");
+
+const shownListeners = new Set<(label: string) => void>();
+/** Call `fn` with a version's label each time its model has loaded and shows. A load that fails, or that a newer draw
+ * supersedes, calls nothing. */
+export function onModelShown(fn: (label: string) => void): () => boolean {
+  shownListeners.add(fn);
+  return () => shownListeners.delete(fn);
+}
+
+const cssVar = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const paintColours = () => ({
+  changed: cssVar("--color-changed"),
+  added: cssVar("--color-added"),
+  removed: cssVar("--color-removed"),
+  ghost: cssVar("--color-ghost"),
+  select: cssVar("--color-select"),
+  fail: cssVar("--color-fail"),
+  warn: cssVar("--color-warn"),
+});
+type Colours = ReturnType<typeof paintColours>;
+
+/** A part's paint from the open tab and the compare alone, whatever the selection. */
+function ownPaint(viewIndex: number, side: boolean, c: Colours): Look {
+  return (pn) => {
+    if (reference.has(pn)) return { color: c.ghost, opacity: 0.25 };
+    if (state.tab === "checks") {
+      const mark = marks.get(pn);
+      return mark ? { color: c[mark] } : { dim: c.ghost };
+    }
+    if (!state.base) return null;
+    const ch = changes.get(pn)?.change;
+    if (ch) {
+      if (side && viewIndex === 0 && ch === "added") return { color: c.ghost, opacity: 0.2 };
+      return { color: c[ch], opacity: ch === "removed" ? 0.5 : 1 };
+    }
+    return state.mode === "single" ? null : { color: c.ghost, opacity: 0.45 };
+  };
+}
+
+/** The paint for one part, in one view (0 is the compared version in side by side). */
+function look(viewIndex: number, side: boolean): Look {
+  const c = paintColours();
+  const own = ownPaint(viewIndex, side, c);
+  const marking = state.selectColour && state.selected.length > 0;
+  return (pn): PaintSpec | null | undefined => {
+    if (isHidden(pn)) return { visible: false };
+    if (preview === pn) return { color: c.select, emissive: c.select, glow: 0.45 };
+    if (marking && isSelected(pn)) return { color: c.select, emissive: c.select, glow: 0.3 };
+    const paint = own(pn);
+    return marking && !paint ? { color: c.ghost, opacity: 0.35 } : paint;
+  };
+}
+
+const labelsWanted = (): boolean => state.labels && !!state.base && state.tab !== "checks" && changes.size > 0;
+
+/** Build or drop the part labels for the current compare. */
+function refreshLabels(): void {
+  const views = stage?.views ?? [];
+  const ready = views.length > 0 && views.every((v) => v.root);
+  labelled = ready && labelsWanted();
+  if (labelled) setLabels(views, [...changes.values()], state.mode === "side" && views.length > 1);
+  else clearLabels();
+}
+
+/** The lights for the theme: on the dark viewer the model gets a brighter key and fill and a rim light from
+ * behind, so its mid-tone holds at least 3:1 against the background. */
+const LIGHTS = { light: { hemi: 2.2, key: 1.6, rim: 0 }, dark: { hemi: 3.6, key: 3.0, rim: 1.4 } };
+function applyLights(view: { scene: THREE.Scene }): void {
+  const theme = document.documentElement.dataset.theme;
+  const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const lights = LIGHTS[dark ? "dark" : "light"];
+  let rim = view.scene.getObjectByName("rim") as THREE.DirectionalLight | undefined;
+  if (!rim) {
+    rim = new THREE.DirectionalLight(0xffffff, 0);
+    rim.name = "rim";
+    rim.position.set(-1.2, 0.8, -1.6);
+    view.scene.add(rim);
+  }
+  for (const o of view.scene.children) {
+    if (o instanceof THREE.HemisphereLight) o.intensity = lights.hemi;
+    else if (o instanceof THREE.DirectionalLight && o !== rim) o.intensity = lights.key;
+  }
+  rim.intensity = lights.rim;
+}
+
+function repaint(): void {
+  const views = stage?.views ?? [];
+  const side = state.mode === "side" && views.length > 1;
+  for (const v of views) applyLights(v);
+  for (const [i, v] of views.entries()) v.paint(look(i, side));
+  drawLegend();
+  refreshLabels();
+  drawViewControls();
+}
+
+function drawLegend(): void {
+  const el = document.getElementById("legend");
+  if (!el) return;
+  const swatch = (kind: string, words: string) =>
+    h(`span.swatch.swatch-${kind}`, {}, h("span.chip", { "aria-hidden": "true" }), words);
+  const p = copy.viewer.paint;
+  let items: HTMLElement[] = [];
+  if (state.tab === "checks") {
+    items = marks.size ? [swatch("fail", p.fail), swatch("warn", p.warn)] : [];
+  } else if (state.base) {
+    const kinds = new Set([...changes.entries()].filter(([pn]) => !isHidden(pn)).map(([, c]) => c.change));
+    items = (["changed", "added", "removed"] as const).filter((k) => kinds.has(k)).map((k) => swatch(k, p[k]));
+  }
+  if (state.selectColour && state.selected.length) items.unshift(swatch("select", p.select));
+  fill(el, items);
+}
+
+function cameraPad() {
+  const cam = (name: string, label: string, fn: (s: Stage) => void) =>
+    iconButton(name, label, {
+      "data-key": `cam:${name}`,
+      onClick: () => {
+        if (stage) fn(stage);
+      },
+    });
+  const v = copy.viewer;
+  return h(
+    "details.camera",
+    {},
+    h("summary.btn.btn-icon", { "aria-label": v.camera, title: v.camera }, icon("move-3d")),
+    h(
+      "div.camera-pad",
+      { role: "group", "aria-label": v.camera },
+      h("span.pad-label", { "aria-hidden": "true" }, v.padRows.turn),
+      cam("chevron-left", v.orbit.left, (s) => s.orbit(-1, 0)),
+      cam("chevron-right", v.orbit.right, (s) => s.orbit(1, 0)),
+      cam("chevron-up", v.orbit.up, (s) => s.orbit(0, 1)),
+      cam("chevron-down", v.orbit.down, (s) => s.orbit(0, -1)),
+      h("span.pad-label", { "aria-hidden": "true" }, v.padRows.pan),
+      cam("move-left", v.pan.left, (s) => s.pan(-1, 0)),
+      cam("move-right", v.pan.right, (s) => s.pan(1, 0)),
+      cam("move-up", v.pan.up, (s) => s.pan(0, 1)),
+      cam("move-down", v.pan.down, (s) => s.pan(0, -1)),
+      h("span.pad-label", { "aria-hidden": "true" }, v.padRows.zoom),
+      cam("zoom-in", v.zoomIn, (s) => s.zoom(1)),
+      cam("zoom-out", v.zoomOut, (s) => s.zoom(-1)),
+    ),
+  );
+}
+
+function modeControl(hasBase: boolean) {
+  const m = copy.viewer.modes;
+  const opt = (value: "single" | "overlay" | "side", name: string) =>
+    h(
+      "button.seg",
+      {
+        type: "button",
+        "data-key": `mode:${value}`,
+        "aria-pressed": String(state.mode === value || (!hasBase && value === "single")),
+        disabled: !hasBase && value !== "single",
+        onClick: () => set({ mode: value }),
+      },
+      icon(name),
+      h("span", {}, m[value]),
+    );
+  return h(
+    "div.segmented",
+    { role: "group", "aria-label": m.label },
+    opt("single", "box"),
+    opt("overlay", "layers-2"),
+    opt("side", "columns-2"),
+  );
+}
+
+/** Part labels on or off: a labelled, pressed toggle with the L shortcut, remembered in localStorage. */
+function labelsToggle() {
+  return h(
+    "button.btn.view-toggle",
+    {
+      type: "button",
+      id: "labels-toggle",
+      "data-key": "labels",
+      "aria-pressed": String(state.labels),
+      "aria-keyshortcuts": "L",
+      title: copy.viewer.labelsTip,
+      disabled: !state.base,
+      onClick: () => set({ labels: !state.labels }),
+    },
+    icon("tag"),
+    h("span", {}, copy.viewer.labelsShort),
+  );
+}
+/** The selection colour on or off, remembered in localStorage. Off, a selection shows in the panel only. */
+function selectToggle() {
+  return h(
+    "button.btn.view-toggle",
+    {
+      type: "button",
+      id: "select-toggle",
+      "data-key": "select-colour",
+      "aria-pressed": String(state.selectColour),
+      title: copy.viewer.selectColourTip,
+      onClick: () => set({ selectColour: !state.selectColour }),
+    },
+    icon("highlighter"),
+    h("span", {}, copy.viewer.selectShort),
+  );
+}
+/** The viewer full screen, with the F shortcut; Escape leaves it. Labels and view controls come along. */
+function fullToggle() {
+  const on = !!document.fullscreenElement;
+  const words = on ? copy.viewer.fullOff : copy.viewer.fullOn;
+  return h(
+    "button.btn.btn-icon",
+    {
+      type: "button",
+      id: "full-toggle",
+      "data-key": "full",
+      "aria-pressed": String(on),
+      "aria-keyshortcuts": "F",
+      "aria-label": copy.viewer.full,
+      title: words,
+      onClick: toggleFull,
+    },
+    icon(on ? "minimize" : "maximize"),
+  );
+}
+function toggleFull(): void {
+  const col = document.querySelector<HTMLElement>(".viewer-col");
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else col?.requestFullscreen?.().catch(() => {});
+}
+function syncFull(): void {
+  const b = document.getElementById("full-toggle");
+  if (!b) return;
+  const on = !!document.fullscreenElement;
+  b.setAttribute("aria-pressed", String(on));
+  b.title = on ? copy.viewer.fullOff : copy.viewer.fullOn;
+  fill(b, icon(on ? "minimize" : "maximize"));
+  for (const v of stage?.views ?? []) v.resize();
+}
+/** "N hidden" with Show all, while any part is hidden. */
+function hiddenNote(): HTMLElement[] {
+  if (!state.hidden.length) return [];
+  return [
+    h("span.hidden-count", {}, icon("eye-off"), copy.viewer.hiddenCount(state.hidden.length)),
+    h(
+      "button.btn",
+      { type: "button", "data-key": "show-all", title: copy.viewer.showAllTip, onClick: () => set({ hidden: [] }) },
+      copy.viewer.showAll,
+    ),
+  ];
+}
+function drawViewControls(): void {
+  const labels = document.getElementById("labels-toggle") as HTMLButtonElement | null;
+  if (labels) {
+    labels.setAttribute("aria-pressed", String(state.labels));
+    labels.disabled = !state.base;
+  }
+  document.getElementById("select-toggle")?.setAttribute("aria-pressed", String(state.selectColour));
+  const note = document.getElementById("hidden-note");
+  if (note) keepFocus(note, () => fill(note, hiddenNote()));
+}
+
+function baseSelect(cur: Version) {
+  const options = model()
+    .versions.filter((v) => v.number < cur.number)
+    .reverse();
+  if (!options.length) return null;
+  return h(
+    "label.field",
+    {},
+    h("span.field-label", {}, copy.viewer.base),
+    h(
+      "select.select",
+      {
+        id: "base-select",
+        onChange: (e) => {
+          const value = (e.target as HTMLSelectElement).value;
+          if (value === "none") set({ base: null, noCompare: true, mode: "single" });
+          else set({ base: value, noCompare: false });
+        },
+      },
+      h("option", { value: "none", selected: state.base ? null : true }, copy.viewer.noCompare),
+      options.map((v) => h("option", { value: v.label, selected: v.label === state.base ? true : null }, v.label)),
+    ),
+  );
+}
+
+/** The compared version, and the version whose model stands in for it when it has none. */
+function compareTarget(): { want: Version | null; model: Version | null } {
+  const want = state.base ? (byLabel(model(), state.base) ?? null) : null;
+  if (!want) return { want: null, model: null };
+  return { want, model: want.glb ? want : nearestModel(model(), want) };
+}
+
+function viewerTitle(cur: Version, want: Version | null, withModel: Version | null) {
+  let note: string | null = null;
+  if (want) {
+    note = copy.viewer.comparedWith(want.label);
+    if (withModel && withModel !== want) note += ` (${copy.viewer.nearestModel(withModel.label)})`;
+  }
+  return h(
+    "h2.viewer-title",
+    { id: "viewer-title" },
+    h("span.v", {}, copy.viewer.title(cur.label)),
+    note ? h("span.muted", {}, ` ${note}`) : null,
+  );
+}
+
+function noModel(cur: Version) {
+  const nearest = nearestModel(model(), cur);
+  if (!nearest) return h("div.views.no-model", {}, emptyState(copy.viewer.noModel(cur.label)));
+  return h(
+    "div.views.no-model",
+    {},
+    emptyState(
+      copy.viewer.noModel(cur.label),
+      copy.viewer.noModelHint(nearest.label),
+      h(
+        "button.btn",
+        { type: "button", onClick: () => set({ version: nearest.label, base: null }) },
+        copy.viewer.noModelNext(nearest.label),
+      ),
+    ),
+  );
+}
+
+function stageBody(cur: Version) {
+  const views = cur.glb
+    ? h("div.views", { id: "views", "aria-busy": "true" }, h("p.loading", {}, copy.viewer.loading(cur.label)))
+    : noModel(cur);
+  const tools = cur.glb
+    ? h(
+        "div.viewer-tools",
+        {},
+        iconButton("scan-search", copy.viewer.fit, { "data-key": "fit", onClick: () => stage?.fit(true, reference) }),
+        cameraPad(),
+        fullToggle(),
+      )
+    : null;
+  return h(
+    "div.stage",
+    {},
+    views,
+    h("div.callouts", { id: "callouts", role: "group", "aria-label": copy.viewer.labels }),
+    tools,
+    h("div.legend", { id: "legend", "aria-label": copy.viewer.legend }),
+  );
+}
+
+function dropViews(): void {
+  if (!stage) return;
+  for (const v of stage.views) v.dispose();
+  stage.views = [];
+}
+
+/** Draw the viewer for the shown version and its compare. GL views rebuild only when one of those changes. */
+export async function drawViewer(force = false): Promise<void> {
+  const cur = versionOf(model(), state.version);
+  const { want, model: withModel } = compareTarget();
+  const mode = want ? state.mode : "single";
+  const key = `${cur.label}|${want?.label}|${mode}`;
+  if (key === loadedKey && !force) {
+    repaint();
+    return;
+  }
+  loadedKey = key;
+  drawn += 1;
+  const gen = drawn;
+  const diffBody = want ? await changesBetween(want, cur) : { parts: [] };
+  if (gen !== drawn) return;
+  changes = new Map(diffBody.parts.map((p) => [p.pn, p]));
+  marks = findingMarks(model(), cur);
+  clearLabels();
+  keepFocus(host(), () =>
+    fill(
+      host(),
+      h(
+        "div.viewer-bar",
+        {},
+        viewerTitle(cur, want, withModel),
+        h(
+          "div.viewer-controls",
+          {},
+          baseSelect(cur),
+          modeControl(!!withModel && !!cur.glb),
+          cur.glb ? [labelsToggle(), selectToggle(), h("span.hidden-note", { id: "hidden-note" }, hiddenNote())] : null,
+        ),
+      ),
+      stageBody(cur),
+    ),
+  );
+  if (!cur.glb) {
+    dropViews();
+    return;
+  }
+  const usable = withModel && cur.glb ? withModel : null;
+  try {
+    await loadViews(gen, cur, cur.glb, mode === "side" ? usable : null, mode === "overlay" ? usable : null);
+    if (gen !== drawn) return;
+    document.getElementById("views")?.removeAttribute("aria-busy");
+    for (const fn of shownListeners) fn(cur.label);
+  } catch (err) {
+    if (gen !== drawn) return;
+    fill(
+      byId("views"),
+      errorState(
+        copy.viewer.error(cur.label),
+        err instanceof Error ? err.message : String(err),
+        () => void drawViewer(true),
+      ),
+    );
+  }
+}
+
+async function loadViews(
+  gen: number,
+  cur: Version,
+  curGlb: string,
+  sideBase: Version | null,
+  overlayBase: Version | null,
+): Promise<void> {
+  const views = byId("views");
+  if (!stage) {
+    stage = new Stage(views);
+    stage.skip = reference;
+    // Picking listens on the viewer itself, which outlives every #views a draw builds, and finds the view from the
+    // canvas under the pointer: a rebuilt model picks as the first one did.
+    bindPicking(host(), {
+      stage,
+      reference,
+      titleOf: (pn) => model().parts.find((p) => p.PN === pn)?.title,
+      preview: (pn) => {
+        if (preview !== pn) {
+          preview = pn;
+          repaint();
+        }
+      },
+      // A part picked on the model is already in view: the camera stays where the owner put it.
+      select: (selected) => {
+        fromViewer = true;
+        set({ selected });
+        fromViewer = false;
+      },
+    });
+  }
+  const current = stage;
+  current.host = views;
+  views.classList.toggle("side", !!sideBase);
+  current.setViews(sideBase ? [sideBase.label, cur.label] : [cur.label]);
+  // The labels hold their sides while the camera moves, and settle once it stops.
+  for (const c of current.allControls) {
+    c.addEventListener("start", () => cameraMoving(true));
+    c.addEventListener("end", () => cameraMoving(false));
+  }
+  for (const [i, v] of current.views.entries()) {
+    const name = sideBase && i === 0 ? sideBase.label : cur.label;
+    v.renderer.domElement.setAttribute("aria-label", copy.viewer.canvas(name) + copy.viewer.keys);
+  }
+  const urls = sideBase ? [sideBase.glb, curGlb] : [curGlb];
+  await Promise.all(
+    current.views.map((v, i) => {
+      const url = urls[i];
+      return url ? v.load(url) : Promise.resolve(null);
+    }),
+  );
+  if (gen !== drawn) return;
+  if (overlayBase) await overlayRemoved(current, overlayBase);
+  if (gen !== drawn) return;
+  // Frame the product's own parts once; a later load keeps the camera (the hot-swap rule).
+  const sideBySide = sideBase !== null;
+  current.fit(sideBySide !== lastSide, reference);
+  lastSide = sideBySide;
+  repaint();
+}
+
+async function overlayRemoved(on: Stage, base: Version): Promise<void> {
+  const view = on.views[0];
+  if (!view || !base.glb) return;
+  const root = await loadScene(base.glb);
+  const keep: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    const pn = partOf(o);
+    if (o instanceof THREE.Mesh && pn && changes.get(pn)?.change === "removed") keep.push(o);
+  });
+  for (const m of keep) {
+    const pn = partOf(m);
+    if (!pn) continue;
+    m.userData.base = m.material;
+    view.scene.add(m);
+    view.parts.set(pn, [...(view.parts.get(pn) ?? []), m]);
+  }
+}
+
+/** L turns the labels on and off and F the full screen, unless focus is in a field that takes typing. */
+function labelsKey(e: KeyboardEvent): void {
+  const k = e.key.toLowerCase();
+  if ((k !== "l" && k !== "f") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const target = e.target instanceof Element ? e.target : null;
+  if (target?.closest("input, select, textarea, [contenteditable], .pick-menu")) return;
+  // Single-key shortcuts work only while focus is in the viewer column, so typing elsewhere never sets them off.
+  if (state.page || !target?.closest(".viewer-col")) return;
+  if (k === "f") {
+    e.preventDefault();
+    toggleFull();
+    return;
+  }
+  if (!state.base) return;
+  e.preventDefault();
+  set({ labels: !state.labels });
+}
+
+/** Escape clears the selection, unless it is closing something smaller first or a phase page is open. */
+function clearKey(e: KeyboardEvent): void {
+  if (e.key !== "Escape" || e.defaultPrevented || !state.selected.length) return;
+  if (state.page) return;
+  if (document.querySelector(".term.open")) return;
+  if (e.target instanceof Element && e.target.closest("select, input:not([type=checkbox]), textarea, details[open]"))
+    return;
+  set({ selected: [] });
+}
+
+export function initViewer(record: RecordModel): void {
+  rec = record;
+  reference = referenceParts(record);
+  const loop = () => {
+    if (labelled && stage) placeLabels(stage.camera);
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  subscribe((_s, patch) => {
+    if ("version" in patch || "base" in patch || "mode" in patch) {
+      void drawViewer();
+    } else if (["tab", "selected", "labels", "hidden", "selectColour"].some((k) => k in patch)) {
+      const added = patch.selected?.find((pn) => !prevSelected.includes(pn));
+      if (added && !isHidden(added) && !fromViewer) stage?.focus(added);
+      repaint();
+    }
+    prevSelected = state.selected;
+  });
+  document.addEventListener("keydown", labelsKey);
+  document.addEventListener("fullscreenchange", syncFull);
+  document.addEventListener("keydown", clearKey);
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", repaint);
+  document.addEventListener("bh:theme", repaint);
+}

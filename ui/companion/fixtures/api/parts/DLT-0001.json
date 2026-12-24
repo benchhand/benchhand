@@ -1,0 +1,12 @@
+{
+  "part": {
+    "PN": "DLT-0001",
+    "make_buy": "make",
+    "material": "PETG, generic"
+  },
+  "params": {
+    "plate_l_mm": 80,
+    "plate_t_mm": 6,
+    "bolt_d_mm": 4
+  }
+}

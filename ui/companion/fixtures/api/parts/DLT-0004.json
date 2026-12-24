@@ -1,0 +1,10 @@
+{
+  "part": {
+    "PN": "DLT-0004",
+    "make_buy": "make",
+    "material": "PETG, generic"
+  },
+  "params": {
+    "cover_t_mm": 3
+  }
+}

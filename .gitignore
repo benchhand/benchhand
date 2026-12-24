@@ -43,3 +43,7 @@ specs/**/spec-status.md
 
 # The remote Taskfile cache (.taskrc.yml)
 .task/
+
+# Playwright output (ui/companion)
+test-results/
+playwright-report/

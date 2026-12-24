@@ -35,12 +35,16 @@ GATED = (
     "kernel-lock",
     "provider-conformance",
     "fuzz",
+    "test-ui",
 )
 # Planned only outside pull requests, or on a pull request that changes the files it depends on.
 FULL_ONLY = {"shards", "wheels"}
 # Planned only on a pull request that changes their inputs (bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw);
 # the diff-less runs here change none.
 PR_INPUTS_ONLY = {"verapdf", "kernel-lock"}
+# Planned on a pull request that changes the companion page's inputs (ui/, its toolchain and this workflow), and on every
+# other event: the merge queue, the nightly run and a release candidate run the browser tests whatever changed.
+UI_INPUTS_ON_PR = {"test-ui"}
 # Planned on every event but the nightly one: the merge queue and a release candidate's run have checked it already.
 NOT_NIGHTLY = {"package-contents"}
 # Planned only when the heavy tier runs (docs/tooling.md); every other gated job runs on every event.
@@ -107,6 +111,7 @@ def run_plan_step(
         "PR_CHECKS": step["env"]["PR_CHECKS"],
         "VERAPDF": step["env"]["VERAPDF"],
         "KERNEL_LOCK": step["env"]["KERNEL_LOCK"],
+        "UI_TESTS": step["env"]["UI_TESTS"],
         "EVENT": event,
         "HEAVY": heavy,
         "HEAVY_REASON": "a test",
@@ -166,6 +171,8 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
             expected = heavy
         elif job in PR_INPUTS_ONLY:
             expected = event == "merge_group"
+        elif job in UI_INPUTS_ON_PR:
+            expected = event != "pull_request"
         else:
             expected = (event != "pull_request" or job not in FULL_ONLY) and (
                 event != "schedule" or job not in NOT_NIGHTLY
@@ -279,6 +286,73 @@ def test_a_merge_group_plans_verapdf_and_kernel_lock_even_for_a_listable_diff_th
     plan = json.loads(run_plan(tmp_path, "merge_group", changed=("docs/a.md",))["plan"])
 
     assert (plan["verapdf"], plan["kernel-lock"]) == BOTH
+
+
+@pytest.mark.parametrize(
+    ("changed", "planned"),
+    [
+        # The companion page's sources, fixtures, tests and toolchain, and the shared ui/ lockfile and lint config.
+        (("ui/companion/src/main.ts",), True),
+        (("ui/companion/tests/smoke.spec.ts",), True),
+        (("ui/companion/fixtures/api/versions.json",), True),
+        (("ui/pnpm-lock.yaml",), True),
+        (("ui/viewer/src/main.ts", "docs/a.md"), True),
+        # The files that define how the job runs.
+        ((".github/workflows/ci.yml",), True),
+        (("Taskfile.yml",), True),
+        ((".github/actions/setup-ci/action.yml",), True),
+        # Neither the page nor how its tests run.
+        (("docs/a.md",), False),
+        (("docs/ui/companion.md",), False),
+        (("packages/benchhand-core/src/benchhand_core/viewer/viewer.js",), False),
+        (("uv.lock",), False),
+    ],
+)
+def test_a_pull_request_plans_the_browser_tests_only_when_it_changes_their_inputs(
+    tmp_path: Path, changed: tuple[str, ...], planned: bool
+) -> None:
+    plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
+
+    assert plan["test-ui"] is planned
+
+
+def test_a_pull_request_that_renames_a_ui_file_away_plans_the_browser_tests(tmp_path: Path) -> None:
+    renamed = (("ui/companion/src/zip.ts", "docs/zip.ts.old"),)
+    plan = json.loads(run_plan(tmp_path, "pull_request", renamed=renamed)["plan"])
+
+    assert plan["test-ui"] is True
+
+
+@pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
+def test_every_other_event_plans_the_browser_tests_whatever_the_diff(tmp_path: Path, event: str) -> None:
+    assert json.loads(run_plan(tmp_path, event, changed=("docs/a.md",))["plan"])["test-ui"] is True
+
+
+def run_scripts(job: dict[str, Any]) -> list[str]:
+    return [step["run"] for step in job["steps"] if "run" in step]
+
+
+def test_the_browser_tests_run_in_a_job_of_their_own_and_install_chromium_on_every_run() -> None:
+    job = JOBS["test-ui"]
+    runs = run_scripts(job)
+
+    assert job["if"] == (
+        "${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['test-ui'] }}"
+    )
+    assert "task test-ui" in runs
+    # No cache: it would save less than the download takes. Chromium and its system libraries install on every run.
+    assert not [step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/cache@")]
+    installs = [run for run in runs if "playwright install" in run]
+    assert installs, "the job installs no browser"
+    assert all("playwright install --with-deps --only-shell chromium" in run for run in installs)
+
+
+def test_the_lint_job_lints_the_ui_and_leaves_the_browser_tests_to_their_own_job() -> None:
+    runs = run_scripts(JOBS["lint"])
+
+    assert "task lint-ui" in runs
+    assert "task test-ui" not in runs
+    assert not [run for run in runs if "playwright" in run]
 
 
 @pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])

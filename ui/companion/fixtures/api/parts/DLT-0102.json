@@ -1,0 +1,11 @@
+{
+  "part": {
+    "PN": "DLT-0102",
+    "make_buy": "buy",
+    "material": "spring steel"
+  },
+  "params": {
+    "wire_d_mm": 1.2,
+    "turns": 5
+  }
+}

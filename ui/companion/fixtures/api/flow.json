@@ -1,0 +1,162 @@
+{
+  "stage": "detail",
+  "stages": [
+    {
+      "id": "ground",
+      "index": 0,
+      "title": "Ground"
+    },
+    {
+      "id": "intent",
+      "index": 1,
+      "title": "Intent"
+    },
+    {
+      "id": "concept",
+      "index": 2,
+      "title": "Concept"
+    },
+    {
+      "id": "layout",
+      "index": 3,
+      "title": "Layout"
+    },
+    {
+      "id": "detail",
+      "index": 4,
+      "title": "Detail"
+    },
+    {
+      "id": "verify",
+      "index": 5,
+      "title": "Verify"
+    },
+    {
+      "id": "issue",
+      "index": 6,
+      "title": "Issue"
+    },
+    {
+      "id": "make",
+      "index": 7,
+      "title": "Make"
+    }
+  ],
+  "phases": [
+    {
+      "id": "brief",
+      "title": "Brief",
+      "stages": [
+        "ground",
+        "intent"
+      ]
+    },
+    {
+      "id": "choose",
+      "title": "Choose a design",
+      "stages": [
+        "concept",
+        "layout"
+      ]
+    },
+    {
+      "id": "develop",
+      "title": "Develop and verify",
+      "stages": [
+        "detail",
+        "verify"
+      ]
+    },
+    {
+      "id": "issue",
+      "title": "Issue a revision",
+      "stages": [
+        "issue"
+      ]
+    },
+    {
+      "id": "make",
+      "title": "Make and test",
+      "stages": [
+        "make"
+      ],
+      "optional": true,
+      "enabled": false
+    }
+  ],
+  "milestones": [
+    "design_freeze",
+    "release"
+  ],
+  "gates": [
+    {
+      "id": "intent",
+      "stage": "intent",
+      "state": "approved",
+      "history": [
+        {
+          "decision": "DR-001",
+          "title": "INTENT gate: a latch for the toolbox lid",
+          "date": "2026-11-23",
+          "state": "approved",
+          "version": null
+        }
+      ]
+    },
+    {
+      "id": "variant",
+      "stage": "concept",
+      "state": "approved",
+      "history": [
+        {
+          "decision": "DR-002",
+          "title": "VARIANT gate: B Cam latch",
+          "date": "2026-11-24",
+          "state": "approved",
+          "version": null
+        }
+      ]
+    },
+    {
+      "id": "layout",
+      "stage": "layout",
+      "state": "approved",
+      "history": [
+        {
+          "decision": "DR-003",
+          "title": "LAYOUT gate: hook on the long side",
+          "date": "2026-11-27",
+          "state": "approved",
+          "version": "v4"
+        }
+      ]
+    },
+    {
+      "id": "design_freeze",
+      "stage": "verify",
+      "state": "open",
+      "history": []
+    },
+    {
+      "id": "release",
+      "stage": "issue",
+      "state": "open",
+      "history": []
+    }
+  ],
+  "commitments": [
+    {
+      "decision": "DR-002",
+      "version": "v2",
+      "invalidations": [
+        {
+          "observed_on": "v6",
+          "changed": [
+            "scores:A",
+            "interface:IF-002"
+          ]
+        }
+      ]
+    }
+  ]
+}

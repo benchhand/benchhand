@@ -13,9 +13,9 @@ import {
   DirectionalLight,
   DoubleSide,
   LineBasicMaterial,
-  Mesh,
+  type Mesh,
   MeshStandardMaterial,
-  Object3D,
+  type Object3D,
   PerspectiveCamera,
   Scene,
   Vector3,
@@ -41,7 +41,13 @@ declare global {
   }
 }
 
-const FACE = new MeshStandardMaterial({ color: 0xb8c4d0, metalness: 0.1, roughness: 0.65, flatShading: true, side: DoubleSide });
+const FACE = new MeshStandardMaterial({
+  color: 0xb8c4d0,
+  metalness: 0.1,
+  roughness: 0.65,
+  flatShading: true,
+  side: DoubleSide,
+});
 const EDGE = new LineBasicMaterial({ color: 0x20272e });
 
 function element<T extends HTMLElement>(id: string): T {
@@ -116,7 +122,11 @@ function say(text: string): void {
 function start(): void {
   let renderer: WebGLRenderer;
   try {
-    renderer = new WebGLRenderer({ canvas: element<HTMLCanvasElement>("view"), antialias: true, preserveDrawingBuffer: true });
+    renderer = new WebGLRenderer({
+      canvas: element<HTMLCanvasElement>("view"),
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
   } catch {
     say("This browser can't draw 3D graphics, so the model isn't shown.");
     return;

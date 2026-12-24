@@ -1,0 +1,12 @@
+{
+  "part": {
+    "PN": "DLT-0002",
+    "make_buy": "make",
+    "material": "PETG, generic"
+  },
+  "params": {
+    "arm_l_mm": 60,
+    "arm_t_mm": 3.2,
+    "pivot_deg": 85
+  }
+}

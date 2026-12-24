@@ -1,0 +1,41 @@
+{
+  "version": "v5",
+  "files": [
+    {
+      "id": "v5/base-plate.stl",
+      "name": "base-plate.stl",
+      "kind": "model",
+      "format": "STL",
+      "stage": "detail",
+      "size": 372,
+      "url": "data/files/base-plate.stl",
+      "part": "DLT-0001"
+    },
+    {
+      "id": "v5/cad-result.json",
+      "name": "cad-result.json",
+      "kind": "report",
+      "format": "JSON",
+      "stage": "detail",
+      "size": 61,
+      "url": "data/files/cad-result.json",
+      "check": "cad"
+    },
+    {
+      "id": "v5/assembly-guide.md",
+      "name": "assembly-guide.md",
+      "kind": "guide",
+      "format": "MD",
+      "stage": "detail",
+      "size": 93,
+      "url": "data/files/assembly-guide.md"
+    },
+    {
+      "id": "v5/assembly.step",
+      "name": "assembly.step",
+      "kind": "model",
+      "format": "STEP",
+      "stage": "layout"
+    }
+  ]
+}

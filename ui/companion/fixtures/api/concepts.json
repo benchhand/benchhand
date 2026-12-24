@@ -1,0 +1,49 @@
+{
+  "study": "study-latch-concepts",
+  "images": [
+    "data/concepts/concept-A-spring-hook.svg",
+    "data/concepts/concept-B-cam-latch.svg",
+    "data/concepts/concept-C-magnet-catch.svg"
+  ],
+  "scoring": [
+    {
+      "criterion": "Hold against the lid spring, REQ-001",
+      "weight": "50",
+      "A Spring hook": "4",
+      "B Cam latch": "5",
+      "C Magnet catch": "2"
+    },
+    {
+      "criterion": "One-hand release, REQ-002",
+      "weight": "30",
+      "A Spring hook": "3",
+      "B Cam latch": "4",
+      "C Magnet catch": "5"
+    },
+    {
+      "criterion": "Fits without a tool, REQ-003",
+      "weight": "20",
+      "A Spring hook": "5",
+      "B Cam latch": "4",
+      "C Magnet catch": "3"
+    },
+    {
+      "criterion": "total",
+      "weight": "100",
+      "A Spring hook": "78",
+      "B Cam latch": "90",
+      "C Magnet catch": "62"
+    }
+  ],
+  "handoff": {
+    "variant": {
+      "label": "B · Cam latch"
+    },
+    "alternatives": [
+      {
+        "label": "A · Spring hook",
+        "disposition": "not-chosen"
+      }
+    ]
+  }
+}

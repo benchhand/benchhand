@@ -1,0 +1,45 @@
+{
+  "from": "v4",
+  "to": "v6",
+  "parts": [
+    {
+      "PN": "DLT-0002",
+      "change": "changed",
+      "params": [
+        {
+          "name": "arm_t_mm",
+          "from": 3,
+          "to": 3.2
+        },
+        {
+          "name": "pivot_deg",
+          "from": 80,
+          "to": 85
+        }
+      ]
+    },
+    {
+      "PN": "DLT-0101",
+      "change": "removed",
+      "params": []
+    }
+  ],
+  "record": [
+    {
+      "file": "hw/product.yaml",
+      "count": 0,
+      "changes": []
+    },
+    {
+      "file": "hw/decisions/DR-003.md",
+      "count": 1,
+      "changes": [
+        {
+          "path": "summary",
+          "from": "The hook sits on the long side, where the lid's spring force is lowest.",
+          "to": "The hook sits on the long side, where the lid's spring force is lowest and the cover clears it."
+        }
+      ]
+    }
+  ]
+}

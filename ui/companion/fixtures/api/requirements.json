@@ -1,0 +1,28 @@
+{
+  "requirements": [
+    {
+      "id": "REQ-001",
+      "text": "The latch holds the lid shut against a 20 N lid spring.",
+      "priority": "must",
+      "verification": {
+        "method": "T"
+      }
+    },
+    {
+      "id": "REQ-002",
+      "text": "The latch opens with one hand.",
+      "priority": "must",
+      "verification": {
+        "method": "D"
+      }
+    },
+    {
+      "id": "REQ-003",
+      "text": "The latch needs no tool to fit.",
+      "priority": "should",
+      "verification": {
+        "method": "I"
+      }
+    }
+  ]
+}
