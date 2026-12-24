@@ -1,0 +1,188 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The setup step source of the managed FreeCAD download (spec 009, FR-033 to FR-035, FR-068; ledger 009-M11; spec
+015's download step, ``benchhand_core.freecad.install``).
+
+:class:`FreecadDownloadSource` plans the one ``freecad.download`` step when no supported FreeCAD is there, and runs
+it through spec 015's ``install_offered``. That step owns the download and its rules (FR-068): the SHA-256 from the
+shipped list is checked before anything is unpacked, extraction stays inside a private staging folder under the
+fixed caps, a transfer ends at the fixed deadline and byte cap, the result is published with one atomic rename, and
+a failed or interrupted run removes its staging and leaves a working install as it was. This module adds none of
+that. It plans, asks the step for the one offer of the shipped list for this machine (FR-034), and tells the planner
+how the step ended, so a failed or refused download skips only the steps that need FreeCAD (FR-035).
+
+A FreeCAD that is there and supported plans nothing. One that is deprecated, unlisted or can't be started plans the
+download, since doctor names ``benchhand setup`` for it. Where nothing can be downloaded, because the list offers no
+version for this machine or ``FREECADCMD`` names a FreeCAD that isn't supported, the step is manual: it says what to
+do, and what needs FreeCAD stays unavailable.
+
+The plan reads the shipped list once, as bytes, and reports them to the call's stamp under the ``package`` root, so
+the stamp names the list the plan was made from (FR-058). The list holds each download's URL and SHA-256, so it is the
+download manifest too. The same parsed list is the one the run installs from.
+
+The planner calls ``run`` only on an apply that the user consented to, with the FreeCAD download agreed, and
+never fetches a byte before. A step's finding keeps spec 015's code and fix, never its message, which names a host
+path (``env/setup``)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from importlib.resources import files
+
+from benchhand_contracts.models.env.setup_schema import SetupStep
+
+from benchhand_core.env.freecad_check import FREECAD_PROBE
+from benchhand_core.env.probe import DEFAULT_PROBE_LIMITS
+from benchhand_core.env.setup import (
+    FREECAD_DOWNLOAD_STEP,
+    FREECAD_MANUAL_STEP,
+    SetupContext,
+    StepDone,
+    StepFailed,
+    StepOutcome,
+)
+from benchhand_core.freecad.host import Host
+from benchhand_core.freecad.install import (
+    DOWNLOAD_DIGEST_MISMATCH,
+    AlreadyInstalled,
+    Failed,
+    Installed,
+    Transport,
+    Unconfirmed,
+    install_offered,
+)
+from benchhand_core.freecad.lookup import FREECADCMD_VARIABLE, Absent, Selected, lookup
+from benchhand_core.freecad.versions import FILE_NAME, VersionList, read_versions
+
+__all__ = ["FREECAD_VERSIONS_PATH", "FreecadDownloadSource"]
+
+FREECAD_VERSIONS_PATH = f"freecad/{FILE_NAME}"
+"""The shipped list, relative to the ``package`` root (the ``benchhand_core`` folder)."""
+
+_KEY = "freecad.download.planned"
+_FIX = "Check the network and the managed FreeCAD folder, then run benchhand setup again."
+_ABSENT = "No supported FreeCAD was found, and drawings, assemblies and FEA need one."
+_UNSUPPORTED = (
+    "The FreeCAD that was found isn't a supported version, and drawings, assemblies and FEA need one."
+)
+_NOT_OFFERED = (
+    "No supported FreeCAD was found, and the supported list offers none to download for this machine. Install a "
+    "supported FreeCAD yourself, or set FREECADCMD to one, then run benchhand setup again."
+)
+_OVERRIDDEN = (
+    "FREECADCMD names a FreeCAD that isn't a supported version, and setup never replaces it. Point FREECADCMD at a "
+    "supported FreeCAD, or unset it so that setup can download one, then run benchhand setup again."
+)
+
+
+@dataclass(frozen=True)
+class _Planned:
+    """What one plan of this source was made from, kept on its context for the run: the host and the list."""
+
+    host: Host
+    listed: VersionList
+
+
+class FreecadDownloadSource:
+    """The ``freecad.download`` step. ``host`` is the machine, ``Host.current()`` when None; ``versions`` is the
+    shipped list unless a test gives one; ``transport`` opens the download, spec 010's bounded HTTPS stream unless a
+    test gives a local one."""
+
+    name = FREECAD_DOWNLOAD_STEP
+
+    def __init__(
+        self,
+        host: Host | None = None,
+        *,
+        versions: VersionList | None = None,
+        transport: Transport | None = None,
+    ) -> None:
+        self._host = host
+        self._versions = versions
+        self._transport = transport
+
+    def plan(self, context: SetupContext) -> Sequence[SetupStep]:
+        host = Host.current() if self._host is None else self._host
+        listed = self._listed(context)
+        if listed.versions is None:
+            raise ValueError(
+                listed.findings[0].code
+            )  # A broken list can't tell what is missing: fail closed.
+        context.state[_KEY] = _Planned(host, listed)
+        why = _why_missing(host, listed)
+        if why is None:
+            return []
+        if host.environ.get(FREECADCMD_VARIABLE):
+            return [_manual(_OVERRIDDEN)]
+        found = host.platform and listed.offer(host.platform)
+        if not found:
+            return [_manual(_NOT_OFFERED)]
+        entry, download = found
+        return [
+            SetupStep.model_validate(
+                {
+                    "id": FREECAD_DOWNLOAD_STEP,
+                    "title": f"Download FreeCAD {entry.version}",
+                    "reason": why,
+                    "downloads": [
+                        {"name": f"FreeCAD {entry.version}", "url": download.url, "sha256": download.sha256}
+                    ],
+                    "destination": context.display(host.managed_root / entry.version),
+                    "kind": "automatic",
+                    "needs_freecad": False,
+                    "state": "planned",
+                }
+            )
+        ]
+
+    def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
+        planned = context.state.get(_KEY)
+        if step.id != FREECAD_DOWNLOAD_STEP or not isinstance(planned, _Planned):
+            raise ValueError(step.id)
+        result = install_offered(
+            planned.host, consent=True, versions=planned.listed, transport=self._transport
+        )
+        match result:
+            case Installed(folder=folder) | AlreadyInstalled(folder=folder):
+                return StepDone((context.display(folder),))
+            case Unconfirmed(finding=finding) | Failed(finding=finding):
+                return StepFailed(
+                    finding.code,
+                    finding.action or _FIX,
+                    refused_sha256=finding.code == DOWNLOAD_DIGEST_MISMATCH,
+                )
+        raise TypeError(type(result).__name__)
+
+    def _listed(self, context: SetupContext) -> VersionList:
+        """The list the plan is made from: the one a test gave, else the shipped file, read once and reported to the
+        stamp, so the stamp names the bytes judged."""
+        if self._versions is not None:
+            return self._versions
+        raw = (files("benchhand_core.freecad") / FILE_NAME).read_bytes()
+        if context.package_read is not None:
+            context.package_read(FREECAD_VERSIONS_PATH, raw)
+        return read_versions(raw)
+
+
+def _why_missing(host: Host, listed: VersionList) -> str | None:
+    """Why the machine needs a download, or None when a supported FreeCAD is there."""
+    found = lookup(host, versions=listed, probe=FREECAD_PROBE.limits_within(DEFAULT_PROBE_LIMITS))
+    if isinstance(found, Selected) and found.status.value == "supported":
+        return None
+    return _ABSENT if isinstance(found, Absent) else _UNSUPPORTED
+
+
+def _manual(reason: str) -> SetupStep:
+    return SetupStep.model_validate(
+        {
+            "id": FREECAD_MANUAL_STEP,
+            "title": "Install a supported FreeCAD yourself",
+            "reason": reason,
+            "kind": "manual",
+            "needs_freecad": False,
+            "state": "planned",
+        }
+    )

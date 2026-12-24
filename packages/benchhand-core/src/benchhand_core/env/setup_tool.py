@@ -37,6 +37,7 @@ from benchhand_core.env.setup import (
     CONSENT_MISSING,
     PLAN_CHANGED,
     SOURCE_FAILED,
+    PackageRead,
     Reported,
     SetupOutcome,
     SetupPlanner,
@@ -45,6 +46,7 @@ from benchhand_core.env.setup import (
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody, ToolReport
 from benchhand_core.middleware.build import RunInputs
+from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.record.finding import Severity
 
 __all__ = ["env_setup_body"]
@@ -69,7 +71,11 @@ def env_setup_body(inputs: RunInputs) -> ToolBody:
         if root is None:
             return _no_project()
         planner = SetupPlanner(
-            installed_sources(), inputs.home, call.report.open_input, _reporter(call.report)
+            installed_sources(),
+            inputs.home,
+            call.report.open_input,
+            _reporter(call.report),
+            _package_reader(call.report),
         )
         return _envelope(planner.call(root, arguments))
 
@@ -93,6 +99,21 @@ def _reporter(report: ToolReport) -> Reported:
                 report.unstampable = _GONE
 
     return reported
+
+
+def _package_reader(report: ToolReport) -> PackageRead:
+    """Report each file of the package a source read, such as the supported FreeCAD list, to ``report`` under the
+    ``package`` root with the bytes read (FR-058)."""
+
+    def read(path: str, data: bytes) -> None:
+        try:
+            report.pre_read_input(NamedRoot.package, path, data=data)
+        except InputOutsideRoots:
+            return  # kept as the report's refusal, so the call is left unstamped
+        except FileNotFoundError:
+            report.unstampable = "a file of the package setup read was removed after it was read"
+
+    return read
 
 
 def _no_project() -> Envelope:

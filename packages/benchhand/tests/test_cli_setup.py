@@ -29,6 +29,7 @@ from benchhand.cli.edge import Edge
 from benchhand_contracts.models.env.setup_schema import SetupStep
 from benchhand_core.env import setup_tool as env_tools
 from benchhand_core.env import steps as env_steps
+from benchhand_core.env.freecad_download import FreecadDownloadSource
 from benchhand_core.env.setup import FREECAD_DOWNLOAD_STEP, SetupContext, StepDone, StepOutcome, StepSource
 from benchhand_core.env.solvers import SOLVER_STEP, SolverSource
 from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource, SystemLibrariesSource
@@ -229,6 +230,37 @@ def test_no_terminal_without_yes_refuses_and_changes_nothing(
     [action] = envelope["next_actions"]
     assert (action["tool"], action["needs_user"], RETRY in action["reason"]) == ("env.setup", True, True)
     assert (source.ran, source.downloaded_bytes, snapshot(tmp_path)) == ([], 0, before)
+
+
+def test_setup_without_consent_downloads_0_bytes_with_the_real_download_step(
+    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """SC-004, FR-033: the real FreeCAD download source, over a transport that counts what it opens, plans the
+    download for a machine with no FreeCAD, and a run with no terminal and no ``--yes`` opens no connection."""
+    served: list[str] = []
+
+    def transport(url: str, deadline: float) -> Any:
+        served.append(url)
+        raise AssertionError("a call without consent must not open a connection")
+
+    machine = MachineHost(
+        system="linux",
+        machine="x86_64",
+        home=tmp_path / "home",
+        environ={"PATH": "/nonexistent"},
+        data_dir=tmp_path / "data",
+    )
+    download = FreecadDownloadSource(machine, transport=transport)
+    monkeypatch.setattr(env_tools, "installed_sources", lambda: (download,))
+    before = snapshot(tmp_path)
+
+    result = run(make_edge, ["setup", "--json"])
+
+    assert result.exit_code == 1
+    envelope = json.loads(result.stdout)
+    assert [finding["code"] for finding in envelope["findings"]] == ["setup.consent_missing"]
+    assert [step["id"] for step in envelope["payload"]["steps"]] == [FREECAD_DOWNLOAD_STEP]
+    assert (served, snapshot(tmp_path)) == ([], before)
 
 
 def test_no_terminal_without_yes_prints_the_plan_and_the_retry(

@@ -5,8 +5,9 @@
 """The setup planner (spec 009, B5): step sources, consent, step states and the plan digest (FR-032, FR-033,
 FR-035, FR-036, FR-038, FR-067; security S2).
 
-The sources here are doubles through the ``StepSource`` protocol: the Phase 3 sources are bead ``bhn-8cz7``'s and
-the FreeCAD download is ``bhn-unr7``'s. Each double's automatic step writes a marker file when it runs, so a test
+The sources here are doubles through the ``StepSource`` protocol: the Phase 3 sources are bead ``bhn-8cz7``'s, and
+the real FreeCAD download source, over spec 015's step, is run by ``test_setup_freecad_download.py`` (bead
+``bhn-unr7``). Each double's automatic step writes a marker file when it runs, so a test
 that compares the folder before and after a call sees any step that ran."""
 
 from __future__ import annotations

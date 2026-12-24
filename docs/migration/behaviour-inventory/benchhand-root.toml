@@ -33,6 +33,12 @@ bead = "M5.7g"
 reason = "benchhand setup [--yes] over env.setup and its two-call consent stay; the design/product.yaml it seeds with PyYAML moves off YAML"
 
 [[module]]
+path = "packages/benchhand/tests/test_setup_freecad_download.py"
+disposition = "port"
+bead = "bhn-unr7"
+reason = "the managed FreeCAD download inside setup stays: the real spec 015 step over a local transport, each failure isolated to its step"
+
+[[module]]
 path = "packages/benchhand/tests/test_flags.py"
 disposition = "port"
 bead = "M5.7g"
