@@ -43,6 +43,8 @@ DEFAULT_GRACE_SECONDS = 2.0  # TERM to KILL
 STOP_MARGIN_SECONDS = (
     5.0  # beyond the grace, for a stuck supervisor to end before it is killed, and again to reap it
 )
+KILL_SECONDS = STOP_MARGIN_SECONDS * 2
+"""The bound of a `kill()` given no budget: the supervisor's end, and the reap of a supervisor killed itself."""
 START_SECONDS = 30.0  # for the supervisor to report that the command started; past it the start fails
 START_POLL_SECONDS = 0.1  # one locked slice of the start wait: a concurrent close waits at most this long
 
@@ -287,7 +289,7 @@ class SupervisedProcess:
         a supervisor that has not ended within STOP_MARGIN_SECONDS is killed itself, and its anchor kills the group.
         `timeout`, when given, is the budget of the whole call, which each of its waits
         takes what is left of. Raises subprocess.TimeoutExpired when the supervisor outlives that. Idempotent."""
-        due = time.monotonic() + (STOP_MARGIN_SECONDS * 2 if timeout is None else timeout)
+        due = time.monotonic() + (KILL_SECONDS if timeout is None else timeout)
         try:
             return self._kill(due)
         finally:

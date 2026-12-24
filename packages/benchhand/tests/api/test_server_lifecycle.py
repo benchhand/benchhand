@@ -229,6 +229,10 @@ class Options:
     stderr: int | IO[bytes] = subprocess.DEVNULL
     block: str | None = None
     hold_cleanup: bool = False
+    launcher: Path = LAUNCHER
+    """The script that starts the server: ``lifecycle_launcher.py``, or one that wraps it."""
+    environ: tuple[tuple[str, str], ...] = ()
+    """Further variables of the server process's environment."""
 
 
 class Server:
@@ -242,9 +246,10 @@ class Server:
             environ |= {"BLOCK_TOOL": options.block, "BLOCK_MARK": str(self.mark)}
         if options.hold_cleanup:
             environ["BLOCK_CLEANUP"] = str(self.cleanup)
+        environ |= dict(options.environ)
         arguments = [arg for limit in options.limits for arg in ("--limit", limit)]
         self.process = subprocess.Popen(
-            [sys.executable, str(LAUNCHER), str(world.flags), *arguments],
+            [sys.executable, str(options.launcher), str(world.flags), *arguments],
             cwd=world.lamp,
             env=environ,
             stdin=subprocess.PIPE,

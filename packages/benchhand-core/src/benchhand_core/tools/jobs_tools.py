@@ -22,6 +22,9 @@ replay of a succeeded job its key started, checks, with
 of that job and the outputs the receipt names, and answers ``error`` with ``build.evidence_missing`` when it
 doesn't, so a journal row alone never reads as a built version.
 
+A call whose operation the job thread's queue refused at the first end signal, so it never ran, is ``refused`` with
+``jobs.shutting_down``, and its next action is the same call, once the server runs again.
+
 An id in neither memory nor the journal is an ``error`` with ``jobs.unknown_job``, and a job whose owner can't be
 checked from here an ``error`` with ``jobs.unverifiable``; every other refusal takes the status, finding and next
 actions the operation gives. A run with no job service, such as a command line call, answers each call with an ``error`` with
@@ -54,10 +57,17 @@ from benchhand_core.jobs import (
     job_status,
     start_kind_job,
 )
-from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE
+from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE, SHUTTING_DOWN
 from benchhand_core.kernel.build_evidence import build_evidence
 from benchhand_core.kernel.jobs import PARENT_KIND
-from benchhand_core.middleware import CallState, Envelope, JobServicePort, JobServiceUnavailable, ToolBody
+from benchhand_core.middleware import (
+    CallState,
+    Envelope,
+    JobServicePort,
+    JobServiceShuttingDown,
+    JobServiceUnavailable,
+    ToolBody,
+)
 from benchhand_core.record.finding import error
 
 __all__ = [
@@ -71,12 +81,25 @@ __all__ = [
 
 _RERUN = "the job was interrupted when its server stopped; make the call that started it again"
 _RESULT = "the job already finished; read its kept result"
+_SHUTTING_DOWN = "the server is shutting down, so the job operation didn't run"
+_AGAIN = "the call didn't run; start the server again and make it again"
 _NO_SERVICE = "this surface runs no job service, so no job can be started, followed or read"
 
 
 def _unavailable(tool: str) -> Envelope:
     finding = error(JOURNAL_UNAVAILABLE, tool, _NO_SERVICE, subject=tool)
     return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+
+
+def _shutting_down(call: CallState, tool: str) -> Envelope:
+    """``refused`` for an operation the job thread never took: nothing ran, so the same call is the next action."""
+    arguments = call.input.model_dump(mode="json", by_alias=True, exclude_unset=True)  # type: ignore[union-attr]
+    again = EnvelopeNextAction(tool=tool, arguments=arguments, reason=_AGAIN, needs_user=True)
+    finding = error(SHUTTING_DOWN, tool, _SHUTTING_DOWN, subject=tool)
+    parts = ResultParts(
+        status=EnvelopeStatus.refused, findings=[finding], reason=_SHUTTING_DOWN, next_actions=[again]
+    )
+    return build(parts)
 
 
 def refused_envelope(outcome: Refused) -> Envelope:
@@ -104,12 +127,18 @@ def uncredited_build(
     call: CallState, jobs: JobServicePort, handle: JobHandle, kept: JobResult | None
 ) -> Envelope | None:
     """The ``error`` of a succeeded build whose job directory doesn't hold its evidence, None for any other job and
-    for a build whose evidence holds. ``kept`` is the job's kept result when the caller read it already."""
+    for a build whose evidence holds. ``kept`` is the job's kept result when the caller read it already. A read of the
+    kept result that the job thread refused at shutdown is the ``refused`` of the call, which didn't run, never a
+    missing evidence."""
     if handle.kind != PARENT_KIND or handle.status is not JobStatus.succeeded:
         return None
     if kept is None:
         try:
             delivered = jobs.run(lambda service: job_result(service, handle.job_id))
+        except JobServiceShuttingDown:
+            if call.descriptor is None:
+                raise TypeError("a tool body runs only on a call of a known tool") from None
+            return _shutting_down(call, call.descriptor.name)
         except JobServiceUnavailable:
             delivered = None
         kept = delivered.payload if isinstance(delivered, Delivered) else None
@@ -137,9 +166,13 @@ def _handle(outcome: object, call: CallState, jobs: JobServicePort) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, next_actions=actions))
 
 
-def _on_service[T](tool: str, jobs: JobServicePort, operation: Callable[[JobService], T]) -> T | Envelope:
+def _on_service[T](
+    call: CallState, tool: str, jobs: JobServicePort, operation: Callable[[JobService], T]
+) -> T | Envelope:
     try:
         return jobs.run(operation)
+    except JobServiceShuttingDown:
+        return _shutting_down(call, tool)
     except JobServiceUnavailable:
         return _unavailable(tool)
 
@@ -151,7 +184,9 @@ def jobs_status_body(*, jobs: JobServicePort) -> ToolBody:
         arguments = call.input
         if not isinstance(arguments, JobStatusInput):
             raise TypeError("jobs.status runs only on its validated arguments")
-        outcome = _on_service("jobs.status", jobs, lambda service: job_status(service, arguments.job_id))
+        outcome = _on_service(
+            call, "jobs.status", jobs, lambda service: job_status(service, arguments.job_id)
+        )
         return outcome if isinstance(outcome, Envelope) else _handle(outcome, call, jobs)
 
     return body
@@ -164,7 +199,9 @@ def jobs_cancel_body(*, jobs: JobServicePort) -> ToolBody:
         arguments = call.input
         if not isinstance(arguments, JobCancelInput):
             raise TypeError("jobs.cancel runs only on its validated arguments")
-        outcome = _on_service("jobs.cancel", jobs, lambda service: cancel_job(service, arguments.job_id))
+        outcome = _on_service(
+            call, "jobs.cancel", jobs, lambda service: cancel_job(service, arguments.job_id)
+        )
         return outcome if isinstance(outcome, Envelope) else _handle(outcome, call, jobs)
 
     return body
@@ -177,7 +214,9 @@ def jobs_result_body(*, jobs: JobServicePort) -> ToolBody:
         arguments = call.input
         if not isinstance(arguments, JobResultInput):
             raise TypeError("jobs.result runs only on its validated arguments")
-        outcome = _on_service("jobs.result", jobs, lambda service: job_result(service, arguments.job_id))
+        outcome = _on_service(
+            call, "jobs.result", jobs, lambda service: job_result(service, arguments.job_id)
+        )
         if isinstance(outcome, Envelope):
             return outcome
         if not isinstance(outcome, Delivered):
@@ -200,7 +239,7 @@ def jobs_start_body(*, jobs: JobServicePort, kinds: JobKinds) -> ToolBody:
             raise TypeError("jobs.start runs only on its validated arguments")
         finaliser = call.job_finaliser()
         outcome = _on_service(
-            "jobs.start", jobs, lambda service: start_kind_job(service, kinds, request, finaliser)
+            call, "jobs.start", jobs, lambda service: start_kind_job(service, kinds, request, finaliser)
         )
         if isinstance(outcome, Envelope):
             return outcome

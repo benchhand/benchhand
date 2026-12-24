@@ -24,15 +24,19 @@ wrong in one way: ``assemble-coverage-fail`` and ``assemble-coverage-unknown``, 
 the file is replaced between the worker's result and the artifact list; ``assemble-short-bin``, a product GLB whose
 binary chunk runs past its end. It lists ``integer-parameters``, as a
 kernel provider built for protocol schema 2.9.0 does, except with the second argument ``outdated``, which lists
-none, as an older provider (bead bhn-ni4ib.43)."""
+none, as an older provider (bead bhn-ni4ib.43). With ``deaf``, its ``parts`` stage writes ``deaf.json`` in the
+request's ``outDir``, naming its pid and process group, and then ignores the protocol's cancel and never answers, so
+only the host's kill at the end of the cancel grace ends it (PR #1227 review r1)."""
 
 from __future__ import annotations
 
 import hashlib
 import io
 import json
+import os
 import struct
 import sys
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -146,12 +150,22 @@ def step_text(pn: str) -> bytes:
 _ROLES = (("step", "model/step"), ("glb", "model/gltf-binary"), ("features", "application/json"))
 
 
+def _deaf(out_dir: Path) -> None:
+    """Say where the request runs, by a rename so no reader sees half of it, then go on past any cancel."""
+    ready = out_dir / "deaf.json.tmp"
+    ready.write_text(json.dumps({"pid": os.getpid(), "group": os.getpgid(0)}))
+    ready.replace(out_dir / "deaf.json")
+    time.sleep(STALL_SECONDS)
+
+
 @provider.hook("kernel", "build")
 def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
     assert isinstance(params.input, dict)
     if params.input["stage"] == "assemble":
         return assemble(params.input, ctx)
     assert params.input["stage"] == "parts"
+    if WRONG == "deaf":
+        _deaf(Path(ctx.out_dir))
     rows, artifacts = [], []
     for part in params.input["parts"]:
         pn, outputs = part["pn"], part["outputs"]
