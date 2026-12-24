@@ -1,0 +1,184 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The benchhand-celcheck wheel's build hook (tools/celcheck/hatch_build.py; ADR-0020, bead bhn-mol-rk7c.6): one
+validated target gives the wheel's tag and Go's GOOS and GOARCH, every inherited Go setting is replaced, and only the
+Go that mise.toml pins builds it, with no VCS stamp. The hook runs against a stand-in `go` that records each call;
+the real build, its install and its run are `task celcheck-wheel`'s."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+import tomllib
+import types
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+HOOK = ROOT / "tools" / "celcheck" / "hatch_build.py"
+
+# A stand-in `go`: it records its argv and its Go environment, answers `go env GOVERSION` with STANDIN_GOVERSION and
+# writes the `-o` file of a build.
+STANDIN_GO = """\
+import json, os, pathlib, sys
+here = pathlib.Path(__file__).parent
+with (here / "go-calls").open("a") as log:
+    seen = {key: value for key, value in os.environ.items() if key.startswith(("GO", "CGO_"))}
+    log.write(json.dumps({"argv": sys.argv[1:], "env": seen}) + "\\n")
+if sys.argv[1:] == ["env", "GOVERSION"]:
+    print(os.environ["STANDIN_GOVERSION"])
+elif sys.argv[1] == "build":
+    pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"binary")
+"""
+
+
+class Interface:
+    """hatchling's BuildHookInterface, as far as the hook reads it: the workspace has no hatchling."""
+
+    def __init__(self, root: str, target_name: str) -> None:
+        self.root = root
+        self.target_name = target_name
+
+
+@pytest.fixture
+def hook(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """hatch_build.py, loaded the way hatchling loads it, against the stand-in interface."""
+    for name in (
+        "hatchling",
+        "hatchling.builders",
+        "hatchling.builders.hooks",
+        "hatchling.builders.hooks.plugin",
+    ):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    interface = types.ModuleType("hatchling.builders.hooks.plugin.interface")
+    interface.BuildHookInterface = Interface  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, interface.__name__, interface)
+    spec = importlib.util.spec_from_file_location("hatch_build", HOOK)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def go(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The stand-in `go`, alone on PATH, with the call log beside it."""
+    folder = tmp_path / "go-bin"
+    folder.mkdir()
+    (folder / "go").write_text(f"#!{sys.executable}\n{STANDIN_GO}", encoding="utf-8")
+    (folder / "go").chmod(0o755)
+    monkeypatch.setenv("PATH", str(folder))
+    return folder / "go-calls"
+
+
+def calls(log: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def build(hook: types.ModuleType, platform: str, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The hook's build data for a wheel on ``platform``."""
+    monkeypatch.setattr(hook.sysconfig, "get_platform", lambda: platform)
+    data: dict[str, Any] = {"shared_scripts": {}}
+    builder = hook.BuildToolHook(str(HOOK.parent), "wheel")
+    try:
+        builder.initialize("standard", data)
+    finally:
+        builder.finalize("standard", data, "")
+    return data
+
+
+def test_the_hook_builds_with_the_go_that_mise_pins(hook: types.ModuleType) -> None:
+    pinned = tomllib.loads((ROOT / "mise.toml").read_text(encoding="utf-8"))["tools"]["go"]
+    assert hook.GO_VERSION == pinned
+
+
+def test_an_inherited_goarch_never_picks_the_binary_under_the_wheels_tag(
+    hook: types.ModuleType, go: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An x86-64 host whose environment asks Go for arm64, a newer microarchitecture, a CGO build, VCS stamping and
+    # another user config file.
+    monkeypatch.setenv("STANDIN_GOVERSION", f"go{hook.GO_VERSION}")
+    for key in [key for key in os.environ if key.startswith(("GO", "CGO_"))]:
+        monkeypatch.delenv(key)
+    for key, value in {
+        "GOARCH": "arm64",
+        "GOOS": "darwin",
+        "GOAMD64": "v4",
+        "CGO_ENABLED": "1",
+        "GOFLAGS": "-buildvcs=true",
+        "GOENV": "/elsewhere/go.env",
+        "GOMODCACHE": "/cache/mod",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    data = build(hook, "linux-x86_64", monkeypatch)
+
+    assert data["tag"] == "py3-none-manylinux2014_x86_64"
+    assert data["pure_python"] is False
+    version, compile_ = calls(go)
+    assert version["argv"] == ["env", "GOVERSION"]
+    assert compile_["argv"][:3] == ["build", "-trimpath", "-buildvcs=false"]
+    for call in (version, compile_):
+        assert call["env"] == {
+            "GOOS": "linux",
+            "GOARCH": "amd64",
+            "CGO_ENABLED": "0",
+            "GOTOOLCHAIN": "local",
+            "GOENV": "off",
+            "GOMODCACHE": "/cache/mod",
+        }
+
+
+@pytest.mark.parametrize("found", ["go1.27.4", "go1.28.0", "devel go1.28-abc"])
+def test_a_go_other_than_the_pinned_one_builds_nothing(
+    hook: types.ModuleType, go: Path, monkeypatch: pytest.MonkeyPatch, found: str
+) -> None:
+    monkeypatch.setenv("STANDIN_GOVERSION", found)
+
+    with pytest.raises(hook.TargetError, match=f"go{hook.GO_VERSION}"):
+        build(hook, "linux-x86_64", monkeypatch)
+
+    assert [call["argv"][0] for call in calls(go)] == ["env"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "machine", "target"),
+    [
+        ("linux-x86_64", None, ("manylinux2014_x86_64", "linux", "amd64")),
+        ("linux-aarch64", None, ("manylinux2014_aarch64", "linux", "arm64")),
+        ("macosx-11.0-arm64", None, ("macosx_12_0_arm64", "darwin", "arm64")),
+        ("macosx-14.2-x86_64", None, ("macosx_14_2_x86_64", "darwin", "amd64")),
+        # A universal2 interpreter builds one architecture, the machine's, and the tag says which.
+        ("macosx-10.13-universal2", "arm64", ("macosx_12_0_arm64", "darwin", "arm64")),
+        ("macosx-10.13-universal2", "x86_64", ("macosx_12_0_x86_64", "darwin", "amd64")),
+    ],
+)
+def test_one_target_gives_the_wheels_tag_and_gos_target(
+    hook: types.ModuleType, platform: str, machine: str | None, target: tuple[str, str, str]
+) -> None:
+    assert tuple(hook.target(platform, machine)) == target
+
+
+@pytest.mark.parametrize(
+    ("platform", "machine"),
+    [
+        ("linux-armv7l", None),
+        ("linux-i686", None),
+        ("win-amd64", None),
+        ("macosx-11.0-ppc64", None),
+        ("macosx-10.13-universal2", "ppc"),
+        ("macosx-eleven-arm64", None),
+    ],
+)
+def test_a_platform_outside_the_supported_targets_is_refused(
+    hook: types.ModuleType, platform: str, machine: str | None
+) -> None:
+    with pytest.raises(hook.TargetError):
+        hook.target(platform, machine)

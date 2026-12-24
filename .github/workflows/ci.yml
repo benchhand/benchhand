@@ -114,6 +114,8 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
       heavy: ${{ steps.plan.outputs.heavy }}
+      # The runners of `celcheck-wheel`: Linux on every event, and macOS too outside a pull request and the queue.
+      celcheck-os: ${{ steps.plan.outputs.celcheck-os }}
     steps:
       # A pull request's checkout is the merge of its head into the base, so the diff between the merge commit and its
       # first parent lists the files the pull request changes. Two commits are enough; no other event reads them. The
@@ -168,6 +170,11 @@ jobs:
           # release candidate build and check every project before anything lands or ships, and release.yml checks the
           # files it uploads. A nightly run of an unchanged `main` would repeat the merge queue's check.
           if [ "$EVENT" = schedule ]; then package=false; else package=true; fi
+          # `celcheck-wheel` runs on every event, on Linux; macOS joins it outside pull requests and the merge queue.
+          case "$EVENT" in
+            pull_request | merge_group) celcheck_os='["ubuntu-latest"]' ;;
+            *) celcheck_os='["ubuntu-latest","macos-latest"]' ;;
+          esac
           if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
           echo "heavy tier: $heavy ($HEAVY_REASON)"
           # Only release-candidate.yml runs this workflow on a push: a tag push, through workflow_call.
@@ -176,7 +183,7 @@ jobs:
             exit 1
           fi
           groups=$(seq -s, 1 "$SPLITS")
-          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
+          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"celcheck-wheel":true,"provider-conformance":'"$heavy"'}'
           echo "$plan"
           {
             echo "plan=$plan"
@@ -184,6 +191,7 @@ jobs:
             echo "mode=$mode"
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
             echo "heavy=$heavy"
+            echo "celcheck-os=$celcheck_os"
           } >> "$GITHUB_OUTPUT"
 
   # The tests, side by side: the shards, with line coverage on a heavy-tier run and without it otherwise.
@@ -440,6 +448,36 @@ jobs:
         run: uv python install 3.12
       - name: Built wheels run outside the checkout
         run: task test-wheel
+
+  # The CEL compile tool's platform wheel (ADR-0020; spec 009, research R9; bead bhn-mol-rk7c.6): `task celcheck-wheel`
+  # builds `benchhand-celcheck`'s wheel and sdist from tools/celcheck/, checks what they ship with ci-workflows'
+  # package-contents scanner in block mode (the commit release.yml runs), installs the wheel with benchhand in a fresh
+  # environment with no Go on PATH, runs `benchhand rules compile` on a synthetic policy provider and a host load of a
+  # sample project, and compares every bundle with the repository build's (tools/celcheck/wheel_smoke.py). The project
+  # is build-only until Phase 7, so no tag build builds it and this job is the one that checks its archives. It builds
+  # into a scratch folder, uploads nothing and publishes nothing: publishing the wheel, and the same test in the
+  # container image, stay with distribution (Phase 7). Linux runs on every event, whatever a pull request changes;
+  # macOS, where the run isn't a pull request or a merge group (the plan's `celcheck-os`): macOS moves to nightly and
+  # release runs only (macos.yml), so the nightly run, a dispatch and a release candidate's run cover it.
+  celcheck-wheel:
+    name: celcheck-wheel (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['celcheck-wheel'] }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.celcheck-os) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
+      - name: The wheel builds, installs with benchhand and compiles a provider's and a project's lists
+        run: task celcheck-wheel
 
   # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001). The
   # providers with a real kernel run their own suites here too, each in its own environment: sheet-flatmat,
@@ -725,7 +763,7 @@ jobs:
   # and the gate accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared block
   # merges coverage.py data.
   check:
-    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, shards, wheels, provider-conformance, fuzz]
+    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, shards, wheels, celcheck-wheel, provider-conformance, fuzz]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

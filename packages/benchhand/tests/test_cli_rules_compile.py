@@ -151,14 +151,16 @@ def listed_policy(user_config: Path, folder: Path, kinds: str = "policy") -> Pat
     return folder
 
 
-def registered_policy(site: Path, package: str, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A distribution installed in ``site``, on ``sys.path``, whose package ``package`` registers a policy provider
-    under the ``benchhand.providers`` entry point, with its manifest in the package's folder."""
+def registered_policy(
+    site: Path, package: str, monkeypatch: pytest.MonkeyPatch, name: str = "acme-policy"
+) -> Path:
+    """A distribution installed in ``site``, on ``sys.path``, whose package ``package`` registers the policy provider
+    ``name`` under the ``benchhand.providers`` entry point, with its manifest in the package's folder."""
     info = site / f"{package}-1.0.dist-info"
     info.mkdir(parents=True)
     (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {package}\nVersion: 1.0\n")
-    (info / "entry_points.txt").write_text(f"[benchhand.providers]\nacme-policy = {package}:provider\n")
-    policy_manifest(site / package)
+    (info / "entry_points.txt").write_text(f"[benchhand.providers]\n{name} = {package}:provider\n")
+    policy_manifest(site / package, name=name)
     monkeypatch.syspath_prepend(str(site))
     return site / package
 
@@ -414,6 +416,122 @@ def test_a_provider_compile_whose_manifest_the_opener_names_by_a_drive_like_prof
     assert [finding["code"] for finding in envelope["findings"]][0] == "rules.compile.provider_unstampable"
     assert "the manifest of acme-policy under the package root" in envelope["findings"][0]["message"]
     assert envelope["payload"]["bundles"] == []
+
+
+def drive_like_provider(site: Path, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """In a wheel's layout, with ``benchhand_core`` the package root, a listed policy provider ``acme-policy`` that
+    lies under the packaged profiles at ``C:acme/``, with a list and an old bundle: the opener names its manifest
+    under the package root by a drive-like path, which the stamp can't carry."""
+    wheel(site, monkeypatch)
+    profiles = site / "benchhand_contracts" / "cel"
+    monkeypatch.setattr("benchhand.cli.edge.PACKAGED_PROFILES", profiles)
+    provider = listed_policy(user_config_dir, profiles / "C:acme")
+    listing(provider, "dispatch.cel.toml")
+    (provider / "dispatch.celbundle.json").write_text("an old bundle")
+    return provider
+
+
+def test_the_refusal_of_a_drive_like_manifest_path_names_the_leading_drive_like_prefix(
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+) -> None:
+    """The fix of ``rules.compile.provider_unstampable`` for ``C:acme/benchhand-provider.toml``, which has no
+    backslash, names the leading drive-like prefix as well as backslashes."""
+    site = tmp_path / "site-packages"
+    provider = drive_like_provider(site, user_config_dir, monkeypatch)
+
+    args = ["rules", "compile", str(provider), "--json"]
+    result = run(
+        make_edge, monkeypatch, args, cwd=tmp_path, provider=site, package_dir=site / "benchhand_core"
+    )
+
+    refusal = envelope_of(result)["findings"][0]
+    assert refusal["code"] == "rules.compile.provider_unstampable"
+    assert refusal["action"] == (
+        "Give each provider manifest and benchhand.toml, and the file a link to one leads to, a path with no"
+        " backslash and no leading drive-like prefix such as C:, then run the compile again."
+    )
+
+
+def test_a_normal_provider_compiles_beside_an_unrelated_provider_whose_manifest_the_stamp_cant_name(
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+) -> None:
+    """The listed policy provider at ``C:acme/`` has a manifest the stamp can't carry, but the compile of a separate,
+    normally laid out provider registered under another name is not its to refuse: only the folders that can
+    authorize the target are judged. The compile writes the normal provider's bundle, leaves the unrelated
+    provider's folder, its old bundle among it, byte for byte, and still reports every manifest discovery read."""
+    site = tmp_path / "site-packages"
+    unrelated = drive_like_provider(site, user_config_dir, monkeypatch)
+    normal = registered_policy(site, "otherpolicy", monkeypatch, name="other-policy")
+    listing(normal, "dispatch.cel.toml")
+    before = tree(unrelated)
+
+    args = ["rules", "compile", str(normal), "--json"]
+    result = run(
+        make_edge, monkeypatch, args, cwd=tmp_path, provider=site, package_dir=site / "benchhand_core"
+    )
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (0, "ok"), result.output
+    assert [b["bundle"] for b in envelope["payload"]["bundles"]] == ["dispatch.celbundle.json"]
+    assert [path.name for path in normal.glob("*.celbundle.json")] == ["dispatch.celbundle.json"]
+    assert tree(unrelated) == before
+    inputs = {(item.get("root"), item["path"]) for item in envelope["provenance"]["inputs"]}
+    assert ("provider", "otherpolicy/benchhand-provider.toml") in inputs
+
+
+@pytest.mark.usefixtures("selected")
+@pytest.mark.parametrize("requested", ["normal", "sibling"])
+def test_the_body_authorizes_by_exactly_the_folders_whose_authority_the_edge_judged(
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    user_config_dir: Path,
+    requested: str,
+) -> None:
+    """The edge resolves each policy provider's folder once, judges the authority of those that hold the target,
+    and gives the body exactly those folders, as resolved: never the unrelated ``C:acme/`` one it didn't judge, so a
+    folder replaced by a link later can't authorize a write. A sibling folder under the packaged profiles, held by
+    no provider, gets no folder and is refused, its old bundle untouched."""
+    site = tmp_path / "site-packages"
+    unrelated = drive_like_provider(site, user_config_dir, monkeypatch)
+    normal = registered_policy(site, "otherpolicy", monkeypatch, name="other-policy")
+    listing(normal, "dispatch.cel.toml")
+    sibling = unrelated.parent / "sibling"
+    listing(sibling, "dispatch.cel.toml")
+    (sibling / "dispatch.celbundle.json").write_text("an old bundle")
+    before = tree(sibling)
+    given: list[tuple[Path, ...]] = []
+    body_folders = rules_compile._provider_folders
+
+    def recorded(folders: Any, context: Any, project: Path | None) -> list[Path]:
+        given.append(tuple(folders))
+        return body_folders(folders, context, project)
+
+    monkeypatch.setattr(rules_compile, "_provider_folders", recorded)
+    root = normal if requested == "normal" else sibling
+
+    args = ["rules", "compile", str(root), "--json"]
+    result = run(
+        make_edge, monkeypatch, args, cwd=tmp_path, provider=site, package_dir=site / "benchhand_core"
+    )
+
+    envelope = envelope_of(result)
+    if requested == "normal":
+        assert given == [(normal.resolve(),)]
+        assert envelope["status"] == "ok", result.output
+    else:
+        assert given == [()]
+        assert envelope["findings"][0]["code"] == "rules.compile.not_policy_provider"
+        assert envelope["payload"]["bundles"] == []
+        assert tree(sibling) == before
 
 
 def test_the_package_root_of_an_installed_wheel_is_benchhand_core_not_site_packages(

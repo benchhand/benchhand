@@ -19,7 +19,8 @@ providers and the packaged CEL profiles, and ``provider`` the provider package f
 site-packages folder itself nor a package beside a provider's (spec 002, FR-046), so neither authorizes a write.
 Only ``PACKAGED_RULES`` and the folder of a policy provider the host discovered do: one whose manifest declares the
 ``policy`` kind, listed in the user's settings or registered by an entry point, found by ``policy_folders``, the
-edge's discovery. The body asks for them first, before it resolves the root, and the edge answers by its one
+edge's discovery. The body asks for them first, once it has resolved the root and before it judges anything, and
+gets the folders that can authorize that root, each resolved once by the edge; the edge answers by its one
 classification of the call (``needs_provider_authority``), the one that gave the call its ``provider`` root: a call
 that needs a provider's authority gets the folders once what the discovery read is reported, whatever the root
 resolves to by then, and any other gets none and runs no discovery, so a root that resolves into a provider's folder
@@ -138,13 +139,17 @@ _PROVIDER_ACTION = (
     "Give the folder of a policy provider: one an installed package registers under the benchhand.providers entry"
     " point, or one providers.manifests lists in the user's benchhand.toml, whose manifest declares the policy kind."
 )
-PolicyFolders = Callable[[CallState], Sequence[Path] | Finding]
-"""The folders of the policy providers the host discovered for a call (``discovery.policy_folders``), once each file
+PolicyFolders = Callable[[CallState, Path | None], Sequence[Path] | Finding]
+"""The folders of the policy providers the host discovered for a call (the edge's discovery), once each file
 the discovery read is reported to the call, or the finding that refuses the call when one can't be. The body asks it
-once, first; the edge answers by its classification of the call, and gives none, discovering nothing, for a call that
-needs no provider's authority."""
-_Folders = Callable[[], Sequence[Path] | Finding]
-"""``PolicyFolders`` asked for the one call that runs."""
+once, first, with the root it was given resolved (``None`` when it can't be resolved); the edge answers by its
+classification of the call, and gives none, discovering nothing, for a call that needs no provider's authority. It
+reports every file the discovery read, but judges the authority of only the folders that can authorize the resolved
+target, so an unrelated provider whose manifest the stamp can't name refuses no other provider's compile, and gives
+exactly those folders, each resolved once: the body uses them as given and never resolves one again, so the folders
+that authorize the write are the ones whose authority was judged."""
+_Folders = Callable[[Path | None], Sequence[Path] | Finding]
+"""``PolicyFolders`` asked for the one call that runs, given the call's resolved target."""
 _Profiles = dict[str, ScopeProfile]
 """Each rule-list scope's profile as the run read it through the call's report, which its lists compile against."""
 _UNREPORTED_ACTION = (
@@ -152,8 +157,8 @@ _UNREPORTED_ACTION = (
     " installed packages, then run the compile again."
 )
 _UNSTAMPABLE_ACTION = (
-    "Give each provider manifest and benchhand.toml, and the file a link to one leads to, a path without a"
-    " backslash, then run the compile again."
+    "Give each provider manifest and benchhand.toml, and the file a link to one leads to, a path with no"
+    " backslash and no leading drive-like prefix such as C:, then run the compile again."
 )
 _MANIFEST_ACTION = "Run the compile with the package root that holds benchhand's profile manifests."
 _LIST_UNSTAMPABLE_ACTION = (
@@ -176,8 +181,8 @@ def rules_compile_body(policy_folders: PolicyFolders | None = None, *, old_layou
         if not isinstance(arguments, RulesCompileInput):
             raise TypeError("rules.compile runs only on its validated arguments")
 
-        def folders() -> Sequence[Path] | Finding:
-            return () if policy_folders is None else policy_folders(call)
+        def folders(target: Path | None) -> Sequence[Path] | Finding:
+            return () if policy_folders is None else policy_folders(call, target)
 
         return run_rules_compile(arguments.root, call.context, call.report, folders, old_layout=old_layout)
 
@@ -204,7 +209,7 @@ def run_rules_compile(
     root: str,
     context: CallContext,
     report: ToolReport,
-    policy_folders: _Folders = tuple,
+    policy_folders: _Folders = lambda _target: (),
     *,
     old_layout: bool = False,
 ) -> Envelope:
@@ -259,12 +264,13 @@ def _target(root: str, context: CallContext, policy_folders: _Folders) -> _Targe
         return _invalid(
             "a package or provider folder of the call no longer resolves to the folder it was given"
         )
-    # asked before the root is resolved: the edge's one classification decides the discovery, and reports one that ran
-    found = policy_folders()
-    if isinstance(found, Finding):
-        return found
     project = _resolved(context.project_root)
     directory = _directory(root, project)
+    # asked before anything else is judged: the edge's one classification decides the discovery, and reports one that
+    # ran. The resolved root says which providers' authority matters; a root that doesn't resolve names none.
+    found = policy_folders(None if isinstance(directory, Finding) else directory)
+    if isinstance(found, Finding):
+        return found
     if isinstance(directory, Finding):
         return directory
     target = _origin(directory, project, context, found)
@@ -349,16 +355,15 @@ def _call_roots(context: CallContext, project: Path | None) -> tuple[Path, ...]:
 
 
 def _provider_folders(folders: Sequence[Path], context: CallContext, project: Path | None) -> list[Path]:
-    """The policy providers' folders, resolved, less each that holds a root of the call: such a folder would
-    authorize every folder of that root. A provider package folder of the ``provider`` root counts as held only
-    from above, so a registered policy provider's own package, whose manifest is at its top, still authorizes it."""
+    """The policy providers' folders, as ``PolicyFolders`` gave them (resolved once, by the edge, and never again
+    here), less each that holds a root of the call: such a folder would authorize every folder of that root. A
+    provider package folder of the ``provider`` root counts as held only from above, so a registered policy
+    provider's own package, whose manifest is at its top, still authorizes it."""
     roots = _call_roots(context, project)
-    resolved = (_resolved(folder) for folder in folders)
     return [
         folder
-        for folder in resolved
-        if folder is not None
-        and not any(root.is_relative_to(folder) for root in roots)
+        for folder in folders
+        if not any(root.is_relative_to(folder) for root in roots)
         and not any(
             package != folder and package.is_relative_to(folder) for package in context.provider_roots
         )

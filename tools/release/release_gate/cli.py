@@ -165,7 +165,8 @@ def _check_pypi(args: argparse.Namespace) -> int:
 
 
 def _pypi_inventory(args: argparse.Namespace) -> int:
-    """Print `<project> <kind> <folder>` for each PyPI project: kind workspace, own or none."""
+    """Print `<project> <kind> <folder>` for each PyPI project: kind workspace, own, build-only or
+    none. The tag builds build the `own` ones from their folders."""
     for source in pypi.inventory(args.root):
         print(f"{source.project} {source.kind} {source.folder.as_posix()}")
     return 0
