@@ -15,8 +15,9 @@ The rules are ``record/rules/assembly_steps.py``'s: ``sequence`` and ``check_ord
 - **The inventory** is one occurrence per expanded part instance, as ``kernel/scene.py`` expands the assembly,
   each named ``@`` and its id, and a part number names the one occurrence that places it. An occurrence belongs to
   the subassembly its ``parent`` names, so a ``bench`` unit owns that subassembly's occurrences.
-- **The facts** are the scene's effective roles, the ``existing`` parts, each joint's child (by instance path; a
-  child that names no instance is known to name none, so a unit-joining step that verifies it fails), and the ends of
+- **The facts** are the scene's effective roles, the ``existing`` parts, each joint's child (by instance path,
+  once both ends resolve; a joint whose parent or child names no instance is dangling, so a unit-joining step that
+  verifies it fails), and the ends of
   each interface of ``interfaces.toml`` (an occurrence id or a part number). An end is read only once it is a
   string: one that isn't, a schema failure the save still records, names nothing, so the interface's ends are
   unresolved.
@@ -268,14 +269,16 @@ def _inventory(model: AssemblyFile, built: Built, project: LoadedProject) -> Inv
 def _facts(
     model: AssemblyFile, built: Built, parts: Mapping[str, PartFile], project: LoadedProject
 ) -> BuildFacts:
-    """The roles, existing parts, joint children and interface ends, by occurrence id."""
+    """The roles, existing parts, joint children and interface ends, by occurrence id. A joint is credited only once
+    both its ends name an instance: one whose parent or child names none is dangling."""
     instances = {_occurrence(each.path): each for each in built.instances}
     by_path = {each.path: key for key, each in instances.items()}
     existing = frozenset(
         key for key, each in instances.items() if parts[each.pn].supply is PartSupply.existing
     )
     joints = model.joint or {}
-    children = {ident: by_path[joint.child] for ident, joint in joints.items() if joint.child in by_path}
+    joined = {ident: joint for ident, joint in joints.items() if {joint.parent, joint.child} <= by_path.keys()}
+    children = {ident: by_path[joint.child] for ident, joint in joined.items()}
     return BuildFacts(
         frozenset(model.subassembly or {}),
         {key: Role(each.role.value) for key, each in instances.items()},
@@ -284,7 +287,7 @@ def _facts(
         frozenset(joints),
         _interface_ends(project, instances.keys(), {each.pn for each in instances.values()}),
         {key: each.pn for key, each in instances.items()},
-        frozenset(joints.keys() - children.keys()),
+        dangling_joints=frozenset(joints.keys() - children.keys()),
     )
 
 

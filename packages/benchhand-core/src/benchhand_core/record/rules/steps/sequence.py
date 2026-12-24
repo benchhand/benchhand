@@ -429,10 +429,10 @@ class BuildFacts:
     interface_ends: Mapping[str, InterfaceEnds] | None = None
     # Each placed occurrence -> its part number, which a part number end of an interface names (FR-016).
     part_numbers: Mapping[str, str] = field(default_factory=dict)
-    # The joints whose child is known to name no occurrence: a unit-joining step that verifies one shows no part end
-    # (FR-024). A record leaves it empty, as its joints check blocks such a joint; a project's TOML has no such
-    # backstop, so its order check names them.
-    childless_joints: frozenset[str] = frozenset()
+    # The joints with an end, parent or child, known to name no occurrence: a unit-joining step that verifies one
+    # shows no joint between placed parts (FR-024). A record leaves it empty, as its joints check blocks such a
+    # joint; a project's TOML has no such backstop, so its order check names them.
+    dangling_joints: frozenset[str] = frozenset()
 
     def at_interface_end(self, ends: InterfaceEnds, occurrence: str) -> bool:
         """Whether `occurrence` is at one of the ends: an `@` end resolves to it, or a part number end is its PN."""

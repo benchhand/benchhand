@@ -39,7 +39,7 @@ CODES: Mapping[str, str] = {
     "assembly.predecessor_unknown": "a step names a predecessor that is no operation",
     "assembly.retained_by_not_joining": "retained_by names a step that isn't a later joining step of the place's build",
     "assembly.retained_by_unknown": "retained_by names a step that isn't in the assembly",
-    "assembly.retained_part_absent": "a place step's retaining step comes once the placed part is no longer in place",
+    "assembly.retained_part_absent": "a place step's retaining step comes once a step has removed the part it placed",
     "assembly.role_conflict": "an existing part has the role product or kit",
     "assembly.step_reference": "a step's references can't be resolved against the inventory",
     "assembly.sub_build_base_absent": "a step installs a unit whose base occurrence isn't in place in its sub-build",

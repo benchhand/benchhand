@@ -99,8 +99,8 @@ VALIDATE_TEXT = types.MappingProxyType(
             "name a joining step of the same build that comes later, and before the build's unit is installed",
         ),
         RETAINED_PART_ABSENT: (
-            "a retained_by id of the place step names a step that comes once the placed part is no longer in place",
-            "name a joining step that comes while the placed part is still in place",
+            "a retained_by id of the place step names a step that comes once a step has removed the part it placed",
+            "name a joining step that comes while the placed part is still in place, before any step removes it",
         ),
         PLACE_INTERFACE_END: (
             "the interface the place step cites doesn't have the placed part at either end",

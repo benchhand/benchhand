@@ -101,14 +101,11 @@ def _reached(step: StepState, context: _Context) -> tuple[str | None, ...]:
 
 
 def _enclosed(step: StepState, context: _Context) -> list[str]:
-    """What the step reaches that an earlier step of its build encloses; a close may close into its own receiver.
-    A unit's members count from the receiving build's closures (#334 test_a_main_closure_before_the_unit_install)."""
-    op = step.operation
-    return [
-        ref
-        for ref in _reached(step, context)
-        if ref is not None and ref in step.closed and not (op.kind == "close" and ref == step.into)
-    ]
+    """What the step reaches that an earlier step of its build encloses, its receiver too: no later step reaches a
+    part a step's `closes` lists (assembly.tsp `closes`), whichever kind encloses it, and a close's own `closes`
+    take effect only after it. A unit's members count from the receiving build's closures (#334
+    test_a_main_closure_before_the_unit_install)."""
+    return [ref for ref in _reached(step, context) if ref is not None and ref in step.closed]
 
 
 def _closed_problems(step: StepState, enclosed: list[str]) -> list[Problem]:

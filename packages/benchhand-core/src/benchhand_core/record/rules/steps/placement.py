@@ -30,7 +30,7 @@ from benchhand_core.record.rules.steps.model import (
 )
 from benchhand_core.record.rules.steps.normalize import normalize
 from benchhand_core.record.rules.steps.sequence import BuildFacts, sequence
-from benchhand_core.record.rules.steps.step_rules import _retains
+from benchhand_core.record.rules.steps.step_rules import accepts_retainer
 
 # --------------------------------------------------------------------------- declared interference (FR-030)
 
@@ -119,7 +119,7 @@ def _placement(step: StepState, context: _Context, state: AssemblyState) -> Plac
     accepted = tuple(
         ident
         for ident in ids
-        if (retainer := context.steps_by_id.get(ident)) is not None and _retains(step, retainer, context)
+        if (retainer := context.steps_by_id.get(ident)) is not None and accepts_retainer(step, retainer, context)
     )
     held = unit_base(state, step.part) if op.names_unit else step.part
     facts = context.facts

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from typing import Any, Literal
 
 from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
@@ -253,7 +254,7 @@ def _retains(step: StepState, retainer: StepState, context: _Context) -> bool:
 
 def _place_retainers(step: StepState, context: _Context) -> list[Problem]:
     """FR-018: one problem per `retained_by` id that names no step, a step that can't retain the place, or one that
-    comes once the placed part is no longer in place."""
+    comes once a step has removed what the place put in place, even when it is put back (`accepts_retainer`)."""
     ids = step.operation.retained_by
     found = (_retainer_problem(step, ident, context) for ident in (ids if isinstance(ids, tuple) else ()))
     return [problem for problem in found if problem is not None]
@@ -276,20 +277,34 @@ def _retainer_problem(step: StepState, ident: str, context: _Context) -> Problem
             "the named step doesn't hold the placed part, so it can shift or fall out",
             "name a joining step of the same build that comes later, and before the build's unit is installed",
         )
-    if _retained_absent(step, retainer, context):
+    if _retained_lost(step, retainer, context):
         return Problem(
             RETAINED_PART_ABSENT,
-            f"retained_by names {ident}, which comes once the placed part is no longer in place",
-            "the retaining step holds nothing of the placed part, so nothing is shown to hold it",
-            "name a joining step that comes while the placed part is still in place",
+            f"retained_by names {ident}, which comes once the part this step placed is no longer in place",
+            "the retaining step holds nothing of what this step placed, so nothing is shown to hold it",
+            "name a joining step that comes while the placed part is still in place, before any step removes it",
         )
     return None
 
 
-def _retained_absent(step: StepState, retainer: StepState, context: _Context) -> bool:
-    """Whether the placed part, a unit's base for a unit, is out of the place's build just before its retainer."""
+def _retained_lost(step: StepState, retainer: StepState, context: _Context) -> bool:
+    """Whether the placement `step` made, of its part or a unit's base for a unit, is gone by its retainer: the part
+    is out of the place's build just before the retainer, or a step of that build took it out in between. A part put
+    back in between is another placement, which the retainer may hold, never this one."""
     placed = unit_base(context.state, step.part) if step.operation.names_unit else step.part
-    return placed is not None and placed not in retainer.present
+    if placed is None:
+        return False
+    if placed not in retainer.present:
+        return True
+    removed = context.removals.get((step.build, placed), ())
+    after = bisect_right(removed, step.operation.index)
+    return after < len(removed) and removed[after] < retainer.operation.index
+
+
+def accepts_retainer(step: StepState, retainer: StepState, context: _Context) -> bool:
+    """FR-018: whether `retainer` holds the placement `step` made: a later joining step of its build, before its
+    unit's install, while that placement is still in place."""
+    return _retains(step, retainer, context) and not _retained_lost(step, retainer, context)
 
 
 def _interface_end(

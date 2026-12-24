@@ -304,6 +304,18 @@ def test_a_joining_step_that_closes_a_part_blocks_a_later_step_that_reaches_it(t
     assert codes(results["fasten-cover"]) == ["assembly.closed_before_install"]
 
 
+def test_a_close_into_a_receiver_a_joining_step_enclosed_fails(tmp_path: Path) -> None:
+    """No later step reaches a part a step's ``closes`` lists (assembly.tsp ``closes``), its receiver included: once
+    the seated bearing closes the housing, the cover can't be closed into it. Its twin, the housing left open, passes
+    the cover."""
+    placed = {"occurrences": {ident: {"pn": PARTS[ident]} for ident in ("housing", "bearing", "cover")}}
+    closed = order(project(tmp_path / "closed", steps({**SEAT, "closes": ["TST-0101"]}, COVER), placed))
+    assert findings(closed["fit-cover"]) == [("fail", "assembly.closed_before_install", "fit-cover")]
+    assert closed["seat-bearing"].status.value == "pass"
+    open_ = order(project(tmp_path / "open", steps(SEAT, COVER), placed))
+    assert open_["fit-cover"].status.value == "pass"
+
+
 def test_a_joining_step_that_closes_a_part_not_in_place_fails(tmp_path: Path) -> None:
     """The enclosed part must be in place, whichever kind encloses it: the cover is fitted, then taken off, and the
     bracket then claims to close it."""
@@ -332,6 +344,15 @@ def test_a_place_whose_retainer_comes_once_the_part_is_removed_fails(tmp_path: P
     assert findings(removed) == [("fail", "assembly.retained_part_absent", "place-bearing")]
     held = order(project(tmp_path / "held", steps(PLACE, BRACKET, PULL), THREE))["place-bearing"]
     assert held.status.value == "pass"
+
+
+def test_a_retainer_holds_only_the_placement_that_survives_until_it(tmp_path: Path) -> None:
+    """The bearing is placed, pulled and placed again, then the bracket both places name is joined: it holds the
+    second placement only, so the first fails though the bearing is back in place by then."""
+    again = {**PLACE, "id": "place-bearing-again"}
+    results = order(project(tmp_path, steps(PLACE, PULL, again, BRACKET), THREE))
+    assert findings(results["place-bearing"]) == [("fail", "assembly.retained_part_absent", "place-bearing")]
+    assert results["place-bearing-again"].status.value == "pass"
 
 
 def test_a_place_whose_interface_ends_both_name_another_part_fails(tmp_path: Path) -> None:
@@ -446,6 +467,16 @@ def test_a_unit_joined_through_a_joint_whose_child_names_no_occurrence_fails(tmp
     assert findings(results["mount-unit"]) == [("fail", "assembly.sub_build_joint_end", "mount-unit")]
     twin = order(project(tmp_path / "twin", steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT), UNIT))
     assert twin["mount-unit"].status.value == "pass"
+
+
+def test_a_unit_joined_through_a_joint_whose_parent_names_no_occurrence_fails(tmp_path: Path) -> None:
+    """A joint is between two instance paths (assembly.tsp ``ProjectJoint``): j-1's child is the unit's base, but
+    its parent names no instance, so the joint mount-unit verifies joins nothing known, a definite failure. The
+    fixture as it stands passes, in test_a_unit_joined_through_a_joint_whose_child_names_no_occurrence_fails."""
+    dangling = copy.deepcopy(UNIT)
+    dangling["tables"]["joint"]["j-1"]["parent"] = "missing-housing"
+    results = order(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT), dangling))
+    assert findings(results["mount-unit"]) == [("fail", "assembly.sub_build_joint_end", "mount-unit")]
 
 
 def test_a_hold_whose_duration_is_open_leaves_its_step_undecided(tmp_path: Path) -> None:
