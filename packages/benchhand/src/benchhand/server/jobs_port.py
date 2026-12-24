@@ -122,20 +122,25 @@ class SessionHosts:
 @dataclass
 class ChainBuilds:
     """``QueuedBuilds`` over the edge's chain, which the edge sets once the chain is built and lists
-    ``model.build``; with none, nothing is dispatched."""
+    ``model.build``; with none, nothing is dispatched. ``roots_of`` gives the ``provider`` root's folders of a call
+    on a project, the edge's ``provider_roots_of``: each queued build gets those of the project it builds, so the
+    first build after a ``project.open`` that bound the session finds a provider installed outside the
+    user-config and package roots (PR #1158 delta review, P2)."""
 
     chain: Chain | None = None
+    roots_of: Callable[[Path], tuple[Path, ...]] | None = None
 
     def dispatch(self, context: CallContext, root: Path, versions: Sequence[str]) -> None:
-        chain = self.chain
-        if chain is None:
+        chain, roots_of = self.chain, self.roots_of
+        if chain is None or roots_of is None:
             return
+        provider_roots = roots_of(root)
         for version in versions:
             arguments: dict[str, Any] = {
                 "version": version,
                 "idempotency_key": f"{BUILD_KEY_PREFIX}{version}",
             }
-            call = replace(context, call_id=uuid.uuid4().hex, project_root=root)
+            call = replace(context, call_id=uuid.uuid4().hex, project_root=root, provider_roots=provider_roots)
             try:
                 chain.call(BUILD_TOOL, json.dumps(arguments).encode(), call)
             except Exception as failure:  # noqa: BLE001 - a build that can't start stays queued for the next open
