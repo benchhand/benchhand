@@ -38,7 +38,8 @@ GATED = (
 )
 # Planned only outside pull requests, or on a pull request that changes the files it depends on.
 FULL_ONLY = {"shards", "wheels"}
-# Planned only on a pull request that changes their inputs (bead bhn-6e8x6); the diff-less runs here change none.
+# Planned only on a pull request or merge group that changes their inputs (beads bhn-6e8x6, bhn-s0qhw); the runs here
+# change none of them.
 PR_INPUTS_ONLY = {"verapdf", "kernel-lock"}
 # Planned on every event but the nightly one: the merge queue and a release candidate's run have checked it already.
 NOT_NIGHTLY = {"package-contents"}
@@ -85,16 +86,8 @@ def merge_commit(tmp_path: Path, changed: tuple[str, ...], renamed: tuple[tuple[
     return repo
 
 
-def run_plan_step(
-    tmp_path: Path,
-    event: str,
-    heavy: str,
-    changed: tuple[str, ...] = (),
-    renamed: tuple[tuple[str, str], ...] = (),
-) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run the `changes` plan step the way a runner does for `event`, with the shared plan's `heavy` output.
-    A pull request's checkout is the merge commit of `changed` and `renamed` into the base; no other event has a
-    checkout, so it runs in an empty directory."""
+def plan_env(tmp_path: Path, event: str, heavy: str) -> tuple[dict[str, str], Path]:
+    """The environment a runner gives the `changes` plan step for `event`, and the file its outputs go to."""
     step = plan_step()
     output = tmp_path / f"github-output-{event}-{heavy or 'empty'}"
     output.write_text("", encoding="utf-8")
@@ -111,20 +104,46 @@ def run_plan_step(
         "GITHUB_OUTPUT": str(output),
         "RUNNER_TEMP": str(tmp_path),
     }
-    if event == "pull_request":
-        cwd = merge_commit(tmp_path, changed, renamed)
-    else:
-        cwd = tmp_path / f"empty-{event}"
-        cwd.mkdir(exist_ok=True)
-    completed = subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", step["run"]],
+    return env, output
+
+
+def execute_plan_step(cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", plan_step()["run"]],
         env=env,
         cwd=cwd,
         capture_output=True,
         text=True,
         check=False,
     )
-    return completed, output
+
+
+def first_parent(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD^1"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def run_plan_step(
+    tmp_path: Path,
+    event: str,
+    heavy: str,
+    changed: tuple[str, ...] = (),
+    renamed: tuple[tuple[str, str], ...] = (),
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the `changes` plan step the way a runner does for `event`, with the shared plan's `heavy` output.
+    A pull request's checkout is the merge commit of `changed` and `renamed` into the base, and a merge group's is
+    the same commit with its first parent as the group's base; no other event has a checkout, so it runs in an
+    empty directory."""
+    env, output = plan_env(tmp_path, event, heavy)
+    if event in ("pull_request", "merge_group"):
+        cwd = merge_commit(tmp_path, changed, renamed)
+        if event == "merge_group":
+            env["BASE_SHA"] = first_parent(cwd)
+    else:
+        cwd = tmp_path / f"empty-{event}"
+        cwd.mkdir(exist_ok=True)
+    return execute_plan_step(cwd, env), output
 
 
 def run_plan(
@@ -137,6 +156,10 @@ def run_plan(
     """Run the `changes` plan step and return its step outputs."""
     completed, output = run_plan_step(tmp_path, event, heavy, changed, renamed)
     assert completed.returncode == 0, completed.stdout + completed.stderr
+    return read_outputs(output)
+
+
+def read_outputs(output: Path) -> dict[str, str]:
     return dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
 
 
@@ -199,6 +222,7 @@ BOTH = (True, True)
 NEITHER = (False, False)
 
 
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
 @pytest.mark.parametrize(
     ("changed", "planned"),
     [
@@ -242,14 +266,15 @@ NEITHER = (False, False)
         (("providers/kernel/uv.lock",), NEITHER),
     ],
 )
-def test_a_pull_request_plans_verapdf_and_kernel_lock_for_the_files_each_depends_on(
-    tmp_path: Path, changed: tuple[str, ...], planned: tuple[bool, bool]
+def test_a_pull_request_or_merge_group_plans_verapdf_and_kernel_lock_for_the_files_each_depends_on(
+    tmp_path: Path, event: str, changed: tuple[str, ...], planned: tuple[bool, bool]
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
+    plan = json.loads(run_plan(tmp_path, event, changed=changed)["plan"])
 
     assert (plan["verapdf"], plan["kernel-lock"]) == planned
 
 
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
 @pytest.mark.parametrize(
     ("renamed", "planned"),
     [
@@ -259,15 +284,30 @@ def test_a_pull_request_plans_verapdf_and_kernel_lock_for_the_files_each_depends
         (("uv.lock", "uv.lock.old"), BOTH),
     ],
 )
-def test_a_pull_request_that_renames_an_input_away_plans_the_job_that_depends_on_it(
-    tmp_path: Path, renamed: tuple[str, str], planned: tuple[bool, bool]
+def test_a_pull_request_or_merge_group_that_renames_an_input_away_plans_the_job_that_depends_on_it(
+    tmp_path: Path, event: str, renamed: tuple[str, str], planned: tuple[bool, bool]
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, "pull_request", renamed=(renamed,))["plan"])
+    plan = json.loads(run_plan(tmp_path, event, renamed=(renamed,))["plan"])
 
     assert (plan["verapdf"], plan["kernel-lock"]) == planned
 
 
-@pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize(
+    "base_sha", ["", "0123456789abcdef0123456789abcdef01234567"], ids=["none", "unknown"]
+)
+def test_a_merge_group_whose_diff_cannot_be_listed_plans_verapdf_and_kernel_lock(
+    tmp_path: Path, base_sha: str
+) -> None:
+    env, output = plan_env(tmp_path, "merge_group", "false")
+    env["BASE_SHA"] = base_sha
+    completed = execute_plan_step(merge_commit(tmp_path, ("docs/a.md",)), env)
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    plan = json.loads(read_outputs(output)["plan"])
+    assert (plan["verapdf"], plan["kernel-lock"]) == BOTH
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
 def test_no_other_event_plans_verapdf_or_kernel_lock_even_for_their_inputs(
     tmp_path: Path, event: str
 ) -> None:

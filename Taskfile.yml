@@ -682,8 +682,9 @@ tasks:
       - |
         home=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-verapdf.XXXXXX")
         trap 'rm -rf "$home"' EXIT
-        uv run --locked python tools/ci/install_verapdf.py "$home"
-        VERAPDF_HOME="$home" uv run --locked pytest -m verapdf --timeout=0 -rf -p no:cacheprovider -o addopts="-q -p benchhand_pytest_env" packages/benchhand-core/tests/drawing/test_verapdf.py
+        run="uv run --locked --package benchhand-core --no-dev --group verapdf"
+        $run python tools/ci/install_verapdf.py "$home"
+        VERAPDF_HOME="$home" $run pytest -m verapdf --timeout=0 -rf -p no:cacheprovider -o addopts="-q -p benchhand_pytest_env" packages/benchhand-core/tests/drawing/test_verapdf.py
 
   # The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
   # serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.

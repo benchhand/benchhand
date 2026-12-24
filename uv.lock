@@ -309,6 +309,10 @@ dev = [
     { name = "tzdata" },
     { name = "vulture" },
 ]
+verapdf = [
+    { name = "pytest" },
+    { name = "pytest-timeout" },
+]
 
 [package.metadata]
 
@@ -336,6 +340,10 @@ dev = [
     { name = "ruff", specifier = ">=0.15" },
     { name = "tzdata", specifier = "==2025.2" },
     { name = "vulture", specifier = "==2.16" },
+]
+verapdf = [
+    { name = "pytest", specifier = ">=8.3" },
+    { name = "pytest-timeout", specifier = "==2.4.0" },
 ]
 
 [[package]]
