@@ -57,6 +57,7 @@ jobs:
       mode: ${{ github.event_name == 'push' && 'release' || 'pr' }}
       root: packages/benchhand-core
       timeout-minutes: ${{ github.event_name == 'push' && 180 || 45 }}
-      # go and buf are in `tools` because the core's CEL tests build the compile tool and the rule scopes with them, and
-      # under CI they fail, not skip, when a tool is missing (tests/cel/conftest.py, tests/rules/conftest.py).
-      setup: '{"tools":"uv go buf","install-dirs":["."],"install-args":"--all-packages"}'
+      # go, buf and task are in `tools` because the core's CEL tests build the compile tool and the rule scopes with them
+      # and run `task cel-bundles-check`, and under CI they fail, not skip, when a tool is missing (tests/cel/conftest.py,
+      # tests/rules/conftest.py, tests/cel/test_shipped_rule_lists.py).
+      setup: '{"tools":"uv go buf task","install-dirs":["."],"install-args":"--all-packages"}'
