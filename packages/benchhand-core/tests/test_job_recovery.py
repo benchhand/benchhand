@@ -131,7 +131,7 @@ def test_a_stale_job_whose_interruption_the_journal_only_queued_is_not_cancelled
     )
     service = JobService(project)
     journal_row(project, pids)
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as writer:
         writer.execute("BEGIN IMMEDIATE")
         with pytest.raises(JournalBusy):
             service.cancel("stale0000001")
@@ -153,7 +153,7 @@ def test_the_start_report_leaves_out_an_interruption_the_journal_only_queued(
         service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
     )
     journal_row(project, pids)
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as writer:
 
         def judged_while_a_writer_holds_the_database(entry: JobJournalEntry) -> OwnerState:
             writer.execute("BEGIN IMMEDIATE")

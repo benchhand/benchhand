@@ -207,7 +207,7 @@ def test_closing_stops_every_job_even_when_one_row_is_lost(project: Path, pids: 
     markers = [project / "first", project / "second"]
     handles = [service.start(unkeyed(JobSpec("kernel/build", python(FAMILY, str(m))))) for m in markers]
     family = [pids.family(marker) for marker in markers]
-    database = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    database = sqlite3.connect(project / ".benchhand" / "jobs.sqlite")
     with database:
         database.execute("DELETE FROM jobs WHERE job_id = ?", (handles[0].job_id,))
     database.close()
@@ -230,7 +230,7 @@ def test_closing_names_the_jobs_whose_final_write_the_journal_has_not_taken(
     )
     service = JobService(project, grace_seconds=0.2)
     handle = service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as writer:
         writer.execute("BEGIN IMMEDIATE")
         assert service.cancel(handle.job_id).status is JobStatus.cancelled
         with pytest.raises(ExceptionGroup) as raised:
@@ -269,7 +269,7 @@ def test_closing_names_a_queued_final_write_that_turning_the_journal_off_dropped
     )
     service = JobService(project, grace_seconds=0.2)
     handle = service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as writer:
         writer.execute("BEGIN IMMEDIATE")
         assert service.cancel(handle.job_id).status is JobStatus.cancelled  # its final write is queued
         writer.execute("COMMIT")
@@ -663,7 +663,7 @@ def test_a_run_of_jobs_writes_no_run_folder_and_one_row_per_job(service: JobServ
         finished(service, handle.job_id)
     service.cancel(handles[3].job_id)
     assert not (project / ".benchhand" / "runs").exists()
-    database = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    database = sqlite3.connect(project / ".benchhand" / "jobs.sqlite")
     try:
         ids = [job_id for (job_id,) in database.execute("SELECT job_id FROM jobs")]
     finally:
@@ -771,7 +771,7 @@ def test_the_row_holds_the_log_path_and_no_log_content(service: JobService, proj
         service, service.start(unkeyed(JobSpec("kernel/build", python("print('worker-said-this')")))).job_id
     )
     assert Path(done.log_path).read_text() == "worker-said-this\n"
-    database = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    database = sqlite3.connect(project / ".benchhand" / "jobs.sqlite")
     try:
         [(entry,)] = database.execute("SELECT entry FROM jobs").fetchall()
     finally:

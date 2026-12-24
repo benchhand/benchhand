@@ -23,20 +23,15 @@ from typing import Any, cast
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobSettings, JobStatus, ReRunCall
 from benchhand_core.jobs import JobService, JobSpec, JobStart
+from benchhand_core.jobs import database as database_module
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
+from benchhand_core.jobs.database import JobsDatabaseFile
 from benchhand_core.jobs.identity import process_runs
-from benchhand_core.jobs.journal import (
-    JobJournal,
-    JobsStateDatabase,
-    JournalBusy,
-    JournalWriteFailed,
-    StartUndetermined,
-)
+from benchhand_core.jobs.journal import JobJournal, JournalBusy, JournalWriteFailed, StartUndetermined
 from benchhand_core.jobs.keys import JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH
-from benchhand_core.storage import state as state_module
 from job_support import (
     EMPTY_RESULT,
     STARTUP_SECONDS,
@@ -111,9 +106,9 @@ class FaultyConnection:
         return getattr(self._connection, name)
 
 
-class FaultyStateDatabase(JobsStateDatabase):
-    def __init__(self, project_root: Path, faults: Faults) -> None:
-        super().__init__(project_root)
+class FaultyStateDatabase(JobsDatabaseFile):
+    def __init__(self, project_root: Path, faults: Faults, **options: Any) -> None:
+        super().__init__(project_root, **options)
         self._faults = faults
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
@@ -137,9 +132,9 @@ class Hold:
             self.released.wait(STARTUP_SECONDS)
 
 
-class HoldingStateDatabase(JobsStateDatabase):
-    def __init__(self, project_root: Path, hold: Hold) -> None:
-        super().__init__(project_root)
+class HoldingStateDatabase(JobsDatabaseFile):
+    def __init__(self, project_root: Path, hold: Hold, **options: Any) -> None:
+        super().__init__(project_root, **options)
         self._hold = hold
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
@@ -195,9 +190,9 @@ def open_service(
     holds its first start transaction as `hold` says."""
     with monkeypatch.context() as patch:
         if faults is not None:
-            patch.setattr(service_module, "JobsStateDatabase", partial(FaultyStateDatabase, faults=faults))
+            patch.setattr(service_module, "JobsDatabaseFile", partial(FaultyStateDatabase, faults=faults))
         if hold is not None:
-            patch.setattr(service_module, "JobsStateDatabase", partial(HoldingStateDatabase, hold=hold))
+            patch.setattr(service_module, "JobsDatabaseFile", partial(HoldingStateDatabase, hold=hold))
         service = JobService(project, grace_seconds=0.5)
     return services.enter_context(service)
 
@@ -209,12 +204,12 @@ def keyed(argv: list[str] = SLEEP, key: str = KEY) -> JobStart:
 
 def claims(project: Path) -> dict[str, str | None]:
     """Each row's claim_key column, by job id."""
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as connection:
         return dict(connection.execute("SELECT job_id, claim_key FROM jobs").fetchall())
 
 
 def raw_row(project: Path, job_id: str) -> tuple[Any, ...]:
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as connection:
         return connection.execute(
             "SELECT claim_key, status, finished_at, entry FROM jobs WHERE job_id = ?", (job_id,)
         ).fetchone()
@@ -284,7 +279,7 @@ def test_a_keyed_start_whose_journal_open_times_out_on_its_check_raises_busy_and
     first = open_service(project, services, monkeypatch).start(keyed(python("pass")))
     wait_until(lambda: spawns.alive() == 0, STARTUP_SECONDS, what="spawns.alive() == 0")
     with monkeypatch.context() as patch:
-        patch.setattr(state_module, "_check_rows", lambda *_: state_module._TIMED_OUT)
+        patch.setattr(database_module, "_QUICK_CHECK_S", -1.0)  # every check ends past its deadline
         later = open_service(project, services, monkeypatch)
         with pytest.raises(JournalBusy):
             later.start(keyed(python("pass")))

@@ -7,7 +7,7 @@
 A job is a command started under a supervisor (supervisor.py) that runs it in a process group of its own and kills
 the whole group when the command ends or the service process does. Each job of the session is held in memory, and
 every answer about it comes from there (spec 004 FR-001). Its journal row in the `jobs` table of
-`.benchhand/state.sqlite` (journal.py) is committed as `queued` before the worker is spawned, then written `running`
+`.benchhand/jobs.sqlite` (journal.py, database.py) is committed as `queued` before the worker is spawned, then written `running`
 and then final (FR-003 to FR-005, FR-050). A journal that is off or busy at a start leaves that job in memory only
 (FR-007). A write the journal can't take waits for the next call, and the answer keeps the real outcome (FR-008).
 Rows and handles are the JobJournalEntry and JobHandle models generated from contracts/jobs/job.schema.json.
@@ -45,6 +45,7 @@ from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntr
 from benchhand_contracts.models.jobs.tools_schema import JobResult
 
 from benchhand_core.jobs import service_journal, service_lifecycle, service_reads
+from benchhand_core.jobs.database import JobsDatabaseFile, LockHold
 from benchhand_core.jobs.errors import (
     LAUNCH_FAILED,
     JobNotSucceeded,
@@ -57,7 +58,6 @@ from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
 from benchhand_core.jobs.journal import (
     JobJournal,
-    JobsStateDatabase,
     JournalBusy,
     JournalOffReason,
     JournalUnavailable,
@@ -75,6 +75,7 @@ from benchhand_core.jobs.kept_output import (  # noqa: F401 - re-exported after 
 )
 from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD, KeyOutcome, key_outcome
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, DEFAULT_MAX_RUNNING_JOBS, RESULT_MAX_BYTES
+from benchhand_core.jobs.paths import job_logs
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, CommandLauncher
 from benchhand_core.jobs.recovery import (
     INTERRUPTS,
@@ -114,7 +115,6 @@ from benchhand_core.jobs.specs import (  # noqa: F401 - re-exported after the sp
 from benchhand_core.jobs.work import BoundedLog, JobWork, WaitTimedOut, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.storage.atomic import make_dirs, write_atomic
-from benchhand_core.storage.layout import ProjectLayout
 
 
 def _launcher_of(spec: JobSpec | WorkSpec) -> WorkLauncher:
@@ -220,11 +220,14 @@ class JobService:
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
         log_max_bytes: int = DEFAULT_LOG_MAX_BYTES,
         max_running_jobs: int = DEFAULT_MAX_RUNNING_JOBS,
+        project_lock: LockHold | None = None,
     ) -> None:
         """`log_max_bytes` is `jobs.log_max_bytes` (FR-055): a job's log holds at most that many bytes of the
         worker's output, as written, then one fixed line. The supervisor stops writing at the bound while the
         job runs on. `max_running_jobs` is `jobs.max_running_jobs`: a start while that many jobs run raises
-        TooManyRunning. Raises ValueError, before any I/O, unless each is an int of at least 1 (the contract's
+        TooManyRunning. `project_lock` takes the project lock, the store lock of `storage.lock`, for the two steps
+        that move files: a damaged journal moved aside and a stale job directory removed (design-v8.7 §13 `jobs/`,
+        INV-11); no journal write takes it. With none, neither step runs. Raises ValueError, before any I/O, unless each is an int of at least 1 (the contract's
         minimum)."""
         for name, value in (("log_max_bytes", log_max_bytes), ("max_running_jobs", max_running_jobs)):
             if type(value) is not int or value < 1:
@@ -234,7 +237,8 @@ class JobService:
         self.grace_seconds = grace_seconds
         self._log_max_bytes = log_max_bytes
         self._max_running_jobs = max_running_jobs
-        self._layout = ProjectLayout(self.project_root)
+        self._project_lock = project_lock
+        self._job_logs = job_logs(self.project_root)
         self._jobs: dict[str, _Job] = {}
         self._unwritten: dict[
             str, JobJournalEntry
@@ -254,7 +258,7 @@ class JobService:
         if identity is None:
             raise Unsupported("this process has no identity")
         self._owner = ProcessIdentity(pid=os.getpid(), identity=identity)
-        self._journal = JobJournal(JobsStateDatabase(self.project_root))
+        self._journal = JobJournal(JobsDatabaseFile(self.project_root, project_lock=project_lock))
         self.start_report = self._open()
 
     _locked = service_lifecycle._locked
@@ -309,7 +313,7 @@ class JobService:
         raises LaunchFailed (`jobs.launch_failed`) with what the launch raised, and so does a retry whose earlier
         unconfirmed start's job failed to launch (FR-050). Raises what `start` raises otherwise."""
         spec = start.spec
-        _check_spec(spec, self._layout.job_logs)
+        _check_spec(spec, self._job_logs)
         cwd = Path(spec.cwd) if spec.cwd is not None else self.project_root
         with self._locked():
             retry_of = self._unconfirmed_start_of(start)
@@ -342,7 +346,7 @@ class JobService:
 
     def _queue(self, start: JobStart) -> _Job:
         job_id = self._new_job_id()
-        logs = self._layout.job_logs
+        logs = self._job_logs
         spec = start.spec
         output = Path(spec.result_path) if spec.result_path is not None else logs / f"{job_id}.output.json"
         output = output.resolve()
@@ -458,7 +462,7 @@ class JobService:
         """Call the launcher, without the lock. The work it returns is put in `launched` at once, so a log whose
         close raises still leaves it to be stopped."""
         entry = job.entry
-        make_dirs(self._layout.job_logs)
+        make_dirs(self._job_logs)
         if not job.output.is_dir():  # a folder there is no result, and stays (see _worker_output)
             with suppress(FileNotFoundError):
                 job.output.unlink()

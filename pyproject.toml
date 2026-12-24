@@ -405,6 +405,15 @@ type = "forbidden"
 source_modules = ["benchhand_core"]
 forbidden_modules = ["OCP", "build123d", "cadquery", "FreeCAD", "FreeCADGui", "Part", "gmsh"]
 
+# design-v8.7 §13 `jobs/`, INV-11 (M3.7): the jobs journal keeps its own `.benchhand/jobs.sqlite`, so `jobs/` reads
+# neither spec 003's layout nor its state database, which M5.7f deletes. It keeps `storage.lock` for the project lock.
+[[tool.importlinter.contracts]]
+name = "The jobs service imports neither storage.layout nor storage.state"
+type = "forbidden"
+source_modules = ["benchhand_core.jobs"]
+forbidden_modules = ["benchhand_core.storage.layout", "benchhand_core.storage.state"]
+allow_indirect_imports = true
+
 [[tool.importlinter.contracts]]
 name = "The core loads no provider package"
 type = "forbidden"

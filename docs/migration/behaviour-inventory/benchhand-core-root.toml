@@ -85,10 +85,19 @@ bead = "M3.7"
 reason = "reads .benchhand/state.sqlite through the journal; M3.7 re-points it to jobs.sqlite, and the case stays"
 
 [[module]]
+path = "packages/benchhand-core/tests/test_job_database.py"
+disposition = "keep"
+reason = "M3.7, INV-8: the jobs journal's SQLite rules on .benchhand/jobs.sqlite, ported from tests/storage/test_state.py"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_project_lock.py"
+disposition = "keep"
+reason = "M3.7, INV-11: SQLite's write lock alone serialises the journal, and the project lock covers stale job-directory removal, with Open step 4"
+
+[[module]]
 path = "packages/benchhand-core/tests/test_job_staging.py"
-disposition = "port"
-bead = "M5.2"
-reason = "stale staging removal becomes owner-based reclaim of tmp/job-<ulid>/ (§9); INV-11: the project-lock wait for a stale job directory is M3.7 test_a_stale_job_directory_waits_for_the_project_lock"
+disposition = "keep"
+reason = "M3.7 ported it: the start's owner-based reclaim of tmp/job-<ulid>/ (§9), under the injected project lock"
 
 [[module]]
 path = "packages/benchhand-core/tests/test_job_start_transaction.py"

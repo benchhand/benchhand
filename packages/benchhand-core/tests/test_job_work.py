@@ -16,8 +16,9 @@ import pytest
 from benchhand_contracts.models.jobs.job_schema import JobStatus, ProcessIdentity
 from benchhand_core.jobs import JobError, JobService, JobStart, JobWork, WorkLaunch, WorkSpec
 from benchhand_core.jobs import service as service_module
+from benchhand_core.jobs.database import JobsDatabaseFile
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+from benchhand_core.jobs.journal import JobJournal
 from benchhand_core.jobs.process import BoundedLog, SupervisedProcess
 from benchhand_core.jobs.staging import job_ended
 from conftest import Pids
@@ -327,7 +328,7 @@ def test_a_failed_launch_whose_stop_raised_names_its_supervisor_so_a_seal_waits_
         [(job_id, row)] = rows(project).items()
         assert (row["status"], row["error"]) == ("failed", service_module.LAUNCH_FAILED)
         assert row["process"] == supervisor.identity.model_dump(mode="json")
-        journal = JobJournal(JobsStateDatabase(project))
+        journal = JobJournal(JobsDatabaseFile(project))
         try:
             assert job_ended(journal, job_id) is False
             supervisor.terminate()

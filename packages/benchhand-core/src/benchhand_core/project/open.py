@@ -8,7 +8,10 @@
 plan is ``write.interrupted``, a warning of the open, and an intent whose format this benchhand doesn't read refuses
 the open with ``store.format_unknown``, before anything is written (bead bhn-gp6tx.2) [C-40]; then each one-path write
 that a kill left is recovered (bead bhn-gp6tx.3), and then a named save that a kill interrupted is settled and each
-stray benchhand token in this worktree's git locks unlinked (bead bhn-gp6tx.9). A pending-save record whose format
+stray benchhand token in this worktree's git locks unlinked (bead bhn-gp6tx.9). Under the same lock, once it has
+checked again that the folder still holds the project it locked, it runs Open step 4: each
+``.benchhand/tmp/job-<ulid>/`` whose owner process is gone is removed (:mod:`benchhand_core.jobs.staging`;
+bead bhn-ni4ib.8). A pending-save record whose format
 this benchhand doesn't read refuses the open the same way, before anything is written. The rest of step 3 lands with
 the beads that write what it recovers (M2.10, M5). Each step below runs under the folder lock
 (:func:`~benchhand_core.storage.lock.hold_folder_lock`), a ``flock`` on the folder itself that writes nothing, so two
@@ -93,6 +96,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.jobs.staging import remove_stale_staging
 from benchhand_core.project import store as stores
 from benchhand_core.project.decision_write import decision_recovery
 from benchhand_core.project.edit import set_key
@@ -809,8 +813,12 @@ def _open_locked(
     )
     if isinstance(edited, Finding):
         return Refused(edited)
-    if (unpublished := _republish_refusal(store, state, examined, asked, where)) is not None:
-        return unpublished
+    with _pinned_folder(examined.folder) as pinned:
+        changed = _site_changed(store, state, examined, asked, where)
+        if changed is not None and _publishes(where):
+            return changed
+        if changed is None:
+            _remove_stale_jobs(examined.folder, pinned)
     _record_location(store, state, examined.project_path, where)
     return Opened(
         examined.folder,
@@ -822,6 +830,36 @@ def _open_locked(
         initialised=project_id != examined.project_id,
         findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
     )
+
+
+@contextlib.contextmanager
+def _pinned_folder(folder: Path) -> Iterator[int | None]:
+    """A descriptor of ``folder``, opened before the site check, for Open step 4; None when it can't be opened."""
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        yield None
+        return
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _remove_stale_jobs(folder: Path, pinned: int | None) -> None:
+    """Step 4: job directories whose owner is gone, under the lock this open holds (design-v8.7 §§5, 9), only while
+    the folder still holds the project this open locked: an editor, a folder move or a new worktree at its path may
+    have put another one there since, whose jobs aren't this lock's to judge. The site was checked by its path, so
+    the folder pinned before that check must still be the one the path names, by device and inode, and the removal
+    is made in the pinned folder, never by the path again."""
+    if pinned is None:
+        return
+    try:
+        named, held = os.stat(folder), os.fstat(pinned)
+    except OSError:
+        return
+    if (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino):
+        remove_stale_staging(pinned, contextlib.nullcontext)
 
 
 def _unreadable(site: PlanSite, pending: Finding | None) -> Refused | None:
@@ -882,14 +920,18 @@ def _location(store: Store, state: WorktreeState, examined: _Examined, asked: _A
     return _Where(recorded, move=True) if refused is None else refused
 
 
-def _republish_refusal(
+def _publishes(where: _Where) -> bool:
+    """Whether the open creates or moves the location."""
+    return where.recorded is None or where.move
+
+
+def _site_changed(
     store: Store, state: WorktreeState, examined: _Examined, asked: _Asked, where: _Where
 ) -> Refused | None:
-    """Immediately before the location is created or moved, under the same lock and after the pending save was
-    settled: the folder's ``benchhand.toml`` must still name the id the open records, and the location check must
-    give the answer it gave, else ``project.changed`` or that check's refusal. None when nothing is published."""
-    if where.recorded is not None and not where.move:
-        return None
+    """Immediately before Open step 4 and the location's creation or move, under the same lock and after the pending
+    save was settled: the folder's ``benchhand.toml`` must still name the id the open records, and the location
+    check must give the answer it gave, else ``project.changed`` or that check's refusal. An open that publishes
+    nothing is refused by neither, but leaves step 4 for the next open."""
     text = read_text(examined.folder, CONFIG_FILE) if os.path.lexists(examined.folder / CONFIG_FILE) else None
     again = _location(store, state, examined, asked)
     if isinstance(again, Refused):

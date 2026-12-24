@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The job journal: the `jobs` table of the state database (spec 004, FR-003 to FR-010, FR-016, FR-018,
-FR-023, FR-050; research R2, R3, R14, R15).
+"""The job journal: the `jobs` table of `.benchhand/jobs.sqlite` (spec 004, FR-003 to FR-010, FR-016, FR-018,
+FR-023, FR-050; research R2, R3, R14, R15; design-v8.7 §13 `jobs/`, M3.7). database.py opens the file.
 
 A row holds four columns that SQL indexes or constrains, and `entry`, the JSON of one `JobJournalEntry` of
 `contracts/jobs/job.tsp`, the row's one shape (ADR-0017). `_columns` copies `job_id`, `status` and
@@ -14,8 +14,8 @@ entry, and every read validates it again. A row that fails a read rule, its byte
 unverifiable: it is reported by its rule and left as written (FR-016).
 
 The journal can be lost (FR-007), though its table is kept: a schema change never drops it (spec 003 FR-040). A
-durable failure (a folder that can't be created, a read-only, torn or unsafe file, a schema mismatch) turns it
-off for the session, with the reason. Contention, the writer busy or
+durable failure (a folder that can't be created, a read-only or unsafe file, a schema mismatch, or a damaged file
+that couldn't be moved aside) turns it off for the session, with the reason. Contention, the writer busy or
 locked past `writer_wait_ms`, and any other failed write keep it on: a failed `write` waits in a first-in,
 first-out queue, and every later call writes the queue first, in order (FR-008, critique C5). A call that would
 write while the queue can't be written raises `JournalBusy` instead of overtaking it.
@@ -28,7 +28,6 @@ under its lock.
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import time
 from collections import deque
@@ -38,7 +37,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from functools import partial
-from pathlib import Path
 from typing import Any, Protocol
 
 from benchhand_contracts import ContractViolation, Finding, validate
@@ -52,35 +50,10 @@ from benchhand_contracts.models.jobs.job_schema import (
 
 from benchhand_core.jobs.errors import JobError
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
-from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.lock import ProjectLock
-from benchhand_core.storage.state import (
-    StateLimits,
-    StateUnavailable,
-    StateUnavailableReason,
-    TableRegistry,
-    TableSchema,
-)
 
 JOB_CONTRACT = "https://benchhand.dev/contracts/jobs/job.schema.json"
 _ENTRY_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobJournalEntry"
 _JOB_ID_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobId"
-
-# The table as spec 003's registry takes it (its FR-043), so the swap registers this definition unchanged. It is
-# kept: a schema change never drops it, and a reset of a file that held jobs reports them as `jobs.journal_reset`
-# (FR-010).
-JOBS_TABLE = TableSchema(
-    "jobs",
-    (
-        "CREATE TABLE jobs (job_id TEXT PRIMARY KEY NOT NULL, claim_key TEXT UNIQUE,"
-        " status TEXT NOT NULL, finished_at TEXT, entry TEXT NOT NULL) STRICT",
-        "CREATE INDEX jobs_finished ON jobs (status, finished_at)",
-    ),
-    kept=True,
-)
-# A STRICT table refuses a value of another storage type, such as a BLOB claim beside a TEXT one, which UNIQUE
-# and every lookup would treat as a different key. SQLite has it since 3.37.0.
-_STRICT_SINCE = (3, 37, 0)
 
 FINAL_STATUSES = frozenset(
     {JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted}
@@ -97,7 +70,7 @@ _MAX_ENTRY_DEPTH = MAX_ARGUMENTS_DEPTH + 2
 # SQLite's primary result codes (https://sqlite.org/rescode.html); the low byte of the extended code.
 _BUSY_CODES = frozenset({5, 6})  # SQLITE_BUSY, SQLITE_LOCKED: contention, never unavailability (C5)
 _READ_ONLY_CODES = frozenset({3, 8, 23})  # SQLITE_PERM, SQLITE_READONLY, SQLITE_AUTH
-_DAMAGED_CODES = frozenset({11, 26})  # SQLITE_CORRUPT, SQLITE_NOTADB
+DAMAGED_CODES = frozenset({11, 26})  # SQLITE_CORRUPT, SQLITE_NOTADB
 _CANT_OPEN = 14  # SQLITE_CANTOPEN
 _INTERRUPTED = 9  # SQLITE_INTERRUPT: only the start transaction's hold limit interrupts a statement
 # The virtual machine steps between two looks at the start transaction's hold deadline; during its COMMIT the
@@ -112,8 +85,8 @@ class JournalOffReason(StrEnum):
     """Why the journal is off for the session: a durable failure (FR-007, research R14)."""
 
     read_only = "read_only"
-    torn = "torn"  # the file isn't a database, or SQLite reports it damaged
-    unsafe_file = "unsafe_file"  # spec 003 FR-063: `.benchhand` is a link, or an entry leads out of it
+    torn = "torn"  # the file is damaged and couldn't be moved aside under the project lock
+    unsafe_file = "unsafe_file"  # `.benchhand` is a link, or the database or a sidecar isn't a regular file
     schema_mismatch = "schema_mismatch"  # the file holds a jobs table with other statements
     sqlite_too_old = "sqlite_too_old"  # the SQLite library predates STRICT tables (3.37.0)
     cannot_open = "cannot_open"
@@ -228,89 +201,33 @@ class JournalWrite(StrEnum):
 
 
 class JobsDatabase(Protocol):
-    """The state database as the journal uses it (FR-010)."""
+    """The jobs database as the journal uses it (FR-010): database.py's `JobsDatabaseFile`."""
 
     def take_findings(self) -> tuple[Finding, ...]:
-        """The findings of the opens since the last take, spec 003's `state.reset` and `jobs.journal_reset` among
-        them, which the take clears."""
+        """The findings of the opens since the last take, `jobs.journal_reset` among them, which the take
+        clears."""
         ...
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
         """A new autocommit connection, which the journal owns and closes, to a WAL database whose `jobs` table is
-        `JOBS_TABLE`, waiting up to `wait_ms` for a lock. Raises `JournalUnavailable` for a durable failure and
-        `JournalBusy` for contention."""
+        database.py's `JOBS_STATEMENTS`, waiting up to `wait_ms` for a lock. Raises `JournalUnavailable` for a
+        durable failure and `JournalBusy` for contention."""
         ...
 
 
-class JobsStateDatabase:
-    """Spec 003's state database, opened for the `jobs` table alone (FR-010). Each `connect` registers
-    `JOBS_TABLE` with a registry of its own and opens it, so the journal gets a connection that it owns, never
-    one shared with another owner. The open is spec 003's: it checks the entries, settles the table, never
-    drops a kept one, and moves a file with confirmed damage aside and starts a fresh one (FR-041). A caller that
-    already holds the project lock passes it as `project_lock`, so that reset runs under it and never waits on the
-    caller's own lock (spec 003 FR-069)."""
-
-    def __init__(self, project_root: Path, *, project_lock: ProjectLock | None = None) -> None:
-        self._layout = ProjectLayout(Path(os.path.abspath(project_root)))
-        self._project_lock = project_lock
-        self._findings: list[Finding] = []
-
-    def take_findings(self) -> tuple[Finding, ...]:
-        taken, self._findings = tuple(self._findings), []
-        return taken
-
-    def connect(self, wait_ms: int) -> sqlite3.Connection:
-        if sqlite3.sqlite_version_info < _STRICT_SINCE:
-            raise JournalUnavailable(JournalOffReason.sqlite_too_old)
-        registry = TableRegistry((JOBS_TABLE,))
-        opening = registry.open(
-            self._layout, limits=StateLimits(busy_timeout_s=wait_ms / 1000), project_lock=self._project_lock
-        )
-        # A refused open is tried again by the next call, which reports the same finding once.
-        self._findings.extend(finding for finding in opening.findings if finding not in self._findings)
-        state = registry.available(JOBS_TABLE.name)
-        if isinstance(state, StateUnavailable):
-            raise _refused(state.reason)
-        try:
-            # A committed start must survive a power cut too (FR-004).
-            state.connection.execute("PRAGMA synchronous=FULL")
-        except sqlite3.Error as error:
-            state.close()
-            raise _failure(error, opening=True) from None
-        return state.connection
-
-
-# Why spec 003 left the database unavailable, as the reason the journal is off. Every other reason is
-# `cannot_open`; contention (`locked`) and an integrity check past its deadline (`check_timeout`) leave the
-# journal on, as neither says the file is unusable, and a keyed start refused busy never runs without its claim.
-_OFF_REASONS = {
-    StateUnavailableReason.read_only: JournalOffReason.read_only,
-    StateUnavailableReason.path_refused: JournalOffReason.unsafe_file,
-    StateUnavailableReason.kept_table_changed: JournalOffReason.schema_mismatch,
-}
-_BUSY_REASONS = frozenset({StateUnavailableReason.locked, StateUnavailableReason.check_timeout})
-
-
-def _refused(reason: StateUnavailableReason) -> JournalError:
-    """The journal's error for a database spec 003 left unavailable: busy for now, or the reason it is off."""
-    if reason in _BUSY_REASONS:
-        return JournalBusy()
-    return JournalUnavailable(_OFF_REASONS.get(reason, JournalOffReason.cannot_open))
-
-
-def _primary_code(error: sqlite3.Error) -> int:
+def primary_code(error: sqlite3.Error) -> int:
     """SQLite's primary result code of `error`: the low byte of its extended code, 0 when it has none."""
     return (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF
 
 
-def _failure(error: sqlite3.Error, *, opening: bool = False) -> JournalError:
+def failure_of(error: sqlite3.Error, *, opening: bool = False) -> JournalError:
     """The journal's error for a SQLite error: contention, a durable failure, or a failed write."""
-    primary = _primary_code(error)
+    primary = primary_code(error)
     if primary in _BUSY_CODES or primary == _INTERRUPTED:
         return JournalBusy()
     if primary in _READ_ONLY_CODES:
         return JournalUnavailable(JournalOffReason.read_only)
-    if primary in _DAMAGED_CODES:
+    if primary in DAMAGED_CODES:
         return JournalUnavailable(JournalOffReason.torn)
     if opening or primary == _CANT_OPEN:
         return JournalUnavailable(JournalOffReason.cannot_open)
@@ -707,7 +624,7 @@ class JobJournal:
         return self._off
 
     def take_findings(self) -> tuple[Finding, ...]:
-        """The state database's findings from the opens since the last take, which the take clears: a reset by a
+        """The jobs database's findings from the opens since the last take, which the take clears: a reset by a
         reconnect after a busy start waits here for the next take."""
         return self._database.take_findings()
 
@@ -887,7 +804,7 @@ class JobJournal:
             raise self._failed(error) from None
 
     def _failed(self, error: sqlite3.Error) -> JournalError:
-        failure = _failure(error)
+        failure = failure_of(error)
         if isinstance(failure, JournalUnavailable):
             self._turn_off(failure.reason)
         return failure
@@ -900,7 +817,7 @@ class JobJournal:
         try:
             connection.execute("COMMIT")
         except sqlite3.Error as error:
-            interrupted = _primary_code(error) == _INTERRUPTED and bool(hold.passed())
+            interrupted = primary_code(error) == _INTERRUPTED and bool(hold.passed())
             hold.release()
             rolled_back = _rolled_back(connection)
             self._failed(error)

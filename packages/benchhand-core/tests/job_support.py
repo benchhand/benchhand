@@ -15,14 +15,17 @@ import sys
 import textwrap
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_core.jobs import JobSpec, JobStart
+from benchhand_core.jobs.database import JobsDatabaseFile, LockHold
 from benchhand_core.jobs.finalise import FinishedJob
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+from benchhand_core.jobs.journal import JobJournal
+from benchhand_core.storage.lock import hold_folder_lock
 
 
 class EmptyResult:
@@ -107,6 +110,12 @@ SERVICE_CHILD = textwrap.dedent("""
 """)
 
 
+def folder_lock(project: Path) -> LockHold:
+    """A project lock for a test project with no repository: the folder lock of `project` itself, an exclusive
+    `flock` with the store lock's bound. The job service takes it only to move files (design-v8.7 §13 `jobs/`)."""
+    return partial(hold_folder_lock, project)
+
+
 def running(pid: int) -> bool:
     """Whether `pid` runs: a zombie waiting to be reaped has ended."""
     ps = subprocess.run(
@@ -131,7 +140,7 @@ def unkeyed(spec: JobSpec, tool: str = "jobs.start") -> JobStart:
 
 def rows(project: Path) -> dict[str, dict[str, Any]]:
     """Every committed row of the project's `jobs` table, read straight from the file: job id to its entry."""
-    connection = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    connection = sqlite3.connect(project / ".benchhand" / "jobs.sqlite")
     try:
         found = connection.execute("SELECT job_id, entry FROM jobs").fetchall()
     finally:
@@ -139,12 +148,9 @@ def rows(project: Path) -> dict[str, dict[str, Any]]:
     return {job_id: json.loads(entry) for job_id, entry in found}
 
 
-def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overrides: Any) -> dict[str, Any]:
-    """Commit a `running` row of another service, one whose owner and supervisor ended unless `overrides` say
-    otherwise, through the journal itself. With `status="queued"`, the row stays queued with no process, as a start
-    killed between its commit and its spawn leaves it. Returns the entry."""
-    ended = pids.ended_pid()
-    leader = {"pid": ended, "identity": "ended"}
+def queued_entry(project: Path, job_id: str, owner: dict[str, Any], **overrides: Any) -> JobJournalEntry:
+    """A `queued` entry of job `job_id` owned by `owner` (`pid` and `identity`), as a start commits it: the
+    contract's first example with no process, no key and `overrides` (wire names)."""
     fields = {
         **json.loads(CONTRACT.read_text())["$defs"]["JobJournalEntry"]["examples"][0],
         "jobId": job_id,
@@ -156,13 +162,23 @@ def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overri
         "exitCode": None,
         "finishedAt": None,
         "host": socket.gethostname(),
-        "owner": leader,
+        "owner": owner,
         "process": None,
         "startedAt": None,
         "logPath": str(project / ".benchhand" / "logs" / "jobs" / f"{job_id}.log"),
     }
-    queued = JobJournalEntry.model_validate(fields | {k: v for k, v in overrides.items() if k != "process"})
-    journal = JobJournal(JobsStateDatabase(project))
+    return JobJournalEntry.model_validate(fields | overrides)
+
+
+def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overrides: Any) -> dict[str, Any]:
+    """Commit a `running` row of another service, one whose owner and supervisor ended unless `overrides` say
+    otherwise, through the journal itself. With `status="queued"`, the row stays queued with no process, as a start
+    killed between its commit and its spawn leaves it. Returns the entry."""
+    ended = pids.ended_pid()
+    leader = {"pid": ended, "identity": "ended"}
+    fields = {k: v for k, v in overrides.items() if k not in ("process", "owner")}
+    queued = queued_entry(project, job_id, overrides.get("owner", leader), **fields)
+    journal = JobJournal(JobsDatabaseFile(project))
     try:
         with journal.start() as transaction:
             transaction.insert_queued(queued)

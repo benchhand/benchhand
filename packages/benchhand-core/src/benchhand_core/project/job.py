@@ -60,6 +60,7 @@ from benchhand_contracts.models.store.receipt_schema import BuildReceipt
 from pygit2.enums import FileMode
 
 from benchhand_core.jobs.identity import process_identity
+from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, OWNER_FILE, STATE_FOLDER
 from benchhand_core.project import source_read
 from benchhand_core.project.open import Opened, handle_site, recheck_site
 from benchhand_core.project.ulid import new_ulid
@@ -83,12 +84,11 @@ __all__ = [
     "write_receipt",
 ]
 
-STATE_DIR = ".benchhand"
+STATE_DIR = STATE_FOLDER
 TMP_DIR = "tmp"
-JOBS_AT = f"{STATE_DIR}/{TMP_DIR}"
+JOBS_AT = JOB_DIRS
 """Where the job directories are, below the project folder: local state, git-ignored (design-v8.7 §1)."""
-JOB_PREFIX = "job-"
-OWNER_FILE = "owner.json"
+JOB_PREFIX = JOB_DIR_PREFIX
 SOURCE_DIR = "source"
 RECEIPT_FILE = "receipt.json"
 GITIGNORE = ".gitignore"

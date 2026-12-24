@@ -18,9 +18,10 @@ import pytest
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobStatus
 from benchhand_core.jobs import JobError, JobService, JobSpec, JobStart, JobUnverifiable, UnknownJob
 from benchhand_core.jobs import service as service_module
+from benchhand_core.jobs.database import JobsDatabaseFile
 from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+from benchhand_core.jobs.journal import JobJournal
 from benchhand_core.jobs.recovery import OwnerState, judge_owner
 from conftest import Pids
 from job_support import (
@@ -40,7 +41,7 @@ UNKEYED_CALL = {"kind": "collision/sweep", "arguments": {"pairs": ["a", "b"]}}
 
 def raw_row(project: Path, job_id: str) -> tuple[Any, ...]:
     """The row's columns as SQLite stores them, the entry as bytes."""
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as connection:
         return connection.execute(
             "SELECT job_id, claim_key, status, finished_at, CAST(entry AS BLOB) FROM jobs WHERE job_id = ?",
             (job_id,),
@@ -52,7 +53,7 @@ def end_row(project: Path, entry: JobJournalEntry, status: JobStatus, finished_a
     ended = JobJournalEntry.model_validate(
         entry.model_dump() | {"status": status, "finished_at": finished_at, "error": None}
     )
-    journal = JobJournal(JobsStateDatabase(project))
+    journal = JobJournal(JobsDatabaseFile(project))
     try:
         journal.write(ended)
     finally:
@@ -222,7 +223,7 @@ def test_a_start_whose_lost_row_is_pruned_before_the_reread_still_opens(
         try:
             return real_write(journal, row)
         finally:
-            with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection, connection:
+            with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as connection, connection:
                 connection.execute("DELETE FROM jobs WHERE job_id = ?", (row.job_id,))
 
     monkeypatch.setattr(JobJournal, "write", write_then_lose_the_row)

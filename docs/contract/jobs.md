@@ -36,7 +36,7 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
   A retry of the same call (the same tool and the same canonical arguments digest, the key included) answers the spawned job's handle, whichever call spawned it, raises `StartUndetermined` again while the start is unconfirmed, and starts fresh once the start is dropped (`jobs/service.py:322-347`). `close` drops unconfirmed starts without spawning them, and a committed row of one stays `queued`.
 - After the spawn, the start records `running` with the process identity (`jobs/service.py:323-349`). A spawn that fails records the row `failed` with the error `jobs.launch_failed: ...` and raises what `subprocess` raised. A refused path or kind leaves no row.
 - The worker writes its result to `JobSpec.result_path`. The default is `.benchhand/logs/jobs/<jobId>.output.json`, which the start doesn't create. The log, the folder and the output keep the default modes. The service writes nothing under `.benchhand/runs/`.
-- Construction opens and prunes the journal and returns a `StartReport` (`jobs/service.py:106-127,245-253`). The report holds the journal's off reason, the pruned job ids, the state database's findings, and a leftover `.benchhand/runs/` named with the action to delete it. The service never reads or deletes that folder, and it judges no row at start.
+- Construction opens and prunes the journal and returns a `StartReport` (`jobs/service.py:106-127,245-253`). The report holds the journal's off reason, the pruned job ids, the jobs database's findings, and a leftover `.benchhand/runs/` named with the action to delete it. The service never reads or deletes that folder, and it judges no row at start.
 - Reaping records the final status, exit code and error text (`jobs/service.py:466-485,199-212`). The outcome is the job's state at once. A write the journal can't take waits in the journal's queue, or in the service when that queue is full. Each later call writes it first (`jobs/service.py:352-372`). Reaping also finalises the job, which reads the worker's output once (see The finaliser seam).
 - Progress is held in memory only. A row has no progress (`jobs/service.py:441-463`). `list_jobs` lists this session's jobs (`jobs/service.py:395-399`).
 - `cancel` of a job of another service judges its row's owner and supervisor and signals nothing. A row whose owner is `orphaned` or `gone` is written `interrupted` and answers that. A live owner raises `OwnedElsewhere`, code `jobs.owned_elsewhere` (`jobs/errors.py:45-53`; `jobs/service.py:984-995`).
@@ -71,7 +71,7 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
 
 ### The journal row
 
-The journal is the `jobs` table of the project's state database (`jobs/journal.py:69-77`). One row has five columns:
+The journal is the `jobs` table of `.benchhand/jobs.sqlite` (`jobs/database.py`, `JOBS_STATEMENTS`). One row has five columns:
 
 - `job_id`, `status` and `finished_at` are projections of the entry that SQL indexes. `journal.py` takes them from the validated entry on every write (`jobs/journal.py:356-380`). An update locates the row by `job_id` and rewrites `status`, `finished_at` and `entry` only (`jobs/journal.py:450-459`).
 - `entry` is the JSON of one `JobJournalEntry`, the row's one shape (ADR-0017).
@@ -127,8 +127,8 @@ A step that fails spoils the transaction: every later step raises the same error
 A lookup goes through the claim column, so an old row that gave up its claim, which still carries the key in its entry, is neither replayed nor in conflict. A key with no row, pruned or lost with a rebuilt database, starts a new job (FR-027).
 
 - `KeyConflict`, code `jobs.key_conflict`, names the key and the job that holds its claim. Its `next_actions` holds one `EnvelopeNextAction`: `jobs.status` of that job. Nothing is journaled or spawned.
-- `JournalUnavailableRefusal`, code `jobs.journal_unavailable`, refuses a keyed start while the journal is off (FR-025, security review S6). Its message names the state database path and the off reason. Its `next_actions` are, in order:
-  1. the same start with the same key, whose reason names the off reason and the state database path, and says to fix that cause, open a new session, then retry with the same key (this session's journal stays off);
+- `JournalUnavailableRefusal`, code `jobs.journal_unavailable`, refuses a keyed start while the journal is off (FR-025, security review S6). Its message names the jobs database path and the off reason. Its `next_actions` are, in order:
+  1. the same start with the same key, whose reason names the off reason and the jobs database path, and says to fix that cause, open a new session, then retry with the same key (this session's journal stays off);
   2. only when this session holds a running job started with the key, `jobs.status` of the latest such job;
   3. the start without the key, as a separate choice whose reason says it can run the work twice.
 
@@ -162,22 +162,21 @@ Spec 24 turns these answers into envelopes. The service returns the replayed han
   The service prunes after that write, outside any start transaction, and at the start of each later call while the prune is due (`jobs/service.py`, `_open`, `_write`, `_claim`, `_finish`, `_spawn`, `_asked`, `_cancel_unowned`, `start_or_replay`, `_catch_up` and `_prune_after_final`). A journal that is busy or off prunes nothing then, and the prune stays due until one runs.
 - The service deletes each pruned row's files by job id under `.benchhand/logs/jobs/`: `<jobId>.log`, `<jobId>.output.json` and `<jobId>.result.json`, each with a plain unlink. A link there is skipped. A failed delete leaves its file, and the prune goes on. A result path that the caller chose isn't touched (`jobs/service.py`, `_delete_job_files`).
 
-### The state database
+### The jobs database
 
-`JobsDatabase` is the protocol through which the journal opens its connection (`jobs/journal.py:227-235`). `JobsStateDatabase` implements it (`jobs/journal.py:237-259`): each `connect` registers `JOBS_TABLE` with a `TableRegistry` of its own and opens spec 003's state database, so the journal owns the connection it gets and shares none with another owner. Spec 003 checks the entries, settles the kept `jobs` table and resets a file with confirmed damage, moving it aside and starting a fresh one (spec 003 FR-041). Spec 003's unavailable reasons map to the journal's (`jobs/journal.py:262-278`):
+`JobsDatabase` is the protocol through which the journal opens its connection (`jobs/journal.py`). `JobsDatabaseFile` implements it (`jobs/database.py`) over `.benchhand/jobs.sqlite`, a file that holds the `jobs` table alone (design-v8.7 §13 `jobs/`, INV-8). Each `connect` gives the journal a connection of its own:
 
-| Spec 003 reason | Journal |
-|---|---|
-| `locked` | `JournalBusy`; the journal stays on |
-| `check_timeout` | `JournalBusy`; the journal stays on, so a keyed start is refused and the next call opens again |
-| `read_only` | `read_only` |
-| `path_refused` | `unsafe_file` |
-| `kept_table_changed` | `schema_mismatch` |
-| any other | `cannot_open` |
+- `.benchhand` must be a folder, not a link. `jobs.sqlite` and its `-wal`, `-shm` and `-journal` sidecars must each be absent or a regular file there. A link is `unsafe_file`, and another kind of entry, such as a FIFO, is `cannot_open`, before SQLite opens anything.
+- The file opens in WAL mode with `synchronous=FULL`. A `quick_check` past its deadline is `JournalBusy`, and the file stays.
+- A file without a `jobs` table gets one. A `jobs` table with other statements is never dropped: the journal is off with `schema_mismatch`, and the file stays as it is.
+- A read-only file or folder is `read_only`. Any other failure to open is `cannot_open`.
+- Every opener checks the names and opens the file under the open gate, a `flock` on `.benchhand/` held shared, and a reset holds it exclusively from its second diagnosis until the fresh file is open, so no opener checks or opens a name while a reset moves it. It is the gate spec 003's state database takes on the same folder. Journal writes never take it. A gate held past the open's wait is `JournalBusy`.
+- A file SQLite reports corrupt or not a database, sidecars left without their database, or a `quick_check` that fails again on a fresh connection under the project lock and whose file then reads back whole are moved aside to `jobs.sqlite.corrupt-<UTC stamp>`, each sidecar under its own suffix, and a fresh file starts. SQLite reports some read failures as `quick_check` rows, so a file that doesn't read back is kept, and the journal is off with `cannot_open`. The move runs only under the project lock that the service's `project_lock` takes and the open gate. It holds the file in SQLite's exclusive locking mode while it moves it, which another connection, a reader or an idle one included, refuses: such a file stays and the journal is busy. Every destination is checked before the first rename, so a name already taken moves nothing, and the journal is off with `cannot_open`. Then the reset's intent, `.benchhand/jobs.reset`, which names the kept copy, is written and synced. It is removed only once the reset has reported the copy and opened a fresh file, so an opener that finds it, after a kill at any point past the first rename, finishes the renames, reports the copy's jobs, and only then removes it. An intent whose copy was never made is removed; one that can't be read reports `jobs.journal_reset` against `.benchhand/jobs.reset`. A lock held past its bound is `JournalBusy`; with no `project_lock`, the journal is off with `torn` and the file stays.
+- The first open of `jobs.sqlite` takes over the jobs and claims of spec 003's `.benchhand/state.sqlite`, where the journal was before M3.7, committed to the file or still in its WAL (`jobs/handoff.py`). It copies the `jobs` table's rows in the `BEGIN IMMEDIATE` transaction that settles the table, a row whose id or claim the file holds already passed over, and marks the file with `PRAGMA user_version = 2` in that transaction. A kill before the commit leaves neither, so the next open copies again, and a marked file never reads `state.sqlite` again. Once the transaction commits, the marker `.benchhand/jobs.handoff` records the identity of the `state.sqlite` handed off (device, inode, size and modification time, one line, written whole and synced). A reset moves `jobs.sqlite` aside and leaves the marker, so the fresh file takes over nothing while the marker names the same `state.sqlite` by device and inode: a claim the journal pruned since stays retired. A marked file with no matching marker gets one at its next open. A marker that can't be read hands off nothing and reports `jobs.journal_reset` against `.benchhand/jobs.handoff`. The state database is opened read-only and closed without a checkpoint, so its file and its WAL keep every byte; no other table moves. One with no `jobs` table, or one defined otherwise, hands off nothing. One whose damage stops the read hands off what was read and reports `jobs.journal_reset` against `.benchhand/state.sqlite`, which keeps the rest.
 
-The findings of each open, `state.reset` and `jobs.journal_reset` among them, are kept by `JobsStateDatabase` until taken. `JobService.take_findings()` returns the ones recorded since the last take, as `Finding` objects, and clears them; `JobJournal.take_findings` is the journal's side of it. The start takes once into `StartReport.findings`, so the report stays a snapshot of the start. When a lock blocks the start and a later reconnect resets the file, its `jobs.journal_reset` finding, which names the kept `.corrupt-` copy, waits for the next `take_findings()`.
+A move-aside reports `jobs.journal_reset`, which names the kept copy, and so does the next open that finishes a move a kill cut short, once the copy it makes whole, read with its WAL, holds jobs or can't be read, and `JobsDatabaseFile` keeps it until taken. `JobService.take_findings()` returns the findings recorded since the last take and clears them. The start takes once into `StartReport.findings`, so the report stays a snapshot of the start. When a lock blocks the start and a later reconnect resets the file, its finding waits for the next `take_findings()`.
 
-Spec 003's open writes, settling the table under `BEGIN IMMEDIATE`, before it returns a connection. A service that hasn't opened the journal yet therefore gets `JournalBusy` from `status` or any other read while another writer holds the file past `writer_wait_ms`, though a WAL read alone would succeed.
+The open writes, settling the table under `BEGIN IMMEDIATE`, before it returns a connection. A service that hasn't opened the journal yet therefore gets `JournalBusy` from `status` or any other read while another writer holds the file past `writer_wait_ms`, though a WAL read alone would succeed. No journal write takes the project lock: SQLite's write lock serialises them (INV-11).
 
 ### The inputs digest function
 
@@ -185,8 +184,8 @@ Spec 003's open writes, settling the table under `BEGIN IMMEDIATE`, before it re
 
 ### Storage the code supplies
 
-- `storage/layout.py:184-193` gives the paths `.benchhand/staging/<job-id>/` and its `build.json`, and `storage/layout.py:247` gives the job fence path `.benchhand/jobs/<job-id>.fence`. No code in `jobs/` takes the fence. `jobs/staging.py` reads and removes the staging folders (the staging section of Part 2).
-- `ProjectLock.hold(root)` is the exclusive `fcntl.flock` on `.benchhand/lock` (`storage/lock.py:60-113`).
+- `jobs/paths.py` gives the job service's own paths: `.benchhand/jobs.sqlite`, `.benchhand/logs/jobs/` and `.benchhand/tmp/`. `jobs/` imports neither `storage.layout` nor `storage.state`, which an import contract in `pyproject.toml` holds.
+- The project lock is the store lock of `storage/lock.py`, `hold_store_lock(common_dir, project_id)`, which the caller passes to `JobService` as `project_lock`.
 
 ### Fixed values
 
@@ -270,34 +269,23 @@ The failure rules:
 - A fence that the start can't take means another service judged the row. The start spawns nothing and answers `jobs.start_undetermined` (FR-050).
 - A spawn that fails after a confirmed commit marks the row `failed` with the code `jobs.launch_failed`, in its own transaction, and the start answers that finding (FR-024, FR-050). The current service deletes the record instead.
 
-### Staging cleanup and garbage collection (`bhn-mol-zg6.1`)
+### Stale job directories (M3.7)
 
-[The storage contract](storage.md#the-staging-rule) states the staging path `.benchhand/staging/<job-id>/` and its complete mark, `build.json`, once. Spec 003 FR-022 is its source, and spec 003 FR-058 states what a seal removes. This page cites them and states no second rule for the path or the mark. It keeps the job service's own removal policy.
+A build's job directory is `.benchhand/tmp/job-<ulid>/`, which `project/job.py` creates and publishes `owner.json` into (`store/job-owner`: pid, start identity, host), both under the project lock (design-v8.7 §§5 Build, 9 Ownership). `jobs/staging.py` judges each direct child of `.benchhand/tmp/` in this order:
 
-#### How a folder's job is told
+1. A name that isn't `job-<ulid>`: kept, reported as `staging.not_a_job_dir`.
+2. No `owner.json`: removed, once the project lock is held, since its creator died between the two steps.
+3. An `owner.json` that isn't a regular file, isn't JSON or breaks its contract: kept, reported as `staging.owner_unreadable`.
+4. An owner of another host, or with no start identity: kept, reported as `staging.owner_unverifiable`.
+5. An owner that still runs, by pid and start identity: kept.
+6. Otherwise the owner is gone: removed.
 
-Only a direct child of `.benchhand/staging/` whose name matches `JobId` is judged. A name that doesn't match is kept and named in the start report. The service judges the rest at its start, in this order (spec 004 research R8; FR-033 to FR-035):
+The service's start removes the stale ones. It takes the project lock only when a folder is stale or has no `owner.json`, through the `project_lock` it was given, with the lock's 10 s bound, judges each folder again under it and removes it with `shutil.rmtree`, which follows no link. Every judgement and removal is made relative to a descriptor of `tmp`, opened from the project folder with no link followed and pinned again under the lock. A `tmp` swapped for a link to another worktree after a check therefore leads nowhere else. A folder is removed by its name in that descriptor, and only while the name is still the folder judged. An `owner.json` that nests deeper than four levels is unreadable before it is decoded. A lock held past the bound keeps every candidate and reports it as `storage.busy`. With no `project_lock`, a stale folder stays and is reported as `staging.lock_unavailable`. An error from `shutil.rmtree` is `staging.remove_failed`, never raised. A `tmp` or a candidate that is a link is skipped. Each kept folder is in `StartReport.unjudged_staging` with its reason and the action to delete it by hand once no server runs for the project.
 
-1. The folder holds `build.json`: keep it. Spec 003 FR-058's seal removes it later.
-2. Its job runs in this service's memory: keep it.
-3. Its journal entry has an owner judged `gone`, by process id and start identity together: remove it (FR-014, FR-034).
-4. The owner is `owned` or `orphaned`: keep it.
-5. In every other case, keep the folder and name it in `StartReport.unjudged_staging` with the reason and the action: delete it by hand once no server runs for the project. The reasons are `staging.not_a_job_id`, `staging.no_journal_entry`, `staging.journal_unavailable`, `staging.owner_unverifiable` (another host, or an identity that can't be read) and `staging.supervisor_unrecorded` (a `queued` row whose owner is gone and that records no supervisor yet, which may still run the job). A stale folder that the removal couldn't take is named there too, with `storage.busy`, `staging.lock_unavailable` or `staging.remove_failed`.
+Open step 4 runs the same removal under the lock it holds (`project/open.py`), so a folder the service left to a held lock goes at the next open (INV-11). It runs after the open has checked its site again, `benchhand.toml` still naming the project it locked and the location check giving the answer it gave; a folder that holds another project by then keeps its job directories, and the open that would publish its location is refused with `project.changed`.
 
-`staging_state(layout, job_id, journal)` in `jobs/staging.py` reports `complete`, `running`, `stale` or `unverifiable` by this order. The version store and the service use it, so one rule serves both (FR-038). Spec 003's garbage collection doesn't call it (spec 003 T019), and the service start doesn't run that collection (ledger 003-M5). A leftover folder of a gone owner doesn't block that collection (FR-037).
+`job_ended(journal, job_id)` still answers spec 003's seal, which asks whether the job of a staging folder without `build.json` has ended (spec 003 FR-022, FR-068), until M5.7 deletes that seal.
 
-#### Coordination with the staging writer
-
-The writer's side of this rule, the path, the single creation of the folder, `build.json` written last and the project lock, is [the staging rule](storage.md#the-staging-rule) (spec 003 FR-022, FR-061, FR-069). Spec 004 FR-052 adds the removal side below:
-
-- The writer works only inside a running job, and a folder that is gone fails its build with `staging.build_gone` and no `build.json` (see the staging rule).
-- The service removes a folder under the same project lock. A judged-gone owner authorises the removal. Under the lock it checks again that the folder holds no `build.json`, then removes it with `shutil.rmtree`, which doesn't follow links.
-- A lock wait that times out keeps the folder and names it in the start report with `storage.busy`. The removal skips a staging folder or a candidate that is a link, and an error from `shutil.rmtree` is reported with `staging.remove_failed`, never raised: the start goes on. The removal takes the lock only when a folder is stale.
-- The removal takes the project lock only. The job fence (`.benchhand/jobs/<jobId>.fence`) belongs to the job lifecycle and the idempotency claim.
-- The removal touches only the store's staging folders. `.benchhand/sealed/` stays as it is (FR-036).
-- `.benchhand/flow/` is spec 001's and lies outside `staging/`, so the removal doesn't read it (spec 001 FR-061; spec 003 FR-070).
-
-[ADR-0026](../adr/0026-threat-model.md) supersedes the staged-build fence, the two-lock order and a rename of the folder to a `.removing-` name that earlier drafts of spec 003 research R5 and spec 004 FR-052 described. `build.json` says the build is ready. Spec 003 still verifies its bytes before a seal.
 
 ### The finaliser seam (`bhn-dpom`, `bhn-mol-zg6.3`, `bhn-zjg6`, `bhn-3rzy`)
 

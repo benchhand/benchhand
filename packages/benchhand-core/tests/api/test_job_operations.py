@@ -56,7 +56,8 @@ from benchhand_core.jobs import (
 )
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, RowRefused, RowRule, StartUndetermined
+from benchhand_core.jobs.database import JobsDatabaseFile
+from benchhand_core.jobs.journal import JobJournal, RowRefused, RowRule, StartUndetermined
 from job_support import (
     EMPTY_RESULT,
     FAMILY,
@@ -266,7 +267,7 @@ def test_an_unknown_job_while_the_journal_is_off_says_the_journal_is_unavailable
 ) -> None:
     """Research R7: with the journal off, the id may have been journaled, so the unknown-job finding says so."""
     JobService(project).close()
-    (project / ".benchhand" / "state.sqlite").chmod(0o444)
+    (project / ".benchhand" / "jobs.sqlite").chmod(0o444)
     answer = job_status(open_service(project, services), "earlier00001")
     assert isinstance(answer, Unknown) and answer.code == "jobs.unknown_job"
     assert "job journal is unavailable (read_only)" in answer.finding.message
@@ -486,13 +487,13 @@ def fill_journal(project: Path, pids: Pids, count: int = JOURNAL_ROWS) -> list[s
     queued = JobJournalEntry.model_validate(journal_row(project, pids, job_id=template, status="queued"))
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     done = queued.model_dump() | {"status": JobStatus.succeeded, "exit_code": 0, "started_at": now}
-    journal = JobJournal(JobsStateDatabase(project))
+    journal = JobJournal(JobsDatabaseFile(project))
     try:
         journal.write(JobJournalEntry.model_validate(done | {"finished_at": now}))
     finally:
         journal.close()
     ids = [f"perf{number:08d}" for number in range(count)]
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
+    with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as connection:
         status, finished_at, entry = connection.execute(
             "SELECT status, finished_at, entry FROM jobs WHERE job_id = ?", (template,)
         ).fetchone()
@@ -529,15 +530,15 @@ class StatementLog:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.statements: list[str] = []
-        connect = JobsStateDatabase.connect
+        connect = JobsDatabaseFile.connect
         log = self.statements
 
-        def traced(database: JobsStateDatabase, wait_ms: int) -> sqlite3.Connection:
+        def traced(database: JobsDatabaseFile, wait_ms: int) -> sqlite3.Connection:
             connection = connect(database, wait_ms)
             connection.set_trace_callback(log.append)
             return connection
 
-        monkeypatch.setattr(JobsStateDatabase, "connect", traced)
+        monkeypatch.setattr(JobsDatabaseFile, "connect", traced)
 
 
 def status_statements(
@@ -571,7 +572,7 @@ def test_a_status_call_reads_only_the_row_of_the_job_it_asks_for_over_a_small_jo
         assert len(statements) == 1, statements
         (read,) = statements
         assert read.endswith(f"FROM jobs WHERE job_id = '{asked}'"), statements
-        with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
+        with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as connection:
             plan = [row[3] for row in connection.execute(f"EXPLAIN QUERY PLAN {read}")]
         assert plan == ["SEARCH jobs USING INDEX sqlite_autoindex_jobs_1 (job_id=?)"], (size, plan)
         runs.append(read.replace(asked, "ID"))
@@ -660,7 +661,7 @@ def journal_unavailable(case: Case) -> list[Outcome]:
     if os.geteuid() == 0:
         pytest.skip("root writes a read-only file")
     JobService(case.project).close()
-    (case.project / ".benchhand" / "state.sqlite").chmod(0o444)
+    (case.project / ".benchhand" / "jobs.sqlite").chmod(0o444)
     return [start_job(case.service(), keyed())]
 
 
@@ -668,7 +669,7 @@ def journal_busy(case: Case) -> list[Outcome]:
     settings = JobSettings(writer_wait_ms=50)
     case.monkeypatch.setattr(service_module, "JobJournal", partial(JobJournal, settings=settings))
     service = case.service()
-    with closing(sqlite3.connect(case.project / ".benchhand" / "state.sqlite")) as writer:
+    with closing(sqlite3.connect(case.project / ".benchhand" / "jobs.sqlite")) as writer:
         writer.execute("BEGIN IMMEDIATE")
         outcome = start_job(service, keyed())
         writer.execute("ROLLBACK")

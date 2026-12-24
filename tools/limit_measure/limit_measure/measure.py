@@ -24,7 +24,8 @@ from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_core.flow.definition import LoadIssue
 from benchhand_core.flow.limits import DEFAULT_LIMITS, bounded_excerpt, capped, over_byte_bound
 from benchhand_core.jobs import journal as journal_module
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+from benchhand_core.jobs.database import JobsDatabaseFile
+from benchhand_core.jobs.journal import JobJournal
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH, parse_arguments
 from benchhand_core.project.toml import parse_toml
 from benchhand_core.recheck.git import GitRefusal, RecheckGit
@@ -312,7 +313,7 @@ def journal_holds(starts: int = STARTS, inside: Callable[[], object] | None = No
     journal_module._Hold = TimedHold  # noqa: SLF001
     try:
         with tempfile.TemporaryDirectory(prefix="limit-measure-") as folder:
-            journal = JobJournal(JobsStateDatabase(Path(folder)))
+            journal = JobJournal(JobsDatabaseFile(Path(folder)))
             try:
                 for entry in entries:
                     with journal.start() as transaction:

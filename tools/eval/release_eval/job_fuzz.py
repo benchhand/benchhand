@@ -12,7 +12,7 @@ cycle, each checked by its kept process identity first, so a process outside the
 (FR-049), and never the process group of a host whose leader it already reaped. After the kill it waits for the
 job's group to exit and checks the kept processes with ``process_runs`` before any cleanup, then starts the
 service again, reads the start report and the job's state and re-run call, and runs ``PRAGMA integrity_check`` on
-``.benchhand/state.sqlite`` whatever else the cycle did.
+``.benchhand/jobs.sqlite`` whatever else the cycle did.
 
 The expected state per checkpoint follows spec 004's edge cases (``EXPECTED_STATE``): killed before the start
 commit, no job; after it and before the spawn, ``interrupted``; while the child runs or after it wrote its result
@@ -55,7 +55,7 @@ from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane,
 
 JOB_HOST = Path(__file__).with_name("job_host.py")
 JOBS_START = "jobs-start"
-STATE_DATABASE = f"{STATE_FOLDER}/state.sqlite"
+STATE_DATABASE = f"{STATE_FOLDER}/jobs.sqlite"
 HOST_MEMORY_CAP_BYTES = 2 << 30
 """The summed memory cap of the host and its jobs, a starting value the dry run freezes (FR-028)."""
 REQUEST_LIMIT = CallLimit("job host request", 30.0, None)
