@@ -3402,9 +3402,9 @@ class SolverMeshInput(ContractModel):
     """
     The element order: 1 for linear tetrahedra, 2 for second-order ones
     """
-    groups: Annotated[list[SolverGroupRequest], Field(max_length=64, min_length=1)]
+    groups: Annotated[list[SolverGroupRequest], Field(max_length=128, min_length=1)]
     """
-    The groups to mark, one per feature and role. At least one
+    The groups to mark, one per feature and role. At least one, and at most 128: a load case may hold 64 features and load 64 more (`project/part` `LoadCase`)
     """
     mesh: Annotated[str, Field(min_length=2, pattern="^/")]
     """
@@ -3439,7 +3439,7 @@ class SolverMeshOutput(ContractModel):
     """
     The volume elements of the mesh
     """
-    groups: Annotated[list[SolverGroupCount], Field(max_length=64, min_length=1)]
+    groups: Annotated[list[SolverGroupCount], Field(max_length=128, min_length=1)]
     """
     One count per requested group, in the request's order
     """
@@ -3465,7 +3465,7 @@ class SolverGroupMap(ContractModel):
     """
     The digest of the mesh file the map belongs to
     """
-    groups: Annotated[list[SolverGroup], Field(max_length=64, min_length=1)]
+    groups: Annotated[list[SolverGroup], Field(max_length=128, min_length=1)]
 
 
 class SolverDensityCase(ContractModel):

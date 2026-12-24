@@ -217,16 +217,19 @@ def test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_
 
 def test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed(tmp_path: Path) -> None:
     """The real gmsh meshes the beam; a ``ccx`` ahead of the real one on ``PATH`` reports CalculiX 2.23, as ccx
-    does, and exits 1 when asked to solve."""
+    does, and exits 1 when asked to solve, once the provider ran it on the level's deck, ``ccx -i job``."""
     stub = tmp_path / "stub"
     stub.mkdir()
-    ccx = stub / "ccx"
+    ccx, asked = stub / "ccx", tmp_path / "ccx-asked.txt"
     banner = "\\n  This is Version 2.23\\n"
     ccx.write_text(
-        f"#!/bin/sh\nif [ \"$1\" = -v ]; then printf '{banner}'; exit 201; fi\nexit 1\n", encoding="utf-8"
+        f"#!/bin/sh\nif [ \"$1\" = -v ]; then printf '{banner}'; exit 201; fi\n"
+        f"printf '%s\\n' \"$*\" >> '{asked}'\nexit 1\n",
+        encoding="utf-8",
     )
     ccx.chmod(0o755)
     found = _build(tmp_path, FixtureKernel(), f"{stub}:{os.environ['PATH']}")
+    assert asked.read_text(encoding="utf-8").splitlines() == ["-i job"]
     for name in ("fea.strength", "fea.stiffness"):
         assert (found[name].status.value, found[name].reason, found[name].measured) == (
             "unknown",

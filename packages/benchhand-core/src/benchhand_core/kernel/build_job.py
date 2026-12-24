@@ -118,7 +118,7 @@ from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
-from benchhand_core.checks.fea import STIFFNESS, STRENGTH
+from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
@@ -165,6 +165,7 @@ from benchhand_core.kernel.fea_stage import (
     analyse,
     diagonal_of,
     solver_key,
+    tools_changed_results,
 )
 from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
 from benchhand_core.kernel.part_cache import Hit, lookup
@@ -174,6 +175,7 @@ from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
     Reused,
+    analysis_unpinned,
     header_refusal,
     part_reuse,
     place,
@@ -279,17 +281,21 @@ class _Rows:
     reused: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Each file a reused part's entry gave that no other row measures, by its role in the job directory: its part
     and the sha256 of the bytes the lookup verified. They are measured with the plan and listed in the receipt."""
-    analysis: dict[str, tuple[Path | None, float | None]] = field(default_factory=dict)
-    """What a static analysis reads of each part built or reused: its ``features.json`` in the job directory and
-    the diagonal of its build record's bounds, each None when the part has none."""
-    fea: list[CheckResult] | None = None
-    """The FEA checks' results, once the build ran its analysis; None when it dispatched none."""
+    analysis: dict[str, tuple[VerifiedArtifact | None, VerifiedArtifact | None, float | None]] = field(
+        default_factory=dict
+    )
+    """What a static analysis reads of each part built or reused: its STEP and its ``features.json`` as the build
+    verified them, and the diagonal of its build record's bounds, each None when the part has none."""
+    fea: dict[str, list[CheckResult]] | None = None
+    """The FEA checks' results of each part, once the build ran its analysis; None when it dispatched none."""
     pending: dict[str, tuple[PartKeyDocument, Mapping[str, VerifiedArtifact]]] = field(default_factory=dict)
     """Each part with load cases that its kernel built with a key, stored once its solves have run."""
     cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
     """The solves of each part reused with load cases, from its entry."""
     solver_runtime: str | None = None
     """The solver provider's runtime key, which the solver's key of the build is made with."""
+    solver_tools: str | None = None
+    """The tools' key the solver's probe gave before any part ran, which the probe after the solves must match."""
     scene: Built | None = None
     """The assembly's trees the ``assemble`` stage was sent, over the record the build read: the report's BOM."""
     product_glb: bytes | None = None
@@ -413,10 +419,10 @@ def build_version(
     plan = core_outputs(record.parts)  # every output is planned before any stage is sent
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings))
-    if solver is not None:
-        built.solver_runtime, keyed_solver = _solver_key(solver, keys, job, record)
-    else:
-        keyed_solver = None
+    keyed = None if solver is None else _solver_key(solver, keys, job, record)
+    keyed_solver = None
+    if keyed is not None:
+        built.solver_runtime, built.solver_tools, keyed_solver = keyed
     built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
     built.findings.extend(unkeyed)
     _refused(planned, built)
@@ -436,16 +442,14 @@ def build_version(
 
 
 def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> None:
-    """Solve the load cases of each made part the build has the outputs of (:func:`fea_stage.analyse`)."""
+    """Solve the load cases of each made part the build has the outputs of (:func:`fea_stage.analyse`), from the
+    record the build pinned and the bytes of the STEP and the features it verified. A probe after the solves that
+    finds other tools than the one before them withdraws the credit of every case solved here, and nothing is
+    stored: the levels may have come from two installations."""
     job = built.job
-    parts = []
-    for pn, part in made_parts(record.parts):
-        if not part.load_case or built.rows.get(pn, {}).get("state") not in DONE or pn not in built.steps:
-            continue
-        features, diagonal = built.analysis.get(pn, (None, None))
-        parts.append(FeaPart(pn, part, job.folder / built.steps[pn][0], features, diagonal))
+    parts = _fea_parts(built, record)
     if not parts:
-        built.fea = []
+        built.fea = {}
         return
     loaded = built.pinned.materials  # the record the build pinned, never a second read of the staged source
     materials = loaded.model.root if loaded.model is not None else {}
@@ -457,17 +461,39 @@ def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> N
     files = JobFiles(lambda relative: make_new_job_folder(job, relative), _publisher(job))
     done = analyse(solver, parts, mechanical, files=files, cancelled=call.cancelled, cached=built.cached)
     built.fea = done.results
-    _store_solved(solver, built, record, done.reports)
+    live = sorted(pn for pn in done.results if pn not in built.cached)
+    if not live:
+        return
+    folder = make_new_job_folder(job, f"{FEA_OUT}/probe-after")
+    again = None if isinstance(folder, Finding) else solver.environment_key(folder)
+    if built.solver_tools is not None and again is not None and again != built.solver_tools:
+        for pn in live:
+            built.fea[pn] = tools_changed_results(pn, record.parts[pn])
+        return
+    _store_solved(built, record, done.reports, again)
+
+
+def _fea_parts(built: _Rows, record: Record) -> list[FeaPart]:
+    """Each made part with load cases the build has the outputs of, with the bytes of the STEP it verified, None
+    when the STEP it holds isn't the one it published, and of its features."""
+    parts = []
+    for pn, part in made_parts(record.parts):
+        if not part.load_case or built.rows.get(pn, {}).get("state") not in DONE or pn not in built.steps:
+            continue
+        step, features, diagonal = built.analysis.get(pn, (None, None, None))
+        verified = None if step is None or step.sha256 != built.steps[pn][1] else step.data
+        parts.append(FeaPart(pn, part, verified, None if features is None else features.data, diagonal))
+    return parts
 
 
 def _solver_key(
     solver: Solver, keys: EnvironmentKeys | None, job: Job, record: Record
-) -> tuple[str | None, str | None]:
-    """The solver provider's runtime key and the solver's key for the parts with load cases, from the accessor's
-    runtime of the provider and its probe, run in ``fea/probe/``; None when the version has no such part or either
-    gives none."""
+) -> None | tuple[str | None, str | None, str | None]:
+    """The solver provider's runtime key, its tools' key, which its probe gives in ``fea/probe/``, and the solver's
+    key for the parts with load cases, made of both; None when the version has no such part, and each None when it
+    can't be known."""
     if not any(part.load_case for _, part in made_parts(record.parts)):
-        return None, None
+        return None
     answer = None
     if keys is not None:
         try:
@@ -476,21 +502,19 @@ def _solver_key(
             answer = None
     runtime = runtime_of(SOLVER, SOLVER_DISTRIBUTION, answer)
     folder = make_new_job_folder(job, f"{FEA_OUT}/probe")
-    if runtime.key is None or isinstance(folder, Finding):
-        return runtime.key, None
-    return runtime.key, solver_key(runtime.key, solver.environment_key(folder))
+    tools = None if isinstance(folder, Finding) else solver.environment_key(folder)
+    return runtime.key, tools, solver_key(runtime.key, tools)
 
 
 def _store_solved(
-    solver: Solver, built: _Rows, record: Record, reports: Mapping[tuple[str, str], AnalysisReport]
+    built: _Rows, record: Record, reports: Mapping[tuple[str, str], AnalysisReport], again: str | None
 ) -> None:
     """Store each part with load cases its kernel built with a key, with its solves, once every case of it reached
-    a converged or an unconverged report, and only while the solver's key is still the one its key holds: a part
-    whose case failed, or a solver changed while it ran, is stored under no key."""
+    a converged or an unconverged report, and only while the solver's key, with the tools' key ``again`` of the
+    probe after the solves, is still the one its key holds: a part whose case failed, or a solver changed while it
+    ran, is stored under no key."""
     if built.reuse is None or not built.pending:
         return
-    folder = make_new_job_folder(built.job, f"{FEA_OUT}/probe-after")
-    again = None if isinstance(folder, Finding) else solver.environment_key(folder)
     made_by = (str(built.job.version_commit), built.job.job_id)
     for pn, (document, files) in sorted(built.pending.items()):
         cases = [case.id for case in record.parts[pn].load_case or []]
@@ -513,10 +537,9 @@ def _publisher(job: Job) -> Callable[[str, bytes], Path | Finding]:
     return publish
 
 
-def _analysis_inputs(pn: str, out_dir: Path, files: Mapping[str, VerifiedArtifact], built: _Rows) -> None:
-    """Keep what an analysis of ``pn`` reads: its features document where it was published, and the diagonal of
-    the bounds its verified build record gives."""
-    features = files.get("features")
+def _analysis_inputs(pn: str, files: Mapping[str, VerifiedArtifact], built: _Rows) -> None:
+    """Keep what an analysis of ``pn`` reads, as the build verified it: its STEP and its features document, and
+    the diagonal of the bounds its build record gives."""
     record = files.get(RECORD_ROLE)
     diagonal = None
     if record is not None:
@@ -525,7 +548,7 @@ def _analysis_inputs(pn: str, out_dir: Path, files: Mapping[str, VerifiedArtifac
             diagonal = diagonal_of(metrics.get("bounds_mm"))
         except (ValueError, AttributeError, TypeError):
             diagonal = None
-    built.analysis[pn] = (None if features is None else out_dir / features.name, diagonal)
+    built.analysis[pn] = (files.get(STEP_ROLE), files.get("features"), diagonal)
 
 
 def _store_of(opened: Opened) -> Store | None:
@@ -599,6 +622,8 @@ def _reused(
         return documents
     for request in stage.parts:
         document = built.reuse.document(built.job.source, request)
+        if isinstance(document, PartKeyDocument):
+            document = _pinned_key(document, built)
         if isinstance(document, Finding):
             built.findings.append(document)
         if not isinstance(document, PartKeyDocument):
@@ -609,6 +634,19 @@ def _reused(
         elif not _reuse_one((name, out_dir), request, document, built):
             documents[request.pn] = (request, document)
     return documents
+
+
+def _pinned_key(document: PartKeyDocument, built: _Rows) -> PartKeyDocument | Finding:
+    """``document``, when the load cases and the material it keys are the pinned record's, which the part's solves
+    are made from; the ``kernel.reuse_unkeyed`` of :func:`~benchhand_core.kernel.reuse.analysis_unpinned`
+    otherwise."""
+    pinned = built.pinned
+    part = pinned.parts.get(document.pn)
+    model = None if part is None else part.model
+    materials = pinned.materials.model.root if pinned.materials.model is not None else {}
+    entry = None if model is None or model.material is None else materials.get(model.material)
+    unpinned = analysis_unpinned(document, model, entry)
+    return document if unpinned is None else unpinned
 
 
 def _reuse_one(
@@ -652,7 +690,7 @@ def _record_reused(
     built.rows[pn] = {"pn": pn, "state": "reused"}
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256, "reused")
     built.kernels.add(name)
-    _analysis_inputs(pn, out_dir, reused.files, built)
+    _analysis_inputs(pn, reused.files, built)
     measured = built.steps[pn][0]
     for role, path in reused.paths.items():
         built.producers[path] = producer
@@ -759,7 +797,7 @@ def _ask_stage(
         else:
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
             _record_geometry(pn, (name, out_dir, outcome), built)
-            _analysis_inputs(pn, out_dir, outcome.files.get(pn, {}), built)
+            _analysis_inputs(pn, outcome.files.get(pn, {}), built)
             if built.rows.get(pn, {}).get("state") == "built":
                 _record_built(pn, outcome, documents.get(pn), built)
 
@@ -910,7 +948,7 @@ def _finish(
     _changed_documents(taken, built)
     measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
-    matched = match(expected, [present, *(built.fea or [])])
+    matched = match(expected, [present, *_credited_fea(built, record)])
     checks = BuildChecks.model_validate(
         {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
     )
@@ -926,6 +964,27 @@ def _finish(
     errors = _errors(built, order, stopped)
     failed = stopped is not None or built.assembly_error is not None or built.documents.error is not None
     return BuildDone(job, call.job_id, rows, matched.results, tuple(findings), errors, failed, built.assembly)
+
+
+def _credited_fea(built: _Rows, record: Record) -> list[CheckResult]:
+    """The FEA results of each part, but those of a part the final measurement failed, such as one whose STEP isn't
+    the verified bytes any more (``build.output_changed``): both checks of each of its cases are unknown with that
+    code and no ``measured``."""
+    found: list[CheckResult] = []
+    for pn, results in sorted((built.fea or {}).items()):
+        row = built.rows.get(pn, {})
+        if row.get("state") in DONE:
+            found.extend(results)
+        else:
+            found.extend(_output_changed_results(pn, record.parts[pn]))
+    return found
+
+
+def _output_changed_results(pn: str, part: PartFile) -> list[CheckResult]:
+    why = "an output of the part isn't the verified file the analysis solved any more"
+    return [
+        each for case in part.load_case or [] for each in unknown_results(pn, case.id, OUTPUT_CHANGED, why)
+    ]
 
 
 def _settled(

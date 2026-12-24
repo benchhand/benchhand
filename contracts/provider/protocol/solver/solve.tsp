@@ -112,7 +112,6 @@ model SolverForceCheck {
     }
   ]
 )
-@extension("dependentRequired", #{ peakClearanceMm: #["maxVonMisesMpa"] })
 model SolverSolveOutput {
   /** The CalculiX version that solved the deck */
   @minLength(1)

@@ -76,6 +76,18 @@ SOLVER = [
     ),
 ]
 """The bundle's solver cases, by name as pytest's JUnit report gives each, with its parameter."""
+ANALYSIS = [
+    (
+        "test_build_fea_ccx",
+        "test_the_fea_beam_converges_within_five_levels_to_euler_bernoulli_s_tip_deflection",
+    ),
+    (
+        "test_build_fea_ccx",
+        "test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_its_stiffness",
+    ),
+    ("test_build_fea_ccx", "test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed"),
+]
+"""The build job's static analysis with the bundle's gmsh and ccx, from its own report."""
 MESH_MODULE = "test_mesh_gmsh"
 SOLVE_MODULE = "test_solve_ccx"
 WITNESS_CASE = "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output"
@@ -238,7 +250,7 @@ def test_the_required_cases_are_the_base_checks_the_export_and_read_back_and_the
         ("test_document_export_freecad", EXPORT),
         ("test_release_freecad", CANDIDATE),
     ]
-    assert REQUIRED[7:] == [*SOLVER, *MESH]
+    assert REQUIRED[7:] == [*SOLVER, *ANALYSIS, *MESH]
 
 
 def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> None:
@@ -247,7 +259,8 @@ def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> No
     code, evidence = run(tmp_path, report(REQUIRED[:7]), *GREEN)
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
-        f"the required case {module}::{name} is not in the report" for module, name in [*SOLVER, *MESH]
+        f"the required case {module}::{name} is not in the report"
+        for module, name in [*SOLVER, *ANALYSIS, *MESH]
     ]
 
 
@@ -276,7 +289,7 @@ def test_a_leg_whose_mesh_cases_all_skipped_or_whose_mesh_report_is_missing_is_n
     assert (code, evidence["reasons"]) == (1, ["the tests wrote no JUnit report"])
 
 
-@pytest.mark.parametrize("missing", [*SOLVER, *MESH], ids=lambda case: case[1])
+@pytest.mark.parametrize("missing", [*SOLVER, *ANALYSIS, *MESH], ids=lambda case: case[1])
 def test_a_green_leg_without_any_one_solver_case_is_not_qualified(
     tmp_path: Path, missing: tuple[str, str]
 ) -> None:

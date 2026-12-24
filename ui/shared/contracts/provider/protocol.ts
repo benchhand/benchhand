@@ -4270,10 +4270,10 @@ export interface SolverMeshInput {
    */
   order: number;
   /**
-   * The groups to mark, one per feature and role. At least one
+   * The groups to mark, one per feature and role. At least one, and at most 128: a load case may hold 64 features and load 64 more (`project/part` `LoadCase`)
    *
    * @minItems 1
-   * @maxItems 64
+   * @maxItems 128
    */
   groups: [SolverGroupRequest, ...SolverGroupRequest[]];
   /**
@@ -4315,7 +4315,7 @@ export interface SolverMeshOutput {
    * One count per requested group, in the request's order
    *
    * @minItems 1
-   * @maxItems 64
+   * @maxItems 128
    */
   groups: [SolverGroupCount, ...SolverGroupCount[]];
   quality?: SolverMeshQuality;
@@ -4369,7 +4369,7 @@ export interface SolverGroupMap {
   meshSha256: string;
   /**
    * @minItems 1
-   * @maxItems 64
+   * @maxItems 128
    */
   groups: [SolverGroup, ...SolverGroup[]];
 }

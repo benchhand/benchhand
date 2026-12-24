@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -23,18 +24,21 @@ from typing import Any
 import pytest
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.provider.protocol_schema import (
+    KernelBuildAssembleInput,
     KernelBuildPartsInput,
     KernelBuildPartsOutput,
     KernelName,
 )
 from benchhand_core.checks.fea import LABEL
+from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import PinnedDistribution, Preflight
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
-from benchhand_core.providers.diagnostics import HOOK_MISSING, ProviderFailure, host_failure
+from benchhand_core.providers.diagnostics import HOOK_MISSING, PROVIDER_TIMEOUT, ProviderFailure, host_failure
 from benchhand_core.providers.environments.key import EnvironmentKey
+from benchhand_provider import contract
 from project.save_support import World, saved, world
 
 from kernel.test_build_job import FakeKernel
@@ -88,15 +92,17 @@ def solved(  # noqa: PLR0913 - one level's values, each keyword-only
     outside: int = 12000,
     clearance: float | None = 40.0,
     code: str | None = None,
+    applied: Sequence[float] = (0, 0, -10),
+    ccx: str = "2.23",
 ) -> dict[str, Any]:
-    """A ``SolverSolveOutput`` of one level: its loads kept, unless ``code`` says they weren't."""
+    """A ``SolverSolveOutput`` of one level of the one force ``applied`` on group 2, solved by the ccx ``ccx``: its
+    loads kept, unless ``code`` says they weren't."""
+    force = list(applied)
     output: dict[str, Any] = {
-        "ccxVersion": "2.23",
+        "ccxVersion": ccx,
         "nodes": nodes,
-        "forces": [
-            {"group": 2, "appliedN": [0, 0, -10], "expectedN": [0, 0, -10], "resultantN": [0, 0, -10]}
-        ],
-        "reactionN": [0, 0, 10],
+        "forces": [{"group": 2, "appliedN": force, "expectedN": force, "resultantN": force}],
+        "reactionN": [-each for each in force],
         "nodesOutsideZone": outside,
     }
     if code is not None:
@@ -111,18 +117,34 @@ def solved(  # noqa: PLR0913 - one level's values, each keyword-only
 
 @dataclass
 class FakeSolver:
-    """Answers each ``solver/mesh`` with a mesh and its group map, unless ``mesh_reason`` names a refusal, and each
-    ``solver/solve`` with the next of ``levels``: a ``SolverSolveOutput``, or a reason with no output. ``missing``
-    answers every call as a host with no solver provider does."""
+    """Answers each ``solver/mesh`` with a mesh of the level's size and its group map, unless ``mesh_reason`` names
+    a refusal, and each ``solver/solve`` with the next of ``levels``: a ``SolverSolveOutput``, or a reason with no
+    output. ``missing`` answers every call as a host with no solver provider does, and ``failure`` each solve as a
+    host failure of that diagnostic. ``same_mesh`` gives one mesh's bytes at every size. Its probe gives ``key``,
+    then ``later_key`` from the second probe on, when one is set; ``on_probe`` and ``on_solve`` run before the
+    probe and each solve answer, with the count of such calls so far and the call's folder. ``features`` keeps the
+    bytes of the features document each mesh request named."""
 
     levels: Sequence[dict[str, Any] | str] = ()
     mesh_reason: str | None = None
     missing: bool = False
     key: str | None = None
+    later_key: str | None = None
+    same_mesh: bool = False
+    failure: str | None = None
+    on_probe: Callable[[int, Path], None] | None = None
+    on_solve: Callable[[int, Path], None] | None = None
     calls: list[tuple[str, Path, Mapping[str, Any]]] = field(default_factory=list)
+    features: list[bytes] = field(default_factory=list)
+    probes: int = 0
 
     def environment_key(self, out_dir: Path) -> str | None:
         """The tools' key its probe gives: ``key``, None by default, so nothing is keyed."""
+        self.probes += 1
+        if self.on_probe is not None:
+            self.on_probe(self.probes, out_dir)
+        if self.probes > 1 and self.later_key is not None:
+            return self.later_key
         return self.key
 
     def call(self, method: str, out_dir: Path, input: Mapping[str, Any]) -> HookOutcome | ProviderFailure:
@@ -131,17 +153,23 @@ class FakeSolver:
             return host_failure(HOOK_MISSING, "no provider declares solver/mesh")
         if method == "solver/mesh":
             return self._mesh(out_dir, input)
-        reply = self.levels[sum(1 for each in self.calls if each[0] == "solver/solve") - 1]
+        if self.on_solve is not None:
+            self.on_solve(self.solves(), out_dir)
+        if self.failure is not None:
+            return host_failure(self.failure, "the hook solver/solve passed its deadline of 1800 s")
+        reply = self.levels[self.solves() - 1]
         if isinstance(reply, str):
             return HookOutcome("unknown", reply, {"coverage": {"status": "unknown"}})
         return HookOutcome("unknown", "one solve judges nothing", {"output": reply})
 
     def _mesh(self, out_dir: Path, input: Mapping[str, Any]) -> HookOutcome:
+        self.features.append(Path(input["features"]).read_bytes())
         if self.mesh_reason is not None:
             return HookOutcome("fail", self.mesh_reason, {"coverage": {"status": "fail"}})
         groups = [{"id": each["id"], "nodes": 4, "elements": 2} for each in input["groups"]]
         output = {"gmshVersion": "4.15.0", "order": 2, "nodes": 100, "elements": 40, "groups": groups}
-        mesh = _artifact(out_dir, input["mesh"], "mesh", b"$MeshFormat\n4.1 0 8\n$EndMeshFormat\n")
+        size = b"" if self.same_mesh else f"$Size\n{input['sizeMm']!r}\n".encode()
+        mesh = _artifact(out_dir, input["mesh"], "mesh", b"$MeshFormat\n4.1 0 8\n$EndMeshFormat\n" + size)
         group_map = _artifact(out_dir, input["groupMap"], "group-map", b'{"groups": []}')
         return HookOutcome("unknown", "a mesh judges nothing", {"output": output}, (mesh, group_map))
 
@@ -150,13 +178,18 @@ class FakeSolver:
 
 
 def beam(
-    tmp_path: Path, mechanical: str = "e_mpa = 2000\nnu = 0.35\nstrength_mpa = 40\n"
+    tmp_path: Path,
+    mechanical: str = "e_mpa = 2000\nnu = 0.35\nstrength_mpa = 40\n",
+    part: Callable[[str], str] | None = None,
 ) -> tuple[World, str]:
     """A saved copy of fea-beam, with a ``spec.md``, whose PETG has the ``[petg.mechanical]`` table
-    ``mechanical``."""
+    ``mechanical``, and whose ``part.toml`` is the text ``part`` gives of the fixture's."""
     (tmp_path / "w").mkdir(parents=True)
     source = tmp_path / "fea-beam"
     shutil.copytree(FEA_BEAM, source)
+    if part is not None:
+        toml = source / "parts/BEAM-0001/part.toml"
+        toml.write_text(part(toml.read_text(encoding="utf-8")), encoding="utf-8")
     (source / "spec.md").write_text("# The beam\n\nA cantilever.\n", encoding="utf-8")
     text = (source / "materials.toml").read_text(encoding="utf-8")
     head = text.split("[petg.mechanical]")[0]
@@ -263,6 +296,8 @@ def test_a_stress_that_grows_at_every_level_is_not_converged_with_the_values_per
         (FakeSolver(mesh_reason="fea.mesh_failed: gmsh exited with 1"), "fea.mesh_failed"),
         (FakeSolver(["ccx said something no code names"]), "fea.solver_failed"),
         (FakeSolver(missing=True), "fea.solver_missing"),
+        (FakeSolver(failure=PROVIDER_TIMEOUT), "fea.timeout"),
+        (FakeSolver([{**solved(2.0, None), "peakClearanceMm": 40.0}]), "fea.solver_failed"),
     ],
     ids=[
         "ccx-exits-1",
@@ -272,6 +307,8 @@ def test_a_stress_that_grows_at_every_level_is_not_converged_with_the_values_per
         "mesh-failed",
         "unnamed",
         "no-provider",
+        "host-deadline",
+        "clearance-without-stress",
     ],
 )
 def test_a_solve_that_fails_leaves_both_checks_unknown_with_its_code_and_no_measured(
@@ -374,12 +411,12 @@ class SolverAccessor(Accessor):
 
 
 def _cached_build(
-    project: World, version: str, solver: FakeSolver
+    project: World, version: str, solver: FakeSolver, kernel: Kernel | None = None, subject: str = SUBJECT
 ) -> tuple[BuildDone, dict[str, CheckResult]]:
     call = BuildCall(version, new_ulid())
-    done = build_version(project.open(), Kernel(), call, SolverAccessor(dict(KEYS)), solver)
+    done = build_version(project.open(), kernel or Kernel(), call, SolverAccessor(dict(KEYS)), solver)
     assert isinstance(done, BuildDone), done
-    return done, {each.check: each for each in done.checks if each.subject == SUBJECT}
+    return done, {each.check: each for each in done.checks if each.subject == subject}
 
 
 def _resave(project: World, path: str, old: str, new: str) -> str:
@@ -438,3 +475,219 @@ def test_a_part_whose_solve_failed_is_stored_under_no_key_and_solves_again(tmp_p
     later, found = _cached_build(project, _spec_only(project), again)
     assert ([row["state"] for row in later.rows], again.solves()) == (["built"], 3)
     assert found["fea.stiffness"].status.value == "pass"
+
+
+def _job_folder(inside: Path) -> Path:
+    """The job directory a folder the build hands a provider lies in."""
+    return next(each for each in (inside, *inside.parents) if each.name.startswith("job-"))
+
+
+def _edit(path: Path, old: str, new: str) -> None:
+    """Replace ``old`` with ``new`` in the file ``path``, which the build may have left read-only."""
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.chmod(0o644)
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+@dataclass
+class AssemblingKernel(Kernel):
+    """The reuse suite's kernel, which runs ``assembling`` on the job directory before it assembles."""
+
+    assembling: Callable[[Path], None] | None = None
+
+    def build_assemble(
+        self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
+    ) -> KernelAssembly:
+        if self.assembling is not None:
+            self.assembling(_job_folder(out_dir))
+        return super().build_assemble(kernel, out_dir, stage)
+
+
+def _states(done: BuildDone) -> list[str]:
+    return [row["state"] for row in done.rows]
+
+
+def _unmeasured(found: Mapping[str, CheckResult], code: str) -> None:
+    for name in ("fea.strength", "fea.stiffness"):
+        assert (found[name].status.value, found[name].reason, found[name].measured) == ("unknown", code, None)
+
+
+HEAVY = '[[load_case]]\nid = "heavy"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_end", n = [0.0, 0.0, -20.0] }]\n'
+"""A second load case of the beam, twice the tip's force."""
+
+
+def test_a_solve_reply_for_another_load_than_its_request_is_a_load_mismatch_and_its_part_is_stored_under_no_key(
+    tmp_path: Path,
+) -> None:
+    project, version = beam(tmp_path, part=lambda text: f"{text}\n{HEAVY}")
+    replayed = FakeSolver([*CONVERGING, *CONVERGING], key="tools-1")  # the -10 N replies, again for -20 N
+
+    first, tip = _cached_build(project, version, replayed)
+    heavy = {each.check: each for each in first.checks if each.subject == "BEAM-0001/heavy"}
+
+    assert (tip["fea.stiffness"].status.value, tip["fea.strength"].status.value) == ("pass", "pass")
+    _unmeasured(heavy, "fea.load_mismatch")
+    assert (heavy["fea.stiffness"].report or {})["status"] == "failed"
+    again = FakeSolver([*CONVERGING, *[solved(each, 5.6, applied=(0, 0, -20)) for each in (3.9, 4.0)]])
+    again.key = "tools-1"
+    later, _ = _cached_build(project, _spec_only(project), again)
+    assert (_states(later), again.solves()) == (["built"], 5)
+
+
+def test_a_reply_that_checks_one_of_a_request_s_two_forces_is_a_load_mismatch(tmp_path: Path) -> None:
+    two = 'forces = [{ feature = "load_end", n = [0.0, 0.0, -10.0] }, { feature = "top", n = [0.0, -5.0, 0.0] }]'
+    project, version = beam(
+        tmp_path,
+        part=lambda text: text.replace('forces = [{ feature = "load_end", n = [0.0, 0.0, -10.0] }]', two),
+    )
+    solver = FakeSolver(CONVERGING)
+    found = built(project, version, solver)
+    assert [each["forceN"] for each in solver.calls[1][2]["forces"]] == [[0, 0, -10], [0, -5, 0]]
+    _unmeasured(found, "fea.load_mismatch")
+
+
+def test_a_material_edited_in_the_staged_copy_while_the_build_runs_is_not_the_one_solved_or_reused(
+    tmp_path: Path,
+) -> None:
+    project, version = beam(tmp_path, "e_mpa = 2000\nnu = 0.35\nstrength_mpa = 4\n")
+
+    def stronger(job: Path) -> None:
+        _edit(job / "source/materials.toml", "strength_mpa = 4", "strength_mpa = 40")
+
+    first, live = _cached_build(
+        project, version, FakeSolver(CONVERGING, key="tools-1"), AssemblingKernel(assembling=stronger)
+    )
+    again = FakeSolver(CONVERGING, key="tools-1")
+    later, reused = _cached_build(project, version, again)
+
+    for found in (live, reused):
+        strength = found["fea.strength"]
+        assert strength.measured is not None
+        assert (strength.status.value, strength.measured.value) == ("fail", pytest.approx(4 / 5.68))
+    assert (_states(first), _states(later), again.solves()) == (["built"], ["reused"], 0)
+
+
+def test_a_load_edited_in_the_staged_copy_before_the_key_is_read_stores_no_solve_under_the_edited_load_s_key(
+    tmp_path: Path,
+) -> None:
+    project, version = beam(tmp_path)
+    part = "source/parts/BEAM-0001/part.toml"
+
+    def heavier(count: int, folder: Path) -> None:
+        if count == 1:  # the probe before any part runs, after the build read its record
+            _edit(_job_folder(folder) / part, "n = [0.0, 0.0, -10.0]", "n = [0.0, 0.0, -20.0]")
+
+    first, live = _cached_build(project, version, FakeSolver(CONVERGING, key="tools-1", on_probe=heavier))
+    assert live["fea.stiffness"].measured is not None
+    assert (live["fea.stiffness"].report or {})["loads"][0]["applied_n"] == [0, 0, -10]
+
+    heavy = _resave(project, "parts/BEAM-0001/part.toml", "n = [0.0, 0.0, -10.0]", "n = [0.0, 0.0, -20.0]")
+    again = FakeSolver([solved(each, 5.6, applied=(0, 0, -20)) for each in (3.9, 4.0)], key="tools-1")
+    later, found = _cached_build(project, heavy, again)
+    assert (_states(later), again.solves()) == (["built"], 2)
+    assert (found["fea.stiffness"].report or {})["loads"][0]["applied_n"] == [0, 0, -20]
+    assert "kernel.reuse_unkeyed" in [each.code for each in first.findings]
+
+
+FEATURES = b'{"of": "BEAM-0001"}'
+"""The features document the reuse suite's kernel writes for the beam."""
+
+
+def test_features_replaced_in_the_kernel_s_folder_after_it_was_verified_are_never_meshed(
+    tmp_path: Path,
+) -> None:
+    project, version = beam(tmp_path)
+
+    def replaced(job: Path) -> None:
+        (found,) = (job / "kernel").glob("*/parts/BEAM-0001/*features*")
+        found.chmod(0o644)
+        found.write_bytes(b'{"of": "BEAM-0001", "other": "witnesses"}')
+
+    solver = FakeSolver(CONVERGING, key="tools-1")
+    _, live = _cached_build(project, version, solver, AssemblingKernel(assembling=replaced))
+    assert solver.features == [FEATURES] * 3
+
+    again = FakeSolver(CONVERGING, key="tools-1")
+    later, reused = _cached_build(project, version, again)
+    assert (_states(later), again.solves()) == (["reused"], 0)
+    assert reused["fea.stiffness"].model_dump(exclude={"message"}) == live["fea.stiffness"].model_dump(
+        exclude={"message"}
+    )
+
+
+def test_a_published_step_replaced_after_the_last_solve_leaves_neither_check_measured(tmp_path: Path) -> None:
+    project, version = beam(tmp_path)
+
+    def replaced(count: int, folder: Path) -> None:
+        if count < 3:
+            return
+        job = _job_folder(folder)
+        (step,) = [
+            each
+            for each in job.rglob("BEAM-0001*.step")
+            if each.relative_to(job).parts[0] not in {"kernel", "fea", "source"}
+        ]
+        os.chmod(step, 0o644)
+        step.write_bytes(b"another step")
+
+    done = build_version(
+        project.open(),
+        BeamKernel(),
+        BuildCall(version, new_ulid()),
+        solver=FakeSolver(CONVERGING, on_solve=replaced),
+    )
+    assert isinstance(done, BuildDone), done
+    assert [(row["state"], row["error"]["code"]) for row in done.rows] == [("failed", "build.output_changed")]
+    _unmeasured({each.check: each for each in done.checks if each.subject == SUBJECT}, "build.output_changed")
+
+
+def test_one_mesh_at_every_size_never_converges(tmp_path: Path) -> None:
+    project, version = beam(tmp_path)
+    solver = FakeSolver([solved(2.0, 5.68)] * 5, same_mesh=True)
+    found = built(project, version, solver)
+    assert solver.solves() == 5
+    _unmeasured(found, "fea.not_converged")
+
+
+def test_a_region_that_alternates_empty_and_a_measured_zero_stress_never_converges(tmp_path: Path) -> None:
+    project, version = beam(tmp_path)
+    empty, zero = solved(2.0, None, outside=0), solved(2.0, 0.0, outside=12000)
+    solver = FakeSolver([empty, zero, empty, zero, empty])
+    found = built(project, version, solver)
+    assert solver.solves() == 5
+    _unmeasured(found, "fea.not_converged")
+
+
+def test_a_ccx_version_that_changes_between_levels_gives_no_credit(tmp_path: Path) -> None:
+    project, version = beam(tmp_path)
+    levels = [solved(1.90, 5.40), solved(1.98, 5.62, ccx="2.22"), solved(2.00, 5.68)]
+    found = built(project, version, FakeSolver(levels))
+    _unmeasured(found, "fea.solver_failed")
+
+
+def test_tools_that_change_while_the_build_solves_give_no_live_credit_and_store_nothing(
+    tmp_path: Path,
+) -> None:
+    project, version = beam(tmp_path)
+    first, live = _cached_build(project, version, FakeSolver(CONVERGING, key="tools-1", later_key="tools-2"))
+    _unmeasured(live, "fea.solver_failed")
+    assert _states(first) == ["built"]
+
+    again = FakeSolver(CONVERGING, key="tools-1")
+    later, _ = _cached_build(project, _spec_only(project), again)
+    assert (_states(later), again.solves()) == (["built"], 3)
+
+
+def test_the_largest_load_case_the_record_allows_gives_a_mesh_request_the_protocol_accepts(
+    tmp_path: Path,
+) -> None:
+    fixed = ", ".join(f'"held_{each}"' for each in range(64))
+    forces = ", ".join(f'{{ feature = "loaded_{each}", n = [0.0, 0.0, -1.0] }}' for each in range(64))
+    case = f'[[load_case]]\nid = "tip"\nfixed = [{fixed}]\nforces = [{forces}]\n'
+    project, version = beam(tmp_path, part=lambda text: text.split("[[load_case]]")[0] + case)
+    solver = FakeSolver(mesh_reason="fea.mesh_failed: stop after the request")
+    built(project, version, solver)
+    (method, _, request) = solver.calls[0]
+    assert (method, len(request["groups"])) == ("solver/mesh", 128)
+    assert contract.check("SolverMeshInput", dict(request)) == []

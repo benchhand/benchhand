@@ -11,8 +11,12 @@ core's judgement of the levels a load case was solved at:
 - *Levels.* The first size is the part's bounding-box diagonal over 20, each next the last over 1.5, at most five
   (:func:`level_sizes`). The zone keeps its size in millimetres at every level.
 - *Convergence.* A load case converges when the largest displacement and the largest von Mises stress outside the
-  zone each change by less than 3 % of the later value between the last two levels (:func:`change`). The finest
-  level's values are the reported ones. Five levels without that is ``fea.not_converged``.
+  zone each change by less than 3 % of the later value between the last two levels (:func:`change`), and the last
+  level's mesh, by its sha256, is one no earlier level was solved on: two solves of one mesh, at whatever nominal
+  size, show no refinement. A level with no node outside the zone has no stress there, which is not a measured
+  zero: it compares with another such level, so two refined levels that are both empty can still converge on their
+  displacement, but never with a level that has a stress. The finest level's values are the reported ones. Five
+  levels without that is ``fea.not_converged``.
 - *Strength eligibility [C-06].* A converged stress is strength evidence only when the region outside the zone is
   not empty, keeps at least 10 % of the nodes on each of the two levels compared and at least 1,000 on the finest,
   and its peak lies farther than one coarse element (the first level's size) beyond the zone's edge
@@ -85,7 +89,8 @@ def level_sizes(diagonal_mm: float) -> list[float]:
 @dataclass(frozen=True)
 class Level:
     """One level's solve: its size, the nodes, the largest displacement, the largest stress outside the zone (None
-    when no node lies outside it), the nodes outside the zone and the peak's clearance from the zone's faces."""
+    when no node lies outside it), the nodes outside the zone, the peak's clearance from the zone's faces and the
+    sha256 of the mesh it was solved on, None when it isn't known, so the level refines nothing."""
 
     size_mm: float
     nodes: int
@@ -93,6 +98,7 @@ class Level:
     max_von_mises_mpa: float | None
     nodes_outside_zone: int
     peak_clearance_mm: float | None = None
+    mesh_sha256: str | None = None
 
     def as_json(self, number: int) -> dict[str, object]:
         return {
@@ -113,17 +119,33 @@ def _pct(before: float, after: float) -> float:
     return abs(after - before) / base * 100.0
 
 
+def _stress_pct(before: float | None, after: float | None) -> float:
+    """The stress's change: none between two levels with no stress outside the zone, and 100 % when only one of
+    them has one, a measured zero included, so a region that empties or fills between levels never converges."""
+    if before is None and after is None:
+        return 0.0
+    if before is None or after is None:
+        return 100.0
+    return _pct(before, after)
+
+
 def change(before: Level, after: Level) -> dict[str, float]:
-    """How much each tracked value changed from ``before`` to ``after``, in percent of the later one. A level with
-    no stress outside the zone tracks 0, so a region that empties or fills between levels never converges."""
+    """How much each tracked value changed from ``before`` to ``after``, in percent of the later one
+    (:func:`_stress_pct`)."""
     return {
         "displacement_pct": _pct(before.max_displacement_mm, after.max_displacement_mm),
-        "stress_pct": _pct(before.max_von_mises_mpa or 0.0, after.max_von_mises_mpa or 0.0),
+        "stress_pct": _stress_pct(before.max_von_mises_mpa, after.max_von_mises_mpa),
     }
 
 
+def _refined(levels: Sequence[Level]) -> bool:
+    """Whether the last level was solved on a mesh of known sha256 that no earlier level was solved on."""
+    last = levels[-1].mesh_sha256
+    return last is not None and all(each.mesh_sha256 != last for each in levels[:-1])
+
+
 def _converged(levels: Sequence[Level]) -> bool:
-    if len(levels) < 2:
+    if len(levels) < 2 or not _refined(levels):
         return False
     found = change(levels[-2], levels[-1])
     return found["displacement_pct"] < CRITERION_PCT and found["stress_pct"] < CRITERION_PCT

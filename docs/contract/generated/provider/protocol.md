@@ -5846,7 +5846,7 @@ Type: object
 | `features` | [`AbsPath`](#abspath) | yes | The part's `features.json`, which resolves each feature id to faces |
 | `sizeMm` | number | yes | The target element size in mm `exclusiveMinimum: 0` |
 | `order` | integer | yes | The element order: 1 for linear tetrahedra, 2 for second-order ones `minimum: 1`, `maximum: 2` |
-| `groups` | array of [`SolverGroupRequest`](#solvergrouprequest) | yes | The groups to mark, one per feature and role. At least one `minItems: 1`, `maxItems: 64` |
+| `groups` | array of [`SolverGroupRequest`](#solvergrouprequest) | yes | The groups to mark, one per feature and role. At least one, and at most 128: a load case may hold 64 features and load 64 more (`project/part` `LoadCase`) `minItems: 1`, `maxItems: 128` |
 | `mesh` | [`AbsPath`](#abspath) | yes | Where the provider writes the mesh, as a gmsh MSH 4.1 ASCII file, under `outDir`. Its artifact role is `mesh` |
 | `groupMap` | [`AbsPath`](#abspath) | yes | Where the provider writes the group map, a `SolverGroupMap` as JSON, under `outDir`. Its artifact role is `group-map` |
 
@@ -5914,7 +5914,7 @@ Type: object
 | `order` | integer | yes | `minimum: 1`, `maximum: 2` |
 | `nodes` | integer | yes | The nodes of the mesh `minimum: 1` |
 | `elements` | integer | yes | The volume elements of the mesh `minimum: 1` |
-| `groups` | array of [`SolverGroupCount`](#solvergroupcount) | yes | One count per requested group, in the request's order `minItems: 1`, `maxItems: 64` |
+| `groups` | array of [`SolverGroupCount`](#solvergroupcount) | yes | One count per requested group, in the request's order `minItems: 1`, `maxItems: 128` |
 | `quality` | [`SolverMeshQuality`](#solvermeshquality) | no | The shape of the volume elements. Two runs of one request on one gmsh give the same counts, groups and quality |
 
 No other properties are allowed.
@@ -6006,7 +6006,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `meshSha256` | [`Sha256`](#sha256) | yes | The digest of the mesh file the map belongs to |
-| `groups` | array of [`SolverGroup`](#solvergroup) | yes | `minItems: 1`, `maxItems: 64` |
+| `groups` | array of [`SolverGroup`](#solvergroup) | yes | `minItems: 1`, `maxItems: 128` |
 
 No other properties are allowed.
 

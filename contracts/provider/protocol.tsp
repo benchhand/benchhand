@@ -48,7 +48,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "2.13.0",
       note: """
-        `provider/protocol.schema.json` 2.13.0 adds `peakClearanceMm` to `SolverSolveOutput` (design-v8.7 §6 Strength eligibility, C-06; M3.17, bead `bhn-ni4ib.18`): a lower bound on the distance in mm from the node of the largest von Mises stress outside the zone to the faces of the held and loaded groups, which the core's eligibility rule reads to tell a peak at the zone's edge from one inside the part. It is present only beside `maxVonMisesMpa`. A core that gets a stress without it can't rule out a peak at the zone's edge, so it gives the stress no strength credit.
+        `provider/protocol.schema.json` 2.13.0 adds `peakClearanceMm` to `SolverSolveOutput` (design-v8.7 §6 Strength eligibility, C-06; M3.17, bead `bhn-ni4ib.18`): a lower bound on the distance in mm from the node of the largest von Mises stress outside the zone to the faces of the held and loaded groups, which the core's eligibility rule reads to tell a peak at the zone's edge from one inside the part. It is present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks, not the schema, so the change is additive. A core that gets a stress without it can't rule out a peak at the zone's edge, so it gives the stress no strength credit. It also raises the most groups of `SolverMeshInput`, `SolverMeshOutput` and `SolverGroupMap` from 64 to 128, so every load case `project/part` accepts, with 64 held features and 64 forces, reaches gmsh.
         Migration note: none: a request or result that 2.12.0 accepted still validates.
         """,
     },

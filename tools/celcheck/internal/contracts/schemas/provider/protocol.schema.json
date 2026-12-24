@@ -8085,12 +8085,12 @@
           "maximum": 2
         },
         "groups": {
-          "description": "The groups to mark, one per feature and role. At least one",
+          "description": "The groups to mark, one per feature and role. At least one, and at most 128: a load case may hold 64 features and load 64 more (`project/part` `LoadCase`)",
           "type": "array",
           "items": {
             "$ref": "#/$defs/SolverGroupRequest"
           },
-          "maxItems": 64,
+          "maxItems": 128,
           "minItems": 1
         },
         "mesh": {
@@ -8194,7 +8194,7 @@
           "items": {
             "$ref": "#/$defs/SolverGroupCount"
           },
-          "maxItems": 64,
+          "maxItems": 128,
           "minItems": 1
         },
         "quality": {
@@ -8307,7 +8307,7 @@
           "items": {
             "$ref": "#/$defs/SolverGroup"
           },
-          "maxItems": 64,
+          "maxItems": 128,
           "minItems": 1
         }
       },
@@ -8965,11 +8965,6 @@
         "nodesOutsideZone"
       ],
       "additionalProperties": false,
-      "dependentRequired": {
-        "peakClearanceMm": [
-          "maxVonMisesMpa"
-        ]
-      },
       "allOf": [
         {
           "if": {

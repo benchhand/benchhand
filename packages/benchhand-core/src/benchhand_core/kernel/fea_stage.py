@@ -7,15 +7,18 @@
 M3.17, bead bhn-ni4ib.18).
 
 :func:`analyse` runs after the parts and the assembly. For each made part that built, or was reused, and has
-``[[load_case]]`` tables, in part-number order, it reads the part's material from the staged ``materials.toml``:
-without ``e_mpa`` and ``nu`` every case is ``unknown`` with ``fea.material_missing`` and nothing is sent. Each case is
-then a :class:`~benchhand_core.checks.fea.Study` over the levels of :func:`~benchhand_core.checks.fea.level_sizes`,
-from the diagonal of the bounds the part's build record gives. At each level, in its own new folder
-``fea/<PN>/<case>/<n>/``:
+``[[load_case]]`` tables, in part-number order, it takes the part's load cases and material from the record the
+build pinned before any part ran, never from a later read of the staged source: the solve and the part's key are
+made from the same inputs. Without ``e_mpa`` and ``nu`` every case is ``unknown`` with ``fea.material_missing`` and
+nothing is sent. Each case is then a :class:`~benchhand_core.checks.fea.Study` over the levels of
+:func:`~benchhand_core.checks.fea.level_sizes`, from the diagonal of the bounds the part's build record gives. The
+case's own copies of the part's STEP and ``features.json`` are published from the bytes the build verified, in
+``fea/<PN>/<case>/input/``, and every level meshes those, never a file of the kernel's folder. At each level, in its
+own new folder ``fea/<PN>/<case>/<n>/``:
 
-1. ``solver/mesh`` meshes the part's STEP, the one the build published or reused, with second-order tetrahedra at
-   the level's size, each ``fixed`` feature a ``held`` group and each force's feature a ``loaded`` one, resolved
-   through the part's ``features.json``;
+1. ``solver/mesh`` meshes the copy of the part's STEP with second-order tetrahedra at the level's size, each
+   ``fixed`` feature a ``held`` group and each force's feature a ``loaded`` one, resolved through the copy of its
+   ``features.json``;
 2. the core keeps its own copy of the mesh and the group map the host verified, in ``copy/``, and ``solver/solve``
    solves the case on that copy with the material, the held groups, the forces and the case's ``exclude_mm``
    (5 mm by default).
@@ -23,9 +26,13 @@ from the diagonal of the bounds the part's build record gives. At each level, in
 Each output is checked against its protocol definition before it is read. A study stops when it converges or after
 five levels. A hook's ``fail`` or a reply with no output stops it with the code its reason names: one of the
 ``fea.*`` codes of :data:`CODES`, or ``fea.solver_failed``. A provider that can't be started, or that doesn't declare
-the hook, is ``fea.solver_missing``. A solve whose loads don't check is ``fea.load_mismatch``. Each stop is a report
-of ``status: failed``, and both checks of the case are ``unknown`` with that code and no ``measured``. A cancel
-between levels stops the stage: the cases left get no result, so they read ``check.not_run``."""
+the hook, is ``fea.solver_missing``; a hook that passes its deadline is ``fea.timeout``. A solve whose loads don't
+check is ``fea.load_mismatch``, and so is one whose reply isn't of the request's loads: its force checks must be the
+request's forces, in order, each of the group and with the ``appliedN`` it sent. A solve that gives a peak's
+clearance with no stress is ``fea.solver_failed``, and so is a level whose gmsh or ccx version isn't the first
+level's: the levels of one study are solved by one tool installation. Each stop is a report of ``status: failed``,
+and both checks of the case are ``unknown`` with that code and no ``measured``. A cancel between levels stops the
+stage: the cases left get no result, so they read ``check.not_run``."""
 
 from __future__ import annotations
 
@@ -59,6 +66,7 @@ from benchhand_core.providers.diagnostics import (
     PLATFORM_UNSUPPORTED,
     PROVIDER_ENVIRONMENT_FAILED,
     PROVIDER_SPAWN_FAILED,
+    PROVIDER_TIMEOUT,
     ProviderFailure,
 )
 
@@ -73,6 +81,7 @@ __all__ = [
     "Solver",
     "analyse",
     "solver_key",
+    "tools_changed_results",
 ]
 
 SOLVER: Final = "solver-calculix"
@@ -139,25 +148,28 @@ class HostSolver:
 
 @dataclass(frozen=True)
 class FeaPart:
-    """A made part the build has the outputs of: its record, its STEP and its ``features.json`` in the job
-    directory, or None when its kernel wrote none, and the diagonal of its bounds in mm, or None when its build
-    record gives none."""
+    """A made part the build has the outputs of: its pinned record, the bytes of its STEP and its
+    ``features.json`` as the build verified them, the features None when its kernel wrote none, and the diagonal of
+    its bounds in mm, or None when its build record gives none."""
 
     pn: str
     part: PartFile
-    step: Path
-    features: Path | None
+    step: bytes | None
+    features: bytes | None
     diagonal_mm: float | None
 
 
 @dataclass
 class Analysed:
-    """What the stage gave: each case's check results, each report, by (part number, case id), and whether a
-    cancel stopped it."""
+    """What the stage gave: each case's check results, by part number, each report, by (part number, case id),
+    and whether a cancel stopped it."""
 
-    results: list[CheckResult] = field(default_factory=list)
+    results: dict[str, list[CheckResult]] = field(default_factory=dict)
     reports: dict[tuple[str, str], AnalysisReport] = field(default_factory=dict)
     cancelled: bool = False
+
+    def add(self, pn: str, found: Sequence[CheckResult]) -> None:
+        self.results.setdefault(pn, []).extend(found)
 
 
 class _Stop(Exception):
@@ -188,6 +200,17 @@ def solver_key(runtime_key: str | None, tools_key: str | None) -> str | None:
     if runtime_key is None or tools_key is None:
         return None
     return hashlib.sha256(canonical_json({"provider": runtime_key, "tools": tools_key})).hexdigest()
+
+
+def tools_changed_results(pn: str, part: PartFile) -> list[CheckResult]:
+    """Both checks of each case of ``pn`` unknown with ``fea.solver_failed``, for a build whose probe after the
+    solves found other tools than the one before them: no level of it may be credited."""
+    why = (
+        "the solver's tools changed while the build solved it, so its levels may come from two installations"
+    )
+    return [
+        each for case in part.load_case or [] for each in unknown_results(pn, case.id, SOLVER_FAILED, why)
+    ]
 
 
 def diagonal_of(bounds: Mapping[str, Sequence[float]] | None) -> float | None:
@@ -229,7 +252,7 @@ def analyse(  # noqa: PLR0913 - the stage's own inputs, each keyword-only
             if isinstance(report, AnalysisReport):
                 _judge(done, report, material)
             else:
-                done.results.extend(report)
+                done.add(each.pn, report)
     return done
 
 
@@ -239,7 +262,7 @@ def _cached(reports: Sequence[AnalysisReport], case: LoadCase) -> AnalysisReport
 
 def _judge(done: Analysed, report: AnalysisReport, material: MaterialMechanical | None) -> None:
     done.reports[(report.part, report.load_case)] = report
-    done.results.extend(results(report, None if material is None else material.strength_mpa))
+    done.add(report.part, results(report, None if material is None else material.strength_mpa))
 
 
 def _features(case: LoadCase) -> list[str]:
@@ -261,25 +284,47 @@ def _case(  # noqa: PLR0913 - one case of one part, with the stage's ports
     if material is None or material.e_mpa is None or material.nu is None:
         why = "its material states no e_mpa and nu under [<id>.mechanical], which a solve needs"
         return unknown_results(pn, case.id, MATERIAL_MISSING, why)
-    if part.features is None or part.diagonal_mm is None:
-        why = "its build gave no features.json or no bounds, so its features resolve to no face"
+    if part.step is None or part.features is None or part.diagonal_mm is None:
+        why = "its build gave no verified STEP, no features.json or no bounds, so its features resolve to no face"
         return unknown_results(pn, case.id, FEATURE_UNKNOWN, why)
     exclude = case.exclude_mm if case.exclude_mm is not None else DEFAULT_EXCLUDE_MM
     study = Study(pn, case.id, exclude, _features(case), material.strength_mpa, [])
-    solved: Mapping[str, Any] = {}
     try:
-        for number, size in enumerate(level_sizes(part.diagonal_mm), 1):
-            if cancelled():
-                raise _Cancelled
-            level, solved = _level(solver, (part, case, material), (number, size, exclude), files)
-            study.levels.append(level)
-            if study.done():
-                break
+        inputs = _inputs(part, f"{FEA_OUT}/{pn}/{case.id}/input", files)
+        solved = _levels(solver, study, (inputs, case, material, part.diagonal_mm), files, cancelled)
     except _Stop as stop:
         if stop.code == SOLVER_MISSING:  # no solve ran, so there is no report (``solver/analysis``)
             return unknown_results(pn, case.id, SOLVER_MISSING, str(stop))
         return study.failed(stop.code)
     return study.report(_loads(case, solved), solved["reactionN"])
+
+
+def _levels(
+    solver: Solver,
+    study: Study,
+    of: tuple[_Inputs, LoadCase, MaterialMechanical, float],
+    files: JobFiles,
+    cancelled: Callable[[], bool],
+) -> Mapping[str, Any]:
+    """Solve ``study``'s levels, each appended, until it is done: the last solve's output, or ``_Stop``, also when
+    a level's gmsh or ccx isn't the first level's."""
+    inputs, case, material, diagonal = of
+    solved: Mapping[str, Any] = {}
+    tools: tuple[str, str] | None = None
+    for number, size in enumerate(level_sizes(diagonal), 1):
+        if cancelled():
+            raise _Cancelled
+        level, solved, used = _level(
+            solver, (inputs, case, material), (number, size, study.exclude_mm), files
+        )
+        if tools is not None and used != tools:
+            why = f"level {number} was solved by gmsh {used[0]} and ccx {used[1]}, not by level 1's tools"
+            raise _Stop(SOLVER_FAILED, f"the solver's tools changed between levels: {why}")
+        tools = used
+        study.levels.append(level)
+        if study.done():
+            break
+    return solved
 
 
 def _groups(case: LoadCase) -> tuple[list[dict[str, Any]], list[int], list[dict[str, Any]]]:
@@ -297,13 +342,37 @@ def _groups(case: LoadCase) -> tuple[list[dict[str, Any]], list[int], list[dict[
     return groups, held, forces
 
 
+@dataclass(frozen=True)
+class _Inputs:
+    """The part a case meshes: its part number and the case's own copies of its verified STEP and features."""
+
+    pn: str
+    step: Path
+    features: Path
+
+
+def _inputs(part: FeaPart, base: str, files: JobFiles) -> _Inputs:
+    """The case's own copies of the part's STEP and ``features.json``, published below ``base`` from the bytes the
+    build verified, so no level meshes a file another writer replaced since."""
+    assert part.step is not None and part.features is not None  # the caller refuses a part without them
+    _folder(files, base)
+    paths = []
+    for name, data in (("part.step", part.step), ("features.json", part.features)):
+        published = files.publish(f"{base}/{name}", data)
+        if isinstance(published, Finding):
+            raise _Stop(SOLVER_FAILED, published.message)
+        paths.append(published)
+    return _Inputs(part.pn, paths[0], paths[1])
+
+
 def _level(
     solver: Solver,
-    of: tuple[FeaPart, LoadCase, MaterialMechanical],
+    of: tuple[_Inputs, LoadCase, MaterialMechanical],
     at: tuple[int, float, float],
     folders: JobFiles,
-) -> tuple[Level, Mapping[str, Any]]:
-    """Mesh and solve one level; the level's values and the solve's output, or ``_Stop``."""
+) -> tuple[Level, Mapping[str, Any], tuple[str, str]]:
+    """Mesh and solve one level; the level's values, the solve's output and the gmsh and ccx versions that gave
+    them, or ``_Stop``."""
     part, case, material = of
     number, size, exclude = at
     base = f"{FEA_OUT}/{part.pn}/{case.id}/{number}"
@@ -319,6 +388,10 @@ def _level(
         "groupMap": str(out_dir / "groups.json"),
     }
     meshed = _output(solver.call(MESH, out_dir, mesh_input), MESH, "SolverMeshOutput")
+    if [each["id"] for each in meshed[0]["groups"]] != [each["id"] for each in groups]:
+        raise _Stop(
+            SOLVER_FAILED, f"{MESH} at level {number} gave counts for other groups than it was asked for"
+        )
     mesh, group_map = _copies(meshed[1], folders, f"{base}/copy")
     solve_dir = _folder(folders, f"{base}/solve")
     solve_input = {
@@ -333,6 +406,10 @@ def _level(
     output, _ = _output(solver.call(SOLVE, solve_dir, solve_input), SOLVE, "SolverSolveOutput")
     if output.get("code") is not None:
         raise _Stop(LOAD_MISMATCH, f"the solve at level {number} didn't keep its loads")
+    if "peakClearanceMm" in output and "maxVonMisesMpa" not in output:
+        raise _Stop(SOLVER_FAILED, f"the solve at level {number} gave a peak's clearance with no stress")
+    if _checked_loads(output["forces"]) != _checked_loads(forces, "forceN"):
+        raise _Stop(LOAD_MISMATCH, f"the solve at level {number} checked other loads than it was sent")
     level = Level(
         size,
         output["nodes"],
@@ -340,8 +417,17 @@ def _level(
         output.get("maxVonMisesMpa"),
         output["nodesOutsideZone"],
         output.get("peakClearanceMm"),
+        mesh[1],
     )
-    return level, output
+    return level, output, (str(meshed[0]["gmshVersion"]), str(output["ccxVersion"]))
+
+
+def _checked_loads(
+    forces: Sequence[Mapping[str, Any]], applied: str = "appliedN"
+) -> list[tuple[int, list[float]]]:
+    """Each force as its group and the force on it, in order: a reply's checks by their ``appliedN``, a request's
+    forces by their ``forceN``."""
+    return [(each["group"], [float(value) for value in each[applied]]) for each in forces]
 
 
 def _folder(folders: JobFiles, relative: str) -> Path:
@@ -377,7 +463,9 @@ def _output(
     failure = outcome if isinstance(outcome, ProviderFailure) else outcome.failure
     if failure is not None:
         why = f"{method} on {SOLVER}: {failure.message}"
-        raise _Stop(SOLVER_MISSING, why) if failure.diagnostic in _MISSING else _Stop(SOLVER_FAILED, why)
+        if failure.diagnostic in _MISSING:
+            raise _Stop(SOLVER_MISSING, why)
+        raise _Stop(TIMEOUT, why) if failure.diagnostic == PROVIDER_TIMEOUT else _Stop(SOLVER_FAILED, why)
     assert isinstance(outcome, HookOutcome)
     raw = (outcome.result or {}).get("output")
     if outcome.coverage == "fail" or raw is None:
@@ -408,10 +496,11 @@ def _copies(artifacts: Sequence[Any], folders: JobFiles, base: str) -> tuple[tup
 
 
 def _loads(case: LoadCase, solved: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Each force against its resultant over the nodes of its feature's faces, from the finest solve."""
-    checks = solved.get("forces") or []
+    """Each force against its resultant over the nodes of its feature's faces, from the finest solve, whose checks
+    :func:`_level` matched to the case's forces one by one."""
+    checks = solved["forces"]
     found = []
-    for force, check in zip(case.forces, checks, strict=False):
+    for force, check in zip(case.forces, checks, strict=True):
         found.append(
             {"feature": force.feature, "applied_n": list(force.n), "resultant_n": check["resultantN"]}
         )

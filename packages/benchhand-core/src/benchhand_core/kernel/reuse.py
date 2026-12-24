@@ -31,7 +31,8 @@ No process plugin runs in a build job yet, so the key holds no plugin and no plu
 kernel's results alone; a part of the ``sheet`` process has no key, as no sheet provider runs either. A part with a
 ``[[load_case]]`` has a key only when the build has the solver's key (``PartReuse.solver``, M3.17), and its entry
 then holds its solves too: the build stores it once every case has run, with its reports (:func:`stored`), and a hit
-gives them back, so no solver runs for it.
+gives them back, so no solver runs for it. Its solves are made from the record the build pinned, so a key whose load
+cases or material aren't that record's gives the part no key (:func:`analysis_unpinned`).
 
 **Binding.** :func:`bound_key` recomputes a receipt row's key document from the version's staged source and the
 row's key document, with the environment keys the row holds, so it needs no entry and no provider: a row whose key
@@ -51,6 +52,8 @@ from pathlib import Path
 from typing import Any, Final
 
 from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.project.materials_schema import ProjectMaterial
+from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import KernelName, KernelPartRequest
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
@@ -90,6 +93,7 @@ __all__ = [
     "STORE_FAILED",
     "PartReuse",
     "Reused",
+    "analysis_unpinned",
     "bound_key",
     "header_refusal",
     "model_unselected",
@@ -221,6 +225,31 @@ def model_unselected(found: ModelUnselected) -> Finding:
         "no part-cache key: it is built again and its result isn't stored"
     )
     return info(REUSE_UNKEYED, f"parts/{found.pn}", message, subject=found.pn)
+
+
+def analysis_unpinned(
+    document: PartKeyDocument, part: PartFile | None, material: ProjectMaterial | None
+) -> Finding | None:
+    """The ``kernel.reuse_unkeyed`` of a part with load cases whose key, read from the staged source, holds other
+    load cases or another material than the record the build pinned, ``part`` and its ``materials.toml`` entry
+    ``material``, which its solves are made from: its entry would hold one load's solve under another's key, so
+    nothing is reused or stored for it. None when they agree, or for a part the solver doesn't serve."""
+    if document.solver is None:
+        return None
+    pinned = None if part is None else part.model_dump(mode="json", by_alias=True, exclude_none=True)
+    entry = None if material is None else material.model_dump(mode="json", by_alias=True, exclude_none=True)
+    keyed = document.model_dump(mode="json", by_alias=True, exclude_none=True)
+    if (
+        pinned is not None
+        and all(keyed["part"].get(name) == pinned.get(name) for name in ("load_case", "material"))
+        and keyed.get("material") == entry
+    ):
+        return None
+    message = (
+        f"{document.pn}: its staged part.toml or materials.toml no longer holds the load cases and the material the "
+        "build pinned and solves, so it has no part-cache key: it is built again and its result isn't stored"
+    )
+    return info(REUSE_UNKEYED, f"parts/{document.pn}", message, subject=document.pn)
 
 
 def producer_of(key: str) -> str:
