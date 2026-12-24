@@ -16,6 +16,7 @@ CODES: Mapping[str, str] = {
     "recovered.slot_skipped": "a slot under .benchhand/recovered/ holds a folder or something else that isn't a file, which can be the only copy of what was moved there, so recovered clear leaves it",
     "recovered.target_missing": "recovered clear names neither one plan nor --all, or both, so nothing is deleted",
     "recovered.write_pending": "recovered clear targets the slots of a one-path write a kill interrupted, which the next open rolls back from them, so nothing is deleted",
+    "restore.aborted": "the restore under the op_id was gone back on by an abort, so the project's files are as they were before it and no version was restored",
     "restore.link_unsupported": "a path the restore would change holds a symbolic link now or in the version, and a restore writes only regular files, so nothing was changed",
     "restore.path_unsupported": "a path the restore would change has a name a write plan can't record, such as one with a control character, so nothing was changed",
     "restore.version_unknown": "no saved version of this project has the name the restore asks for, so nothing was changed",

@@ -1,0 +1,144 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The version.save tool (design-v8.7 §§4, 5 Named save, 12; bead bhn-gp6tx.12, M2.11): the MCP surface of the named
+// save, which captures the project folder and publishes it as a version under the tag <pfx><semver>.
+
+import "@typespec/json-schema";
+import "../process/check-result.tsp";
+import "../store/intent.tsp";
+import "../store/manifest.tsp";
+import "../store/pending-save.tsp";
+import "../tool/descriptor.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/version/save/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.2.0",
+      note: """
+        `version/save.schema.json` moves from 0.1.0 to 0.2.0, a breaking change, announced by the minor version while the contract is 0.x (review of bead `bhn-gp6tx.12`). The payload, `VersionSavePayload`, is now one of two shapes, each with a typed `published`, the core's commit-point flag. `VersionSaved`, on `ok`, holds the fields 0.1.0's payload held and `published`, always true. `VersionSaveStopped`, on an `error` the save gives, holds only `published`: false for a refusal before the commit point, when no tag was made, and true for a save whose tag is published and whose settlement waits for the next open or benchhand write, which a retry with the same `op_id` finishes. An error before the save runs, such as `project.not_opened` or a busy project lock, carries no payload. The findings stay as the core gave them. `op_id` is now an `OperationId`, a ULID whose first character is at most 7, as `benchhand` makes one, so the schema refuses an ID above 128 bits at `/op_id`. The descriptor names `op_id` as its `idempotency_key`, so the audit and provenance digests of the arguments leave it out. Migration note: a consumer reads the payload's fields as before on `ok`, and `published` on `error`.
+        """,
+    },
+    #{
+      version: "0.1.0",
+      note: """
+        `version/save.schema.json` (version `0.1.0`) is provisional and new. Its root, `VersionSaveInput`, is the arguments of `version.save` (design-v8.7 §5 Named save; bead `bhn-gp6tx.12`, M2.11): a required `message`, at most 65,536 characters with one that isn't white space, a required `op_id`, a ULID the caller makes for each new call, and an optional `version`, a semver the caller chooses over the suggestion. The root carries the write tool `versionSaveTool`: `sync`, stage-gate class `none`, phase 3, `v8_layout`, no flag, and annotations that are neither read-only nor destructive, and idempotent, since a retry with the `op_id` returns the first reply. Its `$defs` hold the payload, `VersionSavePayload`: the `version`, its `tag`, the `tag_object`, the `version_commit`, `base`, the commit the version follows in git or null in an unborn repository, the `disposition` of the branch, worktree-file and index update, the save `checks`, the `suggestion` and `retried`, true when the `op_id` found an earlier save's reply. A message past 64 KiB as UTF-8, a refusal and a save whose settlement waits are the envelope's error, with the core's findings. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
+namespace Version.Save;
+
+const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "version.save",
+  title: "Save a version",
+  description: "Saves the open project as a named version: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, which record and never block, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs.",
+  access: "write",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  idempotency_key: "op_id",
+  phase: 3,
+  v8_layout: true,
+  annotations: #{
+    read_only: false,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+/** Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written */
+@summary("benchhand version.save arguments, provisional")
+@id("https://benchhand.dev/contracts/version/save.schema.json")
+@extension("x-version", "0.2.0")
+@extension("x-status", "provisional")
+@extension("x-tool", versionSaveTool)
+@extension("x-tool-payload", VersionSavePayload)
+model VersionSaveInput {
+  /** What the version holds, in a line or a few: it goes into the manifest and the version commit's message */
+  @minLength(1)
+  @maxLength(65536)
+  @pattern("[^ \\t\\n\\r]")
+  message: string;
+
+  /** A ULID you make for each new save; a retry with the same op_id returns the first reply */
+  op_id: OperationId;
+
+  /** The version to save as, over the suggestion: a valid semver above the previous version */
+  @maxLength(256)
+  version?: Store.Manifest.ManifestSemver;
+}
+
+/** A ULID as benchhand makes one for each new call: 26 characters of Crockford's base 32 whose first is at most 7, so its value fits in 128 bits, the ID a save or a restore takes. Make it at the call: a restore refuses an op_id made more than 30 days ago with no stored reply as op.expired */
+@pattern("^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
+scalar OperationId extends string;
+
+/** What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, and VersionSaveStopped on error, which says whether the version's tag is published */
+union VersionSavePayload {
+  VersionSaved,
+  VersionSaveStopped,
+}
+
+/** A version saved, or found again by its op_id: the version and its tag, the tag object and the version commit, base, the commit the version follows in git, or null in an unborn repository, the disposition of the branch, worktree-file and index update, the save checks, the suggestion, retried, true when the op_id found the reply of an earlier save, and published, always true */
+model VersionSaved {
+  version: Store.Manifest.ManifestSemver;
+  tag: Store.PendingSave.TagName;
+  tag_object: Store.Intent.ObjectId;
+  version_commit: Store.Intent.ObjectId;
+  base: Store.Intent.ObjectId | null;
+  disposition: Store.PendingSave.SaveDisposition;
+  checks: Process.CheckResult.CheckResult[];
+  suggestion: Store.PendingSave.SaveSuggestion;
+  retried: boolean;
+
+  /** The version's tag is published: always true for a saved version */
+  published: true;
+}
+
+/** A save that stopped, with the core's findings on the envelope: published is false when no version was made, before the commit point, and true when the version's tag is published and its settlement waits for the next open or benchhand write, which a retry with the same op_id finishes */
+model VersionSaveStopped {
+  /** Whether the version's tag is published: false, no version was made; true, the version is saved and its settlement waits */
+  published: boolean;
+}
+
+@@example(
+  VersionSaveInput,
+  #{
+    message: "Raise the knuckle radius to 9.5 mm",
+    op_id: "01JH0000000000000000000002",
+  }
+);
+@@example(
+  VersionSaved,
+  #{
+    version: "0.1.1",
+    tag: "v0.1.1",
+    tag_object: "1111111111111111111111111111111111111111",
+    version_commit: "2222222222222222222222222222222222222222",
+    base: "3333333333333333333333333333333333333333",
+    disposition: #{ outcome: "skipped", reason: "tag_only" },
+    checks: #[],
+    suggestion: #{
+      previous: "0.1.0",
+      suggested: "0.1.1",
+      bump: "patch",
+      reasons: #[
+        #{
+          code: "semver.parameter_changed",
+          bump: "patch",
+          subject: "LMP-0004/knuckle_r",
+        }
+      ],
+    },
+    retried: false,
+    published: true,
+  }
+);
+@@example(VersionSaveStopped, #{ published: false });
+@@example(VersionSaveStopped, #{ published: true });

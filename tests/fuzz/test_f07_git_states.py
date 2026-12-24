@@ -86,6 +86,10 @@ design/ on disk, and the no-repository copy too."""
 OPEN_GUIDE = ExpectedOutcome("ok", ())
 """``flow.guide`` in every git state: it reads the bound folder as ``project.open`` would open it, the same
 old-layout refusal before any git read, so it gives the open-project guide with no findings."""
+V8_VERSION_TOOLS = frozenset({"version.diff", "version.list", "version.restore", "version.save"})
+V8_OLD_LAYOUT = ExpectedOutcome("error", ("project.old_layout",))
+"""The v8 version tools in every git state: the inspection of the seeded project, the prototype's layout (C-33),
+refuses before any git read."""
 COMMITTED = json.dumps({"committed": True})
 VERIFY_ON_HEAD = {"recheck.verify": (COMMITTED,)}
 
@@ -97,6 +101,8 @@ def f07_expected(value: Any, tool: str, arguments: str) -> ExpectedOutcome:
         return STAGE_UNKNOWN
     if tool == "project.open":
         return OLD_LAYOUT
+    if tool in V8_VERSION_TOOLS:
+        return V8_OLD_LAYOUT
     if tool == "flow.guide":
         return OPEN_GUIDE
     staged, committed, stamp = OUTCOMES[GitState(value["state"])]

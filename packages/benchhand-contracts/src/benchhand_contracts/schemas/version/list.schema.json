@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/version/list.schema.json",
+  "title": "benchhand version.list arguments, provisional",
+  "description": "Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload",
+  "x-status": "provisional",
+  "x-version": "0.1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {}
+  ],
+  "$defs": {
+    "VersionListPayload": {
+      "description": "What version.list returns: the project's saved versions in semver order, at most its newest 10,000, and previous, the mainline version the next save follows, or null before the first",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "versions",
+        "previous"
+      ],
+      "properties": {
+        "versions": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/ListedVersion"
+          }
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "examples": [
+        {
+          "versions": [
+            {
+              "version": "0.1.0",
+              "tag": "v0.1.0",
+              "version_commit": "2222222222222222222222222222222222222222",
+              "previous": null,
+              "message": "The first lamp",
+              "author": "agent",
+              "created_at": "2026-12-23T10:00:00Z"
+            },
+            {
+              "version": "0.1.1",
+              "tag": "v0.1.1",
+              "version_commit": "4444444444444444444444444444444444444444",
+              "previous": "0.1.0",
+              "message": "Raise the knuckle radius to 9.5 mm",
+              "author": "agent",
+              "created_at": "2026-12-23T10:05:00Z",
+              "bump": {
+                "suggested": "patch",
+                "chosen": "patch",
+                "reasons": [
+                  {
+                    "code": "semver.parameter_changed",
+                    "bump": "patch",
+                    "subject": "LMP-0004/knuckle_r"
+                  }
+                ]
+              }
+            }
+          ],
+          "previous": "0.1.1"
+        }
+      ]
+    },
+    "ListedVersion": {
+      "description": "One saved version: its name, its tag, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "tag",
+        "version_commit",
+        "previous",
+        "message",
+        "author",
+        "created_at"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "tag": {
+          "$ref": "../store/pending-save.schema.json#/$defs/TagName"
+        },
+        "version_commit": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "author": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestAuthor"
+        },
+        "created_at": {
+          "$ref": "../jobs/job.schema.json#/$defs/UtcTimestamp"
+        },
+        "bump": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestBump"
+        }
+      }
+    }
+  }
+}

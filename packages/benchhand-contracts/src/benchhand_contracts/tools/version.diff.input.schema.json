@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/version.diff.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/version/diff.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand version.diff arguments, provisional",
+  "description": "Provisional: the arguments of version.diff (design-v8.7 §8; bead bhn-gp6tx.12). The root carries the versionDiffTool descriptor, and the payload is VersionDiffPayload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "from",
+    "to"
+  ],
+  "properties": {
+    "from": {
+      "description": "The saved version the diff starts from, such as 0.1.0",
+      "maxLength": 256,
+      "$ref": "#/$defs/store.manifest.ManifestSemver"
+    },
+    "to": {
+      "description": "The saved version the diff goes to, such as 0.1.1",
+      "maxLength": 256,
+      "$ref": "#/$defs/store.manifest.ManifestSemver"
+    }
+  },
+  "examples": [
+    {
+      "from": "0.1.0",
+      "to": "0.1.1"
+    }
+  ],
+  "$defs": {
+    "store.manifest.ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+    }
+  }
+}

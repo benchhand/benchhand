@@ -34,7 +34,10 @@ every mutator runs first (:mod:`~benchhand_core.project.admission`); a refusal t
    folder was saved from a folder no record names: ``save.saved_elsewhere`` with ``published: false``, unless its
    stored result is the evidence and the reply. One whose version holds no manifest in the folder its message
    records, or another project's manifest there, or one that isn't what a save writes, is damaged:
-   ``save.saved_elsewhere`` too, so it never starts a new line.
+   ``save.saved_elsewhere`` too, so it never starts a new line. An ``op_id`` that no tag carries and that a stored
+   result holds is never published again: a save's result, here or in another worktree, is the retry above, so a
+   tag deleted since is ``save.result_stale`` and no tag is made; another kind of call's, such as a restore's, is
+   ``write.record_invalid``. Settlement credits a result in place only when it is this save's reply.
 2. **Lock HEAD, then pin.** Benchhand's token goes into ``<gitdir>/HEAD.lock`` by ``link()``; one that is there
    already is ``save.git_busy`` with nothing written. While the lock exists, git refuses every command in this
    worktree that moves ``HEAD``. The pin reads what ``HEAD`` names: a branch B, an unborn B or a detached ``HEAD``,
@@ -99,6 +102,7 @@ from typing import Any
 
 import pygit2
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import GitBranchMode, GitSettings
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.store.manifest_schema import ManifestAuthor, ManifestBumpReason
@@ -109,6 +113,7 @@ from benchhand_contracts.models.store.pending_save_schema import (
     SaveDisposition,
     SaveSuggestion,
 )
+from benchhand_contracts.models.store.result_schema import ResultRecord
 from benchhand_contracts.models.store.save_result_schema import SaveReply, SaveResultRecord
 from benchhand_contracts.models.store.tag_message_schema import TagBump, VersionTagMessage
 from pydantic import ValidationError
@@ -161,7 +166,7 @@ from benchhand_core.project.pending_save import (
     result_elsewhere,
     write_pending,
 )
-from benchhand_core.project.plan_records import PlanSite, utc_now
+from benchhand_core.project.plan_records import RECORD_INVALID, PlanSite, read_result, result_ref, utc_now
 from benchhand_core.project.refs import (
     RefMovedError,
     RefSyncError,
@@ -428,6 +433,9 @@ class _Save:
             return self._retried(retried.name)
         if saved.elsewhere:
             return self._elsewhere(saved.elsewhere)
+        occupied = self._occupied()
+        if occupied is not None:
+            return occupied
         if isinstance(identity, Finding):
             return self._stopped(identity)
         self.identity = identity
@@ -487,6 +495,23 @@ class _Save:
         if isinstance(stored, Finding):
             return SaveStopped(stored, self.settled)
         return SaveStopped(_result_expired(name), self.settled)
+
+    def _occupied(self) -> Saved | SaveStopped | None:
+        """Step 1 for an ``op_id`` no tag of this project carries and a stored result holds, before any lock is
+        taken or tag made: publishing would leave that result in place, so a retry would get its reply and not this
+        save's. A save's result, here or in another worktree, is step 1's retry of it (:meth:`_retried`), which
+        credits it only while its tag's ref names the tag object it records: a tag deleted since is
+        ``save.result_stale``, and no tag is made again. Another kind of call's result, such as a restore's, is
+        ``write.record_invalid``, and one that can't be read its finding; None when no result holds the
+        ``op_id``."""
+        stored = self._stored()
+        if isinstance(stored, SaveResultRecord):
+            return self._retried(stored.reply.tag)
+        other = read_result(self.site, self.request.op_id)
+        if isinstance(other, ResultRecord):
+            return SaveStopped(_not_a_save(self.site, self.request.op_id, other.kind.value), self.settled)
+        refused = stored or other
+        return None if refused is None else SaveStopped(refused, self.settled)
 
     def _checked(self, tag: str, tag_object: str) -> SaveStopped | None:
         """B2 again for ``tag``, which this ``op_id``'s save recorded with ``tag_object``, since the save that wrote
@@ -1144,6 +1169,15 @@ def _result_stale(tag: str, tag_object: str, target: pygit2.Oid | None) -> Findi
         "it; save again with a new op_id"
     )
     return error(RESULT_STALE, PROJECT, message, subject=tag)
+
+
+def _not_a_save(site: PlanSite, op_id: str, kind: str) -> Finding:
+    name = result_ref(site, op_id)
+    message = (
+        f"{name} is the reply of a {kind} call, not of a named save, so no version was made; a new save takes a "
+        "new op_id"
+    )
+    return Finding(code=RECORD_INVALID, severity=Severity.error, subject=name, message=message)
 
 
 def _result_expired(tag: str) -> Finding:
