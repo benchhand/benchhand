@@ -357,7 +357,7 @@ def test_doctor_stamp_inputs(
     ).read_bytes()
     monkeypatch.chdir(project)
 
-    edge = make_edge(["doctor"], provider_dir=tmp_path / "site")
+    edge = make_edge(["doctor"], provider_dirs=(tmp_path / "site",))
     envelope = edge.call("env.doctor", b"{}")
     assert edge.providers is not None
     edge.providers.close()
@@ -407,7 +407,7 @@ def test_doctor_stamp_inputs(
     assert checks["provider.manifest.listed"]["status"] == "pass"
 
     monkeypatch.chdir(tmp_path / "work")
-    outside = make_edge(["doctor"], provider_dir=tmp_path / "site").call("env.doctor", b"{}").provenance
+    outside = make_edge(["doctor"], provider_dirs=(tmp_path / "site",)).call("env.doctor", b"{}").provenance
     assert outside is not None
     assert [item.path for item in outside.inputs] == [CONFIG_FILE]
 

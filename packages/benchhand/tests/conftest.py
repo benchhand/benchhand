@@ -7,6 +7,9 @@ so no test reads the real user's ``benchhand.toml``."""
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -25,6 +28,39 @@ from benchhand_core.tools import wiring
 from openfeature.provider import FeatureProvider
 
 MakeEdge = Callable[..., Edge]
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _build_celcheck(tmp_path_factory: pytest.TempPathFactory, *tags: str) -> Path:
+    """The compile tool built from ``tools/celcheck/`` with the build ``tags``. A missing ``go`` skips locally; in CI
+    it fails, so the cases can't drop out unseen."""
+    if shutil.which("go") is None:
+        if os.environ.get("CI"):
+            pytest.fail("go not installed: the compile cases need the compile tool, and CI installs go")
+        pytest.skip("go not installed: run `mise install` to build the compile tool")
+    out = tmp_path_factory.mktemp("celcheck") / "benchhand-celcheck"
+    environment = {**os.environ, "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"}
+    flags = [f"-tags={','.join(tags)}"] if tags else []
+    subprocess.run(  # noqa: S603
+        ["go", "build", "-trimpath", *flags, "-o", str(out), "."],  # noqa: S607
+        cwd=REPO_ROOT / "tools" / "celcheck",
+        env=environment,
+        check=True,
+    )
+    return out
+
+
+@pytest.fixture(scope="session")
+def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The compile tool, built once per session from ``tools/celcheck/`` as spec 002's tests build it."""
+    return _build_celcheck(tmp_path_factory)
+
+
+@pytest.fixture(scope="session")
+def celcheck_failing_sync(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The compile tool built with ``celcheck_fault_sync``, whose destination folder sync after the rename fails
+    with EIO (``tools/celcheck/internal/bundle/fault_sync.go``): a fault injected at that one step."""
+    return _build_celcheck(tmp_path_factory, "celcheck_fault_sync")
 
 
 @pytest.fixture(autouse=True)
@@ -73,9 +109,12 @@ def make_edge(
     tmp_path: Path, user_config_dir: Path, edge_environ: Mapping[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> MakeEdge:
     """Build an edge as ``main()`` does, from ``argv`` of ``app`` in the current working directory. ``bodies``, when
-    given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060). The
-    registered providers are this environment's, as ``Host.current()`` finds them (benchhand-kernel's two kernels),
-    unless ``provider_dir`` names a site-packages folder of the test's own."""
+    given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060).
+    ``package_dir`` is the first folder of the ``package`` root, by default the production one, the ``benchhand_core``
+    package, as ``Host.current()`` gives it; the built-in providers and the packaged CEL profiles follow it, as there.
+    ``provider_dirs`` are the site-packages folders discovery searches for an installed provider's package. By default
+    (``None``) they are this environment's, as ``Host.current()`` finds them (benchhand-kernel's two kernels); a tuple,
+    even an empty one, replaces them."""
 
     def make(  # noqa: PLR0913 - the argv, then each part of the host a test may replace
         argv: Sequence[str] = (),
@@ -84,21 +123,24 @@ def make_edge(
         provider: Callable[[], FeatureProvider] = file_provider,
         bodies: Mapping[str, BodyFactory] | None = None,
         registry_folder: Path | None = None,
-        provider_dir: Path | None = None,
+        package_dir: Path | None = None,
+        provider_dirs: tuple[Path, ...] | None = None,
     ) -> Edge:
         host = Host(
             cwd=Path.cwd(),
             user_config_dir=user_config_dir,
             home=tmp_path,
-            package_dir=Path(benchhand_core.__file__).parent,
+            package_dir=Path(benchhand_core.__file__).parent if package_dir is None else package_dir,
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
             environ=edge_environ,
-            provider_dirs=provider_roots() if provider_dir is None else (provider_dir,),
+            provider_dirs=provider_roots() if provider_dirs is None else provider_dirs,
         )
         if bodies is not None:
             monkeypatch.setattr(wiring, "BODIES", MappingProxyType(dict(bodies)))
         invocation = read_invocation(app, argv)
-        return build_edge(invocation.project, host, parse_limit_options(invocation.limits))
+        return build_edge(
+            invocation.project, host, parse_limit_options(invocation.limits), command=invocation.command
+        )
 
     return make

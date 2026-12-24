@@ -27,9 +27,9 @@ Two exits are not envelopes: a usage error exits 2 before any call (Click), and 
 chain, such as an unreadable ``registry.json``, exits 2 in ``main()``. The CLI keeps no list of finding codes:
 the producer of an infrastructure failure puts an ``infra.`` finding first (FR-006).
 
-``require_project`` prints plain text, not an envelope, and exits 1 on a refusal (the folder is not a project).
-That 1 is the table's 1: a refusal or a failure, never a pass, never a usage error or an infrastructure failure. It
-needs no row of its own."""
+``require_project`` prints a ``refused`` envelope, ``cli.project_required``, so it exits 1 by the table. That 1
+is the table's 1: a refusal or a failure, never a pass, never a usage error or an infrastructure failure. It needs
+no row of its own."""
 
 from __future__ import annotations
 

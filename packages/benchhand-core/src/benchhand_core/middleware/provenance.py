@@ -34,7 +34,14 @@ from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
-from benchhand_core.middleware.step import INPUT_DEF, CacheOutcome, CallState, Envelope, JsonObject
+from benchhand_core.middleware.step import (
+    INPUT_DEF,
+    CacheOutcome,
+    CallState,
+    Envelope,
+    JsonObject,
+    ReportedInput,
+)
 from benchhand_core.record.finding import Finding, Severity
 
 if TYPE_CHECKING:
@@ -151,10 +158,7 @@ class ProvenanceStep:
     def _inputs(self, call: CallState) -> list[JsonObject]:
         stamped: dict[tuple[str, str, str], JsonObject] = {}
         for reported in call.report.inputs:
-            wire: JsonObject = {"path": reported.path, "sha256": reported.sha256}
-            if reported.root is not None:
-                wire["root"] = reported.root.value
-            failed = _failed_fields(INPUT_DEF, wire)
+            wire, failed = input_wire(reported)
             if failed:
                 call.add_finding(_left_out(f"an input file whose {failed} breaks its contract"))
                 continue
@@ -172,6 +176,15 @@ class ProvenanceStep:
             if wire is not None:
                 stamped[registered.name] = wire
         return [stamped[name] for name in sorted(stamped)]
+
+
+def input_wire(reported: ReportedInput) -> tuple[JsonObject, str]:
+    """The stamp's entry for ``reported`` and the fields of it that break the contract, named for a message, or
+    ``""`` when the stamp carries it: an entry with a field that breaks it is left out of the stamp."""
+    wire: JsonObject = {"path": reported.path, "sha256": reported.sha256}
+    if reported.root is not None:
+        wire["root"] = reported.root.value
+    return wire, _failed_fields(INPUT_DEF, wire)
 
 
 def _provider_wire(call: CallState, registered: RegisteredProvider) -> JsonObject | None:

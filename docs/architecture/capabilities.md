@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 124 (69 planned, 49 proposed, 6 dropped). CLI commands: 37 (8 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 124 (69 planned, 49 proposed, 6 dropped). CLI commands: 37 (10 built, 13 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -668,7 +668,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand doctor` | [env-doctor](#env-doctor) | built | P3 | `env.doctor` | read | admin | code: `packages/benchhand/src/benchhand/cli/doctor.py#doctor` |
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md#8-prerequisites-freecad-and-the-container` |
 | `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md#functional-requirements` |
-| `benchhand setup` | [setup](#setup) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
+| `benchhand setup` | [setup](#setup) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/setup.py#setup` |
 | `benchhand config list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py#config_list` |
 | `benchhand config get` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py#config_get` |
 | `benchhand config set` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py#config_set` |
@@ -676,7 +676,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand recovered clear` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/recovered.py#recovered_clear` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
-| `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
+| `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/rules.py#rules_compile` |
 | `benchhand debug call` | [mcp-server](#mcp-server) | built | P3 | – | write | dev | code: `packages/benchhand/src/benchhand/cli/debug.py#debug_call` |
 | `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | provider | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand <provider> <admin-cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
@@ -1705,7 +1705,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: –
 - ADRs: ADR-0001
 - Evidence: `packages/benchhand/src/benchhand/cli/app.py`
-- Note: Only version, doctor, config and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
+- Note: Only version, setup, doctor, config, rules compile and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
 - Open questions: [read-only-cli](#read-only-cli)
 
 ### project-session

@@ -103,6 +103,9 @@ class OneShotSession:
 
     start: ProjectBinding | None
     """The binding the run resolved at start, or None outside a project."""
+    on_v8: bool = False
+    """Whether ``start`` is a project on the v8 layout, a folder with ``benchhand.toml`` and no ``design/``, which
+    only a command that serves both layouts binds (``benchhand.cli.edge.V8_COMMANDS``)."""
 
     def binding(self) -> ProjectBinding | None:
         return self.start
@@ -117,8 +120,8 @@ class OneShotSession:
 
     @property
     def v8_layout(self) -> bool:
-        """False: a command resolves its project by ``design/``, the old layout."""
-        return False
+        """``on_v8``: most commands resolve their project by ``design/``, the old layout."""
+        return self.on_v8
 
 
 class ServerSession:

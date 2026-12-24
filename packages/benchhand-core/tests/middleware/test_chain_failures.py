@@ -758,6 +758,30 @@ def test_a_change_the_body_or_an_outbound_step_makes_is_undone_before_the_later_
     assert seen == [(name, LISTED, validated) for name in ("telemetry", "cache", "provenance", "audit")]
 
 
+def test_the_report_counts_its_inputs_and_gives_only_those_opened_after_a_count(tmp_path: Path) -> None:
+    """A body that opens one more file reads back only that file's entry, never every entry of the call."""
+    project = tmp_path / "project"
+    project.mkdir()
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (project / name).write_text(name, encoding="utf-8")
+    seen: list[object] = []
+
+    def body(call: CallState) -> Envelope:
+        for name in ("a.txt", "b.txt"):
+            call.report.open_input(project / name).close()
+        before = call.report.input_count
+        call.report.open_input(project / "c.txt").close()
+        seen.append((before, call.report.input_count, call.report.inputs_from(before), call.report.inputs))
+        return fresh_body_result()
+
+    call_with_body(Scenario(), body, project)
+
+    before, count, added, everything = seen[0]  # type: ignore[misc]
+    assert (before, count) == (2, 3)
+    assert added == everything[2:]
+    assert [item.path for item in added] == ["c.txt"]
+
+
 def test_the_report_keeps_its_own_copy_of_a_refused_inputs_finding(tmp_path: Path) -> None:
     project, outside = tmp_path / "project", tmp_path / "outside.txt"
     project.mkdir()

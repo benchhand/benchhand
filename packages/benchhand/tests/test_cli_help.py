@@ -9,7 +9,7 @@ from benchhand.cli import cli_app as app
 from typer.testing import CliRunner
 
 # FR-001's top-level commands built so far; each later bead adds its own to this set.
-BUILT = {"config", "debug", "doctor", "mcp", "recovered", "version"}
+BUILT = {"config", "debug", "doctor", "mcp", "recovered", "rules", "setup", "version"}
 
 
 def test_top_level_commands_are_fr001_commands_built_so_far() -> None:

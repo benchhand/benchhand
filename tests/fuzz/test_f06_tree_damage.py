@@ -10,12 +10,14 @@ families read and write files the same way. Then come the random combinations of
 runnable tool of its family with its seed arguments on a fresh damaged copy, through the debug entry (FR-034, O1 to
 O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
-no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``evidence`` family
-(``evidence.assess`` and ``evidence.digest``), the ``flow`` family (``flow.guide``), the ``machine`` family (``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``), the ``project`` family
-(``project.open``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the ``record`` family
-(``record.approve_decision``, ``record.edit``, ``record.read``, ``record.validate`` and ``record.write_decision``),
-the ``result`` family (``result.retrieve``), the ``sdk`` family (``sdk.describe``) and the ``version`` family
-(``version.diff``, ``version.list``, ``version.parts``, ``version.restore``, ``version.save``, ``version.seal`` and
+no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``env`` family
+(``env.doctor``), the ``evidence`` family (``evidence.assess`` and ``evidence.digest``), the ``flow`` family
+(``flow.guide``), the ``machine`` family (``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``),
+the ``project`` family (``project.open``), the ``provider`` family (``provider.cli``), the ``recheck`` family
+(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.approve_decision``, ``record.edit``,
+``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``), the
+``sdk`` family (``sdk.describe``) and the ``version`` family (``version.diff``, ``version.list``, ``version.parts``,
+``version.restore``, ``version.save``, ``version.seal`` and
 ``version.verify``) run."""
 
 from __future__ import annotations
@@ -100,6 +102,14 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     ),
     # The seed's handle names no saved result in a fresh worker, whatever is damaged.
     "result.retrieve": ExpectedOutcome("refused", ("envelope.handle_unknown",)),
+    # env.doctor reads only design/product.yaml of the project (its FEA check), which no damage touches, and takes no
+    # lock. The debug worker's host passes no environment, so uv isn't found (a required fail) and the render provider
+    # isn't installed (a required unknown): the report fails with no findings, as F01's seed states.
+    "env.doctor": ExpectedOutcome("ok", (), verdict="fail"),
+    # provider.cli reads only the provider host's discovery inputs, never the stamp or a part file, and takes no lock.
+    # The host finds the packaged solver-calculix but has no uv to build its environment, so the seed is
+    # infra.provider.environment_failed and nothing starts, as F01's seed states.
+    "provider.cli": ExpectedOutcome("error", ("infra.provider.environment_failed",)),
     # sdk.describe lists the SDK's functions and reads nothing from the project tree.
     "sdk.describe": ExpectedOutcome("ok", ()),
     # The seeded project holds design/, the prototype's layout (C-33). project.open checks only that design/ or
@@ -127,7 +137,7 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
 
 
 def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
-    """The literal result of a recheck tool on an F6 example, from the damages it names. A content damage to the
+    """The literal result of a tool on an F6 example, from the damages it names. A content damage to the
     stamp is ``recheck.malformed`` for verify. A temporary file under ``design/`` is a stray file, which fails a
     verify and refuses a stamp. A stale lock is reclaimed, and no other damage reaches the tools."""
     if tool in ("version.verify", "version.parts"):
@@ -368,14 +378,18 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_flow_machine_project_recheck_record_result_sdk_and_version_families_run_on_debug_today(
+def test_only_the_built_non_admin_families_run_on_debug_today(
     f06_context: TreeContext,
 ) -> None:
+    # env.doctor and provider.cli are built and offered on debug since F01 dropped their stub skips (53790235b);
+    # provider.cli_admin is admin, refused at dispatch on debug.
     assert f06_context.families.runnable == {
+        "env": ("env.doctor",),
         "evidence": ("evidence.assess", "evidence.digest"),
         "flow": ("flow.guide",),
         "machine": ("machine.edit", "machine.list", "machine.new", "machine.show"),
         "project": ("project.open",),
+        "provider": ("provider.cli",),
         "recheck": ("recheck.stamp", "recheck.verify"),
         "record": (
             "record.approve_decision",
