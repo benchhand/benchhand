@@ -150,6 +150,7 @@ code { font-family: inherit; font-size: inherit; }
 .status { display: inline-flex; align-items: center; gap: var(--space-1); font-weight: var(--weight-medium); }
 .status-fail { color: var(--color-fail); }
 .status-warn { color: var(--color-warn); }
+.status-incomplete { color: var(--color-warn); }
 .status-pass { color: var(--color-pass); }
 .status-nodata { color: var(--color-nodata); font-weight: var(--weight-regular); }
 .status-stale { color: var(--color-stale); }
@@ -297,7 +298,9 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .live-open { background: var(--color-pass); }
 .live-busy { background: var(--color-accent); animation: pulse 0.8s ease-in-out infinite alternate; }
 .live-closed { background: transparent; border: 2px solid var(--color-nodata); }
-@media (prefers-reduced-motion: reduce) { .live-busy { animation: none; } }
+.live-replay { background: transparent; border: 2px dashed var(--color-accent); }
+.live-replaying { background: transparent; border: 2px dashed var(--color-accent); animation: pulse 0.8s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) { .live-busy, .live-replaying { animation: none; } }
 .live-build { color: var(--color-ink-muted); }
 
 /* The model. */
@@ -412,6 +415,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .step-result { width: 75%; height: 3px; border-radius: var(--radius-1); background: var(--color-nodata); }
 .step.result-fail .step-result { background: var(--color-fail); }
 .step.result-warn .step-result { background: repeating-linear-gradient(90deg, var(--color-warn) 0 2px, transparent 2px 4px); }
+.step.result-incomplete .step-result { background: linear-gradient(90deg, var(--color-warn) 0 50%, var(--color-nodata) 50%); }
 .step.result-pass .step-result { background: var(--color-pass); }
 .step.has-gate::after {
   content: ""; position: absolute; top: 1px; right: 2px; width: 5px; height: 5px; transform: rotate(45deg); background: var(--color-pass);

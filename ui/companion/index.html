@@ -7,6 +7,10 @@ SPDX-License-Identifier: MPL-2.0
 <html lang="en" data-style="kit">
 <head>
   <meta charset="utf-8">
+  <!-- Every resource from the page's own origin (src/url.ts): the script, the styles, the fonts, the record bodies,
+       the files, the images and the models. blob: and data: are what the page and three.js make from bytes they
+       already hold (a model's embedded images, the zip of Download all). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>benchhand · companion</title>
   <link rel="icon" href="data:,">

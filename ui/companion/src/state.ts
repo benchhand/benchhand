@@ -30,7 +30,9 @@ function store(key: string, on: boolean): void {
 export type PageName = "brief" | "design" | "develop";
 export type Tab = "changes" | "checks" | "parts" | "files";
 export type Mode = "single" | "overlay" | "side";
-export type Connection = "connecting" | "open" | "busy" | "closed";
+/** The live band's state. `open` and `busy` are a live stream's alone; a replay of recorded events is `replay`, and
+ * `replaying` while it plays them, so a page with no stream never says it is live. */
+export type Connection = "connecting" | "open" | "busy" | "closed" | "replay" | "replaying";
 
 /**
  * The hash holds the page and the hidden parts: `#/design?hide=GHA-0001,GHA-0002`. The page part is `/brief` or

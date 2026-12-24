@@ -96,9 +96,10 @@ export const fmt = (v: string | number | boolean | null | undefined): string => 
 export const iconButton = (name: string, label: string, attrs: Attrs = {}) =>
   h("button.btn.btn-icon", { type: "button", "aria-label": label, title: label, ...attrs }, icon(name));
 
-export type StatusKind = "fail" | "warn" | "pass" | "nodata" | "stale" | "accepted";
+export type StatusKind = "fail" | "incomplete" | "warn" | "pass" | "nodata" | "stale" | "accepted";
 const STATUS_ICON: Record<StatusKind, string> = {
   fail: "circle-x",
+  incomplete: "circle",
   warn: "circle-help",
   pass: "circle-check",
   nodata: "circle-minus",

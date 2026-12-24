@@ -7,6 +7,7 @@
 // never gets a zip with a file silently missing.
 
 import { type AsyncZippable, zip } from "fflate";
+import { fetchRecord, LIMITS } from "./url";
 
 export interface PackFile {
   name: string;
@@ -23,23 +24,17 @@ export class PackError extends Error {
   }
 }
 
-/** The record's files come from the page's own origin; a URL that leaves it is not one the record server serves. */
-function ownOriginUrl(url: string): URL | null {
-  const resolved = new URL(url, location.href);
-  return resolved.origin === location.origin ? resolved : null;
-}
-
-/** Fetch `files` and pack them. `onProgress(done, total)` after each fetch; resolves with a Blob. */
+/** Fetch `files` and pack them. `onProgress(done, total)` after each fetch; resolves with a Blob. Each fetch keeps to
+ * the page's origin and follows no redirect (url.ts), so a record URL can't send the zip's bytes elsewhere. */
 export async function packAll(files: PackFile[], onProgress: (done: number, total: number) => void): Promise<Blob> {
   const entries: AsyncZippable = {};
   let done = 0;
   for (const f of files) {
-    const allowed = ownOriginUrl(f.url);
-    const res = allowed ? await fetch(allowed).catch(() => null) : null;
-    if (!res?.ok) throw new PackError(f.name);
+    const body = await fetchRecord(f.url, LIMITS.file).catch(() => null);
+    if (!body) throw new PackError(f.name);
     // Files already compressed (3MF, GLB) gain nothing from deflate: store them as they are.
     const level = /\.(3mf|glb|png|zip)$/i.test(f.name) ? 0 : 6;
-    entries[f.path] = [new Uint8Array(await res.arrayBuffer()), { level }];
+    entries[f.path] = [body, { level }];
     done += 1;
     onProgress(done, files.length);
   }

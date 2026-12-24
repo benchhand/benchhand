@@ -41,6 +41,8 @@ import {
   versionOf,
 } from "./record";
 import { isHidden, isSelected, picked, set, state, subscribe, type Tab, withVisibility } from "./state";
+import { STATUS_KIND } from "./status";
+import { recordUrl } from "./url";
 import { packAll, save } from "./zip";
 
 let rec: RecordModel | null = null;
@@ -156,18 +158,19 @@ async function changesTab(cur: Version): Promise<Child[]> {
   const d = await changesBetween(base, cur);
   const out: Child[] = [h("h3.panel-heading", {}, copy.changes.heading(base.label, cur.label))];
   if (!d.recorded) out.push(h("p.note", {}, status("nodata", copy.changes.noDiff(base.label, cur.label))));
-  if (!d.parts.length) {
+  // The parts and the record files are separate sections: a diff that changes only a record field still shows it.
+  if (d.parts.length) {
+    out.push(
+      h("h4.group-heading", {}, d.recorded ? copy.changes.parts : copy.changes.partSet),
+      h("ul.rows", {}, d.parts.map(partChange)),
+    );
+  } else {
     out.push(
       emptyState(
         d.recorded ? copy.changes.noChange(base.label, cur.label) : copy.changes.samePartList(base.label, cur.label),
       ),
     );
-    return out;
   }
-  out.push(
-    h("h4.group-heading", {}, d.recorded ? copy.changes.parts : copy.changes.partSet),
-    h("ul.rows", {}, d.parts.map(partChange)),
-  );
   if (d.records.length) {
     out.push(h("h4.group-heading", {}, copy.changes.records), h("ul.rows", {}, d.records.map(recordRow)));
   }
@@ -176,13 +179,12 @@ async function changesTab(cur: Version): Promise<Child[]> {
 
 /* ---- Checks ---- */
 
-const RESULT_KIND = { pass: "pass", fail: "fail", unknown: "warn" } as const;
 const outcomeWords: Record<string, string> = copy.checks.outcome;
 const groupNames: Record<string, string> = copy.checks.groups;
 const severityWords: Record<string, string> = copy.checks.severity;
 
 function countLine(c: Check) {
-  const counts = c.outcome_counts ?? {};
+  const counts = c.counts;
   const bits: string[] = [];
   if (c.expected && counts.pass !== undefined) bits.push(copy.checks.passedOf(counts.pass, c.expected));
   else if (counts.pass) bits.push(`${counts.pass} ${copy.checks.outcome.pass}`);
@@ -287,8 +289,10 @@ function openFile(f: FileEntry): void {
 
 function checkRow(family: string, c: Check | undefined, cur: Version, files: FileEntry[]) {
   const name = checkName(family);
-  const kind = c ? (RESULT_KIND[c.result] ?? "nodata") : "nodata";
-  const failed = !!c && (c.result === "fail" || c.result === "unknown");
+  // The same mapping as the timeline (status.ts): only a complete, explicit pass shows as passed.
+  const kind = STATUS_KIND[c?.status ?? "unavailable"];
+  // Anything short of a pass shows what the record holds about it.
+  const failed = !!c && c.status !== "pass";
   return h(
     `li.check.check-${kind}`,
     { id: `check-${family}`, tabindex: "-1" },
@@ -296,7 +300,7 @@ function checkRow(family: string, c: Check | undefined, cur: Version, files: Fil
       "div.row-head",
       {},
       h("span.check-name", {}, term(name, familyTips[family])),
-      h("span.row-end", {}, c ? status(kind) : status("nodata", copy.checks.noResult(cur.label))),
+      h("span.row-end", {}, c ? status(kind) : status(kind, copy.checks.noResult(cur.label))),
     ),
     c ? countLine(c) : null,
     failed && c?.producer ? h("p.counts", {}, copy.checks.producer(c.producer)) : null,
@@ -603,9 +607,13 @@ const FILE_KINDS: Record<string, string[]> = {
 };
 const fileId = (f: FileEntry): string => `file-${f.id.replace(/[^A-Za-z0-9_-]/g, "-")}`;
 
-/** A file the record server serves: the file list gives its URL. A file the record holds no copy of gets no row. */
-type Served = FileEntry & { url: string };
-const isServed = (f: FileEntry): f is Served => !!f.url;
+/** A file the record server serves: the file list gives its URL, on the page's own origin (url.ts). A file the
+ * record holds no copy of, or one whose URL leaves the origin or isn't HTTP(S), gets no row and no link. */
+type Served = FileEntry & { href: string };
+function served(f: FileEntry): Served | null {
+  const href = recordUrl(f.url);
+  return href ? { ...f, href } : null;
+}
 
 type Packing = { done: number; total: number } | { error: string } | { saved: string } | null;
 let packing: Packing = null;
@@ -626,7 +634,7 @@ async function runPack(ready: Served[], name: string): Promise<void> {
   const files = ready.map((f) => ({
     name: f.name,
     path: f.name.includes("/") ? f.name : `${f.kind}/${f.name}`,
-    url: f.url,
+    url: f.href,
   }));
   try {
     const blob = await packAll(files, showProgress);
@@ -690,9 +698,10 @@ function fileRow(f: Served) {
   const end = h(
     "a.btn.btn-icon",
     {
-      href: f.url,
+      href: f.href,
       download: pdf ? null : f.name.split("/").at(-1),
       target: pdf ? "_blank" : null,
+      rel: pdf ? "noopener noreferrer" : null,
       "aria-label": label,
       title: label,
     },
@@ -716,7 +725,7 @@ function fileRow(f: Served) {
 async function filesTab(cur: Version): Promise<Child[]> {
   const list = (await getFiles(cur.label)).files.filter((f) => FILE_KINDS[f.kind]?.includes(f.format));
   // Files lists only what the record server holds; a file it has no copy of gets no row.
-  const ready = list.filter(isServed);
+  const ready = list.map(served).filter((f): f is Served => f !== null);
   if (!ready.length) return [emptyState(copy.files.none(cur.label))];
   const groupTitles: Record<string, string> = copy.files.groups;
   return [

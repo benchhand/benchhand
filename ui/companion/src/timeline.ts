@@ -3,15 +3,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The version timeline under the model: one step per version, v1 to the latest. A step shows the version
-// number, whether it has a 3D model, its worst check result and any approval recorded on it. Choosing a step
+// number, whether it has a 3D model, its worst check status (status.ts, as its Checks rows show it) and any approval
+// recorded on it. Choosing a step
 // shows that version and compares it with the version before it that has a model. The steps are one radio
 // group: Tab enters at the shown version, the arrow keys move, Home and End jump.
 
 import type { Version } from "./adapter/types";
 import { copy } from "./copy";
 import { byId, fill, h, keepFocus } from "./dom";
-import { byLabel, previousModel, type RecordModel, worstResult } from "./record";
+import { byLabel, previousModel, type RecordModel, versionStatus } from "./record";
 import { set, state, subscribe } from "./state";
+import { STATUS_KIND } from "./status";
 
 let rec: RecordModel | null = null;
 const model = (): RecordModel => {
@@ -20,12 +22,8 @@ const model = (): RecordModel => {
 };
 const host = () => byId("timeline");
 
-const RESULT_WORD = {
-  fail: copy.status.fail,
-  warn: copy.status.warn,
-  pass: copy.status.pass,
-  nodata: copy.status.nodata,
-};
+/** A step's status shape: the same as its version's Checks rows (status.ts). */
+const stepKind = (v: Version) => STATUS_KIND[versionStatus(v)];
 
 /** Show a version, compared with the version before it that has a model, unless the owner turned the compare off. */
 export function show(label: string): void {
@@ -35,7 +33,7 @@ export function show(label: string): void {
 }
 
 function stepName(v: Version): string {
-  const bits = [v.glb ? copy.timeline.model : copy.timeline.noModel, RESULT_WORD[worstResult(v)]];
+  const bits = [v.glb ? copy.timeline.model : copy.timeline.noModel, copy.status[stepKind(v)]];
   for (const g of v.gate_events.filter((e) => e.state === "approved")) {
     bits.push(copy.timeline.gate(g.gate, g.state, g.decision));
   }
@@ -47,7 +45,7 @@ function step(v: Version): HTMLElement {
   const shown = v.label === state.version;
   const approved = v.gate_events.some((e) => e.state === "approved");
   const classes = [
-    `result-${worstResult(v)}`,
+    `result-${stepKind(v)}`,
     v.glb ? "has-model" : "",
     v.label === state.base ? "is-base" : "",
     approved ? "has-gate" : "",

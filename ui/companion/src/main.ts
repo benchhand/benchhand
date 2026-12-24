@@ -56,8 +56,12 @@ function onLive(rec: RecordModel, e: LiveEvent): void {
     set({ pending: { ...state.pending, percent: d.percent ?? 0, step: d.step } });
   } else if (e.type === "glb.released" && d.version) {
     release(rec, d.version);
-  } else if (e.type === "job.finished" && d.kind === "check" && d.family && d.version && d.result) {
-    announce(copy.live.checkDone(families[d.family] ?? d.family, d.version, outcomes[d.result] ?? d.result));
+  } else if (e.type === "job.finished" && d.kind === "check" && d.family && d.version) {
+    // An event carries a result word, not the evidence behind it: a failure or an unverified check is said as it is,
+    // and anything else only as finished, so no announcement claims a pass the Checks tab wouldn't (status.ts).
+    const family = families[d.family] ?? d.family;
+    const bad = d.result === "fail" || d.result === "unknown" ? outcomes[d.result] : null;
+    announce(bad ? copy.live.checkDone(family, d.version, bad) : copy.live.checkFinished(family, d.version));
   }
 }
 
@@ -91,6 +95,8 @@ async function boot(): Promise<void> {
     noCompare: !!asked.noCompare,
     base: asked.noCompare ? null : (askedBase ?? previousModel(rec, start)?.label ?? null),
   });
+  // The band's first frame already says what feeds it: a replay says so from the start.
+  onConnection((c) => set({ connection: c }));
   initBand(rec);
   initViewer(rec);
   initTimeline(rec);
@@ -98,7 +104,6 @@ async function boot(): Promise<void> {
   initPage(rec);
   initLayout();
   await drawViewer(true);
-  onConnection((c) => set({ connection: c }));
   onEvent((e) => onLive(rec, e));
   subscribe((_s, patch) => {
     if (patch.follow && state.ready) {

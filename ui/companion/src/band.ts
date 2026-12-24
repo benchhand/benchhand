@@ -262,11 +262,17 @@ function blockerItem(): HTMLElement | null {
 
 function live() {
   const l = copy.live;
-  const words = { open: l.open, busy: l.busy, closed: l.closed, connecting: l.connecting }[state.connection];
-  const bits = [
-    h(`span.live-dot.live-${state.connection}`, { "aria-hidden": "true" }),
-    state.connection === "closed" ? term(words, l.closedTip) : h("span", {}, words),
-  ];
+  const c = state.connection;
+  const words = {
+    open: l.open,
+    busy: l.busy,
+    closed: l.closed,
+    connecting: l.connecting,
+    replay: l.replay,
+    replaying: l.replaying,
+  }[c];
+  const tip = c === "closed" ? l.closedTip : c === "replay" || c === "replaying" ? l.replayTip : null;
+  const bits = [h(`span.live-dot.live-${c}`, { "aria-hidden": "true" }), tip ? term(words, tip) : h("span", {}, words)];
   if (state.pending) bits.push(h("span.live-build", {}, l.building(state.pending.version, state.pending.percent)));
   if (state.ready && state.ready !== state.version) {
     bits.push(

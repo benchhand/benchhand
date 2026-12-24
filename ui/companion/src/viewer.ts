@@ -34,6 +34,8 @@ let changes = new Map<string, PartChange>(); // PN -> the change
 let marks = new Map<string, "fail" | "warn">(); // PN -> fail | warn
 let reference: Set<string> = new Set();
 let loadedKey = "";
+/** The newest draw. A draw that resumes after a newer one started leaves the viewer to it. */
+let drawn = 0;
 let lastSide = false;
 let labelled = false;
 let prevSelected: string[] = [];
@@ -400,7 +402,10 @@ export async function drawViewer(force = false): Promise<void> {
     return;
   }
   loadedKey = key;
+  drawn += 1;
+  const gen = drawn;
   const diffBody = want ? await changesBetween(want, cur) : { parts: [] };
+  if (gen !== drawn) return;
   changes = new Map(diffBody.parts.map((p) => [p.pn, p]));
   marks = findingMarks(model(), cur);
   clearLabels();
@@ -428,9 +433,10 @@ export async function drawViewer(force = false): Promise<void> {
   }
   const usable = withModel && cur.glb ? withModel : null;
   try {
-    await loadViews(cur, cur.glb, mode === "side" ? usable : null, mode === "overlay" ? usable : null);
-    document.getElementById("views")?.removeAttribute("aria-busy");
+    await loadViews(gen, cur, cur.glb, mode === "side" ? usable : null, mode === "overlay" ? usable : null);
+    if (gen === drawn) document.getElementById("views")?.removeAttribute("aria-busy");
   } catch (err) {
+    if (gen !== drawn) return;
     fill(
       byId("views"),
       errorState(
@@ -443,6 +449,7 @@ export async function drawViewer(force = false): Promise<void> {
 }
 
 async function loadViews(
+  gen: number,
   cur: Version,
   curGlb: string,
   sideBase: Version | null,
@@ -452,7 +459,9 @@ async function loadViews(
   if (!stage) {
     stage = new Stage(views);
     stage.skip = reference;
-    bindPicking(views, {
+    // Picking listens on the viewer itself, which outlives every #views a draw builds, and finds the view from the
+    // canvas under the pointer: a rebuilt model picks as the first one did.
+    bindPicking(host(), {
       stage,
       reference,
       titleOf: (pn) => model().parts.find((p) => p.PN === pn)?.title,
@@ -490,7 +499,9 @@ async function loadViews(
       return url ? v.load(url) : Promise.resolve(null);
     }),
   );
+  if (gen !== drawn) return;
   if (overlayBase) await overlayRemoved(current, overlayBase);
+  if (gen !== drawn) return;
   // Frame the product's own parts once; a later load keeps the camera (the hot-swap rule).
   const sideBySide = sideBase !== null;
   current.fit(sideBySide !== lastSide, reference);

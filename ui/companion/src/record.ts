@@ -19,6 +19,7 @@ import type {
   Value,
   Version,
 } from "./adapter/types";
+import { type CheckStatus, worstStatus } from "./status";
 
 export interface RecordModel {
   versions: Version[];
@@ -124,7 +125,7 @@ export interface GroupedFinding {
 /** Assembly-access findings in the groups the owner reads: blocked paths, missing tool envelopes, unproven paths. */
 export function findingGroups(check: Check): Record<GroupKind, GroupedFinding[]> {
   const groups: Record<GroupKind, GroupedFinding[]> = { blocked: [], tool: [], unproven: [], other: [] };
-  for (const f of check.findings ?? []) {
+  for (const f of check.findings) {
     const op = f.subject?.assembly_operation ?? f.subject?.part ?? f.id;
     const segments = f.uncertainty?.match(/(\d+) segment/)?.[1] ?? null;
     if (f.code === "assembly.part_path_blocked") groups.blocked.push({ op, finding: f });
@@ -141,7 +142,7 @@ export function blockerFor(rec: RecordModel, version: Version) {
   const milestone = (rec.flow.milestones ?? [])
     .map((id) => gateById(rec.flow, id))
     .find((g) => g && g.state !== "approved");
-  const failed = version.checks.filter((c) => c.result === "fail");
+  const failed = version.checks.filter((c) => c.status === "fail");
   return {
     milestone: milestone?.id ?? null,
     failed: failed.map((c) => ({ family: c.family, groups: findingGroups(c) })),
@@ -234,7 +235,7 @@ export function findingMarks(rec: RecordModel, version: Version): Map<string, "f
   const opPart = operationParts(rec.assembly);
   const out = new Map<string, "fail" | "warn">();
   for (const c of version.checks) {
-    for (const f of c.findings ?? []) {
+    for (const f of c.findings) {
       const op = f.subject?.assembly_operation;
       const pn = (op ? opPart.get(op) : undefined) ?? f.subject?.part;
       if (!pn) continue;
@@ -249,11 +250,5 @@ export function findingMarks(rec: RecordModel, version: Version): Map<string, "f
 export const referenceParts = (rec: RecordModel): Set<string> =>
   new Set(rec.assembly.subassemblies.filter((s) => s.id === "customer-equipment").flatMap((s) => s.parts));
 
-/** The worst check result on a version, for its timeline step. */
-export function worstResult(version: Version): "nodata" | "fail" | "warn" | "pass" {
-  const r = version.checks.map((c) => c.result);
-  if (!r.length) return "nodata";
-  if (r.includes("fail")) return "fail";
-  if (r.includes("unknown")) return "warn";
-  return "pass";
-}
+/** The worst check status on a version, for its timeline step: the same mapping as its Checks rows (status.ts). */
+export const versionStatus = (version: Version): CheckStatus => worstStatus(version.checks.map((c) => c.status));

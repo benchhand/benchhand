@@ -1,0 +1,111 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The model view keeps up with the owner: a draw that resumes after a newer one leaves the newer view in place, and a
+// model rebuilt for another version or mode picks parts as the first one did.
+
+import { expect, type Page, test } from "@playwright/test";
+import { type Site, startSite } from "./site";
+
+let site: Site;
+test.beforeAll(async () => {
+  site = await startSite();
+});
+test.afterAll(async () => {
+  await site.close();
+});
+
+/** Two animation frames: every task the page queued before them has run. */
+const settle = (page: Page) =>
+  page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+test("a comparison that answers late does not replace the version chosen after it", async ({ page }) => {
+  // Hold v2 → v4's diff until v5 is on screen.
+  let release: () => void = () => {};
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.route(`${site.url}api/diff/v2-v4.json`, async (r) => {
+    await held;
+    await r.continue();
+  });
+  await page.goto(site.url);
+  await expect(page.locator("#viewer-title .v")).toHaveText("v6");
+
+  await page.locator('.step[data-v="v4"]').click();
+  await page.locator('.step[data-v="v5"]').click();
+  await expect(page.locator("#viewer-title .v")).toHaveText("v5");
+  await expect(page.locator(".views.no-model")).toBeVisible();
+
+  const answered = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/api/diff/v2-v4.json"));
+  release();
+  await answered;
+  await settle(page);
+  await settle(page);
+
+  await expect(page.locator("#viewer-title .v")).toHaveText("v5");
+  await expect(page.locator(".views.no-model")).toBeVisible();
+  await expect(page.locator("#views canvas")).toHaveCount(0);
+});
+
+/** The client point of a painted pixel of the first canvas, the one nearest its centre, or null when none is. */
+async function paintedPoint(page: Page): Promise<{ x: number; y: number } | null> {
+  return page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>("#views canvas");
+    if (!canvas?.width || !canvas.height) return null;
+    const copy = document.createElement("canvas");
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const ctx = copy.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(canvas, 0, 0);
+    const { data, width, height } = ctx.getImageData(0, 0, copy.width, copy.height);
+    let best: [number, number, number] | null = null;
+    for (let y = 0; y < height; y += 2) {
+      for (let x = 0; x < width; x += 2) {
+        if ((data[(y * width + x) * 4 + 3] ?? 0) < 255) continue;
+        const d = (x - width / 2) ** 2 + (y - height / 2) ** 2;
+        if (!best || d < best[2]) best = [x, y, d];
+      }
+    }
+    if (!best) return null;
+    const r = canvas.getBoundingClientRect();
+    return { x: r.left + (best[0] * r.width) / width, y: r.top + (best[1] * r.height) / height };
+  });
+}
+
+/** Click a painted part of the model and return the parts the record column shows as selected. */
+async function pickOnModel(page: Page): Promise<string[]> {
+  await expect.poll(() => paintedPoint(page)).not.toBeNull();
+  const at = await paintedPoint(page);
+  if (!at) throw new Error("the model painted nothing");
+  await page.mouse.click(at.x, at.y);
+  await settle(page);
+  return page
+    .locator('#panel-body button.ref[aria-pressed="true"]')
+    .evaluateAll((refs) => [...new Set(refs.map((r) => r.getAttribute("data-pn") ?? ""))]);
+}
+
+test("a part picked on the model selects it after the model is rebuilt for another version and mode", async ({
+  page,
+}) => {
+  await page.goto(site.url);
+  await page.getByRole("tab", { name: "Parts" }).click();
+  await expect(page.locator("#views")).not.toHaveAttribute("aria-busy", "true");
+  // The first model picks: the test's way of clicking a part works.
+  expect(await pickOnModel(page)).toHaveLength(1);
+
+  // v4, then side by side, then back to v6 alone: each builds a new #views.
+  await page.locator('.step[data-v="v4"]').click();
+  await expect(page.locator("#viewer-title .v")).toHaveText("v4");
+  await page.locator('[data-key="mode:side"]').click();
+  await expect(page.locator("#views.side")).toBeVisible();
+  await page.locator('.step[data-v="v6"]').click();
+  await page.locator('[data-key="mode:single"]').click();
+  await expect(page.locator("#viewer-title .v")).toHaveText("v6");
+  await expect(page.locator("#views:not(.side)")).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.locator('#panel-body button.ref[aria-pressed="true"]')).toHaveCount(0);
+
+  expect(await pickOnModel(page)).toHaveLength(1);
+});

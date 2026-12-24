@@ -8,10 +8,17 @@
 
 import { copy } from "./copy";
 import { type Attrs, fill, h, icon } from "./dom";
+import { recordUrl } from "./url";
 
 export interface LightboxItem {
   src: string;
   caption: string;
+}
+
+/** An image of the record: an <img> only when its URL is on the page's origin (url.ts), else nothing. */
+function picture(src: string, attrs: Attrs) {
+  const href = recordUrl(src);
+  return href ? h("img", { ...attrs, src: href }) : null;
 }
 
 let dialog: HTMLDialogElement | null = null;
@@ -105,7 +112,7 @@ function draw(): void {
       ),
       btn("lb-close", "x", copy.lightbox.close, () => box.close(), { "aria-keyshortcuts": "Escape" }),
     ),
-    h("div.lightbox-frame", {}, h("img", { src: item.src, alt: item.caption })),
+    h("div.lightbox-frame", {}, picture(item.src, { alt: item.caption })),
   );
 }
 
@@ -134,6 +141,6 @@ export function lightboxImage(items: LightboxItem[], index: number, attrs: Attrs
       "data-key": `img:${index}`,
       onClick: (e) => openLightbox(items, index, e.currentTarget),
     },
-    h("img", { src: item.src, alt: "", loading: "lazy", ...attrs }),
+    picture(item.src, { alt: "", loading: "lazy", ...attrs }),
   );
 }

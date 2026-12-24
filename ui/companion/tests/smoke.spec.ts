@@ -77,3 +77,31 @@ test("part labels hold finite positions when the page opens on v4, compared with
   expect(points.join(" ")).not.toContain("NaN");
   expect(problems).toEqual([]);
 });
+
+test("the phase pages and the lightbox open under the page's CSP with no console errors", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") problems.push(`console: ${m.text()}`);
+  });
+  page.on("pageerror", (e) => problems.push(`page: ${e.message}`));
+  await page.addInitScript(() =>
+    document.addEventListener("securitypolicyviolation", (e) =>
+      console.error(`CSP: ${e.violatedDirective} ${e.blockedURI}`),
+    ),
+  );
+
+  await page.goto(`${site.url}#/brief`);
+  await expect(page.locator("#page")).toBeVisible();
+  await page.goto(`${site.url}#/develop`);
+  await expect(page.locator("#page .iterations-table tbody tr")).toHaveCount(6);
+  await page.goto(`${site.url}#/design`);
+  const pictures = page.locator("#page button.lightbox-open img");
+  await expect(pictures).toHaveCount(3);
+  await expect
+    .poll(() => pictures.evaluateAll((imgs) => imgs.every((i) => (i as HTMLImageElement).naturalWidth > 0)))
+    .toBe(true);
+  await page.locator("#page button.lightbox-open").first().click();
+  await expect(page.locator("#lightbox .lightbox-frame img")).toBeVisible();
+
+  expect(problems).toEqual([]);
+});

@@ -200,15 +200,17 @@ function menuKey(e: KeyboardEvent): void {
   }
 }
 
-/** Bind picking to the views container. `context` carries the stage, the customer equipment, a part's
- * title, the preview painter and `select`, which sets the selection without moving the camera. */
-export function bindPicking(views: HTMLElement, pickContext: PickContext): void {
+/** Bind picking to `root`, an element that holds every view the stage draws and outlives them: a rebuilt view
+ * picks without binding again, since each event finds its view from the canvas it hit. `context` carries the stage,
+ * the customer equipment, a part's title, the preview painter and `select`, which sets the selection without moving
+ * the camera. */
+export function bindPicking(root: HTMLElement, pickContext: PickContext): void {
   ctx = pickContext;
   let down: { x: number; y: number; button: number } | null = null;
-  views.addEventListener("pointerdown", (e) => {
+  root.addEventListener("pointerdown", (e) => {
     down = viewOf(e.target) ? { x: e.clientX, y: e.clientY, button: e.button } : null;
   });
-  views.addEventListener("pointerup", (e) => {
+  root.addEventListener("pointerup", (e) => {
     const view = viewOf(e.target);
     if (!down || !view || Math.hypot(e.clientX - down.x, e.clientY - down.y) > DRAG) {
       down = null;
@@ -220,7 +222,7 @@ export function bindPicking(views: HTMLElement, pickContext: PickContext): void 
     if (e.altKey) openMenu(e, view);
     else onClick(e, view);
   });
-  views.addEventListener("contextmenu", (e) => {
+  root.addEventListener("contextmenu", (e) => {
     const view = viewOf(e.target);
     if (!view) return;
     e.preventDefault();

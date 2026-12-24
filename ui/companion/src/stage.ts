@@ -8,9 +8,22 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { type GLTF, GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { fetchRecord, isLocalUrl, LIMITS, recordUrl } from "./url";
 
-const loader = new GLTFLoader();
+// A URL a GLB names for a buffer or an image goes through the same origin rule as the GLB itself (url.ts): the
+// loader may read what the page made from the GLB's own bytes, and what the record server serves, and nothing else.
+// A refused URL becomes one no request is made for, so the load fails instead of reaching another origin.
+const manager = new THREE.LoadingManager();
+manager.setURLModifier((url) => (isLocalUrl(url) || recordUrl(url) ? url : "about:invalid"));
+const loader = new GLTFLoader(manager);
+
+/** A version's model: fetched on the page's origin with no redirect followed (url.ts), then parsed. */
+async function loadModel(url: string): Promise<GLTF> {
+  const bytes = await fetchRecord(url, LIMITS.file);
+  const base = THREE.LoaderUtils.extractUrlBase(recordUrl(url) ?? url);
+  return loader.parseAsync(bytes.buffer, base);
+}
 const PN = /[A-Z]{2,5}-\d{4}/;
 
 /** The part number a picked object belongs to: the nearest ancestor whose name carries one. */
@@ -81,7 +94,7 @@ export class View {
 
   /** Load a GLB into this view, replacing the last one. The camera is shared and left where it is. */
   async load(url: string): Promise<THREE.Object3D> {
-    const gltf = await loader.loadAsync(url);
+    const gltf = await loadModel(url);
     if (this.root) this.scene.remove(this.root);
     this.root = gltf.scene;
     this.parts = new Map();
@@ -139,7 +152,7 @@ function materialFor(spec: PaintSpec, base: THREE.Material): THREE.MeshStandardM
 
 /** Load a GLB scene without a renderer (the overlay's removed parts). */
 export async function loadScene(url: string): Promise<THREE.Group> {
-  return (await loader.loadAsync(url)).scene;
+  return (await loadModel(url)).scene;
 }
 
 const ORBIT_STEP = Math.PI / 24;

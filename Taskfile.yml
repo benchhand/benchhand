@@ -545,8 +545,9 @@ tasks:
     cmds:
       - pnpm --dir ui --filter @benchhand/companion run build
 
-  # The companion page's browser tests: a smoke test in headless Chromium at 1440 px, and the build comparison.
-  # `pnpm --dir ui --filter @benchhand/companion exec playwright install chromium` fetches the browser once.
+  # The companion page's browser tests (ui/companion/tests): the smoke test in headless Chromium at 1440 px, the
+  # record-origin, check-status, replay and viewer regressions, and the build tests. CI runs them in the `test-ui` job.
+  # `pnpm --dir ui --filter @benchhand/companion exec playwright install --only-shell chromium` fetches the browser once.
   test-ui:
     desc: The companion page's browser tests (Playwright, headless Chromium).
     cmds:

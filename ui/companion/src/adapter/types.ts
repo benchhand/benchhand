@@ -2,17 +2,19 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The record as the companion reads it: the bodies of the fixture API under fixtures/api/.
+// The record as the companion reads it: the bodies of the fixture API under fixtures/api/, as parse.ts checks them,
+// with a version's checks mapped to the page's view (a status in place of the raw result, status.ts).
 //
 // TODO(M6.1a0): these shapes are a local adapter, not contract shapes (ADR-0017). M6.1a0's contracts
 // replace them, and the page reads the generated types from @benchhand/shared instead. Until then each type lists
 // only the fields the page uses, so a field the page starts to read shows up here first.
 
+import type { CheckStatus } from "../status";
+
 /** A record value the page prints as it is: a number, a word or nothing. */
 export type Value = string | number | boolean | null;
 
 export type Outcome = "pass" | "fail" | "unknown" | "not_applicable";
-export type CheckResult = "pass" | "fail" | "unknown";
 export type Severity = "critical" | "major" | "minor";
 
 export interface Finding {
@@ -27,15 +29,16 @@ export interface Finding {
   remedy?: string;
 }
 
+/** One check on a version, as the page shows it. The body's `result`, `complete`, `outcomes`, `expected` and
+ * `outcome_counts` become `status` (status.ts); `expected` and `counts` keep only well-formed numbers, for the
+ * count line. */
 export interface Check {
   family: string;
-  result: CheckResult;
+  status: CheckStatus;
   producer?: string;
-  complete: boolean;
-  outcomes: number;
-  findings?: Finding[];
-  expected?: number;
-  outcome_counts?: Partial<Record<Outcome, number>>;
+  findings: Finding[];
+  expected: number | null;
+  counts: Partial<Record<Outcome, number>>;
 }
 
 export interface GateEvent {

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The live stream. The fixtures hold a recorded build that `?live=replay` plays (fixtures/api/events.json);
-// `&at=<ms>` sets when it starts. Without it no stream is open and the band says so.
+// `&at=<ms>` sets when it starts. Without it no stream is open and the band says so. A replay is no stream either:
+// from the first frame to the last event the band says Replay, never Live.
 //
 // TODO(M6.2a, after bhn-dvcjf.10): open the record server's event stream (GET api/events, Server-Sent Events) once serve lands.
 
@@ -16,9 +17,12 @@ export interface LiveEvent {
   data: EventStep["data"];
 }
 
+const params = new URLSearchParams(location.search);
+export const REPLAY = params.get("live") === "replay";
+
 const listeners = new Set<(e: LiveEvent) => void>();
 const connectionListeners = new Set<(c: Connection) => void>();
-let connection: Connection = "connecting";
+let connection: Connection = REPLAY ? "replay" : "connecting";
 
 export function onEvent(fn: (e: LiveEvent) => void): () => boolean {
   listeners.add(fn);
@@ -37,9 +41,6 @@ function dispatch(type: string, data: EventStep["data"]): void {
   for (const fn of listeners) fn({ type, data });
 }
 
-const params = new URLSearchParams(location.search);
-export const REPLAY = params.get("live") === "replay";
-
 /** Start the recorded replay, or report that no stream is open. The replay's first event is the version it builds. */
 export async function connect(): Promise<void> {
   if (!REPLAY) {
@@ -48,11 +49,11 @@ export async function connect(): Promise<void> {
   }
   const delay = Number(params.get("at") ?? 1500);
   const script = (await getEvents()).build;
-  setConnection("open");
+  setConnection("replay");
   setTimeout(() => {
-    setConnection("busy");
+    setConnection("replaying");
     for (const step of script) setTimeout(() => dispatch(step.type, step.data), step.at);
-    setTimeout(() => setConnection("open"), Math.max(...script.map((s) => s.at)) + 50);
+    setTimeout(() => setConnection("replay"), Math.max(0, ...script.map((s) => s.at)) + 50);
   }, delay);
 }
 

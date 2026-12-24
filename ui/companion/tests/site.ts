@@ -15,7 +15,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+/** The package directory, ui/companion. */
+export const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const TYPES: Record<string, string> = {
   ".html": "text/html",
@@ -69,4 +70,12 @@ export async function startSite(): Promise<Site> {
       await rm(dir, { recursive: true, force: true });
     },
   };
+}
+
+/** A second origin the tests point record URLs at. Nothing serves it: any request to it is the failure. */
+export const ELSEWHERE = "http://elsewhere.test";
+
+/** The fixture body at `api/<name>.json` of a built site, as JSON. */
+export async function fixture(name: string): Promise<unknown> {
+  return JSON.parse(await readFile(path.join(root, "fixtures/api", `${name}.json`), "utf8"));
 }

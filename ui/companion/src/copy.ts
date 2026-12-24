@@ -64,6 +64,9 @@ export const copy = {
     busy: "Live · receiving",
     closed: "Not connected",
     closedTip: "No live updates. Reload the page to reconnect.",
+    replay: "Replay",
+    replaying: "Replay · playing",
+    replayTip: "A recorded build, played from the page's own files. No live stream is open.",
     connecting: "Connecting",
     follow: "Follow latest",
     followTip: "Show each new version as soon as the agent releases it.",
@@ -72,6 +75,7 @@ export const copy = {
     released: (v: string) => `${v} is ready`,
     ready: (v: string) => `${v} ready`,
     checkDone: (family: string, v: string, result: string) => `${family} on ${v}: ${result}`,
+    checkFinished: (family: string, v: string) => `${family} on ${v} finished. Its result is in Checks.`,
     announceRelease: (v: string) => `${v} released. The model now shows ${v}.`,
   },
 
@@ -198,7 +202,7 @@ export const copy = {
     findingsOf: (n: number) => `${n} ${n === 1 ? "finding" : "findings"}`,
   },
 
-  status: { fail: "Failed", warn: "Not verified", pass: "Passed", nodata: "No result" },
+  status: { fail: "Failed", incomplete: "Incomplete", warn: "Not verified", pass: "Passed", nodata: "No result" },
 
   parts: {
     heading: (v: string, n: number) => `Parts on ${v} · ${n}`,

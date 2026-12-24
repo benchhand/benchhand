@@ -15,6 +15,7 @@ import { type LightboxItem, lightboxImage } from "./lightbox";
 import { type Commit, phaseSummary, type RecordModel } from "./record";
 import { type PageName, readHidden, readPage, set, state, subscribe } from "./state";
 import { show } from "./timeline";
+import { recordUrl } from "./url";
 
 let rec: RecordModel | null = null;
 let entered = false; // the page was opened from the workbench, so Back can pop that history entry
@@ -262,7 +263,8 @@ async function designPage(): Promise<Child[]> {
           score: Number(score),
           status: "open" as const,
           key: `c${i}`,
-          image: concepts.images?.find((im) => im.includes(`concept-${optionLetter(name)}-`)),
+          // Only an image the record server serves on the page's origin (url.ts); any other gets no picture.
+          image: recordUrl(concepts.images?.find((im) => im.includes(`concept-${optionLetter(name)}-`))) ?? undefined,
         }))
         .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
     : [];
@@ -372,10 +374,10 @@ function scoreBlock(s: Candidate, rows: ScoreRow[], total: ScoreRow, i: string) 
  * that version in the workbench, as the timeline does. The API serves no per-version change summary, so none shows. */
 function developPage(): Child[] {
   const c = copy.develop;
-  const sums = (v: { checks: { outcome_counts?: Partial<Record<string, number>> }[] }) => {
+  const sums = (v: { checks: { counts: Partial<Record<string, number>> }[] }) => {
     const t: Record<string, number> = {};
     for (const ch of v.checks) {
-      for (const [k, n] of Object.entries(ch.outcome_counts ?? {})) t[k] = (t[k] ?? 0) + (n ?? 0);
+      for (const [k, n] of Object.entries(ch.counts)) t[k] = (t[k] ?? 0) + (n ?? 0);
     }
     return t;
   };
