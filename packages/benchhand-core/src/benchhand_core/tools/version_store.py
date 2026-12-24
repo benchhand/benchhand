@@ -62,7 +62,7 @@ from benchhand_core.project.version_diff import (
     VersionSide,
     Working,
     diff_versions,
-    working_at,
+    read_working,
 )
 from benchhand_core.project.versions import (
     ElsewhereTag,
@@ -72,7 +72,7 @@ from benchhand_core.project.versions import (
     saved_versions,
 )
 from benchhand_core.record.finding import error, warning
-from benchhand_core.storage.lock import StorageBusyError
+from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
     "LISTED_CAP",
@@ -309,18 +309,23 @@ def _diff(site: PlanSite, names: tuple[str, str], working: Working | None) -> Ve
 def _live_diff(
     opened: Opened, site: PlanSite, names: tuple[str, str], directory: Directory
 ) -> VersionsDiff | Finding:
-    """A diff with ``@working`` on a side, read with no lock, so the checks a mutator's admission makes come before
-    and after the read: an interrupted write plan leaves files in its slots that are neither side of it, so a tree
-    with ``<W>/intent`` is ``write.interrupted``, never compared; and the site the read began at, the folder's
-    location ref and its recordable path, still holds after it, as named save rechecks it."""
-    unsettled = _unsettled(site)
-    if unsettled is not None:
-        return unsettled
+    """A diff with ``@working`` on a side. The live capture and the intent check run under the project's store lock,
+    the lock a restore and a save hold for their whole plan, so no plan starts or finishes during the read: a tree
+    with ``<W>/intent`` is ``write.interrupted``, never compared, and one without it is whole. The lock is held for
+    that alone, not for the saved side's reads; one held past its wait is ``storage.busy``. The site the read began
+    at, the folder's location ref and its recordable path, still holds after it, as named save rechecks it."""
     folder = directory()
     library = Library(Path(), None, {}) if folder is None else read_library(folder)
-    diff = _diff(site, names, working_at(site, library))
-    # a plan that began during the read explains whatever the read found, a refusal included
-    return _unsettled(site) or recheck_site(site.store, opened) or diff
+    try:
+        with hold_store_lock(site.store.common_dir, site.project_id):
+            unsettled = _unsettled(site)
+            if unsettled is not None:
+                return unsettled
+            working = read_working(site, library)
+    except StorageBusyError as busy:
+        return busy.finding()
+    diff = _diff(site, names, working)
+    return recheck_site(site.store, opened) or diff
 
 
 def _unsettled(site: PlanSite) -> Finding | None:

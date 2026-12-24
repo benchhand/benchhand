@@ -16,6 +16,7 @@ from __future__ import annotations
 import errno
 import json
 import shutil
+import time
 import tomllib
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
@@ -47,8 +48,11 @@ from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.project import pending_save, plan, refs, version_diff, versions
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.pause import signal_file
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.storage import lock
+from benchhand_core.storage.lock import hold_store_lock
 from benchhand_core.tools import version_store
 from git_support import git, plain_git
 from project.plan_support import Child, head, intent_exists, site_at
@@ -72,6 +76,9 @@ BRACKET = {
 }
 H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350}
 VERSION_DIR = ".benchhand/version/"
+_RACE_SECONDS = (
+    3.0  # how long the racing restore is given to reach its pause before the lock is taken to hold it back
+)
 
 
 @dataclass
@@ -473,6 +480,65 @@ def test_a_diff_of_working_while_a_restore_is_interrupted_is_write_interrupted_a
 
     assert (result["status"], _codes(result), "payload" in result) == ("error", ["write.interrupted"], False)
     assert (intent_exists(world.root), _disk(world)) == (True, before)
+
+
+def test_a_restore_that_starts_and_finishes_during_the_capture_never_reads_as_a_part_removed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restore to 0.1.0 starts as the live capture begins and runs to its end before the diff's second look at
+    the intent. It has the part's file displaced while the capture walks, so a lock-free read sees the part gone
+    and no intent left after. The diff holds the project's store lock for the capture, so the restore waits for it
+    (or the diff refuses with ``storage.busy``): the part is never reported removed (fix 2, P0)."""
+    _two_versions(world)
+    point = f"displaced({PART})"
+    real = version_diff.project_files
+    child: list[Child] = []
+    ran: list[bool] = []
+
+    def racing(*arguments: Any) -> Any:
+        restore = Child(world.root, restoring("0.1.0", new_ulid()), [point])
+        child.append(restore)
+        ready = signal_file(restore.pauses, point, "ready")
+        deadline = time.monotonic() + _RACE_SECONDS
+        while (
+            not ready.exists() and time.monotonic() < deadline
+        ):  # a restore the lock holds back never gets there
+            time.sleep(0.005)
+        read = real(*arguments)
+        if ready.exists():
+            restore.release(point)
+            ran.append(bool(restore.finish()["finished"]))
+        return read
+
+    monkeypatch.setattr(version_diff, "project_files", racing)
+
+    result = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+
+    if not ran:  # the lock held the restore back until the diff let go of it
+        child[0].release(point)
+        assert child[0].finish()["finished"]
+    changes = result.get("payload", {}).get("changes", [])
+    assert [change for change in changes if change["op"] == "removed"] == []
+    assert (result["status"], _codes(result)) in [("ok", []), ("error", ["storage.busy"])]
+    assert ran in ([], [True])
+
+
+def test_a_diff_of_working_beside_a_held_store_lock_is_storage_busy_and_a_saved_diff_is_not(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live read waits for the project's store lock and refuses past its wait with the lock's finding; a diff
+    of two saved versions takes no lock, so it reads on while a restore or a save holds it."""
+    _two_versions(world)
+    monkeypatch.setattr(lock, "LOCK_WAIT_SECONDS", 0.2)
+    site = site_at(world.root)
+
+    with hold_store_lock(site.store.common_dir, site.project_id):
+        busy = world.call("version.diff", {"from": "0.1.0", "to": "@working"})
+        saved = world.call("version.diff", {"from": "0.1.0", "to": "0.1.1"})
+
+    assert (busy["status"], _codes(busy), "payload" in busy) == ("error", ["storage.busy"], False)
+    assert (saved["status"], _codes(saved)) == ("ok", [])
+    assert _ok(world.call("version.diff", {"from": "0.1.0", "to": "@working"}))["changes"]
 
 
 @pytest.mark.parametrize(

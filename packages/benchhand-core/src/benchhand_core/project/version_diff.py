@@ -23,16 +23,18 @@ saved_versions`), whatever the tag prefix is now, and reads its tree bounded, as
 The diff's reasons are the entity side's and ``machine.changed`` for each process whose snapshot differs, merged as
 a suggestion merges them; the rows of files that hold no entity, such as a part's ``model.py``, are the manifest's,
 not the diff's. A name this project hasn't saved is ``version.unknown``, and a tree that isn't what a save writes
-``version.entities_damaged``. Refs are resolved once, and the trees are immutable, so no lock is taken.
+``version.entities_damaged``. Refs are resolved once, and the trees are immutable, so a diff of saved versions takes no lock.
 
 **``@working``** (:data:`WORKING`) is either side's name for the live project folder, read as a save would read it and
-checked as a saved version is. It takes no lock and makes no git write: no blob, ref, index or worktree file. Its
+checked as a saved version is. It makes no git write: no blob, ref, index or worktree file, and no lock of its own:
+the caller holds the project's store lock for :func:`read_working` alone, so no write plan starts or finishes during
+the live read. A diff of two saved versions takes none. Its
 loaders and the machine resolver read from temporary trees in scratch, as a save's do. Named as both sides, it is
 read once, so the diff is empty:
 
 - **Entities.** The project files and the ``[build.inputs]`` files are read bounded
   (:func:`~benchhand_core.project.capture.project_files`), with the path set a named save's capture has: the
-  current ``benchhand.toml``'s rules and those of the trees ``<W>/head`` and ``HEAD`` hold (:func:`working_at`), so a
+  current ``benchhand.toml``'s rules and those of the trees ``<W>/head`` and ``HEAD`` hold (:func:`read_working`), so a
   file only an older config makes source is kept as the next save keeps it. They go through ``derive_entities`` and
   the save's input checks, so a file a save would refuse, such as one that isn't valid TOML, a declared input that
   is missing or a link, or a ``benchhand.toml`` that now names another project (``project.changed``), is that
@@ -54,7 +56,6 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import pygit2
@@ -67,7 +68,7 @@ from benchhand_core.machines.project import load_machine_view, resolve_in_use
 from benchhand_core.machines.resolve import ResolvedMachine
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR, snapshot_bytes
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.project.capture import project_files
+from benchhand_core.project.capture import ProjectFiles, project_files
 from benchhand_core.project.entities import Entities, Unrepresentable, derive_entities, project_view
 from benchhand_core.project.manifest import entity_documents, input_refusals
 from benchhand_core.project.open import CHANGED
@@ -102,7 +103,7 @@ __all__ = [
     "VersionsDiff",
     "Working",
     "diff_versions",
-    "working_at",
+    "read_working",
 ]
 
 UNKNOWN = "version.unknown"
@@ -116,17 +117,17 @@ _PROJECT = "."
 
 @dataclass(frozen=True)
 class Working:
-    """The live project as a side of a diff: its folder, the machine library its machines resolve from, and the trees
-    whose source rules and paths a named save's capture adds to the current config's (:func:`working_at`)."""
+    """The live project as a side of a diff, read: ``read``, the files :func:`read_working` captured, or the finding
+    that refused the capture, and the machine library its machines resolve from."""
 
-    folder: Path
+    read: ProjectFiles | Finding
     library: Library
-    history: tuple[pygit2.Tree, ...] = ()
 
 
-def working_at(site: PlanSite, library: Library) -> Working:
-    """The live project of ``site`` as a side, over ``library``, with the trees a named save's capture reads the
-    source rules and paths of: ``<W>/head``'s, and the commit ``HEAD`` names, the save's H0."""
+def read_working(site: PlanSite, library: Library) -> Working:
+    """Capture the live project of ``site`` as a side, over ``library``, with the path set a named save's capture
+    has: the trees a save reads the source rules and paths of, ``<W>/head``'s and the commit ``HEAD`` names, the
+    save's H0. The caller holds the project's store lock, so no write plan runs during the read."""
     repo = site.store.repo
     trees: list[pygit2.Tree] = []
     head = repo.references.get(site.state.ref("head"))
@@ -134,7 +135,7 @@ def working_at(site: PlanSite, library: Library) -> Working:
         trees.append(repo[head.target].peel(pygit2.Tree))
     if not repo.head_is_unborn:
         trees.append(repo.head.peel(pygit2.Tree))
-    return Working(site.folder, library, tuple(trees))
+    return Working(project_files(repo, site.folder, site.project_path, tuple(trees)), library)
 
 
 @dataclass(frozen=True)
@@ -263,7 +264,7 @@ def _working(
     """The live project as a side: what a save of it would write now, read and derived with no git write."""
     if working is None:
         raise ValueError("a diff of @working needs the live project's folder")
-    read = project_files(repo, working.folder, project_path, working.history)
+    read = working.read
     if isinstance(read, Finding):
         return read
     entities = derive_entities(read.files)
