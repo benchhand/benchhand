@@ -792,7 +792,7 @@ jobs:
       - name: Chromium and its system libraries, timed
         run: |
           start=$(date +%s)
-          pnpm --dir ui --filter @benchhand/companion exec playwright install --with-deps chromium
+          pnpm --dir ui --filter @benchhand/companion exec playwright install --with-deps --only-shell chromium
           echo "Chromium install: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: The companion page's browser tests
         run: task test-ui
