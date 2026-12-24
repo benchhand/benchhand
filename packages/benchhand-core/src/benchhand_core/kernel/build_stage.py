@@ -9,6 +9,10 @@
 its validated output and the verified artifacts the host copied (:func:`parts_of`). :func:`stage_outcome` then
 accounts for each part asked, by the reply alone:
 
+- a part with an integer parameter isn't sent to a kernel provider whose negotiated features lack
+  ``integer-parameters``, which would read it as a float: it is failed with ``kernel.provider_outdated``, whose fix
+  is to upgrade the provider, and the stage goes out with the stage's other parts, or not at all when none is left
+  (``providers.kernel_parameters``);
 - a part the reply lists more than once, or not at all, is ``kernel.reply_invalid``, whatever its rows say;
 - a part whose one row fails is failed with the row's error;
 - the parts whose one row passes have their outputs matched to the verified artifacts by
@@ -26,7 +30,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -46,6 +50,7 @@ from benchhand_core.providers import ProviderFailure, ProviderHost
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.findings import failure_finding
+from benchhand_core.providers.kernel_parameters import outdated_part_failure, outdated_parts
 from benchhand_core.record.finding import error
 
 __all__ = [
@@ -78,12 +83,14 @@ provider lists its artifacts under (``benchhand_kernel.build``)."""
 @dataclass(frozen=True)
 class KernelParts:
     """What one kernel's ``parts`` stage came to: the ``provider`` that answered, the validated ``output``, every
-    verified artifact of the reply, and the ``finding`` of a call that gave no usable output."""
+    verified artifact of the reply, the ``finding`` of a call that gave no usable output, and the finding of each
+    part ``refused`` before the stage was sent, by its part number, which the request left out."""
 
     provider: str
     output: KernelBuildPartsOutput | None = None
     artifacts: tuple[VerifiedArtifact, ...] = ()
     finding: Finding | None = None
+    refused: Mapping[str, Finding] = field(default_factory=dict)
 
 
 class PartsKernel(Protocol):
@@ -118,18 +125,18 @@ class HostPartsKernel:
         lease = self._host.lease(name, report=self._report, inputs=opened)
         if lease.failure is not None:
             return _failed(name, lease.failure)
-        params = {
-            "projectRoot": str(self._host.project_root),
-            "outDir": str(out_dir),
-            "input": stage.model_dump(mode="json", by_alias=True, exclude_none=True),
-        }
         with lease:
+            asked = stage.model_dump(mode="json", by_alias=True, exclude_none=True)
+            refused = _outdated(name, asked, lease.features)
+            if refused and not asked["parts"]:
+                return KernelParts(name, refused=refused)
+            params = {"projectRoot": str(self._host.project_root), "outDir": str(out_dir), "input": asked}
             pending = lease.call("kernel/build", params)
             outcome = self._wait(pending)
         self._host.record_uses(self._report.context.call_id, pending.uses)
         for use in pending.uses:
             self._report.provider(use.name)
-        return parts_of(name, outcome)
+        return replace(parts_of(name, outcome), refused=refused)
 
     def _wait(self, pending: Any) -> HookOutcome:
         while True:
@@ -139,6 +146,17 @@ class HostPartsKernel:
                 if self._cancelled():
                     pending.cancel()
                     return pending.result(None)
+
+
+def _outdated(name: str, asked: dict[str, Any], features: frozenset[str]) -> dict[str, Finding]:
+    """The finding of each part of the wire-form stage ``asked`` that holds an integer parameter the provider's
+    negotiated ``features`` can't take, by its part number; each is taken out of ``asked``, so it isn't sent."""
+    outdated = outdated_parts(asked["parts"], features)
+    asked["parts"] = [part for part in asked["parts"] if part["pn"] not in outdated]
+    return {
+        pn: failure_finding(outdated_part_failure(pn, names), name, "kernel", "build")
+        for pn, names in outdated.items()
+    }
 
 
 def _failed(name: str, failure: ProviderFailure) -> KernelParts:
@@ -176,7 +194,9 @@ def stage_outcome(out_dir: Path, stage: KernelBuildPartsInput, reply: KernelPart
     passing: list[KernelPartRequest] = []
     for part in stage.parts:
         found = rows.get(part.pn, ())
-        if len(found) != 1:
+        if part.pn in reply.refused:
+            outcome.failed[part.pn] = reply.refused[part.pn]
+        elif len(found) != 1:
             why = "no row" if not found else f"{len(found)} rows"
             message = f"the reply of {reply.provider} has {why} for {part.pn}"
             outcome.failed[part.pn] = error(REPLY_INVALID, reply.provider, message, subject=part.pn)

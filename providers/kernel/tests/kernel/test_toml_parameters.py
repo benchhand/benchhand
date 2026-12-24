@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,8 @@ import pytest
 from _font import font_bytes
 from benchhand_contracts.models.provider.protocol_schema import KernelName
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
+from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
+from benchhand_core.providers.manifests import load_manifest
 from benchhand_kernel import adapters
 from provider_driver import Result, provider
 
@@ -33,6 +36,7 @@ SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
     pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 
+MANIFESTS = Path(__file__).resolve().parents[2] / "manifests"
 LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
 FONT = "assets/fonts/base-engraving.ttf"
 BASE = "LMP-0001"
@@ -335,6 +339,33 @@ def test_a_float_parameter_with_no_fraction_reaches_the_model_as_a_float(tmp_pat
 
     assert result.parts[0]["status"] == "pass", result.parts
     assert _record(tmp_path / "run", "BOX-0001")["metrics"]["volume_mm3"] == pytest.approx(1200.0, abs=1e-6)
+
+
+def test_the_real_host_sends_an_integer_parameter_to_the_shipped_provider_which_builds_with_an_int(
+    tmp_path: Path,
+) -> None:
+    """The real host starts the provider from its shipped manifest. The provider lists ``integer-parameters``, so
+    the host sends ``n = 20`` as an integer, and the model builds its 20 mm box; a provider that read ``20.0``
+    would build a 10 mm one, and a host that found no such feature would send nothing (bead bhn-ni4ib.43)."""
+    model = f"def build(params):\n    width = 20.0 if type(params['n']) is int else 10.0\n    return {WIDE}\n"
+    source = _project(tmp_path, "\n[parameters]\nn = 20\n", model)
+    out = tmp_path / "run" / "out"
+    (stage,) = part_stages(source, {}, out).stages.values()
+    manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
+    connection = start_provider(manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=source)
+    assert not isinstance(connection, ProviderFailure), connection
+    try:
+        assert "integer-parameters" in connection.negotiated.features
+        value = stage.model_dump(mode="json", by_alias=True, exclude_none=True)
+        params = {"projectRoot": str(source), "outDir": str(out), "input": value}
+        outcome = call_hook([connection], HookRequest("kernel", "build", params)).result(timeout=300)
+    finally:
+        connection.close()
+
+    assert outcome.failure is None, outcome.failure
+    assert outcome.result is not None
+    assert [part["status"] for part in outcome.result["output"]["parts"]] == ["pass"], outcome.result
+    assert _record(tmp_path / "run", "BOX-0001")["metrics"]["volume_mm3"] == pytest.approx(2000.0, abs=1e-6)
 
 
 FACE_HOOK = (

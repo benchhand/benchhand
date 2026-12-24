@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.jobs.identity import Unsupported, require_posix
-from benchhand_core.providers import density, kernel_reply, sinks, unfold
+from benchhand_core.providers import density, kernel_parameters, kernel_reply, sinks, unfold
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.connection import (
     Connection,
@@ -280,13 +280,14 @@ def send_hook(
 ) -> Future[HookOutcome]:
     """`connection.call` with the host's outcome as the future's value. Raises a `ProviderFailure`, with nothing
     sent, for a request the connection refuses or whose body the host's check refuses (`unfold.py`,
-    `density.py`). One snapshot of the params is what is checked, what is sent and what the result's artifacts are
+    `kernel_parameters.py`, `density.py`). One snapshot of the params is what is checked, what is sent and what the result's artifacts are
     verified against; with `reply_headroom`, the host adds the send budget as it sends (`Connection.call`), which
     names no artifact."""
     sent = replace(request, params=snapshot_params(request.params))
     refusal = (
         unfold.input_refusal(sent)
         or unfold.outdated_refusal(sent, connection.negotiated.features)
+        or kernel_parameters.outdated_build_refusal(sent, connection.negotiated.features)
         or density.input_refusal(sent)
     )
     if refusal is not None:
