@@ -47,7 +47,8 @@ def version() -> str:
 
 def test_the_fixtures_hold_golden_sheets() -> None:
     """A moved or emptied fixture folder fails the gate instead of leaving it with nothing to validate."""
-    assert [path.name for path in GOLDEN] == ["BRK-0001.sheet.json"]
+    # Every golden sheet in the folder is validated below; BRK-0001 is the one that must always be there.
+    assert "BRK-0001.sheet.json" in [path.name for path in GOLDEN]
 
 
 @pytest.mark.parametrize("profile", PROFILES, ids=lambda profile: profile.name)
