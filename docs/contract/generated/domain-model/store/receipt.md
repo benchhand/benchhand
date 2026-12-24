@@ -15,6 +15,8 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | receipt | composition via `recipe` | BuildRecipe | 1 |
+| receipt | composition via `expected` | ReceiptExpected | 0..100000 |
+| receipt | composition via `outputs` | ReceiptOutput | 0..100000 |
 
 ## Types
 
@@ -22,7 +24,12 @@ Relationships in diagram 1:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `job_id` | `JobId` | yes | The build job that wrote the receipt: its job directory is job-\<job_id>, and its BuildPayload names the same id |
+| `project_id` | `string` | yes | The project the version is of, the ULID of benchhand.toml [project] id |
+| `checks_sha256` | `Sha256` | yes | The sha256 of the checks.json bytes the build published before this receipt |
 | `recipe` | `BuildRecipe` | yes |  |
+| `expected` | `ReceiptExpected[0..100000]` | yes | Each pair of the build's expected set, in its order, at most 100,000 |
+| `outputs` | `ReceiptOutput[0..100000]` | yes | Each planned output that holds bytes, in the plan's order, at most 100,000 |
 
 ### `BuildRecipe`
 
@@ -32,3 +39,24 @@ The version a build read and the input files it staged. The object is closed
 |---|---|---|---|
 | `version_commit` | `CommitId` | yes | The version commit V the job materialised its source from |
 | `inputs` | `Sha256 by key` | yes | The sha256 of each [build.inputs] file as the job staged it, by the input's name |
+
+### `ReceiptExpected`
+
+One (check, subject) pair the build expects exactly one result for. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `check` | `string` | yes | The check id, as process/check-result's check |
+| `subject` | `string` | yes | What the check runs on, such as a part number, a load case or project |
+
+### `ReceiptOutput`
+
+One output a build wrote: its role, the path in the build tree, what it belongs to, the sha256 and size of one read of the file, and the producer that wrote it. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `role` | `record` | yes | The output's path in the build tree, such as step/LMP-0001.step |
+| `subject` | `string` | yes | The part number or project the output belongs to |
+| `sha256` | `Sha256` | yes |  |
+| `size` | `integer` | yes | The file's size in bytes, 1 or more: a role with no bytes isn't an output |
+| `producer` | `string` | yes | The provider that wrote the file, such as kernel-build123d, or benchhand for the core |

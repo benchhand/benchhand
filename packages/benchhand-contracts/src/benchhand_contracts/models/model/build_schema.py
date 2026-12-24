@@ -42,6 +42,15 @@ class BuildInput(ContractModel):
         title="model.build arguments, provisional",
         populate_by_name=True,
     )
+    version: Annotated[
+        str,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ]
+    """
+    The saved version to build, such as 0.1.0
+    """
     parts: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]] | None,
         Field(max_length=5000, min_length=1),
@@ -111,6 +120,19 @@ class BuildPayload(ContractModel):
     job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
     """
     The parent build job, which names the staged build's folder
+    """
+    version: Annotated[
+        str,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ]
+    """
+    The saved version the build read
+    """
+    version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    """
+    The version's commit, the build's identity: the commit the job materialised its source from
     """
     parts: Annotated[list[BuildPartRow], Field(max_length=5000, min_length=1)]
     """

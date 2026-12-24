@@ -1,0 +1,257 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A saved version built through ``benchhand mcp``'s own job service and provider host (design-v8.7 §5 Build, Open
+step 5; §14 M3.7; bead bhn-ni4ib.8).
+
+Each test builds the edge as ``main()`` does for ``benchhand mcp`` (``build_edge(server=True)``), with nothing
+injected, and talks to ``serve()`` through the scripted stdio client of ``test_server_stdio``. The project is a copy
+of ``tests/fixtures/lamp-fdm``, opened with ``init``, given its printer with ``machine.new`` and saved with
+``version.save``, all through the server. Its kernel is ``kernel-cadquery``, the core tests' fixture provider
+(``fake_kernel_provider.py``), listed in the user's ``benchhand.toml`` as a real settings file lists a manifest, and
+the flag ``kernel-tools`` is on in a flags file of the test's own."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sqlite3
+import sys
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand import flags
+from benchhand.cli.edge import Edge, Host, build_edge
+from benchhand.flags import file_provider
+from test_server_stdio import LAMP_FDM, REPOSITORY, Client, host
+
+FAKE_KERNEL = REPOSITORY / "packages" / "benchhand-core" / "tests" / "fixtures" / "fake_kernel_provider.py"
+PROVIDER = "kernel-cadquery"
+H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
+WAIT_S = 60.0
+RUNNING = ("queued", "running")
+
+
+def _kernel_tools_on(folder: Path) -> Path:
+    """A flags.yaml in ``folder``: the shipped one with kernel-tools turned on."""
+    text = flags.FLAGS_FILE.read_text(encoding="utf-8")
+    head, _, tail = text.partition("  kernel-tools:\n")
+    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
+    path = folder / "flags.yaml"
+    path.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
+    return path
+
+
+def _list_the_kernel(user_config: Path) -> None:
+    """The fixture kernel provider's manifest below the user's folder, listed by the user's ``benchhand.toml``."""
+    folder = user_config / "kernel"
+    folder.mkdir(parents=True)
+    command = json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER])
+    (folder / "benchhand-provider.toml").write_text(
+        "\n".join(
+            [
+                f'name = "{PROVIDER}"',
+                'version = "1.0.0"',
+                'kinds = ["kernel"]',
+                f"command = {command}",
+                "resident = false",
+                "",
+                "[protocol]",
+                "min = 1",
+                "max = 1",
+                "",
+                *(f'[[hooks]]\nkind = "kernel"\nid = "{hook}"\n' for hook in ("inspect", "export", "build")),
+                "[environment]",
+                'kind = "system"',
+                "",
+                "[needs]",
+                "freecad = false",
+                "chromium = false",
+                "network = false",
+                "",
+            ]
+        )
+    )
+    (user_config / "benchhand.toml").write_text(
+        '[providers]\nmanifests = ["kernel/benchhand-provider.toml"]\n'
+    )
+
+
+@dataclass
+class World:
+    """A copy of lamp-fdm and the folders of a host whose user lists the fixture kernel."""
+
+    tmp_path: Path
+    lamp: Path
+    flags: Path
+
+    def host(self, cwd: Path) -> Host:
+        found = host(cwd, self.tmp_path)
+        return Host(
+            cwd=found.cwd,
+            user_config_dir=found.user_config_dir,
+            home=found.home,
+            package_dir=found.package_dir,
+            flag_provider=lambda: file_provider(self.flags),
+            environ=found.environ,
+        )
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    lamp = tmp_path / "lamp-fdm"
+    shutil.copytree(LAMP_FDM, lamp)
+    (tmp_path / "user-config").mkdir()
+    _list_the_kernel(tmp_path / "user-config")
+    return World(tmp_path, lamp.resolve(), _kernel_tools_on(tmp_path))
+
+
+class Served:
+    """``serve()`` over an edge built as ``benchhand mcp`` builds it, with its client; ``end`` ends both."""
+
+    def __init__(self, edge: Edge) -> None:
+        self.edge = edge
+        self.client = Client(edge)
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return self.client.call(tool, arguments)
+
+    def end(self) -> None:
+        try:
+            assert self.client.end_input() == 0
+        finally:
+            self.edge.close()
+
+
+@pytest.fixture
+def served() -> Iterator[list[Served]]:
+    """The servers a test starts, each ended at the test's end if it is still running."""
+    started: list[Served] = []
+    yield started
+    for each in started:
+        if each.client.exit is None:
+            each.end()
+
+
+def _serve(world: World, cwd: Path, started: list[Served]) -> Served:
+    server = Served(build_edge(None, world.host(cwd), server=True))
+    started.append(server)
+    return server
+
+
+def _ok(envelope: dict[str, Any]) -> dict[str, Any]:
+    assert envelope["status"] == "ok", envelope
+    return envelope["payload"]
+
+
+def _initialised(world: World, started: list[Served]) -> None:
+    """Open the lamp with ``init`` and give it its printer, through a server that then ends: ``init`` writes the
+    project id into ``benchhand.toml``, which a server started before it would find changed since its start
+    (``STUB(bhn-8c6eo)``, the binding snapshot)."""
+    work = world.tmp_path / "init"
+    work.mkdir()
+    server = _serve(world, work, started)
+    _ok(server.call("project.open", {"folder": str(world.lamp), "init": True}))
+    _ok(server.call("machine.new", {"process": "fdm", "id": "h2d", "fields": H2D}))
+    server.end()
+
+
+def _save(server: Served) -> str:
+    """Save the lamp through the server: the version saved."""
+    saved = _ok(server.call("version.save", {"message": "The lamp", "op_id": "01JH0000000000000000000001"}))
+    return str(saved["version"])
+
+
+def _finished(server: Served, job_id: str) -> dict[str, Any]:
+    """The job's handle once it left queued and running, through jobs.status."""
+    deadline = time.monotonic() + WAIT_S
+    while True:
+        handle = _ok(server.call("jobs.status", {"job_id": job_id}))
+        if handle["status"] not in RUNNING or time.monotonic() > deadline:
+            return handle
+        time.sleep(0.1)
+
+
+def _builds(lamp: Path) -> list[dict[str, Any]]:
+    """Every model/build row of the project's jobs journal, read straight from the file."""
+    path = lamp / ".benchhand" / "jobs.sqlite"
+    if not path.exists():
+        return []
+    connection = sqlite3.connect(path)
+    try:
+        found = connection.execute("SELECT entry FROM jobs").fetchall()
+    finally:
+        connection.close()
+    entries = [json.loads(entry) for (entry,) in found]
+    return [entry for entry in entries if entry["kind"] == "model/build"]
+
+
+@pytest.mark.parametrize("bound", ["at_start", "by_project_open"])
+def test_a_saved_version_builds_through_the_server_s_own_job_service(
+    world: World, served: list[Served], bound: str
+) -> None:
+    """PR #1151 review r1 (P0): with nothing injected, model.build is pending, jobs.status follows it to
+    succeeded, and jobs.result serves its payload, whose job id names the job directory that holds its receipt;
+    for a server started in the project, and for one started elsewhere whose session project.open binds.
+
+    Over 1 s: it starts a provider process. PR tier because it is the one run of model.build through the shipped
+    server's own wiring."""
+    _initialised(world, served)
+    if bound == "at_start":
+        server = _serve(world, world.lamp, served)
+        _ok(server.call("project.open", {}))
+    else:
+        work = world.tmp_path / "work"
+        work.mkdir()
+        server = _serve(world, work, served)
+        _ok(server.call("project.open", {"folder": str(world.lamp)}))
+    version = _save(server)
+
+    started = server.call("model.build", {"version": version})
+    assert started["status"] == "pending", started
+    job_id = started["job"]["jobId"]
+    handle = _finished(server, job_id)
+    result = _ok(server.call("jobs.result", {"job_id": job_id}))
+
+    assert handle["status"] == "succeeded", result
+    kept = result["result"]
+    assert (kept["status"], kept["payload"]["job_id"], kept["payload"]["version"]) == ("ok", job_id, version)
+    assert {row["state"] for row in kept["payload"]["parts"]} == {"built"}
+    receipt = json.loads((world.lamp / ".benchhand" / "tmp" / f"job-{job_id}" / "receipt.json").read_bytes())
+    assert (receipt["job_id"], receipt["recipe"]["version_commit"]) == (
+        job_id,
+        kept["payload"]["version_commit"],
+    )
+
+
+def test_a_version_saved_with_no_build_is_built_once_by_the_open_after_a_restart(
+    world: World, served: list[Served]
+) -> None:
+    """PR #1151 review r1 (P0): a server saves a version and ends with no build. The next server's project.open
+    hands the queued version to its job service once, which builds it: a second open finds the same version queued
+    and starts no other build. Over 1 s: two servers and a provider process."""
+    _initialised(world, served)
+    first = _serve(world, world.lamp, served)
+    _ok(first.call("project.open", {}))
+    version = _save(first)
+    first.end()
+    assert _builds(world.lamp) == []
+
+    second = _serve(world, world.lamp, served)
+    _ok(second.call("project.open", {}))
+    (row,) = _builds(world.lamp)
+    handle = _finished(second, row["jobId"])
+    _ok(second.call("project.open", {}))
+
+    assert (row["tool"], row["arguments"]["version"], handle["status"]) == (
+        "model.build",
+        version,
+        "succeeded",
+    )
+    assert [each["jobId"] for each in _builds(world.lamp)] == [row["jobId"]]
+    assert (world.lamp / ".benchhand" / "tmp" / f"job-{row['jobId']}" / "receipt.json").is_file()

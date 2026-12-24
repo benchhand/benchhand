@@ -84,11 +84,6 @@ NOT_BUILT = "tool.not_built"
 STUB_BEADS = {
     "contracts.describe": "bhn-o6zcf",
     "flow.impact": "bhn-wn9bm",
-    "jobs.cancel": "bhn-3ca0.1",
-    "jobs.result": "bhn-3ca0.1",
-    "jobs.start": "bhn-3ca0.1",
-    "jobs.status": "bhn-3ca0.1",
-    "model.build": "bhn-ktmb",
     "model.diff": "bhn-ktmb",
     "selection.assess": "bhn-299p8",
 }
@@ -97,6 +92,11 @@ OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
 BUILT_SEED_RESULTS = {
     "env.doctor": ("ok", []),
+    # The debug entry runs no job service, so each jobs tool says so; their own cases are tests/api/test_build_tools.py
+    # and test_jobs_tools_restart.py.
+    "jobs.cancel": ("error", ["jobs.journal_unavailable"]),
+    "jobs.result": ("error", ["jobs.journal_unavailable"]),
+    "jobs.status": ("error", ["jobs.journal_unavailable"]),
     # The seeded project doesn't open (C-33), so flow.guide gives the open-project guide, which finds nothing.
     "flow.guide": ("ok", []),
     "project.open": ("error", ["project.old_layout"]),  # the seeded project is the prototype's layout (C-33)

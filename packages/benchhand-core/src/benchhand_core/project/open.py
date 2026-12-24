@@ -98,6 +98,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.jobs.staging import remove_stale_staging
 from benchhand_core.project import store as stores
+from benchhand_core.project.build_queue import build_queue
 from benchhand_core.project.decision_write import decision_recovery
 from benchhand_core.project.edit import set_key
 from benchhand_core.project.faults import fault_point
@@ -183,6 +184,9 @@ class Opened:
     created_repo: bool = False
     initialised: bool = False
     findings: tuple[Finding, ...] = ()
+    queued: tuple[str, ...] = ()
+    """Open step 5: the versions with neither a build nor a failed build, which the server builds
+    (:func:`~benchhand_core.project.build_queue.build_queue`)."""
 
 
 @dataclass(frozen=True)
@@ -820,6 +824,7 @@ def _open_locked(
         if changed is None:
             _remove_stale_jobs(examined.folder, pinned)
     _record_location(store, state, examined.project_path, where)
+    queued = build_queue(store.repo, project_id, examined.project_path)
     return Opened(
         examined.folder,
         project_id,
@@ -829,6 +834,7 @@ def _open_locked(
         created_repo=opening.created_repo,
         initialised=project_id != examined.project_id,
         findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
+        queued=queued,
     )
 
 

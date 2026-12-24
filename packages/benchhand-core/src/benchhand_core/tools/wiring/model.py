@@ -2,11 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The ``model.*`` tools' body factories: spec 016's kernel tools, each behind the flag ``kernel-tools``."""
+"""The ``model.*`` tools' body factories: spec 016's kernel tools and the v8 build, each behind the flag
+``kernel-tools``."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from types import MappingProxyType
 
 from benchhand_core.kernel.link import HostLink
@@ -14,7 +16,8 @@ from benchhand_core.kernel.tools import export_body, inspect_body
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
 from benchhand_core.providers import ProviderHost
-from benchhand_core.tools.wiring.shared import not_built
+from benchhand_core.tools.model_build import model_build_body
+from benchhand_core.tools.wiring.shared import built_factory, not_built
 
 
 def _kernel_tool(tool: str) -> BodyFactory:
@@ -32,10 +35,20 @@ def _kernel_tool(tool: str) -> BodyFactory:
     return factory
 
 
+def _model_build(inputs: RunInputs) -> ToolBody:
+    """``model.build`` of a saved version, as a job of the run's job service on the kernel providers of the run's
+    provider host, the ``providers`` of the edge's inputs, or, for a server whose session ``project.open`` bound
+    after start, the host its ``provider_hosts`` makes for that project (design-v8.7 §5 Build; bead bhn-ni4ib.8)."""
+    host = getattr(inputs, "providers", None)
+    found = host if isinstance(host, ProviderHost) else None
+    hosts: Callable[[Path], ProviderHost | None] | None = getattr(inputs, "provider_hosts", None)
+    return built_factory(lambda: model_build_body(jobs=inputs.jobs, host=found, hosts=hosts))(inputs)
+
+
 # STUB(bhn-ktmb): each not-built body lands with its K-block.
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
-        "model.build": not_built("model.build"),  # STUB(bhn-ktmb)
+        "model.build": _model_build,
         "model.diff": not_built("model.diff"),  # STUB(bhn-ktmb)
         "model.export": _kernel_tool("model.export"),
         "model.inspect": _kernel_tool("model.inspect"),
