@@ -11,8 +11,6 @@ from __future__ import annotations
 import dataclasses
 import errno
 import os
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -221,36 +219,16 @@ def test_a_relative_path_with_no_project_is_refused(roots: dict[str, Path], cont
         open_contained("design/a.md", without)
 
 
-FIFO_OPEN = """
-import sys
-from pathlib import Path
-from benchhand_core.middleware.containment import InputOutsideRoots, open_contained
-from benchhand_core.middleware.step import CallContext, Surface
-
-context = CallContext(
-    project_root=Path(sys.argv[1]), session_id="s", call_id="c", benchhand_version="0", surface=Surface.cli
-)
-try:
-    open_contained("pipe", context)
-except InputOutsideRoots as refused:
-    print(refused.finding.code)
-"""
-
-
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
-def test_a_fifo_with_no_writer_is_refused_without_blocking(roots: dict[str, Path]) -> None:
+def test_a_fifo_with_no_writer_is_refused_without_blocking(roots: dict[str, Path], context: CallContext) -> None:
     os.mkfifo(roots["project"] / "pipe")
 
-    # A blocking open waits for a writer forever; the timeout fails the test instead of hanging it.
-    done = subprocess.run(
-        [sys.executable, "-c", FIFO_OPEN, str(roots["project"])],
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=True,
-    )
+    # A blocking open waits for a writer forever, so a regression hangs this call and pytest-timeout fails the
+    # test. Nothing here times the call, so a loaded runner cannot fail it.
+    with pytest.raises(InputOutsideRoots) as refused:
+        open_contained("pipe", context)
 
-    assert done.stdout.strip() == PROVENANCE_INPUT_OUTSIDE_ROOTS
+    assert refused.value.finding.code == PROVENANCE_INPUT_OUTSIDE_ROOTS
 
 
 def test_the_handle_reads_the_file_it_opened_after_an_ordinary_replacement(
