@@ -138,13 +138,15 @@ _PROVIDER_ACTION = (
     "Give the folder of a policy provider: one an installed package registers under the benchhand.providers entry"
     " point, or one providers.manifests lists in the user's benchhand.toml, whose manifest declares the policy kind."
 )
-PolicyFolders = Callable[[CallState], Sequence[Path] | Finding]
+PolicyFolders = Callable[[CallState, Path | None], Sequence[Path] | Finding]
 """The folders of the policy providers the host discovered for a call (``discovery.policy_folders``), once each file
 the discovery read is reported to the call, or the finding that refuses the call when one can't be. The body asks it
-once, first; the edge answers by its classification of the call, and gives none, discovering nothing, for a call that
-needs no provider's authority."""
-_Folders = Callable[[], Sequence[Path] | Finding]
-"""``PolicyFolders`` asked for the one call that runs."""
+once, first, with the root it was given resolved (``None`` when it can't be resolved); the edge answers by its
+classification of the call, and gives none, discovering nothing, for a call that needs no provider's authority. It
+reports every file the discovery read, but judges the authority of only the folders that can authorize the resolved
+target, so an unrelated provider whose manifest the stamp can't name refuses no other provider's compile."""
+_Folders = Callable[[Path | None], Sequence[Path] | Finding]
+"""``PolicyFolders`` asked for the one call that runs, given the call's resolved target."""
 _Profiles = dict[str, ScopeProfile]
 """Each rule-list scope's profile as the run read it through the call's report, which its lists compile against."""
 _UNREPORTED_ACTION = (
@@ -152,8 +154,8 @@ _UNREPORTED_ACTION = (
     " installed packages, then run the compile again."
 )
 _UNSTAMPABLE_ACTION = (
-    "Give each provider manifest and benchhand.toml, and the file a link to one leads to, a path without a"
-    " backslash, then run the compile again."
+    "Give each provider manifest and benchhand.toml, and the file a link to one leads to, a path with no"
+    " backslash and no leading drive-like prefix such as C:, then run the compile again."
 )
 _MANIFEST_ACTION = "Run the compile with the package root that holds benchhand's profile manifests."
 _LIST_UNSTAMPABLE_ACTION = (
@@ -176,8 +178,8 @@ def rules_compile_body(policy_folders: PolicyFolders | None = None, *, old_layou
         if not isinstance(arguments, RulesCompileInput):
             raise TypeError("rules.compile runs only on its validated arguments")
 
-        def folders() -> Sequence[Path] | Finding:
-            return () if policy_folders is None else policy_folders(call)
+        def folders(target: Path | None) -> Sequence[Path] | Finding:
+            return () if policy_folders is None else policy_folders(call, target)
 
         return run_rules_compile(arguments.root, call.context, call.report, folders, old_layout=old_layout)
 
@@ -204,7 +206,7 @@ def run_rules_compile(
     root: str,
     context: CallContext,
     report: ToolReport,
-    policy_folders: _Folders = tuple,
+    policy_folders: _Folders = lambda _target: (),
     *,
     old_layout: bool = False,
 ) -> Envelope:
@@ -259,12 +261,13 @@ def _target(root: str, context: CallContext, policy_folders: _Folders) -> _Targe
         return _invalid(
             "a package or provider folder of the call no longer resolves to the folder it was given"
         )
-    # asked before the root is resolved: the edge's one classification decides the discovery, and reports one that ran
-    found = policy_folders()
-    if isinstance(found, Finding):
-        return found
     project = _resolved(context.project_root)
     directory = _directory(root, project)
+    # asked before anything else is judged: the edge's one classification decides the discovery, and reports one that
+    # ran. The resolved root says which providers' authority matters; a root that doesn't resolve names none.
+    found = policy_folders(None if isinstance(directory, Finding) else directory)
+    if isinstance(found, Finding):
+        return found
     if isinstance(directory, Finding):
         return directory
     target = _origin(directory, project, context, found)
