@@ -54,7 +54,7 @@ Use it to find the saved versions before you compare or restore one, and to see 
 
 ## version.diff
 
-Use it to show the user what changed between two saved versions, such as before a save or a restore: each change with the old and new value and the reason for its bump.
+Use it to show the user what changed between two saved versions, or between a saved version and the project as it is now (name that side `@working`), such as before a save or a restore: each change with the old and new value and the reason for its bump. `@working` reads the files without saving them or changing the project or its repository; while an interrupted restore is unfinished it is refused with `write.interrupted`.
 
 ## version.restore
 

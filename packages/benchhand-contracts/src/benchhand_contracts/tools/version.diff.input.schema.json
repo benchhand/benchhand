@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.diff.input.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/diff.schema.json",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "title": "benchhand version.diff arguments, provisional",
   "description": "Provisional: the arguments of version.diff (design-v8.7 §8; bead bhn-gp6tx.12). The root carries the versionDiffTool descriptor, and the payload is VersionDiffPayload",
@@ -17,20 +17,24 @@
   ],
   "properties": {
     "from": {
-      "description": "The saved version the diff starts from, such as 0.1.0",
+      "description": "The side the diff starts from: a saved version, such as 0.1.0, or `@working`",
       "maxLength": 256,
-      "$ref": "#/$defs/store.manifest.ManifestSemver"
+      "$ref": "#/$defs/version.diff.DiffRef"
     },
     "to": {
-      "description": "The saved version the diff goes to, such as 0.1.1",
+      "description": "The side the diff goes to: a saved version, such as 0.1.1, or `@working`",
       "maxLength": 256,
-      "$ref": "#/$defs/store.manifest.ManifestSemver"
+      "$ref": "#/$defs/version.diff.DiffRef"
     }
   },
   "examples": [
     {
       "from": "0.1.0",
       "to": "0.1.1"
+    },
+    {
+      "from": "0.1.1",
+      "to": "@working"
     }
   ],
   "$defs": {
@@ -38,6 +42,17 @@
       "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
       "type": "string",
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+    },
+    "version.diff.DiffRef": {
+      "description": "A side of a diff, named: the semver of a saved version of the open project, or `@working`, the live project folder as a save of it would write it now",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/store.manifest.ManifestSemver"
+        },
+        {
+          "const": "@working"
+        }
+      ]
     }
   }
 }

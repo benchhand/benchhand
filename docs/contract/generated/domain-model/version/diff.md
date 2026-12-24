@@ -20,6 +20,8 @@ Relationships in diagram 2:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| DiffSide | inheritance (the source is the parent) | SavedDiffSide | — |
+| DiffSide | inheritance (the source is the parent) | WorkingDiffSide | — |
 | VersionDiffPayload | composition via `from` | DiffSide | 1 |
 | VersionDiffPayload | composition via `to` | DiffSide | 1 |
 | EntityDiffChange | association via `reasons` | ManifestBumpReason (store/manifest) | 0..* |
@@ -38,8 +40,8 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `from` | `ManifestSemver` | yes | The saved version the diff starts from, such as 0.1.0 |
-| `to` | `ManifestSemver` | yes | The saved version the diff goes to, such as 0.1.1 |
+| `from` | `DiffRef` | yes | The side the diff starts from: a saved version, such as 0.1.0, or `@working` |
+| `to` | `DiffRef` | yes | The side the diff goes to: a saved version, such as 0.1.1, or `@working` |
 
 ### `VersionDiffPayload`
 
@@ -56,16 +58,34 @@ What version.diff returns: the two versions compared, the entity changes sorted 
 | `reasons` | `ManifestBumpReason[]` | yes |  |
 | `bump` | `ManifestBumpLevel = major\|minor\|patch or null` | yes |  |
 
-### `DiffSide`
+### `DiffSide` «union»
 
 In diagram 2.
 
-One side of a diff: the saved version and its version commit
+One side of a diff: a saved version with its version commit, or `@working`, which is no commit
+
+No fields of its own.
+
+### `SavedDiffSide`
+
+In diagram 2.
+
+A saved version as a side of a diff: its semver and its version commit
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `version` | `ManifestSemver` | yes |  |
 | `version_commit` | `ObjectId` | yes |  |
+
+### `WorkingDiffSide`
+
+In diagram 2.
+
+The live project folder as a side of a diff: `@working`, which is no commit, so it holds no version_commit
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version` | `const @working` | yes |  |
 
 ### `EntityDiffChange`
 

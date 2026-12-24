@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,6 +74,7 @@ __all__ = [
     "SavedVersions",
     "VersionTag",
     "baseline_of",
+    "documents_past_caps",
     "object_header",
     "overlapping",
     "project_versions",
@@ -92,6 +93,23 @@ DOCUMENTS_CAP = 100_000
 """Entity documents read from one version's tree, and written to one."""
 DOCUMENTS_BYTES_CAP = 256 * 1024 * 1024
 """Bytes of all entity documents read from one version's tree, and written to one."""
+
+
+def documents_past_caps(documents: Mapping[str, bytes]) -> tuple[str, int, int, str] | None:
+    """What of the entity documents ``documents``, by their path in the version tree, is past a cap a version's are
+    read under: the first document past :data:`~benchhand_core.project.suggest.DOCUMENT_CAP_BYTES`, their number past
+    :data:`DOCUMENTS_CAP`, or their bytes past :data:`DOCUMENTS_BYTES_CAP`, as ``(what, size, cap, unit)``; None
+    when they are within all three, so a save writes them and a diff reads them as a version's."""
+    total = 0
+    for path, data in documents.items():
+        total += len(data)
+        if len(data) > DOCUMENT_CAP_BYTES:
+            return path, len(data), DOCUMENT_CAP_BYTES, "bytes"
+    if len(documents) > DOCUMENTS_CAP:
+        return "entity documents", len(documents), DOCUMENTS_CAP, "documents"
+    if total > DOCUMENTS_BYTES_CAP:
+        return "entity documents", total, DOCUMENTS_BYTES_CAP, "bytes"
+    return None
 
 
 def object_header(repo: pygit2.Repository, oid: object) -> tuple[pygit2.enums.ObjectType | None, int]:

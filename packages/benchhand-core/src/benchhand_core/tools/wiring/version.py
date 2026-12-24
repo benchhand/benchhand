@@ -44,8 +44,12 @@ def _version_save(inputs: RunInputs) -> ToolBody:
 _version_list = built_factory(version_list_body)
 """``version.list``, the project's saved versions (design-v8.7 §§3, 4; bead bhn-gp6tx.12)."""
 
-_version_diff = built_factory(version_diff_body)
-"""``version.diff``, the entity diff of two saved versions (design-v8.7 §8; bead bhn-gp6tx.12)."""
+
+def _version_diff(inputs: RunInputs) -> ToolBody:
+    """``version.diff``, the entity diff of two sides, each a saved version or ``@working``, over the run's machine
+    library (design-v8.7 §8; beads bhn-gp6tx.12, bhn-gp6tx.20)."""
+    return built_factory(lambda: version_diff_body(lambda: library_dir(inputs.environ, inputs.home)))(inputs)
+
 
 _version_restore = built_factory(version_restore_body)
 """``version.restore``, a saved version restored over a write plan (design-v8.7 §5; bead bhn-gp6tx.12)."""

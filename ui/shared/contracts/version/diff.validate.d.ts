@@ -4,8 +4,11 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateDiffRef: ValidateFunction;
 export declare const validateVersionDiffPayload: ValidateFunction;
 export declare const validateDiffSide: ValidateFunction;
+export declare const validateSavedDiffSide: ValidateFunction;
+export declare const validateWorkingDiffSide: ValidateFunction;
 export declare const validateDiffOp: ValidateFunction;
 export declare const validateEntityDiffChange: ValidateFunction;
 export declare const validateMachineDiffChange: ValidateFunction;

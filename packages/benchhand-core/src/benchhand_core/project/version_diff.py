@@ -23,15 +23,38 @@ saved_versions`), whatever the tag prefix is now, and reads its tree bounded, as
 The diff's reasons are the entity side's and ``machine.changed`` for each process whose snapshot differs, merged as
 a suggestion merges them; the rows of files that hold no entity, such as a part's ``model.py``, are the manifest's,
 not the diff's. A name this project hasn't saved is ``version.unknown``, and a tree that isn't what a save writes
-``version.entities_damaged``. Refs are resolved once, and the trees are immutable, so no lock is taken.
+``version.entities_damaged``. Refs are resolved once, and the trees are immutable, so a diff of saved versions takes no lock.
 
-``@working`` and drafts, the geometry and text levels, and paging come later (design-v8.7 §8)."""
+**``@working``** (:data:`WORKING`) is either side's name for the live project folder, read as a save would read it and
+checked as a saved version is. It makes no git write: no blob, ref, index or worktree file, and no lock of its own:
+the caller holds the project's store lock for :func:`read_working` alone, so no write plan starts or finishes during
+the live read. A diff of two saved versions takes none. Its
+loaders and the machine resolver read from temporary trees in scratch, as a save's do. Named as both sides, it is
+read once, so the diff is empty:
+
+- **Entities.** The project files and the ``[build.inputs]`` files are read bounded
+  (:func:`~benchhand_core.project.capture.project_files`), with the path set a named save's capture has: the
+  current ``benchhand.toml``'s rules and those of the trees ``<W>/head`` and ``HEAD`` hold (:func:`read_working`), so a
+  file only an older config makes source is kept as the next save keeps it. They go through ``derive_entities`` and
+  the save's input checks, so a file a save would refuse, such as one that isn't valid TOML, a declared input that
+  is missing or a link, or a ``benchhand.toml`` that now names another project (``project.changed``), is that
+  finding and nothing is compared. Entity documents past the caps a version's are read under are
+  ``record.too_large``. The contract findings of files that parsed come with the diff.
+- **Machine snapshots.** Each process the project's parts need is resolved from the project's ``[machines]``, its
+  ``machines.toml`` and the machine library as a save resolves it (:func:`~benchhand_core.machines.project.resolve_in_use`),
+  and its snapshot is what a save would write now; the library is read, never recovered or written. A process that
+  doesn't resolve has no snapshot to compare, so it is left out of the machine changes, with
+  ``version.machine_not_compared`` and the resolver's findings: it never reads as a machine removed. The other
+  side's snapshot of it is still read and checked, so a saved version that lost it is ``version.snapshot_damaged``.
+  A process the project doesn't need holds none, as a save would write none.
+
+Drafts, the geometry and text levels, and paging come later (design-v8.7 §8)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,8 +63,17 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.store.manifest_schema import ManifestBumpLevel, ManifestBumpReason
 from benchhand_contracts.validation import violations
 
-from benchhand_core.machines.snapshot import SNAPSHOT_DIR
+from benchhand_core.machines.library import Library
+from benchhand_core.machines.project import load_machine_view, resolve_in_use
+from benchhand_core.machines.resolve import ResolvedMachine
+from benchhand_core.machines.snapshot import SNAPSHOT_DIR, snapshot_bytes
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.project.capture import ProjectFiles, project_files
+from benchhand_core.project.entities import Entities, Unrepresentable, derive_entities, project_view
+from benchhand_core.project.manifest import entity_documents, input_refusals
+from benchhand_core.project.open import CHANGED
+from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.suggest import (
     DOCUMENT_CAP_BYTES,
     ENTITIES_DAMAGED,
@@ -54,26 +86,64 @@ from benchhand_core.project.suggest import (
 from benchhand_core.project.versions import (
     VersionTag,
     baseline_of,
+    documents_past_caps,
     object_header,
     saved_versions,
     tree_prefix,
 )
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import error, warning
 
-__all__ = ["SNAPSHOT_DAMAGED", "UNKNOWN", "MachineChange", "VersionSide", "VersionsDiff", "diff_versions"]
+__all__ = [
+    "MACHINE_NOT_COMPARED",
+    "SNAPSHOT_DAMAGED",
+    "UNKNOWN",
+    "WORKING",
+    "MachineChange",
+    "VersionSide",
+    "VersionsDiff",
+    "Working",
+    "diff_versions",
+    "read_working",
+]
 
 UNKNOWN = "version.unknown"
 SNAPSHOT_DAMAGED = "version.snapshot_damaged"
+MACHINE_NOT_COMPARED = "version.machine_not_compared"
+WORKING = "@working"
+"""The name of the live project folder as a side of a diff."""
 _SNAPSHOT_SCHEMA = "https://benchhand.dev/contracts/store/machine-snapshot.schema.json"
 _PROJECT = "."
 
 
 @dataclass(frozen=True)
+class Working:
+    """The live project as a side of a diff, read: ``read``, the files :func:`read_working` captured, or the finding
+    that refused the capture, and the machine library its machines resolve from."""
+
+    read: ProjectFiles | Finding
+    library: Library
+
+
+def read_working(site: PlanSite, library: Library) -> Working:
+    """Capture the live project of ``site`` as a side, over ``library``, with the path set a named save's capture
+    has: the trees a save reads the source rules and paths of, ``<W>/head``'s and the commit ``HEAD`` names, the
+    save's H0. The caller holds the project's store lock, so no write plan runs during the read."""
+    repo = site.store.repo
+    trees: list[pygit2.Tree] = []
+    head = repo.references.get(site.state.ref("head"))
+    if head is not None:
+        trees.append(repo[head.target].peel(pygit2.Tree))
+    if not repo.head_is_unborn:
+        trees.append(repo.head.peel(pygit2.Tree))
+    return Working(project_files(repo, site.folder, site.project_path, tuple(trees)), library)
+
+
+@dataclass(frozen=True)
 class VersionSide:
-    """One side of a diff: the saved version and its version commit."""
+    """One side of a diff: the saved version and its version commit, or :data:`WORKING` and no commit."""
 
     version: str
-    commit: pygit2.Oid
+    commit: pygit2.Oid | None
 
 
 @dataclass(frozen=True)
@@ -91,8 +161,9 @@ class MachineChange:
 
 @dataclass(frozen=True)
 class VersionsDiff:
-    """The diff of two saved versions: the entity diff, the machine snapshot changes sorted by process and field,
-    and the diff's reasons, the entity side's and ``machine.changed`` for each process, with the largest bump."""
+    """The diff of two sides: the entity diff, the machine snapshot changes sorted by process and field, and the
+    diff's reasons, the entity side's and ``machine.changed`` for each process, with the largest bump; and
+    ``findings``, the warnings of a :data:`WORKING` side."""
 
     first: VersionSide
     second: VersionSide
@@ -100,25 +171,43 @@ class VersionsDiff:
     machines: tuple[MachineChange, ...]
     reasons: tuple[ManifestBumpReason, ...]
     bump: ManifestBumpLevel | None
+    findings: tuple[Finding, ...] = ()
+
+
+type Snapshots = Callable[[str], bytes | None]
+"""The bytes of a side's snapshot of a process, or None when it holds none or one past the reader's cap."""
 
 
 @dataclass(frozen=True)
 class _Side:
-    tag: VersionTag
-    commit: pygit2.Oid
+    version: str
+    commit: pygit2.Oid | None
     documents: Mapping[str, bytes]
     machines: Mapping[str, str]
+    snapshots: Snapshots
+    skipped: frozenset[str] = frozenset()
+    findings: tuple[Finding, ...] = ()
 
 
 def diff_versions(
-    repo: pygit2.Repository, project_id: str, project_path: str, first: str, second: str
+    repo: pygit2.Repository,
+    project_id: str,
+    project_path: str,
+    names: tuple[str, str],
+    working: Working | None = None,
 ) -> VersionsDiff | Finding:
-    """The diff from the saved version ``first`` of the project ``project_id`` at ``project_path`` to its saved
-    version ``second``."""
+    """The diff from the first of ``names`` to the second, each a saved version of the project ``project_id`` at
+    ``project_path`` or :data:`WORKING`, which needs ``working``."""
     saved = saved_versions(repo, project_id, project_path)
     sides: list[_Side] = []
-    for version in (first, second):
-        side = _side(repo, saved.tags, version)
+    live: _Side | Finding | None = None
+    for version in names:
+        if version != WORKING:
+            side = _saved(repo, saved.tags, version)
+        elif live is None:  # read once, so @working against itself is one snapshot, never two
+            side = live = _working(repo, project_id, project_path, working)
+        else:
+            side = live
         if isinstance(side, Finding):
             return side
         sides.append(side)
@@ -126,18 +215,24 @@ def diff_versions(
     entities = diff_entities(old.documents, new.documents)
     if isinstance(entities, Finding):
         return entities
-    machines = _machines(repo, old, new)
+    machines = _machines(old, new)
     if isinstance(machines, Finding):
         return machines
     reasons, bump = combined(
         (*entities.reasons, *(machine_changed(process) for process in sorted({m.process for m in machines})))
     )
     return VersionsDiff(
-        VersionSide(first, old.commit), VersionSide(second, new.commit), entities, machines, reasons, bump
+        VersionSide(old.version, old.commit),
+        VersionSide(new.version, new.commit),
+        entities,
+        machines,
+        reasons,
+        bump,
+        old.findings if old is new else (*old.findings, *new.findings),
     )
 
 
-def _side(repo: pygit2.Repository, tags: tuple[VersionTag, ...], version: str) -> _Side | Finding:
+def _saved(repo: pygit2.Repository, tags: tuple[VersionTag, ...], version: str) -> _Side | Finding:
     tag = next((tag for tag in tags if tag.version == version and tag.commit is not None), None)
     if tag is None or tag.commit is None:
         return error(
@@ -155,56 +250,149 @@ def _side(repo: pygit2.Repository, tags: tuple[VersionTag, ...], version: str) -
         )
         return error(ENTITIES_DAMAGED, _PROJECT, message, subject=version)
     baseline, _ = read
-    return _Side(tag, tag.commit, baseline.documents, baseline.machines)
+    commit, folder = tag.commit, tag.folder
+
+    def snapshots(process: str) -> bytes | None:
+        return _tree_snapshot(repo, commit, folder, process)
+
+    return _Side(version, commit, baseline.documents, baseline.machines, snapshots)
 
 
-def _machines(repo: pygit2.Repository, old: _Side, new: _Side) -> tuple[MachineChange, ...] | Finding:
+def _working(
+    repo: pygit2.Repository, project_id: str, project_path: str, working: Working | None
+) -> _Side | Finding:
+    """The live project as a side: what a save of it would write now, read and derived with no git write."""
+    if working is None:
+        raise ValueError("a diff of @working needs the live project's folder")
+    read = working.read
+    if isinstance(read, Finding):
+        return read
+    entities = derive_entities(read.files)
+    if isinstance(entities, Unrepresentable):
+        return entities.findings[0]
+    refused = _refused(entities, project_id, read.held, read.links)
+    if refused is not None:
+        return refused
+    documents = entity_documents(entities)
+    past = documents_past_caps(documents)
+    if past is not None:
+        return _too_large(*past)
+    machines = _working_machines(read.files, working.library)
+    if isinstance(machines, Finding):
+        return machines
+    snapshots, skipped, findings = machines
+    hashes = {process: hashlib.sha256(data).hexdigest() for process, data in snapshots.items()}
+    return _Side(WORKING, None, documents, hashes, snapshots.get, skipped, (*entities.findings, *findings))
+
+
+def _refused(
+    entities: Entities, project_id: str, held: frozenset[str], links: frozenset[str]
+) -> Finding | None:
+    """What a save of the live project would refuse once its entities derive: a ``[build.inputs]`` file that is
+    missing or a link, or a ``benchhand.toml`` that names another project than the one opened."""
+    inputs = input_refusals(entities, held, links)
+    if inputs:
+        return inputs[0]
+    project = entities.settings.get("project")
+    found = project.get("id") if isinstance(project, dict) else None
+    if found == project_id:
+        return None
+    message = (
+        f"benchhand.toml names the project {found!r} now, and this handle opened {project_id}, so the working "
+        "project isn't compared with this project's versions; open the folder again"
+    )
+    return error(CHANGED, CONFIG_FILE, message)
+
+
+def _too_large(what: str, size: int, cap: int, unit: str) -> Finding:
+    message = (
+        f"the working project's {what} would be {size:,} {unit}, past the {cap:,} a version's are read under, so "
+        "a save would refuse it and nothing was compared"
+    )
+    return error("record.too_large", _PROJECT, message, subject=what)
+
+
+def _working_machines(
+    files: Mapping[str, bytes], library: Library
+) -> tuple[dict[str, bytes], frozenset[str], tuple[Finding, ...]] | Finding:
+    """The snapshot bytes of each process the project's parts need and its machine resolves for, the processes
+    that don't resolve, and the findings that say why, with the library's."""
+    snapshots: dict[str, bytes] = {}
+    skipped: dict[str, tuple[Finding, ...]] = {}
+    with project_view(files) as root:
+        if isinstance(root, Unrepresentable):
+            return root.findings[0]
+        view = load_machine_view(root)
+    for process in view.needed:
+        resolved = resolve_in_use(view, library, process)
+        if isinstance(resolved, ResolvedMachine):
+            snapshots[process] = snapshot_bytes(resolved)
+        else:
+            skipped[process] = resolved
+    findings = [*library.findings, *(finding for found in skipped.values() for finding in found)]
+    findings.extend(_not_compared(process) for process in sorted(skipped))
+    return snapshots, frozenset(skipped), tuple(findings)
+
+
+def _not_compared(process: str) -> Finding:
+    message = (
+        f"the {process} machine of the working project doesn't resolve, so its snapshot isn't compared with the "
+        "other side's and a change of it isn't in this diff"
+    )
+    return warning(MACHINE_NOT_COMPARED, _PROJECT, message, subject=process)
+
+
+def _machines(old: _Side, new: _Side) -> tuple[MachineChange, ...] | Finding:
     changes: list[MachineChange] = []
-    for process in sorted(old.machines.keys() | new.machines.keys()):
-        # both snapshots are read and checked whatever their manifests record: equal hash strings name the bytes
-        # each tree should hold, and a tree that lost or changed them is damaged, never equal
-        before = _snapshot(repo, old, process)
+    skipped = old.skipped | new.skipped
+    for process in sorted(old.machines.keys() | new.machines.keys() | skipped):
+        # both snapshots are read and checked whatever their manifests record, a process the working side
+        # doesn't resolve included: equal hash strings name the bytes each tree should hold, and a tree that lost or
+        # changed them is damaged, never equal; only the comparison of a skipped process is left out
+        before = _snapshot(old, process)
         if isinstance(before, Finding):
             return before
-        after = _snapshot(repo, new, process)
+        after = _snapshot(new, process)
         if isinstance(after, Finding):
             return after
-        if old.machines.get(process) != new.machines.get(process):
+        if process not in skipped and old.machines.get(process) != new.machines.get(process):
             changes.extend(_fields(process, before, after))
     return tuple(changes)
 
 
-def _snapshot(repo: pygit2.Repository, side: _Side, process: str) -> dict[str, Any] | Finding:
+def _snapshot(side: _Side, process: str) -> dict[str, Any] | Finding:
     """The fields of ``side``'s snapshot of ``process``, an empty mapping when its manifest names none."""
     expected = side.machines.get(process)
     if expected is None:
         return {}
-    document = _snapshot_document(repo, side, process, expected)
+    document = _snapshot_document(side.snapshots(process), process, expected)
     if document is None:
         message = (
-            f"the {process} machine snapshot of version {side.tag.version} isn't what a save writes: it is missing, "
+            f"the {process} machine snapshot of version {side.version} isn't what a save writes: it is missing, "
             f"past {DOCUMENT_CAP_BYTES:,} bytes, not the sha256 its manifest records, or not a snapshot of that "
             "process, so the versions aren't compared"
         )
-        return error(SNAPSHOT_DAMAGED, _PROJECT, message, subject=f"{side.tag.version}/{process}")
+        return error(SNAPSHOT_DAMAGED, _PROJECT, message, subject=f"{side.version}/{process}")
     fields: dict[str, Any] = {"id": document["id"], "provenance": document["provenance"]}
     fields.update(document["machine"])
     return fields
 
 
-def _snapshot_document(
-    repo: pygit2.Repository, side: _Side, process: str, expected: str
-) -> dict[str, Any] | None:
-    tree = repo[side.commit].peel(pygit2.Tree)
+def _tree_snapshot(repo: pygit2.Repository, commit: pygit2.Oid, folder: str, process: str) -> bytes | None:
+    """The bytes of the snapshot of ``process`` that the version commit ``commit`` holds in ``folder``, read bounded."""
+    tree = repo[commit].peel(pygit2.Tree)
     try:
-        entry = tree[f"{tree_prefix(side.tag.folder)}{SNAPSHOT_DIR}/{process}.json"]
+        entry = tree[f"{tree_prefix(folder)}{SNAPSHOT_DIR}/{process}.json"]
     except KeyError:
         return None
     kind, size = object_header(repo, entry.id)
     if kind != pygit2.enums.ObjectType.BLOB or size > DOCUMENT_CAP_BYTES:
         return None
-    data = repo[entry.id].peel(pygit2.Blob).data
-    if hashlib.sha256(data).hexdigest() != expected:
+    return repo[entry.id].peel(pygit2.Blob).data
+
+
+def _snapshot_document(data: bytes | None, process: str, expected: str) -> dict[str, Any] | None:
+    if data is None or len(data) > DOCUMENT_CAP_BYTES or hashlib.sha256(data).hexdigest() != expected:
         return None
     try:
         document = json.loads(data)

@@ -26,8 +26,9 @@ bead bhn-gp6tx.4).
   entry the project folder lists as ``benchhand.toml``; a spelling a case-insensitive volume would open as it is
   only a file of the walk, so the config is never drafted under two names.
 - **Links are leaves.** The walk lists a link as a file whatever it points to (a file, a folder, nothing, or
-  nothing until a folder appears), never enters it, and the capture keeps its target text as mode 120000. The walk
-  and every read go through one descriptor of the project folder.
+  nothing until a folder appears), never enters it, and the capture keeps its target text as mode 120000. A path of
+  H below a link, whatever the link points to, is read through the link's folder and so is ``record.path_refused``,
+  never absent. The walk and every read go through one descriptor of the project folder.
 - **Contained, bounded reads** (:mod:`~benchhand_core.project.source_read`). Each read opens the path folder by
   folder from the project folder with no link followed, and reads at most ``TOML_CAP_BYTES`` of a project file a
   loader reads and ``SOURCE_CAP_BYTES`` of other source; a file past its cap is ``record.too_large``. Only a
@@ -62,6 +63,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BuildSettings, SourceSettings
 from pygit2.enums import FileMode
 
+from benchhand_core.project.entities import is_project_file
 from benchhand_core.project.read import TOML_CAP_BYTES
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.source_read import (
@@ -81,14 +83,17 @@ from benchhand_core.record.ignore import is_junk
 
 __all__ = [
     "FILES_CHANGING",
+    "PROJECT_FILES_CAP",
     "RESTAGES",
     "SOURCE_CAP_BYTES",
     "SOURCE_IGNORED",
     "Captured",
     "CapturedFile",
+    "ProjectFiles",
     "SourceRules",
     "Widened",
     "capture",
+    "project_files",
     "source_rules",
 ]
 
@@ -98,6 +103,9 @@ RESTAGES = 3  # attempts after the first that saw something move, before save.fi
 SOURCE_CAP_BYTES = 100 * 1024 * 1024
 """The most bytes of one source file that isn't a project file a loader reads, such as a STEP model: GitHub's
 limit for one file, past which no push of a version would succeed."""
+PROJECT_FILES_CAP = 256 * 1024 * 1024
+"""The most bytes of the project files a loader reads, all together: a save or a diff of the live project holds them
+at once while they load."""
 COARSE_NS = 2_000_000_000  # FAT keeps mtime to 2 s, the coarsest of the volumes a project may lie on
 
 _NAMED_FILES = (
@@ -216,22 +224,26 @@ class Captured:
 @dataclass
 class _Listing:
     """What one walk saw: the folders it listed and those it entered, the folders it left out on purpose (never
-    source, a nested repository, or ignored with no named path below), and each file and link. A linked folder is
-    listed, neither entered nor left out."""
+    source, a nested repository, or ignored with no named path below), each file and link, and the links among
+    them, whatever they point to. A link is listed as a file, never as a folder, entered or left out."""
 
     entered: set[str] = field(default_factory=set)
     folders: set[str] = field(default_factory=set)
     pruned: set[str] = field(default_factory=set)
     files: list[str] = field(default_factory=list)
+    links: set[str] = field(default_factory=set)
 
     def shows_absent(self, path: str) -> bool:
         """Whether the walk shows that ``path``, which it didn't list as a file, is absent: a folder of it isn't
         listed, or was left out on purpose, or every folder of it was entered. The spelling the folder lists is the
         one on disk, so a path that a case- or normalisation-insensitive volume would open as another listed
-        name is absent too. False only when a folder of the path was listed and not entered: a link."""
+        name is absent too. False when a folder of the path is a link, whatever it points to, a folder, a file or
+        nothing: what lies below it is never known from the walk, so it is read, and refused."""
         parts = path.split("/")
         for depth in range(1, len(parts)):
             folder = "/".join(parts[:depth])
+            if folder in self.links:
+                return False
             if folder not in self.entered:
                 return folder not in self.folders or folder in self.pruned
         return True
@@ -291,12 +303,16 @@ def capture(
                 except Moved as changed:
                     moved = changed.path
             return _changing(moved)
-    except LinkedFolder as linked:
-        return _linked(linked.path)
-    except TooLarge as large:
-        return _too_large(large.path, large.cap)
-    except Unreadable as unreadable:
-        return _unreadable(unreadable.path, unreadable.reason)
+    except (LinkedFolder, TooLarge, Unreadable) as refused:
+        return _refusal(refused)
+
+
+def _refusal(refused: LinkedFolder | TooLarge | Unreadable) -> Finding:
+    if isinstance(refused, LinkedFolder):
+        return _linked(refused.path)
+    if isinstance(refused, TooLarge):
+        return _too_large(refused.path, refused.cap)
+    return _unreadable(refused.path, refused.reason)
 
 
 class _Capture:
@@ -324,7 +340,7 @@ class _Capture:
         set; then walk again and stat every staged path, and hash again each one a coarse clock could hide a
         write to. Anything that moved raises :class:`Moved`, so the capture holds files that coexisted."""
         started = time.time_ns()
-        config = _read_source(self.root, CONFIG_FILE) if CONFIG_FILE in entries(self.root) else None
+        config = self._read(CONFIG_FILE) if CONFIG_FILE in entries(self.root) else None
         staged = {CONFIG_FILE: self._staged(CONFIG_FILE, config)} if config is not None else {}
         own = source_rules(config.data if config is not None and config.kind == "file" else None)
         rules = (own, *self.head_rules, self.also)
@@ -335,7 +351,7 @@ class _Capture:
         ):  # it appeared since the rules were taken
             raise Moved(CONFIG_FILE)
         for path in sorted((source.paths() | to_read) - set(staged)):
-            staged[path] = self._staged(path, _read_source(self.root, path))
+            staged[path] = self._staged(path, self._read(path))
         self._recheck(rules, source, staged, started)
         files: dict[str, CapturedFile | None] = {self.prefix + CONFIG_FILE: None}  # absent unless staged
         files.update((self.prefix + path, kept.file) for path, kept in staged.items())
@@ -399,9 +415,151 @@ class _Capture:
             if probe(self.root, path) != kept.stamp:
                 raise Moved(path)
             if kept.file is not None and kept.stamp is not None and _coarse(kept.stamp, started):
-                entry = load(self.root, path, _cap(path))
+                entry = load(self.root, path, self._cap(path))
                 if entry is None or not entry.steady or pygit2.hash(entry.data) != kept.file.oid:
                     raise Moved(path)
+
+    def _read(self, path: str) -> Entry | None:
+        return _read_source(self.root, path)
+
+    def _cap(self, path: str) -> int:
+        return _cap(path)
+
+
+@dataclass(frozen=True)
+class ProjectFiles:
+    """The live project as a save would capture it, for a read that writes no blob: ``files``, each project file a
+    loader reads by its project-relative path, with its bytes; ``held``, every path read that a save would capture
+    as a file or a link, the ``[build.inputs]`` files included; and ``links``, those of them that are links."""
+
+    files: Mapping[str, bytes]
+    held: frozenset[str]
+    links: frozenset[str]
+
+
+def project_files(
+    repo: pygit2.Repository, folder: Path, project_path: str, history: tuple[pygit2.Tree, ...] = ()
+) -> ProjectFiles | Finding:
+    """The project files a loader reads of the project in ``folder``, which lies at ``project_path`` in the worktree
+    of ``repo``, as they are on disk now, and the ``[build.inputs]`` files a save would capture, so
+    ``derive_entities`` and the input checks over them give what a save of this folder would. It takes no lock and
+    writes no blob, ref or file. The path set is a capture's over the current ``benchhand.toml`` and each tree of
+    ``history``, as a named save's is over ``<W>/head`` and the pinned ``HEAD``, so a project file that only an
+    older config's rules make source is read as the next save would keep it. Other source, such as a STEP model,
+    isn't read. The snapshot is as whole as a capture's (restaged up to :data:`RESTAGES` times, then
+    ``save.files_changing``); a project file that is a link, or below a folder that is a link whatever it points to,
+    is ``record.path_refused``; a project file past the TOML cap a loader reads is ``record.too_large``, as are all
+    of them together past :data:`PROJECT_FILES_CAP`, and an input past its own; and a folder or file the operating
+    system won't search or read ``record.unreadable``."""
+    prefix = "" if project_path == "." else f"{project_path}/"
+    try:
+        with project_root(folder) as root:
+            run = _Reading(repo, root, prefix, history)
+            moved = ""
+            for _ in range(1 + RESTAGES):
+                try:
+                    run.attempt()
+                    return ProjectFiles(dict(run.kept), frozenset(run.held), frozenset(run.links))
+                except Moved as changed:
+                    moved = changed.path
+            return _changing(moved)
+    except _Refused as refused:
+        return refused.finding
+    except (LinkedFolder, TooLarge, Unreadable) as refused:
+        return _refusal(refused)
+
+
+class _Refused(Exception):
+    """A read of the project files that stops with ``finding``."""
+
+    def __init__(self, finding: Finding) -> None:
+        super().__init__(finding.message)
+        self.finding = finding
+
+
+class _Reading(_Capture):
+    """:class:`_Capture` over the project files and the ``[build.inputs]`` files alone, keeping the project files'
+    bytes in memory where a capture stages blobs, so a read writes no blob. Each attempt starts ``kept`` again."""
+
+    def __init__(
+        self, repo: pygit2.Repository, root: int, prefix: str, history: tuple[pygit2.Tree, ...]
+    ) -> None:
+        super().__init__(repo, root, prefix, history, ())
+        self.kept: dict[str, bytes] = {}
+        self.held: set[str] = set()
+        self.links: set[str] = set()
+        self.total = 0
+
+    def attempt(self) -> Captured:
+        self.kept = {}
+        self.held = set()
+        self.links = set()
+        self.total = 0
+        return super().attempt()
+
+    def _source(self, rules: tuple[SourceRules, ...]) -> tuple[_Source, _Listing]:
+        source, listing = super()._source(rules)
+        for path in sorted(listing.links):  # a link, whatever it points to, is never entered
+            if any(r.may_hold_named(path) for r in rules):
+                raise _Refused(_link_refused(path, "a folder of project files"))
+        named = frozenset(path for path in source.named if _wanted(path, rules))
+        matched = frozenset(path for path in source.matched if _wanted(path, rules))
+        return _Source(named, matched), listing
+
+    def _historical(
+        self, source: _Source, listing: _Listing, rules: tuple[SourceRules, ...]
+    ) -> tuple[set[str], set[str]]:
+        to_read, absent = super()._historical(source, listing, rules)
+        return {path for path in to_read if _wanted(path, rules)}, absent
+
+    def _read(self, path: str) -> Entry | None:
+        return load(self.root, path, self._cap(path))
+
+    def _cap(self, path: str) -> int:
+        """A file a loader reads has the cap its loader reads it under, whatever rule makes it source."""
+        return TOML_CAP_BYTES if is_project_file(path) else _cap(path)
+
+    def _staged(self, path: str, entry: Entry | None) -> _Staged:
+        if entry is None:
+            return _Staged(None, None)
+        if not entry.steady:
+            raise Moved(path)
+        if entry.kind == "link":
+            if is_project_file(path):
+                raise _Refused(_link_refused(path, "a project file"))
+            self.held.add(path)
+            self.links.add(path)
+            return _Staged(CapturedFile(pygit2.hash(entry.data), FileMode.LINK), entry.stamp)
+        if entry.kind != "file":
+            return _Staged(None, entry.stamp)
+        self.held.add(path)
+        if is_project_file(path):
+            self.total += len(entry.data)
+            if self.total > PROJECT_FILES_CAP:
+                raise _Refused(_files_too_large())
+            self.kept[path] = entry.data
+        return _Staged(CapturedFile(pygit2.hash(entry.data), FileMode.BLOB), entry.stamp)
+
+
+def _wanted(path: str, rules: tuple[SourceRules, ...]) -> bool:
+    """Whether a read of the project files reads ``path``: a project file, or a ``[build.inputs]`` file."""
+    return is_project_file(path) or any(path in r.inputs for r in rules)
+
+
+def _link_refused(path: str, what: str) -> Finding:
+    message = (
+        f"{path} is a link, and it stands for {what}, so it isn't read through; replace the link with the "
+        "file or folder it points to, then try again"
+    )
+    return error("record.path_refused", path, message, subject="source")
+
+
+def _files_too_large() -> Finding:
+    message = (
+        f"the project files together are past the limit of {PROJECT_FILES_CAP:,} bytes a loader reads at once, so "
+        "none was read"
+    )
+    return error("record.too_large", ".", message, subject="source")
 
 
 def _read_source(root: int, path: str) -> Entry | None:
@@ -504,8 +662,7 @@ class _Walker:
             path = f"{base}{child.name}"
             if child.is_symlink():
                 self.listing.files.append(path)  # a link is a leaf, whatever it points to
-                if child.is_dir():
-                    self.listing.folders.add(path)
+                self.listing.links.add(path)
             elif child.is_dir(follow_symlinks=False):
                 self.listing.folders.add(path)
                 if self._enters(fd, child.name, path):

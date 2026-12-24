@@ -533,3 +533,126 @@ def test_a_source_file_past_its_cap_stops_the_capture(
     assert isinstance(refused, Finding)
     assert (refused.code, refused.path) == ("record.too_large", path)
     assert refs(folder) == before
+
+
+# --- the live project's files, read for a diff (bead bhn-gp6tx.20) -----------------------------------------------
+
+
+def _loose_objects(folder: Path) -> str:
+    return git(folder, "count-objects", "-v")
+
+
+def test_project_files_are_the_project_files_alone_read_without_writing_an_object(tmp_path: Path) -> None:
+    folder = _born(tmp_path)
+    (folder / "lib").mkdir()
+    (folder / "lib" / "helper.py").write_text("y = 2\n")
+    opened = _opened(folder)
+    before = _loose_objects(folder)
+
+    read = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
+
+    assert isinstance(read, capture.ProjectFiles)
+    assert sorted(read.files) == ["benchhand.toml", "parts/P-1/part.toml"]
+    assert read.files["parts/P-1/part.toml"] == b'name = "bracket"\n'
+    assert _loose_objects(folder) == before
+
+
+def test_a_project_file_past_its_cap_is_record_too_large_and_nothing_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    monkeypatch.setattr(capture, "TOML_CAP_BYTES", 10)
+
+    found = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
+
+    assert isinstance(found, Finding)
+    assert (found.code, found.subject) == ("record.too_large", "source")
+
+
+def test_a_folder_of_project_files_that_is_a_link_is_refused_never_taken_for_deleted(tmp_path: Path) -> None:
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    (folder / "parts").rename(folder / "elsewhere")
+    (folder / "parts").symlink_to("elsewhere")
+
+    found = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
+
+    assert isinstance(found, Finding)
+    assert (found.code, found.path) == ("record.path_refused", "parts")
+
+
+@pytest.mark.parametrize("target", ["missing", "spec.md"], ids=["dangling", "to-a-file"])
+def test_a_folder_of_the_last_draft_swapped_for_a_link_to_no_folder_is_refused_never_deleted(
+    tmp_path: Path, target: str
+) -> None:
+    """``parts/`` becomes a link to nothing, or to a file: the paths the last draft holds below it are refused, as
+    for a link to a folder, never recorded as absent, so no capture drops every part (bhn-gp6tx.20 fix 1)."""
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    _drafted(opened)
+    (folder / "spec.md").write_text("A lamp.\n")
+    (folder / "parts").rename(folder / "elsewhere")
+    (folder / "parts").symlink_to(target)
+    before = refs(folder)
+
+    refused = take_draft(opened)
+
+    assert isinstance(refused, Finding)
+    assert (refused.code, refused.path) == ("record.path_refused", "parts")
+    assert refs(folder) == before
+
+
+@pytest.mark.parametrize("target", ["missing", "spec.md"], ids=["dangling", "to-a-file"])
+def test_a_folder_of_project_files_that_is_a_link_to_no_folder_is_refused_by_the_live_read(
+    tmp_path: Path, target: str
+) -> None:
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    (folder / "spec.md").write_text("A lamp.\n")
+    (folder / "parts").rename(folder / "elsewhere")
+    (folder / "parts").symlink_to(target)
+
+    found = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
+
+    assert isinstance(found, Finding)
+    assert (found.code, found.path) == ("record.path_refused", "parts")
+
+
+def test_a_project_file_a_source_glob_adds_is_read_under_its_loaders_cap(tmp_path: Path) -> None:
+    """``decisions/custom.md``, source through ``[source] extra``, is a file the decision loader reads, so the live
+    read stops at the TOML cap, never reading up to the cap of other source first (bhn-gp6tx.20 fix 1)."""
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    config = folder / "benchhand.toml"
+    config.write_text(f'{config.read_text()}\n[source]\nextra = ["decisions/custom.md"]\n')
+    (folder / "decisions").mkdir()
+    (folder / "decisions" / "custom.md").write_bytes(b"#" * (TOML_CAP_BYTES + 1))
+
+    found = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
+
+    assert isinstance(found, Finding)
+    assert (found.code, found.path) == ("record.too_large", "decisions/custom.md")
+
+
+def test_the_live_read_holds_each_build_input_it_finds_and_names_the_links_without_keeping_their_bytes(
+    tmp_path: Path,
+) -> None:
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    config = folder / "benchhand.toml"
+    config.write_text(
+        f'{config.read_text()}\n[build.inputs]\nfont = "fonts/plate.ttf"\nlogo = "fonts/logo.svg"\n'
+    )
+    (folder / "fonts").mkdir()
+    (folder / "fonts" / "plate.ttf").write_bytes(b"\x00\x01")
+    (folder / "fonts" / "logo.svg").symlink_to("plate.ttf")
+
+    read = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
+
+    assert isinstance(read, capture.ProjectFiles)
+    assert (read.held >= {"fonts/plate.ttf", "fonts/logo.svg"}, read.links) == (
+        True,
+        frozenset({"fonts/logo.svg"}),
+    )
+    assert "fonts/plate.ttf" not in read.files
