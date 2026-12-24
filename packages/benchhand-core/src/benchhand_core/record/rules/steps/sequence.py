@@ -190,19 +190,23 @@ def _main_base(
     """The main build's starting occurrences, its base and the rest that float: the pin's rule over its own steps
     (assembly_operations.py:400 at 412b5d9, FR-022). With an inventory every occurrence no sub-build owns counts;
     without one, every reference no sub-build claims. An existing occurrence starts in place even when a step places
-    it, and is never the base nor floats (FR-007, #334)."""
+    it, and is never the base nor floats (FR-007, #334). An occurrence the inventory holds in no build (`unbuilt`)
+    never starts in place, so it is never the base, and floats unless a main-build step installs it."""
     main = owned[None]
     if inventory is not None:
         everyone = set(inventory.occurrences)
     else:
         everyone = {ref for mine in owned.values() for ref in mine.named}
-    uninstalled = frozenset(everyone - members - main.installed - existing)
+    unbuilt = (
+        inventory.unbuilt - members - main.installed - existing if inventory is not None else frozenset()
+    )
+    uninstalled = frozenset(everyone - members - main.installed - existing - unbuilt)
     if inventory is None:
         return Present(uninstalled, existing), None, frozenset()
     # The record names no base. The first uninstalled occurrence the build names is the base, or the first
     # occurrence of the inventory when it names none (an empty known sequence). The rest float.
     ground = next((ref for ref in (*main.named, *inventory.occurrences) if ref in uninstalled), None)
-    return Present(uninstalled, existing), ground, frozenset(uninstalled - {ground})
+    return Present(uninstalled, existing), ground, frozenset(uninstalled - {ground}) | unbuilt
 
 
 def _sub_base(mine: _Owned, members: frozenset[str], group: Sequence[str]) -> str | None:

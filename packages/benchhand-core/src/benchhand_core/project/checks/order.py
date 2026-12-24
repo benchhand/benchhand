@@ -19,7 +19,8 @@ The rules are ``record/rules/assembly_steps.py``'s: ``sequence`` and ``check_ord
   each named ``@`` and its id, the occurrence's own while it has one instance, else its instance path, and a part
   number names the one occurrence that places it. An occurrence belongs to the build of the subassembly its
   ``parent`` names, so a ``bench`` unit owns that subassembly's occurrences; one in an instance of a sub-build that no
-  step installs, while another is installed, belongs to none.
+  step installs, while another is installed, belongs to none: it is in place in no build, so it is never the
+  main build's base, and it is ``assembly.never_installed`` unless a main-build step installs it.
 - **The facts** are the scene's effective roles, the ``existing`` parts, each joint's child (by instance path,
   once both ends resolve; a joint whose parent or child names no instance is dangling, so a unit-joining step that
   verifies it fails), and the ends of each interface of ``interfaces.toml`` (an occurrence id, each of its instances,
@@ -260,10 +261,11 @@ def _mapping(value: Any) -> Mapping[Any, Any]:
 def _inventory(scene: _Scene, walked: Walk, project: LoadedProject) -> Inventory:
     """One explicit occurrence per part instance, in the order the assembly files hold the occurrences, each in the
     build of the frame its ``parent`` opens: the walked sub-build's, the subassembly's while no step builds it, and
-    none in a frame of a sub-build that no step installs (``instances.py``)."""
+    none, ``unbuilt``, in a frame of a sub-build that no step installs (``instances.py``)."""
     tree = scene.tree
     by_occurrence: dict[str, list[str]] = {}
     belongs: dict[str, str] = {}
+    unbuilt: set[str] = set()
     for leaf in tree.leaves:
         ident = tree.ids[leaf.path]
         by_occurrence.setdefault(leaf.occurrence, []).append(ident)
@@ -273,6 +275,8 @@ def _inventory(scene: _Scene, walked: Walk, project: LoadedProject) -> Inventory
             belongs[ident] = key
         elif sub is not None and sub not in walked.builds:
             belongs[ident] = sub
+        elif sub is not None:
+            unbuilt.add(ident)
     occurrences = scene.model.occurrence or {}
     order = [
         *(ident for key in occurrences for ident in by_occurrence.get(key, ())),
@@ -283,6 +287,7 @@ def _inventory(scene: _Scene, walked: Walk, project: LoadedProject) -> Inventory
         {ident: Occurrence(ident, pns[ident], explicit=True) for ident in order},
         frozenset(project.parts),
         subassembly_of=belongs,
+        unbuilt=frozenset(unbuilt),
     )
 
 

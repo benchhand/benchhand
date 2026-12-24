@@ -20,7 +20,8 @@ place a subassembly more than once, so this module gives them that shape:
   walked in one frame keeps its key and its step ids; walked in more, each frame gets a key of its own and each step
   an id that names the frame (``<id>@<path>``), its ``retained_by`` and ``predecessors`` naming the steps of that
   frame. A frame of a sub-build that no step installs, while another frame of it is installed, is walked in no
-  build: its parts belong to none, so each is ``assembly.never_installed``.
+  build: its parts belong to none and are in place in none, the main build's starting state included, so each
+  is ``assembly.never_installed``.
 - **The references** of a step walked in a sub-build's frame are resolved within that frame, as
   ``assembly_operations`` counts a sub-build's reference within one instance of its unit, then over the whole
   assembly; one that names an occurrence there that the whole assembly doesn't is rewritten to ``@`` and its id. A
@@ -238,7 +239,10 @@ def walk(operations: Operations, tree: Tree, placements: Placements) -> Walk:
         raise OperationsError(message, TOO_LARGE)
     chosen = _chosen(items, index, builds)
     copying = _Copying(
-        index, _keys(chosen, frozenset(index.frames_of) | builds), chosen, {op.id: op for op in items}
+        index,
+        _keys(chosen, _reserved(items) | frozenset(index.frames_of) | builds),
+        chosen,
+        {op.id: op for op in items},
     )
     made: list[AssemblyOperation] = []
     doubts: dict[str, str] = {}
@@ -268,9 +272,16 @@ def _chosen(
     }
 
 
+def _reserved(items: Sequence[AssemblyOperation]) -> frozenset[str]:
+    """Every bare reference an authored step makes, its part, receiver and closed parts: no build key the walk makes
+    is one, so a reference to no build never names a walked frame's."""
+    named = (ref for op in items for ref in (op.part, op.into, *op.closes) if ref is not None)
+    return frozenset(ref for ref in named if "@" not in ref)
+
+
 def _keys(chosen: Mapping[str, tuple[int, ...]], taken_already: frozenset[str]) -> Mapping[int, str]:
     """Each walked frame -> its build key: the sub-build's own while it is walked in one frame, else one per frame
-    that no subassembly, authored sub-build or other key has."""
+    that no subassembly, authored sub-build, authored bare reference or other key has (``_reserved``)."""
     keys: dict[int, str] = {}
     taken = set(taken_already)
     for sub, frames in chosen.items():

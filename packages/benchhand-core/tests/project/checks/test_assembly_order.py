@@ -602,6 +602,33 @@ def test_a_placement_installed_into_an_enclosed_receiver_fails(tmp_path: Path) -
     assert open_["mount-b"].status.value == "pass"
 
 
+def test_the_placement_no_step_installs_is_never_the_main_builds_base(tmp_path: Path) -> None:
+    """bhn-la0f7: the housing is existing and the unit holds only its carrier, so once mount-a installs unit-a,
+    unit-b's carrier is the one occurrence no build holds: it is never in place in the main build, so never its
+    implicit base, and the product fails naming it."""
+    lone = copy.deepcopy(TWO_UNITS)
+    del lone["occurrences"]["bearing"]
+    results = order(project(tmp_path, steps(BENCH, MOUNT_A), lone, existing=("TST-0101",)))
+    assert results["mount-a"].status.value == "pass"
+    product = results[PRODUCT]
+    assert findings(product) == [("fail", "assembly.never_installed", "TST-0103")]
+    [found] = (product.report or {})["findings"]
+    assert "@unit-b/carrier" in found["message"]
+
+
+def test_a_unit_install_naming_an_internal_build_key_installs_nothing(tmp_path: Path) -> None:
+    """bhn-la0f7: the walk keys each walked placement's build apart, but never by a name a step authors, so a
+    typo'd unit-0 names no build: it fails in both checks, moves no unit, and both real mounts pass."""
+    typo = {**MOUNT_A, "id": "mount-typo", "part": "unit-0"}
+    results = saved_checks(project(tmp_path, steps(BENCH, SEAT_IN_UNIT, typo, MOUNT_A, MOUNT_B), TWO_UNITS))
+    ordered = {each.subject: each for each in results["assembly_order"]}
+    assert findings(ordered["mount-typo"]) == [("fail", "assembly.sub_build_unknown", "mount-typo")]
+    assert (ordered["mount-a"].status.value, ordered["mount-b"].status.value) == ("pass", "pass")
+    [operations] = results["assembly_operations"]
+    assert operations.status.value == "fail"
+    assert any(subject == "mount-typo" for _, _, subject in findings(operations))
+
+
 def test_a_bare_unit_placed_twice_installs_no_instance(tmp_path: Path) -> None:
     """The bare unit names neither placement: the step is undecided, says why, and installs nothing, so neither
     instance is in place."""

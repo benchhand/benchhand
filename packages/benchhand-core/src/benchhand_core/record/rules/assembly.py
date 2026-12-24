@@ -83,6 +83,10 @@ class Inventory:
     # The id of each occurrence whose `placements` chain is partial: a subassembly above it names a parent that no
     # subassembly defines, so the chain stops short of the assembly frame (FR-054). Nesting reports the parent.
     incomplete_ancestry: frozenset[str] = frozenset()
+    # The ids of the occurrences that no build holds: a project's instance of a sub-build's unit that no step
+    # installs, while another instance is (bhn-la0f7). Each is in place in no build, so never the main build's base,
+    # and each that no main-build step installs is `assembly.never_installed`. A record leaves it empty.
+    unbuilt: frozenset[str] = frozenset()
 
     @property
     def too_large(self) -> bool:
