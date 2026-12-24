@@ -128,21 +128,24 @@ class _Step:
 
 @dataclass(frozen=True)
 class _Steps:
-    """The steps by id, the first of an id kept, and the sequence index of the first step that installs each unit."""
+    """The steps by id, the first of an id kept, and the sequence index of the first step that installs each unit:
+    one whose reference names one instance in its own build, as ``_unit_issues`` judges it. A step that names the
+    unit but installs none, such as one of another build, is no install of it."""
 
     by_id: Mapping[str, _Step]
     installs: Mapping[str, int]
 
     @classmethod
-    def of(cls, steps: list[_Step]) -> _Steps:
+    def of(cls, steps: list[_Step], facts: _Project) -> _Steps:
         by_id: dict[str, _Step] = {}
         installs: dict[str, int] = {}
         for each in steps:
             if each.ident is not None:
                 by_id.setdefault(each.ident, each)
-            unit = None if each.operation is None else unit_reference(each.operation)
-            if unit is not None and each.operation is not None and each.operation.kind in UNIT_INSTALLING:
-                installs.setdefault(unit[0], each.operation.index)
+            op = each.operation
+            unit = None if op is None else unit_reference(op)
+            if unit is not None and op is not None and _installs_one(each, op, unit, facts):
+                installs.setdefault(unit[0], op.index)
         return cls(by_id, installs)
 
 
@@ -280,7 +283,7 @@ def assembly_operations_issues(project: LoadedProject) -> list[Issue]:
     steps = list(_steps(assembly, found))
     units = {each.operation.sub_build for each in steps if each.operation is not None}
     facts = _facts(project, assembly.document, units)
-    index = _Steps.of(steps)
+    index = _Steps.of(steps, facts)
     for step in steps:
         if step.operation is not None:
             found.extend(_rules(step, step.operation, index, facts))
@@ -628,6 +631,12 @@ def _unit_issues(
         yield _unit_unresolved(step, op, facts.unit_placements(unit, op.sub_build), facts)
 
 
+def _installs_one(step: _Step, op: AssemblyOperation, named: tuple[str, str | None], facts: _Project) -> bool:
+    """Whether ``op`` installs one instance of the unit it names: it is a place or a joining step, and its reference
+    resolves in its own build."""
+    return op.kind in UNIT_INSTALLING and next(_unit_issues(step, op, named, facts), None) is None
+
+
 def _placement_issues(
     step: _Step, op: AssemblyOperation, named: tuple[str, str], facts: _Project
 ) -> Iterator[Issue]:
@@ -714,10 +723,11 @@ def _unit_unresolved(step: _Step, op: AssemblyOperation, count: int | None, fact
 
 
 def _not_in_build(op: AssemblyOperation, facts: _Project) -> str:
-    """Why a bare unit its own build holds no instance of installs none: where it sits instead."""
+    """Why a bare unit its own build holds no instance of installs none: where it sits instead, the first ``NAMED``
+    builds and how many more, so the message stays short however many builds hold it."""
     found = facts.index.elsewhere(op.part, op.sub_build)
-    where = " and ".join(
-        "the main build" if each is None else f"the build of the subassembly {each}" for each in found
+    where = _some(
+        ["the main build" if each is None else f"the build of the subassembly {each}" for each in found], ""
     )
     return (
         f"{op.id} names part {op.part}, which sits in {where}, not in the step's own build: install it with a step "

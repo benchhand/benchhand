@@ -847,6 +847,65 @@ def test_a_top_level_bare_unit_no_occurrence_places_installs_from_the_main_build
     assert operations(root) == []
 
 
+def test_a_bare_unit_in_many_other_builds_names_only_the_first_few(tmp_path: Path) -> None:
+    """bhn-93boq: hand_sub sits once in each of four builds, none the main build, so the top-level place of the bare
+    unit fails, and its message names three of those builds and counts the rest, as a placement suggestion does."""
+    builds = {f"box_{number}": {"title": f"Box {number}"} for number in range(1, 5)}
+    occurrences = {f"o-{pn[-4:]}": {"pn": pn} for pn in PNS} | {
+        "o-0010": {"pn": "LMP-0010", "parent": "hand_sub"}
+    }
+    for box in builds:
+        occurrences |= {f"{box}_at": {"sub": box}, f"hand_in_{box}": {"sub": "hand_sub", "parent": box}}
+    tables = {"subassembly": {**builds, "hand_sub": {"title": "Hand"}}, "occurrence": occurrences}
+    root = steps_project(tmp_path, [step("place", part="hand_sub", retained_by=OPEN)], tables=tables)
+
+    assert operations(root) == [("fail", "operation.reference_unknown", "step")]
+    assert messages(root, "operation.reference_unknown") == [
+        "step names part hand_sub, which sits in the build of the subassembly box_1, the build of the subassembly "
+        "box_2, the build of the subassembly box_3 or 1 more, not in the step's own build: install it with a step "
+        "of that build"
+    ]
+
+
+TWO_UNITS_AT_TOP = {
+    "o-0003": {"pn": "LMP-0003"},
+    "o-0003b": {"pn": "LMP-0003", "parent": "outer_sub"},
+    "o-0004": {"pn": "LMP-0004", "parent": "arm_sub"},
+    "o-0009": {"pn": "LMP-0009", "parent": "arm_sub"},
+    "o-0010": {"pn": "LMP-0010", "parent": "arm_sub"},
+    "arm": {"sub": "arm_sub"},
+    "outer": {"sub": "outer_sub"},
+}
+"""arm_sub, which holds LMP-0004, LMP-0009 and LMP-0010, and outer_sub, which holds one LMP-0003, each placed once at
+the top, beside the top's own LMP-0003."""
+
+
+def test_a_rejected_install_in_another_build_is_no_cutoff_for_retention(tmp_path: Path) -> None:
+    """bhn-93boq: wrong-install, a step of outer_sub's build, names arm_sub, which sits in the main build, so it
+    installs nothing and fails. It is no install of arm_sub either: arm_ring retains arm_place before the valid
+    top-level install, so arm_place's retention passes."""
+    tables = {"subassembly": {"arm_sub": {"title": "Arm"}, "outer_sub": {"title": "Outer"}}}
+    root = steps_project(
+        tmp_path,
+        [
+            step(
+                "place",
+                ident="wrong-install",
+                part="arm_sub",
+                into="LMP-0003",
+                sub_build="outer_sub",
+                retained_by=OPEN,
+            ),
+            step("place", ident="arm_place", sub_build="arm_sub", retained_by=["arm_ring"]),
+            step("join", ident="arm_ring", part="LMP-0010", sub_build="arm_sub"),
+            step("place", ident="install", part="arm_sub", into="@o-0003", retained_by=OPEN),
+        ],
+        tables={**tables, "occurrence": TWO_UNITS_AT_TOP},
+    )
+
+    assert operations(root) == [("fail", "operation.reference_unknown", "wrong-install")]
+
+
 @pytest.mark.parametrize(
     ("part", "message"),
     [
