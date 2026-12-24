@@ -94,6 +94,11 @@ MESH = [
     (MESH_MODULE, "test_a_step_gmsh_can_t_read_is_fea_mesh_failed"),
     (MESH_MODULE, f"{WITNESS_CASE}[off-the-end-face]"),
     (MESH_MODULE, f"{WITNESS_CASE}[on-the-end-face-s-edge]"),
+    (
+        MESH_MODULE,
+        "test_a_load_witness_left_from_an_earlier_step_on_a_face_with_another_normal_is_fea_feature_unknown",
+    ),
+    (MESH_MODULE, "test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face"),
 ]
 """``solver/mesh`` with the bundle's gmsh, from the solver provider's own report."""
 GREEN = ("install=success", "tests=success", "mesh=success")

@@ -22,9 +22,14 @@ What this provider does so far:
   a mesh judges nothing. A feature it can't resolve, a mesh gmsh refuses and a loaded group that no volume element
   has a face on are ``fail`` with no output (``fea.feature_unknown``, ``fea.mesh_failed``, ``fea.load_unapplied``).
   Before gmsh starts it refuses with ``invalid-params`` a STEP or ``features.json`` it can't read within its bound
-  (``inputs``), and a ``mesh`` or ``groupMap`` that resolves, through any link of its folders, to the STEP, to the
-  features file or to the other output, so a request never writes over its input or over the mesh it describes. It
-  needs gmsh alone.
+  (``inputs``), and a ``mesh`` or ``groupMap`` that names, by what it is on disk and not by its spelling, the STEP,
+  the features file or the other output (``destinations``), so a request never writes over its input or over the
+  mesh it describes. It needs gmsh alone.
+
+  The hook's ``fail`` is the request's, one layer below a check: it says that this mesh can't be made, and never that
+  a part fails a requirement. Whatever runs the analysis (M3.16, which no core code calls yet) maps it, as design-v8.7
+  §6 Static analysis says, to an ``unknown`` ``fea.strength`` and ``fea.stiffness`` with the same code and no
+  ``measured``, and to an analysis report with ``status: failed``; never to a failed check.
 
 Every run of a tool goes through ``runs.run_tool``: bounded in time and output, single-threaded, its process group
 ended. A run past its time bound is ``fea.timeout``.
@@ -52,6 +57,7 @@ from benchhand_provider import (
 
 from benchhand_solver_calculix import __version__
 from benchhand_solver_calculix.catalogue import GMSH
+from benchhand_solver_calculix.destinations import Folders, Place, entry, place
 from benchhand_solver_calculix.faces import read_features
 from benchhand_solver_calculix.inputs import InputError, read_step
 from benchhand_solver_calculix.key import environment_key
@@ -159,27 +165,45 @@ def _destination(out_dir: str, path: str, field: str) -> str:
     return name
 
 
-def _entry(path: Path) -> Path:
-    """The directory entry a write to ``path`` replaces: its folder resolved through every link, and its name."""
-    return Path(os.path.realpath(path.parent)) / path.name
+OUTPUTS = ("mesh", "groupMap")
+
+
+def _outputs(out_dir: str, names: tuple[str, str]) -> dict[str, Place]:
+    """What the ``mesh`` and ``groupMap`` name, each refused with ``invalid-params`` when it resolves outside
+    ``outDir``, names a folder, or lies under a file. Outside ``outDir`` is refused first, so a probe of how a folder
+    compares names is only ever made in a folder of ``outDir``."""
+    inside = Path(os.path.realpath(out_dir))
+    for field, name in zip(OUTPUTS, names, strict=True):
+        if not Path(os.path.realpath(os.path.join(out_dir, name))).is_relative_to(inside):
+            raise _invalid(f"the input's {field} resolves outside the request's outDir")
+    folders = Folders()
+    try:
+        places = {field: place(out_dir, name, folders) for field, name in zip(OUTPUTS, names, strict=True)}
+    except OSError as error:
+        raise _invalid(f"the request's outDir can't be looked up: {error.strerror}") from None
+    for field, name in zip(OUTPUTS, names, strict=True):
+        if os.path.isdir(os.path.join(out_dir, name)):
+            raise _invalid(f"the input's {field} names a folder")
+        if places[field].under_file:
+            raise _invalid(f"the input's {field} names a path inside a file")
+    return places
 
 
 def _check_outputs(request: dict[str, Any], out_dir: str, names: tuple[str, str]) -> None:
-    """Refuse, with ``invalid-params``, a ``mesh`` and ``groupMap`` that resolve to one file or one inside the other,
-    either of them that is a folder, and either that resolves to the request's STEP or features file, by that file's
-    own name or the file a link of that name points at, or to a path inside it: the provider would write over an
-    input, or over the mesh it had just described, or fail after the first write."""
-    mesh, group_map = (_entry(Path(out_dir, name)) for name in names)
-    if mesh == group_map or mesh in group_map.parents or group_map in mesh.parents:
+    """Refuse, with ``invalid-params``, a ``mesh`` and ``groupMap`` that name one file or one inside the other, either
+    of them that resolves outside ``outDir``, names a folder or lies under a file, and either that names the request's
+    STEP or features file, the entry or the file a link of that name points at, or a path inside it: the provider
+    would write over an input, or over the mesh it had just described, or fail after the first write. Paths are
+    compared by what they name on disk, not by their spelling (``destinations``), so a link of a folder, a hard link
+    and a name in other capitals on a volume that ignores case are each caught."""
+    places = _outputs(out_dir, names)
+    mesh, group_map = places["mesh"], places["groupMap"]
+    if mesh.entry & (group_map.entry | group_map.within) or group_map.entry & mesh.within:
         raise _invalid("the input's mesh and groupMap name one file, or one inside the other")
-    outputs = {"mesh": mesh, "groupMap": group_map}
-    if folder := next((name for name, output in outputs.items() if output.is_dir()), None):
-        raise _invalid(f"the input's {folder} names a folder")
     for field in ("step", "features"):
-        given = Path(request[field])
-        inputs = (_entry(given), Path(os.path.realpath(given)))
-        for name, output in outputs.items():
-            if any(output == found or found in output.parents for found in inputs):
+        read = entry(request[field])
+        for name, output in places.items():
+            if read & (output.entry | output.within):
                 raise _invalid(f"the input's {name} names its {field} file, which the provider reads")
 
 
@@ -221,6 +245,11 @@ def _output(meshed: Meshed, request: dict[str, Any], version: str) -> dict[str, 
 
 @provider.hook("solver", "mesh")
 def mesh_hook(params: HookParamsBase, ctx: Context) -> HookResultBase:
+    """Mesh the request's STEP and mark its groups. Its coverage is ``unknown`` with a mesh, and ``fail`` with no
+    output for ``fea.feature_unknown``, ``fea.mesh_failed`` or ``fea.load_unapplied``.
+
+    That ``fail`` is the hook's, not a check's: a caller maps it to ``unknown`` ``fea.strength`` and ``fea.stiffness``
+    results with the same code and no ``measured`` (design-v8.7 §6 Static analysis), never to a failed check."""
     request = _checked_input(params)
     mesh_name = _destination(params.out_dir, request["mesh"], "mesh")
     map_name = _destination(params.out_dir, request["groupMap"], "groupMap")

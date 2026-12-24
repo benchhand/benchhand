@@ -18,6 +18,8 @@ name: macos
 #   which has no /proc.
 # - providers/sheet-flatmat: its own uv project, with flatmat and OCP's native wheels, and the DXF it writes through
 #   ezdxf: its suite runs on macOS arm64 as well as on Linux x86-64 (ci.yml's `provider-conformance` job);
+# - providers/solver-calculix destinations.py: solver/mesh compares its output paths as the volume compares names, and
+#   macOS's default APFS ignores case, which no Linux runner's volume does, so test_mesh.py's case tests skip there;
 # - project/git_locks.py: the HEAD.lock hold of a save is a Mac number too, since fsync is F_FULLFSYNC there; the
 #   `hold_cost` test (tests/test_hold_cost.py) installs the wheels and logs the hold of 20 saves of lamp-fdm.
 # The other flock users (middleware/audit.py, storage/state.py and state_folders.py, freecad/install.py,
@@ -72,6 +74,12 @@ jobs:
           providers/freecad/tests/test_job_guard.py
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: task provider-sheet-flatmat
+      # solver/mesh refuses an output that names its STEP, or the other output, in other capitals on a volume that
+      # ignores case (M3.15): the cases skip on Linux.
+      - name: solver/mesh's output paths on a volume that ignores case
+        run: >-
+          uv run --project providers/solver-calculix --locked pytest -p no:cacheprovider -rs
+          providers/solver-calculix/tests/test_mesh.py providers/solver-calculix/tests/test_destinations.py
       # The host builds sheet-flatmat's environment from its shipped manifest and lock and unfolds sheet-bracket
       # (design-v8.7 §6 Sheet metal, C-15): a `wheel` test, which the default selection leaves out.
       - name: The sheet-flatmat provider through the real provider host

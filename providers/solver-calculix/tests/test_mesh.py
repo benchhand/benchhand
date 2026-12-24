@@ -173,6 +173,31 @@ def test_a_feature_whose_witness_lies_on_no_face_of_the_step_is_fea_feature_unkn
     assert [run[1] for run in runs(log)] == ["-parse_and_exit"]
 
 
+def test_a_witness_on_one_face_whose_normal_isn_t_the_feature_s_is_fea_feature_unknown_before_any_mesh(
+    tmp_path: Path, folders: tuple[Path, Path, Path]
+) -> None:
+    """The load end's witness, (100, 0, 0), is on the x = 100 face alone, but its patch gives the normal of the side
+    y = 5: the features.json names a face the STEP doesn't have there. The normal refuses, and never chooses."""
+    log = gmsh_stand_in(folders[0])
+    document = json.loads(FEATURES.read_text(encoding="utf-8"))
+    [part] = document["parts"].values()
+    patch = part["features"]["load_end"]["locator"]["patches"][0]
+    patch["normal"] = [0.0, 1.0, 0.0]
+    moved = tmp_path / "features.json"
+    moved.write_text(json.dumps(document), encoding="utf-8")
+    result, out_dir = call_mesh(kit_with(tmp_path, folders), features=moved)
+    assert result["coverage"] == {
+        "status": "fail",
+        "reason": "fea.feature_unknown: feature load_end of the part's features.json resolves to no face of the STEP: "
+        f"its witness point {patch['point_mm']} lies on one face, whose outward normal there, [1.0, 0.0, 0.0], is 90 "
+        "degrees from the feature's normal [0.0, 1.0, 0.0], more than the 0.081 degrees allowed",
+    }
+    assert result["artifacts"] == []
+    assert result.get("output") is None
+    assert list(out_dir.iterdir()) == []
+    assert [run[1] for run in runs(log)] == ["-parse_and_exit"]
+
+
 def test_a_mesh_gmsh_refuses_is_fea_mesh_failed_with_its_error(
     tmp_path: Path, folders: tuple[Path, Path, Path]
 ) -> None:
@@ -250,41 +275,120 @@ def _through_a_link(out_dir: Path) -> dict[str, Any]:
     return {"mesh": f"{out_dir}/real/result", "groupMap": f"{out_dir}/alias/result"}
 
 
-@pytest.mark.parametrize(
-    ("prepare", "kept", "message"),
-    [
-        (
-            _overwrites_the_step,
-            "BEAM-0001.step",
-            "the input's mesh names its step file, which the provider reads",
-        ),
-        (
-            _through_a_link,
-            "real/result",
-            "the input's mesh and groupMap name one file, or one inside the other",
-        ),
-    ],
-    ids=["mesh-is-the-step", "mesh-and-map-through-a-link"],
-)
-def test_an_output_that_resolves_to_an_input_or_the_other_output_is_invalid_params_before_gmsh_starts(
-    tmp_path: Path, folders: tuple[Path, Path, Path], prepare: Any, kept: str, message: str
+def _a_hard_link_of_the_step(out_dir: Path) -> dict[str, Any]:
+    step = out_dir / "BEAM-0001.step"
+    step.write_bytes(STEP.read_bytes())
+    os.link(step, out_dir / "beam.msh")
+    return {"step": str(step), "mesh": f"{out_dir}/beam.msh"}
+
+
+def _the_step_in_capitals(out_dir: Path) -> dict[str, Any]:
+    step = out_dir / "BEAM-0001.step"
+    step.write_bytes(STEP.read_bytes())
+    return {"step": str(step), "mesh": f"{out_dir}/BEAM-0001.STEP"}
+
+
+def _two_new_names_in_other_capitals(out_dir: Path) -> dict[str, Any]:
+    return {"mesh": f"{out_dir}/Result", "groupMap": f"{out_dir}/result"}
+
+
+def _out_through_a_link(out_dir: Path) -> dict[str, Any]:
+    os.symlink(out_dir.parent, out_dir / "away")
+    return {"mesh": f"{out_dir}/away/beam.msh"}
+
+
+def _under_the_step(out_dir: Path) -> dict[str, Any]:
+    step = out_dir / "BEAM-0001.step"
+    step.write_bytes(STEP.read_bytes())
+    return {"step": str(step), "mesh": f"{out_dir}/BEAM-0001.step/beam.msh"}
+
+
+def _files(folder: Path) -> dict[str, bytes | None]:
+    """Every path under ``folder``, with the bytes of each file."""
+    return {
+        str(path.relative_to(folder)): None if path.is_dir() else path.read_bytes()
+        for path in folder.rglob("*")
+    }
+
+
+def _ignores_case(folder: Path) -> bool:
+    """Whether the volume of ``folder`` takes a name in capitals for the same name in small letters."""
+    probe = folder / "case-probe"
+    probe.write_bytes(b"")
+    try:
+        return (folder / "CASE-PROBE").exists()
+    finally:
+        probe.unlink()
+
+
+STEP_MESSAGE = "the input's mesh names its step file, which the provider reads"
+ONE_FILE = "the input's mesh and groupMap name one file, or one inside the other"
+
+
+def _refused_before_gmsh(
+    tmp_path: Path, folders: tuple[Path, Path, Path], prepare: Any, message: str
 ) -> None:
-    """The review's cases (PR #1185, round 1): the contract's own example puts the STEP under ``outDir``, so a
-    ``mesh`` equal to ``step`` would replace the source, and two output names through two aliases of one folder would
-    have the group map replace the mesh just described."""
+    """A call with the fields ``prepare`` makes is ``invalid-params`` with ``message``, before gmsh starts, with every
+    file under ``outDir`` as it was and none added."""
     log = gmsh_stand_in(folders[0])
-    before: dict[str, bytes] = {}
+    before: dict[str, dict[str, bytes | None]] = {}
 
     def prepared(out_dir: Path) -> dict[str, Any]:
         fields = prepare(out_dir)
-        before["bytes"] = (out_dir / kept).read_bytes()
+        before["files"] = _files(out_dir)
         return fields
 
     reply, out_dir = call(kit_with(tmp_path, folders), {}, prepare=prepared)
     assert reply["error"]["data"]["code"] == "invalid-params"
     assert reply["error"]["message"] == message
-    assert (out_dir / kept).read_bytes() == before["bytes"]
+    assert _files(out_dir) == before["files"]
     assert runs(log) == []
+
+
+@pytest.mark.parametrize(
+    ("prepare", "message"),
+    [
+        (_overwrites_the_step, STEP_MESSAGE),
+        (_through_a_link, ONE_FILE),
+        (_a_hard_link_of_the_step, STEP_MESSAGE),
+        (_out_through_a_link, "the input's mesh resolves outside the request's outDir"),
+        (_under_the_step, "the input's mesh names a path inside a file"),
+    ],
+    ids=[
+        "mesh-is-the-step",
+        "mesh-and-map-through-a-link",
+        "mesh-is-a-hard-link-of-the-step",
+        "mesh-through-a-link-out-of-outdir",
+        "mesh-under-the-step",
+    ],
+)
+def test_an_output_that_resolves_to_an_input_or_the_other_output_is_invalid_params_before_gmsh_starts(
+    tmp_path: Path, folders: tuple[Path, Path, Path], prepare: Any, message: str
+) -> None:
+    """The review's cases (PR #1185, rounds 1 and 2): the contract's own example puts the STEP under ``outDir``, so a
+    ``mesh`` equal to ``step`` would replace the source; two output names through two aliases of one folder would
+    have the group map replace the mesh just described; and a hard link of the STEP is the STEP's file under another
+    name. Each is compared by device and inode, not by spelling. A mesh through a link out of ``outDir``, or under a
+    file, would fail only once gmsh had run."""
+    _refused_before_gmsh(tmp_path, folders, prepare, message)
+
+
+@pytest.mark.parametrize(
+    ("prepare", "message"),
+    [(_the_step_in_capitals, STEP_MESSAGE), (_two_new_names_in_other_capitals, ONE_FILE)],
+    ids=["mesh-is-the-step-in-capitals", "mesh-and-map-new-in-other-capitals"],
+)
+def test_on_a_volume_that_ignores_case_an_output_in_other_capitals_is_invalid_params_before_gmsh_starts(
+    tmp_path: Path, folders: tuple[Path, Path, Path], prepare: Any, message: str
+) -> None:
+    """The review's cases (PR #1185, round 2), on a volume that compares names without case, as macOS's default APFS
+    does: ``BEAM-0001.STEP`` is the STEP's own entry, and ``Result`` and ``result``, neither there yet, are one new
+    file. The first is caught by its inode, the second by its folder's and its name folded as the volume folds it."""
+    if not _ignores_case(tmp_path):
+        pytest.skip(
+            "the test folder's volume tells names apart by case, as Linux's do; these need one that doesn't"
+        )
+    _refused_before_gmsh(tmp_path, folders, prepare, message)
 
 
 def test_a_step_without_the_iso_10303_21_header_is_invalid_params_before_gmsh_starts(

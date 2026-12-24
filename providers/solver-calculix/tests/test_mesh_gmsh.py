@@ -11,7 +11,8 @@ which the provider's own lookup finds in a managed FreeCAD install or on this pr
 skips them, as the pull request's runners do. ``freecad-qualification.yml`` sets ``BENCHHAND_TEST_GMSH_FROM_FREECAD``
 so that they take only the managed install's gmsh and fail without it. They take about 15 s, nearly all of it gmsh
 meshing the five levels and the finest level twice, so they run where a real gmsh is: ``freecad-qualification.yml``
-and a developer's machine.
+and a developer's machine. Two cases mesh a revised box that the same gmsh writes as a STEP, with the fea-beam's
+``features.json`` written for the box before it.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -155,3 +157,71 @@ def test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_n
     assert result["artifacts"] == []
     assert result.get("output") is None
     assert list(out_dir.iterdir()) == []
+
+
+def _revised_box(folder: Path) -> Path:
+    """The STEP of a box over x = [0, 110], y = [0, 10], z = [-5, 5], as the real gmsh writes it: the fea-beam saved
+    again 10 mm longer and moved 5 mm along y."""
+    assert REAL is not None
+    script = folder / "revised.geo"
+    script.write_text(
+        'SetFactory("OpenCASCADE");\nBox(1) = {0, 0, -5, 110, 10, 10};\nSave "revised.step";\n',
+        encoding="utf-8",
+    )
+    environ = {**os.environ, "HOME": str(folder), "TMPDIR": str(folder)}
+    subprocess.run(  # noqa: S603 - the gmsh the lookup found, on a script of this test
+        [str(REAL), str(script), "-parse_and_exit", "-v", "0"],
+        cwd=folder,
+        env=environ,
+        check=True,
+        timeout=60,
+    )
+    return folder / "revised.step"
+
+
+def test_a_load_witness_left_from_an_earlier_step_on_a_face_with_another_normal_is_fea_feature_unknown(
+    kit: Kit, tmp_path: Path
+) -> None:
+    """The review's case (PR #1185, round 2): the features.json of the 100 mm beam, with the load end's witness at
+    (100, 0, 0) and its +x normal, meshed with a revised box 110 mm long whose side y = 0 now holds that point. The
+    witness lies on that one face, whose outward normal there is -y, so it names no face of the feature. The held
+    witness, moved to (0, 4, 0), is on the x = 0 end of both boxes."""
+    document = json.loads(FEATURES.read_text(encoding="utf-8"))
+    [part] = document["parts"].values()
+    part["features"]["fixed_end"]["locator"]["patches"][0]["point_mm"] = [0.0, 4.0, 0.0]
+    stale = tmp_path / "features.json"
+    stale.write_text(json.dumps(document), encoding="utf-8")
+    load = part["features"]["load_end"]["locator"]["patches"][0]["point_mm"]
+    step = _revised_box(tmp_path)
+    [(result, out_dir)] = _calls(kit, [{"sizeMm": LEVELS_MM[0], "features": stale, "step": str(step)}])
+    assert result["coverage"] == {
+        "status": "fail",
+        "reason": "fea.feature_unknown: feature load_end of the part's features.json resolves to no face of the STEP: "
+        f"its witness point {load} lies on one face, whose outward normal there, [0.0, -1.0, 0.0], is 90 degrees "
+        "from the feature's normal [1.0, 0.0, 0.0], more than the 0.081 degrees allowed",
+    }
+    assert result["artifacts"] == []
+    assert result.get("output") is None
+    assert list(out_dir.iterdir()) == []
+
+
+def test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face(
+    kit: Kit, tmp_path: Path
+) -> None:
+    """The other half of the case above: with the load end's witness moved to the revised box's x = 110 end, both
+    witnesses are on one face with their normal, so the same box meshes, and the loaded group is that end."""
+    document = json.loads(FEATURES.read_text(encoding="utf-8"))
+    [part] = document["parts"].values()
+    part["features"]["fixed_end"]["locator"]["patches"][0]["point_mm"] = [0.0, 4.0, 0.0]
+    part["features"]["load_end"]["locator"]["patches"][0]["point_mm"] = [110.0, 4.0, 0.0]
+    current = tmp_path / "features.json"
+    current.write_text(json.dumps(document), encoding="utf-8")
+    step = _revised_box(tmp_path)
+    [(result, out_dir)] = _calls(kit, [{"sizeMm": LEVELS_MM[0], "features": current, "step": str(step)}])
+    assert result["coverage"]["status"] == "unknown"
+    mesh = parse((out_dir / "beam.msh").read_bytes())
+    group_map = json.loads((out_dir / "beam.groups.json").read_text(encoding="utf-8"))
+    ends = {"fixed_end": 0.0, "load_end": 110.0}
+    for group in group_map["groups"]:
+        x = ends[group["feature"]]
+        assert set(group["nodes"]) == {tag for tag, point in mesh.nodes.items() if abs(point[0] - x) < 1e-9}

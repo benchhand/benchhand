@@ -134,6 +134,8 @@ REQUIRED_CASES = (
             "test_a_step_gmsh_can_t_read_is_fea_mesh_failed",
             "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output[off-the-end-face]",
             "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output[on-the-end-face-s-edge]",
+            "test_a_load_witness_left_from_an_earlier_step_on_a_face_with_another_normal_is_fea_feature_unknown",
+            "test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face",
         )
     ),
 )

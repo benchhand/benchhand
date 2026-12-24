@@ -19,6 +19,7 @@ SOURCE_FILES = {
     "benchhand_solver_calculix/__init__.py",
     "benchhand_solver_calculix/__main__.py",
     "benchhand_solver_calculix/catalogue.py",
+    "benchhand_solver_calculix/destinations.py",
     "benchhand_solver_calculix/faces.py",
     "benchhand_solver_calculix/inputs.py",
     "benchhand_solver_calculix/key.py",

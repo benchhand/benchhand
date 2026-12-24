@@ -13,7 +13,7 @@ at z = -5 and 5. It answers:
 - ``--version`` with 4.15.0;
 - the face query (``-parse_and_exit`` on a script): for each ``Closest`` the script asks, the surfaces in order of
   their distance from the point, up to the reference point the script places ``faces.WITNESS_TOLERANCE_MM`` from it,
-  as the face query's ``Printf`` lines write them;
+  and the outward normal of the first when it is a surface, as the face query's ``Printf`` lines write them;
 - a surface run (``-2``) with ``surface``, a mesh of length ``L``;
 - any other run with ``volume``, a mesh of length ``L``.
 
@@ -63,6 +63,12 @@ def _distance(point: list[float], tag: int, length: float) -> float:
     return math.sqrt(sum(gap * gap for gap in gaps))
 
 
+def _normal(tag: int) -> str:
+    """The outward normal of surface ``tag`` of the box, as the face query's ``Printf`` writes it."""
+    axis, side = (tag - 1) // 2, (tag - 1) % 2
+    return " ".join(str((1 if side else -1) if i == axis else 0) for i in range(3))
+
+
 def _answer(script: Path, length: float) -> None:
     asked = re.findall(r"Closest \{([^}]*)\}", script.read_text(encoding="utf-8"))
     lines = ["surfaces 6"]
@@ -77,6 +83,8 @@ def _answer(script: Path, length: float) -> None:
             lines.append(f"witness {index} {tag}")
             if tag == reference:
                 break
+        if ranked[0][2] != reference:
+            lines.append(f"normal {index} {_normal(ranked[0][2])}")
     (script.parent / "faces.txt").write_text("\n".join([*lines, ""]), encoding="ascii")
 
 

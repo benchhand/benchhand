@@ -5829,12 +5829,14 @@ Constraints: `minItems: 3`, `maxItems: 3`
 What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The
 host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap`
 that isn't a plain path beneath the request's `outDir`. The provider refuses with `invalid-params`, before it
-writes anything, a `mesh` and `groupMap` that resolve to one file, and either of them that resolves to `step` or
-`features`, and it meshes one copy of `step` that it reads once. A feature with a witness point on no face of the
-STEP, or on more than one, resolves to no face, and is a `fail` with no `output`, as `fea.feature_unknown`. A
+writes anything, a `mesh` and `groupMap` that name one file, and either of them that names `step` or `features`,
+each compared by what it names on disk, not by its spelling, and it meshes one copy of `step` that it reads once.
+A feature with a witness point on no face of the STEP, on more than one, or on one face whose outward normal there
+isn't the patch's normal, resolves to no face, and is a `fail` with no `output`, as `fea.feature_unknown`. A
 mesh that gmsh refuses is a `fail` with no `output`, as `fea.mesh_failed`, and so is a mesh where no volume
 element has a face on the faces of a `loaded` group, as `fea.load_unapplied`: its force would reach no node of
-the volume.
+the volume. Each such `fail` is the hook's, never a check's: the `fea.strength` and `fea.stiffness` results of the
+load case are `unknown` with the same code and no `measured`.
 
 Type: object
 

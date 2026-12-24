@@ -11,8 +11,9 @@ file, each run through ``runs.run_tool`` with the scratch folder as its working 
 ``TMPDIR``:
 
 1. The face query (``faces``): gmsh reads the copy into OpenCASCADE and, for each witness point of each requested
-   feature, ranks the STEP's trimmed faces by their distance from it. A feature the part's ``features.json`` lacks,
-   or a witness on no face or on more than one, stops the run with ``fea.feature_unknown`` before anything is
+   feature, ranks the STEP's trimmed faces by their distance from it, and gives the outward normal at the witness of
+   the nearest. A feature the part's ``features.json`` lacks, a witness on no face or on more than one, and a witness
+   on one face whose normal there isn't the patch's, stop the run with ``fea.feature_unknown`` before anything is
    meshed.
 2. The volume mesh of the same copy, read the same way, at the requested size and order, with one physical surface
    per group, its id the gmsh physical tag, holding the faces the query found, and one physical volume of every
@@ -48,9 +49,13 @@ from typing import Any
 from benchhand_solver_calculix.faces import (
     ANSWER_FILE,
     MAX_ANSWER_BYTES,
+    NORMAL_COSINE,
     WITNESS_TOLERANCE_MM,
     AnswerError,
+    Found,
+    Patch,
     Vec,
+    cosine,
     faces_of,
     query_script,
 )
@@ -165,7 +170,7 @@ def read_mesh(path: Path) -> tuple[bytes, Msh] | Refused:
 
 
 def mesh(
-    request: dict[str, Any], features: dict[str, tuple[Vec, ...]], step: bytes, gmsh: Gmsh, out_dir: Path
+    request: dict[str, Any], features: dict[str, tuple[Patch, ...]], step: bytes, gmsh: Gmsh, out_dir: Path
 ) -> Meshed | Refused:
     """Mesh ``step``, the bytes of the request's STEP, and mark its groups, in a scratch folder under ``out_dir``
     that is removed after."""
@@ -185,7 +190,7 @@ def _sizes(size_mm: float) -> list[str]:
 
 
 def _mesh(
-    request: dict[str, Any], features: dict[str, tuple[Vec, ...]], gmsh: Gmsh, scratch: Path
+    request: dict[str, Any], features: dict[str, tuple[Patch, ...]], gmsh: Gmsh, scratch: Path
 ) -> Meshed | Refused:
     tags = _resolved(request["groups"], features, gmsh, scratch)
     if isinstance(tags, Refused):
@@ -204,8 +209,9 @@ def _mesh(
     return _meshed(*read, request["groups"], tags, order)
 
 
-def _answer(points: list[Vec], gmsh: Gmsh, scratch: Path) -> list[frozenset[int]] | Refused:
-    """The faces of the staged STEP within the tolerance of each of ``points``, by gmsh's face query."""
+def _answer(points: list[Vec], gmsh: Gmsh, scratch: Path) -> list[Found] | Refused:
+    """The faces of the staged STEP within the tolerance of each of ``points``, and the normal of the nearest, by
+    gmsh's face query."""
     script = scratch / "faces.geo"
     script.write_text(query_script(STAGED_STEP, points), encoding="utf-8")
     refused = gmsh.run([str(script), "-parse_and_exit"], scratch)
@@ -220,29 +226,52 @@ def _answer(points: list[Vec], gmsh: Gmsh, scratch: Path) -> list[frozenset[int]
         )
 
 
+def _plain(vector: Vec) -> list[float]:
+    """``vector`` to nine places, with no negative zero, as a message gives it."""
+    return [round(value, 9) + 0.0 for value in vector]
+
+
+def _off(name: str, patch: Patch, found: Found) -> Refused | None:
+    """``fea.feature_unknown`` when the witness of ``patch`` is on no face, on more than one, or on one whose outward
+    normal there isn't the patch's; None when it is on one face with that normal."""
+    if len(found.faces) != 1 or found.normal is None:
+        where = "no face" if not found.faces else f"{len(found.faces)} faces, an edge or a corner they share,"
+        return Refused(
+            FEATURE_UNKNOWN,
+            f"feature {name} of the part's features.json resolves to no face of the STEP: its witness point "
+            f"{list(patch.point)} lies on {where} within {WITNESS_TOLERANCE_MM:g} mm",
+        )
+    if cosine(found.normal, patch.normal) >= NORMAL_COSINE:
+        return None
+    angle = math.degrees(math.acos(max(-1.0, min(1.0, cosine(found.normal, patch.normal)))))
+    allowed = math.degrees(math.acos(NORMAL_COSINE))
+    return Refused(
+        FEATURE_UNKNOWN,
+        f"feature {name} of the part's features.json resolves to no face of the STEP: its witness point "
+        f"{list(patch.point)} lies on one face, whose outward normal there, {_plain(found.normal)}, is {angle:.3g} "
+        f"degrees from the feature's normal {list(patch.normal)}, more than the {allowed:.2g} degrees allowed",
+    )
+
+
 def _resolved(
-    groups: list[dict[str, Any]], features: dict[str, tuple[Vec, ...]], gmsh: Gmsh, scratch: Path
+    groups: list[dict[str, Any]], features: dict[str, tuple[Patch, ...]], gmsh: Gmsh, scratch: Path
 ) -> dict[str, frozenset[int]] | Refused:
     """The surface tags of each feature the groups name, or ``fea.feature_unknown`` for the first with a witness on
-    no face or on more than one."""
+    no face, on more than one, or on one whose normal isn't the witness's."""
     names = list(dict.fromkeys(group["feature"] for group in groups))
-    points = [point for name in names for point in features[name]]
-    answer = _answer(points, gmsh, scratch)
+    patches = [patch for name in names for patch in features[name]]
+    answer = _answer([patch.point for patch in patches], gmsh, scratch)
     if isinstance(answer, Refused):
         return answer
     tags: dict[str, frozenset[int]] = {}
-    found = iter(zip(points, answer, strict=True))
+    found = iter(zip(patches, answer, strict=True))
     for name in names:
         faces: set[int] = set()
-        for point, on in (next(found) for _ in features[name]):
-            if len(on) != 1:
-                where = "no face" if not on else f"{len(on)} faces, an edge or a corner they share,"
-                return Refused(
-                    FEATURE_UNKNOWN,
-                    f"feature {name} of the part's features.json resolves to no face of the STEP: its witness point "
-                    f"{list(point)} lies on {where} within {WITNESS_TOLERANCE_MM:g} mm",
-                )
-            faces |= on
+        for patch, on in (next(found) for _ in features[name]):
+            refused = _off(name, patch, on)
+            if refused is not None:
+                return refused
+            faces |= on.faces
         tags[name] = frozenset(faces)
     return tags
 
