@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -227,3 +228,51 @@ def test_a_shard_task_passes_junitxml_to_pytest_only_with_junit_xml_set(task: st
         args = (tmp_path / "args").read_text(encoding="utf-8").split()
         assert [a for a in args if a.startswith("--junitxml")] == expected
         assert args[args.index("--group") + 1 : args.index("--group") + 2] == ["3"]
+
+
+def _workflow(name: str) -> dict[str, Any]:
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def _eval_jobs() -> dict[str, dict[str, Any]]:
+    """The jobs of the nightly run (every job of ci.yml's schedule run) and the candidate's smoke job."""
+    jobs = {f"ci.yml:{name}": job for name, job in _workflow("ci.yml")["jobs"].items()}
+    return {**jobs, "release-candidate.yml:smoke": _workflow("release-candidate.yml")["jobs"]["smoke"]}
+
+
+def _steps(job: dict[str, Any], action: str) -> list[dict[str, Any]]:
+    return [step for step in job.get("steps", []) if str(step.get("uses", "")).startswith(f"{action}@")]
+
+
+def test_the_nightly_and_smoke_jobs_use_no_secret_but_the_github_token() -> None:
+    # FR-047: no model, provider or release secret reaches a nightly or a smoke job.
+    for name, job in _eval_jobs().items():
+        text = json.dumps(job)
+        assert set(re.findall(r"secrets\.(\w+)", text)) <= {"GITHUB_TOKEN"}, name
+        assert "secrets" not in job or job["secrets"] == {}, name
+
+
+def test_the_nightly_and_smoke_jobs_have_read_access_only() -> None:
+    assert _workflow("ci.yml")["permissions"] == {"contents": "read"}
+    assert _workflow("release-candidate.yml")["jobs"]["smoke"]["permissions"] == {"contents": "read"}
+    for name, job in _eval_jobs().items():
+        assert "write" not in job.get("permissions", {}).values(), name
+
+
+def test_the_nightly_and_smoke_jobs_keep_no_checkout_credential() -> None:
+    checkouts = {name: _steps(job, "actions/checkout") for name, job in _eval_jobs().items()}
+    assert checkouts["release-candidate.yml:smoke"], "the smoke job checks the repository out"
+    for name, steps in checkouts.items():
+        assert all(step["with"]["persist-credentials"] is False for step in steps), name
+
+
+def test_the_nightly_and_smoke_jobs_upload_only_junit_and_result_files() -> None:
+    uploaded = {
+        name: [step["with"]["path"] for step in _steps(job, "actions/upload-artifact")]
+        for name, job in _eval_jobs().items()
+    }
+    assert uploaded["release-candidate.yml:smoke"] == []
+    assert {path for paths in uploaded.values() for path in paths} <= {
+        "junit-shard-${{ matrix.group }}.xml",
+        "coverage-shard-${{ matrix.group }}.data",
+    }

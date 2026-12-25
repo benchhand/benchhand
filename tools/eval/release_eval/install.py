@@ -148,9 +148,13 @@ class RoundManifest:
     harness_revision: str
     platform: str
     found: Mapping[str, Any]
+    benchhand: str | None = None
+    """The candidate's executable, which ``run_round`` names once it has installed it."""
+    frozen: Mapping[str, Any] | None = None
+    """The plan the cut froze in the tag's tree, which ``run_round`` reads before any step runs."""
 
     def document(self) -> dict[str, Any]:
-        document = asdict(self)
+        document = {key: value for key, value in asdict(self).items() if value is not None}
         Draft202012Validator(json.loads(MANIFEST_SCHEMA.read_text(encoding="utf-8"))).validate(document)
         return document
 

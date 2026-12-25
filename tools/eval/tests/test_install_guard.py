@@ -116,3 +116,10 @@ def test_an_installed_run_in_the_workspace_environment_fails_and_clears_the_path
     assert str(CHECKOUT / "packages" / "benchhand-core" / "src" / "benchhand_core") in failure
     assert environ == {"BENCHHAND_EVAL_INSTALLED": "1"}
     assert installed_run_failure({"PYTHONPATH": "/checkout"}) is None
+
+
+def test_the_checkouts_own_pytest_plugin_is_harness_not_a_product_module() -> None:
+    # pytest loads it from the checkout in every run (`-p benchhand_pytest_env` in the addopts), the smoke's too.
+    assert Path(sys.modules["benchhand_pytest_env"].__file__ or "").is_relative_to(CHECKOUT)
+
+    assert "benchhand_pytest_env" not in guard.benchhand_module_paths()

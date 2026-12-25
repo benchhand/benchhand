@@ -50,6 +50,10 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
     "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
+    # The acceptance of every candidate from rc.10 on (spec 017): one stable selector, the simple suite and the corpus
+    # replay. The fuzz targets run serially, so no xdist and no random order, and `--refuse-skips` fails a selection
+    # with a skip in it, as `task eval-smoke` does.
+    "acceptance-eval-smoke": ("uv", "run", "--locked", "pytest", "-m", "eval_smoke", "-p", "no:xdist", "-p", "no:randomly", "-p", "no:cacheprovider", "--refuse-skips"),
 }  # fmt: skip
 # The sandboxed doctor check (`pytest -m doctor_sandbox`, tests/test_release_doctor_sandbox.py) is not an item: a
 # hosted runner has no unprivileged user namespaces or strace, and the gate has no waiver. It runs by hand on a

@@ -433,7 +433,8 @@ their JUnit and results files (spec FR-047).
 ## Filing findings
 
 1. The triage lane reads `findings.json`, sets each finding's severity under FR-036, merges duplicates by crash
-   class, and links each to its source items.
+   class, and links each to its source items. Triage goes into the round's `triage.json`, by class, which the
+   report reads and never writes; `findings.json` is generated, and the report refuses one edited by hand.
 2. The review lane, of another model family, checks each finding: that its retained evidence shows the failure (a
    replay that passes doesn't discard it; spec, edge cases), that
    its severity follows FR-036, and that it isn't a harness fault. It writes its verdict into the draft.
@@ -442,8 +443,8 @@ their JUnit and results files (spec FR-047).
    When the round isn't clean, the bead takes the labels `release:0.3.0` and `rc.N+1` and the next candidate's cut
    bead as its parent. When the round is clean, an accepted P2 or P3 goes to the release backlog without the
    `release:0.3.0` label (FR-038). A harness fault becomes a bead on the harness instead, labelled the same way.
-4. The lead writes each bead id back into the round report. A P2 that the owner accepts carries the owner's words
-   and date there (FR-040).
+4. The lead writes each bead id into the round's `triage.json` and reruns the report. A P2 that the owner accepts
+   carries the owner's words and date in the round report (FR-040).
 5. Each fix lands with its regression test (FR-039): the corpus file for a fuzz finding, a case for an eval finding.
    The review of each fix comes from another model family than its author.
 
@@ -456,9 +457,11 @@ For each candidate N from 10 on:
    lead freezes the budgets and memory caps from it with 30% headroom under the 24-hour deadline, and samples F1's
    tools weighted by risk when they don't fit (spec FR-028). Before each tag, the lead merges
    `docs/phases/rcN-eval-fuzz.md` with the round's plan: the harness commit, the frozen budgets and the open
-   findings it re-checks. The lead adds candidate N to `tools/release/release-gate.toml` with that summary and the
-   acceptance `acceptance-eval-smoke`, the one `TRUSTED_COMMANDS` entry (`tools/release/release_gate/gate.py`) that
-   every candidate from rc.10 on reuses. The host check of R12 runs. The cut bead depends on the beads that
+   findings it re-checks. Beside it, `docs/phases/rcN-eval-fuzz.plan.json` freezes the simple cases, the fuzz
+   cases and each fuzz cell's budget; the round reads both from the tag's tree and reconciles every result with
+   them. The lead adds candidate N to `tools/release/release-gate.toml` with that summary and the acceptance
+   `acceptance-eval-smoke`, the one `TRUSTED_COMMANDS` entry (`tools/release/release_gate/gate.py`) that every
+   candidate from rc.10 on reuses. The host check of R12 runs. The cut bead depends on the beads that
    ship every capability of the [release scope](spec.md#release-scope). The release PR merges and release-please
    tags `rc/v0.3.0-rc.N`, as `docs/release/candidates.md` says.
 2. **Run round N.** The lanes run [How a round runs](#how-a-round-runs) against the published prerelease.

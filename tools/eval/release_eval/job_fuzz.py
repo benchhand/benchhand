@@ -51,6 +51,7 @@ from release_eval.oracles import (
     no_crash,
     tree_snapshot,
 )
+from release_eval.results import bound_document
 from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
 
 JOB_HOST = Path(__file__).with_name("job_host.py")
@@ -567,9 +568,10 @@ def host_results(
 
 
 def record_flag(round_dir: Path, target: str, flags_on: bool) -> Path:
-    """Record in the round's folder that ``target`` ran with ``jobs-start`` on, or not (R11)."""
+    """Record in the round's folder that ``target`` ran with ``jobs-start`` on, or not, with the manifest's digest:
+    the report counts a planned flag as turned on only from this observation (R11)."""
     path = round_dir / f"{target.lower()}-flags.json"
-    path.write_text(json.dumps({JOBS_START: "on" if flags_on else "off"}) + "\n", encoding="utf-8")
+    path.write_text(bound_document(os.environ, {JOBS_START: "on" if flags_on else "off"}), encoding="utf-8")
     return path
 
 

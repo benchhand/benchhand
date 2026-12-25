@@ -462,7 +462,8 @@ def test_the_documented_relative_invocation_runs_from_the_caller_s_folder(
     bin_folder, _ = fake_tools(tmp_path / "tools", {"launch": ["inspect"], "resume": []})
     round_folder = tmp_path / ".git" / "agent-scratch" / "eval" / "rc10"
     round_folder.mkdir(parents=True)
-    (round_folder / "manifest.json").write_text('{"round": "rc10"}\n', encoding="utf-8")
+    benchhand = (tmp_path / "tools" / "bin" / "benchhand").resolve()
+    (round_folder / "manifest.json").write_text(json.dumps({"round": "rc10", "benchhand": str(benchhand)}))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", harness_environ(bin_folder)["PATH"])
     argv = ["agents", ".git/agent-scratch/eval/rc10/manifest.json", "--benchhand", "tools/bin/benchhand"]

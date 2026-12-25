@@ -64,6 +64,16 @@ jobs:
         with:
           version: 3.55.0
           repo-token: ${{ github.token }}
+      # Go builds the compile tool that the fuzz corpus replay's F5 valid seed and the `rules compile` CLI tests need
+      # (acceptance-eval-smoke). The runner image's own Go is not the toolchain pinned in mise.toml. Same step as the
+      # smoke job of release-candidate.yml; `cache: false` keeps the job read-only.
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        env:
+          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
+        with:
+          version: 2026.12.7
+          install_args: go
+          cache: false
       - run: uv sync --all-packages --locked
       # A release call passes its tag; the pull request run has none, so the gate checks every configured
       # candidate and lists a phase summary that is still to be written instead of failing on it.

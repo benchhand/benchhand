@@ -46,6 +46,7 @@ def f05_replay(
     )
 
 
+@pytest.mark.eval_smoke
 def test_every_target_s_corpus_replays_before_any_generation(
     request: pytest.FixtureRequest,
     debug_worker: DebugWorker,
