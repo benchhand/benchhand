@@ -183,8 +183,10 @@ def real_freecadcmd() -> Path | None:
 
 
 FREECADCMD = real_freecadcmd()
+# One xdist group: the module's `lamp` fixture builds the lamp once, on one worker (`task test-wheel`).
 pytestmark = [
     pytest.mark.wheel,
+    pytest.mark.xdist_group("acceptance-document"),
     pytest.mark.skipif(FREECADCMD is None, reason="needs FreeCAD 1.1.4's freecadcmd"),
     pytest.mark.skipif(UV is None, reason="needs uv"),
 ]

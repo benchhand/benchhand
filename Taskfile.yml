@@ -713,11 +713,16 @@ tasks:
     cmds:
       - uv run pytest -p no:xdist --timeout=0 -m bench packages
 
-  # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
+  # The tests that build a wheel and install it in a fresh venv
+  # (docs/testing.md), four workers at a time. Each test builds into its own
+  # tmp_path; a module whose module-scoped fixture builds the wheels once
+  # carries an `xdist_group`, so `--dist loadgroup` keeps it on one worker.
+  # `--durations=25` names the slow tests that the wheels job's
+  # timeout-minutes is sized from.
   test-wheel:
-    desc: The tests that build a wheel and install it in a fresh venv.
+    desc: Tests that build a wheel and install it in a fresh venv, 4 at once.
     cmds:
-      - uv run pytest --timeout=0 -m wheel
+      - uv run pytest --timeout=0 -m wheel -n 4 --dist loadgroup --durations=25
 
   # The conformance kit's provider half against every built-in provider (each manifest under
   # benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo
