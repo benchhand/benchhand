@@ -91,6 +91,9 @@ KERNEL_DEFINITIONS = (
     "KernelJointSweepInput",
     "KernelSweepJoint",
     "KernelSweepFit",
+    "KernelToolReachInput",
+    "KernelReach",
+    "KernelReachEnvelopeFile",
     "KernelMountDistanceInput",
     "KernelMountPoint",
     "KernelStepQueryInput",
@@ -114,6 +117,15 @@ KERNEL_DEFINITIONS = (
     "KernelSweepBoundary",
     "KernelSweepUnknown",
     "KernelSweepFixed",
+    "KernelToolReachOutput",
+    "KernelReachRun",
+    "KernelReachWalk",
+    "KernelReachInterval",
+    "KernelReachClearInterval",
+    "KernelReachPass",
+    "KernelReachFail",
+    "KernelReachUnbounded",
+    "KernelReachBudget",
     "KernelMountDistanceOutput",
     "KernelMountMeasure",
     "KernelMountSide",
@@ -136,6 +148,7 @@ OPERATION_INPUTS = {
     "inspect": "KernelInspectPartsInput",
     "wall_thickness": "KernelWallThicknessInput",
     "joint_sweep": "KernelJointSweepInput",
+    "tool_reach": "KernelToolReachInput",
     "mount_distance": "KernelMountDistanceInput",
     "step_query": "KernelStepQueryInput",
     "diff": "KernelDiffInput",
@@ -148,6 +161,7 @@ VERSION_OPERATIONS = (
     "KernelInterferenceInput",
     "KernelWallThicknessInput",
     "KernelJointSweepInput",
+    "KernelToolReachInput",
     "KernelMountDistanceInput",
 )
 OUTPUTS = (
@@ -161,6 +175,7 @@ OUTPUTS = (
     "KernelInspectPartsOutput",
     "KernelWallThicknessOutput",
     "KernelJointSweepOutput",
+    "KernelToolReachOutput",
     "KernelMountDistanceOutput",
     "KernelStepQueryOutput",
     "KernelDiffOutput",
@@ -1906,3 +1921,71 @@ def test_build_jobs_no_surface_view_holds_or_dispatches_a_child_descriptor(
     for name in CHILD_TOOLS:
         result = chain.call(name, json.dumps(_child(CHILD_TOOLS[name].rpartition("/")[2])).encode(), where)
         assert [finding.code for finding in result.findings] == ["chain.dispatch.unknown_tool"], name
+
+
+# ---- tool_reach: a pass carries its evidence ------------------------------------------------------------
+
+
+def _reach_pass_mutations() -> dict[str, dict[str, Any]]:
+    """The 50 mm pass example as a `kernel/inspect` output, and each mutation that claims travel without the
+    evidence for it."""
+    valid = _example("KernelToolReachOutput")
+
+    def changed(edit: Any) -> dict[str, Any]:
+        copied = copy.deepcopy(valid)
+        edit(copied["values"], copied["values"]["reaches"][0] if copied["values"]["reaches"] else None)
+        return copied
+
+    return {
+        "the example": valid,
+        "no reach": changed(lambda values, _: values.update(reaches=[])),
+        "no sample": changed(lambda _, subject: subject.update(samples=0)),
+        "one sample": changed(lambda _, subject: subject.update(samples=1)),
+        "no interval": changed(lambda _, subject: subject.update(intervals=[])),
+        "no travel": changed(lambda _, subject: subject.update(measured=0.0)),
+        "an unbounded interval": changed(
+            lambda _, subject: subject["intervals"][0].update(status="unbounded", obstacles=["bracket"])
+        ),
+        "a collision interval": changed(
+            lambda _, subject: subject["intervals"][0].update(status="collision", obstacles=["bracket"])
+        ),
+        "a clear interval with an obstacle": changed(
+            lambda _, subject: subject["intervals"][0].update(obstacles=["bracket"])
+        ),
+        "a clear interval with an omitted obstacle": changed(
+            lambda _, subject: subject["intervals"][0].update(obstacles_omitted=1)
+        ),
+        "a clear interval of zero travel": changed(lambda _, subject: subject["intervals"][0].update(to=0.0)),
+        "a clear interval that starts past 0": changed(
+            lambda _, subject: subject["intervals"][0].update(**{"from": 10.0})
+        ),
+        "two clear intervals": changed(
+            lambda _, subject: subject.update(
+                intervals=[
+                    {"from": 0.0, "to": 25.0, "status": "clear", "obstacles": []},
+                    {"from": 25.0, "to": 50.0, "status": "clear", "obstacles": []},
+                ]
+            )
+        ),
+    }
+
+
+def test_a_tool_reach_pass_without_its_evidence_is_refused() -> None:
+    """A pass needs a reach, two samples at least, positive travel and exactly one interval, clear of every obstacle
+    from 0 to a travel above 0: each mutation of the example that lacks one is refused, and the example itself is
+    accepted."""
+    cases = _reach_pass_mutations()
+    assert {name: bool(violations(_def("KernelInspectOutput"), each)) for name, each in cases.items()} == {
+        name: name != "the example" for name in cases
+    }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_validator_refuses_a_tool_reach_pass_without_its_evidence() -> None:
+    cases = _reach_pass_mutations()
+    verdicts = ajv_verdicts(
+        VALIDATORS / "provider/protocol.validate.js",
+        list(cases.values()),
+        export="validateKernelInspectOutput",
+    )
+    assert dict(zip(cases, verdicts, strict=True)) == {name: name == "the example" for name in cases}

@@ -1,6 +1,15 @@
 ...@../../classes
 direction: right
 
+"provider_protocol__ProgressParams": {
+  class: owned
+  label: "ProgressParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+  "fraction": "number"
+  "message": "string"
+  "stage": "string"
+}
 "provider_protocol__LogParams": {
   class: owned
   label: "LogParams  «type»"
@@ -59,10 +68,20 @@ direction: right
   "eMpa": "number" { constraint: "req" }
   "nu": "number" { constraint: "req" }
 }
+"provider_protocol__KernelReachInterval": {
+  class: owned
+  label: "KernelReachInterval  «type»"
+  shape: sql_table
+  "from": "number" { constraint: "req" }
+  "to": "number" { constraint: "req" }
+  "status": "KernelReachIntervalStatus = clear|unbounded|collision" { constraint: "req" }
+  "obstacles": "KernelInstancePath[0..5000]" { constraint: "req" }
+  "obstacles_omitted": "integer"
+}
 "stub__provider_protocol__KernelSweepFit": {
   class: stub
   label: "KernelSweepFit"
-  link: "./kernelsweepfit.svg"
+  link: "./solvermeshoutput.svg"
 }
 
 "provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }

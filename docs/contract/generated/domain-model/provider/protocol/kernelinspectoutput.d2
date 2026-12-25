@@ -88,13 +88,14 @@ direction: right
     "code": "KernelRefusalCode = kernel.query_invalid|kernel.input_missi…" { constraint: "req" }
     "message": "KernelText" { constraint: "req" }
   }
-}
-"provider_protocol__KernelIdentity": {
-  class: owned
-  label: "KernelIdentity  «type»"
-  shape: sql_table
-  "name": "KernelName = cadquery|build123d" { constraint: "req" }
-  "version": "string" { constraint: "req" }
+  "provider_protocol__KernelToolReachOutput": {
+    class: owned
+    label: "KernelToolReachOutput  «type»"
+    shape: sql_table
+    "operation": "const tool_reach" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
 }
 "stub__model_diff__DiffRow": {
   class: stub
@@ -105,6 +106,11 @@ direction: right
   class: stub
   label: "KernelDrawSheetOutput"
   link: "./kerneldrawsheetoutput.svg"
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./kernelbuildoutput.svg"
 }
 "stub__provider_protocol__KernelInspectPartsOutput": {
   class: stub
@@ -124,7 +130,7 @@ direction: right
 "stub__provider_protocol__KernelMassPropsOutput": {
   class: stub
   label: "KernelMassPropsOutput"
-  link: "./kernelmasspropsoutput.svg"
+  link: "./hookresultbase.svg"
 }
 "stub__provider_protocol__KernelMountDistanceOutput": {
   class: stub
@@ -135,6 +141,11 @@ direction: right
   class: stub
   label: "KernelStepQueryOutput"
   link: "./kernelstepqueryoutput.svg"
+}
+"stub__provider_protocol__KernelToolReachOutput__values": {
+  class: stub
+  label: "KernelToolReachOutput.values"
+  link: "./kerneltoolreachoutput-values.svg"
 }
 
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
@@ -149,14 +160,17 @@ direction: right
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelDrawSheetOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelMountDistanceOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelToolReachOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput__values": "values [1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput__values": "values [1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput__values"."parts" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessPart": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput__values": "values [1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."rows" -> "stub__model_diff__DiffRow": "rows [1..10000]" { class: association }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput"."invalid" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput__invalid": "invalid [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelToolReachOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelToolReachOutput"."values" -> "stub__provider_protocol__KernelToolReachOutput__values": "values [1]" { class: composition }
