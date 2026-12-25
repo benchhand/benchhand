@@ -1562,7 +1562,7 @@ export interface KernelInspectPartsInput {
   parts?: KernelPartNumber[];
 }
 /**
- * The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters
+ * The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters besides the orientation the horizontal skins are listed in
  */
 export interface KernelWallThicknessInput {
   operation: "wall_thickness";
@@ -1577,6 +1577,14 @@ export interface KernelWallThicknessInput {
    * @maxItems 5000
    */
   parts?: KernelPartNumber[];
+  rotation?: ProjectRotation1;
+}
+/**
+ * The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid`
+ */
+export interface ProjectRotation1 {
+  axis: ProjectVec3;
+  deg: number;
 }
 /**
  * The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)
@@ -2346,11 +2354,22 @@ export interface KernelWallThicknessOutput {
   };
 }
 /**
- * One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+ * One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it. `skins` lists the part's horizontal skins, which a consumer may fail by their exact thickness, but a skin is no bound on the walls around it, so `sampled_min_mm` stays the wall's figure over every ray, a skin's own too. `unskinned_min_mm` and `rays_outside_skins` are information only, and no consumer may give a wall credit on them
  */
 export interface KernelWallThicknessPart {
   pn: KernelPartNumber;
   status: KernelWallThicknessStatus;
+  /**
+   * The horizontal skins of a sampled part, thinnest first: at most 1,000, so a pair that isn't listed is thicker than each that is. Absent when the part isn't sampled, or has more than 400 horizontal planar faces, which the provider doesn't pair; absence lists nothing, and no consumer may read it as a part with no skin
+   *
+   * @maxItems 1000
+   */
+  skins?: KernelWallSkin[];
+  /**
+   * With `skins`: the shortest ray of the sample that doesn't run from one face of a listed skin to its other face, the first face it leaves the material through. Absent when every ray that hit runs so. A ray is never set apart by its length: one inside a skin's region, or a skin's own ray of a pair that isn't listed, is counted here
+   */
+  unskinned_min_mm?: number;
+  rays_outside_skins?: KernelWallRaysOutside;
   sampled_min_mm?: number;
   /**
    * @minItems 3
@@ -2359,6 +2378,27 @@ export interface KernelWallThicknessPart {
   at?: [number, number, number];
   samples: number;
   coverage: number;
+}
+/**
+ * One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample, and never rounded up: the float nearest the exact difference of the two heights, or the next one down when that is above it. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair
+ */
+export interface KernelWallSkin {
+  lower_face: number;
+  upper_face: number;
+  thickness_mm: number;
+}
+/**
+ * With `skins`: the rays of the sample, besides each listed skin's own, that lie in no listed skin. The provider gives it with every `skins`; a consumer that finds `skins` without it sets no ray apart and judges every ray as a wall
+ */
+export interface KernelWallRaysOutside {
+  /**
+   * The rays that run more across than up or down, as through a wall
+   */
+  across: number;
+  /**
+   * The rays that run at least as much up or down as across, as through a curved or sloped skin
+   */
+  up: number;
 }
 /**
  * What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps)
@@ -4106,6 +4146,19 @@ export interface KernelReachBudget {
   intervals: KernelReachInterval[];
   status: "unknown";
   reason: "reach.budget_exceeded";
+}
+/**
+ * The rays of a sampled part, besides each listed skin's own, that lie in no listed skin of their solid, counted by their direction in the orientation the request names. A ray lies in a skin when both its ends are between the skin's two planes and over the region its two faces share in x and y, to 1e-6 mm, and it is at least as long as the skin is thick, so the skin is the thinner way across there: a ray across a plate lies in the plate's skin, and one across an upright wall lies in none
+ */
+export interface KernelWallRaysOutside1 {
+  /**
+   * The rays that run more across than up or down, as through a wall
+   */
+  across: number;
+  /**
+   * The rays that run at least as much up or down as across, as through a curved or sloped skin
+   */
+  up: number;
 }
 /**
  * What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one

@@ -40,30 +40,29 @@ direction: right
     "perimeter_mm": "number" { constraint: "req" }
     "svg": "KernelAbsPath"
   }
-  "provider_protocol__KernelWallThicknessOutput": {
+  "provider_protocol__KernelMassPropsOutput": {
     class: owned
-    label: "KernelWallThicknessOutput  «type»"
+    label: "KernelMassPropsOutput  «type»"
     shape: sql_table
-    "operation": "const wall_thickness" { constraint: "req" }
+    "operation": "const mass_props" { constraint: "req" }
     "kernel": "KernelIdentity" { constraint: "req" }
     "values": "object" { constraint: "req" }
   }
-  "provider_protocol__KernelWallThicknessOutput__values": {
+  "provider_protocol__KernelMassPropsOutput__values": {
     class: owned
-    label: "KernelWallThicknessOutput.values  «type»"
+    label: "KernelMassPropsOutput.values  «type»"
     shape: sql_table
-    "parts": "KernelWallThicknessPart[0..5000]" { constraint: "req" }
+    "parts": "object[0..5000]" { constraint: "req" }
   }
-  "provider_protocol__KernelWallThicknessPart": {
+  "provider_protocol__KernelMassPropsOutput__values__parts": {
     class: owned
-    label: "KernelWallThicknessPart  «type»"
+    label: "KernelMassPropsOutput.values.parts  «type»"
     shape: sql_table
     "pn": "KernelPartNumber" { constraint: "req" }
-    "status": "KernelWallThicknessStatus = sampled|indeterminate" { constraint: "req" }
-    "sampled_min_mm": "number"
-    "at": "number[3]"
-    "samples": "integer" { constraint: "req" }
-    "coverage": "number" { constraint: "req" }
+    "volume_mm3": "number" { constraint: "req" }
+    "mass_g": "number"
+    "centre_mm": "number[3]" { constraint: "req" }
+    "inertia_g_mm2": "number[6]"
   }
   "provider_protocol__KernelDiffOutput": {
     class: owned
@@ -127,11 +126,6 @@ direction: right
   label: "KernelJointSweepOutput"
   link: "./kerneljointsweepoutput.svg"
 }
-"stub__provider_protocol__KernelMassPropsOutput": {
-  class: stub
-  label: "KernelMassPropsOutput"
-  link: "./hookresultbase.svg"
-}
 "stub__provider_protocol__KernelMountDistanceOutput": {
   class: stub
   label: "KernelMountDistanceOutput"
@@ -147,13 +141,18 @@ direction: right
   label: "KernelToolReachOutput.values"
   link: "./kerneltoolreachoutput-values.svg"
 }
+"stub__provider_protocol__KernelWallThicknessOutput": {
+  class: stub
+  label: "KernelWallThicknessOutput"
+  link: "./kernelwallthicknessoutput.svg"
+}
 
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
-"stub__provider_protocol__KernelMassPropsOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMassPropsOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelInterferenceOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelInspectPartsOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
+"stub__provider_protocol__KernelWallThicknessOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelJointSweepOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "stub__provider_protocol__KernelStepQueryOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelInspectOutput": { class: inheritance }
@@ -165,9 +164,9 @@ direction: right
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMeasureOutput__values": "values [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelSectionOutput__values": "values [1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput__values"."parts" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessPart": "parts [0..5000]" { class: composition }
-"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelWallThicknessOutput__values": "values [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelDiffOutput"."rows" -> "stub__model_diff__DiffRow": "rows [1..10000]" { class: association }
 "aggregate__provider_protocol__KernelInspectOutput"."provider_protocol__KernelQueryInvalidOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }

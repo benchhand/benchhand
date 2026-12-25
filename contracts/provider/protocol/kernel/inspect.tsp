@@ -9,6 +9,7 @@ import "../../../model/diff.tsp";
 import "../../../drawing/annotations.tsp";
 import "../../../drawing/sheet.tsp";
 import "../../../project/drawing.tsp";
+import "../../../project/shared.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -146,11 +147,14 @@ model KernelInspectPartsInput {
   parts?: KernelPartNumbers;
 }
 
-/** The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters */
+/** The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters besides the orientation the horizontal skins are listed in */
 model KernelWallThicknessInput {
   operation: "wall_thickness";
   ...KernelVersionGeometry;
   parts?: KernelPartNumbers;
+
+  /** The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid` */
+  rotation?: Project.Shared.ProjectRotation;
 }
 
 /** The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037) */
@@ -564,7 +568,7 @@ union KernelWallThicknessStatus {
   "indeterminate",
 }
 
-/** One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it */
+/** One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it. `skins` lists the part's horizontal skins, which a consumer may fail by their exact thickness, but a skin is no bound on the walls around it, so `sampled_min_mm` stays the wall's figure over every ray, a skin's own too. `unskinned_min_mm` and `rays_outside_skins` are information only, and no consumer may give a wall credit on them */
 @extension(
   "if",
   #{ properties: #{ status: #{ `enum`: #["sampled"] } }, required: #["status"] }
@@ -584,6 +588,17 @@ model KernelWallThicknessPart {
   pn: KernelPartNumber;
   status: KernelWallThicknessStatus;
 
+  /** The horizontal skins of a sampled part, thinnest first: at most 1,000, so a pair that isn't listed is thicker than each that is. Absent when the part isn't sampled, or has more than 400 horizontal planar faces, which the provider doesn't pair; absence lists nothing, and no consumer may read it as a part with no skin */
+  @maxItems(1000)
+  skins?: KernelWallSkin[];
+
+  /** With `skins`: the shortest ray of the sample that doesn't run from one face of a listed skin to its other face, the first face it leaves the material through. Absent when every ray that hit runs so. A ray is never set apart by its length: one inside a skin's region, or a skin's own ray of a pair that isn't listed, is counted here */
+  @minValue(0)
+  unskinned_min_mm?: float64;
+
+  /** With `skins`: the rays of the sample, besides each listed skin's own, that lie in no listed skin. The provider gives it with every `skins`; a consumer that finds `skins` without it sets no ray apart and judges every ray as a wall */
+  rays_outside_skins?: KernelWallRaysOutside;
+
   @minValue(0)
   sampled_min_mm?: float64;
 
@@ -597,6 +612,29 @@ model KernelWallThicknessPart {
   @minValue(0)
   @maxValue(1)
   coverage: float64;
+}
+
+/** One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample, and never rounded up: the float nearest the exact difference of the two heights, or the next one down when that is above it. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair */
+model KernelWallSkin {
+  @minValue(0)
+  lower_face: integer;
+
+  @minValue(0)
+  upper_face: integer;
+
+  @minValueExclusive(0)
+  thickness_mm: float64;
+}
+
+/** The rays of a sampled part, besides each listed skin's own, that lie in no listed skin of their solid, counted by their direction in the orientation the request names. A ray lies in a skin when both its ends are between the skin's two planes and over the region its two faces share in x and y, to 1e-6 mm, and it is at least as long as the skin is thick, so the skin is the thinner way across there: a ray across a plate lies in the plate's skin, and one across an upright wall lies in none */
+model KernelWallRaysOutside {
+  /** The rays that run more across than up or down, as through a wall */
+  @minValue(0)
+  across: integer;
+
+  /** The rays that run at least as much up or down as across, as through a curved or sloped skin */
+  @minValue(0)
+  up: integer;
 }
 
 model KernelWallThicknessOutput {
@@ -1860,6 +1898,25 @@ model KernelQueryInvalidOutput {
     coverage: 1.0,
   }
 );
+
+@@example(KernelWallSkin, #{ lower_face: 2, upper_face: 3, thickness_mm: 0.6 });
+
+@@example(
+  KernelWallThicknessPart,
+  #{
+    pn: "LMP-0005",
+    status: "sampled",
+    sampled_min_mm: 0.6,
+    at: #[10.0, 10.0, 0.0],
+    samples: 150,
+    coverage: 1.0,
+    skins: #[#{ lower_face: 4, upper_face: 5, thickness_mm: 0.6 }],
+    unskinned_min_mm: 20.0,
+    rays_outside_skins: #{ across: 0, up: 0 },
+  }
+);
+
+@@example(KernelWallRaysOutside, #{ across: 0, up: 0 });
 
 @@example(
   KernelWallThicknessPart,

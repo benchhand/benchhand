@@ -1,0 +1,124 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__DynamicsHoldOutput": {
+  class: aggregate
+  label: "DynamicsHoldOutput"
+  "provider_protocol__DynamicsHoldOutput": {
+    class: owned
+    label: "DynamicsHoldOutput  «type»"
+    shape: sql_table
+    "case": "KernelSlug" { constraint: "req" }
+    "drift": "DynamicsDrift[1..64]" { constraint: "req" }
+  }
+  "provider_protocol__DynamicsDrift": {
+    class: owned
+    label: "DynamicsDrift  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+    "value": "number" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__CliRunParams": {
+  class: aggregate
+  label: "CliRunParams"
+  "provider_protocol__CliRunInput": {
+    class: owned
+    label: "CliRunInput  «type»"
+    shape: sql_table
+    "command": "CliCommandName" { constraint: "req" }
+    "args": "string[]" { constraint: "req" }
+  }
+  "provider_protocol__CliRunParams": {
+    class: owned
+    label: "CliRunParams  «type»"
+    shape: sql_table
+    "projectRoot": "AbsPath" { constraint: "req" }
+    "outDir": "AbsPath" { constraint: "req" }
+    "input": "CliRunInput" { constraint: "req" }
+  }
+}
+"provider_protocol__HookParamsBase": {
+  class: owned
+  label: "HookParamsBase  «type»"
+  shape: sql_table
+  "projectRoot": "AbsPath" { constraint: "req" }
+  "outDir": "AbsPath" { constraint: "req" }
+  "input": "object" { constraint: "req" }
+}
+"provider_protocol__CancelParams": {
+  class: owned
+  label: "CancelParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+}
+"provider_protocol__ProgressParams": {
+  class: owned
+  label: "ProgressParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+  "fraction": "number"
+  "message": "string"
+  "stage": "string"
+}
+"provider_protocol__LogParams": {
+  class: owned
+  label: "LogParams  «type»"
+  shape: sql_table
+  "level": "enum debug|info|warning|error" { constraint: "req" }
+  "message": "string" { constraint: "req" }
+  "data": "any"
+}
+"provider_protocol__KernelBuildPart": {
+  class: owned
+  label: "KernelBuildPart  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "name": "string"
+  "model": "AbsPath" { constraint: "req" }
+  "modelFrame": "string"
+  "step": "AbsPath" { constraint: "req" }
+  "manufactureStep": "AbsPath"
+}
+"provider_protocol__KernelBuildPartResult": {
+  class: owned
+  label: "KernelBuildPartResult  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "status": "enum pass|fail" { constraint: "req" }
+  "error": "string"
+  "seconds": "number"
+}
+"provider_protocol__KernelSweepRun": {
+  class: owned
+  label: "KernelSweepRun  «type»"
+  shape: sql_table
+  "joint": "KernelSlug" { constraint: "req" }
+  "side": "KernelSweepSide = low|high" { constraint: "req" }
+  "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+  "deflection_mm": "number" { constraint: "req" }
+  "samples": "integer" { constraint: "req" }
+  "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+}
+"provider_protocol__SolverDensityOutput": {
+  class: owned
+  label: "SolverDensityOutput  «type»"
+  shape: sql_table
+  "converged": "boolean" { constraint: "req" }
+  "code": "SolverDensityCode = topopt.not_converged|topopt.no_support|…"
+  "iterations": "integer"
+  "compliance": "number[0..200]"
+  "achievedVolumeFraction": "number"
+  "elements": "integer"
+  "libraryVersion": "string" { constraint: "req" }
+}
+"stub__provider_protocol__KernelSweepFit": {
+  class: stub
+  label: "KernelSweepFit"
+  link: "./solverdensityinput.svg"
+}
+
+"provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsHoldOutput"."drift" -> "aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsDrift": "drift [1..64]" { class: composition }
+"aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }
