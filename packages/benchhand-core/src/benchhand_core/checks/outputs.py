@@ -45,6 +45,7 @@ __all__ = [
     "OUTPUT_MAX_BYTES",
     "OUTPUT_MISSING",
     "OUTPUT_UNPLANNED",
+    "SHARED_ROLES",
     "Measured",
     "PlannedOutput",
     "changed_since",
@@ -76,7 +77,7 @@ _PRODUCT_ROLES = (
 
 # The roles the build plans once for every made part of a process, each such part giving one row (design-v8.7 §6
 # Boundary, C-43).
-_SHARED_ROLES = {"fdm": "print/hints.json"}
+SHARED_ROLES = {"fdm": "print/hints.json"}
 
 
 @dataclass(frozen=True)
@@ -98,7 +99,7 @@ def core_outputs(parts: Parts) -> tuple[PlannedOutput, ...]:
     steps = [PlannedOutput(f"step/{pn}.step", pn) for pn, _ in made]
     shared = [
         PlannedOutput(role, PROJECT, rows)
-        for process, role in _SHARED_ROLES.items()
+        for process, role in SHARED_ROLES.items()
         if (rows := tuple(pn for pn, part in made if part.process == process))
     ]
     return (*steps, *(PlannedOutput(role, PROJECT) for role in _PRODUCT_ROLES), *shared)

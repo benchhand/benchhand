@@ -8,7 +8,9 @@ joint at its authored travel and ``not_applicable`` for each fixed one, and a ``
 destination the request names: a binary STL whose header, or a complete 3MF package (content types, relationships
 and a model with its build item) whose model metadata, says ``<format> of <pn>``. Its bytes are fixed by that text:
 ``api.kernel_support.mesh_bytes`` builds the same files apart from it, so a test compares the published bytes. A
-``mass_props`` works until the host cancels it. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
+``mass_props`` of a tool works until the host cancels it. A build job's process plugins (M3.7e) get a whole answer:
+an ``inspect``, ``wall_thickness`` or ``mass_props`` whose ``outDir`` is in the job's ``process/`` folder measures each
+part it names at ``MEASURED_BOX``, with a sampled wall of ``WALL_MM`` and a mass from the part's density. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
 the part's STEP, whose text is ``STEP of <pn>``, its GLB, features and build record at the request's destinations
 and lists each under its role, except a part whose parameters hold ``fail = true``, which fails with
 ``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). Each build record holds the part's ``parameters`` as they
@@ -61,6 +63,8 @@ KERNEL = {"name": "build123d", "version": "0.13.0"}
 MEASURED_BOX = [0.0, 0.0, 0.0, 10.0, 10.0, 15.0]
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 STALL_SECONDS = 120.0
+WALL_MM = 2.5
+_VOLUME_MM3 = 1500.0
 _CONTENT_TYPES = (
     '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -137,12 +141,34 @@ _SWEEP_COVERAGE = {
 """The coverage of a sweep reply wrong in the way ``WRONG`` names: one the kernel didn't finish."""
 
 
+def _part_values(asked: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each named part's entry of a build's ``inspect``, ``wall_thickness`` or ``mass_props``."""
+    densities = {each["pn"]: each["gPerCm3"] for each in asked.get("densities") or ()}
+    rows = []
+    for pn in asked["parts"]:
+        if asked["operation"] == "inspect":
+            box = {"min": MEASURED_BOX[:3], "max": MEASURED_BOX[3:]}
+            strict = {"status": "pass", "failures": []}
+            row = {"pn": pn, "valid": True, "solids": 1, "strict_boolean": strict, "faces": 6, "bounds_mm": box}
+        elif asked["operation"] == "wall_thickness":
+            row = {"pn": pn, "status": "sampled", "sampled_min_mm": WALL_MM, "at": [0.0, 0.0, 0.0]}
+            row |= {"samples": 120, "coverage": 1.0}
+        else:
+            row = {"pn": pn, "volume_mm3": _VOLUME_MM3, "centre_mm": [5.0, 5.0, 7.5]}
+            if pn in densities:
+                row["mass_g"] = _VOLUME_MM3 * densities[pn] / 1000
+        rows.append(row)
+    return rows
+
+
 @provider.hook("kernel", "inspect")
 def inspect(params: HookParamsBase, ctx: Context) -> HookResultBase:
     assert isinstance(params.input, dict)
-    if (
-        params.input["operation"] == "mass_props"
-    ):  # works until it is cancelled: the host's call budget ends it
+    operation = params.input["operation"]
+    if operation in {"inspect", "wall_thickness", "mass_props"} and "process" in Path(ctx.out_dir).parts:
+        output = {"operation": operation, "kernel": KERNEL, "values": {"parts": _part_values(params.input)}}
+        return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
+    if operation == "mass_props":  # works until it is cancelled: the host's call budget ends it
         ctx.wait_cancelled(STALL_SECONDS)
         ctx.raise_if_cancelled()
     if params.input["operation"] == "joint_sweep":

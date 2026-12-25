@@ -15,7 +15,11 @@ process."""
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
 from collections.abc import Mapping
+from pathlib import Path
+from typing import Final
 
 from benchhand_contracts.models.store.machine_snapshot_schema import (
     MachineFormat,
@@ -27,9 +31,19 @@ from benchhand_contracts.models.store.machine_snapshot_schema import (
 from benchhand_core.machines.resolve import ResolvedMachine
 from benchhand_core.middleware.digest import canonical_json
 
-__all__ = ["SNAPSHOT_DIR", "snapshot", "snapshot_bytes", "snapshot_documents", "snapshot_hashes"]
+__all__ = [
+    "SNAPSHOT_CAP",
+    "SNAPSHOT_DIR",
+    "read_snapshot",
+    "snapshot",
+    "snapshot_bytes",
+    "snapshot_documents",
+    "snapshot_hashes",
+]
 
 SNAPSHOT_DIR = ".benchhand/version/machines"
+SNAPSHOT_CAP: Final = 1 << 20
+"""The most bytes of one snapshot :func:`read_snapshot` reads."""
 FORMATS = {
     "fdm": MachineFormat.benchhand_machine_fdm_1,
     "sheet": MachineFormat.benchhand_machine_sheet_1,
@@ -77,3 +91,26 @@ def snapshot_hashes(machines: Mapping[str, ResolvedMachine]) -> dict[str, str]:
         process: hashlib.sha256(snapshot_bytes(machine)).hexdigest()
         for process, machine in _by_process(machines).items()
     }
+
+
+def read_snapshot(source: Path, process: str) -> MachineSnapshot | None:
+    """The machine snapshot of ``process`` in the version tree ``source``, ``<SNAPSHOT_DIR>/<process>.json``, read
+    once with no link followed; None when there is none. ``ValueError`` for one that isn't a regular file, is past
+    :data:`SNAPSHOT_CAP`, breaks its contract or holds another process's machine."""
+    path = source / SNAPSHOT_DIR / f"{process}.json"
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise ValueError(f"{path.name} isn't a regular file")
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    except FileNotFoundError:
+        return None
+    with os.fdopen(descriptor, "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise ValueError(f"{path.name} isn't a regular file")
+        data = file.read(SNAPSHOT_CAP + 1)
+    if len(data) > SNAPSHOT_CAP:
+        raise ValueError(f"{path.name} is past {SNAPSHOT_CAP} bytes")
+    found = MachineSnapshot.model_validate_json(data)
+    if found.process.value != process:
+        raise ValueError(f"{path.name} holds the machine of {found.process.value}")
+    return found

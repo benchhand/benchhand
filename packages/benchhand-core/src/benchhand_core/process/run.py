@@ -72,13 +72,14 @@ PROCESS_RESULT_UNEXPECTED = "process.result_unexpected"
 PATH_REFUSED = "build.path_refused"
 
 Measure = Callable[[Part, Sequence[MeasureRequest]], PartMeasurements]
-Produce = Callable[[Part, OutputRequest], bytes]
+Produce = Callable[[Part, OutputRequest], bytes | Finding]
 
 
 @dataclass(frozen=True)
 class BuildContext:
     """What the build gives the run: ``measure`` runs a part's requests through the kernel provider, or the provider
-    each names, and gives the results by key; ``produce`` makes the bytes of one output request. ``machines`` holds
+    each names, and gives the results by key; ``produce`` makes the bytes of one output request, or gives the finding
+    that says why it can't, and the role is then left without bytes. ``machines`` holds
     the resolved machine of each process, by process id, one per process per project (ADR-0032 38), and
     ``materials`` each made part's resolved material sub-table, by part number."""
 
@@ -255,8 +256,9 @@ def _refused(role: str, why: str) -> Finding:
     return Finding.model_validate(fields)
 
 
-def _bytes(context: BuildContext, part: Part, request: OutputRequest) -> bytes:
-    """The bytes of one planned output: the plugin's own ``content``, else what the build makes for the request."""
+def _bytes(context: BuildContext, part: Part, request: OutputRequest) -> bytes | Finding:
+    """The bytes of one planned output: the plugin's own ``content``, else what the build makes for the request, or
+    the finding of a request the build couldn't make."""
     return request.content if request.content is not None else context.produce(part, request)
 
 
@@ -329,7 +331,8 @@ def _run_part(plugin: ProcessPlugin, part: Part, into: _Run) -> None:
             into.unplanned.append(output)
             continue
         pending.discard(request.role)
-        refused = _write(into.root, request.role, _bytes(context, part, request))
+        data = _bytes(context, part, request)
+        refused = data if isinstance(data, Finding) else _write(into.root, request.role, data)
         if refused is not None:
             into.findings.append(refused)
             continue

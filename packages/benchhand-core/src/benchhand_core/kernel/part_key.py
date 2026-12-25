@@ -67,13 +67,12 @@ from typing import Any, Final
 
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import KernelPartRequest
-from benchhand_contracts.models.store.machine_snapshot_schema import MachineSnapshot
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
 from benchhand_core.checks.outputs import PlannedOutput
 from benchhand_core.kernel.keys import Runtime, eligible
-from benchhand_core.machines.snapshot import SNAPSHOT_DIR
+from benchhand_core.machines.snapshot import read_snapshot
 from benchhand_core.middleware.digest import canonical_sha256, file_sha256
 from benchhand_core.process.plugin import ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
@@ -124,8 +123,6 @@ CONSUMED_PART_FIELDS: Final = (
     "load_case",
 )
 """The ``part.toml`` fields a kernel result reads, besides the part's own process hints."""
-SNAPSHOT_CAP: Final = 1 << 20
-"""The most bytes of a machine snapshot read: 1 MiB; a larger one gives the part no key."""
 
 
 class _NoKey(Exception):
@@ -385,23 +382,7 @@ def _material(source: Path, part: PartFile, plugin: ProcessPlugin | None) -> dic
 
 
 def _machine(source: Path, process: str | None) -> dict[str, Any] | None:
-    """The field values of the version's machine snapshot for ``process``, or None when it has none."""
-    if process is None:
-        return None
-    path = source / SNAPSHOT_DIR / f"{process}.json"
-    try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            raise _NoKey(path.name)
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
-    except FileNotFoundError:
-        return None
-    with os.fdopen(descriptor, "rb") as file:
-        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-            raise _NoKey(path.name)
-        data = file.read(SNAPSHOT_CAP + 1)
-    if len(data) > SNAPSHOT_CAP:
-        raise _NoKey(path.name)
-    snapshot = MachineSnapshot.model_validate_json(data)
-    if snapshot.process.value != process:
-        raise _NoKey(path.name)
-    return snapshot.model_dump(mode="json", by_alias=True, exclude_none=True)["machine"]
+    """The field values of the version's machine snapshot for ``process``, or None when it has none. ``ValueError``
+    for a snapshot :func:`~benchhand_core.machines.snapshot.read_snapshot` refuses."""
+    snapshot = None if process is None else read_snapshot(source, process)
+    return None if snapshot is None else snapshot.model_dump(mode="json", by_alias=True, exclude_none=True)["machine"]

@@ -167,7 +167,6 @@ from benchhand_core.checks.outputs import (
     Measured,
     PlannedOutput,
     changed_since,
-    core_outputs,
     measure,
     outputs_present,
 )
@@ -227,6 +226,15 @@ from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
+from benchhand_core.kernel.process_stage import (
+    Processes,
+    ProcessRun,
+    StageInputs,
+    publish_hints,
+    resolved_machines,
+    resolved_materials,
+    run_stage,
+)
 from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
@@ -244,6 +252,8 @@ from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.kernel.sweep_stage import SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.process.run import DispatchPlan, planned_outputs
 from benchhand_core.project.assembly import ASSEMBLY_FILE, assembly_sources, is_assembly_file
 from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, load_project
 from benchhand_core.project.faults import fault_point
@@ -380,6 +390,10 @@ class _Rows:
     document_error: Finding | None = None
     """The error of a ``cad-app/document-export`` request that was sent and whose reply isn't credited, or of the
     document published since changed: either fails the build."""
+    checks: CheckRegistry = field(default_factory=CheckRegistry)
+    """The check registry the expected set is made from: the core's, and each process plugin's the build runs."""
+    process: ProcessRun = field(default_factory=ProcessRun)
+    """What the process plugins gave, once they ran (:mod:`~benchhand_core.kernel.process_stage`)."""
 
     @property
     def document_credited(self) -> bool:
@@ -460,8 +474,10 @@ class BuildCall:
     """What one build job builds: the saved ``version``, the job's id ``job_id``, which names its job directory and
     which the payload names, the ``parts`` asked in their order, None for every part, the ``kernel`` the request
     names, ``cancelled``, which the job asks between stages, ``settle``, the job's commit gate, asked just
-    before the receipt: False when a cancel was accepted first, and ``document``, the FreeCAD document's exporter:
-    with none, the build plans no document."""
+    before the receipt: False when a cancel was accepted first, ``document``, the FreeCAD document's exporter:
+    with none, the build plans no document, and ``processes``, the process plugins and the kernel that measures
+    their parts: with none, no plugin runs and a made part's process pair is ``unknown`` with
+    ``process.unsupported``."""
 
     version: str
     job_id: str
@@ -470,6 +486,7 @@ class BuildCall:
     kernel: KernelName | None = None
     settle: Callable[[], bool] = lambda: True
     document: DocumentExport | None = None
+    processes: Processes | None = None
 
 
 def build_version(
@@ -502,10 +519,13 @@ def build_version(
         record=PlanRecord(pinned.settings, pinned.parts),
     )  # each stage as it is sent, from the record read once: the staged source isn't read for it again
     record, flow, interfaces = _record(pinned)
-    plan = core_outputs(record.parts)  # every output is planned before any stage is sent
+    registry = call.processes.registry if call.processes is not None else ProcessRegistry()
+    materials = resolved_materials(registry, record.parts, _materials_of(pinned))
+    plan = planned_outputs(registry, record.parts)  # every output is planned before any stage is sent
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     sources = _assembly_bytes(job, bound)
     built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings))
+    built.checks = registry.check_registry(materials)
     keyed = None if solver is None else _solver_key(solver, keys, job, record)
     keyed_solver = None
     if keyed is not None:
@@ -525,6 +545,10 @@ def build_version(
             built.stop((each.pn for each in stage.parts if each.pn not in built.rows), "not_run")
             continue
         _run_stage(kernel, name, stage, built)
+    if call.processes is not None:
+        kernels = {each.pn: name for name, stage in planned.stages.items() for each in stage.parts}
+        dispatch = DispatchPlan(expected_set(built.checks, record, flow), plan)
+        _processes(call, built, (record, dispatch), (kernels, materials))
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
     if solver is not None:
@@ -533,6 +557,60 @@ def build_version(
         _document(call.document, built, call)
     _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
     return _finish(call, built, (expected, plan, swept), (record, order))
+
+
+def _materials_of(pinned: LoadedProject) -> Mapping[str, Any]:
+    return pinned.materials.model.root if pinned.materials.model is not None else {}
+
+
+def _processes(
+    call: BuildCall,
+    built: _Rows,
+    planned: tuple[Record, DispatchPlan],
+    resolved: tuple[Mapping[str, KernelName], Mapping[str, Any]],
+) -> None:
+    """Run the process plugins (:mod:`~benchhand_core.kernel.process_stage`) over each made part its kernel built in
+    this build, from the record the build pinned, the machines of the version's snapshot and the resolved materials
+    the expected set was made from, then publish ``print/hints.json``. A cancel first runs none."""
+    processes = call.processes
+    assert processes is not None  # the caller runs the plugins only when the call gives them
+    record, plan = planned
+    kernels, materials = resolved
+    machines, unread = resolved_machines(processes.registry, built.job.source)
+    built.findings.extend(unread)
+    ran = sorted(
+        pn
+        for pn, row in built.parts.items()
+        if row["source"] == "built" and pn in built.geometry and pn in kernels and pn in built.made
+    )
+    given = StageInputs(
+        {pn: (kernels[pn], built.geometry[pn]) for pn in ran},
+        _densities(record, _materials_of(built.pinned), ran),
+        materials,
+        machines,
+    )
+    if not built.cancelled() and ran:
+        built.process = run_stage(processes, built.job, {pn: record.parts[pn] for pn in ran}, plan, given)
+        built.producers.update(built.process.producers)
+        built.findings.extend(built.process.findings)
+    if call.parts is None:  # the hints describe the whole version's FDM parts, as the documents do
+        hinted = publish_hints(processes.registry, built.job, plan.outputs, given, record.parts)
+        if hinted is not None:
+            built.findings.append(hinted)
+
+
+def _densities(record: Record, materials: Mapping[str, Any], pns: Sequence[str]) -> dict[str, float]:
+    """Each part's density from its record: its own ``density_g_cm3``, else its material entry's."""
+    found: dict[str, float] = {}
+    for pn in pns:
+        part = record.parts[pn]
+        entry = materials.get(part.material or "")
+        density = (
+            part.density_g_cm3 if part.density_g_cm3 is not None else getattr(entry, "density_g_cm3", None)
+        )
+        if density is not None:
+            found[pn] = density
+    return found
 
 
 def _cross(point: str) -> None:
@@ -1053,7 +1131,7 @@ def _swept(
     """The build's expected set and the results of its joint sweep: none, with the set as it is, when no
     ``joint_sweep`` side is to run; else the set of a build that ran the check and a result for each side."""
     record, flow, interfaces = recorded
-    expected = expected_set(CheckRegistry(), record, flow)
+    expected = expected_set(built.checks, record, flow)
     ran = expected.built(sweeping.CHECK)
     if record.assembly is None or not any(pair.check == sweeping.CHECK for pair in ran.to_dispatch):
         return expected, []
@@ -1253,8 +1331,8 @@ def _finish(
     _changed_documents(taken, built)
     _changed_fcstd(taken, built)
     measured = _verified(taken, built)
-    present = outputs_present(plan, None, measured=measured[: len(plan)])
-    matched = match(expected, [present, *swept, *_credited_fea(built, record)])
+    present = outputs_present(plan, None, built.process.unplanned, measured=measured[: len(plan)])
+    matched = match(expected, [present, *swept, *_credited_process(built), *_credited_fea(built, record)])
     checks = BuildChecks.model_validate(
         {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
     )
@@ -1275,6 +1353,12 @@ def _finish(
         or built.document_error is not None
     )
     return BuildDone(job, call.job_id, rows, matched.results, tuple(findings), errors, failed, built.assembly)
+
+
+def _credited_process(built: _Rows) -> list[CheckResult]:
+    """The process plugins' results of each part still built, so a part the final measurement failed, such as one
+    whose STEP isn't the verified bytes any more, keeps none: its pairs read ``check.not_run``."""
+    return [each for each in built.process.results if built.rows.get(each.subject, {}).get("state") in DONE]
 
 
 def _credited_fea(built: _Rows, record: Record) -> list[CheckResult]:
@@ -1337,9 +1421,8 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
     if held is not None:
         built.assembly_error = held
         return
-    inputs = DocumentInputs(
-        built.scene, built.product_glb, match(expected, swept).results, _report_source(built)
-    )
+    checks = match(expected, [*swept, *_credited_process(built)]).results
+    inputs = DocumentInputs(built.scene, built.product_glb, checks, _report_source(built))
     built.documents = publish_documents(built.job, inputs)
 
 
