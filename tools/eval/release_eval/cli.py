@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """``python -m release_eval agents <manifest>``: run the agent suite on a round's manifest; ``agents
---host-check``: check each host before the cut (spec 017 R12, FR-026)."""
+--host-check``: check each host before the cut (spec 017 R12, FR-026); ``round <tag>``: install a candidate and run
+the fuzz targets and the agent suite on it; ``report <round-dir>``: write the round's report and finding drafts."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -23,7 +25,47 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="release_eval", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     _add_agents(commands)
-    return run_agents(parser.parse_args(argv))
+    _add_round(commands)
+    arguments = parser.parse_args(argv)
+    if arguments.command == "smoke":
+        from release_eval.smoke import run_smoke
+
+        return run_smoke(arguments.dist.resolve())
+    if arguments.command == "round":
+        return run_round_command(arguments)
+    if arguments.command == "report":
+        return run_report_command(arguments)
+    return run_agents(arguments)
+
+
+def _add_round(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    round_ = commands.add_parser("round", help="install a candidate and run its round (steps 1 to 6 and 8)")
+    round_.add_argument("tag", help="the candidate tag, rc/vX.Y.Z-rc.N")
+    round_.add_argument("--harness", help="a later harness commit to run instead of the tag's own (R4)")
+    smoke = commands.add_parser("smoke", help="run the eval_smoke selection on a folder of release wheels")
+    smoke.add_argument("dist", type=Path, help="the folder of wheels, BENCHHAND_RC_DIST")
+    report = commands.add_parser("report", help="write a round's report.md and findings.json (step 7)")
+    report.add_argument("round_dir", type=Path, help="the round's folder under .git/agent-scratch/eval/")
+
+
+def run_round_command(arguments: argparse.Namespace) -> int:
+    """The ``round`` command: 0 when every step ran to its end, else 1. The report comes from ``report``."""
+    from release_eval.round import run_round
+
+    states = run_round(arguments.tag, arguments.harness)
+    print(json.dumps(states, sort_keys=True))
+    return 0 if all(state == "complete" for state in states.values()) else 1
+
+
+def run_report_command(arguments: argparse.Namespace) -> int:
+    """The ``report`` command: 0 when the verdict is clean, else 1. Earlier rounds are the folders beside it."""
+    from release_eval.report import write_report
+    from release_eval.round import earlier_rounds
+
+    round_dir = arguments.round_dir.resolve()
+    report = write_report(round_dir, earlier_rounds(round_dir.parent, round_dir.name))
+    print(f"{report.manifest['round']}: {report.verdict.state}")
+    return 0 if report.verdict.clean else 1
 
 
 def _add_agents(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

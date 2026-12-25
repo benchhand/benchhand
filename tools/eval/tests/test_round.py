@@ -1,0 +1,334 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The round runner and its prerequisite check (spec 017 FR-003, FR-005, FR-049, FR-050, SC-009, R11): the release
+scope read from ``## Scope`` of a round document, a capability the candidate lacks or ships disabled, a step killed
+at the deadline with its process group reaped before the verdict is written, and step 8's cleanup."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+from release_eval.report import build_report
+from release_eval.round import (
+    Step,
+    agents_step,
+    clean_up,
+    earlier_rounds,
+    fuzz_step,
+    run_steps,
+    write_plan,
+)
+from release_eval.round_plugin import DIGEST_VARIABLE, SUITE_DIR_VARIABLE
+from release_eval.runner import ChildLimits, Placement
+from release_eval.scope import (
+    CapabilityFacts,
+    FlagFact,
+    Installed,
+    ProbeError,
+    ScopeError,
+    catalogue_facts,
+    check_prerequisites,
+    probe_installed,
+    release_scope,
+)
+from round_support import Round
+
+DOCUMENT = """# rc.10 eval and fuzz round
+
+## Manifest
+
+The candidate's `rc/v0.3.0-rc.10` wheels, see `not-a-capability-id-in-scope`.
+
+## Scope
+
+Phase 1: `record-store`, `job-service`
+Phase 3: `mcp-server` and again `record-store`.
+
+## Plan
+
+`flow-engine` is not in the scope.
+"""
+
+
+def test_the_scope_is_the_capability_ids_of_the_scope_section_alone(tmp_path: Path) -> None:
+    document = tmp_path / "rc10-eval-fuzz.md"
+    document.write_text(DOCUMENT)
+
+    assert release_scope(document) == ("record-store", "job-service", "mcp-server")
+
+
+@pytest.mark.parametrize("text", ["# no scope\n", "## Scope\n\nnothing here\n\n## Plan\n`flow-engine`\n"])
+def test_a_document_without_a_scope_or_with_an_empty_one_is_refused(tmp_path: Path, text: str) -> None:
+    document = tmp_path / "doc.md"
+    document.write_text(text)
+
+    with pytest.raises(ScopeError):
+        release_scope(document)
+
+
+CATALOGUE = {
+    "record-store": CapabilityFacts(
+        ("record.read",), ("packages/benchhand-core/src/benchhand_core/record/store.py",)
+    ),
+    "job-service": CapabilityFacts(("jobs.start", "jobs.status"), ()),
+    "model-build": CapabilityFacts(("model.build",), ()),
+    "setup": CapabilityFacts((), ()),
+    "flow-engine": CapabilityFacts(("flow.advance",), ()),
+}
+
+
+def installed(tools: dict | None = None, flags: dict | None = None, files: set | None = None) -> Installed:
+    present = files if files is not None else {"packages/benchhand-core/src/benchhand_core/record/store.py"}
+    return Installed(
+        tools
+        if tools is not None
+        else {"record.read": None, "jobs.start": "jobs-start", "jobs.status": None},
+        flags if flags is not None else {"jobs-start": FlagFact(enabled=True, on=False)},
+        present.__contains__,
+    )
+
+
+def test_a_flag_that_is_off_as_shipped_but_can_be_turned_on_is_no_failure_and_is_reported() -> None:
+    answer = check_prerequisites(("record-store", "job-service"), CATALOGUE, installed())
+
+    assert answer.capabilities == {
+        "record-store": {"state": "ok", "reason": ""},
+        "job-service": {"state": "ok", "reason": ""},
+    }
+    assert answer.flags_on == ["jobs-start"]
+
+
+@pytest.mark.parametrize(
+    ("capability", "setup", "state"),
+    [
+        ("job-service", {"flags": {"jobs-start": FlagFact(enabled=False, on=False)}}, "disabled"),
+        ("job-service", {"flags": {}}, "disabled"),
+        ("job-service", {"tools": {"jobs.start": "jobs-start"}}, "missing"),
+        ("record-store", {"files": set()}, "missing"),
+        ("model-build", {}, "missing"),
+        ("setup", {}, "missing"),
+        ("unknown-capability", {}, "missing"),
+    ],
+    ids=[
+        "flag disabled",
+        "flag undefined",
+        "a tool absent",
+        "an evidence file absent",
+        "its tool absent",
+        "nothing observable",
+        "not in the catalogue",
+    ],
+)
+def test_a_capability_the_candidate_lacks_or_ships_disabled_fails_the_check(
+    capability: str, setup: dict, state: str
+) -> None:
+    answer = check_prerequisites((capability,), CATALOGUE, installed(**setup))
+
+    assert answer.capabilities[capability]["state"] == state
+    assert answer.capabilities[capability]["reason"]
+    assert answer.flags_on == []
+
+
+def step(name: str, script: str, folder: Path) -> Step:
+    return Step(
+        name,
+        [sys.executable, "-c", script],
+        Placement(folder, folder),
+        ChildLimits(4 << 30),
+    )
+
+
+def shell_step(name: str, script: str, folder: Path) -> Step:
+    return Step(name, ["sh", "-c", script], Placement(folder, folder), ChildLimits(4 << 30))
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_a_step_past_the_deadline_is_killed_and_its_group_reaped_before_the_verdict_is_written(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    pid_file = folder / "pid"
+    hang = f"sleep 60 & echo $! > {pid_file}; wait"
+    fixture = Round(tmp_path / "eval", steps={}, fuzz={}, agents={}).write()
+
+    states = run_steps(
+        [shell_step("fuzz", hang, folder), step("agents", "print('never')", folder)],
+        fixture.folder,
+        fixture.digest(),
+        deadline_seconds=0.3,
+    )
+
+    assert states == {"fuzz": "deadline", "agents": "unstarted"}
+    assert not alive(int(pid_file.read_text()))
+    report = build_report(fixture.folder)
+    assert report.steps == {"fuzz": "deadline", "agents": "unstarted"}
+    assert report.verdict.state == "incomplete"
+
+
+@pytest.mark.parametrize(("code", "state"), [(0, "complete"), (1, "complete"), (2, "failed"), (5, "failed")])
+def test_a_step_that_exits_after_a_failing_case_ran_to_its_end_and_one_that_crashed_did_not(
+    tmp_path: Path, code: int, state: str
+) -> None:
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    fixture = Round(tmp_path / "eval", steps={}).write()
+
+    states = run_steps([step("fuzz", f"raise SystemExit({code})", folder)], fixture.folder, fixture.digest())
+
+    assert states == {"fuzz": state}
+    (line,) = [json.loads(text) for text in (fixture.folder / "steps.jsonl").read_text().splitlines()[-1:]]
+    assert (line["step"], line["state"], line["returncode"], line["manifest"]) == (
+        "fuzz",
+        state,
+        code,
+        fixture.digest(),
+    )
+
+
+def test_a_step_the_deadline_arrives_before_is_not_started(tmp_path: Path) -> None:
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    marker = folder / "ran"
+    fixture = Round(tmp_path / "eval", steps={}).write()
+
+    states = run_steps(
+        [step("fuzz", f"open({str(marker)!r}, 'w')", folder)],
+        fixture.folder,
+        fixture.digest(),
+        deadline_seconds=0,
+    )
+
+    assert states == {"fuzz": "unstarted"} and not marker.exists()
+
+
+def test_the_rounds_before_a_round_are_its_earlier_folders_oldest_first(tmp_path: Path) -> None:
+    for name in ("rc10", "rc9", "rc2", "rc11", "notes"):
+        (tmp_path / name).mkdir()
+
+    assert [path.name for path in earlier_rounds(tmp_path, "rc10")] == ["rc2", "rc9"]
+
+
+def test_the_fuzz_step_runs_the_round_profile_serially_from_the_worktree_on_the_candidates_interpreter(
+    tmp_path: Path,
+) -> None:
+    from release_eval.install import Installation
+
+    python = tmp_path / "venv" / "bin" / "python"
+    installation = Installation(tmp_path / "venv", tmp_path / "suite", Round(tmp_path).manifest())
+    worktree = tmp_path / "scratch" / "harness"
+
+    built = fuzz_step(installation, worktree, tmp_path / "round", "d" * 64, tmp_path / "open")
+
+    assert built.argv[:3] == [python, "-m", "pytest"]
+    assert built.argv[-3:] == ["-m", "fuzz", "tests/fuzz"]
+    assert {"-p", "no:randomly", "no:xdist", "release_eval.round_plugin"} <= set(map(str, built.argv))
+    environment = built.placement.env or {}
+    assert environment["HYPOTHESIS_PROFILE"] == "round"
+    assert environment["BENCHHAND_EVAL_INSTALLED"] == "1"
+    assert environment["BENCHHAND_EVAL_OPEN_REPRODUCERS"] == str(tmp_path / "open")
+    assert (environment[SUITE_DIR_VARIABLE], environment[DIGEST_VARIABLE]) == (
+        str(tmp_path / "round" / "fuzz"),
+        "d" * 64,
+    )
+    assert built.placement.cwd == worktree
+
+
+def test_the_agents_step_names_the_manifest_and_the_candidates_benchhand(tmp_path: Path) -> None:
+    from release_eval.install import Installation
+
+    installation = Installation(tmp_path / "venv", tmp_path / "suite", Round(tmp_path).manifest())
+
+    built = agents_step(installation, tmp_path / "manifest.json", tmp_path)
+
+    assert [str(part) for part in built.argv[1:]] == [
+        "-m",
+        "release_eval",
+        "agents",
+        str(tmp_path / "manifest.json"),
+        "--benchhand",
+        str(tmp_path / "venv" / "bin" / "benchhand"),
+    ]
+
+
+def test_every_agent_task_is_planned_so_one_the_suite_never_starts_is_unrun(tmp_path: Path) -> None:
+    write_plan(tmp_path)
+
+    planned = [json.loads(line) for line in (tmp_path / "agent-plan" / "plan.jsonl").read_text().splitlines()]
+
+    assert [item["case"] for item in planned] == [f"A{number:02d}" for number in range(1, 14)]
+    assert {item["kind"] for item in planned} == {"agent"}
+
+
+def test_cleanup_removes_the_worktree_with_git_and_deletes_the_scratch_directory(tmp_path: Path) -> None:
+    scratch = tmp_path / "scratch"
+    worktree = scratch / "harness"
+    worktree.mkdir(parents=True)
+    (scratch / "wheels").mkdir()
+    calls: list[Sequence[str | Path]] = []
+
+    def command(argv: Sequence[str | Path], cwd: Path) -> str:
+        calls.append(list(argv))
+        return ""
+
+    clean_up(scratch, worktree, command)
+
+    assert calls == [["git", "worktree", "remove", "--force", worktree]]
+    assert not scratch.exists()
+
+
+def test_the_probe_of_the_candidate_gives_its_tools_flags_and_evidence_files(tmp_path: Path) -> None:
+    site = tmp_path / "site-packages"
+    (site / "benchhand_core" / "jobs").mkdir(parents=True)
+    (site / "benchhand_core" / "jobs" / "service.py").write_text("")
+    (tmp_path / "tools" / "probe").mkdir(parents=True)
+    (tmp_path / "tools" / "probe" / "probe.py").write_text("")
+    answer = {
+        "tools": {"jobs.start": "jobs-start", "jobs.status": None},
+        "flags": {"jobs-start": {"state": "ENABLED", "on": False}, "old": {"state": "DISABLED", "on": True}},
+        "site": str(site),
+    }
+
+    found = probe_installed(Path("python"), tmp_path, lambda argv, cwd: json.dumps(answer))
+
+    assert found.tools == {"jobs.start": "jobs-start", "jobs.status": None}
+    assert found.flags == {
+        "jobs-start": FlagFact(enabled=True, on=False),
+        "old": FlagFact(enabled=False, on=True),
+    }
+    assert found.has_file("packages/benchhand-core/src/benchhand_core/jobs/service.py")
+    assert not found.has_file("packages/benchhand-core/src/benchhand_core/jobs/supervisor.py")
+    assert found.has_file("tools/probe/probe.py")
+
+
+@pytest.mark.parametrize("output", ["not json", json.dumps({"tools": {}})])
+def test_a_probe_that_gives_nothing_usable_stops_the_check(tmp_path: Path, output: str) -> None:
+    with pytest.raises(ProbeError):
+        probe_installed(Path("python"), tmp_path, lambda argv, cwd: output)
+
+
+def test_the_catalogue_of_the_tree_gives_each_capability_its_tools_and_evidence() -> None:
+    facts = catalogue_facts(Path(__file__).resolve().parents[3] / "docs" / "architecture" / "capabilities")
+
+    assert facts["job-service"].tools == (
+        "jobs.start",
+        "jobs.status",
+        "jobs.result",
+        "jobs.cancel",
+        "jobs.strays",
+    )
+    assert "packages/benchhand-core/src/benchhand_core/jobs/service.py" in facts["job-service"].evidence

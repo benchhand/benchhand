@@ -188,6 +188,62 @@ def test_a_candidate_with_nothing_set_yet_leaves_earlier_tags_and_untagged_runs_
     assert untagged.status == PASS and "needed before the tag: rc.2: no acceptance" in untagged.evidence
 
 
+EVAL_SMOKE = (
+    "uv",
+    "run",
+    "--locked",
+    "pytest",
+    "-m",
+    "eval_smoke",
+    "-p",
+    "no:xdist",
+    "-p",
+    "no:randomly",
+    "-p",
+    "no:cacheprovider",
+)
+
+
+def test_the_eval_smoke_command_is_trusted_with_its_exact_argv() -> None:
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    entry = next(command for command in committed["command"] if command["id"] == "acceptance-eval-smoke")
+    assert tuple(entry["run"]) == EVAL_SMOKE
+    assert gate.TRUSTED_COMMANDS["acceptance-eval-smoke"] == EVAL_SMOKE
+    assert gate.check_commands_configured(committed).status == PASS
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        [
+            "uv",
+            "run",
+            "--locked",
+            "pytest",
+            "-m",
+            "eval",
+            "-p",
+            "no:xdist",
+            "-p",
+            "no:randomly",
+            "-p",
+            "no:cacheprovider",
+        ],
+        [*EVAL_SMOKE, "--co"],
+        list(EVAL_SMOKE[:6]),
+    ],
+    ids=["another marker", "an extra option", "fewer options"],
+)
+def test_a_changed_eval_smoke_argv_fails_and_never_runs(changed: list[str]) -> None:
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    for entry in committed["command"]:
+        if entry["id"] == "acceptance-eval-smoke":
+            entry["run"] = changed
+    result = gate.check_commands_configured(committed)
+    assert result.status == FAIL
+    assert "acceptance-eval-smoke: run must be exactly" in result.evidence
+
+
 def test_the_committed_candidates_fail_closed_past_rc8() -> None:
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
     cuts = [c.cut for c in gate.candidates(committed)]

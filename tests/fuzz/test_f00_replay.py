@@ -31,7 +31,7 @@ from test_f08_concurrent_edits import build_f08_run
 from test_f09_job_kills import build_f09_run
 from test_f10_job_load import build_f10_run
 
-pytestmark = pytest.mark.fuzz
+pytestmark = [pytest.mark.fuzz, pytest.mark.eval_smoke]
 
 
 def f05_replay(

@@ -67,6 +67,8 @@ from pydantic import BaseModel
 from typer._click.core import Command
 from typer._click.exceptions import UsageError
 
+pytestmark = pytest.mark.eval_smoke
+
 Words = tuple[str, ...]
 
 REPO_ROOT = Path(__file__).resolve().parents[3]

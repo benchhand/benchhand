@@ -47,6 +47,22 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
     "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
+    # The acceptance of every candidate from rc.10 on (spec 017): one stable selector, the simple suite and the corpus
+    # replay. The fuzz targets run serially, so no xdist and no random order.
+    "acceptance-eval-smoke": (
+        "uv",
+        "run",
+        "--locked",
+        "pytest",
+        "-m",
+        "eval_smoke",
+        "-p",
+        "no:xdist",
+        "-p",
+        "no:randomly",
+        "-p",
+        "no:cacheprovider",
+    ),
 }
 
 # Each owner scenario runs one trusted argv too, pinned the same way. A scenario runs the milestone gate on the

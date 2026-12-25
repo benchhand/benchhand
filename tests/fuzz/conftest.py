@@ -19,6 +19,7 @@ strategy built by construction, as ``write_exploration_arguments`` is."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import secrets
 import shutil
@@ -71,9 +72,17 @@ def serial_run(request: pytest.FixtureRequest) -> None:
 
 
 @pytest.fixture(scope="session")
-def fuzz_budget() -> BudgetCounter:
-    """The budget counter of this run: one independent cell per tool, path parameter or matrix cell."""
-    return BudgetCounter()
+def fuzz_budget() -> Iterator[BudgetCounter]:
+    """The budget counter of this run: one independent cell per tool, path parameter or matrix cell. When the round
+    names its folder, the session's end writes each cell's line to ``budget.json`` there, which the round report
+    reads for FR-043 item 5."""
+    counter = BudgetCounter()
+    yield counter
+    folder = named_round_dir(os.environ)
+    if folder is not None:
+        (folder / "budget.json").write_text(
+            json.dumps(counter.report(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
 
 
 @pytest.fixture(scope="session")

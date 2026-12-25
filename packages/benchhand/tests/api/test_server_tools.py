@@ -33,7 +33,10 @@ from replay_support import PART, killed_at, planned_at
 from test_server_stdio import LAMP_FDM, Client, host, v8_view
 
 # The child of a fork (write.replay) runs only code the test process has already imported.
-pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
+pytestmark = [
+    pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning"),
+    pytest.mark.eval_smoke,
+]
 
 H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
 TOPOPT = {"part": "LMP-0001", "size_mm": 5.0, "volume_fraction": 0.4, "filter_radius_mm": 7.5}

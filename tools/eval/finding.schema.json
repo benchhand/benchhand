@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/tools/eval/finding.schema.json",
+  "title": "Release eval finding drafts",
+  "description": "One round's findings.json (spec 017 FR-037, FR-038): the drafts grouped by crash class, with the open findings of earlier rounds carried forward. A dev-tool format beside its tool, as research R7 places the eval's formats. A draft holds the reproducer itself, the input or the seed and case id, and has no corpus path until its reviewed fix promotes it (FR-030).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["round", "tag", "clean", "findings"],
+  "properties": {
+    "round": {"type": "string", "pattern": "^rc[1-9][0-9]*$"},
+    "tag": {"type": "string", "pattern": "^rc/v[0-9]+\\.[0-9]+\\.[0-9]+-rc\\.[1-9][0-9]*$"},
+    "clean": {"description": "Whether the round's verdict is clean (FR-038)", "type": "boolean"},
+    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "class", "signature", "oracle", "severity", "source_refs", "reproducers", "reproducer_files",
+        "candidate", "status", "reopened", "new_class"
+      ],
+      "properties": {
+        "class": {"description": "The crash class digest (FR-031)", "type": "string", "pattern": "^[0-9a-f]{12}$"},
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["oracle", "cause", "site"],
+          "properties": {
+            "oracle": {"type": "string", "minLength": 1},
+            "cause": {"type": "string", "minLength": 1},
+            "site": {"type": "string", "minLength": 1}
+          }
+        },
+        "oracle": {"description": "The oracle the failure broke", "type": "string", "minLength": 1},
+        "severity": {"description": "The draft severity under FR-036; the triage lane sets the final one", "enum": ["P0", "P1", "P2", "P3"]},
+        "source_refs": {
+          "description": "The spec, ADR or other document the finding cites, by file and heading or id",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "id"],
+            "properties": {"file": {"type": "string", "minLength": 1}, "id": {"type": "string", "minLength": 1}}
+          }
+        },
+        "target": {"type": "string"},
+        "cells": {"type": "array", "items": {"type": "string"}},
+        "detail": {"type": "array", "items": {"type": "string"}},
+        "reproducers": {
+          "description": "Every retained reproducer: the input, or the seed and the case id. A passing replay never removes one",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["case_id"],
+            "properties": {
+              "case_id": {"type": "string", "minLength": 1},
+              "input": {},
+              "seed": {"type": ["integer", "null"]},
+              "twin": {"type": "boolean"},
+              "reruns": {"type": ["object", "null"]}
+            },
+            "anyOf": [
+              {"required": ["input"], "properties": {"input": {"not": {"type": "null"}}}},
+              {"required": ["seed"], "properties": {"seed": {"type": "integer"}}}
+            ]
+          }
+        },
+        "reproducer_files": {"description": "Where the round's scratch keeps the minimal reproducer, relative to the round folder", "type": "array", "items": {"type": "string"}},
+        "candidate": {"description": "The tag the finding was found on", "type": "string", "pattern": "^rc/v[0-9]+\\.[0-9]+\\.[0-9]+-rc\\.[1-9][0-9]*$"},
+        "status": {"enum": ["open", "closed"]},
+        "reopened": {"description": "A crash class that matched a closed finding (edge case: a fixed crash class that recurs)", "type": "boolean"},
+        "new_class": {"description": "A class no earlier round's finding holds, or a reopened one: it fails FR-043 item 5", "type": "boolean"},
+        "found_in": {"description": "The rounds that found it, oldest first", "type": "array", "items": {"type": "string", "pattern": "^rc[1-9][0-9]*$"}},
+        "bead": {"type": ["string", "null"]},
+        "regression_test": {"type": ["string", "null"]},
+        "corpus_path": {"description": "Set only when the reviewed fix promotes the reproducer", "type": "string"}
+      }
+    }
+  }
+}
