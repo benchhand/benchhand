@@ -9,15 +9,15 @@ change in tomlkit's round trip fails the case rather than moving its expectation
 from __future__ import annotations
 
 import tomllib
-from pathlib import Path
 from typing import Any
 
 import pytest
 import tomlkit
 from benchhand_contracts import Finding
 from benchhand_core.project.edit import set_key
+from repo_support import CHECKOUT
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "project"
+FIXTURES = CHECKOUT / "tests" / "fixtures" / "project"
 
 PART = """\
 # Lamp head housing: edited by hand and by benchhand

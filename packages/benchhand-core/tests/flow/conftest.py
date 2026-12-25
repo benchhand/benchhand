@@ -25,8 +25,9 @@ from benchhand_core.record import store
 from benchhand_core.record.formats import parse_yaml
 from cel_expr_python import cel
 from record_support import convert
+from repo_support import CHECKOUT
 
-REPOSITORY = Path(__file__).resolve().parents[4]
+REPOSITORY = CHECKOUT
 PROTOTYPE_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
 HYBRID_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "hybrid" / "flow.yaml"
 LAMP_ARM_HW = REPOSITORY / "reference" / "examples" / "lamp-arm" / "hw"

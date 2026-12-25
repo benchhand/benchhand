@@ -26,10 +26,11 @@ from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.project.ulid import new_ulid
 from kernel.test_build_fea import BeamKernel, FakeSolver, solved
 from project.save_support import saved, world
+from repo_support import CHECKOUT
 
 from topopt.test_run import FIELD
 
-REMODEL = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "topopt-cantilever-remodel"
+REMODEL = CHECKOUT / "tests" / "fixtures" / "topopt-cantilever-remodel"
 SUBJECT = "TRUSS-0001/tip"
 FIELD_SHA256 = hashlib.sha256(FIELD).hexdigest()
 TIP = (0, -100, 0)

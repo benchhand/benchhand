@@ -50,8 +50,9 @@ from benchhand_core.project.open import Opened, Refused, open_project
 from benchhand_core.project.store import new_ulid
 from benchhand_core.storage import atomic
 from project.plan_support import intent_exists, killed_at, slot_bytes, two_paths
+from repo_support import CHECKOUT
 
-REPOSITORY = Path(__file__).resolve().parents[4]
+REPOSITORY = CHECKOUT
 LAMP_FDM = REPOSITORY / "tests" / "fixtures" / "lamp-fdm"
 FLAGS_FILE = REPOSITORY / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
 CONTRACT = "https://benchhand.dev/contracts/record/edit.schema.json"

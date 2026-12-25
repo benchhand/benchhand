@@ -36,10 +36,11 @@ from benchhand_core.storage.lock import (
     hold_store_lock,
 )
 from record_support import convert
+from repo_support import CHECKOUT
 
 WAIT = 60  # seconds: the most any step waits for the child
 SHORT_WAIT = 0.5  # the lock's bound in this process, so a wait that runs out does so quickly
-LAMP_ARM_HW = Path(__file__).resolve().parents[4] / "reference" / "examples" / "lamp-arm" / "hw"
+LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
 
 _HOLDER = """
 import sys

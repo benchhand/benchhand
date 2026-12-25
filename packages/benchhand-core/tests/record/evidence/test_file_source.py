@@ -38,6 +38,7 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError
 from benchhand_core.storage.legacy import LegacyPathRefusedError
+from repo_support import CHECKOUT
 
 from .digest_case import SEALED, write_case
 
@@ -58,7 +59,7 @@ EXPECTED_SHA256 = "8266cfbe60bde1f0ade1df93a299799df533bd44b596a7af5226d5cf1682c
 ASSESSMENT_SHA256 = "679d997ff0f23ffd18a0c04fb39144c4a86bf98be1d0fc8a4a5f591572041c13"
 MODEL_SHA256 = "3a835e20d2d8b05e11bdd6a43f05253d38f257f3f86b158d61b4e47c821e4cca"
 # The shipped guideline sets of the prototype, at release.toml reference_commit.
-SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
+SHIPPED = CHECKOUT / "reference/skills/cad-record/assets/manufacturing/guidelines"
 # The assessment with a folder named extra.yaml among the project's guideline sets, computed on main (c543c4309), with joint texts fixed and the status causes added (bhn-mol-t0l.3),
 # and again with the case sealed under .benchhand/sealed/ and its packet's manifest naming its path (bhn-nshgn), and
 # with the built case's packet consistent (bhn-f9nh).

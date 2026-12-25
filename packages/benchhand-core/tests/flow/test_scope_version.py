@@ -35,6 +35,7 @@ from benchhand_core.record.store import load_record
 from record.evidence.conftest import build_legacy, host_seal, seal
 from record.selection.test_confirm import confirm, publish
 from record.selection.test_confirm import ready as ready  # noqa: F401 - the fixture
+from repo_support import CHECKOUT
 
 from .test_sealed_upgrade_approval import EXPECTED_FINDINGS, _built_as_prototype
 from .transition_support import (
@@ -65,7 +66,7 @@ GUIDELINE_DIR = "design/manufacturing/guidelines"
 GUIDELINE = f"{GUIDELINE_DIR}/fdm.project.coupon.yaml"
 COUPON = "design/parts/LMP-0010/sources/coupon.txt"
 OTHER_COUPON = "design/parts/LMP-0010/sources/other.txt"
-SHIPPED = Path(__file__).parents[4] / "reference/skills/cad-record/assets/manufacturing/guidelines"
+SHIPPED = CHECKOUT / "reference/skills/cad-record/assets/manufacturing/guidelines"
 README = "design/manufacturing/guidelines/README.md"
 LEGACY_V1 = "hw/versions/v1"
 

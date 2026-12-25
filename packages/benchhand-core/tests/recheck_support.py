@@ -28,10 +28,11 @@ from benchhand_core.recheck.stamp import PinnedRecord
 from benchhand_core.record import documents
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import save_decision
+from repo_support import CHECKOUT, PACKAGES
 
-REFERENCE = Path(__file__).resolve().parents[3] / "reference"
+REFERENCE = CHECKOUT / "reference"
 TEMPLATE_HW = REFERENCE / "skills" / "cad-record" / "assets" / "project-template" / "hw"
-FLAGS_FILE = Path(__file__).resolve().parents[2] / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = PACKAGES / "benchhand" / "src" / "benchhand" / "flags.yaml"
 IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 GIT_SECONDS = 60
 DAY = date(2026, 12, 10)

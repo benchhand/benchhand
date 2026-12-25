@@ -42,10 +42,11 @@ from benchhand_provider.conformance import load_manifest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
 from project.save_support import saved, world
+from repo_support import CHECKOUT
 
 from kernel.test_build_job import FakeKernel
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = CHECKOUT
 PYTHON = os.environ.get("BENCHHAND_TEST_SOLVER_PYTHON", "")
 TOOLS = {name: shutil.which(name) for name in ("gmsh", "ccx")}
 MANIFEST = (

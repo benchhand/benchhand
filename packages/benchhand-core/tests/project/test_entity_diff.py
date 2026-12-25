@@ -15,18 +15,18 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Mapping
-from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.store.manifest_schema import ManifestBumpLevel, ManifestBumpReason
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.manifest import DerivedVersion, derive_version
 from benchhand_core.project.suggest import EntityChange, EntityDiff, diff_entities, suggest
+from repo_support import CHECKOUT
 
 from .test_suggest import BASELINE, BUSHING, FRAMED, MACHINES, replace
 from .test_suggest import LAMP as SUGGEST_LAMP
 
-LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
+LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 ENTITIES = ".benchhand/version/entities/"
 CLIP = 'title = "Cable clip"\nsupply = "make"\nmaterial = "petg"\nprocess = "fdm"\nmodel = "model.py"\n\n[parameters]\nwidth = 6.0\n'
 PATCH, MINOR = ManifestBumpLevel.patch, ManifestBumpLevel.minor

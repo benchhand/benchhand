@@ -32,10 +32,11 @@ from benchhand_core.cel.profile import (
     read_scope_profile,
 )
 from depth_scan_support import count_scan_steps
+from repo_support import CHECKOUT
 
 from .conftest import GATE, rewrite_manifest
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = CHECKOUT
 JCS_VECTOR = REPO_ROOT / "tests" / "fixtures" / "cel" / "jcs-vector"
 SCOPES = {ScopeSlot.gate_requirement: GATE}
 

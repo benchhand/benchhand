@@ -15,8 +15,9 @@ from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_core.checks.expected import CheckRegistry, Record
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.load import FLOW, judge, load_part
+from repo_support import CHECKOUT
 
-LAMP_FDM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "lamp-fdm"
+LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 PARTS = ("LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010")
 
 # The check list of M1.3's FlowFile example, which the lamp-fdm fixture's flow.toml extends.
