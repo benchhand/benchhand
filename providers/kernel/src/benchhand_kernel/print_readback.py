@@ -46,7 +46,7 @@ import struct
 import sys
 import zipfile
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from benchhand_kernel import mesh, print_bodies, print_shapes
@@ -385,6 +385,39 @@ def _row(pn: str, found: Sequence[Failure]) -> dict[str, Any]:
     if not failures and len(found) > len(failures):
         row.update(status="unknown", reason=NOT_COMPARED)
     return row
+
+
+def vouched(
+    bodies: Sequence[print_bodies.Body],
+    references: Sequence[print_shapes.Reference],
+    own: tuple[Any, Any],
+    deflection_mm: float,
+    limits: Limits = LIMITS,
+) -> tuple[print_shapes.Reference, ...]:
+    """The ``references``, each that the export's own mesh of the STEP (``own``, its corners and faces, unrounded)
+    doesn't pass against given the doubt why. A file holds that mesh to the files' precision, so where the mesh
+    fails the bare reach, as the mesher can on a small fillet, a correct file could fail too: such a shell is
+    ``NotCompared``, never a fail, and never a pass. When the mesh doesn't pair with the shells, none is vouched."""
+    pieces = print_bodies.mesh_bodies(*own, limits.bodies)
+    if isinstance(pieces, int):
+        difference, pairs = f"it holds {pieces} bodies", []
+    else:
+        difference, pairs = print_bodies.pair_up(bodies, pieces.bodies, deflection_mm)
+    if difference is not None or isinstance(pieces, int):
+        doubt = f"the export's own mesh of the STEP doesn't pair with its shells: {difference}"
+        return tuple(replace(each, doubt=each.doubt or doubt) for each in references)
+    found = list(references)
+    for shell, piece in pairs:
+        held = print_shapes.Pair(bodies[shell], references[shell], pieces.corners_of(piece))
+        try:
+            apart = print_shapes.apart([held], deflection_mm, slack=False)
+        except print_shapes.NotCompared:
+            continue  # the shell is not compared for a file either
+        if apart is not None:
+            found[shell] = replace(
+                references[shell], doubt=f"the export's own mesh of the STEP fails its comparison: {apart}"
+            )
+    return tuple(found)
 
 
 def missing(pn: str) -> dict[str, Any]:

@@ -212,13 +212,18 @@ def _turn_of(pn: str, declared: Mapping[str, Any]) -> rotation.Matrix:
 
 def readback_expected(shape: Any, turn: rotation.Matrix) -> print_readback.Expected:
     """What the part's print files must hold, from the request's STEP and not from the files: the rotation as the
-    export writes it, at six decimals, each shell of the B-rep and its reference mesh, and the deflection the part is
-    meshed at."""
+    export writes it, at six decimals, each shell of the B-rep and its reference mesh, vouched for by the export's own
+    mesh of the STEP (``print_readback.vouched``), and the deflection the part is meshed at."""
+    import numpy  # noqa: PLC0415
+
     deflection = glb.deflection_mm(shape)
+    bodies = print_bodies.step_bodies(shape)
+    vertices, triangles = tessellate(shape)
+    own = (numpy.array(vertices, dtype=float), numpy.array(triangles, dtype=int))
     return print_readback.Expected(
         rotation.rounded(turn),
-        print_bodies.step_bodies(shape),
-        print_shapes.references(shape, deflection),
+        bodies,
+        print_readback.vouched(bodies, print_shapes.references(shape, deflection), own, deflection),
         deflection,
     )
 

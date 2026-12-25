@@ -687,10 +687,9 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     as the fixture holds them, builds every part and the assembly on kernel-cadquery and publishes the viewer and
     the report, each listed in the receipt. The FDM plugin measures each made part on the same kernel: both fit the
     printer. Each has its 3MF and STL from one kernel-build123d export, whose lib3mf and trimesh read both back
-    (M3.20, bhn-ni4ib.21): LMP-0001's ``fdm.print_readback`` passes. LMP-0004's is ``unknown`` with
-    ``readback.not_compared``, never a pass: the STEP's reference mesh lies 0.0784 mm from a 1.2 mm fillet's torus,
-    past its 0.0625 mm budget (docs/phases/m3-20-print-readback.md, Known gaps). It builds the kernel environments and
-    six real parts: a ``wheel`` test, never a PR's fast tier."""
+    (M3.20, bhn-ni4ib.21): each made part's ``fdm.print_readback`` passes. LMP-0004's STEP reference mesh lies
+    0.0784 mm from a 1.2 mm fillet's torus, past its 0.0625 mm budget, so that face is measured on the B-rep (M3.20b,
+    bhn-g8glc). It builds the kernel environments and six real parts: a ``wheel`` test, never a PR's fast tier."""
     result, job = _lamp_build(candidate, tmp_path)
 
     kept = result["result"]
@@ -720,7 +719,7 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     read = (
         dict.fromkeys(LAMP_MADE, ("unknown", "readback.oracle_missing"))
         if arm64
-        else {"LMP-0001": ("pass", None), "LMP-0004": ("unknown", "readback.not_compared")}
+        else dict.fromkeys(LAMP_MADE, ("pass", None))
     )
     assert {pn: (each["status"], each.get("reason")) for pn, each in readback.items()} == read
     assert {pn: sorted(each["report"]["files"]) for pn, each in readback.items()} == dict.fromkeys(

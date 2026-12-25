@@ -37,10 +37,12 @@ from benchhand_core.process.fdm import readback as fdm_readback
 from benchhand_core.process.plugin import Part
 from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
 from benchhand_core.providers.manifests import load_manifest
-from benchhand_kernel import export, mesh, print_readback, print_shapes, rotation, step, threemf
+from benchhand_kernel import export, glb, mesh, print_readback, print_shapes, rotation, step, threemf
 from OCP.BRep import BRep_Builder
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
 from OCP.TopoDS import TopoDS_Compound
@@ -66,6 +68,17 @@ def box(size: tuple[float, float, float] = SIZE, at: tuple[float, float, float] 
 
 def cylinder(radius: float, height: float, at: tuple[float, float, float] = (0, 0, 0)) -> Any:
     return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*at), gp_Dir(0, 0, 1)), radius, height).Shape()
+
+
+def filleted_cylinder(diameter: float, fillet: float, height: float = 20.0) -> Any:
+    """A cylinder ``diameter`` across and ``height`` high with its top edge rounded by ``fillet``: a torus face."""
+    solid = cylinder(diameter / 2, height)
+    rounded = BRepFilletAPI_MakeFillet(solid)
+    for edge in glb.sub_shapes(solid, "Edge"):
+        curve = BRepAdaptor_Curve(edge)
+        if abs(curve.Value(curve.FirstParameter()).Z() - height) < 1e-9:
+            rounded.Add(fillet, edge)
+    return rounded.Shape()
 
 
 def moved(shape: Any, trsf: gp_Trsf) -> Any:
@@ -472,6 +485,61 @@ def test_a_pair_the_bounded_comparison_cant_judge_is_unknown_with_not_compared_a
     assert found == {"pn": PN, "status": "unknown", "failures": [], "reason": "readback.not_compared"}
     result = fdm_readback.print_readback(PN, [KernelPrintReadback.model_validate(found)])
     assert (result.status.value, result.reason) == ("unknown", "readback.not_compared")
+
+
+FILLETED = {
+    (60.0, 0.8): "pass",
+    (60.0, 1.0): "pass",
+    (60.0, 1.2): "pass",
+    (75.0, 0.8): "unknown",
+    (75.0, 1.0): "unknown",
+    (75.0, 1.2): "pass",
+    (90.0, 0.8): "unknown",
+    (90.0, 1.0): "unknown",
+    (90.0, 1.2): "unknown",
+}
+"""Each cylinder 60 to 90 mm across with a 0.8 to 1.2 mm top fillet, and its readback. The reference mesh of each
+lies past its budget from the fillet's torus, by 0.056 to 0.108 mm, so the readback measures that face on the B-rep.
+The export's own mesh lies up to 0.21 mm from it, so where it fails the 0.155 mm reach at the sampled points the
+readback is unknown: a reference fine enough to see that made those false fails (M3.20, Known gaps)."""
+
+
+@needs_oracle
+@pytest.mark.parametrize("case", sorted(FILLETED))
+def test_a_filleted_cylinder_reads_back_as_a_pass_or_unknown_and_never_a_false_fail(
+    case: tuple[float, float], exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]]
+) -> None:
+    _, _, result = exporter(filleted_cylinder(*case))
+    (found,) = result["output"]["readback"]
+    status = FILLETED[case]
+    assert found == (
+        PASS if status == "pass" else {**PASS, "status": status, "reason": "readback.not_compared"}
+    )
+
+
+@needs_oracle
+def test_a_fillet_left_off_fails_on_its_bodies_where_the_reference_lies_past_its_budget(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """The plain cylinder's top edge lies 0.497 mm outside the 1.2 mm fillet's torus, and within the volume
+    allowance; the readback finds it on the torus itself, where the reference mesh lies past its budget."""
+    stl, package, _ = exporter(cylinder(30.0, 20.0))
+    found = print_readback.read_back(PN, stl, package, expected(filleted_cylinder(60.0, 1.2)))
+    assert found["status"] == "fail"
+    assert [each["field"] for each in found["failures"]] == ["3mf.bodies", "stl.bodies"]
+
+
+@needs_oracle
+def test_a_reference_past_its_budget_from_more_faces_than_the_readback_measures_is_unknown(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The files pass while the fillet's torus is measured on the B-rep; with no face measured there, it can't be
+    judged, so they read unknown."""
+    stl, package, _ = exporter(filleted_cylinder(60.0, 1.2))
+    assert print_readback.read_back(PN, stl, package, expected(filleted_cylinder(60.0, 1.2))) == PASS
+    monkeypatch.setattr(print_shapes, "MAX_EXACT_FACES", 0)
+    found = print_readback.read_back(PN, stl, package, expected(filleted_cylinder(60.0, 1.2)))
+    assert found == {**PASS, "status": "unknown", "reason": "readback.not_compared"}
 
 
 @needs_oracle
