@@ -30,8 +30,9 @@ doesn't satisfy, or can't be shown to, refuses the part, hit or miss. Then
   is stored under no key. Once every stage ran, :func:`evicted` evicts the entries of each part number the build
   stored past the newest five (design-v8.7 §9 Eviction).
 
-No process plugin runs in a build job yet, so the key holds no plugin and no plugin role, and an entry holds the
-kernel's results alone; a part of the ``sheet`` process has no key, as no sheet provider runs either. A part with a
+The key holds no process plugin and no plugin role, and an entry holds the kernel's results alone: a build runs its
+plugins over the parts its kernels built, never over a reused one (:mod:`~benchhand_core.kernel.process_stage`). A
+part of the ``sheet`` process has no key, as no sheet provider runs in a build. A part with a
 ``[[load_case]]`` has a key only when the build has the solver's key (``PartReuse.solver``, M3.17), and its entry
 then holds its solves too: the build stores it once every case has run, with its reports (:func:`stored`), and a hit
 gives them back, so no solver runs for it. Its solves are made from the record the build pinned, so a key whose load

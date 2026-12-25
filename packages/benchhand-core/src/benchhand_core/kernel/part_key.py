@@ -385,4 +385,8 @@ def _machine(source: Path, process: str | None) -> dict[str, Any] | None:
     """The field values of the version's machine snapshot for ``process``, or None when it has none. ``ValueError``
     for a snapshot :func:`~benchhand_core.machines.snapshot.read_snapshot` refuses."""
     snapshot = None if process is None else read_snapshot(source, process)
-    return None if snapshot is None else snapshot.model_dump(mode="json", by_alias=True, exclude_none=True)["machine"]
+    return (
+        None
+        if snapshot is None
+        else snapshot.model_dump(mode="json", by_alias=True, exclude_none=True)["machine"]
+    )

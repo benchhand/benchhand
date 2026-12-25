@@ -70,6 +70,14 @@ bhn-ni4ib.8).
    ``interfaces.toml``, read just before and just after the record, must read the same and be the bytes the
    version's manifest lists, and the assembly's files read the same again after the scene is loaded; else the
    assembly is ``build.source_changed`` and nothing is swept.
+2b. The process plugins (:mod:`~benchhand_core.kernel.process_stage`; design-v8.7 §6; M3.7e): a build given
+   ``BuildCall.processes`` (``model.build`` gives the FDM plugin) makes its expected set from their check registry,
+   over the made parts' resolved materials, and plans their roles with the core's before any stage is sent. Once the
+   parts stages ran, each made part its kernel built in this build is measured, checked and exported through its
+   plugin, from the same resolved materials and the version's machine snapshot, and ``print/hints.json`` is published
+   for a build of every part. A plugin's results count only while its part is still built when the outputs are
+   measured; a reused part isn't run, so its process checks read ``check.not_run`` and its print files are
+   ``output.missing``.
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
    ``DocumentExport`` (``model.build`` gives its host kernel) of every part, of a version with an assembly, plans the
    role ``cad/<project>.FCStd`` before any stage is sent, ``<project>`` being the last segment of the project path the
@@ -86,7 +94,8 @@ bhn-ni4ib.8).
    request that was sent that isn't credited (``build.document_failed``, ``build.document_mismatch``) leaves the role
    empty and fails the build, which gets no receipt; its parts and its assembly keep their results.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
-   core's planned outputs (:func:`~benchhand_core.checks.outputs.core_outputs`) and ``outputs_present``, matched
+   planned outputs, the core's and each process plugin's (:func:`~benchhand_core.process.run.planned_outputs`), and
+   ``outputs_present``, matched
    (:func:`~benchhand_core.checks.matching.match`) so each expected pair has exactly one result. The outputs are
    measured once (:func:`~benchhand_core.checks.outputs.measure`), contained, bounded and with no link followed,
    and that one measurement makes both ``outputs_present`` and the receipt's outputs. The same scan measures the
@@ -126,8 +135,7 @@ bhn-ni4ib.8).
    :mod:`benchhand_core.kernel.build_evidence` checks again before any credit.
 
 Every file goes through :func:`~benchhand_core.project.job.publish_in_job`: create-only, whole or not at all, below
-the job directory opened again from the project folder with no link followed. Attach and the process plugins are
-later beads (M4.3, M3.6)."""
+the job directory opened again from the project folder with no link followed. Attach is a later bead (M4.3)."""
 
 from __future__ import annotations
 
