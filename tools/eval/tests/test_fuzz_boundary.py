@@ -132,6 +132,35 @@ def test_the_o6_twin_is_judged_for_a_crash_and_counts_toward_no_budget(copies: P
     assert cell.budget.counted == 1
 
 
+@dataclass
+class FolderEcho:
+    """Names the folder it was called on in its envelope, and gives ``extra`` as well when it is not None."""
+
+    extra: str | None = None
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, Any]:
+        envelope = {**ERROR_ENVELOPE, "guidance": f"call project.open on {project}"}
+        if self.extra is not None and project.name == "twin":
+            envelope["guidance"] += self.extra
+        return clean_run(), envelope
+
+
+def test_o6_ignores_the_folder_the_twin_ran_on(copies: ProjectCopies) -> None:
+    judged = call_cell(FolderEcho(), copies).run({}, ExampleSource.generated)
+
+    assert judged.results[OracleId.O6].outcome is Outcome.passed
+    assert judged.failure is None or judged.failure.oracle != "O6"
+
+
+def test_o6_still_fails_a_twin_that_differs_beyond_its_folder(copies: ProjectCopies) -> None:
+    judged = call_cell(FolderEcho(extra=" and more"), copies).run({}, ExampleSource.generated)
+
+    assert judged.results[OracleId.O6].outcome is Outcome.failed
+    assert (judged.failure.oracle if judged.failure else None) == "O6"
+
+
 def test_an_object_the_schema_refuses_needs_argument_invalid_and_a_non_object_argument_not_json() -> None:
     refusal = schema_refusal("chain.validation.argument_invalid", "chain.validation.argument_not_json")
 

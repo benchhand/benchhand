@@ -57,7 +57,7 @@ from release_eval.concurrent_edits import (
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, WorkerReply
 from release_eval.oracles import CallLimit, CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
 from release_eval.runner import ContainedRun, Lane
-from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, STUB_BEADS, seed_arguments, stdio_caller
+from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, STUB_BEADS, V8_PROJECT, seed_arguments, stdio_caller
 
 pytestmark = pytest.mark.fuzz
 
@@ -194,9 +194,6 @@ def sealed_or_record_changed(_value: Any, envelope: Mapping[str, Any] | None) ->
 OLD_LAYOUT = "project.old_layout"
 
 
-V8_PROJECT = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm"
-"""The project the two-session cell serves: ``benchhand mcp`` starts only on a folder that holds ``benchhand.toml``
-(spec 014, FR-026), which the prototype-layout seed of the scripted orderings doesn't."""
 NOT_ON_MCP = {
     "recheck.stamp": "the server doesn't offer it on surface mcp (chain.dispatch.unknown_tool), so no session can race it",
 }

@@ -8,14 +8,15 @@ Each tool's argument sets come from its published input schema in ``benchhand_co
 through ``hypothesis-jsonschema``, valid and invalid; no shape is written here (FR-029), but for the tools of
 ``EXPLICIT_STRATEGIES``, whose conditional unions that library filters too much on. 90% of a cell's budget
 goes through the in-process debug entry and 10% over a long-lived stdio session. Each tool's seed is its schema's
-first example, on the seeded lamp-arm project.
+first example, on the seeded lamp-arm project in process and on the v8 project ``tests/fixtures/lamp-fdm`` over stdio,
+because ``benchhand mcp`` serves only a v8 project (spec 014, FR-026); the stdio seeds have their own expected results.
 
 What a tool gives depends on how far it is built, read from the shipped registry and the chain's ``debug`` view:
 an admin tool is refused at dispatch on ``debug``; a tool behind a release flag that is off by default isn't
 offered, and neither is a tool of the stub list whose descriptor alone ships; a stub-list tool's body ends in
-``tool.not_built``. Those are the only skips besides the stdio share, which waits for spec 014; any other missing
-tool, seed or strategy fails. Until spec 014 lands, the debug entry is the chain ``build_chain`` builds, with
-surface ``debug`` (lead ruling on bhn-ma9cz).
+``tool.not_built``. Over stdio a non-admin tool whose descriptor sets no ``v8_layout`` isn't offered either. Those
+are the only skips; any other missing tool, seed or strategy fails. The debug entry is the chain ``build_chain``
+builds, with surface ``debug`` (lead ruling on bhn-ma9cz).
 
 Every cell of the session is one ``FuzzRun``: the committed corpus replays for every cell, then the open findings'
 reproducers, before any cell generates. Each tool's cells share its 30-minute cap (FR-028)."""
@@ -23,10 +24,10 @@ reproducers, before any cell generates. Each tool's cells share its 30-minute ca
 from __future__ import annotations
 
 import dataclasses
-import importlib.util
 import json
 import os
 import shutil
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -66,7 +67,7 @@ from release_eval.fuzz import (
     write_gap_report,
 )
 from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
-from release_eval.runner import ChildLimits, ContainedRun, Lane, Placement
+from release_eval.runner import ChildLimits, ContainedRun, Lane, Placement, child_environment
 
 pytestmark = pytest.mark.fuzz
 
@@ -168,8 +169,10 @@ no FreeCAD, Chromium or viewer cache, gives it ``doctor.freecad.unknown``, ``doc
 depend on the machine, so the seed reaches its intended result when its status is the one in ``BUILT_SEED_RESULTS``
 and every finding but the intended ones has the prefix, whatever its severity: the tool's status is ``ok`` for a
 failed check too (FR-006 maps it to the exit code, not the status)."""
-SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
-SURFACES = ("debug", "stdio") if SPEC_014 else ("debug",)
+SURFACES = ("debug", "stdio")
+V8_PROJECT = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm"
+"""The project the stdio cells serve: ``benchhand mcp`` starts only on a folder that holds ``benchhand.toml`` (spec 014,
+FR-026), which the prototype-layout seed of the debug cells doesn't."""
 
 
 SEED_OVERRIDES: dict[str, Any] = {"record.read": {"path": "design/product.yaml"}}
@@ -211,6 +214,26 @@ def require_offered(tool: str, debug_view: list[str]) -> None:
     if tool in STUB_BEADS:
         pytest.skip(f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}")
     pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
+
+
+def on_mcp(tool: str) -> bool:
+    """Whether ``benchhand mcp`` dispatches the tool: it binds only a v8 project, so a non-admin tool whose
+    descriptor sets no ``v8_layout`` is held like a placeholder, neither listed nor dispatched (spec 014, FR-062),
+    and a tool behind a release flag that is off by default isn't either."""
+    descriptor = ENTRIES[tool]["descriptor"]
+    return is_admin(tool) or bool(descriptor.get("v8_layout")) and descriptor.get("flag") not in OFF_FLAGS
+
+
+def require_offered_on_mcp(tool: str) -> None:
+    """``require_offered`` for surface ``mcp``: pass an admin tool or a v8-layout tool, skip one behind an off flag,
+    a stub-list tool, or a tool the v8-only server doesn't dispatch."""
+    flag = ENTRIES[tool]["descriptor"].get("flag")
+    if flag in OFF_FLAGS:
+        pytest.skip(f"{tool} is behind the release flag {flag}, off by default")
+    if tool in STUB_BEADS:
+        pytest.skip(f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}")
+    if not on_mcp(tool):
+        pytest.skip(f"{tool} has no v8_layout, so benchhand mcp doesn't dispatch it")
 
 
 @pytest.fixture
@@ -307,6 +330,116 @@ def test_arguments_that_are_no_json_object_get_argument_not_json(
     assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.VALIDATION_ARGUMENT_NOT_JSON])
 
 
+# Seeds over stdio: the same schemas, the v8 project, and results of their own
+
+
+STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
+    # The project has no id yet, so each tool that needs an open project says so before it reads or writes.
+    "analysis.topopt": ("error", ["project.not_found"]),
+    "project.open": ("refused", ["project.not_found"]),
+    "record.edit": ("error", ["project.not_found"]),
+    "version.diff": ("error", ["project.not_found"]),
+    "version.list": ("error", ["project.not_found"]),
+    "version.restore": ("error", ["project.not_found"]),
+    "version.save": ("error", ["project.not_found"]),
+    "write.replay": ("error", ["project.not_found"]),
+    "record.approve_decision": ("error", ["decision.no_project"]),
+    "record.write_decision": ("error", ["decision.no_project"]),
+    "record.write_exploration": ("error", ["decision.no_project"]),
+    "flow.advance": ("error", ["flow.migration.no_project"]),
+    "flow.loop_back": ("error", ["flow.migration.no_project"]),
+    "env.doctor": ("ok", []),  # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS
+    "flow.guide": ("ok", []),
+    "record.read": ("ok", []),  # benchhand.toml, the first example's path, is in the project
+    "sdk.describe": ("ok", []),
+    # The server runs no job service, so each jobs tool says so.
+    "jobs.cancel": ("error", ["jobs.journal_unavailable"]),
+    "jobs.result": ("error", ["jobs.journal_unavailable"]),
+    "jobs.status": ("error", ["jobs.journal_unavailable"]),
+    # The session's machine library is an empty folder of its own: it gives machine.new a place and holds no h2d.
+    "machine.edit": ("error", ["machine.not_found"]),
+    "machine.list": ("ok", ["machine.not_found"]),
+    "machine.new": ("ok", []),
+    "machine.show": ("refused", ["machine.not_found"]),
+    "result.retrieve": ("refused", ["envelope.handle_unknown"]),
+}
+"""The intended status and findings of each tool's first schema example over ``benchhand mcp`` on
+``tests/fixtures/lamp-fdm``, whose ``benchhand.toml`` names no project id until ``project.open`` is called with
+``init``."""
+
+
+class StdioSeedSessions:
+    """The stdio sessions of the seed tests: one server on one copy of the v8 project for every tool whose seed
+    leaves the project as it was (each answers before it writes, or only reads), so a test costs a call, not a
+    server start; and a server of its own for each machine tool, whose result depends on the machine library its
+    predecessors left."""
+
+    def __init__(self, lane: Lane, scratch_root: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+        self._lane, self._scratch_root, self._folders = lane, scratch_root, tmp_path_factory
+        self._callers: list[StdioCaller] = []
+        self._shared = self._start()
+
+    def _start(self) -> tuple[StdioCaller, ProjectCopies]:
+        caller = stdio_caller(self._lane, self._scratch_root)
+        self._callers.append(caller)
+        return caller, ProjectCopies.plant(self._folders.mktemp("f01-seed"), V8_PROJECT)
+
+    def envelope(self, tool: str, arguments: Any) -> dict[str, Any]:
+        caller, copies = self._start() if tool.startswith("machine.") else self._shared
+        _, envelope = caller.call_envelope(copies.work, tool, json.dumps(arguments), 60.0)
+        assert envelope is not None, f"{tool} gave no envelope over stdio"
+        return envelope
+
+    def close(self) -> None:
+        for caller in self._callers:
+            caller.close()
+
+
+@pytest.fixture(scope="module")
+def stdio_seeds(
+    lane: Lane, scratch_root: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[StdioSeedSessions]:
+    sessions = StdioSeedSessions(lane, scratch_root, tmp_path_factory)
+    yield sessions
+    sessions.close()
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_each_tool_s_valid_seed_over_stdio_reaches_its_intended_result(
+    tool: str, stdio_seeds: StdioSeedSessions
+) -> None:
+    envelope = stdio_seeds.envelope(tool, SCHEMAS[tool]["examples"][0])
+
+    if is_admin(tool):
+        expected = ("error", [codes.DISPATCH_ADMIN_REFUSED])
+    elif not on_mcp(tool):
+        expected = ("error", [codes.DISPATCH_UNKNOWN_TOOL])
+    else:
+        assert tool in STDIO_SEED_RESULTS, f"{tool} is on mcp but has no intended seed result"
+        expected = STDIO_SEED_RESULTS[tool]
+    if prefix := ENVIRONMENT_FINDINGS.get(tool):
+        assert envelope["status"] == expected[0]
+        assert [c for c in finding_codes(envelope) if not c.startswith(prefix)] == expected[1]
+        return
+    assert (envelope["status"], finding_codes(envelope)) == expected
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_each_tool_s_invalid_variant_over_stdio_gets_the_documented_refusal(
+    tool: str, stdio_seeds: StdioSeedSessions
+) -> None:
+    envelope = stdio_seeds.envelope(tool, invalid_seed(tool))
+
+    if is_admin(tool):
+        refusal = codes.DISPATCH_ADMIN_REFUSED
+    elif not on_mcp(tool):
+        refusal = codes.DISPATCH_UNKNOWN_TOOL
+    else:
+        refusal = codes.VALIDATION_ARGUMENT_INVALID
+    assert envelope["status"] == "error"
+    assert refusal in finding_codes(envelope)
+
+
 # The fuzz cells
 
 
@@ -381,9 +514,12 @@ def cell_context(
 def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
     benchhand = shutil.which("benchhand")
     assert benchhand is not None, "the candidate's benchhand isn't on PATH"
-    return StdioCaller(
-        lane, Path(benchhand), Placement(scratch_root, scratch_root), ChildLimits(MEMORY_CAP_BYTES)
-    )
+    # The machine library is $XDG_CONFIG_HOME/benchhand: a folder of this session's own, so no result depends on
+    # the user's library and no call writes to it.
+    config = tempfile.mkdtemp(prefix="xdg-config-", dir=scratch_root)
+    environment = {**child_environment(), "XDG_CONFIG_HOME": config}
+    placement = Placement(scratch_root, scratch_root, environment)
+    return StdioCaller(lane, Path(benchhand), placement, ChildLimits(MEMORY_CAP_BYTES))
 
 
 def build_f01_run(
@@ -391,16 +527,20 @@ def build_f01_run(
     debug_worker: DebugWorker,
     seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
-    stdio: StdioCaller | None,
+    stdio: StdioCaller,
 ) -> FuzzRun:
-    """Every F1 cell, each made on first use on its own project copies, the cells of one tool under its cap."""
+    """Every F1 cell, each made on first use on its own project copies, the cells of one tool under its cap. A
+    stdio cell serves a copy of the v8 project, a debug cell a copy of the seeded prototype project."""
     deadlines: dict[str, Deadline] = {}
 
     def make(case: str) -> FuzzCell:
         tool = case.split("/")[1]
         deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
-        caller = stdio if stdio is not None and case.endswith("/stdio") else debug_worker
-        copies = ProjectCopies.plant(tmp_path_factory.mktemp("f01-cell"), seed_project)
+        over_stdio = case.endswith("/stdio")
+        caller: Caller = stdio if over_stdio else debug_worker
+        copies = ProjectCopies.plant(
+            tmp_path_factory.mktemp("f01-cell"), V8_PROJECT if over_stdio else seed_project
+        )
         return context.cell(case, caller, copies, deadline)
 
     return FuzzRun("F1", CASE_IDS, make)
@@ -415,20 +555,18 @@ def f01_run(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[FuzzRun]:
     """Every F1 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
-    stdio = (
-        stdio_caller(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
-        if SPEC_014
-        else None
-    )
+    stdio = stdio_caller(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
     yield build_f01_run(cell_context, debug_worker, seed_project, tmp_path_factory, stdio)
-    if stdio is not None:
-        stdio.close()
+    stdio.close()
 
 
 def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: Path) -> None:
     """Generate the cell ``case``, write what failed to the round, and fail on any failure, incomplete example, or
     budget left unspent."""
-    require_offered(tool, debug_view)
+    if case.endswith("/stdio"):
+        require_offered_on_mcp(tool)
+    else:
+        require_offered(tool, debug_view)
     cell = run.cell(case)
     cell.generate(strategy_of(STRATEGIES[tool], case.split("/")[2]))
     written = cell.finish(round_dir)
@@ -447,9 +585,6 @@ def test_f01_in_process_cell(
 
 
 @pytest.mark.fuzz_generation
-@pytest.mark.skipif(
-    not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
-)
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("tool", TOOLS)
 def test_f01_stdio_cell(
