@@ -8,7 +8,7 @@ fits in its first 512 characters, so a host that cuts the instructions there kee
 
 from __future__ import annotations
 
-__all__ = ["BOOTSTRAP_MESSAGE", "SERVER_INSTRUCTIONS"]
+__all__ = ["BOOTSTRAP_MESSAGE", "SERVER_INSTRUCTIONS", "SKILL_NAME", "render_skill"]
 
 BOOTSTRAP_MESSAGE = (
     "This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; "
@@ -18,3 +18,25 @@ BOOTSTRAP_MESSAGE = (
 
 SERVER_INSTRUCTIONS = BOOTSTRAP_MESSAGE
 """The server instructions: the bootstrap message and nothing else."""
+
+SKILL_NAME = "benchhand"
+"""The folder and the ``name`` of the bootstrap skill."""
+
+_SKILL_DESCRIPTION = (
+    "Use in a project that uses benchhand, before starting work and whenever unsure what to do next."
+)
+_SKILL_POINTER = (
+    "`flow.guide` is the one source of guidance. It names the stage the project is in, the next action, the open "
+    "gates and the tools to use.\n\nThis file holds none of that guidance. It only points you at the call."
+)
+
+
+def render_skill() -> str:
+    """The text of the bootstrap skill (FR-030): a ``name`` and a ``description`` as its header, ``BOOTSTRAP_MESSAGE``
+    as its body and a note that the guidance is ``flow.guide``'s. It holds no process steps, and the message is
+    never written out a second time: this function is the only place the skill's text is made, so a host's install
+    writes it unchanged."""
+    return (
+        f"---\nname: {SKILL_NAME}\ndescription: {_SKILL_DESCRIPTION}\n---\n\n"
+        f"# {SKILL_NAME}\n\n{BOOTSTRAP_MESSAGE}\n\n{_SKILL_POINTER}\n"
+    )

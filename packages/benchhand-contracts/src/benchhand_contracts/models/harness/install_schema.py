@@ -71,6 +71,19 @@ class InstallInput(ContractModel):
     """
 
 
+class InstalledSkill(ContractModel):
+    """
+    The bootstrap skill of a claude-code install (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    file: Annotated[str, Field(min_length=1)]
+    change: Change
+
+
 class InstallResult(ContractModel):
     """
     The result of harness.install: where the registration is, what changed and what the host will start. dry_run says nothing was written, and change what the write does or would do
@@ -101,4 +114,8 @@ class InstallResult(ContractModel):
     removed_keys: Annotated[list[str] | None, Field(min_length=1)] = None
     """
     The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed
+    """
+    skill: InstalledSkill | None = None
+    """
+    The bootstrap skill written beside the registration. Absent for claude-desktop, which gets no skill
     """

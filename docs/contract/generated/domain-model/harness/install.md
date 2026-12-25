@@ -16,6 +16,7 @@ Relationships in diagram 1:
 |---|---|---|---|
 | InstallResult | composition via `registration` | Registration | 1 |
 | InstallResult | composition via `previous` | Registration | 0..1 |
+| InstallResult | composition via `skill` | InstalledSkill | 0..1 |
 
 ## Types
 
@@ -40,6 +41,7 @@ The result of harness.install: where the registration is, what changed and what 
 | `registration` | `Registration` | yes | The benchhand entry the file holds after the write, or would hold after it |
 | `previous` | `Registration` | no | The benchhand entry the file held before, when change is updated and its command and args were a non-empty text and a list of texts |
 | `removed_keys` | `string[1..*]` | no | The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed |
+| `skill` | `InstalledSkill` | no | The bootstrap skill written beside the registration. Absent for claude-desktop, which gets no skill |
 
 ### `Registration`
 
@@ -49,6 +51,15 @@ What a host starts for the benchhand server: the program, which is the installed
 |---|---|---|---|
 | `command` | `string` | yes |  |
 | `args` | `string[]` | yes |  |
+
+### `InstalledSkill`
+
+The bootstrap skill of a claude-code install (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `file` | `string` | yes |  |
+| `change` | `Change = created\|updated\|unchanged` | yes |  |
 
 ## Enums
 

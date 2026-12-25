@@ -15,6 +15,8 @@ configuration. The command parses the arguments and decides the scope:
   ``cli.project_required``, and nothing is written.
 - Claude Code with neither option is a registration for the working directory, as FR-011 says a project command
   takes it, and the same refusal outside a project.
+- Claude Code also gets the bootstrap skill, ``SKILL.md`` in the project's ``.claude/skills/benchhand/`` or, for
+  ``--user``, in the user's ``skills`` folder of Claude Code's configuration directory. Claude Desktop gets none.
 - ``--user``, or no option for Claude Desktop, which has only a user-level file, is the host's user configuration.
 - Giving both options is a usage error, exit 2."""
 
@@ -75,11 +77,14 @@ def scope_of(harness: Harness, *, user: bool, project: Path | None) -> Scope:
 
 
 def _show_change(envelope: Envelope) -> str:
-    """The change in one line, and the entry the host will start on the next."""
+    """The change in one line, the entry the host will start, and the bootstrap skill's change on a line of its own."""
     result = InstallResult.model_validate(envelope.payload)
     verb = _VERBS[(result.dry_run, result.change.value)]
     started = " ".join([result.registration.command, *result.registration.args])
-    return f"{verb} {result.config_file}: benchhand starts `{started}`\n"
+    text = f"{verb} {result.config_file}: benchhand starts `{started}`\n"
+    if result.skill is not None:
+        text += f"{_VERBS[(result.dry_run, result.skill.change.value)]} {result.skill.file}: the bootstrap skill\n"
+    return text
 
 
 def install(  # noqa: PLR0913  (each command takes --limit, --project and --json)
@@ -94,7 +99,8 @@ def install(  # noqa: PLR0913  (each command takes --limit, --project and --json
     """Register benchhand with an agent host.
 
     The host then starts `benchhand mcp`. Adds one `benchhand` server to the host's own configuration and keeps
-    everything else in it. A second run changes nothing, and a file that isn't valid JSON is refused untouched."""
+    everything else in it. For Claude Code it also writes the bootstrap skill, one file, and leaves every other
+    skill alone. A second run changes nothing, and a file that isn't valid JSON is refused untouched."""
     edge = ctx.find_object(Edge)
     if edge is None:
         raise typer.Exit(USAGE_EXIT)
