@@ -17,7 +17,7 @@ CODES: Mapping[str, str] = {
     "freecad.unusable_override": "FREECADCMD or BENCHHAND_FREECAD_ROOT names no executable FreeCAD that can be probed",
     "freecad.version_deprecated": "the FreeCAD selected is a deprecated version; it still runs",
     "jobs.executable_not_approved": "a job kind's work runs an executable that its registration doesn't list",
-    "jobs.journal_unavailable": "the job journal can't be used, so a start with an idempotency key is refused",
+    "jobs.journal_unavailable": "the job journal can't be used, so a start with an idempotency key, or of a model.build of a version, is refused",
     "jobs.key_conflict": "an idempotency key already belongs to a job with other inputs",
     "jobs.kind_requires_own_tool": "a job kind starts only through its own tool, not jobs.start",
     "jobs.launch_failed": "a job's process couldn't be launched, so the job is recorded failed",

@@ -25,11 +25,13 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntry, JobSettings, JobStatus
 from benchhand_core.jobs import JobService, JobSpec, JobStart, UnknownJob, WorkSpec
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.database import JobsDatabaseFile
+from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE
 from benchhand_core.jobs.journal import (
     JobJournal,
     JournalBusy,
@@ -212,6 +214,39 @@ def test_a_busy_journal_refuses_an_unkeyed_model_build_so_no_build_runs_that_no_
         assert isinstance(outcome, Refused) and outcome.code == JOURNAL_BUSY, outcome
         assert launched == []
         assert [handle.job_id for handle in service.list_jobs()] == [other.job_id]
+        assert service.cancel(other.job_id).status is JobStatus.cancelled
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
+def test_an_off_journal_refuses_an_unkeyed_model_build_and_runs_another_unkeyed_job_from_memory(
+    project: Path,
+) -> None:
+    """Hardening bhn-0yt90 (#1377 r1 P0): a session whose journal is off can't give a build the admission every
+    reader orders builds by, and its build would run unseen while another session credits an older success. The
+    unkeyed `model.build` is refused with `jobs.journal_unavailable` before anything launches, with the one next
+    action that fixes it. Another unkeyed job still runs from memory (FR-007)."""
+    with JobService(project, grace_seconds=0.2):
+        pass
+    state_file(project).chmod(0o444)
+    launched: list[str] = []
+    build = JobStart(
+        tool="model.build",
+        arguments={"version": "v1"},
+        spec=WorkSpec(kind=PARENT_KIND, launcher=_never_launched(launched)),
+        finaliser=EMPTY_RESULT,
+    )
+    with JobService(project, grace_seconds=0.2) as service:
+        assert service.journal_off_reason is JournalOffReason.read_only
+        state_file(project).chmod(0o644)  # the cause clears, and the session's journal stays off
+        before = rows(project)
+        outcome = start_job(service, build)
+        other = service.start(unkeyed(SLEEP))
+        assert isinstance(outcome, Refused), outcome
+        assert (outcome.status, outcome.code) == (EnvelopeStatus.refused, JOURNAL_UNAVAILABLE)
+        assert [(each.tool, each.needs_user) for each in outcome.next_actions] == [("model.build", True)]
+        assert launched == []
+        assert [handle.job_id for handle in service.list_jobs()] == [other.job_id]
+        assert rows(project) == before
         assert service.cancel(other.job_id).status is JobStatus.cancelled
 
 

@@ -9,7 +9,7 @@ the whole group when the command ends or the service process does. Each job of t
 every answer about it comes from there (spec 004 FR-001). Its journal row in the `jobs` table of
 `.benchhand/jobs.sqlite` (journal.py, database.py) is committed as `queued` before the worker is spawned, then written `running`
 and then final (FR-003 to FR-005, FR-050). A journal that is off or busy at a start leaves that job in memory only
-(FR-007), but a busy one refuses a `model.build` of a version, whose admission every reader orders builds by. A write the journal can't take waits for the next call, and the answer keeps the real outcome (FR-008).
+(FR-007), but a `model.build` of a version is refused then, since every reader orders builds by its admission. A write the journal can't take waits for the next call, and the answer keeps the real outcome (FR-008).
 Rows and handles are the JobJournalEntry and JobHandle models generated from contracts/jobs/job.schema.json.
 
 A job's log and, by default, the output file its worker writes are under `.benchhand/logs/jobs/` (FR-006, research
@@ -408,7 +408,8 @@ class JobService:
         only (FR-007), and so does a busy one; a keyed start raises JournalUnavailableRefusal or JournalBusy, since
         without its claim another start of the key could spawn too (FR-025). An ordered start (`_ordered`) raises
         JournalBusy too: its admission is what every service's reader orders its attempts by, so one that no reader
-        sees would leave another service crediting an older attempt while it runs (M3.8, bhn-0yt90). A commit or a
+        sees would leave another service crediting an older attempt while it runs, so it raises
+        JournalUnavailableRefusal for an off journal too (M3.8, bhn-0yt90). A commit or a
         reread that fails keeps the start as unconfirmed and raises StartUndetermined."""
         entry = job.entry
         try:
@@ -418,7 +419,7 @@ class JobService:
             if replayed is None:
                 self._journal.confirm_queued(entry.job_id, self._owner)
         except JournalUnavailable as off:
-            if entry.idempotency_key is not None:
+            if entry.idempotency_key is not None or _ordered(entry):
                 raise self._journal_unavailable(start, entry.idempotency_key, off.reason) from None
             return None
         except JournalBusy:

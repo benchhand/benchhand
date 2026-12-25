@@ -131,12 +131,12 @@ A step that fails spoils the transaction: every later step raises the same error
 A lookup goes through the claim column, so an old row that gave up its claim, which still carries the key in its entry, is neither replayed nor in conflict. A key with no row, pruned or lost with a rebuilt database, starts a new job (FR-027).
 
 - `KeyConflict`, code `jobs.key_conflict`, names the key and the job that holds its claim. Its `next_actions` holds one `EnvelopeNextAction`: `jobs.status` of that job. Nothing is journaled or spawned.
-- `JournalUnavailableRefusal`, code `jobs.journal_unavailable`, refuses a keyed start while the journal is off (FR-025, security review S6). Its message names the jobs database path and the off reason. Its `next_actions` are, in order:
+- `JournalUnavailableRefusal`, code `jobs.journal_unavailable`, refuses a keyed start while the journal is off (FR-025, security review S6), and an unkeyed `model.build` of a version, which every session's reader orders by its admission (bhn-0yt90). Its message names the jobs database path and the off reason. Its `next_actions` are, in order:
   1. the same start with the same key, whose reason names the off reason and the jobs database path, and says to fix that cause, open a new session, then retry with the same key (this session's journal stays off);
   2. only when this session holds a running job started with the key, `jobs.status` of the latest such job;
   3. the start without the key, as a separate choice whose reason says it can run the work twice.
 
-  The first and last have `needs_user` true. An unkeyed start still runs from memory (assumption A-5).
+  The first and last have `needs_user` true. An unkeyed `model.build` of a version has the first only, without a key in its reason. Any other unkeyed start still runs from memory (assumption A-5).
 
 Spec 24 turns these answers into envelopes. The service returns the replayed handle and raises the two refusals.
 
@@ -324,8 +324,8 @@ Each code is stable and has the finding contract's code pattern. Result is the e
 | `jobs.provider_not_approved` | a kind's factory returns work whose provider id is outside its registration | `refused`, nothing journaled or run | `bhn-hnix` |
 | `jobs.kind_requires_own_tool` | `jobs.start` names a kind of `OwnToolJobKind` in [`job.tsp`](../../contracts/jobs/job.tsp) | `refused`; next action: the kind's own tool | `bhn-hnix` |
 | `jobs.key_conflict` | the key's claim is held by another tool or digest | `refused`; the reason names the key; next action: `jobs.status` of the claiming job | `bhn-55v` |
-| `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start in a new session once the cause is fixed, or `jobs.status` of this session's running job of the key | `bhn-55v` |
-| `jobs.journal_busy` | a start waited on the writer past `writer_wait_ms`, or its transaction hadn't committed within `writer_hold_ms` and its rollback is confirmed | `error` for a keyed start, nothing spawned; an unkeyed start runs from memory and the journal stays on (FR-007) | `bhn-bfou` |
+| `jobs.journal_unavailable` | a keyed start, or an unkeyed `model.build` of a version, while the journal is unavailable | `refused`; next action: the same start in a new session once the cause is fixed, or `jobs.status` of this session's running job of the key | `bhn-55v` |
+| `jobs.journal_busy` | a start waited on the writer past `writer_wait_ms`, or its transaction hadn't committed within `writer_hold_ms` and its rollback is confirmed | `error` for a keyed start or an unkeyed `model.build` of a version, nothing spawned; any other unkeyed start runs from memory and the journal stays on (FR-007) | `bhn-bfou` |
 | `jobs.shutting_down` | a job operation of an MCP server that was still queued at its first end signal, so it never ran (spec 014 R11) | `refused`; next action: the same call, once the server runs again | `bhn-3ca0.speckit.implement.8` |
 | `jobs.start_undetermined` | the commit raised for a reason other than the interrupted commit above, the reread after it failed, the rollback of an interrupted commit isn't confirmed, or the job's fence can't be taken after a confirmed commit | `error`, nothing spawned; next action: the same call with the same key | `bhn-10c0` |
 | `jobs.launch_failed` | the worker failed to launch after a confirmed commit | `error`; the row is `failed` with this code, written in its own transaction | `bhn-10c0` |
@@ -348,8 +348,8 @@ Two codes are retired and no code raises them: `jobs.arguments_too_large` (a sta
 | `journal_max_rows` | the oldest finished rows, and their files, are pruned at start and after each final write (Part 1) | `bhn-mol-zg6.6` |
 | `max_running_jobs` | `jobs.too_many_running`, before any row, for a start that would create a job. A refusal leaves the journal's availability as it was, but journal catch-up may run before it. The count is of this service's jobs that haven't ended, from memory, so it holds with the journal off. A keyed retry of the call that started a running job answers that job's handle, even at the limit, and creates nothing. `JobService(max_running_jobs=...)` takes it, as `log_max_bytes` is taken | built by `bhn-bfou` |
 | `log_max_bytes` | the log keeps the first `<N>` bytes of the worker's output, as written, then the line `benchhand: log truncated at <N> bytes`. The log never grows past that while the job runs, and the job isn't stopped (`jobs/supervisor.py`, `_copy_bounded`) | `bhn-mol-zg6.9` |
-| `writer_wait_ms` | `jobs.journal_busy` for a keyed start, nothing spawned; an unkeyed start runs from memory | `bhn-bfou` |
-| `writer_hold_ms` | the start transaction rolls back and a keyed start spawns nothing and answers `jobs.journal_busy` (an unkeyed start runs from memory), but only when the interrupted commit is confirmed rolled back. Any other raised commit is `jobs.start_undetermined` (`jobs/journal.py:784-790`). A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |
+| `writer_wait_ms` | `jobs.journal_busy` for a keyed start or an unkeyed `model.build` of a version, nothing spawned; any other unkeyed start runs from memory | `bhn-bfou` |
+| `writer_hold_ms` | the start transaction rolls back and a keyed start or an unkeyed `model.build` of a version spawns nothing and answers `jobs.journal_busy` (any other unkeyed start runs from memory), but only when the interrupted commit is confirmed rolled back. Any other raised commit is `jobs.start_undetermined` (`jobs/journal.py:784-790`). A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |
 
 Unfinished rows are never pruned. The retired keys `jobs.max_arguments_bytes` and `jobs.result_max_bytes` have no field.
 

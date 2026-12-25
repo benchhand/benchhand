@@ -41,9 +41,11 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_core.checks import outputs
 from benchhand_core.flow.advisory import read_facts
-from benchhand_core.jobs import JobService, JobSpec, JobStart, service_journal
+from benchhand_core.jobs import JobService, JobSpec, JobStart, WorkSpec, service_journal
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.journal import JobJournal
+from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE
+from benchhand_core.jobs.journal import JobJournal, JournalOffReason
+from benchhand_core.jobs.operations import Refused, start_job
 from benchhand_core.kernel import build_evidence, build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.jobs import PARENT_KIND
@@ -245,9 +247,10 @@ def test_a_build_whose_committed_success_row_is_gone_is_unknown_on_a_live_servic
     _unknown_on_both(server)
 
 
-def test_a_build_a_service_with_an_unreadable_journal_ran_is_unknown(server: Server) -> None:
-    """Over 1 s: a build through a provider process; nightly. An unkeyed build runs in memory only while the journal
-    is off, its files intact (review r1 P1 2)."""
+def test_a_service_with_an_unreadable_journal_refuses_its_build_so_none_is_credited(server: Server) -> None:
+    """Over 1 s: a restart; nightly. An unkeyed build would run in memory only while the journal is off, and no
+    reader sees it (review r1 P1 2), so it is refused with ``jobs.journal_unavailable`` and runs nothing
+    (bhn-0yt90)."""
     _at(server, "parts", CREDITED)
     server.close()
     for suffix in ("", "-wal", "-shm"):
@@ -259,8 +262,12 @@ def test_a_build_a_service_with_an_unreadable_journal_ran_is_unknown(server: Ser
     server.start()
     _bind(server)
     assert server.service is not None and server.service.journal_off_reason is not None
-    job_id = _built(server)
-    assert (server.job_dir(job_id) / "receipt.json").is_file()
+    refused = server.call("model.build", {"version": server.version})
+    assert refused["status"] == "refused", refused
+    assert [each["code"] for each in refused["findings"]] == [JOURNAL_UNAVAILABLE]
+    assert not (server.folder / ".benchhand" / "tmp").exists() or not any(
+        (server.folder / ".benchhand" / "tmp").glob("job-*")
+    )
 
     _unknown_on_both(server)
 
@@ -618,6 +625,48 @@ def test_a_build_another_service_admits_while_the_evidence_is_read_is_the_newest
         for job_id in started:
             other.cancel(job_id)
         other.close()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
+def test_a_build_a_session_with_its_journal_off_would_launch_is_refused_and_the_older_build_stays_credited(
+    server: Server,
+) -> None:
+    """Over 1 s: a build through a provider process; nightly. Session R credits build A. Session W opens while the
+    jobs database is read-only, so its journal is off for good, even once the cause clears. W's unkeyed build of the
+    version would run with no admission any reader orders by, so R would still credit A while it ran: it is
+    refused with ``jobs.journal_unavailable`` before anything launches, and no row exists for it (bhn-0yt90, #1377
+    r1 P0)."""
+    _at(server, "parts", CREDITED)
+    _built(server)
+    assert _guided(server) == ("pass", [])
+    database = _database(server)
+    rows_before = sqlite3.connect(database).execute("SELECT job_id FROM jobs").fetchall()
+    database.chmod(0o444)
+    launched: list[str] = []
+
+    def launcher(launch: Any) -> Any:
+        launched.append(launch.job_id)
+        raise RuntimeError("a build this test never runs")
+
+    build = JobStart(
+        tool="model.build",
+        arguments={"version": server.version},
+        spec=WorkSpec(kind=PARENT_KIND, launcher=launcher),
+        finaliser=EMPTY_RESULT,
+    )
+    try:
+        writer = JobService(server.folder, grace_seconds=0.2)
+    finally:
+        database.chmod(0o644)  # the cause clears, and the writer's journal stays off
+    with writer:
+        assert writer.journal_off_reason is JournalOffReason.read_only
+        outcome = start_job(writer, build)
+
+    assert isinstance(outcome, Refused), outcome
+    assert (outcome.status.value, outcome.code) == ("refused", JOURNAL_UNAVAILABLE)
+    assert launched == []
+    assert sqlite3.connect(database).execute("SELECT job_id FROM jobs").fetchall() == rows_before
+    assert _guided(server) == ("pass", [])  # no build of the version ran, so A is still the newest
 
 
 def test_a_kept_result_nested_past_the_decoder_s_limit_is_unknown_never_an_error(server: Server) -> None:
