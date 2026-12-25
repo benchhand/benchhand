@@ -11,6 +11,9 @@ source gives, or a figure that can't be ordered against its limit, is unknown.""
 
 from __future__ import annotations
 
+import math
+from fractions import Fraction
+
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
     CheckResultBasis,
@@ -49,6 +52,8 @@ _LAYER_MAX = 0.75
 _LAYER_MIN = 0.25
 # A wall of fewer than two nozzle widths holds fewer than two perimeters.
 _WALL_WARN_NOZZLES = 2
+# A horizontal skin of fewer layers than this prints with holes or sags, where the machine's calibration gives none.
+_SKIN_LAYERS = 3
 
 
 def _nozzle(i: Inputs) -> float | None:
@@ -103,16 +108,78 @@ def _lowest(wall: measured.Wall) -> str:
     return f"the sampled minimum is {wall.min_mm:g} mm over {count}"
 
 
+def _skin_layers(i: Inputs) -> tuple[int, CheckResultBasis]:
+    """The fewest layers a skin needs and the basis of that figure: the machine's calibrated ``min_skin_layers``, else
+    the generic rule."""
+    machine = i.machine
+    calibrated = machine.calibrated.min_skin_layers if machine is not None and machine.calibrated else None
+    return (calibrated, _CALIBRATED) if calibrated is not None else (_SKIN_LAYERS, _GENERIC)
+
+
+def _layer(i: Inputs) -> tuple[float, str] | None:
+    """The layer height a skin is counted in, with what it is: the part's hinted ``layer_height_mm``, else the saved
+    machine's ``layer_max_mm``, the coarsest it prints, which gives the fewest layers. None when neither gives one."""
+    hints, machine = i.hints, i.machine
+    hinted = hints.layer_height_mm if hints is not None else None
+    if hinted is not None:
+        return hinted, f"{hinted:g} mm"
+    coarsest = machine.layer_max_mm if machine is not None else None
+    return (coarsest, f"the machine's largest layer of {coarsest:g} mm") if coarsest is not None else None
+
+
+def _layers(thickness_mm: float, layer_mm: float) -> int | None:
+    """How many whole layers of ``layer_mm`` a skin of ``thickness_mm`` holds, in exact decimal arithmetic over the
+    figures as written, so 0.6 mm holds 3 layers of 0.2 mm and a skin short of a layer by any amount holds one fewer.
+    None for a figure that isn't a positive finite number."""
+    if not (math.isfinite(thickness_mm) and math.isfinite(layer_mm)) or layer_mm <= 0.0:
+        return None
+    return math.floor(Fraction(repr(thickness_mm)) / Fraction(repr(layer_mm)))
+
+
+def _skin_step(i: Inputs, skins: tuple[measured.Skin, ...]) -> Step | None:
+    """The fail of the thinnest of the part's horizontal skins when it holds fewer whole layers than a skin needs, else
+    None. Every skin has the same limit, so the thinnest decides. A skin only adds a fail: one with enough layers, or
+    a part with no layer height, hinted or of its machine, leaves the walls' step to stand alone, as a skin is no
+    evidence about the walls around it."""
+    layer = _layer(i)
+    if not skins or layer is None:
+        return None
+    thinnest = skins[0].thickness_mm
+    layers = _layers(thinnest, layer[0])
+    required, basis = _skin_layers(i)
+    if layers is None or layers >= required:
+        return None
+    # In full, as the layers were counted: 0.74999999975 mm holds 2 layers of 0.25 mm, where ``:g`` would print 0.75.
+    message = f"the thinnest horizontal skin is {thinnest!r} mm, {layers} layers of {layer[1]}"
+    return Step(CheckResultStatus.fail, f"{message}, against the {required} layers a skin needs", basis)
+
+
+def _wall_step(i: Inputs, wall: measured.Wall) -> Step:
+    """The step of the sampled walls over every ray, a skin's own too: the limit missing; a fail or warn for the
+    shortest ray; otherwise unknown, never pass."""
+    fail, warn = _wall_limits(i)
+    if fail is None:
+        return unknown(f"no machine nozzle or calibration gives {i.part.pn} a wall limit", LIMIT_MISSING)
+    step = _thin(wall.min_mm, fail, warn) if wall.min_mm is not None else None
+    if step is None:
+        step = unknown(f"no sampled wall is thin, but sampling bounds nothing: {_lowest(wall)}", WALL_SAMPLED)
+    return step
+
+
 def min_feature(i: Inputs) -> CheckResult:
     """Fail on a sampled wall under the calibrated ``min_feature_mm`` or, without it, under one nozzle; warn under two
     nozzles; otherwise unknown, never pass: a sample is a lower-bound witness, and a region between samples can be
-    thinner than any of them. An indeterminate measurement is unknown with ``wall.indeterminate`` before any limit is
-    judged, so it blocks until waived; its report still holds the sample."""
+    thinner than any of them. The wall is judged over every sampled ray, a horizontal skin's own too. A skin can only
+    add a fail: the thinnest listed skin fails when it holds fewer whole layers than the calibrated
+    ``min_skin_layers``, else 3 with basis ``generic``, counted in the hinted ``layer_height_mm`` or the machine's
+    ``layer_max_mm``; the result is the worst of the two. An indeterminate measurement is unknown with
+    ``wall.indeterminate`` before any limit is judged, so it blocks until waived; its report still holds the
+    sample."""
     pn = i.part.pn
     wall = measured.wall(i.measured)
     if wall is None:
         return finish(pn, MIN_FEATURE, [unknown(f"{pn} has no wall measurement", MEASUREMENT_MISSING)])
-    report = {
+    report: dict[str, object] = {
         "sampled_min_mm": wall.min_mm,
         "samples": wall.samples,
         "coverage": wall.coverage,
@@ -121,15 +188,10 @@ def min_feature(i: Inputs) -> CheckResult:
     if not wall.sampled:
         message = f"the wall measurement is indeterminate, so no wall limit is judged: {_lowest(wall)}"
         return finish(pn, MIN_FEATURE, [unknown(message, WALL_INDETERMINATE)], report)
-    fail, warn = _wall_limits(i)
-    if fail is None:
-        message = f"no machine nozzle or calibration gives {pn} a wall limit"
-        return finish(pn, MIN_FEATURE, [unknown(message, LIMIT_MISSING)], report)
-    step = _thin(wall.min_mm, fail, warn) if wall.min_mm is not None else None
-    if step is None:
-        message = f"no sampled wall is thin, but sampling bounds nothing: {_lowest(wall)}"
-        step = unknown(message, WALL_SAMPLED)
-    return finish(pn, MIN_FEATURE, [step], report)
+    if wall.skins:
+        report["skins"] = {"count": len(wall.skins), "thinnest_mm": wall.skins[0].thickness_mm}
+    skin = _skin_step(i, wall.skins)
+    return finish(pn, MIN_FEATURE, ([skin] if skin is not None else []) + [_wall_step(i, wall)], report)
 
 
 def _layer_end(machine: FdmMachine, name: str, nozzle: float | None) -> Limit | None:

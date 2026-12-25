@@ -113,6 +113,8 @@ export declare const validateKernelInterferenceOutput: ValidateFunction;
 export declare const validateKernelInspectPartsOutput: ValidateFunction;
 export declare const validateKernelWallThicknessStatus: ValidateFunction;
 export declare const validateKernelWallThicknessPart: ValidateFunction;
+export declare const validateKernelWallSkin: ValidateFunction;
+export declare const validateKernelWallRaysOutside: ValidateFunction;
 export declare const validateKernelWallThicknessOutput: ValidateFunction;
 export declare const validateKernelJointSweepOutput: ValidateFunction;
 export declare const validateKernelSweepSubject: ValidateFunction;

@@ -72,7 +72,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import collision, measure, mount, reach, step, sweep
+from benchhand_kernel import collision, measure, mount, reach, skins, step, sweep
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -462,21 +462,50 @@ def op_inspect(request: KernelInspectPartsInput, work: Path) -> Outcome:
     return Outcome({"parts": rows}, reason=reason)
 
 
+def _turn(request: KernelWallThicknessInput) -> Any:
+    """The request's print orientation as a matrix, None as modelled; an axis of no length is refused before any part
+    is read or paired."""
+    turn = request.rotation
+    if turn is None:
+        return None
+    try:
+        return skins.turn_of(list(turn.axis), turn.deg)
+    except ValueError as refused:
+        raise Refusal(QUERY_INVALID, str(refused)) from None
+
+
+def _wall_row(pn: str, shape: Any, turn: Any) -> tuple[dict[str, Any], measure.Wall]:
+    """One part's wall row: its sample and, when sampled, its horizontal skins with the rays apart from them."""
+    listed = skins.listing(shape, turn)
+    wall = measure.wall_thickness(shape, listed.kind if listed is not None else None)
+    row: dict[str, Any] = {
+        "pn": pn,
+        "status": wall.status,
+        "samples": wall.samples,
+        "coverage": wall.coverage,
+    }
+    if wall.min_mm is not None and wall.at is not None:
+        row |= {"sampled_min_mm": wall.min_mm, "at": list(wall.at)}
+    if wall.status == "sampled" and listed is not None and wall.apart is not None:
+        row["skins"] = [
+            {"lower_face": each.lower_face, "upper_face": each.upper_face, "thickness_mm": each.thickness_mm}
+            for each in listed.skins
+        ]
+        row["rays_outside_skins"] = {"across": wall.apart.across, "up": wall.apart.up}
+        if wall.apart.min_mm is not None:
+            row["unskinned_min_mm"] = wall.apart.min_mm
+    return row, wall
+
+
 def op_wall_thickness(request: KernelWallThicknessInput, work: Path) -> Outcome:
-    """Each part's wall sample. The coverage is ``unknown`` when any part's sample is indeterminate, so no sample is
-    read as a pass."""
+    """Each part's wall sample, and for a sampled part its horizontal skins in the requested orientation with the
+    rays apart from them. The coverage is ``unknown`` when any part's sample is indeterminate, so no sample is read as
+    a pass."""
+    turn = _turn(request)
     parts = Parts(request.geometry, work)
     rows, unread = [], []
     for pn in parts.select(request.parts):
-        wall = measure.wall_thickness(parts.shape(pn))
-        row: dict[str, Any] = {
-            "pn": pn,
-            "status": wall.status,
-            "samples": wall.samples,
-            "coverage": wall.coverage,
-        }
-        if wall.min_mm is not None and wall.at is not None:
-            row |= {"sampled_min_mm": wall.min_mm, "at": list(wall.at)}
+        row, wall = _wall_row(pn, parts.shape(pn), turn)
         if wall.problem is not None:
             unread.append(f"{pn} ({wall.problem})")
         rows.append(row)

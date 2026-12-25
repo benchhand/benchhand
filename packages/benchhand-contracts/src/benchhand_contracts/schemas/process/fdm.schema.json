@@ -4,7 +4,7 @@
   "title": "FdmProcess",
   "description": "Provisional: the FDM process plugin's machine, material sub-table and part hints (design-v8.3 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "examples": [
     {
       "nozzle_mm": 0.4,
@@ -68,6 +68,12 @@
           "description": "The thinnest feature this machine prints, in millimetres; fdm.min_feature uses it with basis calibrated",
           "type": "number",
           "exclusiveMinimum": 0
+        },
+        "min_skin_layers": {
+          "description": "The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
         },
         "xy_accuracy_mm": {
           "description": "The measured accuracy in X and Y, in millimetres",
