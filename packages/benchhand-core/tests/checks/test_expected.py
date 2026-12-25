@@ -221,6 +221,7 @@ class LaterPart(PartFile):
     model_config = ConfigDict(extra="allow")
 
 
+LAMP_FDM_FEA = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm-fea"
 BEAM_ROOT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "fea-beam"
 SIDE = '\n[[load_case]]\nid = "side"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_end", n = [0.0, 5.0, 0.0] }]\n'
 
@@ -249,6 +250,28 @@ def test_the_fea_beam_fixture_s_load_case_makes_strength_and_stiffness_expected_
     assert [(pair.gap, pair.excluded) for pair in expected.pairs if pair.check.startswith("fea.")] == [
         ("not_built", True),
         ("not_built", True),
+    ]
+
+
+def test_the_lamp_s_load_case_makes_strength_and_stiffness_expected_on_the_base_plate_alone() -> None:
+    """lamp-fdm-fea's one load case of LMP-0001 gives the two pairs on ``LMP-0001/head`` (M3.18). lamp-fdm has no load
+    case: its flow list's ``fea.*`` names the two on the project alone, as it did, so M4.5 and M4.6 don't change."""
+    record = lamp_record(LAMP_FDM_FEA)
+    assert {pn: [each.id for each in part.load_case or []] for pn, part in record.parts.items()} == {
+        "LMP-0001": ["head"],
+        "LMP-0003": [],
+        "LMP-0004": [],
+        "LMP-0008": [],
+        "LMP-0009": [],
+        "LMP-0010": [],
+    }
+
+    expected = expected_set(fdm_registry(), record, lamp_flow())
+
+    assert fea(expected) == [("fea.strength", "LMP-0001/head"), ("fea.stiffness", "LMP-0001/head")]
+    assert fea(expected_set(fdm_registry(), lamp_record(), lamp_flow())) == [
+        ("fea.strength", "project"),
+        ("fea.stiffness", "project"),
     ]
 
 

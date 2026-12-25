@@ -15,10 +15,11 @@ each step, the counts of the tests' JUnit report, the result with each reason it
 - ``lockSha256``: the sha256 of the shipped provider's ``requirements.lock`` bytes;
 - ``suiteRevision``: the same digest over ``SUITE_PATHS``, the suite this workflow runs.
 
-The tests write three JUnit reports, one for the root workspace's cases, one for ``solver/mesh`` with the bundle's
+The tests write five JUnit reports, one for the root workspace's cases, one for ``solver/mesh`` with the bundle's
 gmsh and ``solver/solve`` with its ccx, which run in the solver provider's own uv project, one for the core's build job
-solving the fixtures' load cases on that provider, and one for the topology run with that gmsh (M3.21); ``--junit`` is
-given once for each, and the counts and cases are those of all four.
+solving the fixtures' load cases on that provider, one for the topology run with that gmsh (M3.21) and one for the
+lamp's static analysis through an installed candidate (M3.18); ``--junit`` is given once for each, and the counts and
+cases are those of all five.
 
 A digest is the SHA-256 of the lines ``<sha256 of the file's bytes>  <repository-relative path>``, one for each file
 Git tracks under its paths, sorted by path, each ending in a newline: what ``git ls-files -z -- <paths> | sort -z |
@@ -38,7 +39,8 @@ green run of other tests is no evidence. Exit 0 for a pass and 1 otherwise, afte
 runner, added to the step summary; 2 for bad arguments.
 
 Usage: ``python tools/ci/freecad_evidence.py --version 1.1.4 --platform linux-x86_64 --junit freecad-tests.xml
---junit freecad-mesh-tests.xml --junit freecad-analysis-tests.xml --junit freecad-topopt-tests.xml --step
+--junit freecad-mesh-tests.xml --junit freecad-analysis-tests.xml --junit freecad-topopt-tests.xml --junit
+freecad-lamp-fea-tests.xml --step
 install=success --step tests=success --step mesh=success --step topopt=success --out evidence.json``.
 """
 
@@ -98,6 +100,8 @@ SUITE_PATHS = (
     "packages/benchhand-core/tests/kernel/test_build_fea_ccx.py",
     "tests/fixtures/fea-beam",
     "tests/fixtures/fea-ear",
+    "tests/test_release_providers.py",
+    "tests/fixtures/lamp-fdm-fea",
     "providers/topopt-scikit/host_tests/test_topopt_run.py",
     "providers/topopt-scikit/host_tests/support.py",
     "providers/freecad/tests/freecad_stand_in.py",
@@ -107,9 +111,10 @@ SUITE_PATHS = (
     WORKFLOW,
 )
 """The suite the workflow runs: the base cases, the document export and read-back case, that export from an installed
-candidate, the document builder's acceptance from installed wheels on the lamp (M4.18) with its MCP client, the gmsh and CalculiX of the bundle, ``solver/mesh`` with that gmsh and ``solver/solve`` with that ccx on
-the fea-beam, the build job's static analysis of the fea-beam and the fea-ear on them, the topology run on the
-cantilever with that gmsh, and the steps around them."""
+candidate, the document builder's acceptance from installed wheels on the lamp (M4.18) with its MCP client, the gmsh and
+CalculiX of the bundle, ``solver/mesh`` with that gmsh and ``solver/solve`` with that ccx on the fea-beam, the build job's
+static analysis of the fea-beam and the fea-ear on them, the lamp's static analysis through an installed candidate with
+them (M3.18), the topology run on the cantilever with that gmsh, and the steps around them."""
 REQUIRED_STEPS = ("install", "tests", "mesh", "topopt")
 """The steps a leg has to give, each ``success``: the pinned archive's install, the tests run on it, ``solver/mesh``
 with its gmsh, ``solver/solve`` with its ccx and the build job's static analysis, and the topology run with its gmsh."""
@@ -124,6 +129,7 @@ MESH_CASES = "test_mesh_gmsh"
 SOLVE_CASES = "test_solve_ccx"
 TOPOPT_CASES = "test_topopt_run"
 ANALYSIS_CASES = "test_build_fea_ccx"
+LAMP_FEA_CASES = "test_release_providers"
 REQUIRED_CASES = (
     (BASE_CASES, "test_the_list_pins_an_archive_of_the_candidate_for_this_platform"),
     (BASE_CASES, "test_the_lookup_reads_exactly_the_version_and_follows_its_status"),
@@ -169,6 +175,14 @@ REQUIRED_CASES = (
             "test_the_fea_beam_converges_within_five_levels_to_euler_bernoulli_s_tip_deflection",
             "test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_its_stiffness",
             "test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed",
+        )
+    ),
+    *(
+        (LAMP_FEA_CASES, case)
+        for case in (
+            "test_an_installed_candidate_builds_lamp_fdm_fea_and_records_fea_strength_and_stiffness_for_its_load_case",
+            "test_an_installed_candidate_s_fea_checks_are_converged_with_measured_or_unknown_with_not_converged",
+            "test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers",
         )
     ),
     *(

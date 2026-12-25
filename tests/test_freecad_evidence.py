@@ -102,8 +102,17 @@ ANALYSIS = [
         "test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_its_stiffness",
     ),
     ("test_build_fea_ccx", "test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed"),
+    *(
+        ("test_release_providers", name)
+        for name in (
+            "test_an_installed_candidate_builds_lamp_fdm_fea_and_records_fea_strength_and_stiffness_for_its_load_case",
+            "test_an_installed_candidate_s_fea_checks_are_converged_with_measured_or_unknown_with_not_converged",
+            "test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers",
+        )
+    ),
 ]
-"""The build job's static analysis with the bundle's gmsh and ccx, from its own report."""
+"""The static analysis with the bundle's gmsh and ccx, from the reports of the build job's own cases and of the
+lamp's build through an installed candidate (M3.18)."""
 MESH_MODULE = "test_mesh_gmsh"
 SOLVE_MODULE = "test_solve_ccx"
 WITNESS_CASE = "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output"

@@ -640,13 +640,13 @@ def _model_tools_on(venv: Path) -> None:
         flags.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
 
 
-def _lamp_build(candidate: Candidate, tmp_path: Path) -> tuple[dict[str, Any], Path]:
-    """A copy of lamp-fdm initialised, given its printer, saved and built through the installed ``benchhand mcp``:
-    the ``jobs.result`` payload and the job folder. The server starts twice, since ``init`` writes the project id
+def _lamp_build(candidate: Candidate, tmp_path: Path, fixture: Path = LAMP) -> tuple[dict[str, Any], Path]:
+    """A copy of ``fixture``, lamp-fdm unless another is given, initialised, given its printer, saved and built
+    through the installed ``benchhand mcp``: the ``jobs.result`` payload and the job folder. The server starts twice, since ``init`` writes the project id
     into ``benchhand.toml``, which a server started before it would find changed."""
     project, env, _ = _user(candidate, tmp_path)
     shutil.rmtree(project)
-    shutil.copytree(LAMP, project)
+    shutil.copytree(fixture, project)
     with (project / "benchhand.toml").open("a", encoding="utf-8") as settings:
         settings.write(f'\n[providers.timeouts]\n"kernel-build123d:kernel/inspect" = {LAMP_SWEEP_S}\n')
     lamp = project.resolve()
@@ -710,3 +710,77 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     checks = json.loads((job / "checks.json").read_bytes())["checks"]
     fits = {each["subject"]: each["status"] for each in checks if each["check"] == "fdm.fits_build_volume"}
     assert fits == dict.fromkeys(LAMP_MADE, "pass")
+
+
+LAMP_FEA = ROOT / "tests" / "fixtures" / "lamp-fdm-fea"
+SOLVER_TOOLS = {name: shutil.which(name) for name in ("gmsh", "ccx")}
+"""The gmsh and ccx the installed solver provider finds on ``PATH``, as ``freecad-qualification.yml`` puts the bundle's
+first; a host with neither skips the cases below, and that workflow's evidence needs each of them passed."""
+FEA_CASE = "LMP-0001/head"
+
+
+def _fea_checks(job: Path) -> dict[str, dict[str, Any]]:
+    """The build's ``fea.*`` results by check id, for the lamp's one load case."""
+    rows = json.loads((job / "checks.json").read_bytes())["checks"]
+    found = {each["check"]: each for each in rows if each["check"].startswith("fea.")}
+    assert {each["subject"] for each in found.values()} == {FEA_CASE}, found
+    return found
+
+
+@pytest.fixture(scope="module")
+def lamp_fea(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> list[tuple[dict[str, Any], Path]]:
+    """Two clean builds of lamp-fdm-fea through the installed candidate, each in a project, caches and part cache of
+    its own, so neither reuses the other's solves."""
+    return [_lamp_build(candidate, tmp_path_factory.mktemp(f"fea{run}"), LAMP_FEA) for run in (1, 2)]
+
+
+pytestmark_fea = pytest.mark.skipif(
+    None in SOLVER_TOOLS.values(), reason="needs a gmsh and a ccx on PATH, as the bundle's are in qualification"
+)
+
+
+@pytestmark_fea
+def test_an_installed_candidate_builds_lamp_fdm_fea_and_records_fea_strength_and_stiffness_for_its_load_case(
+    lamp_fea: list[tuple[dict[str, Any], Path]],
+) -> None:
+    """M3.18 (bhn-ni4ib.19): through the installed ``benchhand mcp`` on kernel-cadquery, the real gmsh and ccx, a build
+    of a saved copy of lamp-fdm-fea builds every part and the assembly and records both FEA checks for the load case of
+    LMP-0001, and for no other subject."""
+    for result, job in lamp_fea:
+        payload = result["result"]["payload"]
+        assert (result["result"]["status"], payload["assembly"]) == ("ok", "built"), result["result"]
+        assert {row["pn"]: row["state"] for row in payload["parts"]} == dict.fromkeys(LAMP_ALL, "built")
+        found = _fea_checks(job)
+        assert sorted(found) == ["fea.stiffness", "fea.strength"]
+        assert {each["report"]["load_case"] for each in found.values()} == {"head"}
+
+
+@pytestmark_fea
+def test_an_installed_candidate_s_fea_checks_are_converged_with_measured_or_unknown_with_not_converged(
+    lamp_fea: list[tuple[dict[str, Any], Path]],
+) -> None:
+    """Each check is a pass or a fail with its ``measured`` value, or ``unknown`` with ``fea.not_converged`` and none,
+    so neither is ever a pass without ``measured``: a solver failure, such as the ``nonpositive jacobian`` of a
+    second-order mesh of the lamp's curved base plate that gmsh's default nodes gave before M3.18, is neither."""
+    for _, job in lamp_fea:
+        for check, row in _fea_checks(job).items():
+            report = row["report"]
+            outcome = (row["status"], row.get("reason"), "measured" in row, report["status"])
+            assert outcome in {
+                ("pass", None, True, "converged"),
+                ("fail", None, True, "converged"),
+                ("unknown", "fea.not_converged", False, "not_converged"),
+            }, (check, row)
+
+
+@pytestmark_fea
+def test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers(
+    lamp_fea: list[tuple[dict[str, Any], Path]],
+) -> None:
+    """Each build has a project, caches and part cache of its own, so neither reuses the other's solves: every
+    level's size, node count and values, and the convergence, are those of both."""
+    first, second = (_fea_checks(job) for _, job in lamp_fea)
+
+    assert first["fea.strength"]["report"] == second["fea.strength"]["report"]
+    assert first["fea.stiffness"]["report"] == second["fea.stiffness"]["report"]
+    assert len(first["fea.strength"]["report"]["levels"]) >= 2

@@ -67,7 +67,14 @@ FEATURE_UNKNOWN = "fea.feature_unknown"
 MESH_FAILED = "fea.mesh_failed"
 LOAD_UNAPPLIED = "fea.load_unapplied"
 MESH_BOUNDS = RunBounds(timeout_s=600.0, max_output_bytes=1024 * 1024)
-"""What one gmsh run may use: ten minutes, and its warnings and errors (``-v 2``) up to 1 MiB."""
+STRAIGHT_MID_SIDE_NODES = ["-setnumber", "Mesh.SecondOrderLinear", "1"]
+"""gmsh's option that puts each mid-side node of a second-order element at the midpoint of its edge, so every element
+is straight-sided. By default gmsh puts the nodes of a boundary element on the curved surface, and once the size passes
+the radius of a bore or a fillet the element turns inside out: ccx refuses its deck with ``nonpositive jacobian`` (M3.18:
+the lamp's base plate, at every one of its coarse levels). ``-optimize_ho`` repairs such elements, but its result differs
+from run to run, which breaks the same-request, same-bytes rule below. A straight-sided element is valid wherever its
+four corners are, and a planar part's mid-side nodes lie there already, so it changes nothing for the fea-beam."""
+
 STAGED_STEP = "part.step"
 """The name of the staged copy of the request's STEP in the scratch folder."""
 VOLUME_GROUP = 1
@@ -200,6 +207,8 @@ def _mesh(
     order = int(request["order"])
     output = scratch / "volume.msh"
     arguments = [str(script), "-3", "-order", str(order), *_sizes(float(request["sizeMm"]))]
+    if order == 2:
+        arguments.extend(STRAIGHT_MID_SIDE_NODES)
     refused = gmsh.run([*arguments, "-format", "msh41", "-o", str(output)], scratch)
     if refused is not None:
         return refused

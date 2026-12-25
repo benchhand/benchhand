@@ -20,14 +20,16 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_core.flow.advisory import read_facts
 from benchhand_core.project import load
 from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.checks.requirements import requirement_issues
 from benchhand_core.project.settings import load_project_settings
 
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 REFERENCE = HERE.parent / "reference" / "examples" / "lamp-arm" / "hw"
-LAMPS = ["lamp-fdm", "lamp-cnc-link"]
+LAMPS = ["lamp-fdm", "lamp-cnc-link", "lamp-fdm-fea"]
 PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
 NOTES = {"README.md", "MAPPING.md", "spec.md"}
 """The files that are prose about a fixture, not part of the project's record."""
@@ -96,7 +98,7 @@ def test_the_base_engraving_is_a_string_parameter_and_font_path_binds_the_font()
 def test_the_two_fonts_are_the_same_bytes() -> None:
     paths = [FIXTURES / lamp / "assets" / "fonts" / "base-engraving.ttf" for lamp in LAMPS]
 
-    assert paths[0].read_bytes() == paths[1].read_bytes()
+    assert {path.read_bytes() for path in paths}.__len__() == 1
 
 
 def test_lamp_fdm_has_the_upper_link_as_an_existing_part_and_lamp_cnc_link_makes_it_on_the_cnc() -> None:
@@ -372,3 +374,106 @@ def test_the_h2d_is_the_machine_the_reference_prints_on() -> None:
 
     assert settings["machines"] == {"fdm": profiles[0]["id"]} == {"fdm": "h2d"}
     assert settings["project"]["units"] == product["units"] == "mm"
+
+
+FEA = "lamp-fdm-fea"
+
+
+def files_of(lamp: str) -> dict[str, bytes]:
+    root = FIXTURES / lamp
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file() and path.name not in NOTES
+    }
+
+
+def test_lamp_fdm_fea_differs_from_lamp_fdm_in_the_petg_data_the_requirements_and_the_base_plate_s_part_file_alone() -> None:
+    fdm, fea = files_of("lamp-fdm"), files_of(FEA)
+
+    assert sorted(fdm) == sorted(fea)
+    assert sorted(name for name in fdm if fdm[name] != fea[name]) == [
+        "materials.toml",
+        "parts/LMP-0001/part.toml",
+        "requirements.toml",
+    ]
+
+
+def test_the_base_plate_is_held_at_its_mounting_faces_with_7_85_n_down_at_its_pivot_bore() -> None:
+    """0.8 kg is 7.85 N (0.8 × 9.81): the bead's load, on the feature ``drawing_features`` names for the bushing's
+    seat, with the two M6 slots and their counterbores held."""
+    part = fixture_part(FEA, "LMP-0001")
+
+    assert part["load_case"] == [
+        {
+            "id": "head",
+            "fixed": ["mount_slots", "mount_counterbores"],
+            "forces": [{"feature": "seat", "n": [0.0, 0.0, -7.85]}],
+        }
+    ]
+    assert round(0.8 * 9.81, 2) == 7.85
+
+
+def test_each_feature_the_load_case_names_is_one_the_base_plate_s_script_names() -> None:
+    """The script names its faces by role in ``KINDS``, which ``drawing_features`` reads (a build checks that the
+    part has each: ``fea.feature_unknown``)."""
+    part = fixture_part(FEA, "LMP-0001")
+    case = part["load_case"][0]
+    tree = ast.parse((FIXTURES / FEA / "parts" / "LMP-0001" / "model.py").read_text(encoding="utf-8"))
+    (kinds,) = [
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "KINDS"
+    ]
+
+    assert {*case["fixed"], *(force["feature"] for force in case["forces"])} <= kinds.keys()
+
+
+def test_lamp_fdm_and_the_other_lamps_have_no_load_case() -> None:
+    """So nothing of M4.5 or M4.6 changes for them: no ``fea.strength`` or ``fea.stiffness`` pair is expected."""
+    found = {
+        (lamp, pn): "load_case" in fixture_part(lamp, pn)
+        for lamp in LAMPS
+        for pn in PARTS
+        if lamp != FEA
+    }
+
+    assert not any(found.values())
+    assert [pn for pn in PARTS if "load_case" in fixture_part(FEA, pn)] == ["LMP-0001"]
+
+
+def test_req_102_is_bound_to_the_load_case_s_strength_at_a_safety_factor_of_2_and_req_004_stays_unbound() -> None:
+    requirements = document(load.load_requirements(FIXTURES / FEA))
+
+    assert {
+        key: requirements["REQ-102"][key] for key in ("priority", "quantity", "limit", "verified_by")
+    } == {
+        "priority": "must",
+        "quantity": "safety_factor",
+        "limit": {"min": 2, "unit": "dimensionless"},
+        "verified_by": [{"check": "fea.strength", "subject": "LMP-0001/head"}],
+    }
+    assert {key for key in ("quantity", "limit", "verified_by") if key in requirements["REQ-004"]} == set()
+    assert sorted(requirements) == [*(f"REQ-00{n}" for n in range(1, 8)), "REQ-102"]
+
+
+def test_the_requirements_of_lamp_fdm_fea_have_no_binding_issue() -> None:
+    root = FIXTURES / FEA
+    requirements = load.load_requirements(root).model
+    parts = {pn: load.load_part(root, pn).model for pn in PARTS}
+    assert requirements is not None
+    assert all(part is not None for part in parts.values())
+
+    assert requirement_issues(requirements, {pn: part for pn, part in parts.items() if part is not None}) == []
+
+
+def test_no_build_result_measures_a_requirement_yet_so_req_004_and_req_102_both_read_unknown() -> None:
+    """C-04: REQ-004 has no ``verified_by``, so no check's result reaches it, and a converged base case is no evidence
+    for it. REQ-102 is bound, but the verdict that reads a bound pair is ``requirements_met`` (M4.5), which no build
+    runs yet: the activation gives each requirement the outcome ``unknown``."""
+    facts = read_facts(FIXTURES / FEA, None, FEA, None)
+    assert not isinstance(facts, list), facts
+
+    outcomes = {each["id"]: each["outcome"] for each in facts.activation["requirements"]["items"]}
+
+    assert outcomes == {**dict.fromkeys((f"REQ-00{n}" for n in range(1, 8)), "unknown"), "REQ-102": "unknown"}
