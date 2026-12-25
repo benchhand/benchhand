@@ -270,7 +270,7 @@ class ProviderHost:
                         PROVIDER_ENVIRONMENT_FAILED,
                         "this host has no environment builder, so no environment is warmed",
                     )
-                self._warmer = EnvironmentWarmer(self._builder, self._warm_request)
+                self._warmer = EnvironmentWarmer(self._builder, self._warm_request, self._prepared_request)
             warmer = self._warmer
 
         def bind() -> None:
@@ -294,6 +294,25 @@ class ProviderHost:
         if isinstance(lock, ProviderFailure):
             raise lock
         return _uv_request(provider, lock)
+
+    def _prepared_request(
+        self, provider: DiscoveredProvider, request: BuildRequest, cancel: threading.Event
+    ) -> BuildRequest:
+        """``request`` with the lock a normal launch builds from (``_workspace_locked``): a checkout's or a release's
+        wheels in place of the placeholder pins of a built-in provider, so the warm-up resolves the launch's own key.
+        It runs on the warm-up's worker, under the job's ``cancel`` and the builder's time limits, with the lock text
+        the warming call opened."""
+        builder = self._builder
+        if builder is None:
+            return request
+        try:
+            return _uv_request(provider, _workspace_locked(provider, builder, request.lock, cancel))
+        except OSError as error:
+            raise host_failure(
+                PROVIDER_ENVIRONMENT_FAILED,
+                f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
+                f"{error.strerror or error}",
+            ) from error
 
     def _state_of(self, name: str) -> EnvironmentState:
         if self._warmer is None:
@@ -741,7 +760,7 @@ def _uv_environment(
     if isinstance(lock, ProviderFailure):
         return lock
     try:
-        request = _uv_request(provider, _workspace_locked(provider, builder, lock, preparation))
+        request = _uv_request(provider, _workspace_locked(provider, builder, lock, preparation.closing))
         return builder.build(request, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure
@@ -754,7 +773,7 @@ def _uv_environment(
 
 
 def _workspace_locked(
-    provider: DiscoveredProvider, builder: EnvironmentBuilder, lock: str | None, preparation: _Preparation
+    provider: DiscoveredProvider, builder: EnvironmentBuilder, lock: str | None, cancel: threading.Event
 ) -> str | None:
     """The lock text a ``uv`` provider is built from. From a source checkout, a built-in provider that
     ``CHECKOUT_PROVIDERS`` names, at the manifest that entry names in the checkout, has its unpublished pins of the
@@ -764,7 +783,7 @@ def _workspace_locked(
     distribution ships, has its placeholder pins of the entry's distributions given the sha256 of the release's own
     wheels in the wheelhouse, checked against its ``SHA256SUMS`` (``uv_lock_with_wheelhouse_wheels``). Every other
     lock reaches the builder as it is: a listed or installed provider's pins are its own, whatever they name, and no
-    checkout wheel takes their place. The provider's close cancels the build."""
+    checkout wheel takes their place. The provider's close cancels the build, and the warm-up's job's ``cancel`` cancels its own."""
     from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
         CHECKOUT_PROVIDERS,
         source_checkout,
@@ -787,7 +806,7 @@ def _workspace_locked(
         lock,
         pinned.sha256,
         members=entry.members,
-        cancel=preparation.closing,
+        cancel=cancel,
         checkout=checkout,
     )
 

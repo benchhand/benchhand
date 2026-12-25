@@ -28,6 +28,7 @@ from benchhand_contracts.models.env.warm_schema import WarmReport
 from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
+from benchhand_core.freecad import workspace
 from benchhand_core.middleware import (
     CallContext,
     CallState,
@@ -41,8 +42,12 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.build import build_chain
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.providers import ProviderHost
+from benchhand_core.providers import builtin as builtin_providers
+from benchhand_core.providers import host as host_module
+from benchhand_core.providers.discovery import DiscoveredProvider
 from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder, ResolvedBuild
 from benchhand_core.providers.environments.warmer import POOL_SIZE, QUEUE_KEYS
+from benchhand_core.providers.inputs import InputRoots
 
 from env.provider_support import SYSTEM, UV, Session, manifest_text, session, write_provider
 
@@ -357,3 +362,59 @@ def test_a_warm_call_that_reuses_a_running_warm_up_leaves_the_inputs_it_started_
     assert [each["reused"] for each in first["environments"]] == [False] * len(names)
     assert [each["reused"] for each in second["environments"]] == [True] * len(names)
     assert outcomes == {name: ("finished", "ready", None) for name in names}
+
+
+BUILTIN = Path(builtin_providers.__file__).resolve().parent
+
+
+def test_the_warmed_environment_has_the_key_a_launch_builds(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The warm-up builds a built-in provider from the lock a normal launch builds from (``_workspace_locked``), not
+    from the shipped lock with its placeholder pins, so the environment it warms is the one a launch finds. The
+    shipped solver-calculix lock is the raw one; the workspace's wheels stand in for the checkout's here, and the
+    launch's own preparation builds the second environment, whose key must be the warmed one."""
+    prepared = lock_for(wheels, "1.0")
+    seen: list[str] = []
+
+    def with_wheels(_builder: Any, lock: str, _sha: str, **_options: Any) -> str:
+        seen.append(lock)
+        return prepared
+
+    monkeypatch.setattr(workspace, "uv_lock_with_workspace_wheels", with_wheels)
+    user, project = tmp_path / "user", tmp_path / "project"
+    user.mkdir()
+    project.mkdir()
+    (user / "benchhand.toml").write_text('[providers]\nselect = ["solver-calculix"]\n')
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = ProviderHost(
+        load_config(
+            ConfigPaths(user_file=user / "benchhand.toml", project_file=None, home=tmp_path / "home")
+        ),
+        project_root=project,
+        builtin_root=BUILTIN,
+        roots=[],
+        builder=builder,
+        input_roots=InputRoots(project=project, package=(BUILTIN,)),
+    )
+    machine = machine_of(Session(host, None, tmp_path / "cache", user, project), tmp_path)  # type: ignore[arg-type]
+    machine.package_root = BUILTIN
+    try:
+        machine.warm()
+        assert host.wait_warm(WAIT)
+        warmed = next(each for each in host.inspect().providers if each.name == "solver-calculix")
+        assert warmed.environment.failure is None, warmed.environment.failure
+        provider = host.provider("solver-calculix")
+        assert isinstance(provider, DiscoveredProvider)
+        inputs = host._warm_inputs  # noqa: SLF001 - the bytes the warming call opened, which a launch holds too
+        assert inputs is not None
+        launched = host_module._uv_environment(  # noqa: SLF001 - the launch's own build
+            provider,
+            host_module._Preparation(host._freecad, builder, threading.Event(), inputs, 1.0),  # noqa: SLF001
+        )
+    finally:
+        host.close()
+
+    assert len(seen) == 2  # the warm-up's preparation, then the launch's
+    assert not isinstance(launched, Exception)
+    assert warmed.environment.key == launched.key

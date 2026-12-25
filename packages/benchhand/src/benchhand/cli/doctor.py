@@ -17,8 +17,9 @@ ends the warm-up when it ends, so it then waits for the warm-up, at most ``WAIT_
 the first response, when the tool returned, and the warm-up completion (spec 010, SC-006). The wait is the command's,
 not the tool's. At the end, closing the host cancels and joins the workers within the warmer's own ``CLOSE_SECONDS``,
 a second budget after the wait. With ``--json`` stdout holds one envelope, the doctor's (FR-008); the ``env.warm``
-envelope, its status line and the times go to stderr. A warm-up that didn't end in time, or left an environment failed,
-exits 1. Outside a project there is no provider to warm: the command refuses before any call, with the one ``refused``
+envelope, its status line and the times go to stderr. A warm-up that didn't end in time, or left an environment that is not ``ready`` or
+``prebuilt``, exits 1. An environment the warm-up builds none for (a ``freecad`` provider's) is named ``not_run`` with its
+reason and exits 1 too: it was not warmed. Outside a project there is no provider to warm: the command refuses before any call, with the one ``refused``
 envelope of ``Edge.require_project`` under ``--json`` (FR-011)."""
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ from benchhand.cli.edge import PROJECT_OPTION, Edge, JsonOption, LimitOption
 from benchhand.cli.output import print_envelope
 
 TOOL = "env.doctor"
+_BUILT = ("ready", "prebuilt")
+"""The availabilities of an environment that is built: a warm-up that ends on any other leaves it unbuilt."""
 DoctorProjectOption = Annotated[
     Path | None,
     typer.Option(
@@ -89,8 +92,8 @@ def doctor(  # noqa: PLR0913 - one parameter for each command-line option
 
 def _warm(edge: Edge, as_json: bool) -> int:
     """Run ``env.warm``, print its envelope, then wait for the warm-up and print the two times and each
-    environment's state. The exit code is the envelope's, or 1 for a warm-up that left an environment failed or
-    didn't end within ``WAIT_SECONDS``."""
+    environment's state. The exit code is the envelope's, or 1 for a warm-up that left an environment unbuilt, or
+    one it builds none for, or didn't end within ``WAIT_SECONDS``."""
     started = time.monotonic()
     envelope = edge.call(WARM_TOOL, b"{}")
     first_ms = _ms(started)
@@ -104,10 +107,15 @@ def _warm(edge: Edge, as_json: bool) -> int:
     lines.append(f"warm-up completion: {_ms(started)} ms" if ended else _unfinished())
     failed = False
     for entry in edge.providers.inspect().providers:
-        if entry.authorization == "runnable" and entry.builds_environment:
+        if entry.authorization != "runnable":
+            continue
+        if entry.warm_gap is not None:
+            lines.append(f"  {entry.name}: not_run ({entry.warm_gap})")
+            failed = True
+        elif entry.builds_environment:
             state = entry.environment
             failure = "" if state.failure is None else f" ({state.failure.code})"
-            failed = failed or state.failure is not None
+            failed = failed or state.failure is not None or state.availability not in _BUILT
             lines.append(f"  {entry.name}: {state.warm_up}, {state.availability}{failure}")
     typer.echo("".join(f"{line}\n" for line in lines), nl=False, err=as_json)
     return max(code, 0 if ended and not failed else 1)

@@ -12,7 +12,9 @@ after the plain doctor.
 The body reports its inputs to the call's ``ToolReport`` (FR-058): the host opens every settings file and provider
 manifest the discovery read, and the lock of each ``uv`` provider whose environment it builds, through the report,
 each under its project path or named root with the digest of the bytes it opened. It reports the providers whose
-environments the warm-up builds, by name and version; none of them is started, so none makes the result cold.
+environments the warm-up builds, by name and version; none of them is started, so none makes the result cold. A
+``freecad`` provider's environment is built when the provider starts, so the warm-up builds none for it: it isn't
+reported as used, and its entry stays ``missing`` (``ProviderInspection.warm_gap`` says why, for the caller to name).
 Without a project the run has no provider host, so the tool is neither listed nor dispatched."""
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ def env_warm_body(host: ProviderHost) -> ToolBody:
         except ProviderFailure as failure:
             finding = failure_finding(failure, HOST_SUBJECT)
             return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
-        covered = [each for each in runnable if each.name in start.providers]
+        covered = [each for each in runnable if each.warm_gap is None and each.name in start.providers]
         uses = [ProviderUse(each.name, each.version, None, False) for each in covered]
         for use in uses:
             call.report.provider(use.name)

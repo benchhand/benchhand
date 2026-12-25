@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built, 12 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built, 11 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -671,7 +671,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand install --container` | [distribution](#distribution) | planned | P6 | – | write | admin | plan: `docs/design-plan.md#steps-phased` |
 | `benchhand doctor` | [env-doctor](#env-doctor) | built | P3 | `env.doctor` | read | admin | code: `packages/benchhand/src/benchhand/cli/doctor.py#doctor` |
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md#8-prerequisites-freecad-and-the-container` |
-| `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md#functional-requirements` |
+| `benchhand doctor --warm` | [env-doctor](#env-doctor) | built | P4 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/doctor.py#doctor` |
 | `benchhand setup` | [setup](#setup) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/setup.py#setup` |
 | `benchhand config list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py#config_list` |
 | `benchhand config get` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py#config_get` |

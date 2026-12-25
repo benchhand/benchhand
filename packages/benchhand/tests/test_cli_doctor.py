@@ -813,3 +813,49 @@ def test_doctor_warm_that_isnt_done_in_time_says_so_exits_1_and_ends_the_build(
     for pid in started:
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
+
+
+FREECAD_ENVIRONMENTS = {
+    "files": '[[environment.files]]\nname = "addon.zip"\nurl = "https://files.test/addon.zip"\nsha256 = "'
+    + "a" * 64
+    + '"',
+    "lock": '[environment.lock]\npath = "requirements.txt"\nsha256 = "' + "b" * 64 + '"',
+}
+
+
+@pytest.mark.usefixtures("no_built_ins")
+@pytest.mark.parametrize("pinned", ["files", "lock"])
+def test_doctor_warm_names_a_freecad_environment_it_didnt_build_and_fails(
+    pinned: str,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A ``freecad`` provider's environment is built when the provider starts, so the warm-up builds none for it. The
+    warm phase doesn't credit it: it names the environment ``not_run`` with its reason and exits 1, whether the
+    manifest pins files or names a lock. The plain doctor's own exit is made 0 here, so the 1 is the warm phase's
+    (the whole command otherwise exits 1 on the plain doctor's unknown required checks)."""
+    _install_uv(machine)
+    text = manifest_text("gamma").replace(
+        'kind = "system"', f'kind = "freecad"\n\n{FREECAD_ENVIRONMENTS[pinned]}'
+    )
+    (user_config_dir / "gamma").mkdir()
+    (user_config_dir / "gamma" / "benchhand-provider.toml").write_text(text, encoding="utf-8")
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["gamma/benchhand-provider.toml"]\nselect = ["gamma"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(_project(machine.parent / "project", FEA_OFF_PROFILE))
+    printed = doctor_module.print_envelope
+
+    def plain_passes(envelope: Any, **options: Any) -> int:
+        code = printed(envelope, **options)
+        return 0 if options["command"] == "doctor" else code
+
+    monkeypatch.setattr(doctor_module, "print_envelope", plain_passes)
+
+    code, out, _err = _run(["doctor", "--warm"], capsys)
+
+    assert code == 1
+    assert "  gamma: not_run (the warm-up builds no freecad environment" in out
+    assert "gamma: finished" not in out
