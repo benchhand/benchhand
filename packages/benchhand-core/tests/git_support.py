@@ -20,8 +20,9 @@ from pathlib import Path
 import pygit2
 import pytest
 from pygit2.enums import ConfigLevel, Option
+from repo_support import CHECKOUT
 
-LAMP_FDM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "lamp-fdm"
+LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 """M1.5's hand-authored lamp project, whose benchhand.toml holds no project id."""
 
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")

@@ -44,13 +44,14 @@ from benchhand_core.record.store import load_record
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import legacy_tree
 from record_support import convert
+from repo_support import CHECKOUT
 
 from ..conftest import LAMP_ARM_HW
 from .conftest import build, seal, seal_check, sha256
 from .digest_case import SEALED, build_version, write_case
 
 TODAY = date(2026, 6, 1)
-REPLAY_HW = Path(__file__).resolve().parents[5] / "tests/fixtures/replay/hw"
+REPLAY_HW = CHECKOUT / "tests/fixtures/replay/hw"
 FIT_LIMITS_HW = Path(__file__).resolve().parents[1] / "migrate_fixtures/fit-limits-mm/before/hw"
 PACKET = "hw/checks/v1/cad"
 VERSION = "hw/versions/v1"

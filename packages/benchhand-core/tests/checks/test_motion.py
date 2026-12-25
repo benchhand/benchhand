@@ -39,8 +39,9 @@ from benchhand_core.project.load import load_requirements
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.calls import HookOutcome
 from checks_support import build_list
+from repo_support import CHECKOUT
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 HOLD = FIXTURES / "hinge-hold"
 STUB = Path(__file__).resolve().parents[1] / "fixtures" / "fake_dynamics_provider.py"
 INPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldInput"

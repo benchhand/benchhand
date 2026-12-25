@@ -41,6 +41,7 @@ from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.findings import VALIDATION_ARGUMENT_INVALID
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.tools import wiring
+from repo_support import CHECKOUT
 
 from .test_guide_service import (
     OPEN_GATE,
@@ -189,7 +190,7 @@ def _registry_with_the_guide_body() -> ToolRegistry:
 
     inputs = _Inputs()
     bodies = {name: factory(inputs) for name, factory in wiring.BODIES.items()} | {"flow.guide": body}
-    flags = defined_flags(Path(__file__).resolve().parents[4] / "packages/benchhand/src/benchhand/flags.yaml")
+    flags = defined_flags(CHECKOUT / "packages/benchhand/src/benchhand/flags.yaml")
     return ToolRegistry.load(bodies, defined_flags=flags, enabled_flags=flags)
 
 

@@ -46,6 +46,7 @@ from benchhand_core.record.profile import cases
 from benchhand_core.record.profile.cases import CASES_DIR as CASES
 from benchhand_core.record.profile.cases import PROFILE_CASE_LIMIT
 from benchhand_core.record.profile.check import check_profile
+from repo_support import CHECKOUT
 
 from .conftest import _recorded, approve_answers
 
@@ -276,7 +277,7 @@ def test_a_draft_that_mixes_stack_up_contributors_with_an_fea_field_conflicts(
     ]
 
 
-ORACLE = Path(__file__).parents[5] / "reference/skills"
+ORACLE = CHECKOUT / "reference/skills"
 FEA_SCHEMA = ORACLE / "cad-record/schemas/fea-case.schema.json"
 
 
@@ -298,7 +299,7 @@ def test_each_fea_key_beside_an_empty_contributor_list_conflicts(printing: Path,
     assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
 
 
-STACK_UP_FIXTURE = Path(__file__).parents[5] / "reference/skills/cad-fits/tests/fixtures/closing_gap.yaml"
+STACK_UP_FIXTURE = CHECKOUT / "reference/skills/cad-fits/tests/fixtures/closing_gap.yaml"
 """The oracle's stack-up file, with every top-level field of the stack-up format."""
 
 

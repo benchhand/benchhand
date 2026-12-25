@@ -59,10 +59,11 @@ from benchhand_core.cel.profile import DECLARATION_SUFFIX, ScopeRefused
 from benchhand_core.record.finding import Finding
 from contracts_gen.cel_scopes import Location, _Refusal, _untyped_values, message_name
 from google.protobuf import descriptor_pb2
+from repo_support import CHECKOUT
 
 from .conftest import TEST_VERIFICATION, generated_host
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = CHECKOUT
 VOID = "flow.void_scope"
 RIGOR = "rule_list.rigor"
 STAGE_CHECK = "flow.stage_check"

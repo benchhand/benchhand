@@ -56,6 +56,7 @@ from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, ho
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from project.save_support import World, saved, world
+from repo_support import CHECKOUT
 
 from kernel.test_build_job import FakeKernel, artifact
 
@@ -71,7 +72,7 @@ ROLES = {
     "features": "features",
     "manufactureStep": "manufacture-step",
 }
-CADQUERY_LOCK = Path(__file__).resolve().parents[4] / "providers/kernel/manifests/locks/kernel-cadquery.txt"
+CADQUERY_LOCK = CHECKOUT / "providers/kernel/manifests/locks/kernel-cadquery.txt"
 LINUX = ("3.12.7", "linux-x86_64")
 MANUFACTURED = (
     'model = "model.py"\nmanufacture = { relationship = "different", state = "flat", reason = "elastic_bending", '

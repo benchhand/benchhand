@@ -42,11 +42,12 @@ from benchhand_core.providers.diagnostics import HOOK_MISSING, PROVIDER_TIMEOUT,
 from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_provider import contract
 from project.save_support import World, saved, world
+from repo_support import CHECKOUT
 
 from kernel.test_build_job import FakeKernel
 from kernel.test_build_reuse import KEYS, LINUX, Accessor, Kernel
 
-FEA_BEAM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "fea-beam"
+FEA_BEAM = CHECKOUT / "tests" / "fixtures" / "fea-beam"
 SUBJECT = "BEAM-0001/tip"
 BOUNDS = {"min": [0.0, -5.0, -5.0], "max": [100.0, 5.0, 5.0]}
 DIAGONAL = 100.99504938362078

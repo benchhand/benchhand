@@ -14,8 +14,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from repo_support import PACKAGES
 
-PACKAGES = Path(__file__).resolve().parents[2]
+PACKAGES = PACKAGES
 UV = shutil.which("uv")
 
 # Runs in the fresh venv, from a directory outside the checkout.

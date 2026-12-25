@@ -32,11 +32,12 @@ from benchhand_core.project.manifest import (
     version_manifest,
 )
 from benchhand_core.project.suggest import ENTITIES_SCHEMA, Baseline, Suggestion, suggest
+from repo_support import CHECKOUT
 
 from .checks.support import edit
 from .save_support import World, saved, world
 
-STEPS = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm-steps"
+STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
 HELD = (
     'retained_by = { status = "unknown", reason = "the head pin and rings that hold the head on the upper link '
     "aren't in lamp-fdm\" }\n"

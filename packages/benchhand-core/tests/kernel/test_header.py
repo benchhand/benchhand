@@ -20,8 +20,9 @@ from benchhand_core.kernel import header
 from benchhand_core.kernel.header import HeaderRefused, PartHeader
 from benchhand_core.providers.environments.key import ResolvedDistribution
 from benchhand_core.providers.environments.lock import parse_resolved_set
+from repo_support import CHECKOUT
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = CHECKOUT
 BUILD123D_LOCK = REPO_ROOT / "providers" / "kernel" / "manifests" / "locks" / "kernel-build123d.txt"
 CADQUERY_LOCK = REPO_ROOT / "providers" / "kernel" / "manifests" / "locks" / "kernel-cadquery.txt"
 PATH = "parts/TST-0001/model.py"

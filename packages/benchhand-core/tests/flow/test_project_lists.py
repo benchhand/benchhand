@@ -23,8 +23,9 @@ from benchhand_core.cel.profile import ScopeProfile
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.project_lists import load_project_rule_lists
 from benchhand_core.project.read import TOML_CAP_BYTES
+from repo_support import CHECKOUT
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = CHECKOUT
 SHIPPED = REPO_ROOT / "packages" / "benchhand-core" / "src" / "benchhand_core" / "flow" / "data"
 DISPATCH = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale" / "dispatch.cel.toml"
 

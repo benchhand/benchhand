@@ -65,8 +65,9 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 from job_support import wait_until
+from repo_support import CHECKOUT
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = CHECKOUT
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale"
 SCOPE = "rule_list.dispatch"
 LIST = "dispatch.cel.toml"

@@ -43,6 +43,7 @@ from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.tools import wiring
 from benchhand_core.tools.wiring import contracts as wiring_contracts
+from repo_support import CHECKOUT
 
 from .conftest import tool_descriptor, write_registry
 
@@ -124,9 +125,7 @@ SHIPPED_TOOLS = [
     entry["descriptor"]["name"]
     for entry in json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())["tools"]
 ]
-SHIPPED_FLAGS = defined_flags(
-    Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
-)
+SHIPPED_FLAGS = defined_flags(CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
 """The flag keys the CLI defines, which the shipped registry's flag-gated tools name."""
 
 

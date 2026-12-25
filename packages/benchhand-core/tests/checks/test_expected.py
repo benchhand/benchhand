@@ -9,14 +9,13 @@ check expected when its list is empty, absent or short."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from benchhand_contracts.models.project.assembly_schema import ProjectJointType, ProjectMount
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, names
 from benchhand_core.project.load import PART, judge
 from checks_support import EXAMPLE_BUILD, build_list, fdm_registry, flow, lamp_flow, lamp_record
 from pydantic import ConfigDict
+from repo_support import CHECKOUT
 
 SWEEP = [
     ("joint_sweep", "j-003/low"),
@@ -264,7 +263,7 @@ class LaterPart(PartFile):
     model_config = ConfigDict(extra="allow")
 
 
-BEAM_ROOT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "fea-beam"
+BEAM_ROOT = CHECKOUT / "tests" / "fixtures" / "fea-beam"
 SIDE = '\n[[load_case]]\nid = "side"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_end", n = [0.0, 5.0, 0.0] }]\n'
 
 

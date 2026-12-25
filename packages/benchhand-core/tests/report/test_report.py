@@ -50,8 +50,9 @@ from benchhand_core.report import (
     write_report,
 )
 from checks_support import build_list
+from repo_support import CHECKOUT
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 LAMP = FIXTURES / "lamp-fdm"
 HINGE = FIXTURES / "hinge-sweep"
 HINGE_CLEAR = FIXTURES / "hinge-sweep-clear"

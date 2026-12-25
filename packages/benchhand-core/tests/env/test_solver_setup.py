@@ -38,8 +38,9 @@ from benchhand_core.env.solvers import SOLVER_STEP, SolverSource, reported_versi
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.versions import download_for, shipped
 from pydantic import ValidationError
+from repo_support import CHECKOUT
 
-BEAM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "fea-beam"
+BEAM = CHECKOUT / "tests" / "fixtures" / "fea-beam"
 
 
 def pinned_record(version: str = "1.1.4") -> dict[str, str]:

@@ -38,6 +38,7 @@ from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.inside import PathOutsideRootError
+from repo_support import CHECKOUT
 
 from .conftest import (
     WritePacket,
@@ -620,7 +621,7 @@ def test_a_bundle_without_its_result_is_packet_invalid(lamp_arm: Path, write_pac
 
 # Fingerprints: guideline sets and the model frame
 
-SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
+SHIPPED = CHECKOUT / "reference/skills/cad-record/assets/manufacturing/guidelines"
 MOUNTING = "purchase.mounting@LMP-0011/buy"
 
 

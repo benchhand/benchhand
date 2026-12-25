@@ -30,8 +30,9 @@ from benchhand_core.freecad.document_tree import (
     tree_differences,
 )
 from benchhand_core.project.checks.loaded import load_project
+from repo_support import CHECKOUT
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 LAMP_FDM = FIXTURES / "lamp-fdm"
 SLIDER_SWEEP = FIXTURES / "slider-sweep"
 COMMIT = "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"

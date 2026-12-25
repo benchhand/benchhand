@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from benchhand_core.storage import (
     bundles,
@@ -21,8 +19,9 @@ from benchhand_core.storage import (
     state,
     verify,
 )
+from repo_support import CHECKOUT
 
-_STORAGE_DOC = Path(__file__).resolve().parents[4] / "docs" / "contract" / "storage.md"
+_STORAGE_DOC = CHECKOUT / "docs" / "contract" / "storage.md"
 
 # One row per bound of the page's table "The fixed bounds in the code": the constant, its value, and the start of
 # its row as the page writes it.

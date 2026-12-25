@@ -1,0 +1,84 @@
+# Bespoke CI: owned by this repository, not managed by a ciwf manifest.
+# It calls a shared workflow of sjors-agentic/ci-workflows.
+#
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The shared workflow is pinned to a full SHA with its version as a
+# comment, which zizmor and Renovate read; that line exceeds 80 columns.
+# yamllint disable rule:line-length
+name: mutation
+
+# A nightly mutation testing report for benchhand-core with mutmut (the
+# shared mutation.yml, docs/mutation.md of sjors-agentic/ci-workflows).
+# The owner's decision of 2026-12-25: one scheduled report, no pull
+# request label, no pull request trigger.
+# It is report-only: keep it out of the ruleset, ci-gate's needs and every
+# required list. It never runs in the merge queue, and `gate` stays off, so
+# a low score or an `error` verdict never fails the run.
+# The run is whole-project (`mode: release`): mutmut mutates the code in
+# packages/benchhand-core/src and runs the suite for each mutant. The tool
+# is configured by that package's `[tool.mutmut]`; the other packages and
+# the providers are not mutated. The survivor list, the shared workflow's
+# `results` output, is uploaded as the `mutation-survivors` artifact; the
+# job summary of the shared workflow carries the score.
+# The cron is 02:23 UTC, a quiet hour for the runner pool. `workflow_dispatch`
+# starts a run by hand. If the nightly runner time proves too high, change
+# the cron to weekly (`23 2 * * 1`).
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# One report at a time; a late run never cancels one in flight.
+concurrency:
+  group: mutation-nightly
+  cancel-in-progress: false
+
+jobs:
+  mutation:
+    uses: sjors-agentic/ci-workflows/.github/workflows/mutation.yml@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
+    permissions:
+      contents: read
+    with:
+      tool: mutmut
+      mode: release
+      root: packages/benchhand-core
+      # Release mode time-boxes mutmut and scores only finished mutants, in a
+      # fixed order, so a short box scores the same first slice every night.
+      # #1204's run 51647506088: about 24 min of generation and stats, then
+      # about 8.3 mutants/s over about 157k. 345 minutes, under the hosted
+      # 360-minute job limit, should fit the whole project; after the first
+      # dispatched run, set this to about 1.25x its measured time if it
+      # finished (gh-runner-pool supervisor, 2026-12-25).
+      timeout-minutes: 345
+      # go, buf and task are in `tools` because the core's CEL tests build
+      # the compile tool and the rule scopes with them and run
+      # `task cel-bundles-check`, and under CI they fail, not skip, when a
+      # tool is missing (tests/cel/conftest.py, tests/rules/conftest.py,
+      # tests/cel/test_shipped_rule_lists.py).
+      setup: '{"tools":"uv go buf task","install-dirs":["."],"install-args":"--all-packages"}'
+
+  report:
+    name: mutation survivor report
+    needs: mutation
+    # Upload whatever the shared workflow produced, also after an `error`.
+    if: ${{ !cancelled() && needs.mutation.outputs.results != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Write the report
+        env:
+          RESULTS: ${{ needs.mutation.outputs.results }}
+        run: printf '%s\n' "$RESULTS" > mutation-survivors.json
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-survivors
+          path: mutation-survivors.json
+          if-no-files-found: error
+          retention-days: 30

@@ -16,8 +16,9 @@ from typing import Any
 
 import pytest
 from record_support import convert
+from repo_support import CHECKOUT
 
-REFERENCE_ROOT = Path(__file__).resolve().parents[4] / "reference"
+REFERENCE_ROOT = CHECKOUT / "reference"
 LAMP_ARM_HW = REFERENCE_ROOT / "examples" / "lamp-arm" / "hw"
 TEMPLATE_HW = REFERENCE_ROOT / "skills" / "cad-record" / "assets" / "project-template" / "hw"
 

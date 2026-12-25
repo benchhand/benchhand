@@ -39,13 +39,14 @@ from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.evidence.waivers import WaiverScope, service_class, waiver_problem
 from benchhand_core.record.store import load_record
+from repo_support import CHECKOUT
 
 ORACLE = json.loads((Path(__file__).parent / "service_scope.412b5d9.json").read_text(encoding="utf-8"))
 LEVELS: list[str] = ORACLE["levels"]
 NO_CLASS: str = ORACLE["no_class"]
 CLASSES = sorted(ORACLE["classes"])
 RECORD_CLASSES = {member.value for member in ServiceClass} - {"unknown"}
-REPO = Path(__file__).resolve().parents[5]
+REPO = CHECKOUT
 TABLE = REPO / "packages/benchhand-core/src/benchhand_core/record/evidence/data/service-scope.yaml"
 # the generated contract artifacts, which may spell the classes out (`generated` in the Taskfile's contracts-drift)
 GENERATED = (

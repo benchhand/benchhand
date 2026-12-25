@@ -29,9 +29,10 @@ from benchhand_contracts.models.tool.descriptor_schema import (
     ToolDescriptor,
 )
 from benchhand_core.middleware.descriptors import DeclaredTool, check_descriptors, defined_flags
+from repo_support import CHECKOUT
 
 FLAGS = frozenset({"flow-migration"})
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = CHECKOUT
 
 
 class Changes(TypedDict, total=False):

@@ -16,6 +16,7 @@ import pytest
 from benchhand_core.storage import BundleKind, ProjectLayout
 from benchhand_core.storage.inside import FileOverCapError
 from benchhand_core.storage.legacy import PATH_REFUSED, LegacyPathRefusedError, legacy_tree
+from repo_support import CHECKOUT
 
 _DIGEST = "0123456789abcdef" * 4
 # A state directory, the edge's BENCHHAND_STATE_DIR: a pure path, as the layout touches nothing on disk.
@@ -479,7 +480,7 @@ def test_legacy_tree_refuses_a_malformed_path_without_resolving_it(tmp_path: Pat
 
 
 # The storage contract page, docs/contract/storage.md, for maintainers.
-_STORAGE_DOC = Path(__file__).resolve().parents[4] / "docs" / "contract" / "storage.md"
+_STORAGE_DOC = CHECKOUT / "docs" / "contract" / "storage.md"
 
 # Each member that names a `.benchhand/` path, and the path as docs/contract/storage.md lists it, with its
 # placeholders in place of the samples of _SAMPLE_ARGUMENTS.
