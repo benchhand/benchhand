@@ -24,6 +24,14 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "A tool version that a CI action takes as an input, marked by a `# renovate: datasource=<source> depName=<name>` comment on the line above it (the uv version in setup-ci).",
+      "managerFilePatterns": ["/^\\.github/actions/[^/]+/action\\.ya?ml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+[a-z-]*version: (?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
       "description": "FreeCAD addons in a provider manifest, each pinned to a full commit: a table with `url = \"https://github.com/<owner>/<repo>\"` and `commit = \"<40 hex>\"`. Renovate moves the commit to the head of the addon's default branch.",
       "managerFilePatterns": ["/(^|/)benchhand-provider\\.toml$/"],
       "matchStrings": [
