@@ -4,15 +4,23 @@
 
 """The FDM plugin run inside a saved lamp-fdm build (design-v8.7 §6 Boundary, FDM; M3.7e, bead bhn-ni4ib.46).
 
-The kernel is :class:`ProcessFake`, the in-process stand-in of ``kernel/test_build_job.py`` with the two hooks the
-plugins need: ``kernel/inspect`` measures each part at fixed bounds, wall and volume, and ``kernel/export`` writes one
-mesh of one triangle per destination (``api.kernel_support.mesh_bytes``). Each test reads back what the build wrote
-into the job directory: ``checks.json``, the print files, ``print/hints.json`` and ``receipt.json``."""
+The kernel is :class:`ProcessFake`, the in-process stand-in of ``kernel/test_build_reuse.py``, whose build records
+the part cache stores, with the two hooks the plugins need: ``kernel/inspect`` measures each part at fixed bounds,
+wall and volume, and ``kernel/export`` writes one mesh of one triangle per destination
+(``api.kernel_support.mesh_bytes``). Each test reads back what the build wrote into the job directory:
+``checks.json``, the print files, ``print/hints.json`` and ``receipt.json``.
+
+The regressions of PR #1270's review: the machine and the materials are the version's, read before any part ran
+and bound to its manifest; a part built in a distinct manufactured state is checked and printed from its verified
+manufacturing STEP; a print file counts only as the bytes this build published; an export reply that contradicts
+itself credits nothing; and a job directory swapped for a link is never written through."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,16 +28,29 @@ from typing import Any
 import pygit2
 import pytest
 from api.kernel_support import mesh_bytes
+from benchhand_contracts import Finding
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelBuildAssembleInput,
+    KernelBuildPartsInput,
+    KernelName,
+)
+from benchhand_core.kernel import build_job
+from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
+from benchhand_core.kernel.build_stage import KernelParts
 from benchhand_core.kernel.process_stage import Processes
+from benchhand_core.machines.snapshot import SNAPSHOT_DIR, read_snapshot
+from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.project.job import Job
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
-from project.save_support import World, saved, world
+from project.save_support import H2D_TOML, World, saved, world
 
-from kernel.test_build_job import MADE, FakeKernel
+from kernel.test_build_job import MADE
+from kernel.test_build_reuse import MANUFACTURED, Accessor, Kernel
 
 PROVIDER = "kernel-cadquery"
 """The provider of the kernel the lamp's parts build on, which measures and exports them."""
@@ -49,20 +70,23 @@ PRINTS = [f"print/{pn}.{fmt}" for pn in MADE for fmt in ("3mf", "stl")]
 """The FDM plugin's print files of the lamp's made parts, in the plan's order."""
 
 
-def _inspected(asked: dict[str, Any], coverage: str) -> HookOutcome:
-    """A ``kernel/inspect`` reply measuring each part ``asked`` names."""
+def _inspected(asked: dict[str, Any], coverage: str, extents: Mapping[str, float]) -> HookOutcome:
+    """A ``kernel/inspect`` reply measuring each part ``asked`` names, at :data:`BOUNDS`, its x extent the one
+    ``extents`` gives the name of the STEP file its geometry names, when it gives one."""
     densities = {each["pn"]: each["gPerCm3"] for each in asked.get("densities") or ()}
+    steps = {each["pn"]: Path(each["step"]["path"]).name for each in asked["geometry"]}
     rows = []
     for pn in asked["parts"]:
         if asked["operation"] == "inspect":
             strict = {"status": "pass", "failures": []}
+            x = extents.get(steps[pn], BOUNDS["max"][0])
             row = {
                 "pn": pn,
                 "valid": True,
                 "solids": 1,
                 "strict_boolean": strict,
                 "faces": 6,
-                "bounds_mm": BOUNDS,
+                "bounds_mm": {"min": BOUNDS["min"], "max": [x, *BOUNDS["max"][1:]]},
             }
         elif asked["operation"] == "wall_thickness":
             row = {"pn": pn, "status": "sampled", "sampled_min_mm": WALL_MM, "at": [0.0, 0.0, 0.0]}
@@ -79,19 +103,41 @@ def _inspected(asked: dict[str, Any], coverage: str) -> HookOutcome:
 
 
 @dataclass
-class ProcessFake(FakeKernel):
-    """:class:`FakeKernel` with ``kernel/inspect`` and ``kernel/export``, recording each request. ``unknown`` names
-    the operations it answers with an ``unknown`` coverage, and ``open`` the formats whose mesh check says open."""
+class ProcessFake(Kernel):
+    """:class:`Kernel` with ``kernel/inspect`` and ``kernel/export``, recording each request. ``unknown`` names
+    the operations it answers with an ``unknown`` coverage, ``open`` the formats whose mesh check says open, and
+    ``extents`` the x extent it measures of a STEP by its file name. ``at_parts`` runs on the job directory as a
+    ``parts`` reply returns, ``at_assemble`` as an ``assemble`` stage is sent and ``at_export`` once, as the first
+    export reply returns its verified artifact; ``contradict`` may change an export reply's output."""
 
     unknown: frozenset[str] = frozenset()
     open: frozenset[str] = frozenset()
+    extents: Mapping[str, float] = field(default_factory=dict)
+    at_parts: Callable[[Path], None] | None = None
+    at_assemble: Callable[[Path], None] | None = None
+    at_export: Callable[[Path], None] | None = None
+    contradict: Callable[[dict[str, Any]], None] | None = None
     requests: list[tuple[str, Path, dict[str, Any], str]] = field(default_factory=list)
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        reply = super().build_parts(kernel, out_dir, stage)
+        if self.at_parts is not None:
+            self.at_parts(out_dir.parents[1])
+        return reply
+
+    def build_assemble(
+        self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
+    ) -> KernelAssembly:
+        if self.at_assemble is not None:
+            self.at_assemble(out_dir.parent)
+        return super().build_assemble(kernel, out_dir, stage)
 
     def request(self, name: str, out_dir: Path, stage: Any, hook: str = "kernel/build") -> HookOutcome:
         asked = json.loads(json.dumps(stage))
         self.requests.append((name, out_dir, asked, hook))
         if hook == "kernel/inspect":
-            return _inspected(asked, "unknown" if asked["operation"] in self.unknown else "pass")
+            coverage = "unknown" if asked["operation"] in self.unknown else "pass"
+            return _inspected(asked, coverage, self.extents)
         assert hook == "kernel/export"
         files, checks, artifacts = [], [], []
         for each in asked["outputs"]:
@@ -106,6 +152,11 @@ class ProcessFake(FakeKernel):
             files.append({"pn": pn, "format": fmt, "path": str(path), "sha256": sha256, "bytes": len(data)})
             checks.append({"pn": pn, "format": fmt, "closed": fmt not in self.open, "outward": True})
         output = {"kernel": KERNEL, "files": files, "checks": checks}
+        if self.contradict is not None:
+            self.contradict(output)
+        if self.at_export is not None:
+            at_export, self.at_export = self.at_export, None
+            at_export(out_dir.parents[2])
         return HookOutcome("pass", None, {"output": output}, tuple(artifacts))
 
 
@@ -116,9 +167,26 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str, pygit2.O
     return found, version.version, version.version_commit
 
 
-def _built(project: World, version: str, kernel: ProcessFake, parts: list[str] | None = None) -> BuildDone:
+def _run(
+    project: World,
+    version: str,
+    kernel: ProcessFake,
+    parts: list[str] | None = None,
+    keys: Accessor | None = None,
+) -> BuildDone | Finding:
     processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
-    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), parts, processes=processes))
+    call = BuildCall(version, new_ulid(), parts, processes=processes)
+    return build_version(project.open(), kernel, call, keys)
+
+
+def _built(
+    project: World,
+    version: str,
+    kernel: ProcessFake,
+    parts: list[str] | None = None,
+    keys: Accessor | None = None,
+) -> BuildDone:
+    done = _run(project, version, kernel, parts, keys)
     assert isinstance(done, BuildDone), done
     return done
 
@@ -313,3 +381,333 @@ def test_a_build_of_some_parts_runs_the_plugin_over_them_alone_and_publishes_no_
         "LMP-0004.3mf",
         "LMP-0004.stl",
     ]
+
+
+# --------------------------------------------------------------------------- the review's regressions (PR #1270)
+
+
+SMALL_PRINTER = H2D_TOML.replace(b"build_volume_mm = [325, 320, 325]", b"build_volume_mm = [35, 320, 325]")
+"""h2d with a 35 mm x axis, too small for the fake's 40 mm part."""
+PERMISSIVE_PETG = 'nozzle_c = [230, 250]\nbed_c = [70, 90]\nenclosure = "none"'
+STRICT_PETG = 'nozzle_c = [360, 380]\nbed_c = [70, 90]\nenclosure = "required"'
+SNAPSHOT = f"{SNAPSHOT_DIR}/fdm.json"
+
+
+def _project(tmp_path: Path, printer: bytes, edits: Mapping[str, tuple[str, str]] = {}) -> tuple[World, str]:
+    """The lamp saved with ``printer`` as its library's machines and each of ``edits``, ``old`` to ``new`` by
+    path."""
+    project = world(tmp_path, lamp=True)
+    (project.library / "machines.toml").write_bytes(printer)
+    for path, (old, new) in edits.items():
+        file = project.folder / path
+        text = file.read_text()
+        assert text.count(old) == 1
+        file.write_text(text.replace(old, new))
+    return project, saved(project.save("the lamp")).version
+
+
+def _larger(job: Path) -> None:
+    """Replace the staged fdm snapshot with a valid one of a printer large enough for every part."""
+    staged = job / "source" / SNAPSHOT
+    document = json.loads(staged.read_bytes())
+    document["machine"]["build_volume_mm"] = [325, 320, 325]
+    staged.write_bytes(canonical_json(document))
+
+
+def _bool_axis(job: Path) -> None:
+    staged = job / "source" / SNAPSHOT
+    document = json.loads(staged.read_bytes())
+    document["machine"]["build_volume_mm"] = [True, 320, 325]
+    staged.write_bytes(canonical_json(document))
+
+
+def _sheet_format(job: Path) -> None:
+    staged = job / "source" / SNAPSHOT
+    document = json.loads(staged.read_bytes())
+    document["format"] = "benchhand.machine.sheet/1"
+    document["machine"]["build_volume_mm"] = [325, 320, 325]
+    staged.write_bytes(canonical_json(document))
+
+
+def _before_record(monkeypatch: pytest.MonkeyPatch, edit: Callable[[Path], None]) -> None:
+    """Run ``edit`` on the job directory just before the build reads its record, once the job staged it."""
+    bound = build_job._bound_record
+
+    def edited(job: Job) -> Any:
+        edit(job.folder)
+        return bound(job)
+
+    monkeypatch.setattr(build_job, "_bound_record", edited)
+
+
+def _fit(done: BuildDone) -> set[tuple[str, str | None]]:
+    found = _fdm(done)
+    return {found[("fdm.fits_build_volume", pn)] for pn in MADE}
+
+
+def test_a_snapshot_replaced_as_the_parts_reply_returns_never_turns_the_saved_fit_into_a_pass(
+    tmp_path: Path,
+) -> None:
+    """The version saved a printer too small for the parts. A larger one written over the staged snapshot as the
+    parts reply returns is read by no plugin: the machine was read before any part ran, so the fit fails, as an
+    unchanged build's does."""
+    project, version = _project(tmp_path, SMALL_PRINTER)
+
+    control = _built(project, version, ProcessFake())
+    replaced = _built(project, version, ProcessFake(at_parts=_larger))
+
+    assert _fit(control) == {("fail", None)}
+    assert _fit(replaced) == {("fail", None)}
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        pytest.param(_larger, id="a valid larger printer"),
+        pytest.param(_bool_axis, id="a boolean axis"),
+        pytest.param(_sheet_format, id="the sheet format over an fdm machine"),
+    ],
+)
+def test_a_staged_snapshot_that_isn_t_the_manifest_s_bytes_gives_no_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edit: Callable[[Path], None]
+) -> None:
+    """A staged snapshot whose bytes aren't the ones the version's manifest lists, even a valid one, gives the
+    plugin no machine: every check that needs one reads ``machine.missing``, never a pass, and a
+    ``build.process_unrun`` warning names the snapshot."""
+    project, version = _project(tmp_path, SMALL_PRINTER)
+    _before_record(monkeypatch, edit)
+
+    done = _built(project, version, ProcessFake())
+
+    assert _fit(done) == {("unknown", "machine.missing")}
+    assert [(each.code, each.path) for each in done.findings if each.code == "build.process_unrun"] == [
+        ("build.process_unrun", SNAPSHOT)
+    ]
+
+
+@pytest.mark.parametrize(
+    "edit", [pytest.param(_bool_axis, id="a boolean axis"), pytest.param(_sheet_format, id="a sheet format")]
+)
+def test_a_snapshot_that_breaks_the_published_schema_is_refused_not_coerced(
+    tmp_path: Path, edit: Callable[[Path], None]
+) -> None:
+    """The generated model would read ``true`` as a 1 mm axis and keep an fdm machine under the sheet format; the
+    published schema refuses both."""
+    project, version = _project(tmp_path, H2D_TOML)
+    done = _built(project, version, ProcessFake())
+    edit(done.job.folder)
+
+    with pytest.raises(ValueError, match="breaks its contract"):
+        read_snapshot(done.job.source, "fdm")
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["unchanged", "permissive petg staged"])
+def test_a_materials_file_replaced_before_the_record_is_read_credits_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: bool
+) -> None:
+    """The version's petg needs 360 °C and an enclosure. A permissive petg written over the staged
+    ``materials.toml`` just before the build reads its record isn't the version's: the build asks no part and
+    publishes no checks, so its temperatures can't pass and its enclosure isn't exempted. Unchanged, the
+    temperatures fail and the enclosure is kept."""
+    project, version = _project(tmp_path, H2D_TOML, {"materials.toml": (PERMISSIVE_PETG, STRICT_PETG)})
+
+    def permissive(job: Path) -> None:
+        staged = job / "source" / "materials.toml"
+        staged.write_text(staged.read_text().replace(STRICT_PETG, PERMISSIVE_PETG))
+
+    if edited:
+        _before_record(monkeypatch, permissive)
+    kernel = ProcessFake()
+
+    done = _run(project, version, kernel)
+
+    if not edited:
+        assert isinstance(done, BuildDone)
+        found = _fdm(done)
+        assert {found[("fdm.temperatures", pn)][0] for pn in MADE} == {"fail"}
+        assert {found[("fdm.enclosure", pn)] for pn in MADE} == {("unknown", "limit.missing")}
+        return
+    assert isinstance(done, Finding)
+    assert (done.code, done.path) == ("build.source_changed", "source/materials.toml")
+    assert kernel.asked == [] and kernel.requests == []
+    jobs = project.folder / ".benchhand" / "tmp"
+    assert not list(jobs.glob("job-*/checks.json")) and not list(jobs.glob("job-*/receipt.json"))
+
+
+def test_a_part_with_a_distinct_manufactured_state_is_checked_and_printed_from_its_manufacturing_step(
+    tmp_path: Path,
+) -> None:
+    """LMP-0001 is 30 mm installed and 60 mm flat, as it is printed, against a 40 mm bed axis: its fit is judged
+    from the verified manufacturing STEP and fails, and its print files are exported from that STEP, by its digest.
+    The assembly still gets the installed STEP; LMP-0004, with one state, fits."""
+    printer = H2D_TOML.replace(b"build_volume_mm = [325, 320, 325]", b"build_volume_mm = [40, 320, 325]")
+    project, version = _project(
+        tmp_path, printer, {"parts/LMP-0001/part.toml": ('model = "model.py"\n', MANUFACTURED)}
+    )
+    kernel = ProcessFake(extents={"part.step": 30.0, "manufacture.step": 60.0})
+
+    done = _built(project, version, kernel)
+
+    found = _fdm(done)
+    assert found[("fdm.fits_build_volume", "LMP-0001")] == ("fail", None)
+    assert found[("fdm.fits_build_volume", "LMP-0004")] == ("pass", None)
+    parts = done.job.folder / "kernel" / "cadquery" / "parts"
+    flat = parts / "LMP-0001" / "manufacture.step"
+    wanted = {"path": str(flat), "sha256": hashlib.sha256(flat.read_bytes()).hexdigest()}
+    asked = [asked for _, _, asked, _ in kernel.requests if asked["geometry"][0]["pn"] == "LMP-0001"]
+    assert len(asked) == 5 and all(each["geometry"][0]["step"] == wanted for each in asked)
+    credited = {row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]}
+    assert {"print/LMP-0001.3mf", "print/LMP-0001.stl"} <= credited
+    ((_, _, stage),) = kernel.assembles
+    (installed,) = [each for each in stage.geometry if each.pn == "LMP-0001"]
+    assert Path(installed.step.path) == parts / "LMP-0001" / "part.step"
+
+
+FOREIGN = b"bytes no build of this job published\n"
+
+
+def _plant(role: str) -> Callable[[Path], None]:
+    def plant(job: Path) -> None:
+        (job / role).parent.mkdir(parents=True, exist_ok=True)
+        (job / role).write_bytes(FOREIGN)
+
+    return plant
+
+
+def _replace(role: str) -> Callable[[Path], None]:
+    def replace(job: Path) -> None:
+        assert (job / role).exists()
+        os.unlink(job / role)
+        (job / role).write_bytes(FOREIGN)
+
+    return replace
+
+
+def _missing_roles(done: BuildDone) -> list[str]:
+    checks = _json(done.job.folder / "checks.json")["checks"]
+    return next(each for each in checks if each["check"] == "outputs_present")["report"]["missing"]
+
+
+@pytest.mark.parametrize(
+    ("role", "kernel"),
+    [
+        pytest.param(
+            "print/LMP-0001.stl", lambda: ProcessFake(at_parts=_plant("print/LMP-0001.stl")), id="there first"
+        ),
+        pytest.param(
+            "print/LMP-0001.stl",
+            lambda: ProcessFake(at_assemble=_replace("print/LMP-0001.stl")),
+            id="replaced once published",
+        ),
+        pytest.param(
+            "print/hints.json",
+            lambda: ProcessFake(at_parts=_plant("print/hints.json")),
+            id="hints there first",
+        ),
+    ],
+)
+def test_a_print_file_counts_only_as_the_bytes_this_build_published(
+    lamp: tuple[World, str, pygit2.Oid], role: str, kernel: Callable[[], ProcessFake]
+) -> None:
+    """A file at a print role that this build didn't publish, there first or replaced since, is kept as it is, but
+    the role is missing and the receipt doesn't list it."""
+    project, version, _ = lamp
+
+    done = _built(project, version, kernel())
+
+    assert (done.job.folder / role).read_bytes() == FOREIGN
+    assert role in _missing_roles(done)
+    receipt = _json(done.job.folder / "receipt.json")
+    assert role not in {row["role"] for row in receipt["outputs"]}
+
+
+def test_a_print_file_planted_for_a_part_reused_from_the_cache_counts_for_nothing(tmp_path: Path) -> None:
+    """A reused part isn't run, so a file planted at its print role is no output of this build: it is kept, its
+    role is missing and the receipt doesn't list it. The first build, which ran the plugin, published its own."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    assert "print/LMP-0001.stl" not in _missing_roles(first)
+    role = "print/LMP-0001.stl"
+
+    done = _built(project, version, ProcessFake(at_assemble=_plant(role)), keys=Accessor())
+
+    assert {row["pn"]: row["source"] for row in _json(done.job.folder / "receipt.json")["parts"]}[
+        "LMP-0001"
+    ] == ("reused")
+    assert (done.job.folder / role).read_bytes() == FOREIGN
+    assert role in _missing_roles(done)
+    assert role not in {row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]}
+
+
+def _no_files(output: dict[str, Any]) -> None:
+    if output["files"][0]["format"] == "stl":
+        output["files"] = []
+
+
+def _other_digest(output: dict[str, Any]) -> None:
+    if output["files"][0]["format"] == "stl":
+        output["files"][0]["sha256"] = "0" * 64
+
+
+def _open_after(output: dict[str, Any]) -> None:
+    if output["checks"][0]["format"] == "stl":
+        output["checks"].append({**output["checks"][0], "closed": False})
+
+
+@pytest.mark.parametrize(
+    "contradict",
+    [
+        pytest.param(_no_files, id="no file row"),
+        pytest.param(_other_digest, id="another digest"),
+        pytest.param(_open_after, id="a closed check then an open one"),
+    ],
+)
+def test_an_export_reply_that_contradicts_its_artifact_credits_no_print_file(
+    lamp: tuple[World, str, pygit2.Oid], contradict: Callable[[dict[str, Any]], None]
+) -> None:
+    """Each STL reply keeps a valid artifact and a ``pass`` coverage, but its output contradicts it: no STL is
+    published, its role is missing and the receipt doesn't list it, while each 3MF, whose reply agrees, counts."""
+    project, version, _ = lamp
+
+    done = _built(project, version, ProcessFake(contradict=contradict))
+
+    stls = [f"print/{pn}.stl" for pn in MADE]
+    assert [role for role in _missing_roles(done) if role.startswith("print/")] == stls
+    assert not any((done.job.folder / role).exists() for role in stls)
+    listed = {row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]}
+    assert not set(stls) & listed and {f"print/{pn}.3mf" for pn in MADE} <= listed
+    assert {each.code for each in done.findings if each.path == PROVIDER} == {"kernel.reply_invalid"}
+
+
+def _tree(folder: Path) -> list[str]:
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*"))
+
+
+def test_a_job_directory_swapped_for_a_link_while_an_export_runs_is_never_written_through(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """As the first export returns its verified artifact, the job directory is moved and its name made a link to a
+    sibling with no ``print/``: nothing is published through the link, the build stops with ``build.path_refused``
+    and gets no receipt, and the sibling holds what it held."""
+    project, version, _ = lamp
+    jobs = project.folder / ".benchhand" / "tmp"
+    sibling = jobs / "sibling"  # no job's name, so no stale sweep removes it
+    sibling.mkdir(parents=True)
+    (sibling / "kept.txt").write_text("the sibling's own file\n")
+    before = _tree(sibling)
+    moved: list[Path] = []
+
+    def swap(job: Path) -> None:
+        aside = job.with_name(job.name + "-aside")
+        job.rename(aside)
+        os.symlink(sibling.name, job)
+        moved.append(aside)
+
+    done = _run(project, version, ProcessFake(at_export=swap))
+
+    assert isinstance(done, Finding)
+    assert done.code == "build.path_refused"
+    assert _tree(sibling) == before
+    (aside,) = moved
+    assert not (aside / "receipt.json").exists() and not (aside / "print").exists()

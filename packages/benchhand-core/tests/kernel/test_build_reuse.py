@@ -869,17 +869,22 @@ def _edit_model(part: KernelPartRequest) -> None:
 
 def test_a_source_edit_while_the_kernel_builds_stores_nothing_under_the_key(tmp_path: Path) -> None:
     """PR-justified: the part cache is shared and outlives the job, so an entry that holds geometry its key doesn't
-    name poisons every later build of that version (design-v8.7 §9 Store); nightly is too late."""
+    name poisons every later build of that version (design-v8.7 §9 Store); nightly is too late. The part may be
+    built from the edit, so it isn't the version's build either: it fails, and the build has no receipt."""
     project = _lamp(tmp_path)
     version = _save(project, "0.1.0")
-    first, _ = _build(project, version, parts=["LMP-0004"], before=_edit_model)
+    first, _ = _run(project, version, parts=["LMP-0004"], before=_edit_model)
     assert [each.subject for each in first.findings if each.code == "cache.source_changed"] == ["LMP-0004"]
-    assert "key" not in _rows(first)["LMP-0004"]
+    assert [(row["state"], row["error"]["code"]) for row in first.rows] == [
+        ("failed", "build.source_changed")
+    ]
+    assert not (first.job.folder / "receipt.json").exists()
 
     done, kernel = _build(project, version, parts=["LMP-0004"])
 
     assert kernel.parts == ["LMP-0004"]
-    assert _step(done, "LMP-0004") != _step(first, "LMP-0004")
+    edited = hashlib.sha256((first.job.folder / "step/LMP-0004.step").read_bytes()).hexdigest()
+    assert _step(done, "LMP-0004") != edited
     (sent,) = kernel.asked[0][2]
     assert sent == "LMP-0004"
     original = (done.job.folder / "source/parts/LMP-0004/model.py").read_text()

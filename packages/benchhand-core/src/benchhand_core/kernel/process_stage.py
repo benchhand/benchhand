@@ -12,11 +12,14 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   plugin's process, from the record the build read once; the check registry the expected set is made from and the run's
   :class:`~benchhand_core.process.run.BuildContext` both take that one mapping, so a plugin declares an exemption from
   the material it is then run with. :func:`resolved_machines` reads each plugin's machine from the version's snapshot,
-  ``.benchhand/version/machines/<process>.json`` in the staged source, never from the live library; a snapshot that
-  doesn't read is a ``build.process_unrun`` warning and the plugin gets no machine.
+  ``.benchhand/version/machines/<process>.json`` in the staged source, never from the live library, once, before any
+  part runs, and only bytes whose sha256 is the manifest's ``machines`` entry, checked against the published schema
+  before the model reads them; any other snapshot is a ``build.process_unrun`` warning and the plugin gets no
+  machine.
 - **Measurements.** Each request the plugin asks for is one ``kernel/inspect`` request of the operation it names, of
   ``inspect``, ``wall_thickness`` and ``mass_props``, on the provider of the kernel that built the part, over the
-  STEP and GLB that kernel wrote, with their verified sha256, in a new folder ``process/<pn>/<n>/``. ``mass_props``
+  STEP and GLB that kernel wrote, with their verified sha256, in a new folder ``process/<pn>/<n>/``; the STEP of a
+  part built in a distinct manufactured state is its manufacturing STEP, the state it is printed in. ``mass_props``
   carries the part's density from its record: the part's own ``density_g_cm3``, else its material entry's. The
   output is checked against the generated JSON Schema before the model reads it, and only a ``pass`` reply with
   exactly one entry for the part counts: that entry, as JSON, is the plugin's measurement. Any other reply gives the
@@ -26,19 +29,22 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   ``rotation`` (:func:`~benchhand_core.process.fdm.readback.export_rotation`), in a new folder
   ``process/<pn>/<n>/`` with ``exports/`` made before dispatch. The file counts only as the one verified artifact at
   its destination whose mesh check is closed and wound outward and that holds a mesh
-  (:func:`~benchhand_core.kernel.exporting.not_kept`); else the role stays without bytes, ``output.missing``, and
-  the finding says why. The run writes the bytes at the role, create-only; the receipt names the kernel provider
-  as its producer.
+  (:func:`~benchhand_core.kernel.exporting.not_kept`), from a reply that lists that one file, at that destination with
+  its sha256 and size, and one check, of the part and format asked; else the role stays without bytes,
+  ``output.missing``, and the finding says why. The run publishes the bytes at the role in the job's own directory,
+  opened again with no link followed, create-only, and keeps their sha256 and size: the build credits the role only
+  with those bytes. The receipt names the kernel provider as its producer.
 - **``print/hints.json``** is the build's: one row per FDM part the core's plan names, from the part's hints, its
   resolved material and the machine (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published
-  create-only.
+  create-only, its sha256 and size kept as the print files' are.
 
 A part reused from the part cache isn't run: its entry holds the kernel's results alone, so its process checks read
 ``check.not_run`` and its print files are ``output.missing``. Nothing here judges a check: the plugins do."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import hashlib
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -52,6 +58,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelInspectInput,
     KernelName,
 )
+from benchhand_contracts.models.store.machine_snapshot_schema import MachineSnapshot
 from pydantic import BaseModel, ValidationError
 
 from benchhand_core.checks.expected import PROJECT, Parts
@@ -62,7 +69,7 @@ from benchhand_core.kernel.exporting import not_kept, role_of
 from benchhand_core.kernel.link import KernelReply
 from benchhand_core.kernel.replies import answer_export, answer_inspect
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
-from benchhand_core.machines.snapshot import SNAPSHOT_DIR, read_snapshot
+from benchhand_core.machines.snapshot import SNAPSHOT_DIR, parse_snapshot, read_snapshot_bytes
 from benchhand_core.process.fdm.hints import hints_document
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.fdm.readback import export_rotation
@@ -135,12 +142,14 @@ class StageInputs:
 @dataclass(frozen=True)
 class ProcessRun:
     """What the plugins gave the build: their check ``results``, the outputs returned for roles no plugin planned,
-    the producer of each print file by its role, and the findings of the run."""
+    the producer of each print file by its role, the findings of the run and what it ``published``."""
 
     results: tuple[CheckResult, ...] = ()
     unplanned: tuple[PlannedOutput, ...] = ()
     producers: Mapping[str, str] = field(default_factory=dict)
     findings: tuple[Finding, ...] = ()
+    published: Mapping[str, tuple[str, int]] = field(default_factory=dict)
+    """The sha256 and size of the bytes this run published at each print role: the only bytes there that count."""
 
 
 def resolved_materials(
@@ -157,18 +166,24 @@ def resolved_materials(
     return found
 
 
-def resolved_machines(registry: ProcessRegistry, source: Path) -> tuple[dict[str, BaseModel], list[Finding]]:
-    """Each plugin's machine from the version's snapshot of its process in the staged ``source``, by plugin id, and
-    a ``build.process_unrun`` warning for each snapshot that doesn't read as a machine of the plugin's model."""
+def resolved_machines(
+    registry: ProcessRegistry, source: Path, saved: Mapping[str, str]
+) -> tuple[dict[str, BaseModel], list[Finding]]:
+    """Each plugin's machine from the version's snapshot of its process in the staged ``source``, by plugin id, read
+    once and only when its bytes are the ones the version's manifest lists, ``saved`` by process, and they hold a
+    machine of the plugin's model under the published schema. A ``build.process_unrun`` warning for each snapshot that
+    doesn't read so, or that the manifest lists and the source lacks: the plugin then gets no machine, so the checks
+    that need one read unknown."""
     machines: dict[str, BaseModel] = {}
     findings: list[Finding] = []
     for key, plugin in sorted(registry.plugins.items()):
         path = f"{SNAPSHOT_DIR}/{key}.json"
         try:
-            snapshot = read_snapshot(source, key)
+            snapshot = _saved_snapshot(source, key, saved.get(key))
         except (OSError, ValueError) as refused:
             message = (
-                f"the machine snapshot {path} doesn't read ({refused}), so the {key} plugin has no machine"
+                f"the machine snapshot {path} doesn't read as the version's ({refused}), so the {key} plugin has "
+                "no machine"
             )
             findings.append(warning(PROCESS_UNRUN, path, message[:_MESSAGE_MAX], subject=PROJECT))
             continue
@@ -177,24 +192,60 @@ def resolved_machines(registry: ProcessRegistry, source: Path) -> tuple[dict[str
     return machines, findings
 
 
+def _saved_snapshot(source: Path, process: str, sha256: str | None) -> MachineSnapshot | None:
+    """The snapshot of ``process`` below ``source`` when its bytes have the manifest's ``sha256``; None when the
+    manifest lists none and the source holds none. ``ValueError`` otherwise."""
+    data = read_snapshot_bytes(source, process)
+    if data is None and sha256 is None:
+        return None
+    if data is None:
+        raise ValueError("the version's manifest lists it and the source holds none")
+    if sha256 is None:
+        raise ValueError("the version's manifest lists no snapshot of its process")
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise ValueError("its bytes aren't the ones the version's manifest lists")
+    return parse_snapshot(data, process)
+
+
 def run_stage(
     processes: Processes, job: Job, parts: Parts, plan: DispatchPlan, given: StageInputs
 ) -> ProcessRun:
     """Run each served part of ``parts``, each built in this build with its ``given`` geometry, through its plugin,
-    with the print files written below the job directory at the roles ``plan`` gives."""
+    with the print files published in the job directory at the roles ``plan`` gives
+    (:func:`~benchhand_core.project.job.publish_in_job`: the job's own directory, opened again with no link
+    followed, create-only)."""
     stage = _Stage(processes.kernel, job, given)
     context = BuildContext(stage.measure, stage.produce, given.machines, given.materials)
-    run = run_processes(processes.registry, parts, context, job.folder, plan)
-    written = {output.role for output in run.outputs}
-    producers = {role: name for role, name in stage.producers.items() if role in written}
-    return ProcessRun(run.results, run.unplanned, producers, (*stage.findings, *run.findings))
+    run = run_processes(processes.registry, parts, context, job.folder, plan, publish=_job_publisher(job))
+    producers = {role: name for role, name in stage.producers.items() if role in run.published}
+    findings = (*stage.findings, *run.findings)
+    return ProcessRun(run.results, run.unplanned, producers, findings, dict(run.published))
+
+
+def _job_publisher(job: Job) -> Callable[[str, bytes], Finding | None]:
+    def publish(role: str, data: bytes) -> Finding | None:
+        return _publish(job, role, data)
+
+    return publish
+
+
+def _publish(job: Job, role: str, data: bytes) -> Finding | None:
+    """Publish ``data`` at ``role`` in the job directory, create-only: None once it is published, else
+    ``build.path_refused``, an entry already there, such as a link or another writer's file, kept as it was."""
+    try:
+        published = publish_in_job(job, role, data)
+    except FileExistsError:
+        message = f"{role} already holds an entry before the build published it, so nothing is written there"
+        return error(PATH_REFUSED, role, message, subject=PROJECT)
+    return published if isinstance(published, Finding) else None
 
 
 def publish_hints(
     registry: ProcessRegistry, job: Job, plan: Sequence[PlannedOutput], given: StageInputs, parts: Parts
-) -> Finding | None:
+) -> tuple[str, int] | Finding | None:
     """Publish ``print/hints.json`` with a row for each FDM part the plan's role names, from the record's
-    ``parts``, create-only; None when it is published or the plan has no such role, the refusal otherwise."""
+    ``parts``, create-only: the sha256 and size of the bytes published, None when the plan has no such role, the
+    refusal otherwise."""
     role = SHARED_ROLES[_FDM]
     planned = next((each for each in plan if each.role == role and each.process is None), None)
     plugin = registry.plugins.get(_FDM)
@@ -205,12 +256,9 @@ def publish_hints(
         part = Part(pn, parts[pn])
         material = resolved_material(plugin, part, given.materials)
         rows[pn] = plugin.hints_row(part, material, given.machines.get(plugin.id))
-    try:
-        published = publish_in_job(job, role, hints_document(rows))
-    except FileExistsError:
-        message = f"{role} already holds an entry before the build published it, so nothing is written there"
-        return error(PATH_REFUSED, role, message, subject=PROJECT)
-    return published if isinstance(published, Finding) else None
+    data = hints_document(rows)
+    refused = _publish(job, role, data)
+    return refused if refused is not None else (hashlib.sha256(data).hexdigest(), len(data))
 
 
 @dataclass
@@ -322,6 +370,11 @@ def _invalid(name: str, pn: str, why: str) -> Finding:
     return error(REPLY_INVALID, name, f"the {why} reply of {name} for {pn} breaks its contract", subject=pn)
 
 
+def _contradicts(name: str, pn: str, fmt: str, why: str) -> Finding:
+    message = f"the {fmt} export reply of {name} for {pn} {why}, so its file isn't kept"
+    return error(REPLY_INVALID, name, message, subject=pn)
+
+
 def _outcome(outcome: HookOutcome | ProviderFailure) -> tuple[HookOutcome, Any]:
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
     raw = (hooked.result or {}).get("output") if hooked.failure is None else None
@@ -348,7 +401,9 @@ def _exported(
     name: str, folder: Path, asked: Mapping[str, Any], outcome: HookOutcome | ProviderFailure
 ) -> bytes | Finding:
     """The bytes of the one file ``asked`` names, from a reply whose verified artifact at its destination is a
-    closed, outward-wound mesh; else the finding that says why the role gets none."""
+    closed, outward-wound mesh and that agrees with itself: one file row, of the part and format asked, at the
+    destination asked, with the artifact's sha256 and size, and one check of that part and format. Else the finding
+    that says why the role gets none."""
     (output,) = asked["outputs"]
     pn, fmt = output["pn"], output["format"]
     hooked, raw = _outcome(outcome)
@@ -364,6 +419,13 @@ def _exported(
         return error(
             refused.code, name, f"the export reply of {name}: {refused.message}"[:_MESSAGE_MAX], subject=pn
         )
-    check = next((each for each in answer.output.checks if (each.pn, each.format.value) == (pn, fmt)), None)
-    refused = not_kept(pn, fmt, check, saved.data)
+    files = [(row.pn, row.format.value, row.path, row.sha256, row.bytes) for row in answer.output.files]
+    if files != [(pn, fmt, output["path"], saved.sha256, saved.size)]:
+        return _contradicts(name, pn, fmt, "lists its files as other than the one verified file asked")
+    checks = answer.output.checks
+    if [(each.pn, each.format.value) for each in checks] != [(pn, fmt)]:
+        return _contradicts(
+            name, pn, fmt, "holds other mesh checks than the one of the part and format asked"
+        )
+    refused = not_kept(pn, fmt, checks[0], saved.data)
     return saved.data if refused is None else refused

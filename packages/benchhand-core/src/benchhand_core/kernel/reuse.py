@@ -27,7 +27,8 @@ doesn't satisfy, or can't be shown to, refuses the part, hit or miss. Then
   the key's entry holding other outputs or measurements is ``cache.store_conflict`` (warning): the entry is kept,
   marked not reusable, and this build uses its own results [C-41]. A part whose
   staged inputs changed while its kernel built it (:func:`source_changed`) is ``cache.source_changed`` (warning) and
-  is stored under no key. Once every stage ran, :func:`evicted` evicts the entries of each part number the build
+  is stored under no key; the build fails it with ``build.source_changed``, as its kernel may have built other source
+  than the version's. Once every stage ran, :func:`evicted` evicts the entries of each part number the build
   stored past the newest five (design-v8.7 §9 Eviction).
 
 The key holds no process plugin and no plugin role, and an entry holds the kernel's results alone: a build runs its

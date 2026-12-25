@@ -15,12 +15,14 @@ process."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import stat
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
+from benchhand_contracts import violations
 from benchhand_contracts.models.store.machine_snapshot_schema import (
     MachineFormat,
     MachineProcess,
@@ -34,7 +36,9 @@ from benchhand_core.middleware.digest import canonical_json
 __all__ = [
     "SNAPSHOT_CAP",
     "SNAPSHOT_DIR",
+    "parse_snapshot",
     "read_snapshot",
+    "read_snapshot_bytes",
     "snapshot",
     "snapshot_bytes",
     "snapshot_documents",
@@ -43,7 +47,8 @@ __all__ = [
 
 SNAPSHOT_DIR = ".benchhand/version/machines"
 SNAPSHOT_CAP: Final = 1 << 20
-"""The most bytes of one snapshot :func:`read_snapshot` reads."""
+"""The most bytes of one snapshot :func:`read_snapshot_bytes` reads."""
+_SCHEMA = "https://benchhand.dev/contracts/store/machine-snapshot.schema.json"
 FORMATS = {
     "fdm": MachineFormat.benchhand_machine_fdm_1,
     "sheet": MachineFormat.benchhand_machine_sheet_1,
@@ -93,10 +98,10 @@ def snapshot_hashes(machines: Mapping[str, ResolvedMachine]) -> dict[str, str]:
     }
 
 
-def read_snapshot(source: Path, process: str) -> MachineSnapshot | None:
-    """The machine snapshot of ``process`` in the version tree ``source``, ``<SNAPSHOT_DIR>/<process>.json``, read
-    once with no link followed; None when there is none. ``ValueError`` for one that isn't a regular file, is past
-    :data:`SNAPSHOT_CAP`, breaks its contract or holds another process's machine."""
+def read_snapshot_bytes(source: Path, process: str) -> bytes | None:
+    """The bytes of the machine snapshot of ``process`` in the version tree ``source``,
+    ``<SNAPSHOT_DIR>/<process>.json``, read once with no link followed; None when there is none. ``ValueError`` for
+    one that isn't a regular file or is past :data:`SNAPSHOT_CAP`."""
     path = source / SNAPSHOT_DIR / f"{process}.json"
     try:
         if not stat.S_ISREG(os.lstat(path).st_mode):
@@ -110,7 +115,32 @@ def read_snapshot(source: Path, process: str) -> MachineSnapshot | None:
         data = file.read(SNAPSHOT_CAP + 1)
     if len(data) > SNAPSHOT_CAP:
         raise ValueError(f"{path.name} is past {SNAPSHOT_CAP} bytes")
-    found = MachineSnapshot.model_validate_json(data)
+    return data
+
+
+def parse_snapshot(data: bytes, process: str) -> MachineSnapshot:
+    """The snapshot of ``process`` the bytes ``data`` hold, checked against the published schema before the model
+    reads them, so a format, process and machine that don't agree, or a boolean where a number goes, is refused, never
+    coerced. ``ValueError`` for bytes that aren't such a snapshot, or that hold another process's machine."""
+    try:
+        document = json.loads(data)
+    except (UnicodeDecodeError, json.JSONDecodeError) as broken:
+        raise ValueError(f"the {process} snapshot isn't JSON: {broken}") from None
+    broken = violations(_SCHEMA, document)
+    if broken:
+        first = broken[0]
+        raise ValueError(
+            f"the {process} snapshot breaks its contract at {first.pointer or '/'}: {first.message[:200]}"
+        )
+    found = MachineSnapshot.model_validate(document)
     if found.process.value != process:
-        raise ValueError(f"{path.name} holds the machine of {found.process.value}")
+        raise ValueError(f"the {process} snapshot holds the machine of {found.process.value}")
     return found
+
+
+def read_snapshot(source: Path, process: str) -> MachineSnapshot | None:
+    """The machine snapshot of ``process`` in the version tree ``source``, read once with no link followed
+    (:func:`read_snapshot_bytes`) and parsed against its contract (:func:`parse_snapshot`); None when there is
+    none. ``ValueError`` for one either refuses."""
+    data = read_snapshot_bytes(source, process)
+    return None if data is None else parse_snapshot(data, process)

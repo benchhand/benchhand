@@ -72,12 +72,16 @@ bhn-ni4ib.8).
    assembly is ``build.source_changed`` and nothing is swept.
 2b. The process plugins (:mod:`~benchhand_core.kernel.process_stage`; design-v8.7 §6; M3.7e): a build given
    ``BuildCall.processes`` (``model.build`` gives the FDM plugin) makes its expected set from their check registry,
-   over the made parts' resolved materials, and plans their roles with the core's before any stage is sent. Once the
-   parts stages ran, each made part its kernel built in this build is measured, checked and exported through its
-   plugin, from the same resolved materials and the version's machine snapshot, and ``print/hints.json`` is published
-   for a build of every part. A plugin's results count only while its part is still built when the outputs are
-   measured; a reused part isn't run, so its process checks read ``check.not_run`` and its print files are
-   ``output.missing``.
+   over the made parts' resolved materials, reads each plugin's machine from the version's snapshot, and plans their
+   roles with the core's, all before any stage is sent. The materials are the record's ``materials.toml`` judged from
+   the bytes the version's manifest lists: a staged file that isn't them is ``build.source_changed`` and no part is
+   asked. A snapshot whose bytes aren't the manifest's ``machines`` entry, or that breaks the published schema, gives
+   its plugin no machine. Once the parts stages ran, each made part its kernel built in this build is measured,
+   checked and exported through its plugin, from its verified manufacturing STEP when it is built in a distinct
+   manufactured state and its installed STEP otherwise, and ``print/hints.json`` is published for a build of every
+   part. A print role, and the hints, count only as the bytes this build published there; a plugin's results count
+   only while its part is still built when the outputs are measured. A reused part isn't run, so its process checks
+   read ``check.not_run`` and its print files are ``output.missing``.
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
    ``DocumentExport`` (``model.build`` gives its host kernel) of every part, of a version with an assembly, plans the
    role ``cad/<project>.FCStd`` before any stage is sent, ``<project>`` being the last segment of the project path the
@@ -144,7 +148,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -152,7 +156,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint
 from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
-from benchhand_contracts.models.project.materials_schema import MaterialMechanical
+from benchhand_contracts.models.project.materials_schema import MaterialMechanical, MaterialsFile
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
@@ -163,7 +167,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from benchhand_core.checks import sweep as sweeping
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
@@ -172,6 +176,7 @@ from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
     OUTPUT_MISSING,
+    SHARED_ROLES,
     Measured,
     PlannedOutput,
     changed_since,
@@ -232,7 +237,7 @@ from benchhand_core.kernel.fea_stage import (
 )
 from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
 from benchhand_core.kernel.part_cache import Hit, lookup
-from benchhand_core.kernel.part_key import part_key
+from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
 from benchhand_core.kernel.process_stage import (
     Processes,
@@ -276,11 +281,11 @@ from benchhand_core.project.job import (
     publish_in_job,
     write_receipt,
 )
-from benchhand_core.project.load import INTERFACES_FILE, Loaded
+from benchhand_core.project.load import INTERFACES_FILE, MATERIALS, MATERIALS_FILE, Loaded, judge
 from benchhand_core.project.open import Opened
 from benchhand_core.project.pause import pause
 from benchhand_core.project.read import Refused as ReadRefused
-from benchhand_core.project.read import read_bytes
+from benchhand_core.project.read import decode, read_bytes
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.diagnostics import ProviderFailure
@@ -402,6 +407,13 @@ class _Rows:
     """The check registry the expected set is made from: the core's, and each process plugin's the build runs."""
     process: ProcessRun = field(default_factory=ProcessRun)
     """What the process plugins gave, once they ran (:mod:`~benchhand_core.kernel.process_stage`)."""
+    machines: Mapping[str, BaseModel] = field(default_factory=dict)
+    """Each process plugin's machine, by plugin id, read from the version's snapshot before any part ran."""
+    manufactured: dict[str, tuple[Path, str]] = field(default_factory=dict)
+    """The manufacturing STEP of each part built in a distinct manufactured state, where its kernel wrote it, with
+    the verified sha256: what its process plugin measures and prints, never the installed STEP."""
+    hints: tuple[str, int] | None = None
+    """The sha256 and size of the ``print/hints.json`` this build published, once it did."""
 
     @property
     def document_credited(self) -> bool:
@@ -515,9 +527,10 @@ def build_version(
     if isinstance(job, Finding):
         return job
     inputs = {name: StagedFile(staged.path, staged.sha256) for name, staged in job.inputs.items()}
-    pinned, bound = _bound_record(
-        job
-    )  # the swept files are read before and after, so an edit is caught later
+    recorded = _bound_record(job)  # the swept files are read before and after, so an edit is caught later
+    if isinstance(recorded, Finding):
+        return recorded
+    pinned, bound = recorded
     planned = part_stages(
         job.source,
         inputs,
@@ -534,10 +547,8 @@ def build_version(
     sources = _assembly_bytes(job, bound)
     built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings))
     built.checks = registry.check_registry(materials)
-    keyed = None if solver is None else _solver_key(solver, keys, job, record)
-    keyed_solver = None
-    if keyed is not None:
-        built.solver_runtime, built.solver_tools, keyed_solver = keyed
+    _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
+    keyed_solver = _keyed_solver(solver, keys, built, record)
     built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
     built.findings.extend(unkeyed)
     if call.document is not None:
@@ -578,6 +589,16 @@ def _materials_of(pinned: LoadedProject) -> Mapping[str, Any]:
     return pinned.materials.model.root if pinned.materials.model is not None else {}
 
 
+def _machines(call: BuildCall, built: _Rows) -> None:
+    """Read each process plugin's machine from the version's snapshot, once, before any part runs: only bytes the
+    version's manifest lists count (:func:`~benchhand_core.kernel.process_stage.resolved_machines`)."""
+    if call.processes is None:
+        return
+    job = built.job
+    built.machines, unread = resolved_machines(call.processes.registry, job.source, job.machines)
+    built.findings.extend(unread)
+
+
 def _processes(
     call: BuildCall,
     built: _Rows,
@@ -585,27 +606,25 @@ def _processes(
     resolved: tuple[PartStages, Mapping[str, Any]],
 ) -> None:
     """Run the process plugins (:mod:`~benchhand_core.kernel.process_stage`) over each made part its kernel built in
-    this build, from the record the build pinned, the machines of the version's snapshot and the resolved materials
-    the expected set was made from, then publish ``print/hints.json`` for a build of every part. A call with no
-    plugins runs none, and a cancel first runs no plugin."""
+    this build, from the record the build pinned, the machines it read before any part ran and the resolved
+    materials the expected set was made from, then publish ``print/hints.json`` for a build of every part. A call
+    with no plugins runs none, and a cancel first runs no plugin."""
     processes = call.processes
     if processes is None:
         return
     record, plan = planned
     stages, materials = resolved
     kernels = {each.pn: name for name, stage in stages.stages.items() for each in stage.parts}
-    machines, unread = resolved_machines(processes.registry, built.job.source)
-    built.findings.extend(unread)
     ran = sorted(
         pn
         for pn, row in built.parts.items()
         if row["source"] == "built" and pn in built.geometry and pn in kernels and pn in built.made
     )
     given = StageInputs(
-        {pn: (kernels[pn], built.geometry[pn]) for pn in ran},
+        {pn: (kernels[pn], _process_geometry(pn, built)) for pn in ran},
         _densities(record, _materials_of(built.pinned), ran),
         materials,
-        machines,
+        built.machines,
     )
     if not built.cancelled() and ran:
         built.process = run_stage(processes, built.job, {pn: record.parts[pn] for pn in ran}, plan, given)
@@ -613,8 +632,23 @@ def _processes(
         built.findings.extend(built.process.findings)
     if call.parts is None:  # the hints describe the whole version's FDM parts, as the documents do
         hinted = publish_hints(processes.registry, built.job, plan.outputs, given, record.parts)
-        if hinted is not None:
+        if isinstance(hinted, Finding):
             built.findings.append(hinted)
+        else:
+            built.hints = hinted
+
+
+def _process_geometry(pn: str, built: _Rows) -> PartFiles:
+    """The geometry a process plugin measures and prints ``pn`` from: its verified manufacturing STEP when it is
+    built in a distinct manufactured state, else its installed STEP. The GLB is the installed state's either way, as
+    the contract's geometry carries one; ``kernel/inspect`` and ``kernel/export`` read the part's shape from the STEP
+    alone."""
+    files = built.geometry[pn]
+    manufactured = built.manufactured.get(pn)
+    if manufactured is None:
+        return files
+    step, sha256 = manufactured
+    return replace(files, step=step, step_sha256=sha256)
 
 
 def _densities(record: Record, materials: Mapping[str, Any], pns: Sequence[str]) -> dict[str, float]:
@@ -689,6 +723,18 @@ def _fea_parts(built: _Rows, record: Record) -> list[FeaPart]:
         verified = None if step is None or step.sha256 != built.steps[pn][1] else step.data
         parts.append(FeaPart(pn, part, verified, None if features is None else features.data, diagonal))
     return parts
+
+
+def _keyed_solver(
+    solver: Solver | None, keys: EnvironmentKeys | None, built: _Rows, record: Record
+) -> str | None:
+    """The solver's key of the build's parts with load cases (:func:`_solver_key`), with the solver's runtime and
+    tools' keys kept on ``built``; None with no solver, or no such part."""
+    keyed = None if solver is None else _solver_key(solver, keys, built.job, record)
+    if keyed is None:
+        return None
+    built.solver_runtime, built.solver_tools, found = keyed
+    return found
 
 
 def _solver_key(
@@ -937,8 +983,8 @@ def _record_built(
     built: _Rows,
 ) -> None:
     """The receipt row of ``pn``, built by its kernel, and its store in the part cache when it has a key and its
-    staged inputs still give that key: one changed while the kernel built it is stored under none, and its row
-    names no key."""
+    staged inputs still give that key: one changed while the kernel built it is stored under none and fails with
+    ``build.source_changed``, since its kernel may have built other source than the version's."""
     files = outcome.files.get(pn, {})
     record = files.get(RECORD_ROLE)
     row: dict[str, Any] = {"pn": pn, "source": "built"}
@@ -950,16 +996,17 @@ def _record_built(
         changed = source_changed(built.reuse, built.job.source, request, keyed)
         if changed is not None:
             built.findings.append(changed)
+            built.fail(pn, SOURCE_CHANGED, f"{changed.message}, and it isn't the version's build")
+            return
+        row["key"] = part_key(keyed)
+        row["key_document"] = _dumped(keyed)
+        made_by = (str(built.job.version_commit), built.job.job_id)
+        if keyed.solver is not None:  # its entry holds its solves, so it is stored once they have run
+            built.pending[pn] = (keyed, files)
         else:
-            row["key"] = part_key(keyed)
-            row["key_document"] = _dumped(keyed)
-            made_by = (str(built.job.version_commit), built.job.job_id)
-            if keyed.solver is not None:  # its entry holds its solves, so it is stored once they have run
-                built.pending[pn] = (keyed, files)
-            else:
-                failed = stored(built.reuse.cache, keyed, files, made_by)
-                if failed is not None:
-                    built.findings.append(failed)
+            failed = stored(built.reuse.cache, keyed, files, made_by)
+            if failed is not None:
+                built.findings.append(failed)
     built.parts[pn] = row
 
 
@@ -1016,13 +1063,17 @@ def _ask_stage(
 
 def _record_geometry(pn: str, staged: tuple[KernelName, Path, StageOutcome], built: _Rows) -> None:
     """Keep the STEP and GLB of ``pn``, built, where its kernel wrote them, with their verified sha256, for the
-    ``assemble`` stage. A part with no verified GLB has no geometry, so an assembly that names it isn't sent."""
+    ``assemble`` stage, and its manufacturing STEP, when it has one, for its process plugin. A part with no verified
+    GLB has no geometry, so an assembly that names it isn't sent."""
     name, out_dir, outcome = staged
     step, glb = outcome.steps[pn], outcome.glbs.get(pn)
     if glb is None or built.rows.get(pn, {}).get("state") != "built":
         return
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256)
     built.kernels.add(name)
+    manufactured = outcome.files.get(pn, {}).get(MANUFACTURE_ROLE)
+    if manufactured is not None:
+        built.manufactured[pn] = (out_dir / manufactured.name, manufactured.sha256)
 
 
 def _assemble(kernel: BuildKernel, built: _Rows, call: BuildCall) -> None:
@@ -1605,7 +1656,9 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
     """The measurement with each built part's STEP and features document and each file of the assembly that isn't
     its verified bytes counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and
     each document role, the FreeCAD document's among them, counted as missing unless its document is credited and
-    it holds the very bytes this build published."""
+    it holds the very bytes this build published. So is each process plugin's role and ``print/hints.json``: only
+    the bytes this build's run published there count, never a file that was there first, one a refused write left,
+    one replaced since, or one at the role of a part that wasn't run."""
     verified = {role: sha256 for role, sha256 in (*built.steps.values(), *built.features.values())}
     verified |= built.assembled
     published = dict(built.documents.published) if built.documents_credited else {}
@@ -1614,12 +1667,27 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
         documents.add(built.document_role)
         if built.document_credited and built.fcstd is not None:
             published[built.document_role] = built.fcstd
+    documents |= {each.output.role for each in measured if _plugin_role(each.output)}
+    published |= _process_published(built)
     return tuple(
         Measured(each.output, None)
         if each.found is not None and not _holds(each.found, verified, (documents, published))
         else each
         for each in measured
     )
+
+
+def _plugin_role(output: PlannedOutput) -> bool:
+    """Whether ``output`` is a role the process plugins' run publishes: a plugin's own, or a shared one."""
+    return output.process is not None or output.role in SHARED_ROLES.values()
+
+
+def _process_published(built: _Rows) -> dict[str, tuple[str, int]]:
+    """The sha256 and size of each print file and of ``print/hints.json`` this build's run published."""
+    published = dict(built.process.published)
+    if built.hints is not None:
+        published[SHARED_ROLES["fdm"]] = built.hints
+    return published
 
 
 def _holds(
@@ -1704,12 +1772,40 @@ class _Bound:
     after: dict[str, bytes] | Finding
 
 
-def _bound_record(job: Job) -> tuple[LoadedProject, _Bound]:
+def _bound_record(job: Job) -> tuple[LoadedProject, _Bound] | Finding:
     """The record of the job's source, read once, with the bytes of the files its joint sweep reads, the
-    assembly's and ``interfaces.toml``, read just before it and just after it."""
+    assembly's and ``interfaces.toml``, read just before it and just after it, and its ``materials.toml`` judged from
+    the very bytes the version's manifest lists (:func:`_saved_materials`); ``build.source_changed`` when the staged
+    file isn't those bytes, before any part is asked."""
     before = _swept_sources(job.source)
     pinned = load_project(job.source)
-    return pinned, _Bound(before, _swept_sources(job.source))
+    after = _swept_sources(job.source)
+    materials = _saved_materials(job)
+    if isinstance(materials, Finding):
+        return materials
+    return replace(pinned, materials=materials), _Bound(before, after)
+
+
+def _saved_materials(job: Job) -> Loaded[MaterialsFile] | Finding:
+    """The job's ``materials.toml``, read once and judged from those bytes when they are the ones the version's
+    manifest lists, or an empty file when the version has none and the source holds none: the process plugins'
+    materials, their exemptions among them, and the FEA's are only ever the version's. ``build.source_changed``
+    otherwise."""
+    data = read_bytes(job.source, MATERIALS_FILE)
+    saved = job.saved.get(MATERIALS_FILE)
+    if isinstance(data, ReadRefused):
+        if data.finding.code == RECORD_MISSING and saved is None:
+            return Loaded(MATERIALS_FILE, {}, MaterialsFile.model_validate({}))
+    elif saved is not None and hashlib.sha256(data).hexdigest() == saved:
+        text = decode(MATERIALS_FILE, data)
+        return (
+            Loaded(MATERIALS_FILE, None, None, (text,))
+            if isinstance(text, Finding)
+            else judge(MATERIALS_FILE, text, MATERIALS)
+        )
+    path = f"{SOURCE_DIR}/{MATERIALS_FILE}"
+    message = f"{path} isn't the version's file since the job staged it, so the build asks no part"
+    return error(SOURCE_CHANGED, path, message, subject=PROJECT)
 
 
 def _swept_sources(source: Path) -> dict[str, bytes] | Finding:
