@@ -182,6 +182,10 @@ class Preflight:
     target: tuple[str, str] | None = None
     """The interpreter's exact version and the platform tag the key was computed for, such as ``("3.12.7",
     "linux-x86_64")``; None when the host doesn't know them."""
+    command: tuple[str, ...] = ()
+    """The manifest's launch command, as the host runs it in the environment: the key doesn't cover it, so a caller
+    that credits the key to a distribution checks that the command runs that distribution (bead bhn-3wzdq). Empty
+    when the host doesn't give it, which runs no distribution a caller can name."""
 
 
 def _unsourced(distribution: ResolvedDistribution) -> ResolvedDistribution:
@@ -479,7 +483,9 @@ class ProviderHost:
             )
         pinned = tuple(_pinned(each) for each in resolved.distributions)
         unsourced = tuple(_unsourced(each) for each in resolved.distributions)
-        return Preflight(name, resolved.key, pinned, unsourced, resolved.target)
+        return Preflight(
+            name, resolved.key, pinned, unsourced, resolved.target, tuple(provider.manifest.command)
+        )
 
     def close(self) -> None:
         """Shut every provider down, resident or not, and close the warmer: every provider is marked closing before

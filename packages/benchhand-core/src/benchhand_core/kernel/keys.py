@@ -18,7 +18,8 @@ The runtime input of both is spec 010's environment key of the provider that bui
 which the host's preflight accessor, ``ProviderHost.preflight``, gives from the manifest and its lock before it
 starts the provider. Spec 010 owns the key's rule: this module asks the accessor for the key and hashes no
 distribution itself. The key covers the provider's code when the pinned distributions the key was computed from name
-the provider's own distribution with a wheel sha256 (``Runtime``), and only then is a stored result eligible to
+the provider's own distribution with a wheel sha256 and the launch command is that distribution's own entry point
+(``python -m <module>``, nothing more; bead bhn-3wzdq), and only then is a stored result eligible to
 stand in (``eligible``). A key computed from a lock that still holds a placeholder pin, the unpublished sha256 or
 version a host fills with a workspace or a release wheel before it builds, covers no code: the environment the host
 launches has another key, so nothing is keyed, stored or reused under it. The code digest a running provider
@@ -113,12 +114,28 @@ def runtime_of(
     reported_code_digest: str | None = None,
 ) -> Runtime:
     """The runtime of ``provider`` from the accessor's answer ``resolved``, or None when it refused: the rule of
-    :func:`runtime`, for a caller that keeps the answer too. An answer with a placeholder pin has no key."""
+    :func:`runtime`, for a caller that keeps the answer too. An answer with a placeholder pin has no key, and so has
+    one whose launch command isn't the code distribution's own entry point (:func:`runs_distribution`): the key
+    covers the pinned wheels and not the command, so a key over the wheel credits only a launch that runs it."""
     if resolved is None or any(_placeholder(each) for each in resolved.distributions):
         return Runtime(provider, None, reported_code_digest)
     wanted = _normalised(code_distribution)
-    covered = any(_normalised(dist.name) == wanted and dist.sha256 for dist in resolved.distributions)
+    pinned = any(_normalised(dist.name) == wanted and dist.sha256 for dist in resolved.distributions)
+    covered = pinned and runs_distribution(resolved.command, code_distribution)
     return Runtime(provider, resolved.key.digest if covered else None, reported_code_digest)
+
+
+def runs_distribution(command: Sequence[str], code_distribution: str) -> bool:
+    """Whether ``command`` is the entry point of ``code_distribution`` and nothing else: ``python -m <module>``,
+    the module the distribution's normalised name gives (``benchhand-kernel`` runs ``benchhand_kernel``), with no
+    interpreter option and no argument. Any other launch, a script file, ``-c``, another module or an argument the
+    key doesn't cover, may run code the pinned wheel doesn't hold, so its key covers no code (bead bhn-3wzdq)."""
+    module = _normalised(code_distribution).replace("-", "_")
+    return tuple(command) in {(each, "-m", module) for each in _INTERPRETERS}
+
+
+_INTERPRETERS = ("python", "python3")
+"""The bare interpreter names a ``uv`` environment's ``bin`` folder holds, which the host resolves in it."""
 
 
 def _placeholder(pinned: PinnedDistribution) -> bool:

@@ -47,9 +47,13 @@ from benchhand_core.providers.environments.key import (
     ResolvedDistribution,
     environment_key,
 )
+from benchhand_core.providers.manifests import load_manifest
+from repo_support import CHECKOUT
 
 PROVIDER = "kernel-build123d"
 CODE = "benchhand-kernel"
+ENTRY = ("python", "-m", "benchhand_kernel")
+"""The shipped kernel manifests' launch command, the kernel wheel's own entry point."""
 PYPI = IndexSource("https://pypi.org/simple")
 KERNEL_WHEEL = "1" * 64
 BUILD123D = ResolvedDistribution("build123d", "0.13.0", ("2" * 64,), PYPI)
@@ -112,18 +116,24 @@ class FakeEnvironmentKeys:
         if distributions is None:
             raise host_failure(PROVIDER_ENVIRONMENT_FAILED, f"{name} has no environment key")
         key = environment_key("3.12.16", "linux-x86_64", distributions)
-        return Preflight(name, key, _pinned(distributions))
+        return Preflight(name, key, _pinned(distributions), command=ENTRY)
 
 
 class FixedEnvironmentKeys:
     """An accessor that gives one answer for every provider: a stated key over a stated set."""
 
-    def __init__(self, key: str, distributions: tuple[ResolvedDistribution, ...]) -> None:
+    def __init__(
+        self,
+        key: str,
+        distributions: tuple[ResolvedDistribution, ...],
+        command: tuple[str, ...] | None = None,
+    ) -> None:
         self.key = EnvironmentKey(key)
         self.distributions = _pinned(distributions)
+        self.command = ENTRY if command is None else command
 
     def preflight(self, name: str) -> Preflight:
-        return Preflight(name, self.key, self.distributions)
+        return Preflight(name, self.key, self.distributions, command=self.command)
 
 
 def _pinned(distributions: tuple[ResolvedDistribution, ...]) -> tuple[PinnedDistribution, ...]:
@@ -340,6 +350,70 @@ def test_a_provider_whose_code_has_no_wheel_hash_never_reuses(
         "reused and each of its parts is built again",
     )
     assert reuse_unkeyed(_covered()) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("python", "run_kernel.py"),
+        ("python", "run_kernel.py", "-m", "benchhand_kernel"),
+        ("python", "-c", "import benchhand_kernel"),
+        ("python", "-m", "other_kernel"),
+        ("python", "-m", "benchhand_kernel", "--mode", "other"),
+        ("python", "-X", "dev", "-m", "benchhand_kernel"),
+        ("benchhand-kernel",),
+        (),
+    ],
+    ids=[
+        "a python script",
+        "a script before the module",
+        "inline code",
+        "another module",
+        "an argument the key doesn't cover",
+        "an interpreter option",
+        "an installed script",
+        "no command",
+    ],
+)
+def test_a_launch_that_is_not_the_pinned_wheels_entry_point_keys_nothing(
+    tmp_path: Path, command: tuple[str, ...]
+) -> None:
+    """Bead bhn-3wzdq: the environment key covers the pinned wheels and not the launch command, and the host runs
+    ``python <script>`` in the same environment, so the same wheel pin under a script keys nothing."""
+    pin = (_kernel_wheel(), BUILD123D, OCP)
+    entry = runtime(PROVIDER, CODE, FixedEnvironmentKeys("c" * 64, pin))
+    script = runtime(PROVIDER, CODE, FixedEnvironmentKeys("c" * 64, pin, command))
+    stored = part_key(_request(), FILES, entry)
+
+    assert entry == Runtime(PROVIDER, "c" * 64)
+    assert script == Runtime(PROVIDER, None)
+    assert part_key(_request(), FILES, script) is None
+    assert assembly_key([ExportTree.model_validate(TREE)], [_geometry()], script) is None
+    assert not decide_reuse(_record(stored, _stored_outputs(tmp_path)), None, tmp_path, ()).reused
+    assert reuse_unkeyed(script) is not None
+
+
+@pytest.mark.parametrize(
+    ("manifest", "code"),
+    [
+        ("providers/kernel/manifests/kernel-build123d.toml", CODE),
+        ("providers/kernel/manifests/kernel-cadquery.toml", CODE),
+        (
+            "packages/benchhand-core/src/benchhand_core/providers/builtin/solver-calculix/benchhand-provider.toml",
+            "benchhand-solver-calculix",
+        ),
+    ],
+    ids=["kernel-build123d", "kernel-cadquery", "solver-calculix"],
+)
+def test_each_shipped_keyed_providers_launch_command_still_keys(manifest: str, code: str) -> None:
+    """The shipped providers whose results are reused launch their wheel's own entry point, so a warm build of the
+    lamp still reuses (bead bhn-3wzdq)."""
+    command = tuple(load_manifest(CHECKOUT / manifest).command)
+    wheel = ResolvedDistribution(code, "0.3.0", (KERNEL_WHEEL,), PYPI)
+
+    found = runtime(PROVIDER, code, FixedEnvironmentKeys("c" * 64, (wheel, BUILD123D), command))
+
+    assert found == Runtime(PROVIDER, "c" * 64)
 
 
 def test_an_absent_digest_is_never_a_match(tmp_path: Path) -> None:

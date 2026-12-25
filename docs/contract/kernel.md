@@ -81,7 +81,7 @@ A build builds again only the parts whose inputs changed (FR-020). `kernel/keys.
 
 The runtime input of both keys is spec 010's environment key of the provider that builds or assembles (010 FR-030), which the host gives before it starts that provider. Spec 016 computes no copy of it (FR-059). A stored part or assembly stands in for a build only when all three of these hold:
 
-- that environment key names the provider's code as a distribution with its wheel sha256;
+- that environment key names the provider's code as a distribution with its wheel sha256, and the manifest's launch command is that distribution's own entry point, `python -m <module>` with nothing after it. The key holds no launch command, so a script launcher, `-c`, another module or an extra argument over the same pin keys nothing;
 - the key matches;
 - the stored outputs still hash to their names.
 
