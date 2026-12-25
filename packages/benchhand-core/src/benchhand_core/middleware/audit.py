@@ -38,6 +38,7 @@ import errno
 import fcntl
 import os
 import re
+import stat
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -165,13 +166,16 @@ class AuditStep:
 
 @dataclass(frozen=True)
 class _AuditFile:
-    """One regular audit file of a folder: its name, its day and part, and its size and last change."""
+    """One regular audit file of a folder: its name, its day and part, its size and last change, and the device
+    and inode the scan found it as."""
 
     name: str
     day: str
     part: int
     size: int
     changed: float
+    device: int
+    inode: int
 
 
 def _audit_files_at(descriptor: int) -> list[_AuditFile]:
@@ -188,7 +192,17 @@ def _audit_files_at(descriptor: int) -> list[_AuditFile]:
             except FileNotFoundError:
                 continue
             part = int(matched["part"] or 0)
-            found.append(_AuditFile(entry.name, matched["day"], part, status.st_size, status.st_mtime))
+            found.append(
+                _AuditFile(
+                    entry.name,
+                    matched["day"],
+                    part,
+                    status.st_size,
+                    status.st_mtime,
+                    status.st_dev,
+                    status.st_ino,
+                )
+            )
     return sorted(found, key=lambda file: (file.day, file.part))
 
 
@@ -199,7 +213,7 @@ def prune(descriptor: int, retention_days: int) -> None:
     cutoff = time.time() - retention_days * _SECONDS_PER_DAY
     failure: OSError | None = None
     for file in _audit_files_at(descriptor):
-        if file.changed < cutoff:
+        if file.changed < cutoff and _unchanged(descriptor, file, cutoff):
             try:
                 os.unlink(file.name, dir_fd=descriptor)
             except FileNotFoundError:
@@ -208,6 +222,21 @@ def prune(descriptor: int, retention_days: int) -> None:
                 failure = failure or failed
     if failure is not None:
         raise failure
+
+
+def _unchanged(descriptor: int, file: _AuditFile, cutoff: float) -> bool:
+    """Whether the name ``file`` was found under, in the folder open at ``descriptor``, still holds that same
+    regular file and it is still past ``cutoff``. Checked just before the unlink, so an entry replaced since the
+    scan, by a fresh file, a link or a FIFO, is left alone. The check isn't atomic with the unlink (ADR-0026)."""
+    try:
+        status = os.stat(file.name, dir_fd=descriptor, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return (
+        stat.S_ISREG(status.st_mode)
+        and (status.st_dev, status.st_ino) == (file.device, file.inode)
+        and status.st_mtime < cutoff
+    )
 
 
 def _append_line(folder: int, name: str, line: bytes, rotate_bytes: int, *, new: bool) -> bool:

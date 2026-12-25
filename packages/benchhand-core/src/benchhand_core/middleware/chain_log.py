@@ -48,8 +48,8 @@ def _append(call: CallState, text: str) -> None:
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     with open_zone(call.context, refused=call.refused_folder) as zone:
         log = os.open(CHAIN_LOG.name, flags, 0o666, dir_fd=zone.descriptor)
-    try:
-        if stat.S_ISREG(os.fstat(log).st_mode):
-            os.write(log, text.encode("utf-8"))
-    finally:
-        os.close(log)
+        try:
+            if stat.S_ISREG(os.fstat(log).st_mode):
+                os.write(log, text.encode("utf-8"))
+        finally:
+            os.close(log)

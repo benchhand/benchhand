@@ -454,12 +454,9 @@ def test_a_project_moved_aside_for_a_link_while_a_create_waits_for_the_lock_gets
 
     result = _write(project, action="create", title="Harness anchor")
 
-    assert (result["status"], codes(result)) == ("refused", ["project.stale_open"])
-    # the call's audit line is the chain's, written after the call, and no file of the tool's
-    written = [
-        path for path in outside.rglob("*") if path.is_file() and ".benchhand/logs" not in path.as_posix()
-    ]
-    assert written == []
+    # the chain's audit refuses the linked project root too, so nothing at all lands outside
+    assert (result["status"], codes(result)) == ("refused", ["project.stale_open", "chain.audit.not_written"])
+    assert list(outside.rglob("*")) == []
     assert not (project.folder.parent / "bracket-aside" / "explorations").exists()
 
 

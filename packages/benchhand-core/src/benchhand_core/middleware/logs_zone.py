@@ -12,7 +12,9 @@ umask and no mode is set (ADR-0026).
 The zone is walked one folder at a time from its anchor, the project root or the user state directory, each folder
 opened by its name in the one above with ``O_NOFOLLOW`` and held by its descriptor. The caller prunes and appends
 through the descriptor of the last one, so a folder swapped for a link after the walk can't send either
-elsewhere."""
+elsewhere. A project root is opened with ``O_NOFOLLOW`` too, so a root swapped for a link after the edge resolved
+it is refused, and it is never made: a project root that has gone gets no logs. The folders above the root, and
+the user state directory, are taken as they are (ADR-0026)."""
 
 from __future__ import annotations
 
@@ -45,8 +47,7 @@ class InsideRefusedError(OSError):
 
 
 class RedirectedError(OSError):
-    """A folder of the call's logs zone, from the project's ``.benchhand/`` or the state directory's ``logs/`` down,
-    is a link, so nothing is made, appended or removed through it and the files it leads to stay as they are."""
+    """A folder of the call's logs zone, from the project root or the state directory's ``logs/`` down, is a link, so nothing is made, appended or removed through it and the files it leads to stay as they are."""
 
 
 _ANCHOR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
@@ -77,28 +78,30 @@ def open_zone(context: CallContext, *private: str, refused: Path | None = None) 
     if root is not None and refused is not None and root.resolve().is_relative_to(refused):
         root = None
     if root is not None:
-        anchor = root
+        anchor, anchor_flags = root, _FOLDER_FLAGS  # the project root: never made, and a link is refused
         folder = root / PROJECT_LOGS
     else:
         # STUB(bhn-mol-fvtx.5): the MCP edge still has to resolve BENCHHAND_STATE_DIR into CallContext.state_dir;
         # until it does, a no-project MCP call writes under the platform user state folder.
-        anchor = user_folders(context.state_dir).state
+        anchor, anchor_flags = user_folders(context.state_dir).state, _ANCHOR_FLAGS
         folder = anchor / STATE_LOGS
     folder = folder.joinpath(*private)
     if refused is not None and folder.resolve().is_relative_to(refused):
         raise InsideRefusedError
-    make_dirs_synced(anchor)
-    descriptor = _walk(anchor, folder.relative_to(anchor).parts)
+    if root is None:
+        make_dirs_synced(anchor)
+    descriptor = _walk(anchor, anchor_flags, folder.relative_to(anchor).parts)
     try:
         yield ZoneFolder(folder, descriptor)
     finally:
         os.close(descriptor)
 
 
-def _walk(anchor: Path, parts: Iterable[str]) -> int:
+def _walk(anchor: Path, anchor_flags: int, parts: Iterable[str]) -> int:
     """The descriptor of the folder ``parts`` name below ``anchor``, each opened in the one above and made when
-    missing. Links above and at ``anchor`` are followed; one below it raises :class:`RedirectedError`."""
-    descriptor = os.open(anchor, _ANCHOR_FLAGS)
+    missing. ``anchor`` is opened with ``anchor_flags``: a link there raises :class:`RedirectedError` when they
+    hold ``O_NOFOLLOW``. Links above ``anchor`` are followed; one below it raises :class:`RedirectedError`."""
+    descriptor = _open_anchor(anchor, anchor_flags)
     try:
         for part in parts:
             parent, descriptor = descriptor, _open_or_make(descriptor, part)
@@ -107,6 +110,15 @@ def _walk(anchor: Path, parts: Iterable[str]) -> int:
         os.close(descriptor)
         raise
     return descriptor
+
+
+def _open_anchor(anchor: Path, flags: int) -> int:
+    try:
+        return os.open(anchor, flags)
+    except OSError as failed:
+        if failed.errno in _NOT_A_FOLDER and anchor.is_symlink():
+            raise RedirectedError from None
+        raise
 
 
 def _open_or_make(parent: int, name: str) -> int:
