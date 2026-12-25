@@ -204,6 +204,15 @@ def _never_refuses(_value: Any) -> bool | None:
     return False
 
 
+def _as_on(envelope: Any, twin: Path, work: Path) -> Any:
+    """The twin call's ``envelope`` as if it had run on ``work``. The folder of a project is where the cell put it,
+    so a result that names it, such as the ``project.open`` next action that carries the folder, differs between
+    the two copies without the tool being undeterministic."""
+    if envelope is None:
+        return None
+    return json.loads(json.dumps(envelope).replace(json.dumps(str(twin))[1:-1], json.dumps(str(work))[1:-1]))
+
+
 @dataclass(frozen=True)
 class CallCell:
     """One F1 cell: a tool, the surface it is called on, its copies and what each call must give. Each call is
@@ -240,7 +249,8 @@ class CallCell:
         results[OracleId.O4] = _intended_result(value, envelope, self.intended, self.refuses(value))
         results[OracleId.O5] = refusal_leaves_no_trace(envelope, TreeChange(before, after))
         if sampled:
-            results[OracleId.O6] = deterministic(envelope, envelopes[1], self.volatile)
+            twin_result = _as_on(envelopes[1], self.copies.twin, self.copies.work)
+            results[OracleId.O6] = deterministic(envelope, twin_result, self.volatile)
         results[OracleId.O7] = self.copies.sentinel.judge(runs)
         if record_changed(before, after):
             self.copies.reset()

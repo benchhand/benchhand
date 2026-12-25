@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from release_eval.budget import BudgetCounter
 from release_eval.fuzz import DebugWorker, Halt, replay_roots, replay_targets
-from test_f01_tool_arguments import SPEC_014, CellContext, build_f01_run, stdio_caller
+from test_f01_tool_arguments import CellContext, build_f01_run, stdio_caller
 from test_f02_record_files import READ_TOOL, RecordContext, build_f02_run
 from test_f03_decision_policy import build_f03_run
 from test_f04_cel import CelContext, build_f04_run
@@ -56,11 +56,7 @@ def test_every_target_s_corpus_replays_before_any_generation(
     seed: int = request.getfixturevalue("fuzz_seed")
     halts: dict[str, Halt] = request.getfixturevalue("target_halts")
     counter = BudgetCounter()
-    stdio = (
-        stdio_caller(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
-        if SPEC_014
-        else None
-    )
+    stdio = stdio_caller(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
     context = CellContext(volatile, counter, seed, request.getfixturevalue("round_dir"))
     offered = debug_worker.offered(seed_project, 60.0)
     assert offered is not None, "the debug-entry worker listed no tools"
@@ -94,8 +90,7 @@ def test_every_target_s_corpus_replays_before_any_generation(
     try:
         problems = replay_targets(runs, replay_roots(os.environ))
     finally:
-        if stdio is not None:
-            stdio.close()
+        stdio.close()
 
     assert problems == {}
 
