@@ -2,6 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
+# pyright: reportAttributeAccessIssue=false
+# mujoco's names come from its C extension by star import, with no type stubs, so pyright can't see them.
+
 """``dynamics/hold`` on the provider process, against answers worked out by hand (design-v8.8 M6.9b).
 
 The pendulum is a point of mass m on a horizontal arm of length L, about a hinge along y, under gravity g down z,
@@ -12,13 +15,15 @@ half that times t^2. At 0.05 s the arm has turned 3.4 deg, where the torque has 
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_dynamics_mujoco import run
 from benchhand_dynamics_mujoco.provider import TIMEOUT, hold_result
+from benchhand_provider import ProtocolError
 from benchhand_provider.conformance.cases import Kit
-from conftest import IDENTITY, call, error_of, pendulum, result_of
+from conftest import IDENTITY, body, call, error_of, pendulum, result_of
 
 G = 9.81
 
@@ -94,9 +99,7 @@ def two_link(elbow_start: float) -> dict[str, Any]:
     )
     request["bodies"][1]["mass_g"] = 1.0
     request["bodies"][1]["centre_mm"] = [50, 0, 0]
-    request["bodies"].append(
-        {"occurrence": "fore", "placement": IDENTITY, "mass_g": 1000.0, "centre_mm": [200, 0, 0]}
-    )
+    request["bodies"].append(body("fore", 1000.0, [200, 0, 0]))
     return request
 
 
@@ -164,8 +167,33 @@ def test_the_bound_sits_below_the_host_s_default_hook_deadline() -> None:
             lambda r: r.update(payloads=[{"occurrence": "ghost", "mass_g": 5.0, "at": [0, 0, 0]}]),
             "a payload sits on ghost, which is no body",
         ),
+        (lambda r: r["bodies"][1].pop("inertia_g_mm2"), "the body arm has no inertia_g_mm2"),
+        (
+            lambda r: r["bodies"][1].update(inertia_g_mm2=[-1e6, 1e6, 1e6, 0, 0, 0]),
+            "the inertia of body arm is no solid's",
+        ),
+        (
+            lambda r: r["bodies"][1].update(inertia_g_mm2=[1e6, 1e6, 3e6, 0, 0, 0]),
+            "the inertia of body arm is no solid's",
+        ),
+        (lambda r: r["bodies"].append(body("arm", 1.0, [100, 0, 0])), "the body arm is named twice"),
+        (
+            lambda r: r["joints"].append(dict(r["joints"][0], friction_nm=5.0)),
+            "the joint j-001 is named twice",
+        ),
     ],
-    ids=["no-bodies", "parent-missing", "zero-axis", "not-rigid", "payload-nowhere"],
+    ids=[
+        "no-bodies",
+        "parent-missing",
+        "zero-axis",
+        "not-rigid",
+        "payload-nowhere",
+        "no-inertia",
+        "negative-inertia",
+        "inertia-no-triangle",
+        "body-twice",
+        "joint-twice",
+    ],
 )
 def test_a_scene_the_model_can_t_be_built_from_is_refused_before_any_run(
     kit: Kit, change: Any, wanted: str
@@ -177,3 +205,123 @@ def test_a_scene_the_model_can_t_be_built_from_is_refused_before_any_run(
 
     assert code == "invalid-params"
     assert wanted in message
+
+
+def coaxial(link_inertias_g_mm2: tuple[float, float]) -> dict[str, Any]:
+    """Two frictionless hinges on one axis, y at the origin, both held: ``link`` turns on ``j-001`` and ``tip`` on
+    ``j-002`` about the same axis. Each is 1 kg with its centre 100 mm out along x, and each has its own inertia about
+    its centre, about y, from ``link_inertias_g_mm2``."""
+    request = pendulum(friction_nm=0.0, duration_s=0.01)
+    request["joints"][0]["child"] = "link"
+    request["joints"].append(dict(request["joints"][0], joint="j-002", parent="link", child="tip"))
+    own = [[0.6 * each, each, 0.6 * each, 0.0, 0.0, 0.0] for each in link_inertias_g_mm2]
+    request["bodies"][1:] = [
+        body("link", 1000.0, [100, 0, 0], own[0]),
+        body("tip", 1000.0, [100, 0, 0], own[1]),
+    ]
+    return request
+
+
+def test_two_coaxial_links_of_one_lever_and_different_inertias_turn_apart(kit: Kit) -> None:
+    """PR #1271 review r1 (P0): a point-mass model gives each link the same m r^2 about the axis, so both fall alike
+    and the second joint never moves. With their own inertias, 0.001 and 0.010 kg m^2 about their centres, the links'
+    inertias about the axis are 0.011 and 0.020 kg m^2, and the tip turns against the link by half of
+    m g r (1/0.011 - 1/0.020) t^2: 0.115 deg in 10 ms, past a 0.05 deg limit the point model would pass."""
+    message = call(kit, coaxial((1e6, 1e7)))
+    result = result_of(message)
+    drifts = {each["joint"]: each["value"] for each in result["output"]["drift"]}
+    relative = math.degrees(0.5 * 1.0 * G * 0.1 * (1 / 0.011 - 1 / 0.020) * 0.01**2)
+    alone = math.degrees(0.5 * 1.0 * G * 0.1 / 0.011 * 0.01**2)
+
+    assert relative == pytest.approx(0.115, abs=1e-3)
+    assert drifts["j-002"] == pytest.approx(relative, rel=0.02)
+    assert drifts["j-001"] == pytest.approx(alone, rel=0.02)
+    assert drifts["j-002"] > 0.05
+
+
+def test_a_slide_s_drift_is_sampled_only_within_the_duration_asked(kit: Kit) -> None:
+    """PR #1271 review r1 (P1): a frictionless vertical slide falls g t^2 / 2, 0.0003066 mm in 0.25 ms. A step of the
+    whole 0.5 ms timestep would measure 0.0012263 mm, past a 0.00075 mm minimum the case doesn't reach: the steps end
+    at the duration."""
+    request = pendulum(friction_nm=0.0, duration_s=0.00025, type="prismatic", axis=[0, 0, 1])
+
+    _, unit, value = drift(call(kit, request))
+
+    assert unit == "mm"
+    assert value == pytest.approx(0.5 * G * 0.00025**2 * 1000, rel=1e-6)
+    assert value < 0.00075
+
+
+def test_a_step_mujoco_resets_for_a_bad_velocity_gives_no_drift(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """PR #1271 review r1 (P1): MuJoCo resets the data when a step starts with a bad velocity and counts a warning,
+    which leaves a finite pose at nominal. A one-step hold that starts at nominal would read that as no drift: the
+    warning refuses it, so the host gets an error and credits nothing. MuJoCo logs the warning to MUJOCO_LOG.TXT in
+    the working folder, so the test runs in its own."""
+    monkeypatch.chdir(tmp_path)
+    real = run.mujoco.mj_step
+
+    def bad_velocity(model: Any, data: Any) -> None:
+        data.qvel[0] = math.nan
+        real(model, data)
+
+    monkeypatch.setattr(run.mujoco, "mj_step", bad_velocity)
+
+    with pytest.raises(ProtocolError) as refused:
+        hold_result(pendulum(duration_s=0.0005), _Ctx())  # type: ignore[arg-type]
+
+    assert refused.value.code == "internal-error"
+    assert "BADQVEL" in str(refused.value)
+
+
+class _Clock:
+    """A wall clock that only moves when a test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_work_past_the_deadline_in_the_first_forward_pass_is_motion_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #1271 review r1 (P1): the deadline starts before the scene is built, so time spent before the first step
+    counts against it."""
+    clock, real = _Clock(), run.mujoco.mj_forward
+
+    def slow(model: Any, data: Any) -> None:
+        real(model, data)
+        clock.now += 11.0
+
+    monkeypatch.setattr(run, "clock", clock)
+    monkeypatch.setattr(run.mujoco, "mj_forward", slow)
+
+    result = hold_result(pendulum(duration_s=0.01), _Ctx(), bound_s=10.0)  # type: ignore[arg-type]
+
+    assert (result.coverage.status.value, result.output) == ("fail", None)
+    assert result.coverage.reason is not None
+    assert result.coverage.reason.startswith(TIMEOUT)
+
+
+def test_work_past_the_deadline_in_the_last_checkpoint_is_motion_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #1271 review r1 (P1): the clock is read again after the last checkpoint, so a run that ends past its bound
+    returns no drift."""
+    clock = _Clock()
+
+    class Slow(_Ctx):
+        def progress(self, fraction: float | None = None, **_: Any) -> None:
+            if fraction == 1.0:
+                clock.now += 11.0
+
+    monkeypatch.setattr(run, "clock", clock)
+
+    result = hold_result(pendulum(duration_s=0.01), Slow(), bound_s=10.0)  # type: ignore[arg-type]
+
+    assert (result.coverage.status.value, result.output) == ("fail", None)
+    assert result.coverage.reason is not None
+    assert result.coverage.reason.startswith(TIMEOUT)

@@ -61,6 +61,7 @@ CODES: Mapping[str, str] = {
     "measurement.missing": "a check's measurement is missing or isn't a finite number, so the check's result is unknown",
     "motion.case_invalid": "a motion case holds a joint the assembly doesn't have or a fixed one, gives figures for a joint the assembly doesn't have, or starts a joint outside its range, so it isn't run and each held joint's motion.hold is unknown",
     "motion.friction_missing": "a held joint of a motion case has no friction_nm, so nothing holds it and a run would only show it falling: the case isn't run and each held joint's motion.hold is unknown",
+    "motion.mass_estimated": "a part that moves with a held joint of a motion case has only an estimated mass, such as an FDM part's solid volume times its density, so its simulated drift is information only: a pass is unknown, and a fail stays one only when the case fails at the low end of every estimated mass too",
     "motion.not_run": "a motion case wasn't sent to a dynamics provider, or its provider gave no usable reply, so each held joint's motion.hold is unknown",
     "motion.reply_inconsistent": "a dynamics provider's reply contradicts the motion case it was sent, such as another case, a held joint left out or added, or a unit that isn't the joint's, so nothing is credited and each held joint's motion.hold is unknown",
     "motion.timeout": "a motion case's run passed its bound of time, the dynamics provider's own or the host's hook deadline, so it gave no drift and each held joint's motion.hold is unknown",

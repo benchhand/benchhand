@@ -39,13 +39,13 @@ model DynamicsHoldInput {
   @maxItems(64)
   payloads: DynamicsPayload[];
 
-  /** Every part occurrence of the built scene, with its mass (provider protocol 2.16.0, M6.9b). Optional in the schema only so that a 2.15.0 request still validates: the core always sends it, and a provider refuses a request without it, since it can't run a case without the masses */
+  /** Every part occurrence of the built scene, with its mass and inertia (provider protocol 2.18.0, M6.9b). Optional in the schema only so that a 2.15.0 request still validates: the core always sends it, and a provider refuses a request without it, since it can't run a case without the masses */
   @minItems(1)
   @maxItems(5000)
   bodies?: DynamicsBody[];
 }
 
-/** One part occurrence of the built scene: its world `placement` with every joint at `nominal`, a 4×4 row-major matrix in mm, and its mass in grams at `centre_mm`, in the occurrence's frame, as the kernel's `mass_props` gives them from the part's verified STEP and its material's density. A joint's `parent` and `child` each name one, and so does a payload's `occurrence` */
+/** One part occurrence of the built scene: its world `placement` with every joint at `nominal`, a 4×4 row-major matrix in mm, its mass in grams at `centre_mm`, in the occurrence's frame, and its inertia tensor about that centre, as the kernel's `mass_props` gives them from the part's verified STEP and its material's density. A joint's `parent` and `child` each name one, and so does a payload's `occurrence` */
 model DynamicsBody {
   occurrence: KernelInstancePath;
 
@@ -59,6 +59,11 @@ model DynamicsBody {
   @minItems(3)
   @maxItems(3)
   centre_mm: float64[];
+
+  /** The inertia tensor about `centre_mm`, in the occurrence's frame, in g mm^2: its entries `[xx, yy, zz, xy, xz, yz]`, an off-diagonal one the negated product of inertia, as the kernel's `mass_props` gives it. Optional in the schema only so that a body without it still validates: the core always sends it, and a provider refuses a body without it, since a body's own inertia sets how fast it turns (provider protocol 2.18.0) */
+  @minItems(6)
+  @maxItems(6)
+  inertia_g_mm2?: float64[];
 }
 
 /** One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint has `friction_nm`: the schema refuses one without it */
@@ -138,6 +143,7 @@ model DynamicsDrift {
     placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     mass_g: 12.5,
     centre_mm: #[0, 0, 10],
+    inertia_g_mm2: #[400, 400, 300, 0, 0, 0],
   }
 );
 
@@ -170,12 +176,14 @@ model DynamicsDrift {
         placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
         mass_g: 25,
         centre_mm: #[0, 0, -2],
+        inertia_g_mm2: #[900, 900, 1500, 0, 0, 0],
       },
       #{
         occurrence: "moving",
         placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
         mass_g: 12.5,
         centre_mm: #[0, 0, 10],
+        inertia_g_mm2: #[400, 400, 300, 0, 0, 0],
       }
     ],
   }

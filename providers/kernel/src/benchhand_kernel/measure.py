@@ -54,10 +54,13 @@ class MeasureError(Exception):
 
 @dataclass(frozen=True)
 class Mass:
-    """A shape's volume and its centre of mass."""
+    """A shape's volume, its centre of mass and its inertia about that centre at unit density, in mm^5: the entries
+    ``(xx, yy, zz, xy, xz, yz)`` of OCCT's matrix of inertia in the shape's axes, an off-diagonal one the negated
+    product of inertia. Times a density in g/mm^3, it is the inertia tensor in g mm^2."""
 
     volume_mm3: float
     centre_mm: Vector
+    inertia_mm5: tuple[float, float, float, float, float, float] = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -203,14 +206,19 @@ def solid_measures(shape: Any) -> tuple[SolidMeasure, ...]:
 
 
 def mass_of(shape: Any) -> Mass:
-    """The volume of ``shape`` and its centre of mass."""
+    """The volume of ``shape``, its centre of mass and its inertia about that centre at unit density, from one OCCT
+    pass (``GProp_GProps.MatrixOfInertia``, about the centre of mass along the shape's axes)."""
     from OCP.BRepGProp import BRepGProp  # noqa: PLC0415
     from OCP.GProp import GProp_GProps  # noqa: PLC0415
 
     properties = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, properties)
     centre = properties.CentreOfMass()
-    return Mass(float(properties.Mass()), (centre.X(), centre.Y(), centre.Z()))
+    matrix = properties.MatrixOfInertia()
+    xx, yy, zz, xy, xz, yz = (
+        float(matrix.Value(row, column)) for row, column in ((1, 1), (2, 2), (3, 3), (1, 2), (1, 3), (2, 3))
+    )
+    return Mass(float(properties.Mass()), (centre.X(), centre.Y(), centre.Z()), (xx, yy, zz, xy, xz, yz))
 
 
 def vertex(point: Sequence[float]) -> Any:

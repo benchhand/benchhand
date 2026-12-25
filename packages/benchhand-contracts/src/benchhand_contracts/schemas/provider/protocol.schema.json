@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.16.0",
+  "x-version": "2.18.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -2999,6 +2999,10 @@
             ],
             "additionalProperties": false
           }
+        },
+        "inertia": {
+          "description": "When true, each part with a density also gets its inertia tensor, `inertia_g_mm2`, for a dynamics scene (provider protocol 2.18.0). Absent or false, no part gets one",
+          "type": "boolean"
         }
       },
       "required": [
@@ -3028,7 +3032,8 @@
               "pn": "LMP-0003",
               "gPerCm3": 1.27
             }
-          ]
+          ],
+          "inertia": true
         }
       ]
     },
@@ -4483,6 +4488,15 @@
                     },
                     "maxItems": 3,
                     "minItems": 3
+                  },
+                  "inertia_g_mm2": {
+                    "description": "The inertia tensor about `centre_mm`, in the part's frame, in g mm^2, for a part with a density when the request asks for `inertia`: the entries `[xx, yy, zz, xy, xz, yz]` of OCCT's matrix of inertia, an off-diagonal one the negated product of inertia, times the density",
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 6,
+                    "minItems": 6
                   }
                 },
                 "required": [
@@ -4523,6 +4537,14 @@
                   50,
                   0,
                   6
+                ],
+                "inertia_g_mm2": [
+                  52000,
+                  61000,
+                  98000,
+                  0,
+                  -120,
+                  0
                 ]
               },
               {
@@ -9153,7 +9175,7 @@
           }
         },
         "bodies": {
-          "description": "Every part occurrence of the built scene, with its mass (provider protocol 2.16.0, M6.9b). Optional in the schema only so that a 2.15.0 request still validates: the core always sends it, and a provider refuses a request without it, since it can't run a case without the masses",
+          "description": "Every part occurrence of the built scene, with its mass and inertia (provider protocol 2.18.0, M6.9b). Optional in the schema only so that a 2.15.0 request still validates: the core always sends it, and a provider refuses a request without it, since it can't run a case without the masses",
           "type": "array",
           "items": {
             "$ref": "#/$defs/DynamicsBody"
@@ -9243,6 +9265,14 @@
                 0,
                 0,
                 -2
+              ],
+              "inertia_g_mm2": [
+                900,
+                900,
+                1500,
+                0,
+                0,
+                0
               ]
             },
             {
@@ -9270,6 +9300,14 @@
                 0,
                 0,
                 10
+              ],
+              "inertia_g_mm2": [
+                400,
+                400,
+                300,
+                0,
+                0,
+                0
               ]
             }
           ]
@@ -9277,7 +9315,7 @@
       ]
     },
     "DynamicsBody": {
-      "description": "One part occurrence of the built scene: its world `placement` with every joint at `nominal`, a 4×4 row-major matrix in mm, and its mass in grams at `centre_mm`, in the occurrence's frame, as the kernel's `mass_props` gives them from the part's verified STEP and its material's density. A joint's `parent` and `child` each name one, and so does a payload's `occurrence`",
+      "description": "One part occurrence of the built scene: its world `placement` with every joint at `nominal`, a 4×4 row-major matrix in mm, its mass in grams at `centre_mm`, in the occurrence's frame, and its inertia tensor about that centre, as the kernel's `mass_props` gives them from the part's verified STEP and its material's density. A joint's `parent` and `child` each name one, and so does a payload's `occurrence`",
       "type": "object",
       "properties": {
         "occurrence": {
@@ -9302,6 +9340,15 @@
           },
           "maxItems": 3,
           "minItems": 3
+        },
+        "inertia_g_mm2": {
+          "description": "The inertia tensor about `centre_mm`, in the occurrence's frame, in g mm^2: its entries `[xx, yy, zz, xy, xz, yz]`, an off-diagonal one the negated product of inertia, as the kernel's `mass_props` gives it. Optional in the schema only so that a body without it still validates: the core always sends it, and a provider refuses a body without it, since a body's own inertia sets how fast it turns (provider protocol 2.18.0)",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 6,
+          "minItems": 6
         }
       },
       "required": [
@@ -9337,6 +9384,14 @@
             0,
             0,
             10
+          ],
+          "inertia_g_mm2": [
+            400,
+            400,
+            300,
+            0,
+            0,
+            0
           ]
         }
       ]

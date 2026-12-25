@@ -24,7 +24,13 @@ degrees for a revolute joint and mm for a prismatic one. Each held joint is one 
   contradicts the request (another case, a joint left out or added, a unit that isn't the joint's, a drift that is no
   finite number) is ``unknown`` with ``motion.reply_inconsistent``. Nothing is credited from either;
 - a case whose run passed its bound of time, the provider's own (a ``fail`` whose reason starts ``motion.timeout``)
-  or the host's hook deadline, is ``unknown`` with ``motion.timeout``.
+  or the host's hook deadline, is ``unknown`` with ``motion.timeout``;
+- a case where a part that moves with a held joint has only an estimated mass, such as an FDM part's solid volume
+  times its density, whose infill makes the real mass lower by an unknown amount (:func:`estimated_results`), earns no
+  ``pass``: it is ``unknown`` with ``motion.mass_estimated``, its drift kept in ``measured`` as information. Opposing
+  loads mean a heavier part doesn't bound the drift, so a lighter one can move a joint the estimate holds. A ``fail``
+  stays one only when the case fails at the low end of every estimated mass too; otherwise it is ``unknown`` the same
+  way.
 
 A drift is simulated motion and never clearance evidence: no collision check reads this module. :func:`hold_input`
 builds the request, with the record's quantities in the wire's seconds and grams and the built scene's bodies, and
@@ -73,6 +79,7 @@ __all__ = [
     "CHECK",
     "FRICTION_MISSING",
     "HOLD_HOOK",
+    "MASS_ESTIMATED",
     "NOT_RUN",
     "QUANTITY",
     "REPLY_INCONSISTENT",
@@ -81,7 +88,9 @@ __all__ = [
     "DynamicsHold",
     "hold_input",
     "hold_of",
+    "estimated_results",
     "hold_results",
+    "moving",
     "not_run",
     "unsendable",
 ]
@@ -94,6 +103,7 @@ CASE_INVALID: Final = "motion.case_invalid"
 NOT_RUN: Final = "motion.not_run"
 REPLY_INCONSISTENT: Final = "motion.reply_inconsistent"
 TIMEOUT: Final = "motion.timeout"
+MASS_ESTIMATED: Final = "motion.mass_estimated"
 
 _UNITS: Final = {ProjectJointType.revolute: Units.deg, ProjectJointType.prismatic: Units.mm}
 _OUTPUT: Final = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldOutput"
@@ -308,6 +318,67 @@ def hold_results(
         _judged(case.id, drifts[held], _limits(requirements, hold_subject(case.id, held)))
         for held in case.held
     ]
+
+
+def moving(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint], paths: Iterable[str]) -> set[str]:
+    """The instance paths of ``paths`` that move with a joint ``case`` holds, by the provider's model
+    (``dynamics-mujoco``'s scene): an occurrence rides the joint whose ``child`` is the occurrence or holds it, the
+    longest such child first, and that joint rides on whatever its ``parent`` rides on; an occurrence moves when a held
+    joint is on that chain. A chain that loops counts as moving, so a broken table never hides a mass."""
+    held = set(case.held)
+
+    def covering(path: str) -> str | None:
+        found = [
+            (len(joint.child), name)
+            for name, joint in joints.items()
+            if path == joint.child or path.startswith(f"{joint.child}/")
+        ]
+        return max(found)[1] if found else None
+
+    def moves(path: str) -> bool:
+        seen: set[str] = set()
+        name = covering(path)
+        while name is not None:
+            if name in held or name in seen:
+                return True
+            seen.add(name)
+            name = covering(joints[name].parent)
+        return False
+
+    return {path for path in paths if moves(path)}
+
+
+def estimated_results(
+    nominal: Sequence[CheckResult], low: Sequence[CheckResult] | None, estimated: Sequence[str]
+) -> list[CheckResult]:
+    """``nominal``, the results of a run with every estimated mass at its estimate, judged for parts whose mass is
+    only ``estimated`` (their part numbers, each moving with a held joint): a ``pass`` is ``unknown`` with
+    :data:`MASS_ESTIMATED`, its drift kept in ``measured`` as information, and a ``fail`` stays one only when the
+    result for its subject in ``low``, a run with each of those masses at its low end, is a ``fail`` too. ``low`` is
+    None when no low run was made. Any other result stays as it is."""
+    lows = {each.subject: each for each in low or []}
+    parts = ", ".join(estimated)
+    why = f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density"
+    found: list[CheckResult] = []
+    for result in nominal:
+        if result.status is CheckResultStatus.fail and _failed(lows.get(result.subject)):
+            message = f"{result.message}, and at the low end of the estimated mass of {parts} too"
+            found.append(result.model_copy(update={"message": message[:_MESSAGE_CAP]}))
+        elif result.status in (CheckResultStatus.pass_, CheckResultStatus.fail):
+            how = (
+                "earns no pass" if result.status is CheckResultStatus.pass_ else "doesn't fail at its low end"
+            )
+            message = f"{result.message}; {why}, and the case {how}, so the drift is information only"
+            found.append(
+                _result(result.subject, CheckResultStatus.unknown, MASS_ESTIMATED, message, result.measured)
+            )
+        else:
+            found.append(result)
+    return found
+
+
+def _failed(result: CheckResult | None) -> bool:
+    return result is not None and result.status is CheckResultStatus.fail
 
 
 def not_run(case: ProjectMotionCase, why: str) -> list[CheckResult]:

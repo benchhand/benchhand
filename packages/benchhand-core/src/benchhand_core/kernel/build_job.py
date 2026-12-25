@@ -141,7 +141,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts import Finding
-from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint
 from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.project.materials_schema import MaterialMechanical
@@ -161,6 +161,7 @@ from benchhand_core.checks import motion
 from benchhand_core.checks import sweep as sweeping
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
 from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
+from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
@@ -225,7 +226,7 @@ from benchhand_core.kernel.fea_stage import (
     tools_changed_results,
 )
 from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
-from benchhand_core.kernel.motion_stage import MotionScene, Requests, motion_results
+from benchhand_core.kernel.motion_stage import MotionScene, Requests, low_fraction, motion_results
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
@@ -355,6 +356,9 @@ class _Rows:
     verified them, and the diagonal of its build record's bounds, each None when the part has none."""
     fea: dict[str, list[CheckResult]] | None = None
     """The FEA checks' results of each part, once the build ran its analysis; None when it dispatched none."""
+    motion: list[CheckResult] | None = None
+    """The ``motion.hold`` results of the motion cases, once the build ran them; None when it ran none. They reach
+    ``checks.json`` only through the final measurement (:func:`_credited_motion`), and the report never."""
     pending: dict[str, tuple[PartKeyDocument, Mapping[str, VerifiedArtifact]]] = field(default_factory=dict)
     """Each part with load cases that its kernel built with a key, stored once its solves have run."""
     cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
@@ -1073,20 +1077,21 @@ def _moved(
     record: Record,
     checked: tuple[ExpectedSet, list[CheckResult]],
 ) -> tuple[ExpectedSet, list[CheckResult]]:
-    """The expected set and the results of the sweep, with the ``motion.hold`` results of each motion case added:
-    as they are, with nothing asked of any provider, when the version has no case to run."""
+    """The expected set and the results of the sweep, with each motion case run and its ``motion.hold`` results kept
+    in ``built.motion``, apart from the sweep's, until the final measurement credits them: as they are, with nothing
+    asked of any provider, when the version has no case to run."""
     expected, swept = checked
     cases = (record.assembly.motion_case or []) if record.assembly is not None else []
     ran = expected.built(motion.CHECK)
     if not cases or not any(pair.check == motion.CHECK for pair in ran.to_dispatch):
         return expected, swept
-    found = motion_results(
+    built.motion = motion_results(
         cases,
         _motion_scene(built, call, record),
         port,
         lambda relative: make_new_job_folder(built.job, relative),
     )
-    return ran, [*swept, *found]
+    return ran, swept
 
 
 def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene | str:
@@ -1096,13 +1101,7 @@ def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene 
         return "the build has no assembly built from every part, so it has no scene to run"
     if call.cancelled():
         return "the build was cancelled before its motion cases"
-    materials = built.pinned.materials.model
-    densities = materials.root if materials is not None else {}
-    density = {}
-    for pn, part in record.parts.items():
-        entry = densities.get(part.material or "")
-        if entry is not None:
-            density[pn] = entry.density_g_cm3
+    density, estimated = _part_masses(built, record)
     geometry = {
         pn: {
             "pn": pn,
@@ -1113,7 +1112,26 @@ def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene 
         for pn, files in built.geometry.items()
     }
     joints = (record.assembly.joint or {}) if record.assembly is not None else {}
-    return MotionScene(joints, built.pinned.requirements.model, built.scene.instances, geometry, density)
+    requirements = built.pinned.requirements.model
+    return MotionScene(joints, requirements, built.scene.instances, geometry, density, estimated)
+
+
+def _part_masses(built: _Rows, record: Record) -> tuple[dict[str, float], dict[str, float]]:
+    """Each part's density in g/cm^3 from its material, where it has one, and, for each part whose solid mass is
+    only an upper bound (an FDM part whose infill isn't stated as 100 %), the fraction of it the part weighs at
+    least."""
+    materials = built.pinned.materials.model
+    densities = materials.root if materials is not None else {}
+    density: dict[str, float] = {}
+    estimated: dict[str, float] = {}
+    for pn, part in record.parts.items():
+        entry = densities.get(part.material or "")
+        if entry is not None:
+            density[pn] = entry.density_g_cm3
+        if mass_is_upper_bound(part):
+            fdm = part.hints.fdm if part.hints is not None else None
+            estimated[pn] = low_fraction(fdm.infill_pct if fdm is not None else None)
+    return density, estimated
 
 
 def _sweep(
@@ -1309,7 +1327,7 @@ def _finish(
     _changed_fcstd(taken, built)
     measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
-    matched = match(expected, [present, *swept, *_credited_fea(built, record)])
+    matched = match(expected, [present, *swept, *_credited_fea(built, record), *_credited_motion(built)])
     checks = BuildChecks.model_validate(
         {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
     )
@@ -1344,6 +1362,31 @@ def _credited_fea(built: _Rows, record: Record) -> list[CheckResult]:
         else:
             found.extend(_output_changed_results(pn, record.parts[pn]))
     return found
+
+
+def _credited_motion(built: _Rows) -> list[CheckResult]:
+    """The ``motion.hold`` results, unless the final measurement failed a part of the scene the cases ran over, such
+    as one whose STEP isn't the verified bytes its mass came from any more, or stopped the assembly
+    (``build.output_changed``): then each is unknown with that code and no ``measured``."""
+    if built.motion is None:
+        return []
+    pns = sorted({each.pn for each in built.scene.instances}) if built.scene is not None else []
+    changed = [pn for pn in pns if built.rows.get(pn, {}).get("state") not in DONE]
+    if not changed and built.assembly_error is None:
+        return list(built.motion)
+    what = f"the part {', '.join(changed)}" if changed else "the assembly"
+    why = f"an output of {what} isn't the verified file the motion cases ran over any more, so nothing is credited"
+    return [
+        each.model_copy(
+            update={
+                "status": CheckResultStatus.unknown,
+                "reason": OUTPUT_CHANGED,
+                "message": why,
+                "measured": None,
+            }
+        )
+        for each in built.motion
+    ]
 
 
 def _output_changed_results(pn: str, part: PartFile) -> list[CheckResult]:

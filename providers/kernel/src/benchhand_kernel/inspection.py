@@ -299,7 +299,10 @@ def op_mass_props(request: KernelMassPropsInput, work: Path) -> Outcome:
         mass = parts.mass(pn)
         row: dict[str, Any] = {"pn": pn, "volume_mm3": mass.volume_mm3, "centre_mm": list(mass.centre_mm)}
         if pn in density:
-            row["mass_g"] = mass.volume_mm3 * density[pn] / 1000
+            per_mm3 = density[pn] / 1000
+            row["mass_g"] = mass.volume_mm3 * per_mm3
+            if request.inertia:
+                row["inertia_g_mm2"] = [each * per_mm3 for each in mass.inertia_mm5]
         rows.append(row)
     return Outcome({"parts": rows})
 

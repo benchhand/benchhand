@@ -11,12 +11,17 @@ it never creates the dynamics provider's environment. For a version with cases:
 
 1. each case that :func:`~benchhand_core.checks.motion.unsendable` keeps back is judged at once, and sent nowhere;
 2. for the others, one ``kernel/inspect`` ``mass_props`` request on :data:`MASS_KERNEL`'s provider gives each part's
-   mass and centre from its verified STEP and its material's density, in ``motion/mass/``. A part of the scene with
-   no density, or a reply without a usable mass for every part, sends no case: each is ``motion.not_run``, since a
-   part left out would leave its weight out and the drift would err low;
+   mass, centre and inertia about that centre from its verified STEP and its material's density, in
+   ``motion/mass/``. A part of the scene with no density, or a reply without a usable mass and inertia for every part
+   or with two rows for one, sends no case: each is ``motion.not_run``, since a part left out would leave its weight
+   out, and nothing tells which of two rows is the part's;
 3. each case's ``dynamics/hold`` request, with the scene's ``bodies`` (each part occurrence's placement at nominal,
-   mass and centre), is checked against its contract and sent in its own ``motion/<n>/`` folder, in the record's
-   order. :func:`~benchhand_core.checks.motion.hold_results` judges the reply.
+   mass, centre and inertia), is checked against its contract and sent in its own ``motion/<n>/`` folder, in the
+   record's order. :func:`~benchhand_core.checks.motion.hold_results` judges the reply;
+4. a part whose mass is only an estimate (:attr:`MotionScene.estimated`) and that moves with a held joint of the case
+   earns the case no pass (:func:`~benchhand_core.checks.motion.estimated_results`). When the case fails at the
+   estimate, it is sent once more in ``motion/<n>-low/`` with each such part at the low end of its mass, its inertia
+   scaled with it, and the failure stands only when that run fails too.
 
 A build with no built scene, a cancel before the stage, or no provider port gives each case ``motion.not_run``.
 Nothing here is clearance evidence: no collision check reads it."""
@@ -24,12 +29,12 @@ Nothing here is clearance evidence: no collision check reads it."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Protocol
 
 from benchhand_contracts import Finding, violations
-from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint, ProjectMotionCase
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.provider.protocol_schema import KernelMassPropsOutput
@@ -42,13 +47,25 @@ from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_KERNEL
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
 
-__all__ = ["DYNAMICS", "MASS_KERNEL", "MOTION_OUT", "MotionScene", "Requests", "motion_results"]
+__all__ = [
+    "DYNAMICS",
+    "LOW_FLOOR",
+    "MASS_KERNEL",
+    "MOTION_OUT",
+    "MotionScene",
+    "Requests",
+    "low_fraction",
+    "motion_results",
+]
 
 DYNAMICS: Final = "dynamics-mujoco"
 """The dynamics provider a build sends its motion cases to."""
 MASS_KERNEL: Final = f"kernel-{SWEEP_KERNEL.value}"
 """The kernel provider that gives the parts' masses: the one that sweeps, which every build with joints needs."""
 MOTION_OUT: Final = "motion"
+LOW_FLOOR: Final = 0.001
+"""The low end of an estimated mass, as a fraction of the solid mass, for a part whose infill isn't stated or is 0 %:
+its walls weigh something, and the run needs a mass above 0."""
 _OPERATION: Final = "mass_props"
 _INPUT: Final = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldInput"
 _INSPECT_OUTPUT: Final = (
@@ -68,14 +85,25 @@ class Requests(Protocol):
 @dataclass(frozen=True)
 class MotionScene:
     """What a motion case runs over: the record's ``joints`` and ``requirements``, the built scene's ``instances``,
-    each part's verified ``geometry`` entry (``PartGeometry``, as JSON) by part number, and each part's ``density``
-    in g/cm^3 by part number, from its material."""
+    each part's verified ``geometry`` entry (``PartGeometry``, as JSON) by part number, each part's ``density``
+    in g/cm^3 by part number, from its material, and ``estimated``: for each part whose solid volume times density is
+    only an estimate of its mass, by part number, the fraction of that mass it may weigh at least, above 0 and below
+    1 (:func:`low_fraction`)."""
 
     joints: Mapping[str, ProjectJoint]
     requirements: RequirementsFile | None
     instances: Sequence[Instance]
     geometry: Mapping[str, Mapping[str, Any]]
     density: Mapping[str, float]
+    estimated: Mapping[str, float] = field(default_factory=dict)
+
+
+def low_fraction(infill_pct: float | None) -> float:
+    """The fraction of its solid mass an FDM part printed at ``infill_pct`` weighs at least: the infill's own share,
+    since its walls and skins are solid, or :data:`LOW_FLOOR` when the infill isn't stated or is 0 %."""
+    if infill_pct is None or not infill_pct > 0:
+        return LOW_FLOOR
+    return max(LOW_FLOOR, min(infill_pct, 100.0) / 100.0)
 
 
 def motion_results(
@@ -116,14 +144,47 @@ def _held(
     port: Requests,
     folder: Callable[[str], Path | Finding],
 ) -> list[CheckResult]:
-    """Send ``case`` with the scene's bodies in ``motion/<n>/`` and judge its reply."""
+    """Send ``case`` with the scene's bodies in ``motion/<n>/`` and judge its reply, and, when a part that moves with
+    it has an estimated mass and the case fails, once more at the low end of those masses in ``motion/<n>-low/``."""
     bodies, index = sent
+    nominal = _run(case, scene, (bodies, f"{MOTION_OUT}/{index + 1}"), port, folder)
+    paths = motion.moving(case, scene.joints, [each.path for each in scene.instances])
+    estimated = sorted(
+        {each.pn for each in scene.instances if each.path in paths and each.pn in scene.estimated}
+    )
+    if not estimated:
+        return nominal
+    low = None
+    if any(each.status is CheckResultStatus.fail for each in nominal):
+        pns = {each.path: each.pn for each in scene.instances}
+        lighter = [_lighter(body, scene.estimated.get(pns[body["occurrence"]])) for body in bodies]
+        low = _run(case, scene, (lighter, f"{MOTION_OUT}/{index + 1}-low"), port, folder)
+    return motion.estimated_results(nominal, low, estimated)
+
+
+def _lighter(body: Mapping[str, Any], fraction: float | None) -> dict[str, Any]:
+    """``body`` at ``fraction`` of its mass, its inertia scaled with it and its centre kept, or as it is for None."""
+    if fraction is None:
+        return dict(body)
+    inertia = [each * fraction for each in body["inertia_g_mm2"]]
+    return {**body, "mass_g": body["mass_g"] * fraction, "inertia_g_mm2": inertia}
+
+
+def _run(
+    case: ProjectMotionCase,
+    scene: MotionScene,
+    sent: tuple[Sequence[Mapping[str, Any]], str],
+    port: Requests,
+    folder: Callable[[str], Path | Finding],
+) -> list[CheckResult]:
+    """Send ``case`` with ``bodies`` in the folder ``relative`` and judge the reply."""
+    bodies, relative = sent
     request = motion.hold_input(case, scene.joints, bodies)
     broken = violations(_INPUT, request)
     if broken:
         where = broken[0].pointer or "/"
         return motion.not_run(case, f"its request breaks DynamicsHoldInput at {where}: {broken[0].message}")
-    out_dir = folder(f"{MOTION_OUT}/{index + 1}")
+    out_dir = folder(relative)
     if isinstance(out_dir, Finding):
         return motion.not_run(case, out_dir.message)
     outcome = port.request(DYNAMICS, out_dir, request, motion.HOLD_HOOK)
@@ -134,8 +195,8 @@ def _held(
 def _bodies(
     scene: MotionScene, port: Requests, folder: Callable[[str], Path | Finding]
 ) -> list[dict[str, Any]] | str:
-    """Each part occurrence of the scene as a ``DynamicsBody``, its mass from one ``mass_props`` request, or why
-    there is none."""
+    """Each part occurrence of the scene as a ``DynamicsBody``, its mass, centre and inertia from one ``mass_props``
+    request, or why there is none."""
     pns = sorted({each.pn for each in scene.instances})
     missing = [pn for pn in pns if pn not in scene.geometry]
     if missing:
@@ -151,6 +212,7 @@ def _bodies(
         "geometry": [dict(scene.geometry[pn]) for pn in pns],
         "parts": pns,
         "densities": [{"pn": pn, "gPerCm3": scene.density[pn]} for pn in pns],
+        "inertia": True,
     }
     masses = _masses(port.request(MASS_KERNEL, out_dir, request, SWEEP_HOOK), pns)
     if isinstance(masses, str):
@@ -161,14 +223,18 @@ def _bodies(
             "placement": list(each.placement),
             "mass_g": masses[each.pn][0],
             "centre_mm": list(masses[each.pn][1]),
+            "inertia_g_mm2": list(masses[each.pn][2]),
         }
         for each in scene.instances
     ]
 
 
-def _masses(outcome: HookOutcome | ProviderFailure, pns: Sequence[str]) -> dict[str, tuple[float, Any]] | str:
-    """Each part's mass in grams and centre in mm from the ``mass_props`` reply, or why the reply gives none: the raw
-    output is judged by its schema first, and a part left out or without a mass above 0 gives none."""
+def _masses(
+    outcome: HookOutcome | ProviderFailure, pns: Sequence[str]
+) -> dict[str, tuple[float, Any, Any]] | str:
+    """Each part's mass in grams, centre in mm and inertia in g mm^2 from the ``mass_props`` reply, or why the reply
+    gives none: the raw output is judged by its schema first, and a part left out, named twice, or without a mass
+    above 0 or an inertia gives none."""
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
     raw: Any = (hooked.result or {}).get("output") if hooked.failure is None else None
     if raw is not None and violations(_INSPECT_OUTPUT, raw):
@@ -177,11 +243,33 @@ def _masses(outcome: HookOutcome | ProviderFailure, pns: Sequence[str]) -> dict[
     if not isinstance(answer.output, KernelMassPropsOutput) or hooked.coverage != "pass":
         why = answer.findings[0].message if answer.findings else hooked.reason or "no usable output"
         return f"{MASS_KERNEL} gave no masses: {why}"
-    rows = {row.pn: row for row in answer.output.values.parts}
-    found: dict[str, tuple[float, Any]] = {}
+    rows = _by_pn(answer.output.values.parts)
+    if isinstance(rows, str):
+        return rows
+    found: dict[str, tuple[float, Any, Any]] = {}
     for pn in pns:
-        row = rows.get(pn)
-        if row is None or row.mass_g is None or not row.mass_g > 0:
-            return f"{MASS_KERNEL} gave no mass above 0 for {pn}, so the run would leave its weight out"
-        found[pn] = (row.mass_g, row.centre_mm)
+        one = _usable(rows.get(pn), pn)
+        if isinstance(one, str):
+            return one
+        found[pn] = one
     return found
+
+
+def _usable(row: Any, pn: str) -> tuple[float, Any, Any] | str:
+    """``pn``'s mass, centre and inertia from its ``row``, or why the run can't use it."""
+    if row is None or row.mass_g is None or not row.mass_g > 0:
+        return f"{MASS_KERNEL} gave no mass above 0 for {pn}, so the run would leave its weight out"
+    if row.inertia_g_mm2 is None:
+        return f"{MASS_KERNEL} gave no inertia for {pn}, so the run can't turn it as the solid turns"
+    return (row.mass_g, row.centre_mm, row.inertia_g_mm2)
+
+
+def _by_pn(parts: Sequence[Any]) -> dict[str, Any] | str:
+    """The reply's rows by part number, or why not: two rows for one part contradict each other, and list order
+    is no reason to believe either."""
+    rows: dict[str, Any] = {}
+    for row in parts:
+        if row.pn in rows:
+            return f"{MASS_KERNEL} gave two masses for {row.pn}, and nothing tells which is the part's"
+        rows[row.pn] = row
+    return rows

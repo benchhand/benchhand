@@ -22,15 +22,18 @@ joint is a hinge or a slide at its world pivot and axis, its reference the joint
 its travel, not a stop, so nothing but the declared friction holds it. Every other moving joint is welded at its
 ``start``: its body is placed by its motion from ``nominal`` to ``start``.
 
-A body's mass is the masses of the occurrences and payloads that ride it, each a point mass at its centre: the
-occurrences' masses are the kernel's (volume times density, an upper bound for an FDM part), at their centre of mass.
-A point mass has no rotational inertia of its own, so a body turns at least as fast under an unbalanced torque as the
-solid would, and a drift errs high, toward ``fail``. The inertia tensor is the points' about their centre, with
-:data:`INERTIA_FLOOR` on its diagonal, since MuJoCo refuses a moving body with none.
+A body's mass is the masses of the occurrences and payloads that ride it. Each occurrence brings its mass at its centre
+of mass and its own inertia tensor about that centre, as the core sends them (the kernel's, from the solid and its
+density); each payload is a point mass. The body's inertia is the sum of each occurrence's own tensor, turned into the
+world's axes, and each mass's parallel-axis term about the body's centre, with :data:`INERTIA_FLOOR` on its diagonal,
+since MuJoCo refuses a moving body with none. A solid's own inertia matters: two links on one axis that weigh the same
+at the same lever turn apart when their inertias differ, so a point-mass model can show a joint still that moves.
+Whether the masses are known or only estimated is the host's to judge: the drift is a measurement of the model sent.
 
-:class:`SceneError` refuses a case the model can't be built from: a joint whose ``parent`` or ``child`` names no body,
-a child two joints share, a loop through the joints, an axis of zero length, a placement that isn't rigid, a payload
-on an occurrence that is no body. Nothing is guessed."""
+:class:`SceneError` refuses a case the model can't be built from: a body or a joint named twice, a joint whose
+``parent`` or ``child`` names no body, a child two joints share, a loop through the joints, an axis of zero length, a
+placement that isn't rigid, an inertia that no solid has, a payload on an occurrence that is no body, or a model
+MuJoCo won't compile. Nothing is guessed, and no later row overrides an earlier one."""
 
 from __future__ import annotations
 
@@ -64,6 +67,7 @@ INERTIA_FLOOR: Final = 1e-12
 """kg m^2 on each diagonal entry of a body's inertia: far below the inertia of 1 g at 1 mm, 1e-9 kg m^2."""
 MOVING: Final = frozenset({"revolute", "prismatic"})
 _RIGID: Final = 1e-6
+_KG_M2_PER_G_MM2: Final = 1e-9
 
 
 class SceneError(ValueError):
@@ -97,6 +101,8 @@ class _Body:
     """In kg."""
     centre: NDArray[np.float64]
     """The centre of mass in the world at nominal, in metres."""
+    inertia: NDArray[np.float64]
+    """The occurrence's own inertia tensor about its centre, in the world's axes, in kg m^2."""
 
     def world(self, point_mm: Sequence[float]) -> NDArray[np.float64]:
         return self.rotation @ (np.asarray(point_mm, dtype=float) / 1000.0) + self.translation
@@ -113,7 +119,35 @@ def _body(entry: Mapping[str, Any]) -> _Body:
         raise SceneError(f"the placement of body {entry['occurrence']} isn't a rigid transform")
     mass = float(entry["mass_g"]) / 1000.0
     centre = rotation @ (np.asarray(entry["centre_mm"], dtype=float) / 1000.0) + translation
-    return _Body(rotation, translation, mass, centre)
+    own = _tensor(entry["inertia_g_mm2"], entry["occurrence"])
+    return _Body(rotation, translation, mass, centre, rotation @ own @ rotation.T)
+
+
+def _tensor(entries: Sequence[float], occurrence: str) -> NDArray[np.float64]:
+    """The 3 x 3 tensor in kg m^2 of ``[xx, yy, zz, xy, xz, yz]`` in g mm^2, or :class:`SceneError` when no body has
+    it: an entry that is no finite number, or principal moments below 0 or breaking the triangle inequality, which
+    every distribution of mass keeps."""
+    xx, yy, zz, xy, xz, yz = (float(each) * _KG_M2_PER_G_MM2 for each in entries)
+    tensor = np.array([[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]])
+    if not np.isfinite(tensor).all():
+        raise SceneError(f"the inertia of body {occurrence} isn't finite")
+    moments = np.linalg.eigvalsh(tensor)
+    slack = 1e-9 * max(float(moments.sum()), 0.0) + 1e-18
+    if moments[0] < -slack or moments[0] + moments[1] < moments[2] - slack:
+        raise SceneError(
+            f"the inertia of body {occurrence} is no solid's: its principal moments are {moments}"
+        )
+    return tensor
+
+
+def _unique(rows: Sequence[Mapping[str, Any]], key: str, what: str) -> dict[str, Mapping[str, Any]]:
+    """``rows`` by ``key``, or :class:`SceneError` when two share one: no row silently replaces another."""
+    found: dict[str, Mapping[str, Any]] = {}
+    for row in rows:
+        if row[key] in found:
+            raise SceneError(f"the {what} {row[key]} is named twice")
+        found[row[key]] = row
+    return found
 
 
 def _covers(child: str, path: str) -> bool:
@@ -200,32 +234,39 @@ def _weld(joint: Mapping[str, Any], pivot: NDArray[np.float64], axis: NDArray[np
     return pivot - rotation.reshape(3, 3) @ pivot, quat
 
 
-def _inertial(points: Sequence[tuple[float, NDArray[np.float64]]]) -> tuple[float, Any, list[float]]:
-    """The total mass, its centre and the full inertia about it, of point masses ``(kg, position)``."""
-    mass = sum(m for m, _ in points)
-    centre = sum((m * x for m, x in points), np.zeros(3)) / mass
+Mass = tuple[float, NDArray[np.float64], NDArray[np.float64]]
+"""A mass in kg, its centre in the world in metres, and its own inertia about that centre in the world's axes."""
+
+
+def _inertial(masses: Sequence[Mass]) -> tuple[float, Any, list[float]]:
+    """The total mass, its centre and the full inertia about it of ``masses``: each one's own tensor plus its
+    parallel-axis term about the common centre."""
+    mass = sum(m for m, _, _ in masses)
+    centre = sum((m * x for m, x, _ in masses), np.zeros(3)) / mass
     tensor = np.eye(3) * INERTIA_FLOOR
-    for m, x in points:
+    for m, x, own in masses:
         r = x - centre
-        tensor += m * (float(r @ r) * np.eye(3) - np.outer(r, r))
+        tensor += own + m * (float(r @ r) * np.eye(3) - np.outer(r, r))
     full = [tensor[0, 0], tensor[1, 1], tensor[2, 2], tensor[0, 1], tensor[0, 2], tensor[1, 2]]
     return mass, centre, [float(each) for each in full]
 
 
-def _points(request: Mapping[str, Any], tree: _Tree) -> dict[str, list[tuple[float, NDArray[np.float64]]]]:
-    """The point masses that ride each moving joint: its occurrences' and their payloads'."""
-    found: dict[str, list[tuple[float, NDArray[np.float64]]]] = {ident: [] for ident in tree.order}
+def _points(request: Mapping[str, Any], tree: _Tree) -> dict[str, list[Mass]]:
+    """The masses that ride each moving joint: its occurrences', with their own inertia, and their payloads', each a
+    point."""
+    found: dict[str, list[Mass]] = {ident: [] for ident in tree.order}
     for path, body in tree.bodies.items():
         carrier = tree.carrier[path]
         if carrier is not None:
-            found[carrier].append((body.mass, body.centre))
+            found[carrier].append((body.mass, body.centre, body.inertia))
     for payload in request["payloads"]:
         body = tree.bodies.get(payload["occurrence"])
         if body is None:
             raise SceneError(f"a payload sits on {payload['occurrence']}, which is no body")
         carrier = tree.carrier[payload["occurrence"]]
         if carrier is not None:
-            found[carrier].append((float(payload["mass_g"]) / 1000.0, body.world(payload["at"])))
+            point = (float(payload["mass_g"]) / 1000.0, body.world(payload["at"]), np.zeros((3, 3)))
+            found[carrier].append(point)
     return found
 
 
@@ -241,9 +282,10 @@ def _spec(request: Mapping[str, Any]) -> Any:
 
 
 def scene_of(request: Mapping[str, Any]) -> Scene:
-    """The compiled model of ``request``, a ``DynamicsHoldInput`` that names its ``bodies``, and its held joints."""
-    bodies = {entry["occurrence"]: _body(entry) for entry in request["bodies"]}
-    joints = {each["joint"]: each for each in request["joints"]}
+    """The compiled model of ``request``, a ``DynamicsHoldInput`` that names its ``bodies``, each with its
+    ``inertia_g_mm2``, and its held joints."""
+    bodies = {path: _body(entry) for path, entry in _unique(request["bodies"], "occurrence", "body").items()}
+    joints = _unique(request["joints"], "joint", "joint")
     tree = _Tree(joints, bodies)
     points = _points(request, tree)
     spec = _spec(request)
@@ -269,7 +311,10 @@ def scene_of(request: Mapping[str, Any]) -> Scene:
             ]  # linear, then MuJoCo's higher orders
             added.limited = mujoco.mjtLimited.mjLIMITED_FALSE
         made[ident] = body
-    model = spec.compile()
+    try:
+        model = spec.compile()
+    except ValueError as error:
+        raise SceneError(f"MuJoCo won't compile the model: {error}") from None
     held = tuple(
         Held(
             each["joint"],

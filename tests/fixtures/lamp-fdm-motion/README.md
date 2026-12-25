@@ -6,9 +6,10 @@ lampholder insert, `[430, 0, 50]` in the head's frame. The pivot's friction is 1
 target and not a measurement, and its damping 0.05 N m s/rad, an estimate. REQ-008 asks that the head drift at most
 1 degree, and `motion.hold` on `head-reach/j-003` verifies it. The flow's build list adds `motion.hold`.
 
-A build runs the case on the `dynamics-mujoco` provider, with each part's mass from the kernel's `mass_props`: its
-volume times its material's density, an upper bound for the two printed parts. Everything below is `lamp-fdm`'s
-README as it stands.
+A build runs the case on the `dynamics-mujoco` provider, with each part's mass and inertia from the kernel's
+`mass_props`: its volume times its material's density, an upper bound for the two printed parts. The head is printed
+with no infill stated, so its mass is only an estimate, and the hold earns no pass: it is `unknown` with
+`motion.mass_estimated`, its drift measured as information. Everything below is `lamp-fdm`'s README as it stands.
 
 ## lamp-fdm
 

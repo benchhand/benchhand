@@ -7,12 +7,15 @@
 A saved ``lamp-fdm-motion`` is built by the real ``build_version``, its parts and assembly by ``test_build_job``'s
 in-process kernel. Its one case, ``head-reach``, holds the head tilt ``j-003`` level under REQ-004's 0.8 kg head. The
 build's provider port is :class:`Port`: it records every request and answers the kernel's ``mass_props`` with each
-part's mass and centre, and ``dynamics/hold`` with a reply a test gives. The real ``dynamics-mujoco`` runs the case in
+part's mass, centre and inertia, and ``dynamics/hold`` with a reply a test gives. The head, LMP-0004, is an FDM part
+with no infill stated, so its solid mass is only an estimate: a hold of the head earns no pass unless a test states
+its infill as 100 %. The real ``dynamics-mujoco`` runs the case in
 ``providers/dynamics-mujoco/host_tests/test_lamp_motion.py``."""
 
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,17 +48,26 @@ def mass_reply(parts: list[dict[str, Any]]) -> HookOutcome:
     return HookOutcome("pass", None, {"output": output})
 
 
+INERTIA = [100.0, 200.0, 250.0, 0.0, -5.0, 0.0]
+
+
 def every_mass(stage: dict[str, Any]) -> HookOutcome:
-    """10 g per part asked, at its own centre (0, 0, pn's last digit)."""
+    """10 g per part asked, at its own centre (0, 0, pn's last digit), with :data:`INERTIA` about it."""
     return mass_reply(
         [
-            {"pn": pn, "volume_mm3": 1000.0, "mass_g": 10.0, "centre_mm": [0.0, 0.0, float(pn[-1])]}
+            {
+                "pn": pn,
+                "volume_mm3": 1000.0,
+                "mass_g": 10.0,
+                "centre_mm": [0.0, 0.0, float(pn[-1])],
+                "inertia_g_mm2": INERTIA,
+            }
             for pn in stage["parts"]
         ]
     )
 
 
-def drift_of(value: float) -> Callable[[dict[str, Any]], HookOutcome | ProviderFailure]:
+def drift_of(value: float) -> Callable[[dict[str, Any]], HookOutcome]:
     def reply(stage: dict[str, Any]) -> HookOutcome:
         output = {"case": stage["case"], "drift": [{"joint": "j-003", "unit": "deg", "value": value}]}
         return HookOutcome("pass", None, {"output": output})
@@ -93,6 +105,20 @@ def motion(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
     return found, saved(found.save("the lamp at full reach")).version
 
 
+HEAD_HINTS = "[hints.fdm]\n"
+
+
+@pytest.fixture(scope="module")
+def solid_head(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """``lamp-fdm-motion`` with the head printed at 100 % infill, so every part that moves has a known mass."""
+    found = world(tmp_path_factory.mktemp("solid"), source=LAMP_MOTION)
+    part = found.folder / "parts" / "LMP-0004" / "part.toml"
+    text = part.read_text()
+    assert text.count(HEAD_HINTS) == 1
+    part.write_text(text.replace(HEAD_HINTS, f"{HEAD_HINTS}infill_pct = 100\n"))
+    return found, saved(found.save("a solid head")).version
+
+
 def _build(project: World, version: str, port: Port | None) -> BuildDone:
     done = build_version(project.open(), FakeKernel(), BuildCall(version, new_ulid(), dynamics=port))
     assert isinstance(done, BuildDone), done
@@ -116,16 +142,16 @@ def test_a_plain_lamp_fdm_build_asks_no_provider_for_motion(lamp: tuple[World, s
 
 
 def test_a_motion_case_sends_the_kernel_s_masses_and_the_scene_s_bodies_and_is_judged_measured(
-    motion: tuple[World, str],
+    solid_head: tuple[World, str],
 ) -> None:
     port = Port()
 
-    held = _held(_build(*motion, port))
+    held = _held(_build(*solid_head, port))
 
     (mass_name, mass_dir, mass, mass_hook), (hold_name, hold_dir, hold, hold_hook) = port.asked
     assert (mass_name, mass_hook, mass_dir.name) == ("kernel-build123d", "kernel/inspect", "mass")
     assert violations(MASS_INPUT, mass) == []
-    assert mass["parts"] == sorted(LAMP_PARTS)
+    assert (mass["parts"], mass["inertia"]) == (sorted(LAMP_PARTS), True)
     assert {(each["pn"], each["gPerCm3"]) for each in mass["densities"]} == {
         ("LMP-0001", 1.27),
         ("LMP-0003", 2.70),
@@ -138,7 +164,7 @@ def test_a_motion_case_sends_the_kernel_s_masses_and_the_scene_s_bodies_and_is_j
     assert violations(HOLD_INPUT, hold) == []
     assert {each["occurrence"] for each in hold["bodies"]} == OCCURRENCES
     head = next(each for each in hold["bodies"] if each["occurrence"] == "head")
-    assert (head["mass_g"], head["centre_mm"]) == (10.0, [0.0, 0.0, 4.0])
+    assert (head["mass_g"], head["centre_mm"], head["inertia_g_mm2"]) == (10.0, [0.0, 0.0, 4.0], INERTIA)
     assert hold["payloads"] == [{"occurrence": "head", "mass_g": 800.0, "at": [430.0, 0.0, 50.0]}]
     assert (hold["duration_s"], [j["held"] for j in hold["joints"] if j["joint"] == "j-003"]) == (
         10.0,
@@ -151,10 +177,138 @@ def test_a_motion_case_sends_the_kernel_s_masses_and_the_scene_s_bodies_and_is_j
     )
 
 
-def test_a_drift_past_req_008_s_limit_fails_measured(motion: tuple[World, str]) -> None:
-    held = _held(_build(*motion, Port(hold=drift_of(2.5))))
+def test_a_drift_past_req_008_s_limit_fails_measured(solid_head: tuple[World, str]) -> None:
+    port = Port(hold=drift_of(2.5))
+
+    held = _held(_build(*solid_head, port))
 
     assert (held["status"], held["measured"]["value"]) == ("fail", 2.5)
+    assert [hook for *_, hook in port.asked] == ["kernel/inspect", "dynamics/hold"]
+
+
+def _head(stage: dict[str, Any]) -> dict[str, Any]:
+    return next(each for each in stage["bodies"] if each["occurrence"] == "head")
+
+
+def test_a_drift_within_the_limit_of_a_moving_part_with_an_estimated_mass_is_unknown(
+    motion: tuple[World, str],
+) -> None:
+    """PR #1271 review r1 (P1, the lead's ruling): opposing loads mean the heavier solid doesn't bound the drift. The
+    head and its 0.8 kg load balance at the head's solid mass and drift nothing, and at its real, lighter, printed
+    mass they would not: the drift is kept as information, and earns no pass. The base is an FDM part too, but it
+    moves with no held joint, so it isn't named."""
+
+    def balanced(stage: dict[str, Any]) -> HookOutcome:
+        value = 0.0 if _head(stage)["mass_g"] == 10.0 else 3.0
+        return drift_of(value)(stage)
+
+    port = Port(hold=balanced)
+
+    held = _held(_build(*motion, port))
+
+    assert (held["status"], held["reason"]) == ("unknown", "motion.mass_estimated")
+    assert held["measured"] == {"quantity": "drift", "value": 0.0, "unit": "deg"}
+    assert "LMP-0004" in held["message"]
+    assert "LMP-0001" not in held["message"]
+    assert [hook for *_, hook in port.asked] == ["kernel/inspect", "dynamics/hold"]
+
+
+def test_a_fail_of_an_estimated_mass_stands_only_when_the_low_end_fails_too(
+    motion: tuple[World, str],
+) -> None:
+    """The case is sent once more with the head at the low end of its mass, 0.1 % of its solid mass with no infill
+    stated, its inertia scaled with it and its centre kept; the brass parts keep theirs."""
+    port = Port(hold=drift_of(2.5))
+
+    held = _held(_build(*motion, port))
+
+    assert (held["status"], held["measured"]["value"]) == ("fail", 2.5)
+    (_, nominal_dir, nominal, _), (_, low_dir, low, low_hook) = port.asked[1:]
+    assert (nominal_dir.name, low_dir.name, low_hook) == ("1", "1-low", "dynamics/hold")
+    assert violations(HOLD_INPUT, low) == []
+    assert _head(low)["mass_g"] == pytest.approx(0.01)
+    assert _head(low)["inertia_g_mm2"] == pytest.approx([each * 0.001 for each in INERTIA])
+    assert _head(low)["centre_mm"] == _head(nominal)["centre_mm"]
+    insert = [each for each in low["bodies"] if each["occurrence"] == "head-insert"]
+    assert insert == [each for each in nominal["bodies"] if each["occurrence"] == "head-insert"]
+
+
+def test_a_fail_at_an_estimated_mass_that_holds_at_its_low_end_is_unknown(motion: tuple[World, str]) -> None:
+    def heavy_falls(stage: dict[str, Any]) -> HookOutcome:
+        return drift_of(2.5 if _head(stage)["mass_g"] == 10.0 else 0.5)(stage)
+
+    held = _held(_build(*motion, Port(hold=heavy_falls)))
+
+    assert (held["status"], held["reason"]) == ("unknown", "motion.mass_estimated")
+    assert held["measured"]["value"] == 2.5
+
+
+def test_two_mass_rows_for_one_part_send_no_case(motion: tuple[World, str]) -> None:
+    """PR #1271 review r1 (P1): a second, lighter row for the head would win by list order: nothing tells which is
+    the part's, so no case is sent."""
+
+    def twice(stage: dict[str, Any]) -> HookOutcome:
+        rows = every_mass(stage).result["output"]["values"]["parts"]  # type: ignore[index]
+        lighter = {**next(row for row in rows if row["pn"] == "LMP-0004"), "mass_g": 1.0}
+        return mass_reply([*rows, lighter])
+
+    port = Port(mass=twice)
+
+    held = _held(_build(*motion, port))
+
+    assert [name for name, *_ in port.asked] == ["kernel-build123d"]
+    assert (held["status"], held["reason"]) == ("unknown", "motion.not_run")
+    assert "two masses for LMP-0004" in held["message"]
+
+
+def test_a_mass_reply_without_an_inertia_sends_no_case(motion: tuple[World, str]) -> None:
+    def bare(stage: dict[str, Any]) -> HookOutcome:
+        rows = every_mass(stage).result["output"]["values"]["parts"]  # type: ignore[index]
+        return mass_reply([{k: v for k, v in row.items() if k != "inertia_g_mm2"} for row in rows])
+
+    port = Port(mass=bare)
+
+    held = _held(_build(*motion, port))
+
+    assert [name for name, *_ in port.asked] == ["kernel-build123d"]
+    assert (held["status"], held["reason"]) == ("unknown", "motion.not_run")
+
+
+def test_a_head_step_replaced_while_the_case_runs_withholds_the_motion_credit(
+    solid_head: tuple[World, str],
+) -> None:
+    """PR #1271 review r1 (P1): the build's final measurement finds the head's published STEP isn't the verified
+    bytes its mass came from: the part fails with build.output_changed, and neither checks.json nor the build's own
+    checks hold a motion pass or a drift, nor does the report, which the build publishes before that measurement."""
+    project, version = solid_head
+
+    def replaced(stage: dict[str, Any]) -> HookOutcome:
+        job = Path(port.asked[-1][1]).parents[1]
+        (step,) = [
+            each
+            for each in job.rglob("LMP-0004*.step")
+            if each.relative_to(job).parts[0] not in {"kernel", "motion", "source"}
+        ]
+        os.chmod(step, 0o644)
+        step.write_bytes(b"another step")
+        return drift_of(0.25)(stage)
+
+    port = Port(hold=replaced)
+    done = build_version(project.open(), FakeKernel(), BuildCall(version, new_ulid(), dynamics=port))
+    assert isinstance(done, BuildDone), done
+
+    assert {
+        row["pn"]: (row["state"], row["error"]["code"]) for row in done.rows if row["state"] != "built"
+    } == {"LMP-0004": ("failed", "build.output_changed")}
+    held = _held(done)
+    assert (held["status"], held["reason"], held.get("measured")) == ("unknown", "build.output_changed", None)
+    ((reported),) = [each for each in done.checks if each.check == "motion.hold"]
+    assert (reported.status.value, reported.reason, reported.measured) == (
+        "unknown",
+        "build.output_changed",
+        None,
+    )
+    assert "drift" not in (done.job.folder / "report" / "report.json").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(

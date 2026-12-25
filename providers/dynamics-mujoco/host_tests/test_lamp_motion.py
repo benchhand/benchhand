@@ -12,7 +12,8 @@ checkout, through its edge (``build_edge`` over ``Host.current()``), given no bu
 distributions and the provider's package as wheels built from this checkout. The kernel providers' locks pin
 benchhand's own distributions at the placeholder, which only a wheelhouse replaces, so the test builds those four
 wheels from the checkout into one, with its ``SHA256SUMS``, as a release's downloaded wheels are. A copy of ``tests/fixtures/lamp-fdm-motion`` is saved and built twice by the real ``build_version``
-over the host's kernel port, which also carries the build's ``mass_props`` and ``dynamics/hold`` requests. The builds
+over the host's kernel port, which also carries the build's ``mass_props`` and ``dynamics/hold`` requests, the
+low-end run of a failing case among them. The builds
 fetch OCP, cadquery, build123d and mujoco-core from the index, so these need the network and take minutes on a cold
 cache.
 """
@@ -107,14 +108,16 @@ def _held(done: BuildDone) -> dict[str, Any]:
 def test_the_lamp_s_head_at_full_reach_gets_a_measured_drift_from_mujoco_and_the_same_one_twice(
     lamp: tuple[Edge, Opened, str],
 ) -> None:
-    """The head pivot's declared 1.5 N m holds the head and REQ-004's 0.8 kg load level: the drift is measured, and
-    within REQ-008's 1 degree. A second build of the same version on the same host gives the same number, to the
-    bit."""
+    """The head pivot's declared 1.5 N m holds the head and REQ-004's 0.8 kg load level at the head's solid mass, and
+    the drift is measured within REQ-008's 1 degree. The head is printed with no infill stated, so that mass is only
+    an estimate, and the hold earns no pass: it is unknown with motion.mass_estimated, the drift kept as information.
+    A second build of the same version on the same host gives the same number, to the bit."""
     first = _held(_build(*lamp))
     second = _held(_build(*lamp))
 
     assert first["subject"] == SUBJECT
-    assert (first["status"], first.get("reason")) == ("pass", None), first
+    assert (first["status"], first.get("reason")) == ("unknown", "motion.mass_estimated"), first
+    assert "LMP-0004" in first["message"]
     assert first["measured"]["quantity"] == "drift"
     assert first["measured"]["unit"] == "deg"
     assert 0 <= first["measured"]["value"] < 1
@@ -125,7 +128,9 @@ def test_the_lamp_s_head_with_friction_below_its_load_s_torque_drifts_past_req_0
     lamp: tuple[Edge, Opened, str],
 ) -> None:
     """0.8 kg at 70 mm beyond the pivot alone is 0.55 N m, so a pivot of 0.3 N m lets the head fall: the masses and
-    the payload reach the run, and the drift fails REQ-008 measured."""
+    the payload reach the run, and the drift fails REQ-008 measured. The head's printed mass is only an estimate, so
+    the case also runs with the head at the low end of its mass, where the load alone still lets it fall, and the
+    failure stands."""
     edge, opened, _ = lamp
     assembly = opened.folder / "assembly.toml"
     text = assembly.read_text(encoding="utf-8")
@@ -142,3 +147,4 @@ def test_the_lamp_s_head_with_friction_below_its_load_s_torque_drifts_past_req_0
 
     assert (held["status"], held["measured"]["unit"]) == ("fail", "deg"), held
     assert held["measured"]["value"] > 1
+    assert "at the low end of the estimated mass of LMP-0004" in held["message"]

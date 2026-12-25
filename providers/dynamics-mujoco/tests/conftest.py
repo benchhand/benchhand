@@ -42,6 +42,23 @@ def kit(tmp_path: Path) -> Kit:
     )
 
 
+POINT = [0.0] * 6
+"""A point mass's inertia about its own centre."""
+
+
+def body(
+    occurrence: str, mass_g: float, centre_mm: list[float], inertia_g_mm2: list[float] = POINT
+) -> dict[str, Any]:
+    """A ``DynamicsBody`` at the identity placement: a point mass unless ``inertia_g_mm2`` says otherwise."""
+    return {
+        "occurrence": occurrence,
+        "placement": IDENTITY,
+        "mass_g": mass_g,
+        "centre_mm": centre_mm,
+        "inertia_g_mm2": list(inertia_g_mm2),
+    }
+
+
 def pendulum(
     *,
     mass_g: float = 1000.0,
@@ -52,7 +69,8 @@ def pendulum(
     **joint: Any,
 ) -> dict[str, Any]:
     """A ``DynamicsHoldInput`` of one hinge, ``j-001`` along y at the origin, held with ``friction_nm``: the arm
-    ``arm`` is a point of ``mass_g`` at ``arm_mm`` along x, so gravity's torque about the hinge is m g L."""
+    ``arm`` is a point of ``mass_g`` at ``arm_mm`` along x, so gravity's torque about the hinge is m g L and its
+    inertia about the hinge m L^2."""
     return {
         "case": "pendulum",
         "joints": [
@@ -74,10 +92,7 @@ def pendulum(
         "gravity_m_s2": [0, 0, -9.81],
         "duration_s": duration_s,
         "payloads": [],
-        "bodies": [
-            {"occurrence": "base", "placement": IDENTITY, "mass_g": 500.0, "centre_mm": [0, 0, -10]},
-            {"occurrence": "arm", "placement": IDENTITY, "mass_g": mass_g, "centre_mm": [arm_mm, 0, 0]},
-        ],
+        "bodies": [body("base", 500.0, [0, 0, -10]), body("arm", mass_g, [arm_mm, 0, 0])],
     }
 
 

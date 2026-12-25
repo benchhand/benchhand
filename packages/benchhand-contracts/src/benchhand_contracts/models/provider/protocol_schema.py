@@ -909,6 +909,10 @@ class KernelMassPropsInput(ContractModel):
     """
     Each part's density from its record's material; a part without one gets no mass
     """
+    inertia: bool | None = None
+    """
+    When true, each part with a density also gets its inertia tensor, `inertia_g_mm2`, for a dynamics scene (provider protocol 2.18.0). Absent or false, no part gets one
+    """
 
 
 class KernelInterferenceOccurrence(ContractModel):
@@ -1231,6 +1235,10 @@ class Part(ContractModel):
     Absent when the part has no density
     """
     centre_mm: Annotated[list[float], Field(max_length=3, min_length=3)]
+    inertia_g_mm2: Annotated[list[float] | None, Field(max_length=6, min_length=6)] = None
+    """
+    The inertia tensor about `centre_mm`, in the part's frame, in g mm^2, for a part with a density when the request asks for `inertia`: the entries `[xx, yy, zz, xy, xz, yz]` of OCCT's matrix of inertia, an off-diagonal one the negated product of inertia, times the density
+    """
 
 
 class Values2(ContractModel):
@@ -2684,7 +2692,7 @@ class DynamicsHoldResult(RootModel[HookResultBase]):
 
 class DynamicsBody(ContractModel):
     """
-    One part occurrence of the built scene: its world `placement` with every joint at `nominal`, a 4×4 row-major matrix in mm, and its mass in grams at `centre_mm`, in the occurrence's frame, as the kernel's `mass_props` gives them from the part's verified STEP and its material's density. A joint's `parent` and `child` each name one, and so does a payload's `occurrence`
+    One part occurrence of the built scene: its world `placement` with every joint at `nominal`, a 4×4 row-major matrix in mm, its mass in grams at `centre_mm`, in the occurrence's frame, and its inertia tensor about that centre, as the kernel's `mass_props` gives them from the part's verified STEP and its material's density. A joint's `parent` and `child` each name one, and so does a payload's `occurrence`
     """
 
     model_config = ConfigDict(
@@ -2700,6 +2708,10 @@ class DynamicsBody(ContractModel):
     placement: Annotated[list[float], Field(max_length=16, min_length=16)]
     mass_g: Annotated[float, Field(gt=0.0)]
     centre_mm: Annotated[list[float], Field(max_length=3, min_length=3)]
+    inertia_g_mm2: Annotated[list[float] | None, Field(max_length=6, min_length=6)] = None
+    """
+    The inertia tensor about `centre_mm`, in the occurrence's frame, in g mm^2: its entries `[xx, yy, zz, xy, xz, yz]`, an off-diagonal one the negated product of inertia, as the kernel's `mass_props` gives it. Optional in the schema only so that a body without it still validates: the core always sends it, and a provider refuses a body without it, since a body's own inertia sets how fast it turns (provider protocol 2.18.0)
+    """
 
 
 class DynamicsJoint(ContractModel):
@@ -3737,7 +3749,7 @@ class DynamicsHoldInput(ContractModel):
     payloads: Annotated[list[DynamicsPayload], Field(max_length=64)]
     bodies: Annotated[list[DynamicsBody] | None, Field(max_length=5000, min_length=1)] = None
     """
-    Every part occurrence of the built scene, with its mass (provider protocol 2.16.0, M6.9b). Optional in the schema only so that a 2.15.0 request still validates: the core always sends it, and a provider refuses a request without it, since it can't run a case without the masses
+    Every part occurrence of the built scene, with its mass and inertia (provider protocol 2.18.0, M6.9b). Optional in the schema only so that a 2.15.0 request still validates: the core always sends it, and a provider refuses a request without it, since it can't run a case without the masses
     """
 
 
