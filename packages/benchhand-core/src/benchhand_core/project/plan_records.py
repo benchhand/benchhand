@@ -11,10 +11,9 @@ bhn-gp6tx.2).
   (:mod:`~benchhand_core.project.slots`), shared, so ``benchhand recovered list`` reads both.
 - **The result**, ``store/result``: the blob that ``<P>/results/by-id/<wtid>/<op_id>`` names, created only, keyed
   by the worktree's id as drafts are, so no folder name can make two worktrees share a bucket (design-v8.7 §3;
-  ADR-0032). rc.8 created it under ``<P>/results/<name>/<op_id>``, ``<name>`` being ``main`` for the main worktree
-  and git's folder name of a linked one; a result found only there is still this worktree's reply
-  (:func:`result_ref`), unless that name is ``main`` and a linked worktree is also called ``main``, when nothing
-  shows whose it is and it is ``write.result_owner_unknown`` (:func:`read_result`).
+  ADR-0032). rc.8 created it under ``<P>/results/<name>/<op_id>``, ``<name>`` a worktree's folder name, which two
+  worktrees can share, so a result found only there is never taken for this worktree's reply: it is
+  ``write.result_owner_unknown``, kept, and the call isn't run again (:func:`read_result`).
 
 Every reader goes through the format dispatch rule first [C-40]: a record that declares a format this benchhand
 doesn't read gives ``store.format_unknown`` before anything else of it is read, and nothing changes. A record that
@@ -43,6 +42,7 @@ from benchhand_contracts.validation import violations
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.formats import dispatch
 from benchhand_core.project.refs import REF_ROOT, WorktreeState, create_ref
+from benchhand_core.project.retention import results_bucket
 from benchhand_core.project.slots import RECORD_INVALID
 from benchhand_core.project.store import Store
 
@@ -64,9 +64,6 @@ __all__ = [
 PLAN_TOO_LARGE = "write.plan_too_large"
 RESULT_OWNER_UNKNOWN = "write.result_owner_unknown"
 INTENT_FILE = "intent.json"
-
-_BY_ID = "by-id"  # the results of the worktree id layout; rc.8's are one segment shallower, so never under it
-_RC8_MAIN = "main"  # rc.8's name of the main worktree's results, which a linked worktree can also have
 
 _INTENT = "benchhand.intent/1"
 _RESULT = "benchhand.result/1"
@@ -206,57 +203,44 @@ def read_intent(site: PlanSite) -> tuple[pygit2.Oid, IntentRecord] | Finding | N
 
 
 def result_ref(site: PlanSite, op_id: str) -> str:
-    """This worktree's result of ``op_id``: ``<P>/results/by-id/<wtid>/<op_id>``, where every result is created;
-    or, when only it is there, the name rc.8 created it under, so a retry after an upgrade still gets its reply.
-    The two layouts never share a name: rc.8's has one segment less below ``results/``."""
-    keyed = f"{REF_ROOT}{site.project_id}/results/{_BY_ID}/{site.state.worktree_id}/{op_id}"
-    legacy = _rc8_ref(site, op_id)
-    references = site.store.repo.references
-    return legacy if references.get(keyed) is None and references.get(legacy) is not None else keyed
+    """``<P>/results/by-id/<wtid>/<op_id>``, this worktree's result of ``op_id``."""
+    return f"{results_bucket(site.project_id, site.state.worktree_id)}{op_id}"
 
 
-def _rc8_ref(site: PlanSite, op_id: str) -> str:
-    """``<P>/results/<name>/<op_id>``, the name rc.8 gave this worktree's result: ``<name>`` is ``main`` for the
-    main worktree, else the folder name git keeps the linked worktree under."""
-    store = site.store
-    name = _RC8_MAIN if store.git_dir == store.common_dir else store.git_dir.name
-    return f"{REF_ROOT}{site.project_id}/results/{name}/{op_id}"
+def _rc8_results(site: PlanSite, op_id: str) -> list[str]:
+    """The results of ``op_id`` that rc.8 stored, under ``<P>/results/<name>/<op_id>``, whatever ``<name>``: one
+    segment less below ``results/`` than the worktree id layout, so no name of one is a name of the other."""
+    prefix = f"{REF_ROOT}{site.project_id}/results/"
+    suffix = f"/{op_id}"
+    return sorted(
+        name
+        for name in site.store.repo.references
+        if name.startswith(prefix) and name.endswith(suffix) and "/" not in name[len(prefix) : -len(suffix)]
+    )
 
 
-def _owner_unknown(site: PlanSite, name: str, op_id: str) -> Finding | None:
-    """``write.result_owner_unknown`` when ``name`` is rc.8's result ``main/<op_id>`` and a linked worktree is
-    called ``main`` too: rc.8 stored both worktrees' results there, the first one's winning, so nothing shows that
-    it is this worktree's reply; None when it can only be this worktree's. A linked worktree ``main`` removed
-    before the upgrade leaves no trace, and its reply under an ``op_id`` the main worktree reuses reads as the main
-    worktree's."""
-    shared = f"{REF_ROOT}{site.project_id}/results/{_RC8_MAIN}/{op_id}"
-    if name != shared or not (site.store.common_dir / "worktrees" / _RC8_MAIN).exists():
-        return None
+def _owner_unknown(name: str, op_id: str) -> Finding:
     message = (
-        f"{name} is a reply an earlier benchhand stored under the name main, which this project's main worktree and "
-        "its linked worktree main shared, so nothing shows which worktree's reply it is; nothing was changed, and "
-        "a new call takes a new op_id"
+        f"{name} is a reply an earlier benchhand stored for op_id {op_id} under a worktree's folder name, which two "
+        "worktrees can share, so nothing shows which worktree's reply it is; it is kept, nothing was changed, and "
+        "nothing was written again: retry with a new op_id"
     )
     return Finding(code=RESULT_OWNER_UNKNOWN, severity=Severity.error, subject=name, message=message)
 
 
-def read_result(site: PlanSite, op_id: str, plan_id: str | None = None) -> ResultRecord | Finding | None:
-    """The stored result of ``op_id`` in this worktree (:func:`result_ref`), or None when there is none. One rc.8
-    stored where nothing shows whose it is gives ``write.result_owner_unknown`` (:func:`_owner_unknown`), unless
-    it records ``plan_id``, the id of a plan this worktree recorded, which only this worktree's run could have
-    written."""
+def read_result(site: PlanSite, op_id: str) -> ResultRecord | Finding | None:
+    """The stored result of ``op_id`` in this worktree (:func:`result_ref`), or None when there is none. When it
+    has none and rc.8 stored one of ``op_id`` under a folder name (:func:`_rc8_results`), nothing shows whose it
+    is: ``write.result_owner_unknown``, and that result is never returned, deleted or written again."""
     name = result_ref(site, op_id)
     reference = site.store.repo.references.get(name)
     if reference is None:
-        return None
+        legacy = _rc8_results(site, op_id)
+        return _owner_unknown(legacy[0], op_id) if legacy else None
     blob = site.store.repo.get(reference.target)
     if not isinstance(blob, pygit2.Blob) or blob.size > _RESULT_CAP:
         return _invalid(name, "it names no result blob")
-    parsed = _parse(name, blob.data, _RESULT, "result", ResultRecord)
-    unknown = _owner_unknown(site, name, op_id)
-    if unknown is None or (isinstance(parsed, ResultRecord) and parsed.plan_id == plan_id):
-        return parsed
-    return unknown
+    return _parse(name, blob.data, _RESULT, "result", ResultRecord)
 
 
 def result_too_large(result: ResultRecord) -> Finding | None:
@@ -301,13 +285,12 @@ def _bounded(result: ResultRecord) -> bytes:
 
 def write_result(site: PlanSite, result: ResultRecord) -> ResultRecord | Finding:
     """Create the result of ``result.op_id``, create-only, with B1 and B2, and return the stored one: when one is
-    there already, that one, rc.8's included (:func:`result_ref`). The blob stays within the cap
-    :func:`read_result` reads (:func:`_bounded`)."""
+    there already, that one. The blob stays within the cap :func:`read_result` reads (:func:`_bounded`)."""
     blob = site.store.repo.create_blob(_bounded(result))
     try:
         create_ref(site.store, result_ref(site, result.op_id), blob)
     except pygit2.AlreadyExistsError:
         pass
-    stored = read_result(site, result.op_id, result.plan_id)
+    stored = read_result(site, result.op_id)
     assert stored is not None  # the ref exists now, whoever created it
     return stored

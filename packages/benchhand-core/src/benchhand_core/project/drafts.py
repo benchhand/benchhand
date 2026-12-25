@@ -32,7 +32,8 @@ interrupted is settled first (M2.8).
 
 Each :func:`take_draft` that reaches the capture, whether it drafts or skips, then runs
 :func:`~benchhand_core.project.retention.prune_drafts` over its own worktree's bucket under the same lock; a root
-it can't read adds its ``gc.root_unreadable`` to the findings, and the pass prunes no more drafts.
+it can't read adds its ``gc.root_unreadable`` to the findings, and the pass prunes no more drafts. Then it runs
+:func:`~benchhand_core.project.retention.prune_results` over the worktree's results bucket.
 
 A named save's refusal drafts its capture through :func:`draft_captured`, under the locks and checks of the save."""
 
@@ -53,7 +54,7 @@ from benchhand_core.project.capture import Captured, capture
 from benchhand_core.project.open import ROOT_PATH, STALE_OPEN, Opened
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState, create_ref, update_ref
-from benchhand_core.project.retention import draft_refs, prune_drafts
+from benchhand_core.project.retention import draft_refs, prune_drafts, prune_results
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.store import Store, find_store, location_ref, read_location, read_worktree_id
 from benchhand_core.project.ulid import is_project_id, new_ulid
@@ -78,13 +79,15 @@ _SIGNATURE = ("benchhand", "benchhand@localhost")  # when the repository's confi
 class Drafted:
     """A draft taken, or skipped: ``draft`` is the new commit, or None when the source was H's; ``head`` is what
     ``<W>/head`` names now; ``findings`` are the capture's warnings and retention's ``gc.root_unreadable``;
-    ``pruned`` names the draft refs retention deleted; ``captured`` is the capture it was taken from, with each
-    file's permission bits."""
+    ``pruned`` names the draft refs retention deleted, and ``pruned_results`` the expired results it deleted
+    (:func:`~benchhand_core.project.retention.prune_results`); ``captured`` is the capture it was taken from, with
+    each file's permission bits."""
 
     draft: pygit2.Oid | None
     head: pygit2.Oid
     findings: tuple[Finding, ...] = ()
     pruned: tuple[str, ...] = ()
+    pruned_results: tuple[str, ...] = ()
     captured: Captured | None = None
 
 
@@ -115,8 +118,9 @@ def take_draft_held(held: Store, opened: Opened) -> Drafted | Finding:
     if isinstance(drafted, Finding):
         return drafted
     pruned = prune_drafts(store, opened.project_id, opened.worktree_id)
+    expired = prune_results(store, opened.project_id, opened.worktree_id)
     findings = (*settled, *drafted.findings, *(() if pruned.finding is None else (pruned.finding,)))
-    return replace(drafted, findings=findings, pruned=pruned.names)
+    return replace(drafted, findings=findings, pruned=pruned.names, pruned_results=expired)
 
 
 def _stale(opened: Opened, what: str) -> Finding:

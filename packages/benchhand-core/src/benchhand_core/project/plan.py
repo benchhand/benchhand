@@ -612,7 +612,7 @@ def _eligible(
     moves, or None when the replay may run."""
     if intent.project_path != site.project_path:
         return None, _elsewhere(site, intent)
-    stored = read_result(site, intent.op_id, intent.plan_id)
+    stored = read_result(site, intent.op_id)
     if isinstance(stored, Finding):
         return None, stored
     return stored, _refusal(site, intent, stored, direction)

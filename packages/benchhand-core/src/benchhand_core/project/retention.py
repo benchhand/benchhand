@@ -28,10 +28,20 @@ An eligible draft no root keeps is reclaimed. At most :data:`PRUNE_BATCH` are de
 each by matching delete; the rest wait for the next pass, so a backlog never holds the lock for long. The roots are
 read again right before each delete after the first, and a draft that a root found since keeps, such as a bookmark
 a user made during the pass, is skipped; a root that can't be read then stops the pass with the drafts deleted so
-far. A kill between deletes leaves a smaller backlog, which the next pass goes on with."""
+far. A kill between deletes leaves a smaller backlog, which the next pass goes on with.
+
+**Results** (design-v8.7 §9; bead bhn-g6blk). :func:`prune_results` deletes a result of the worktree's own bucket,
+``<P>/results/by-id/<wtid>/<op_id>``, once its ``op_id``'s ULID time is more than :data:`RESULT_MAX_AGE_DAYS` old,
+by matching delete, at most :data:`PRUNE_BATCH` a pass, oldest first. Only a result whose retry refuses an expired
+``op_id`` goes: a named save's (``save.result_expired``) and a restore's (``op.expired``). A decision write's, a flow
+move's or an exploration round's is kept, since its retry has no such refusal and would write again. Nothing goes
+while the worktree's ``<W>/intent`` or ``<W>/pending-save`` exists, whose replay or settlement reads its result.
+The results rc.8 stored under a worktree's folder name, ``<P>/results/<name>/<op_id>``, are never pruned: no
+worktree can tell which are its own, and each one is what refuses a retry of its ``op_id``."""
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,13 +56,28 @@ from benchhand_core.project.store import Store
 from benchhand_core.project.ulid import is_ulid, ulid_ms
 from benchhand_core.storage.inside import read_regular
 
-__all__ = ["DRAFT_LIMIT", "DRAFT_MAX_AGE_DAYS", "PRUNE_BATCH", "Pruned", "draft_refs", "prune_drafts"]
+__all__ = [
+    "DRAFT_LIMIT",
+    "DRAFT_MAX_AGE_DAYS",
+    "PRUNE_BATCH",
+    "RESULT_MAX_AGE_DAYS",
+    "Pruned",
+    "draft_refs",
+    "prune_drafts",
+    "prune_results",
+    "results_bucket",
+]
 
 DRAFT_LIMIT = 200
 DRAFT_MAX_AGE_DAYS = 14
 PRUNE_BATCH = 50
 """The most draft refs one pass deletes. Each delete of a packed ref rewrites and syncs ``packed-refs``."""
+RESULT_MAX_AGE_DAYS = 30
+"""Days a call's stored result is kept (design-v8.7 §9); a retry of an older ``op_id`` gets no reply."""
 ROOT_UNREADABLE = "gc.root_unreadable"
+# The (format, kind) of each result whose retry refuses an expired op_id, so retention may prune it.
+_EXPIRING = {("benchhand.save-result/1", "save"), ("benchhand.result/1", "restore")}
+_RESULT_READ_CAP = 64 * 1024  # bytes of a result blob read to learn its kind; a larger one is never pruned
 _DAY_MS = 86_400_000
 _SYMBOLIC_DEPTH = 5  # git's own limit on a chain of symbolic refs (refs.c, SYMREF_MAXDEPTH)
 _HEAD_CAP = 4096  # bytes of a worktree's HEAD file read; one holds a ref name or an object id
@@ -62,6 +87,54 @@ _SYMBOLIC_PREFIX = "ref: "
 def draft_refs(project_id: str, worktree_id: str) -> str:
     """``<P>/drafts/<wtid>/``: the bucket of refs that holds the drafts of the worktree ``worktree_id``."""
     return f"{REF_ROOT}{project_id}/drafts/{worktree_id}/"
+
+
+def results_bucket(project_id: str, worktree_id: str) -> str:
+    """``<P>/results/by-id/<wtid>/``: the bucket of refs that holds the results of the worktree ``worktree_id``,
+    one segment deeper than rc.8's ``<P>/results/<name>/``, so no name of one is a name of the other."""
+    return f"{REF_ROOT}{project_id}/results/by-id/{worktree_id}/"
+
+
+def prune_results(
+    store: Store, project_id: str, worktree_id: str, *, now_ms: int | None = None
+) -> tuple[str, ...]:
+    """Delete the results of the worktree ``worktree_id`` that retention reclaims (the module's **Results**), and
+    give their names, oldest first. The caller holds the project lock. ``now_ms`` is the time the age is measured
+    at, by default now."""
+    state = f"{REF_ROOT}{project_id}/wt/{worktree_id}/"
+    references = store.repo.references
+    if any(references.get(f"{state}{kind}") is not None for kind in ("intent", "pending-save")):
+        return ()
+    prefix = results_bucket(project_id, worktree_id)
+    oldest = (time.time_ns() // 1_000_000 if now_ms is None else now_ms) - RESULT_MAX_AGE_DAYS * _DAY_MS
+    aged = sorted(
+        (ulid_ms(name[len(prefix) :]), name, reference.target)
+        for name, reference in _bucket(store, prefix)
+        if ulid_ms(name[len(prefix) :]) < oldest
+    )
+    deleted: list[str] = []
+    for _, name, target in aged:
+        if len(deleted) == PRUNE_BATCH:
+            break
+        if isinstance(target, pygit2.Oid) and _expiring(store.repo, target) and _deleted(store, name, target):
+            deleted.append(name)
+    return tuple(deleted)
+
+
+def _expiring(repo: pygit2.Repository, target: pygit2.Oid) -> bool:
+    """Whether the blob ``target`` is a result whose retry refuses an expired ``op_id``; one that can't be read
+    never is."""
+    try:
+        kind, size = repo.odb.read_header(target)
+    except (KeyError, pygit2.GitError):
+        return False
+    if kind != pygit2.enums.ObjectType.BLOB or size > _RESULT_READ_CAP:
+        return False
+    try:
+        record = json.loads(repo[target].peel(pygit2.Blob).data)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(record, dict) and (record.get("format"), record.get("kind")) in _EXPIRING
 
 
 @dataclass(frozen=True)

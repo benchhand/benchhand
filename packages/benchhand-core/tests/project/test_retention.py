@@ -11,6 +11,7 @@ and its ULID holds a time before the real draft's, so it sorts before it."""
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from collections.abc import Iterator
@@ -23,7 +24,15 @@ from benchhand_core.project import drafts, retention
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.refs import WorktreeState
-from benchhand_core.project.retention import DRAFT_LIMIT, PRUNE_BATCH, Pruned, prune_drafts
+from benchhand_core.project.retention import (
+    DRAFT_LIMIT,
+    PRUNE_BATCH,
+    RESULT_MAX_AGE_DAYS,
+    Pruned,
+    prune_drafts,
+    prune_results,
+    results_bucket,
+)
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid, ulid_ms
 from benchhand_core.storage.lock import hold_store_lock
@@ -391,3 +400,55 @@ def test_a_draft_while_an_intent_exists_writes_nothing(tmp_path: Path) -> None:
 
     assert isinstance(refused, Finding) and refused.code == "write.interrupted", refused
     assert refs(fixture.folder) == before
+
+
+def _stored(store: Store, name: str, record_format: str, kind: str) -> str:
+    """A result ref ``name`` naming a blob of ``record_format`` and ``kind``: the fields retention reads."""
+    data = json.dumps({"format": record_format, "kind": kind}).encode()
+    store.repo.references.create(name, store.repo.create_blob(data))
+    return name
+
+
+def test_a_save_s_and_a_restore_s_result_past_30_days_are_pruned_and_every_other_is_kept(
+    tmp_path: Path,
+) -> None:
+    """A draft prunes the worktree's results whose ``op_id`` is past 30 days and whose retry refuses an expired
+    ``op_id``; a decision's, a flow move's or an exploration's is kept, so is a younger one, and so is every result
+    rc.8 stored under a folder name."""
+    opened, store = _project(tmp_path)
+    bucket = results_bucket(opened.project_id, opened.worktree_id)
+    old = _now_ms() - RESULT_MAX_AGE_DAYS * _DAY_MS - 60_000
+    expired = [
+        _stored(store, f"{bucket}{_ulid_at(old)}", "benchhand.save-result/1", "save"),
+        _stored(store, f"{bucket}{_ulid_at(old + 1)}", "benchhand.result/1", "restore"),
+    ]
+    rc8 = f"refs/benchhand/{opened.project_id}/results/main/{_ulid_at(old)}"
+    kept = [
+        *(
+            _stored(store, f"{bucket}{_ulid_at(old)}", "benchhand.result/1", k)
+            for k in ("decision", "flow", "exploration")
+        ),
+        _stored(store, f"{bucket}{new_ulid()}", "benchhand.result/1", "restore"),
+        _stored(store, rc8, "benchhand.result/1", "restore"),
+    ]
+
+    drafted = _drafted(opened)
+
+    assert drafted.pruned_results == tuple(expired)
+    results = f"refs/benchhand/{opened.project_id}/results/"
+    assert _in(store, results) == sorted(kept)
+
+
+def test_no_result_is_pruned_while_an_intent_exists(tmp_path: Path) -> None:
+    fixture = two_paths(tmp_path)
+    killed_at(fixture, "intent.created")
+    site = site_at(fixture.folder)
+    bucket = results_bucket(site.project_id, site.state.worktree_id)
+    old = _now_ms() - RESULT_MAX_AGE_DAYS * _DAY_MS - 60_000
+    name = _stored(site.store, f"{bucket}{_ulid_at(old)}", "benchhand.result/1", "restore")
+
+    with hold_store_lock(site.store.common_dir, site.project_id):
+        pruned = prune_results(site.store, site.project_id, site.state.worktree_id)
+
+    assert pruned == ()
+    assert site.store.repo.references.get(name) is not None

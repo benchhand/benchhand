@@ -150,31 +150,60 @@ def test_a_retry_with_the_same_op_id_returns_the_first_reply_and_takes_no_second
     assert [name for name in project.decisions() if name.startswith("DR-005")] == []
 
 
-def test_a_retry_after_an_upgrade_from_rc8_returns_the_reply_rc8_stored_and_takes_no_second_number(
-    project: Project,
-) -> None:
-    """rc.8 kept the reply under the main worktree's name, ``main``: the retry after the upgrade still finds it."""
+def _refused_as_unknown(reply: dict[str, Any]) -> bool:
+    return (
+        reply["status"] == "refused"
+        and codes(reply) == ["write.result_owner_unknown"]
+        and not reply.get("payload")
+    )
+
+
+def test_a_retry_after_an_upgrade_from_rc8_is_refused_and_takes_no_second_number(project: Project) -> None:
+    """rc.8 kept the reply under a worktree's folder name, which never shows whose it is: the retry after the
+    upgrade is ``write.result_owner_unknown``, names the ``op_id``, writes nothing, and the reply stays."""
     op_id = new_ulid()
     first = project.write(op_id, title="Hinge pin")
     as_rc8(project.folder, op_id)
+    files, refs = files_of(project.folder), listed_refs(project.folder)
 
     again = project.write(op_id, title="Hinge pin")
 
     assert first["payload"]["decision"] == "DR-001"
-    assert again["payload"] == first["payload"]
-    assert project.decisions() == ["DR-001-hinge-pin.md"]
+    assert _refused_as_unknown(again), again
+    assert op_id in again["findings"][0]["message"] and "new op_id" in again["findings"][0]["message"]
+    assert (files_of(project.folder), listed_refs(project.folder)) == (files, refs)
+
+
+def test_a_reply_rc8_kept_for_a_removed_linked_worktree_main_is_refused_in_the_main_worktree(
+    run: tuple[Inputs, Any], project: Project
+) -> None:
+    """The review's case: a linked worktree called ``main`` wrote under rc.8, then ``git worktree remove`` deleted
+    it, which leaves its reply under ``main``. The main worktree's call with that ``op_id`` gets no success and no
+    decision."""
+    linked, worktrees = _linked(run, project, "main")
+    op_id = new_ulid()
+    written = worktrees.write(linked, op_id, "Pins with a shoulder")
+    git(linked.folder, "add", "-A")
+    git(linked.folder, "commit", "-q", "-m", "decision")
+    assert as_rc8(linked.folder, op_id).endswith(f"/results/main/{op_id}")
+    git(project.folder, "worktree", "remove", str(linked.folder))
+
+    refused = worktrees.write(project, op_id, "Pins with a shoulder")
+
+    assert written["payload"]["decision"] == "DR-001"
+    assert _refused_as_unknown(refused), refused
+    assert project.decisions() == []
 
 
 def test_after_an_upgrade_a_linked_worktree_rc8_named_after_the_main_worktrees_id_never_answers_its_retry(
     run: tuple[Inputs, Any], project: Project
 ) -> None:
     """rc.8 kept the linked worktree's reply under its folder name, here the main worktree's id, which never reads
-    as the main worktree's results: the main worktree's retry gets its own reply, and the linked one's its own."""
+    as the main worktree's result: the main worktree's retry gets its own reply, and the linked one's is refused."""
     worktree_id = site_at(project.folder).state.worktree_id
     linked, worktrees = _linked(run, project, worktree_id)
     op_id = new_ulid()
     first = worktrees.write(project, op_id, "Hinge pin")
-    as_rc8(project.folder, op_id)
     other = worktrees.write(linked, op_id, "Pins with a shoulder")
     assert as_rc8(linked.folder, op_id).endswith(f"/results/{worktree_id}/{op_id}")
 
@@ -182,16 +211,16 @@ def test_after_an_upgrade_a_linked_worktree_rc8_named_after_the_main_worktrees_i
     linked_again = worktrees.write(linked, op_id, "Pins with a shoulder")
 
     assert (first["status"], other["status"]) == ("ok", "ok")
-    assert first["payload"]["path"] != other["payload"]["path"]
-    assert (again["payload"], linked_again["payload"]) == (first["payload"], other["payload"])
+    assert again["payload"] == first["payload"]
+    assert _refused_as_unknown(linked_again), linked_again
+    assert linked.decisions() == ["DR-001-pins-with-a-shoulder.md"]
 
 
 def test_after_an_upgrade_a_reply_rc8_kept_under_main_beside_a_linked_worktree_main_is_refused_in_both(
     run: tuple[Inputs, Any], project: Project
 ) -> None:
-    """rc.8 kept the replies of the main worktree and of a linked worktree called ``main`` under one name, so
-    nothing shows whose a reply there is: a retry of its ``op_id`` in either is ``write.result_owner_unknown``, and
-    neither writes a decision."""
+    """rc.8 kept the replies of the main worktree and of a linked worktree called ``main`` under one name: a retry
+    of its ``op_id`` in either is ``write.result_owner_unknown``, and neither writes a decision."""
     linked, worktrees = _linked(run, project, "main")
     op_id = new_ulid()
     first = worktrees.write(project, op_id, "Hinge pin")
@@ -200,9 +229,7 @@ def test_after_an_upgrade_a_reply_rc8_kept_under_main_beside_a_linked_worktree_m
     refused = [worktrees.write(folder, op_id, "Hinge pin") for folder in (project, linked)]
 
     assert first["payload"]["decision"] == "DR-001"
-    assert [(reply["status"], codes(reply)) for reply in refused] == [
-        ("refused", ["write.result_owner_unknown"])
-    ] * 2
+    assert all(_refused_as_unknown(reply) for reply in refused), refused
     assert (project.decisions(), linked.decisions()) == (["DR-001-hinge-pin.md"], [])
 
 

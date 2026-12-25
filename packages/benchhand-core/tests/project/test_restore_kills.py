@@ -120,44 +120,29 @@ def test_c18_killed_after_the_result_abort_is_refused_resume_finishes_and_a_retr
     assert checkout(project.world.root) == before
 
 
-def test_c18_killed_by_rc8_after_the_result_abort_after_the_upgrade_is_refused_and_resume_finishes(
-    project: Restorable,
+@pytest.mark.parametrize("linked_main", [False, True], ids=["alone", "beside-a-linked-main"])
+def test_c18_killed_by_rc8_after_the_result_every_replay_and_retry_after_the_upgrade_is_refused(
+    project: Restorable, linked_main: bool
 ) -> None:
-    """rc.8 kept the result under the main worktree's name, ``main``: after the upgrade the replay still finds it,
-    so ``--abort`` is ``write.result_recorded`` and touches nothing, and ``--resume`` finishes the restore."""
-    op_id = killed_at(project, "result.created")
-    as_rc8(project.folder, op_id)
-    unchanged = snapshot(project.world.root)
-
-    refused = replay(site_at(project.folder), ABORT)
-    assert codes(refused) == [("write.result_recorded", None)]
-    assert snapshot(project.world.root) == unchanged
-
-    _finished(replay(site_at(project.folder), RESUME))
-    retried = _finished(project.restore(op_id))
-    assert (retried.to, files(project.folder), head(project.folder)) == (project.t, _TARGET, project.t)
-
-
-def test_killed_by_rc8_after_the_result_beside_a_linked_worktree_main_the_replay_credits_its_own_plans_reply(
-    project: Restorable,
-) -> None:
-    """rc.8 kept the results of the main worktree and of a linked worktree called ``main`` under one name; the
-    plan id the result records shows it is the interrupted plan's, so ``--abort`` is still refused and ``--resume``
-    finishes. A retry, which names no plan, is ``write.result_owner_unknown`` and moves nothing."""
+    """rc.8 kept the result under the worktree's folder name, ``main``, which a linked worktree can share, so
+    nothing shows it is this plan's: ``--abort``, ``--resume`` and a retry are each ``write.result_owner_unknown``.
+    Nothing moves, the intent and the result stay, and no resume runs whose reply a lost response would leave the
+    ``op_id`` unable to give (the review's shared-bucket case)."""
     op_id = killed_at(project, "result.created")
     root = project.world.root
-    git(root, "worktree", "add", "-q", "--detach", str(root.parent / "linked" / "main"))
-    as_rc8(project.folder, op_id)
+    if linked_main:
+        git(root, "worktree", "add", "-q", "--detach", str(root.parent / "linked" / "main"))
+    legacy = as_rc8(project.folder, op_id)
     unchanged = snapshot(root)
 
-    refused = replay(site_at(project.folder), ABORT)
-    assert codes(refused) == [("write.result_recorded", None)]
-    assert snapshot(root) == unchanged
-
-    _finished(replay(site_at(project.folder), RESUME))
+    outcomes = [replay(site_at(project.folder), ABORT), replay(site_at(project.folder), RESUME)]
     retried = project.restore(op_id)
+
+    assert [codes(outcome) for outcome in outcomes] == [[("write.result_owner_unknown", None)]] * 2
     assert isinstance(retried, Finding) and retried.code == "write.result_owner_unknown", retried
-    assert (files(project.folder), head(project.folder)) == (_TARGET, project.t)
+    assert op_id in retried.message and legacy == retried.subject
+    assert snapshot(root) == unchanged
+    assert intent_exists(project.folder)
 
 
 def test_c18_killed_after_the_result_a_retry_before_the_replay_is_interrupted_and_moves_nothing(

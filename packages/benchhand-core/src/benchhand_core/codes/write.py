@@ -31,6 +31,6 @@ CODES: Mapping[str, str] = {
     "write.plan_too_large": "a write plan's intent would be larger than benchhand reads back, so it wasn't started, and nothing moved",
     "write.record_invalid": "benchhand's record of a write, a plan.json, an intent, a stored reply or a slot record, can't be read or breaks its shape, so nothing was changed",
     "write.recovered": "an editor wrote through a file it held open while benchhand replaced it, or a folder was put at the path meanwhile, and what benchhand moved aside is kept in a slot under .benchhand/recovered/",
-    "write.result_owner_unknown": "a stored reply of the op_id is one an earlier benchhand kept under the name main, which the main worktree and a linked worktree called main shared, so nothing shows which worktree's reply it is, and nothing was changed; a new call takes a new op_id",
+    "write.result_owner_unknown": "the only stored reply of the op_id is one an earlier benchhand kept under a worktree's folder name, which two worktrees can share, so nothing shows which worktree's reply it is; it is kept, nothing was changed or written again, and a retry takes a new op_id",
     "write.result_recorded": "the interrupted plan already stored its reply, so it is only finished by benchhand replay in that reply's direction, and a replay in the other changes nothing",
 }
