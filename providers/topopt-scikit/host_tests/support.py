@@ -26,6 +26,8 @@ from benchhand_core.topopt import BuildSource
 RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
 CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
 PRODUCER = "kernel-build123d"
+MATERIALS = '[petg]\nname = "PETG"\ndensity_g_cm3 = 1.27\n\n[petg.mechanical]\ne_mpa = 2000\nnu = 0.35\n'
+"""PETG with the elastic data the run takes from the saved version: 2000 MPa and 0.35."""
 PART_FILE = 'title = "Block"\nsupply = "make"\nmaterial = "petg"\nprocess = "fdm"\nmodel = "model.py"\n'
 
 
@@ -101,7 +103,7 @@ def hand_built(project: Path, pn: str, files: tuple[bytes, bytes], load_cases: s
 def _saved(project: Path, pn: str, load_cases: str) -> str:
     """The version commit of a save of ``project`` with the made part ``pn``, printed in PETG. The project's
     ``benchhand.toml`` is left as the edge read it, so its providers stay the ones discovery found."""
-    (project / "materials.toml").write_text('[petg]\nname = "PETG"\ndensity_g_cm3 = 1.27\n', encoding="utf-8")
+    (project / "materials.toml").write_text(MATERIALS, encoding="utf-8")
     part = project / "parts" / pn
     part.mkdir(parents=True)
     (part / "part.toml").write_text(PART_FILE + load_cases, encoding="utf-8")

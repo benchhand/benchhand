@@ -144,12 +144,12 @@ def run_topopt(
         stopped = Stopped.write_failed(f"the run folder's name {run[:64]!r} isn't a ULID")
         return TopoptOutcome(finding=stopped.finding)
     hooks = _Hooks(host, report, cancelled)
-    plan = plan_groups(request.cases, request.keep)
     folder = Path(tempfile.mkdtemp(prefix="topopt-", dir=work))
     try:
         source = stage_source(host.project_root, request.source, folder / "source", request.cases)
+        plan = plan_groups(source.cases, request.keep)
         mesh = _mesh(hooks, (request, source), plan, folder)
-        output, field = _density(hooks, request, plan, mesh, folder)
+        output, field = _density(hooks, (request, source), plan, mesh, folder)
         record = build_record(request, (source, plan, mesh), output, field)
         published = publish(host.project_root, run, (field.data, record_bytes(record)))
     except Stopped as stopped:
@@ -182,9 +182,11 @@ def _mesh(
 
 
 def _density(
-    hooks: _Hooks, request: TopoptRequest, plan: GroupPlan, mesh: CoreMesh, folder: Path
+    hooks: _Hooks, asked: tuple[TopoptRequest, StagedSource], plan: GroupPlan, mesh: CoreMesh, folder: Path
 ) -> tuple[SolverDensityOutput, FieldFile]:
-    """The run on the core's copy of ``mesh``: the provider's output and the field the core read, each checked."""
+    """The run on the core's copy of ``mesh``, with the saved part's material: the provider's output and the field
+    the core read, each checked."""
+    request, source = asked
     out = folder / "density"
     out.mkdir()
     name = FIELD_NAME
@@ -192,7 +194,7 @@ def _density(
         "mesh": str(mesh.mesh),
         "meshSha256": mesh.mesh_sha256,
         "groupMap": str(mesh.group_map),
-        "material": request.material.model_dump(mode="json", by_alias=True),
+        "material": source.material.model_dump(mode="json", by_alias=True),
         "cases": list(plan.cases),
         "keep": list(plan.keep),
         "volumeFraction": request.volume_fraction,

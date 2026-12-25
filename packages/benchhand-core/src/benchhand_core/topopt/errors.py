@@ -26,8 +26,13 @@ class Stopped(Exception):
 
     @classmethod
     def source_invalid(cls, message: str) -> Stopped:
-        """A built part whose features document isn't the part's alone."""
+        """A built part whose features document isn't the part's alone, or a case the saved part doesn't hold."""
         return cls(error("topopt.source_invalid", SUBJECT, message, subject=SUBJECT))
+
+    @classmethod
+    def material_missing(cls, message: str) -> Stopped:
+        """A saved part whose material states no elastic data the density run accepts."""
+        return cls(error("topopt.material_missing", SUBJECT, message, subject=SUBJECT))
 
     @classmethod
     def mesh_invalid(cls, message: str) -> Stopped:

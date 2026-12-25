@@ -31,8 +31,6 @@ import pytest
 from api.host_support import call_report
 from api.test_provider_discovery import listed, write_manifest
 from benchhand_contracts import violations
-from benchhand_contracts.models.project.part_schema import LoadCase
-from benchhand_contracts.models.provider.protocol_schema import SolverElasticMaterial
 from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.project.ulid import new_ulid
@@ -47,9 +45,8 @@ PART = "BRK-0001"
 MESH_SHA256 = hashlib.sha256(MESH).hexdigest()
 FIELD = vtu([1.0, 1.0, 0.25, 0.0])
 SCHEMA = "https://benchhand.dev/contracts/solver/topopt.schema.json"
-TIP = {"id": "tip", "fixed": ["fixed_end"], "forces": [{"feature": "load_strip", "n": [0, -100, 0]}]}
-TIP_B = {**TIP, "forces": [{"feature": "load_strip", "n": [0, -200, 0]}]}
-"""The ``tip`` case of version B: the same id, features and support as A's, at twice the force."""
+MECHANICAL = "\n[petg.mechanical]\ne_mpa = 2000\nnu = 0.35\n"
+"""The elastic data of the bracket's PETG, which a run takes from the saved version's ``materials.toml``."""
 
 
 def load_case(newtons: int) -> str:
@@ -74,9 +71,10 @@ def features_of(pn: str) -> bytes:
 
 @dataclass(frozen=True)
 class Built:
-    """The saved bracket, built: its two versions' commits, ``A``, whose ``tip`` case is -100 N, and ``B``, whose
-    ``tip`` case is -200 N with the same features, and the build jobs of ``A``, ``good`` and ``foreign``, whose
-    kernel wrote a features document of another part for the bracket."""
+    """The saved bracket, built: its three versions' commits, ``A``, whose ``tip`` case is -100 N, ``B``, whose
+    ``tip`` case is -200 N with the same features, and ``C``, whose PETG has no elastic data, and the build jobs of
+    ``A``, ``good`` and ``foreign``, whose kernel wrote a features document of another part for the bracket, and of
+    ``C``, ``bare``."""
 
     world: World
     commits: dict[str, str]
@@ -92,13 +90,12 @@ class Built:
 
 def bracket(tmp_path: Path) -> World:
     """The one-part bracket project of ``save_support``, its part numbered ``BRK-0001`` and given the ``tip`` case
-    at -100 N, saved and committed."""
+    at -100 N and its PETG the elastic data ``MECHANICAL``, saved and committed."""
     source = tmp_path / "source"
+    extra = {"part.toml": load_case(-100), "materials.toml": MECHANICAL}
     for path, text in BRACKET.items():
         (source / path.replace("P-0001", PART)).parent.mkdir(parents=True, exist_ok=True)
-        (source / path.replace("P-0001", PART)).write_text(
-            text + (load_case(-100) if path.endswith("part.toml") else "")
-        )
+        (source / path.replace("P-0001", PART)).write_text(text + extra.get(Path(path).name, ""))
     (tmp_path / "world").mkdir()
     return world(tmp_path / "world", source=source)
 
@@ -119,10 +116,14 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> Built:
     part.write_text(part.read_text().replace(load_case(-100), load_case(-200)))
     second = saved(found.save("the bracket, revised"))
     assert second.version_commit != first.version_commit
+    materials = found.folder / "materials.toml"
+    materials.write_text(materials.read_text().replace(MECHANICAL, ""))
+    third = saved(found.save("the bracket, with no elastic data"))
+    bare = _build(found, third.version, FakeKernel(features=features_of))
     return Built(
         found,
-        {"A": str(first.version_commit), "B": str(second.version_commit)},
-        {"good": good.job_id, "foreign": foreign.job_id},
+        {"A": str(first.version_commit), "B": str(second.version_commit), "C": str(third.version_commit)},
+        {"good": good.job_id, "foreign": foreign.job_id, "bare": bare.job_id},
     )
 
 
@@ -145,8 +146,7 @@ class Run:
     def request(self, **fields: Any) -> TopoptRequest:
         asked = {
             "source": self.built.source(),
-            "material": SolverElasticMaterial.model_validate({"eMpa": 2000, "nu": 0.35}),
-            "cases": [LoadCase.model_validate(TIP)],
+            "cases": ["tip"],
             "keep": ["top_pad"],
             "size_mm": 5.0,
             "volume_fraction": 0.4,
@@ -321,37 +321,53 @@ def test_a_build_that_isnt_the_requested_version_s_or_part_s_stops_before_solver
     assert _runs(built) == before
 
 
-def test_a_load_case_of_another_version_is_refused_before_solver_mesh_and_the_saved_case_is_recorded(
+def test_a_run_takes_its_load_case_and_material_from_the_built_version_never_the_caller(
     make: Any, built: Built
 ) -> None:
-    """P0 regression: B keeps A's ``tip`` id and features at -200 N. B's case with A's valid build stops before
-    ``solver/mesh`` with ``topopt.source_invalid`` and publishes nothing; A's own case runs and records -100 N."""
+    """P0 regression: B keeps A's ``tip`` id and features at -200 N, and the working tree's PETG has lost its elastic
+    data since. A run on A's build names the case only by its id, so it records A's -100 N and A's material."""
     run: Run = make()
-    before = _runs(built)
 
-    refused = run.run(cases=[LoadCase.model_validate(TIP_B)])
+    kept = run.run(cases=["tip"])
 
-    assert refused.record is None and refused.finding is not None
-    assert refused.finding.code == "topopt.source_invalid"
-    assert "isn't the one parts/BRK-0001/part.toml at the version commit" in refused.finding.message
-    assert "-100.0" in refused.finding.message and "-200.0" in refused.finding.message
-    assert run.log() == []
-    assert _runs(built) == before
-    kept = run.run()
     assert kept.record is not None, kept.finding
-    assert kept.record.model_dump(mode="json", by_alias=True)["cases"] == [
+    document = kept.record.model_dump(mode="json", by_alias=True)
+    assert document["cases"] == [
         {"id": "tip", "held": [1], "loads": [{"group": 2, "forceN": [0.0, -100.0, 0.0]}]}
     ]
+    assert document["material"] == {"eMpa": 2000.0, "nu": 0.35}
+
+
+def test_no_case_id_runs_every_load_case_of_the_saved_part(make: Any) -> None:
+    outcome = make().run(cases=[])
+
+    assert outcome.record is not None, outcome.finding
+    assert [each.id for each in outcome.record.cases] == ["tip"]
 
 
 def test_a_load_case_the_saved_part_doesnt_hold_is_refused_before_solver_mesh(make: Any) -> None:
     run: Run = make()
 
-    outcome = run.run(cases=[LoadCase.model_validate({**TIP, "id": "side"})])
+    outcome = run.run(cases=["side"])
 
     assert outcome.finding is not None and outcome.finding.code == "topopt.source_invalid"
     assert "isn't one of the [[load_case]] tables" in outcome.finding.message
     assert run.log() == []
+
+
+def test_a_version_whose_material_has_no_elastic_data_is_refused_before_solver_mesh(
+    make: Any, built: Built
+) -> None:
+    run: Run = make()
+    before = _runs(built)
+
+    outcome = run.run(source=built.source(job="bare", commit="C"))
+
+    assert outcome.record is None and outcome.finding is not None
+    assert outcome.finding.code == "topopt.material_missing"
+    assert "states no e_mpa and nu under [petg.mechanical]" in outcome.finding.message
+    assert run.log() == []
+    assert _runs(built) == before
 
 
 def test_a_job_id_that_is_a_path_is_refused_before_any_folder_is_opened(make: Any, built: Built) -> None:

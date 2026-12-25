@@ -132,11 +132,13 @@ class BuiltFile:
 @dataclass(frozen=True)
 class BuiltPart:
     """A built part's ``step`` and ``features`` document, as :func:`copy_built_part` copied them, and the text of
-    its ``part.toml`` at the build's version commit, ``part_file``."""
+    its ``part.toml`` at the build's version commit, ``part_file``, and of the project's ``materials.toml`` there,
+    ``materials_file``, None when the version holds none."""
 
     step: BuiltFile
     features: BuiltFile
     part_file: str
+    materials_file: str | None = None
 
 
 @dataclass(frozen=True)
@@ -213,6 +215,7 @@ def copy_built_part(
                 _copy_row(held.folder, step, into / "part.step", caps[0]),
                 _copy_row(held.folder, features, into / "features.json", caps[1]),
                 _part_text(version.tree, pn),
+                _materials_text(version.tree),
             )
         finally:
             os.close(held.folder)
@@ -470,6 +473,21 @@ def _part_text(tree: pygit2.Tree, pn: str) -> str:
         return entry.data.decode()
     except (KeyError, UnicodeDecodeError):
         raise _Missing(f"the version commit's {path} can't be read") from None
+
+
+def _materials_text(tree: pygit2.Tree) -> str | None:
+    """The text of the version commit's ``materials.toml``, read bounded, or None when it holds none; ``_Missing``
+    when it can't be read."""
+    try:
+        entry = tree["materials.toml"]
+    except KeyError:
+        return None
+    try:
+        if not isinstance(entry, pygit2.Blob) or entry.size > DOCUMENT_MAX_BYTES:
+            raise KeyError("materials.toml")
+        return entry.data.decode()
+    except (KeyError, UnicodeDecodeError):
+        raise _Missing("the version commit's materials.toml can't be read") from None
 
 
 def _check_published(
