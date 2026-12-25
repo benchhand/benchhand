@@ -70,11 +70,33 @@ A folder without a valid record is not an install. A record whose executable res
 
 Order and selection (FR-005, FR-006, FR-042):
 
-1. When `FREECADCMD` is set, it is the only candidate. An unusable or unsupported one is `Refused`.
-2. Otherwise the places are tried in order: managed (newest version first), PATH (`freecadcmd`, then `FreeCADCmd`), the macOS bundle, the AppImage location. The first supported or deprecated candidate is `Selected`.
+1. When `FREECADCMD` is set, it is the only candidate. One that is missing, isn't executable or can't be started is `Refused` with `freecad.unusable_override`. A runnable one that isn't `supported` or `deprecated` is `Refused` unless `--allow-unsupported` is given and it is unlisted (below). Nothing falls back to another place (FR-006).
+2. Otherwise the places are tried in order (FR-005):
+   - managed: each install under the managed root with a valid record, at its `freecadcmd`, newest version first and then by folder name;
+   - PATH: `freecadcmd`, then `FreeCADCmd`;
+   - the macOS bundle, on macOS only: `FreeCAD.app/Contents/Resources/bin/freecadcmd` under `~/Applications`, then `/Applications`;
+   - the user AppImage location: `~/.local/bin/freecadcmd`, the link a manual AppImage install makes.
+
+   The first supported or deprecated candidate is `Selected`.
 3. With no such candidate, the first one found is `Refused`. With none, the result is `Absent`.
 
-With `--allow-unsupported`, an unlisted, unreadable or `candidate` version is `Selected` with status `unlisted`, and every result it gives is UNKNOWN (FR-009). `find()` hands the status on with the executable, and spec 010's host downgrades every result of an `unlisted` process to UNKNOWN, treating a missing or unknown status as `unlisted` (FR-052, `bhn-dfpt`). A `removed` one stays `Refused`.
+With `--allow-unsupported`, an unlisted, unreadable or `candidate` version is `Selected` with status `unlisted`, and every result it gives is UNKNOWN (FR-009). `find()` hands the status on with the executable, and spec 010's host downgrades every result of an `unlisted` process to UNKNOWN, treating a missing or unknown status as `unlisted` (FR-052, `bhn-dfpt`). A `removed` one stays `Refused`, and so does a file that is missing, isn't executable or can't be started.
+
+Tie-break: with several unsupported candidates and `--allow-unsupported`, the first `unlisted` candidate in the order of step 2 is `Selected`. A `removed` candidate and one that can't be started are skipped; when only those remain, the first one found is `Refused`. Without the option, the first one found is `Refused` (FR-042).
+
+The same rules as a table (spec.md, the lookup table):
+
+| Situation | Without `--allow-unsupported` | With `--allow-unsupported` |
+| --- | --- | --- |
+| `FREECADCMD` missing, not executable or can't be started | `Refused`, no fallback | `Refused`, no fallback |
+| `FREECADCMD` runnable, `supported` or `deprecated` | `Selected` | `Selected` |
+| `FREECADCMD` runnable, unlisted, `candidate` or no version | `Refused`, no fallback | `Selected` as `unlisted`, no fallback |
+| `FREECADCMD` runnable, `removed` | `Refused`, no fallback | `Refused`, no fallback |
+| unset, a `supported` or `deprecated` candidate | the first in order is `Selected` | the same |
+| unset, only unsupported candidates | the first found is `Refused` | the first `unlisted` is `Selected`, else the first found is `Refused` |
+| unset, nothing found | `Absent`, fix `benchhand setup` | the same |
+
+The three platform names of FR-004 are the supported platform set, not assets that every entry must have. An entry lists one platform or more, and where no entry lists the machine's platform, setup offers no download and the doctor's fix is the manual install of a supported FreeCAD.
 
 ## Download step (*in-process*)
 
@@ -151,7 +173,7 @@ written → running → result seen → its own group reaped → scratch removed
 
 ## Qualification evidence (CI record, research R10)
 
-One record per platform and run: the platform, the result, the run's URL and the key of FR-049. The key holds the FreeCAD archive's SHA-256, the host runtime's CI digest over `inputs.toml` (FR-055), the lock's SHA-256 and the suite revision. The record is a CI artifact that only the gate job reads, so it stays outside `contracts/`, as the plan's ADR-0017 exception records.
+One record per platform and qualification key, from each run: the version, the platform, the result, the run's URL and the key of FR-049. Each record has a file of its own, named by the version and the platform, so two supported versions on one platform each satisfy the gate with a record of their own. The key holds the FreeCAD archive's SHA-256, the host runtime's CI digest over `inputs.toml` (FR-055), the lock's SHA-256 and the suite revision. The record is a CI artifact that only the gate job reads, so it stays outside `contracts/`, as the plan's ADR-0017 exception records.
 
 ## Limits (`contracts/config/benchhand.tsp`, `freecad` table, minor)
 

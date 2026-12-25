@@ -82,6 +82,7 @@ Check the selected executable, its status and the fix.
 3. **Given** a removed or unlisted version and no `--allow-unsupported`, **When** the lookup runs, **Then** it refuses the version with a fix that names the supported versions and the managed download.
 4. **Given** an unlisted version with `--allow-unsupported`, **When** a FreeCAD hook runs, **Then** its coverage is UNKNOWN, never PASS.
 5. **Given** `FREECADCMD` names a file that is missing or can't run, **When** the lookup runs, **Then** it refuses that setting by name and doesn't fall back to another place.
+6. **Given** `FREECADCMD` names a runnable build that the list doesn't hold, **When** the lookup runs with `--allow-unsupported`, **Then** it selects that build as `unlisted` and doesn't fall back. A `removed` build, and a file that is missing or can't be started, stay refused with and without the option.
 
 ---
 
@@ -197,12 +198,12 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **FR-001**: benchhand MUST ship `freecad-versions.toml` with each release, validated against a contract under `contracts/env/`. Each entry MUST hold the three-part version, the status `supported`, `deprecated` or `removed`, the release page, and for each platform the archive kind, the url and the sha256 of the archive. A platform MUST appear at most once in an entry. (Source: ADR-0005; design plan D5; ADR-0017.) Amended at analyze: the status set gains `candidate` (FR-054), and each entry records its checksum source (FR-063).
 - **FR-002**: The list MUST start with FreeCAD 1.1.4 only, as `supported`. (Source: design plan §8, "The list starts with 1.1.4 only".) Amended at analyze by FR-054: 1.1.4 ships first as `candidate`, and a change of its own promotes it to `supported` once it has qualified.
 - **FR-003**: Status MUST govern use: `supported` is offered for the managed download and accepted on the host; `deprecated` is accepted with a warning and not offered; `removed` stays listed so it can be named, and is refused. (Source: ADR-0005; design plan §8; spec 009 FR-028.) Amended at analyze by FR-054, for `candidate`.
-- **FR-004**: The list MUST cover exactly three platforms: `macos-arm64`, `linux-x86_64` and `linux-aarch64`. An Intel Mac gets no managed download and no CI run. Windows is out of scope (see Out of scope). (Source: owner, Inbox `msg_01M8XRGYKAXW7Y7SAYNHHVGH3R`, 2026-12-03; spec 010 A-2.)
+- **FR-004**: The list MUST cover exactly three platforms: `macos-arm64`, `linux-x86_64` and `linux-aarch64`. An Intel Mac gets no managed download and no CI run. Windows is out of scope (see Out of scope). The three names are the supported platform set, not assets that every entry must have: an entry lists at least one platform and offers a download only on the platforms it lists. Where no entry has a download for the machine's platform, setup offers none and the doctor fix is the manual install of a supported FreeCAD (bead `bhn-ro6f`, item 3). (Source: owner, Inbox `msg_01M8XRGYKAXW7Y7SAYNHHVGH3R`, 2026-12-03; spec 010 A-2.)
 
 **Lookup and version gating**
 
-- **FR-005**: Unless `FREECADCMD` is set (FR-006), the lookup MUST search, in this order: the managed folder, PATH (`freecadcmd`, `FreeCADCmd`), the macOS app bundle, and a user AppImage location. It MUST select the first candidate whose version is supported or deprecated. It MUST report which place found the selected FreeCAD. (Source: design plan §8; catalogue `freecad-runtime`; prototype `test_preflight.py:449`; owner, clarify 2026-12-03, Q2.)
-- **FR-006**: A set `FREECADCMD` MUST take precedence over every other place. When it names a missing or non-executable file, or an unsupported FreeCAD, the lookup MUST refuse it by name and MUST NOT fall back to another place. (Source: prototype `test_preflight.py:508`; owner, clarify 2026-12-03, Q2.)
+- **FR-005**: Unless `FREECADCMD` is set (FR-006), the lookup MUST search, in this order: the managed folder, PATH (`freecadcmd`, `FreeCADCmd`), the macOS app bundle, and a user AppImage location. It MUST select the first candidate whose version is supported or deprecated. It MUST report which place found the selected FreeCAD. The places are concrete (see the lookup table below). (Source: design plan §8; catalogue `freecad-runtime`; prototype `test_preflight.py:449`; owner, clarify 2026-12-03, Q2.)
+- **FR-006**: A set `FREECADCMD` MUST take precedence over every other place. When it names a missing or non-executable file, a file that can't be started, or a FreeCAD that FR-009 doesn't let through, the lookup MUST refuse it by name and MUST NOT fall back to another place. (Source: prototype `test_preflight.py:508`; owner, clarify 2026-12-03, Q2.) Amended (bead `bhn-ro6f`, item 2): with `--allow-unsupported`, a set `FREECADCMD` that names a runnable build the list doesn't hold is usable as `unlisted` (FR-009), still with no fallback.
 - **FR-007**: The lookup MUST read each candidate's version by running it headless with a version argument, under a deadline (FR-040). It MUST NOT start a provider or use the network. (Source: spec 009 FR-028, ledger 009-M11, bead `bhn-mfw8`.)
 - **FR-008**: The lookup MUST return one of these outcomes:
   - a supported or deprecated FreeCAD, with its executable, place, version and status;
@@ -210,10 +211,32 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
   - no FreeCAD, with a fix naming `benchhand setup`.
 
   A FreeCAD that is present but unsupported MUST NOT be reported as absent. (Source: ADR-0005; spec 009 FR-028 cases 2 and 3.)
-- **FR-009**: With `--allow-unsupported`, an unlisted or unreadable version MUST be usable, and every hook result and probe verdict it gives MUST be UNKNOWN, never PASS. `--allow-unsupported` MUST NOT make a `removed` version usable. (Source: ADR-0005; design plan D5; spec 009 FR-029; Constitution V.)
+- **FR-009**: With `--allow-unsupported`, an unlisted or unreadable version MUST be usable, and every hook result and probe verdict it gives MUST be UNKNOWN, never PASS. `--allow-unsupported` MUST NOT make a `removed` version usable, and MUST NOT make a file usable that is missing, isn't executable or can't be started. This holds for an explicit `FREECADCMD` as for any other place: an explicit unlisted or unreadable build is usable under the option, an explicit `removed` one or one that can't run is refused, and neither falls back to another place. "Unreadable" means a FreeCAD that runs and gives no version, a read that fails or one that passes its deadline. (Source: ADR-0005; design plan D5; spec 009 FR-029; Constitution V.)
 - **FR-010**: The lookup MUST implement spec 010's `FreeCADPython` locator seam. Spec 010's host then runs a `freecad` provider only under the executable the lookup returns. When the lookup returns none, the host gives the lookup's reason and fix. (Source: spec 010 FR-032; beads `bhn-1jr5`, `bhn-k9ib`.)
 - **FR-011**: The lookup MUST be the single source for spec 009's FreeCAD doctor check: the version, the place shown with `~` for the home folder, and the supported versions. (Source: spec 009 FR-028; bead `bhn-mfw8`.)
 - **FR-012**: Removed (ADR-0026).
+
+**The lookup table** (normative; bead `bhn-ro6f`, items 2 and 3; critique C10). The places of FR-005, in order, each as the lookup tries it:
+
+| Place (`found_via`) | Where the lookup looks |
+|---|---|
+| `managed` | each install under the managed root (FR-014, FR-044) that has a valid record, at the record's `freecadcmd`; newest version first, then by folder name |
+| `path` | `freecadcmd`, then `FreeCADCmd`, on `PATH` |
+| `macos-app` | macOS only: `FreeCAD.app/Contents/Resources/bin/freecadcmd` under `~/Applications`, then `/Applications` |
+| `appimage` | `~/.local/bin/freecadcmd`, the link a manual AppImage install makes |
+
+What the lookup does with what it finds:
+
+| Situation | Without `--allow-unsupported` | With `--allow-unsupported` |
+|---|---|---|
+| `FREECADCMD` names a missing or non-executable file, or one that can't be started | refused by name, no fallback | the same: refused by name, no fallback |
+| `FREECADCMD` names a runnable `supported` or `deprecated` build | selected | selected |
+| `FREECADCMD` names a runnable build that is unlisted, a `candidate`, or gives no version | refused by name, no fallback | selected as `unlisted`, UNKNOWN, no fallback |
+| `FREECADCMD` names a `removed` build | refused by name, no fallback | the same: refused by name, no fallback |
+| `FREECADCMD` unset, a `supported` or `deprecated` candidate exists | the first one in the order above is selected | the same |
+| `FREECADCMD` unset, only unsupported candidates | the first one found is refused, with its version (FR-042) | the first `unlisted` one in the order above is selected as `unlisted`; `removed` and unstartable ones are skipped; with none left, the first one found is refused |
+| `FREECADCMD` unset, nothing found | absent, the fix is `benchhand setup` | the same |
+| No entry has a download for this platform, nothing found | absent; the doctor's fix is the manual install of a supported FreeCAD, or `FREECADCMD`, then `benchhand setup` | the same |
 
 **The managed download**
 
@@ -286,7 +309,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 **Added at clarify (2026-12-03)**
 
 - **FR-041**: Installing a FreeCAD provider's addons and locked packages MUST be part of that provider's `freecad` environment build, run when the environment is warmed or first needed, as spec 010 builds any environment. It MUST NOT be a step of spec 009's `setup` plan, and it needs no consent of its own. A failure follows FR-025. (Source: owner, clarify 2026-12-03, Q1; spec 010 FR-036, FR-071.)
-- **FR-042**: When no candidate is supported or deprecated, the lookup MUST report the first candidate it found, in the FR-005 order, with its version and status, so that the doctor fix names that version. (Source: owner, clarify 2026-12-03, Q2; spec 009 FR-028 case 3.)
+- **FR-042**: When no candidate is supported or deprecated, the lookup MUST report the first candidate it found, in the FR-005 order, with its version and status, so that the doctor fix names that version. When several candidates are unsupported and `--allow-unsupported` is given, the lookup MUST select the first `unlisted` candidate in the FR-005 order; a `removed` candidate and one that can't be started are skipped. Without the option, the first candidate found is the one refused. (Source: owner, clarify 2026-12-03, Q2; spec 009 FR-028 case 3; bead `bhn-ro6f`, item 3.)
 - **FR-043**: The FreeCAD provider MUST NOT be declared resident. A crash of one hook's FreeCAD job MUST fail only that hook, and MUST NOT count as a crash of the provider process under spec 010's restart rule. (Source: owner, clarify 2026-12-03, Q3; spec 010 FR-026 to FR-028, A-6.)
 - **FR-044**: One environment variable MUST be able to replace the managed root, for a shared or read-only home. (Source: owner, clarify 2026-12-03, Q5; prior branch `docs/freecad-install.md`.)
 - **FR-045**: The spec of each hook that runs in FreeCAD MUST add its golden case to the compatibility suite when that hook lands: drawings, and assembly solve and motion. After that, FR-039's refusal MUST cover a failed golden case as well. The FreeCAD suite holds no FEM case, because FEA runs in `solver-calculix`. It holds no unfold case either, because sheet-metal unfold runs flatmat outside FreeCAD (CAD-libraries D-44, amended 2026-12-16). (Source: owner, clarify 2026-12-03, Q4; CAD-libraries D-18, D-44.) Amended at analyze: sheet-metal unfold left the list.
@@ -296,7 +319,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
 - **FR-047**: Each FreeCAD job MUST start in a process group of its own, so that the runner can end one job without touching the provider or a sibling call. The job MUST end its own group when the provider goes away. It watches a pipe from the provider, and the pipe's end-of-file means the provider is gone. On shutdown the provider MUST end every running job's group before it exits. Spec 010 FR-024 MUST still hold for these descendants, and this spec depends on spec 010 for that (A-12). (Source: review round 1, P1; spec 010 FR-024; owner, clarify 2026-12-03, Q3.) Amended at analyze by FR-066, the pipe's ownership and the watchdog's lifecycle.
 - **FR-048**: The job spec and the job result that pass between the runner and the FreeCAD job MUST be published contracts under `contracts/`, with generated bindings (ADR-0017). Each carries the hook's params or result as the owning hook spec's contract, by reference. (Source: ADR-0017; review round 1, P2.)
-- **FR-049**: A qualification run MUST record its evidence per platform, keyed by the FreeCAD archive's SHA-256, the host runtime's code digest, the provider's lock SHA-256 and the suite revision. The CI check of FR-039 MUST require evidence for the candidate's key on every listed platform, so a pass for an older runtime, lock or suite doesn't count. A change to any of the four inputs MUST trigger qualification. (Source: review round 1, P1; ADR-0005.) Amended at analyze by FR-055: the triggers, the required check and the host runtime's digest.
+- **FR-049**: A qualification run MUST record its evidence once per platform and qualification key, so two supported versions on one platform each have a record of their own, named by the version and the platform. The key is the FreeCAD archive's SHA-256, the host runtime's code digest, the provider's lock SHA-256 and the suite revision. The CI check of FR-039 MUST require evidence for the candidate's key on every listed platform, so a pass for an older runtime, lock or suite doesn't count. A change to any of the four inputs MUST trigger qualification. (Source: review round 1, P1; ADR-0005.) Amended at analyze by FR-055: the triggers, the required check and the host runtime's digest. Amended (bead `bhn-ro6f`, item 1): one record for each platform and key, where it said one for each platform.
 - **FR-050**: Spec 011's provenance stamp MUST carry the runtime report of FR-033 for each provider that sent one: the runtime's name and version, and each addon's url and commit. This needs a minor change to spec 011's `tool/provenance` contract, and this spec depends on spec 011 for it (A-12). (Source: CAD-libraries D-20; lead ruling D2; review round 1, P1.)
 
 **Added at review round 2 (2026-12-03)**
