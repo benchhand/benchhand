@@ -288,6 +288,11 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ("kernel.reuse_unkeyed", "kernel-cadquery"),
         ("kernel.reuse_unkeyed", "kernel-build123d"),
     ], codes
+    # The environment lock is output.missing, so the job's attach records the build as failed (design-v8.7 §5 Attach)
+    # and leaves builds/<V> free for a retry.
+    attached = payload["attach"]
+    assert attached["outcome"] == "failed", attached
+    assert attached["ref"].split("/")[3:5] == ["build-failed", payload["version_commit"]]
     documents = ["report/report.json", "report/index.html", "report/report.pdf", "report/bom.csv"]
     job = server.job_dir(job_id)
     receipt = json.loads((job / "receipt.json").read_bytes())

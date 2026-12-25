@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/large-pointer.schema.json",
+  "title": "LargePointer",
+  "description": "Provisional: the blob at a large output's role in an attached build tree (design-v8.7 §3 Large files). The bytes are <C>/large/<sha256>, with this sha256 and size, the receipt row's. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "sha256",
+    "size"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.large/1"
+    },
+    "sha256": {
+      "description": "The sha256 of the output's bytes, the name of its file under <C>/large/",
+      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+    },
+    "size": {
+      "description": "The output's size in bytes",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.large/1",
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "size": 73400320
+    }
+  ]
+}

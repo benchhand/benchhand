@@ -7,8 +7,9 @@
 Open queues each version of this project that has neither a build, ``refs/benchhand/<project-id>/builds/<oid>``, nor
 a failed build, a ref below ``refs/benchhand/<project-id>/build-failed/<oid>/``, where ``<oid>`` is the version's
 commit. The queue is read from refs alone, never from a process's memory, so a server killed between a save and its
-build finds the version queued again on its next open. A build becomes a ref only at attach (M4.3), so until then
-every version stays queued; a failed build's ref leaves its version out until it is retried."""
+build finds the version queued again on its next open. A build becomes a ref only at attach
+(:mod:`~benchhand_core.kernel.attach`, M4.3), so a version stays queued until one is attached or recorded as
+failed; a failed build's ref leaves its version out until it is retried."""
 
 from __future__ import annotations
 

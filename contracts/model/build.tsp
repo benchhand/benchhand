@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `model/build.schema.json` moves from 0.3.0 to 0.4.0, announced by the minor version while the contract is 0.x (design-v8.7 §5 Attach, §14 M4.3; bead `bhn-hdcaj.3`). `BuildPayload` gains the optional `attach`, a `BuildAttach` that says where a build of every part went once its job ended: `outcome` is `attached` when the build's commit is now `<P>/builds/<version_commit>`, `kept` when a valid build of the version was there already and this one was discarded, and `failed` when the build was recorded under `<P>/build-failed/<version_commit>/<ulid>`, which leaves `builds/` free for a retry. `ref` names that ref and `build_commit` the commit it names. A build of some parts, a cancelled build and an attach that stopped, such as on `build.wrong_version`, carry no `attach`. Migration note: a consumer that reads `BuildPayload` may ignore `attach`; one that wants to know whether the version has a build reads it.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `model/build.schema.json` moves from 0.2.0 to 0.3.0, a breaking change, announced by the minor version while the contract is 0.x (design-v8.7 §5 Build, §14 M3.7; bead `bhn-ni4ib.8`). `model.build` builds a saved version: `BuildInput` gains the required `version`, the name of a saved version of the open project, such as `0.1.0`, which the build resolves to its commit once and materialises into a job directory, `.benchhand/tmp/job-<ulid>/`, never reading the working tree. `BuildPayload` gains the required `version` and `version_commit`, the commit the build read. The descriptor is `v8_layout`, so the server that binds a v8 project lists it, and its description names the job directory, its receipt and `checks.json`. Migration note: a caller names the version to build; a consumer of the payload reads `version` and `version_commit` beside `job_id`, `parts` and `assembly`.
@@ -40,7 +46,7 @@ namespace Models.Build;
 const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
   name: "model.build",
   title: "Build the record",
-  description: "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against `flow.stage`. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A version this project hasn't saved is build.version_unknown.",
+  description: "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against `flow.stage`. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A build of every part is then attached: a whole one becomes refs/benchhand/<project-id>/builds/<version-commit>, and one with a part that didn't build or a planned output missing is recorded under build-failed/<version-commit>/<ulid>, so a retry can attach; the payload's attach says which. A version this project hasn't saved is build.version_unknown.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync-or-job",
@@ -59,7 +65,7 @@ const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008) */
 @summary("model.build arguments, provisional")
 @id("https://benchhand.dev/contracts/model/build.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelBuildTool)
 @extension("x-tool-payload", BuildPayload)
@@ -98,6 +104,29 @@ model BuildPayload {
 
   /** The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it */
   assembly: BuildAssemblyState;
+
+  /** Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped */
+  attach?: BuildAttach;
+}
+
+/** A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names. The object is closed */
+model BuildAttach {
+  outcome: BuildAttachOutcome;
+
+  /** The ref, such as refs/benchhand/<project-id>/builds/<version_commit> */
+  @minLength(1)
+  @maxLength(512)
+  @pattern("^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/(builds/[0-9a-f]{40}([0-9a-f]{24})?|build-failed/[0-9a-f]{40}([0-9a-f]{24})?/[0-9A-HJKMNP-TV-Z]{26})$")
+  ref: string;
+
+  build_commit: Store.Manifest.CommitId;
+}
+
+/** What became of a build of every part at its attach */
+union BuildAttachOutcome {
+  "attached",
+  "kept",
+  "failed",
 }
 
 /** What became of one requested part: built in its kernel provider, reused from its stored build, failed with its error, cancelled when its child job was stopped, or not_run when no child reached it (FR-064). error is present exactly when state is failed */
@@ -168,6 +197,11 @@ model BuildPartError {
       #{ pn: "LMP-0003", state: "built" }
     ],
     assembly: "built",
+    attach: #{
+      outcome: "attached",
+      ref: "refs/benchhand/01KDG0A1B2C3D4E5F6G7H8J9K0/builds/3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+      build_commit: "7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a9f8e",
+    },
   }
 );
 @@example(

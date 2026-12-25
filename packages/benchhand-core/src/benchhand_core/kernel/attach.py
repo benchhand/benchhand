@@ -1,0 +1,615 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Attach: a finished build of every part becomes ``<P>/builds/<V>``, or is recorded under
+``<P>/build-failed/<V>/<ulid>`` (design-v8.7 §3 Build tree and Large files, §5 Attach, §9 Part cache Binding; M4.3,
+bead bhn-hdcaj.3).
+
+:func:`attach` takes the :class:`~benchhand_core.kernel.build_job.BuildDone` of a build of every part of version V.
+A cancelled build, one whose job accepted a cancel, is left alone: nothing is written, and V stays queued for the next open (§5 Open step 5). Any other
+build is *whole* only when it failed no part and wasn't stopped, its ``outputs_present`` is ``pass``, and its job
+directory holds the whole build its receipt lists, as ``jobs.result`` would credit it
+(:func:`~benchhand_core.kernel.build_evidence.build_evidence`). Then, under the project's store lock:
+
+1. V's tag must still name V (:func:`~benchhand_core.project.job.saved_commit`); else ``build.wrong_version`` and
+   nothing is written.
+2. ``receipt.json``, ``checks.json`` and every output the receipt lists are read once more from the job directory,
+   with no link followed, and held to the receipt: the checks to its ``checks_sha256``, each output to its row's
+   sha256 and size, the receipt to this job, project and version commit. A file that changed since is
+   ``build.output_changed``, and the build is recorded as failed instead.
+3. **Large outputs.** An output of :data:`LARGE_BYTES` or more is installed as ``<C>/large/<sha256>`` (a synced temp
+   file renamed into place; one already there with those bytes is kept), and ``<C>/large/`` is synced before the
+   build commit exists. The build tree holds a ``store/large-pointer`` blob at that role instead [C-07].
+4. **The build commit**: a tree of ``receipt.json``, ``checks.json`` and each output at its role, its parent V. Every
+   other output is a blob of the build tree, so the attached build holds its own copy of each, a reused part's
+   included: evicting its part-cache entry and a ``git gc --prune=now`` leave the build whole (§9 Binding).
+5. B1 over every object of the step, then ``<P>/builds/<V>`` is created, create-only, then B2
+   (:func:`~benchhand_core.project.refs.create_ref`).
+6. **The ref is there already.** A valid build of V (:func:`attached_build`) is kept, B2 runs on it again, since the
+   run that created it may have died before its own, and this build is discarded: outcome ``kept``. Anything else is
+   ``build.wrong_version``, and the ref is left as it is.
+
+A build that isn't whole is recorded as a commit with parent V holding ``build-failed.json`` (``store/build-failed``:
+the findings that say why) beside the job's ``receipt.json`` and ``checks.json`` when they are there, under the new
+ref ``<P>/build-failed/<V>/<ulid>``: B1, the create, B2. ``builds/<V>`` stays free, so a retry can attach a whole
+build, and the version leaves the queue until then.
+
+A crash leaves no build or a whole one: until the ref exists, the objects are loose and nothing names them, and
+the next open queues V again; once it exists, B1 has synced every object it names. The pause points
+``attach.written`` (objects written, before B1), ``attach.synced`` (after B1, before the create), the fault point
+``ref.created`` of :func:`~benchhand_core.project.refs.create_ref` (after the create, before B2) and ``attach.done``
+(after B2) serve the kill tests (design-v8.7 §14, Kill tests).
+
+:func:`attached_build` reads ``<P>/builds/<V>`` back and checks it whole: a commit whose only parent is V, a
+receipt of this project that names V, the checks its receipt names, and every output the receipt lists at its role,
+a blob with its sha256 and size or a pointer whose ``<C>/large/`` file has them. A ``<C>/large/`` file that is
+missing is reported, never a reason to delete anything."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import stat
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+import pygit2
+from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
+from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
+from benchhand_contracts.models.store.large_pointer_schema import LargePointer
+from pydantic import ValidationError
+
+from benchhand_core.jobs.paths import RECEIPT_FILE, RECEIPT_MAX_BYTES
+from benchhand_core.kernel.build_evidence import build_evidence
+from benchhand_core.kernel.build_job import BUILD_CANCELLED, CHECKS_FILE, BuildDone
+from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.project.build_queue import BUILD_FAILED, BUILDS
+from benchhand_core.project.job import Job, open_job_folder, saved_commit
+from benchhand_core.project.open import Opened, handle_site
+from benchhand_core.project.pause import pause
+from benchhand_core.project.refs import REF_ROOT, RefSyncError, create_ref, sync_objects, sync_ref
+from benchhand_core.project.store import Store, project_store_dir
+from benchhand_core.project.ulid import new_ulid
+from benchhand_core.record.finding import error, info
+from benchhand_core.storage.atomic import sync_fd
+from benchhand_core.storage.inside import open_folder_below
+from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
+
+__all__ = [
+    "ATTACH_FAILED",
+    "ATTACH_KEPT",
+    "ATTACHED",
+    "FAILED",
+    "FAILED_LOG",
+    "KEPT",
+    "LARGE_BYTES",
+    "LARGE_DIR",
+    "WRONG_VERSION",
+    "AttachedBuild",
+    "Attached",
+    "attach",
+    "attached_build",
+    "build_ref",
+    "failed_refs",
+]
+
+LARGE_BYTES = 50 * 1000 * 1000
+"""An output of this many bytes or more goes to ``<C>/large/`` (design-v8.7 §3 Large files: 50 MB)."""
+LARGE_DIR: Final = "large"
+FAILED_LOG: Final = "build-failed.json"
+WRONG_VERSION: Final = "build.wrong_version"
+ATTACH_KEPT: Final = "build.attach_kept"
+ATTACH_FAILED: Final = "build.attach_failed"
+SYNC_FAILED: Final = "store.sync_failed"
+OUTPUT_CHANGED: Final = "build.output_changed"
+ATTACHED: Final = "attached"
+KEPT: Final = "kept"
+FAILED: Final = "failed"
+_LOG_FORMAT: Final = "benchhand.build-failed/1"
+_LARGE_FORMAT: Final = "benchhand.large/1"
+_RECEIPT_SCHEMA: Final = "https://benchhand.dev/contracts/store/receipt.schema.json"
+_LOG_FINDINGS: Final = 1000
+_POINTER_CAP: Final = 4096
+_SIGNATURE: Final = ("benchhand", "benchhand@localhost")
+_CHUNK: Final = 1 << 20
+_FOLDER: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE: Final = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+_NEW: Final = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+@dataclass(frozen=True)
+class Attached:
+    """Where a build went: ``outcome`` is :data:`ATTACHED`, :data:`KEPT` or :data:`FAILED`, ``ref`` the ref and
+    ``commit`` the build commit it names; ``findings`` are the attach's own, such as ``build.attach_kept``."""
+
+    outcome: str
+    ref: str
+    commit: pygit2.Oid
+    findings: tuple[Finding, ...] = ()
+
+    def payload(self) -> dict[str, str]:
+        """The ``model/build`` ``BuildAttach`` of this attach."""
+        return {"outcome": self.outcome, "ref": self.ref, "build_commit": str(self.commit)}
+
+
+@dataclass(frozen=True)
+class AttachedBuild:
+    """A whole attached build: its commit, its receipt and the sha256 of each output by role."""
+
+    commit: pygit2.Oid
+    receipt: Mapping[str, Any]
+    outputs: Mapping[str, str]
+
+
+class _Changed(Exception):
+    """A file of the job directory isn't what the receipt lists any more."""
+
+
+class _Invalid(Exception):
+    """Why a build ref doesn't name a whole build of its version."""
+
+
+@dataclass
+class _Tree:
+    """The files of a build commit being made: each path's blob, and every object written for it."""
+
+    entries: dict[str, pygit2.Oid] = field(default_factory=dict)
+    written: list[pygit2.Oid] = field(default_factory=list)
+
+    def add(self, repo: pygit2.Repository, path: str, data: bytes) -> None:
+        blob = repo.create_blob(data)
+        self.entries[path] = blob
+        self.written.append(blob)
+
+
+def build_ref(project_id: str, version_commit: pygit2.Oid | str) -> str:
+    """``<P>/builds/<V>``."""
+    return f"{REF_ROOT}{project_id}/{BUILDS}/{version_commit}"
+
+
+def failed_refs(repo: pygit2.Repository, project_id: str, version_commit: pygit2.Oid | str) -> list[str]:
+    """Every ``<P>/build-failed/<V>/<ulid>`` of ``version_commit``, in name order."""
+    prefix = f"{REF_ROOT}{project_id}/{BUILD_FAILED}/{version_commit}/"
+    return sorted(name for name in repo.references if name.startswith(prefix))
+
+
+def attach(opened: Opened, done: BuildDone, *, cancelled: bool = False) -> Attached | Finding | None:
+    """Attach ``done``, a finished build of every part of its version, in the project ``opened`` (the module's
+    rules): the :class:`Attached` outcome; ``build.wrong_version``, ``storage.busy`` or the handle's own finding,
+    with nothing written; or None for a cancelled build, which writes nothing: one whose job accepted a cancel,
+    ``cancelled``, or that stopped with ``build.cancelled`` or a cancelled part."""
+    if cancelled or _cancelled(done):
+        return None
+    site = handle_site(opened)
+    if isinstance(site, Finding):
+        return site
+    why = _not_whole(opened, done)
+    try:
+        with hold_store_lock(site.store.common_dir, opened.project_id):
+            return _attach_locked(site.store, opened, done, why)
+    except StorageBusyError as busy:
+        return busy.finding()
+    except RefSyncError as failed:
+        message = (
+            f"{failed.ref} was written and couldn't be synced to disk ({failed.strerror}); build it again"
+        )
+        return error(SYNC_FAILED, RECEIPT_FILE, message, subject=done.job.version)
+    except OSError as failed:
+        message = f"the build couldn't be attached ({failed.strerror}), so nothing names it; build it again"
+        return error(ATTACH_FAILED, RECEIPT_FILE, message, subject=done.job.version)
+
+
+def _cancelled(done: BuildDone) -> bool:
+    return any(each.code == BUILD_CANCELLED for each in done.errors) or any(
+        row.get("state") == "cancelled" for row in done.rows
+    )
+
+
+def _not_whole(opened: Opened, done: BuildDone) -> list[Finding]:
+    """The findings that keep ``done`` from being attached; empty when it is whole."""
+    if done.failed:
+        return list(done.errors) or [
+            error("build.evidence_missing", RECEIPT_FILE, "the build failed and named no error")
+        ]
+    present = [each for each in done.checks if each.check == "outputs_present"]
+    if len(present) != 1 or present[0].status is not CheckResultStatus.pass_:
+        missing = [each for each in done.findings if each.code == "output.missing"]
+        return missing or [error("output.missing", RECEIPT_FILE, "the build's outputs_present isn't pass")]
+    credited = build_evidence(opened.folder, done.job_id, {"payload": done.payload()})
+    return [] if credited is None else [credited]
+
+
+def _attach_locked(store: Store, opened: Opened, done: BuildDone, why: list[Finding]) -> Attached | Finding:
+    job = done.job
+    moved = _version_moved(opened, job)
+    if moved is not None:
+        return moved
+    if not why:
+        try:
+            return _attach_whole(store, opened, job)
+        except _Changed as changed:
+            why = [error(OUTPUT_CHANGED, RECEIPT_FILE, str(changed))]
+    return _record_failed(store, opened, done, why)
+
+
+def _version_moved(opened: Opened, job: Job) -> Finding | None:
+    """``build.wrong_version`` when the version's tag doesn't name the commit the job built any more."""
+    commit = saved_commit(opened, job.version)
+    if isinstance(commit, Finding) and commit.code != "build.version_unknown":
+        return commit
+    if commit == str(job.version_commit):
+        return None
+    message = (
+        f"the build read {job.version} at {job.version_commit}, and the version's tag no longer names that commit, "
+        "so the build isn't attached"
+    )
+    return error(WRONG_VERSION, RECEIPT_FILE, message, subject=job.version)
+
+
+# A whole build
+
+
+def _attach_whole(store: Store, opened: Opened, job: Job) -> Attached | Finding:
+    repo = store.repo
+    tree = _Tree()
+    with _job_folder(job) as folder:
+        receipt = _held_receipt(repo, folder, job, tree)
+        with _large_folder(store, opened.project_id) as large:
+            assert large is not None  # made when missing
+            for row in receipt["outputs"]:
+                tree.add(repo, row["role"], _output(folder, large, row))
+            sync_fd(large)
+    commit = _commit(repo, tree, job.version_commit, f"benchhand: build {job.version}\n")
+    name = build_ref(opened.project_id, job.version_commit)
+    try:
+        _publish(store, name, commit, tree.written)
+    except pygit2.AlreadyExistsError:
+        return _compare(store, opened, job, name)
+    return Attached(ATTACHED, name, commit)
+
+
+@contextlib.contextmanager
+def _job_folder(job: Job) -> Iterator[int]:
+    folder = open_job_folder(job)
+    if isinstance(folder, Finding):
+        raise _Changed(folder.message)
+    try:
+        yield folder
+    finally:
+        os.close(folder)
+
+
+def _held_receipt(repo: pygit2.Repository, folder: int, job: Job, tree: _Tree) -> Mapping[str, Any]:
+    """The job's receipt, read once more and held to this job, project and version commit, with its checks held to
+    its ``checks_sha256``; both are added to ``tree``."""
+    data = _read(folder, RECEIPT_FILE, RECEIPT_MAX_BYTES)
+    receipt = _receipt_of(data)
+    if (receipt["job_id"], receipt["project_id"], receipt["recipe"]["version_commit"]) != (
+        job.job_id,
+        job.project_id,
+        str(job.version_commit),
+    ):
+        raise _Changed("the job's receipt names another job, project or version commit")
+    checks = _read(folder, CHECKS_FILE, RECEIPT_MAX_BYTES)
+    if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
+        raise _Changed("the job's checks.json isn't the bytes its receipt names")
+    tree.add(repo, RECEIPT_FILE, data)
+    tree.add(repo, CHECKS_FILE, checks)
+    return receipt
+
+
+def _receipt_of(data: bytes) -> Mapping[str, Any]:
+    try:
+        receipt = json.loads(data)
+    except ValueError:
+        raise _Changed("the job's receipt isn't JSON any more") from None
+    if violations(_RECEIPT_SCHEMA, receipt):
+        raise _Changed("the job's receipt breaks its schema")
+    return receipt
+
+
+def _output(folder: int, large: int, row: Mapping[str, Any]) -> bytes:
+    """The bytes the build tree holds at ``row``'s role: the output, held to its row, or for an output of
+    :data:`LARGE_BYTES` or more the pointer to its file, installed in ``large`` first."""
+    role, size, sha256 = row["role"], row["size"], row["sha256"]
+    source = _open_file(folder, role)
+    try:
+        if size >= LARGE_BYTES:
+            _install_large(large, source, sha256, size)
+            return _pointer(sha256, size)
+        data = _read_fd(source, size)
+    finally:
+        os.close(source)
+    if (hashlib.sha256(data).hexdigest(), len(data)) != (sha256, size):
+        raise _Changed(f"the output {role} isn't the file its receipt names")
+    return data
+
+
+def _pointer(sha256: str, size: int) -> bytes:
+    pointer = LargePointer.model_validate({"format": _LARGE_FORMAT, "sha256": sha256, "size": size})
+    return canonical_json(pointer.model_dump(mode="json", by_alias=True))
+
+
+@contextlib.contextmanager
+def _large_folder(store: Store, project_id: str, *, create: bool = True) -> Iterator[int | None]:
+    """A descriptor of ``<C>/large/``, made when missing with ``create``, else None when missing; each folder below
+    the common dir is opened with no link followed."""
+    relative = project_store_dir(store, project_id).relative_to(store.common_dir)
+    fd = open_folder_below(store.common_dir, [*relative.parts, LARGE_DIR], create=create)
+    try:
+        yield fd
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _install_large(large: int, source: int, sha256: str, size: int) -> None:
+    """``<C>/large/<sha256>`` with exactly the bytes of ``source``, which must hash to ``sha256`` and ``size``: a
+    file there with those bytes is kept, and any other is replaced by a synced copy. The caller syncs ``large``."""
+    if _large_holds(large, sha256, size):
+        return
+    temporary = f".attach-{new_ulid()}"
+    out = os.open(temporary, _NEW, 0o444, dir_fd=large)
+    try:
+        try:
+            found = _copy(source, out, size)
+            sync_fd(out)
+        finally:
+            os.close(out)
+        if found != (sha256, size):
+            raise _Changed(f"a large output isn't the file its receipt names ({sha256})")
+        os.rename(temporary, sha256, src_dir_fd=large, dst_dir_fd=large)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary, dir_fd=large)
+        raise
+
+
+def _large_holds(large: int, sha256: str, size: int) -> bool:
+    try:
+        fd = os.open(sha256, _FILE, dir_fd=large)
+    except OSError:
+        return False
+    try:
+        return stat.S_ISREG(os.fstat(fd).st_mode) and _copy(fd, None, size) == (sha256, size)
+    finally:
+        os.close(fd)
+
+
+def _copy(source: int, out: int | None, size: int) -> tuple[str, int]:
+    """The sha256 and count of the bytes read from ``source``, at most ``size`` plus one, each written to ``out``."""
+    digest, copied = hashlib.sha256(), 0
+    while copied <= size and (chunk := os.read(source, min(_CHUNK, size + 1 - copied))):
+        digest.update(chunk)
+        copied += len(chunk)
+        view = memoryview(chunk)
+        while out is not None and view:
+            view = view[os.write(out, view) :]
+    return digest.hexdigest(), copied
+
+
+def _compare(store: Store, opened: Opened, job: Job, name: str) -> Attached | Finding:
+    """The build already at ``name``: kept when it is a whole build of the job's version, else
+    ``build.wrong_version``; this build is discarded either way."""
+    target = store.repo.references[name].target
+    assert isinstance(target, pygit2.Oid)  # a direct ref: benchhand writes no symbolic one here
+    found = attached_build(store, opened.project_id, job.version_commit)
+    if isinstance(found, Finding):
+        message = f"{name} names {target}, which isn't a whole build of {job.version}: {found.message}"
+        return error(WRONG_VERSION, RECEIPT_FILE, message, subject=job.version)
+    sync_ref(store, name)
+    message = f"{job.version} has a whole build already, {target}, so this build was discarded"
+    return Attached(KEPT, name, target, (info(ATTACH_KEPT, RECEIPT_FILE, message, subject=job.version),))
+
+
+# A failed build
+
+
+def _record_failed(store: Store, opened: Opened, done: BuildDone, why: Sequence[Finding]) -> Attached:
+    """Record ``done`` under a new ``<P>/build-failed/<V>/<ulid>``: its log of ``why`` beside the job's receipt and
+    checks when they are there."""
+    job, repo, tree = done.job, store.repo, _Tree()
+    findings: list[Finding] = []
+    for each in (*why, *done.findings):
+        if each not in findings:
+            findings.append(each)
+    findings = findings[:_LOG_FINDINGS]
+    log = BuildFailedLog.model_validate(
+        {
+            "format": _LOG_FORMAT,
+            "version": job.version,
+            "version_commit": str(job.version_commit),
+            "job_id": job.job_id,
+            "findings": [each.to_wire() for each in findings],
+        }
+    )
+    tree.add(repo, FAILED_LOG, canonical_json(log.model_dump(mode="json", by_alias=True, exclude_none=True)))
+    for name, data in _kept_records(job).items():
+        tree.add(repo, name, data)
+    commit = _commit(repo, tree, job.version_commit, f"benchhand: failed build {job.version}\n")
+    name = f"{REF_ROOT}{opened.project_id}/{BUILD_FAILED}/{job.version_commit}/{new_ulid()}"
+    _publish(store, name, commit, tree.written)
+    return Attached(FAILED, name, commit)
+
+
+def _kept_records(job: Job) -> dict[str, bytes]:
+    """The job's receipt and checks, each that is a regular file within its cap, as they are now."""
+    found: dict[str, bytes] = {}
+    folder = open_job_folder(job)
+    if isinstance(folder, Finding):
+        return found
+    try:
+        for name in (RECEIPT_FILE, CHECKS_FILE):
+            with contextlib.suppress(OSError, _Changed):
+                found[name] = _read(folder, name, RECEIPT_MAX_BYTES)
+    finally:
+        os.close(folder)
+    return found
+
+
+# Objects and refs
+
+
+def _commit(repo: pygit2.Repository, tree: _Tree, parent: pygit2.Oid, message: str) -> pygit2.Oid:
+    index = pygit2.Index()
+    for path, blob in tree.entries.items():
+        index.add(pygit2.IndexEntry(path, blob, pygit2.enums.FileMode.BLOB))
+    root = index.write_tree(repo)
+    tree.written.extend(_trees(repo, root))
+    signature = pygit2.Signature(*_SIGNATURE)
+    commit = repo.create_commit(None, signature, signature, message, root, [parent])
+    tree.written.append(commit)
+    return commit
+
+
+def _trees(repo: pygit2.Repository, oid: pygit2.Oid) -> list[pygit2.Oid]:
+    found = [oid]
+    tree = repo[oid]
+    assert isinstance(tree, pygit2.Tree)
+    for entry in tree:
+        if isinstance(entry, pygit2.Tree):
+            found.extend(_trees(repo, entry.id))
+    return found
+
+
+def _publish(store: Store, name: str, commit: pygit2.Oid, written: Sequence[pygit2.Oid]) -> None:
+    """B1 over ``written``, then ``name`` created naming ``commit``, then B2. A ref already there raises
+    ``pygit2.AlreadyExistsError`` and is left as it was."""
+    pause("attach.written")
+    sync_objects(store, written)
+    pause("attach.synced")
+    create_ref(store, name, commit, written=written)
+    pause("attach.done")
+
+
+# Reading an attached build
+
+
+def attached_build(store: Store, project_id: str, version_commit: pygit2.Oid) -> AttachedBuild | Finding:
+    """The whole build ``<P>/builds/<version_commit>`` names (the module's rules), else ``build.wrong_version``
+    saying what isn't whole; an absent ref included. Nothing is written."""
+    try:
+        return _attached(store, project_id, version_commit)
+    except _Invalid as invalid:
+        message = f"the build of {version_commit} isn't whole: {invalid}"
+        return error(WRONG_VERSION, RECEIPT_FILE, message, subject=str(version_commit))
+
+
+def _attached(store: Store, project_id: str, version_commit: pygit2.Oid) -> AttachedBuild:
+    repo = store.repo
+    reference = repo.references.get(build_ref(project_id, version_commit))
+    commit = None if reference is None else repo.get(reference.target)
+    if not isinstance(commit, pygit2.Commit):
+        raise _Invalid("no build commit")
+    if commit.parent_ids != [version_commit]:
+        raise _Invalid("its parent isn't the version commit")
+    receipt = _committed_receipt(repo, commit.tree, project_id, version_commit)
+    with _large_folder(store, project_id, create=False) as large:
+        outputs = {
+            row["role"]: _committed_output(repo, commit.tree, large, row) for row in receipt["outputs"]
+        }
+    return AttachedBuild(commit.id, receipt, outputs)
+
+
+def _committed_receipt(
+    repo: pygit2.Repository, tree: pygit2.Tree, project_id: str, version_commit: pygit2.Oid
+) -> Mapping[str, Any]:
+    data = _blob(repo, tree, RECEIPT_FILE, RECEIPT_MAX_BYTES)
+    try:
+        receipt = _receipt_of(data)
+    except _Changed as changed:
+        raise _Invalid(str(changed).replace("the job's", "its")) from None
+    if (receipt["project_id"], receipt["recipe"]["version_commit"]) != (project_id, str(version_commit)):
+        raise _Invalid("its receipt names another project or version commit")
+    checks = _blob(repo, tree, CHECKS_FILE, RECEIPT_MAX_BYTES)
+    if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
+        raise _Invalid("its checks.json isn't the bytes its receipt names")
+    return receipt
+
+
+def _committed_output(
+    repo: pygit2.Repository, tree: pygit2.Tree, large: int | None, row: Mapping[str, Any]
+) -> str:
+    role, size, sha256 = row["role"], row["size"], row["sha256"]
+    data = _blob(repo, tree, role, max(size, _POINTER_CAP))
+    if len(data) != size:
+        _check_pointer(large, data, role, (sha256, size))
+    elif hashlib.sha256(data).hexdigest() != sha256:
+        raise _Invalid(f"its output {role} isn't the bytes its receipt names")
+    return sha256
+
+
+def _check_pointer(large: int | None, data: bytes, role: str, expected: tuple[str, int]) -> None:
+    try:
+        pointer = LargePointer.model_validate_json(data)
+    except ValidationError:
+        raise _Invalid(f"its output {role} isn't the bytes its receipt names") from None
+    if (pointer.sha256, pointer.size) != expected:
+        raise _Invalid(f"its output {role} points to other bytes than its receipt names")
+    if large is None or not _large_holds(large, *expected):
+        raise _Invalid(f"its large output {role} isn't in the project's large files with its bytes")
+
+
+def _blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, cap: int) -> bytes:
+    try:
+        entry = tree[path]
+    except KeyError:
+        raise _Invalid(f"it holds no {path}") from None
+    blob = repo.get(entry.id)
+    if not isinstance(blob, pygit2.Blob) or blob.size > cap:
+        raise _Invalid(f"its {path} isn't a file within its bound")
+    return blob.data
+
+
+# Files of the job directory
+
+
+def _open_file(folder: int, relative: str) -> int:
+    """A descriptor of the regular file ``relative`` below ``folder``, each part opened with no link followed."""
+    *folders, name = relative.split("/")
+    fd = os.dup(folder)
+    try:
+        for each in folders:
+            child = os.open(each, _FOLDER, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        found = os.open(name, _FILE, dir_fd=fd)
+    except OSError as failure:
+        raise _Changed(f"{relative} is gone, a link or can't be opened ({failure.strerror})") from None
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(os.fstat(found).st_mode):
+        os.close(found)
+        raise _Changed(f"{relative} isn't a regular file")
+    return found
+
+
+def _read(folder: int, relative: str, cap: int) -> bytes:
+    fd = _open_file(folder, relative)
+    try:
+        data = _read_fd(fd, cap)
+    finally:
+        os.close(fd)
+    if len(data) > cap:
+        raise _Changed(f"{relative} is over its bound of {cap} bytes")
+    return data
+
+
+def _read_fd(fd: int, size: int) -> bytes:
+    """At most ``size`` plus one bytes of ``fd``, so a file longer than it reads as longer."""
+    chunks, read = [], 0
+    while read <= size:
+        try:
+            chunk = os.read(fd, min(_CHUNK, size + 1 - read))
+        except OSError as failure:
+            raise _Changed(f"a file of the build can't be read ({failure.strerror})") from None
+        if not chunk:
+            break
+        chunks.append(chunk)
+        read += len(chunk)
+    return b"".join(chunks)

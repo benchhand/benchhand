@@ -13,6 +13,8 @@ from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
     "build.assembly_incomplete": "a leaf of the assembly names a part this build has no verified STEP and GLB for, or the assembly places no part at all, so no assemble stage is sent and the build gets no receipt",
+    "build.attach_failed": "a build of every part couldn't be attached because a write of its objects, its large files or its ref failed, so no ref names it and the version stays queued for a retry",
+    "build.attach_kept": "a build's version already has a whole build under builds/<version-commit>, so that one is kept and this build is discarded",
     "build.cancelled": "a build job's cancel was accepted before its receipt was published, so the job directory holds no receipt and the build gets no credit",
     "build.document_failed": "a build's cad-app/document-export call failed, or its reply isn't a pass with one verified document whose bytes are the ones its read-back tree was read from: a request the host couldn't send leaves the role output.missing, and one it sent fails the build, which gets no receipt",
     "build.document_mismatch": "a build's FreeCAD document reads back as another tree than the one its version's scene and the kernel's measured solids give, so it isn't published, its role is output.missing and the build fails with no receipt",
@@ -39,6 +41,7 @@ CODES: Mapping[str, str] = {
     "build.source_changed": "a staged file of a build job's source isn't the version's: an assembly file gone, new or other than the bytes the build read with its record, so no assemble stage is sent, materials.toml other than the manifest's bytes, so no part is asked, or a part's source changed while its kernel built it, so the part fails; the build gets no receipt",
     "build.version_unknown": "a build names a version this project's named saves didn't write, so no job is made",
     "build.viewer_refused": "the product GLB a build's assemble stage gave isn't a whole GLB 2.0 file, or its viewer page would pass the bound of a build output, so no viewer page is published and the build fails with no receipt",
+    "build.wrong_version": "a build's version tag no longer names the commit the build read, or builds/<version-commit> names a commit that isn't a whole build of that version, so nothing is attached and the ref is left as it is",
     "kernel.agreement_unknown": "the check of a part's GLB against its STEP read-back couldn't judge it, so the part passed with agreement unknown",
     "kernel.assembly_failed": "a model's product or scene file couldn't be written, or doesn't read back as its tree, so the assemble request wrote nothing",
     "kernel.coverage_unknown": "a kernel hook judged only part of a request, so its coverage is unknown and the result carries the reason",

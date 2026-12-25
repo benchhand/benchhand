@@ -6,6 +6,10 @@
  */
 export type BuildPartState = "built" | "reused" | "failed" | "cancelled" | "not_run";
 /**
+ * What became of a build of every part at its attach
+ */
+export type BuildAttachOutcome = "attached" | "kept" | "failed";
+/**
  * The state of a build's assembly request
  */
 export type BuildAssemblyState = "built" | "reused" | "not_run";
@@ -63,6 +67,7 @@ export interface BuildPayload {
    * The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it
    */
   assembly: "built" | "reused" | "not_run";
+  attach?: BuildAttach;
 }
 /**
  * What became of one requested part: built in its kernel provider, reused from its stored build, failed with its error, cancelled when its child job was stopped, or not_run when no child reached it (FR-064). error is present exactly when state is failed
@@ -89,4 +94,32 @@ export interface BuildPartError {
    */
   file?: string;
   line?: number;
+}
+/**
+ * Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped
+ */
+export interface BuildAttach {
+  outcome: BuildAttachOutcome;
+  /**
+   * The ref, such as refs/benchhand/<project-id>/builds/<version_commit>
+   */
+  ref: string;
+  /**
+   * A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
+   */
+  build_commit: string;
+}
+/**
+ * A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names. The object is closed
+ */
+export interface BuildAttach1 {
+  outcome: BuildAttachOutcome;
+  /**
+   * The ref, such as refs/benchhand/<project-id>/builds/<version_commit>
+   */
+  ref: string;
+  /**
+   * A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
+   */
+  build_commit: string;
 }

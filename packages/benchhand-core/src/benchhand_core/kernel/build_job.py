@@ -145,7 +145,7 @@ bhn-ni4ib.8).
 Every file goes through :func:`~benchhand_core.project.job.publish_in_job`: create-only, whole or not at all, below
 the job directory opened again from the project folder with no link followed. The one exception is that rewrite of
 ``checks.json``, which :func:`~benchhand_core.project.job.replace_in_job` renames over the first, only once the
-receipt is withheld. Attach is a later bead (M4.3)."""
+receipt is withheld. :mod:`~benchhand_core.kernel.attach` attaches a finished build of every part (M4.3)."""
 
 from __future__ import annotations
 
@@ -533,6 +533,8 @@ class BuildDone:
     an output changed since it was measured, or an ``assemble`` stage that failed."""
     assembly: str = "not_run"
     """``built`` once the ``assemble`` stage published the product files, else ``not_run``."""
+    attach: Mapping[str, str] | None = None
+    """The ``model/build`` ``BuildAttach`` once :func:`~benchhand_core.kernel.attach.attach` ran, else None."""
 
     @property
     def failed(self) -> bool:
@@ -542,13 +544,16 @@ class BuildDone:
 
     def payload(self) -> dict[str, Any]:
         """The ``model/build`` ``BuildPayload`` of the build."""
-        return {
+        payload: dict[str, Any] = {
             "job_id": self.job_id,
             "version": self.job.version,
             "version_commit": str(self.job.version_commit),
             "parts": [dict(row) for row in self.rows],
             "assembly": self.assembly,
         }
+        if self.attach is not None:
+            payload["attach"] = dict(self.attach)
+        return payload
 
 
 @dataclass(frozen=True)

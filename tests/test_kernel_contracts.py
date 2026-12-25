@@ -1633,10 +1633,11 @@ def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
             _schema(f"{contract}.schema.json")["x-version"],
             _schema(f"{contract}.schema.json")["x-status"],
         ) == (
-            "0.3.0" if contract in ("model/build", "model/export", "model/inspect") else "0.2.0",
+            {"model/build": "0.4.0", "model/export": "0.3.0", "model/inspect": "0.3.0"}.get(contract, "0.2.0"),
             "provisional",
         )
     assert "`model/build.schema.json` moves from 0.2.0 to 0.3.0" in doc
+    assert "`model/build.schema.json` moves from 0.3.0 to 0.4.0" in doc
     assert "`model/diff.schema.json` 0.1.0 also holds `DiffInput`" in doc
     assert (
         "`model/diff.schema.json` 0.2.0 lets `model.diff` compare a staged build as well as a sealed version"

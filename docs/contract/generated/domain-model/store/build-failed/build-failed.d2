@@ -1,0 +1,20 @@
+...@../../classes
+direction: right
+
+"store_build_failed": {
+  class: document
+  label: "build-failed  «document»"
+  shape: sql_table
+  "format": "const benchhand.build-failed/1" { constraint: "req" }
+  "version": "ManifestSemver" { constraint: "req" }
+  "version_commit": "CommitId" { constraint: "req" }
+  "job_id": "JobId" { constraint: "req" }
+  "findings": "finding[0..1000]" { constraint: "req" }
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/finding.svg"
+}
+
+"store_build_failed"."findings" -> "stub__common_finding": "findings [0..1000]" { class: association }

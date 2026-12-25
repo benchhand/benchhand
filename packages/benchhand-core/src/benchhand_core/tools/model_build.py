@@ -22,6 +22,12 @@ build before its next kernel stage, and cancels the request of the stage in flig
 beyond the service's grace, up to ``kernel.build_stage.STOP_ALLOWANCE_S``, the provider's cancel grace and its
 group's kill, so a cancel of a provider that ignores the protocol's cancel still ends ``cancelled``.
 
+Once the build of every part ends, and unless the job accepted a cancel, the job attaches it
+(:func:`~benchhand_core.kernel.attach.attach`, design-v8.7 §5 Attach) and the payload's ``attach`` says where it
+went; a refused attach, such as ``build.wrong_version``, fails the job with that error. A build recorded as failed
+keeps the job's own status: an ``output.missing`` build still succeeds as a job, as before. A build of some parts
+is never attached.
+
 A run with no job service refuses the call with ``build.job_unavailable``; a run with no provider host builds
 nothing and the job fails each part with the host's own ``provider.unselected``."""
 
@@ -30,6 +36,7 @@ from __future__ import annotations
 import contextvars
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +47,7 @@ from benchhand_contracts.models.model.build_schema import BuildInput
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.jobs import Refused, Replayed, WorkLaunch, start_job
+from benchhand_core.kernel.attach import attach
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, build_version
 from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S
 from benchhand_core.kernel.fea_stage import HostSolver
@@ -99,10 +107,25 @@ class _Building:
             self._report.freeze()
         if isinstance(done, Finding):
             return _report({"findings": [done.to_wire()]}), WORK_FAILED
+        done, refused = self._attach(done, work.cancel.is_set())
         findings = [each.to_wire() for each in (*done.errors, *done.findings)]
-        if done.failed:
+        if done.failed or refused:
             return _report({"payload": done.payload(), "findings": findings}), WORK_FAILED
         return _report({"payload": done.payload(), "findings": findings}), 0
+
+    def _attach(self, done: BuildDone, cancelled: bool) -> tuple[BuildDone, bool]:
+        """``done`` with its attach, for a build of every part (design-v8.7 §5 Attach), and whether the attach
+        refused, as on ``build.wrong_version``: a refusal is one more error of the job. A build of some parts is
+        never attached."""
+        if self._arguments.parts:
+            return done, False
+        attached = attach(self._opened, done, cancelled=cancelled)
+        if attached is None:
+            return done, False
+        if isinstance(attached, Finding):
+            return replace(done, errors=(*done.errors, attached)), True
+        findings = (*done.findings, *attached.findings)
+        return replace(done, attach=attached.payload(), findings=findings), False
 
     def _build(self, work: ThreadWork, job_id: str) -> BuildDone | Finding:
         if self._host is None:

@@ -10,37 +10,4 @@ direction: right
   "kernel": "KernelName = cadquery|build123d"
   "idempotency_key": "IdempotencyKey"
 }
-"aggregate__model_build__BuildPayload": {
-  class: aggregate
-  label: "BuildPayload"
-  "model_build__BuildPayload": {
-    class: owned
-    label: "BuildPayload  «type»"
-    shape: sql_table
-    "job_id": "JobId" { constraint: "req" }
-    "version": "ManifestSemver" { constraint: "req" }
-    "version_commit": "CommitId" { constraint: "req" }
-    "parts": "BuildPartRow[1..5000]" { constraint: "req" }
-    "assembly": "BuildAssemblyState = built|reused|not_run" { constraint: "req" }
-  }
-  "model_build__BuildPartRow": {
-    class: owned
-    label: "BuildPartRow  «type»"
-    shape: sql_table
-    "pn": "pn" { constraint: "req" }
-    "state": "BuildPartState = built|reused|failed|cancelled|not_run" { constraint: "req" }
-    "error": "BuildPartError"
-  }
-  "model_build__BuildPartError": {
-    class: owned
-    label: "BuildPartError  «type»"
-    shape: sql_table
-    "code": "string" { constraint: "req" }
-    "message": "string" { constraint: "req" }
-    "file": "ProjectPath"
-    "line": "integer"
-  }
-}
 
-"aggregate__model_build__BuildPayload"."model_build__BuildPartRow"."error" -> "aggregate__model_build__BuildPayload"."model_build__BuildPartError": "error [0..1]" { class: composition }
-"aggregate__model_build__BuildPayload"."model_build__BuildPayload"."parts" -> "aggregate__model_build__BuildPayload"."model_build__BuildPartRow": "parts [1..5000]" { class: composition }
