@@ -32,6 +32,7 @@ OWN_VERSIONS = {
     "benchhand-flatmat": "1.1.0",
     "benchhand-solver-calculix": "0.1.0",
     "benchhand-topopt-scikit": "1.0.0",
+    "benchhand-dynamics-mujoco": "1.0.0",
 }
 """The projects built from a folder of their own, each at the version its pyproject.toml gives."""
 

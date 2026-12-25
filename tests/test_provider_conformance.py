@@ -225,6 +225,7 @@ def test_the_built_in_folder_is_the_package_data_of_benchhand_core_providers_bui
     assert BUILTIN_PACKAGE == "benchhand_core.providers.builtin"
     assert builtin_root() == Path(builtin_package.__file__).resolve().parent
     assert [path.parent.name for path in builtin_manifests(builtin_root())] == [
+        "dynamics-mujoco",
         "freecad",
         "sheet-flatmat",
         "solver-calculix",
@@ -238,7 +239,7 @@ def test_a_built_in_of_environment_kind_freecad_is_listed_as_skipped_and_neither
     """It can't start without FreeCAD's Python, and it has no kit inputs yet (spec 015, T013): the run says so."""
     status, out = echo_run
     assert status == 0, out
-    assert "4 built-in providers, and the reference provider" in out
+    assert "5 built-in providers, and the reference provider" in out
     assert re.search(
         r"^== freecad \(built-in provider, .*benchhand-provider\.toml\)\nskipped: ", out, re.MULTILINE
     )

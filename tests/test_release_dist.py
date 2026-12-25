@@ -255,6 +255,10 @@ def test_the_own_providers_pin_benchhands_distributions_at_these_versions() -> N
             "0.1.0",
         ),
         "topopt-scikit": (("benchhand-contracts", "benchhand-provider", "benchhand-topopt-scikit"), "1.0.0"),
+        "dynamics-mujoco": (
+            ("benchhand-contracts", "benchhand-dynamics-mujoco", "benchhand-provider"),
+            "1.0.0",
+        ),
     }
 
 

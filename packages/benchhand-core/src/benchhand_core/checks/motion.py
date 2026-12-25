@@ -22,11 +22,19 @@ degrees for a revolute joint and mm for a prismatic one. Each held joint is one 
   single value of a time or a mass, is ``unknown`` with ``motion.case_invalid``, and is never sent either;
 - a case the provider didn't answer with a usable output is ``unknown`` with ``motion.not_run``, and a reply that
   contradicts the request (another case, a joint left out or added, a unit that isn't the joint's, a drift that is no
-  finite number) is ``unknown`` with ``motion.reply_inconsistent``. Nothing is credited from either.
+  finite number) is ``unknown`` with ``motion.reply_inconsistent``. Nothing is credited from either;
+- a case whose run passed its bound of time, the provider's own (a ``fail`` whose reason starts ``motion.timeout``)
+  or the host's hook deadline, is ``unknown`` with ``motion.timeout``;
+- a case where a part that moves with a held joint has only an estimated mass, such as an FDM part's solid volume
+  times its density, whose infill makes the real mass lower by an unknown amount (:func:`estimated_results`), earns no
+  ``pass``: it is ``unknown`` with ``motion.mass_estimated``, its drift kept in ``measured`` as information. Opposing
+  loads mean a heavier part doesn't bound the drift, so a lighter one can move a joint the estimate holds. A ``fail``
+  stays one only when the case fails at the low end of every estimated mass too; otherwise it is ``unknown`` the same
+  way.
 
 A drift is simulated motion and never clearance evidence: no collision check reads this module. :func:`hold_input`
-builds the request, with the record's quantities in the wire's seconds and grams, and :func:`hold_of` reads the hook's
-reply; the build's dispatch of a case is M6.9b's."""
+builds the request, with the record's quantities in the wire's seconds and grams and the built scene's bodies, and
+:func:`hold_of` reads the hook's reply. A build dispatches each case (:mod:`benchhand_core.kernel.motion_stage`)."""
 
 from __future__ import annotations
 
@@ -64,20 +72,26 @@ from benchhand_core.checks.mass import LIMIT_MISSING
 from benchhand_core.kernel.scene import Instance
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
+from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT
 
 __all__ = [
     "CASE_INVALID",
     "CHECK",
     "FRICTION_MISSING",
     "HOLD_HOOK",
+    "MASS_ESTIMATED",
     "NOT_RUN",
     "QUANTITY",
     "REPLY_INCONSISTENT",
+    "TIMEOUT",
     "Blocked",
     "DynamicsHold",
     "hold_input",
     "hold_of",
+    "estimated_results",
     "hold_results",
+    "moving",
+    "not_run",
     "unsendable",
 ]
 
@@ -88,6 +102,8 @@ FRICTION_MISSING: Final = "motion.friction_missing"
 CASE_INVALID: Final = "motion.case_invalid"
 NOT_RUN: Final = "motion.not_run"
 REPLY_INCONSISTENT: Final = "motion.reply_inconsistent"
+TIMEOUT: Final = "motion.timeout"
+MASS_ESTIMATED: Final = "motion.mass_estimated"
 
 _UNITS: Final = {ProjectJointType.revolute: Units.deg, ProjectJointType.prismatic: Units.mm}
 _OUTPUT: Final = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldOutput"
@@ -101,11 +117,12 @@ Limit = ProjectRequirementLimit1 | ProjectRequirementLimit2
 @dataclass(frozen=True)
 class DynamicsHold:
     """What a ``dynamics/hold`` call came to: the ``provider`` asked, and the validated ``output``, or ``why`` the
-    call gave none."""
+    call gave none, with ``code``, :data:`TIMEOUT` for a run past its bound and :data:`NOT_RUN` for any other."""
 
     provider: str
     output: DynamicsHoldOutput | None = None
     why: str | None = None
+    code: str = NOT_RUN
 
 
 @dataclass(frozen=True)
@@ -202,11 +219,16 @@ def _start(own: ProjectMotionJoint | None, joint: ProjectJoint) -> float:
     return own.start if own is not None and own.start is not None else joint.nominal
 
 
-def hold_input(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> dict[str, Any]:
+def hold_input(
+    case: ProjectMotionCase,
+    joints: Mapping[str, ProjectJoint],
+    bodies: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     """The ``dynamics/hold`` request, as JSON, for ``case`` over the record's ``joints``: every joint, a fixed one
     too, at its start pose, the case's start where it gives one and the joint's nominal where it doesn't. Only a
     case :func:`unsendable` passes is sent; the caller validates the request against the contract. The record's
-    duration goes as seconds and each payload's mass as grams, the wire's ``duration_s`` and ``mass_g``."""
+    duration goes as seconds and each payload's mass as grams, the wire's ``duration_s`` and ``mass_g``. ``bodies``,
+    each part occurrence of the built scene with its mass (``DynamicsBody``), goes as they are."""
     figures = case.joint or {}
     rows = []
     for name, joint in joints.items():
@@ -224,13 +246,16 @@ def hold_input(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> d
         if own is not None and own.damping is not None:
             row["damping"] = own.damping.value
         rows.append(row)
-    return {
+    request = {
         "case": case.id,
         "joints": rows,
         "gravity_m_s2": list(case.gravity_m_s2),
         "duration_s": _in(case.duration, _SECONDS),
         "payloads": [_payload(payload) for payload in case.payload or []],
     }
+    if bodies is not None:
+        request["bodies"] = [dict(body) for body in bodies]
+    return request
 
 
 def _payload(payload: ProjectMotionPayload) -> dict[str, Any]:
@@ -241,10 +266,9 @@ def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:
     """The hold's output from the hook's ``outcome`` on the provider ``name``: the raw output is judged by the
     generated JSON Schema before the model reads it, and an output whose coverage isn't ``pass`` is no output."""
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
-    if hooked.failure is not None:
-        return DynamicsHold(name, why=f"{name} failed: {hooked.failure.message}")
-    if hooked.coverage != "pass":
-        return DynamicsHold(name, why=f"{name} gave {hooked.coverage}: {hooked.reason or 'no reason'}")
+    unusable = _unusable(name, hooked)
+    if unusable is not None:
+        return unusable
     raw = (hooked.result or {}).get("output")
     found = violations(_OUTPUT, raw) if raw is not None else None
     if raw is None or found:
@@ -253,6 +277,20 @@ def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:
             name, why=f"the {HOLD_HOOK} reply of {name} has no output its contract accepts{where}"
         )
     return DynamicsHold(name, DynamicsHoldOutput.model_validate(raw))
+
+
+def _unusable(name: str, hooked: HookOutcome) -> DynamicsHold | None:
+    """No output, with why, for a call that failed or a coverage that isn't ``pass``: :data:`TIMEOUT` for the host's
+    deadline or the provider's own bound (a ``fail`` whose reason starts ``motion.timeout``), else
+    :data:`NOT_RUN`."""
+    if hooked.failure is not None:
+        code = TIMEOUT if hooked.failure.diagnostic == PROVIDER_TIMEOUT else NOT_RUN
+        return DynamicsHold(name, why=f"{name} failed: {hooked.failure.message}", code=code)
+    if hooked.coverage == "pass":
+        return None
+    reason = hooked.reason or "no reason"
+    code = TIMEOUT if hooked.coverage == "fail" and reason.startswith(TIMEOUT) else NOT_RUN
+    return DynamicsHold(name, why=f"{name} gave {hooked.coverage}: {reason}", code=code)
 
 
 def hold_results(
@@ -269,7 +307,8 @@ def hold_results(
         return _unknown_all(case, blocked.code, blocked.message)
     if hold is None or hold.output is None:
         why = "no dynamics provider was asked" if hold is None else hold.why or "it gave no output"
-        return _unknown_all(case, NOT_RUN, f"motion case {case.id} wasn't run: {why}")
+        code = NOT_RUN if hold is None else hold.code
+        return _unknown_all(case, code, f"motion case {case.id} wasn't run: {why}")
     problem = _contradiction(case, joints, hold.output)
     if problem is not None:
         message = f"the {HOLD_HOOK} reply of {hold.provider} contradicts the request: {problem}, so nothing is credited"
@@ -279,6 +318,72 @@ def hold_results(
         _judged(case.id, drifts[held], _limits(requirements, hold_subject(case.id, held)))
         for held in case.held
     ]
+
+
+def moving(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint], paths: Iterable[str]) -> set[str]:
+    """The instance paths of ``paths`` that move with a joint ``case`` holds, by the provider's model
+    (``dynamics-mujoco``'s scene): an occurrence rides the joint whose ``child`` is the occurrence or holds it, the
+    longest such child first, and that joint rides on whatever its ``parent`` rides on; an occurrence moves when a held
+    joint is on that chain. A chain that loops counts as moving, so a broken table never hides a mass."""
+    held = set(case.held)
+
+    def covering(path: str) -> str | None:
+        found = [
+            (len(joint.child), name)
+            for name, joint in joints.items()
+            if path == joint.child or path.startswith(f"{joint.child}/")
+        ]
+        return max(found)[1] if found else None
+
+    def moves(path: str) -> bool:
+        seen: set[str] = set()
+        name = covering(path)
+        while name is not None:
+            if name in held or name in seen:
+                return True
+            seen.add(name)
+            name = covering(joints[name].parent)
+        return False
+
+    return {path for path in paths if moves(path)}
+
+
+def estimated_results(
+    nominal: Sequence[CheckResult], low: Sequence[CheckResult] | None, estimated: Sequence[str]
+) -> list[CheckResult]:
+    """``nominal``, the results of a run with every estimated mass at its estimate, judged for parts whose mass is
+    only ``estimated`` (their part numbers, each moving with a held joint): a ``pass`` is ``unknown`` with
+    :data:`MASS_ESTIMATED`, its drift kept in ``measured`` as information, and a ``fail`` stays one only when the
+    result for its subject in ``low``, a run with each of those masses at its low end, is a ``fail`` too. ``low`` is
+    None when no low run was made. Any other result stays as it is."""
+    lows = {each.subject: each for each in low or []}
+    parts = ", ".join(estimated)
+    why = f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density"
+    found: list[CheckResult] = []
+    for result in nominal:
+        if result.status is CheckResultStatus.fail and _failed(lows.get(result.subject)):
+            message = f"{result.message}, and at the low end of the estimated mass of {parts} too"
+            found.append(result.model_copy(update={"message": message[:_MESSAGE_CAP]}))
+        elif result.status in (CheckResultStatus.pass_, CheckResultStatus.fail):
+            how = (
+                "earns no pass" if result.status is CheckResultStatus.pass_ else "doesn't fail at its low end"
+            )
+            message = f"{result.message}; {why}, and the case {how}, so the drift is information only"
+            found.append(
+                _result(result.subject, CheckResultStatus.unknown, MASS_ESTIMATED, message, result.measured)
+            )
+        else:
+            found.append(result)
+    return found
+
+
+def _failed(result: CheckResult | None) -> bool:
+    return result is not None and result.status is CheckResultStatus.fail
+
+
+def not_run(case: ProjectMotionCase, why: str) -> list[CheckResult]:
+    """``unknown`` with ``motion.not_run`` for every held joint of ``case``, which wasn't sent because ``why``."""
+    return _unknown_all(case, NOT_RUN, f"motion case {case.id} wasn't run: {why}")
 
 
 def _unknown_all(case: ProjectMotionCase, code: str, message: str) -> list[CheckResult]:

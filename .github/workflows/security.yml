@@ -69,6 +69,8 @@ jobs:
         providers/kernel/locks/*
         providers/solver-calculix/*
         providers/topopt-scikit/*
+        providers/dynamics-mujoco/*
         packages/benchhand-core/src/benchhand_core/providers/builtin/sheet-flatmat/requirements.txt
         packages/benchhand-core/src/benchhand_core/providers/builtin/solver-calculix/requirements.txt
         packages/benchhand-core/src/benchhand_core/providers/builtin/topopt-scikit/requirements.txt
+        packages/benchhand-core/src/benchhand_core/providers/builtin/dynamics-mujoco/requirements.txt
