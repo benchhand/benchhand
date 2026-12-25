@@ -720,7 +720,9 @@ def test_doctor_warm_audit(
     for kept, plain in zip(refused, written, strict=True):
         added = [item for item in kept["findings"] if item not in plain["findings"]]
         assert [(item["code"], item["severity"]) for item in added] == [(codes.AUDIT_NOT_WRITTEN, "warning")]
-        assert [item for item in kept["findings"] if item["code"] != codes.AUDIT_NOT_WRITTEN] == plain["findings"]
+        assert [item for item in kept["findings"] if item["code"] != codes.AUDIT_NOT_WRITTEN] == plain[
+            "findings"
+        ]
         assert (kept["status"], kept.get("verdict")) == (plain["status"], plain.get("verdict"))
     assert refused[0]["payload"]["checks"] == written[0]["payload"]["checks"]
     assert refused[1]["payload"] == written[1]["payload"] == {"environments": []}
