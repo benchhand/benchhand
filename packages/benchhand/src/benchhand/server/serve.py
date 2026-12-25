@@ -214,6 +214,23 @@ def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # 
     )
 
 
+def _new_server(handlers: _Handlers) -> Server[Any]:
+    """The low-level ``Server`` over ``handlers``, with spec 008's instructions (FR-010). The SDK's default middleware,
+    its ``OpenTelemetryMiddleware``, is dropped: spec 011's telemetry slot stays a pass-through, so nothing leaves
+    the machine and no span is made (FR-043, research R6)."""
+    server = Server(
+        APP_NAME,
+        version=version(APP_NAME),
+        instructions=SERVER_INSTRUCTIONS,
+        on_list_tools=handlers.list_tools,
+        on_call_tool=handlers.call_tool,
+    )
+    server.middleware.clear()
+    server.add_notification_handler(INITIALIZED, NotificationParams, handlers.initialized)
+    server.add_notification_handler(ROOTS_CHANGED, NotificationParams, handlers.roots_changed)
+    return server
+
+
 def serve(
     edge: Edge,
     *,
@@ -238,16 +255,7 @@ def serve(
         if not isinstance(edge.session, ServerSession):
             raise TypeError("benchhand mcp serves only a server's session")
         discovery = RootsDiscovery(edge.session, edge.working_directory, timeout, bound_project)
-        handlers = _Handlers(edge, discovery, lifecycle)
-        server = Server(
-            APP_NAME,
-            version=version(APP_NAME),
-            instructions=SERVER_INSTRUCTIONS,
-            on_list_tools=handlers.list_tools,
-            on_call_tool=handlers.call_tool,
-        )
-        server.add_notification_handler(INITIALIZED, NotificationParams, handlers.initialized)
-        server.add_notification_handler(ROOTS_CHANGED, NotificationParams, handlers.roots_changed)
+        server = _new_server(_Handlers(edge, discovery, lifecycle))
         ended = lifecycle.end_of_input
         async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, on_end_of_input=ended) as (
             read,
