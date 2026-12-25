@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 import pytest
 from benchhand_provider import HookResultBase, ProtocolError
-from benchhand_topopt_scikit import provider, run, solve
+from benchhand_topopt_scikit import memory, provider, run, solve
 from benchhand_topopt_scikit.groups import cases_of, kept_elements, problem_of, read_group_map
 from benchhand_topopt_scikit.mesh import read_mesh
 from conftest import GROUP_MAP, MESH, cantilever_input
@@ -113,6 +113,26 @@ def test_a_lower_memory_limit_already_set_is_kept() -> None:
     done = _python(code)
 
     assert done.stdout.strip() == str(2**30), done.stderr
+
+
+@pytest.mark.parametrize(("platform", "starts"), [("darwin", True), ("linux", False)])
+def test_a_data_limit_the_system_refuses_stops_the_provider_only_where_the_limit_is_enforced(
+    monkeypatch: pytest.MonkeyPatch, platform: str, starts: bool
+) -> None:
+    """macOS refuses some ``RLIMIT_DATA`` values with a ``ValueError`` and enforces none (the module's
+    docstring), which stopped the provider at start on the qualification's macOS leg."""
+
+    def refused(which: int, limits: tuple[int, int]) -> None:
+        raise ValueError("current limit exceeds maximum limit")
+
+    monkeypatch.setattr(memory.resource, "setrlimit", refused)
+    monkeypatch.setattr(sys, "platform", platform)
+
+    if starts:
+        memory.limit_memory()
+    else:
+        with pytest.raises(ValueError, match="maximum limit"):
+            memory.limit_memory()
 
 
 def test_displacements_out_of_equilibrium_are_unsolvable_even_at_a_finite_compliance(

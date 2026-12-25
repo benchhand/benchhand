@@ -16,7 +16,7 @@ the same finding (``provider.OUT_OF_MEMORY``):
 - **The process limit**: ``__main__`` and the child cap their data segment, ``RLIMIT_DATA``, at the limit
   (:func:`limit_memory`). It covers the heap and every private anonymous mapping numpy, scipy and SuperLU make,
   and Linux enforces it for mappings since 4.7: an allocation past it raises ``MemoryError`` in the run. A limit
-  already set lower is kept.
+  already set lower is kept. Where macOS refuses the limit, the provider starts without it.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import os
 import resource
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 MEMORY_LIMIT_BYTES = 4 * 1024**3
@@ -59,7 +60,12 @@ def limit_memory(limit: int = MEMORY_LIMIT_BYTES) -> None:
     soft, hard = resource.getrlimit(resource.RLIMIT_DATA)
     capped = [value for value in (soft, hard, limit) if value != resource.RLIM_INFINITY]
     wanted = min(capped)
-    resource.setrlimit(resource.RLIMIT_DATA, (wanted, hard))
+    try:
+        resource.setrlimit(resource.RLIMIT_DATA, (wanted, hard))
+    except ValueError:
+        # macOS refuses some data-segment limits outright and enforces none, so there the watchdog is the bound.
+        if sys.platform != "darwin":
+            raise
 
 
 PS_SECONDS = 5.0

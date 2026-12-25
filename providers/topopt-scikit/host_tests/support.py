@@ -33,7 +33,9 @@ def checkout_edge(root: Path, monkeypatch: pytest.MonkeyPatch, *, v8: bool = Fal
     """The edge ``benchhand`` builds from this checkout in a project of the user's: ``Host.current()``, given no
     built-in folder or manifest, with the user's folders, the environment cache and the project in ``root``, all
     fresh. It reads the user's file as it is, so nothing lists the manifest. With ``v8`` the project is a new v8 one,
-    opened, and the edge is the server's, which binds it, so a build job directory in it is the core's to read."""
+    opened, and the edge is the server's, started on it as ``benchhand mcp --project`` does: a server binds its
+    project from that option or a client's roots, never from the working folder, so a build job directory in it is
+    the core's to read."""
     project = root / "project"
     project.mkdir(parents=True)
     if v8:
@@ -48,7 +50,7 @@ def checkout_edge(root: Path, monkeypatch: pytest.MonkeyPatch, *, v8: bool = Fal
     for name in ("BENCHHAND_STATE_DIR", "BENCHHAND_WHEELHOUSE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(project)
-    return build_edge(None, Host.current(), server=v8)
+    return build_edge(project if v8 else None, Host.current(), server=v8)
 
 
 def hand_built(project: Path, pn: str, files: tuple[bytes, bytes], load_cases: str) -> BuildSource:
