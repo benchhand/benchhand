@@ -32,6 +32,12 @@ runs:
       with:
         version: 3.55.0
         repo-token: ${{ github.token }}
+    # go-task/task#3011: concurrent Task processes race on the shared task-git-repos clone of the remote hygiene
+    # Taskfile, and a fresh runner's first clone can fail (`git exited with -1`). One serial warm-up, with three tries,
+    # fills the cache before any step runs task; .taskrc.yml's cache-expiry keeps later runs off the network.
+    - name: Warm Task's remote Taskfile cache
+      shell: bash
+      run: for i in 1 2 3; do task --yes --list >/dev/null && break; sleep 5; done
     - if: inputs.node == 'true'
       uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       with:
