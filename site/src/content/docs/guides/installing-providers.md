@@ -71,6 +71,9 @@ The agent gets the same report from `env.doctor`.
 The server builds a provider's environment the first time it needs it.
 Providers with the same resolved dependency set share one environment.
 
+The server reads the settings files and manifests once, when it starts.
+An edited or new manifest or `benchhand.toml` takes effect after you restart the server.
+Until then, a call that finds a file it read changed fails with `infra.provider.manifest_changed`, and its action is to restart the benchhand server.
 When the server starts the provider, the two agree on a protocol version, the hooks and the features.
 The provider isn't used when:
 

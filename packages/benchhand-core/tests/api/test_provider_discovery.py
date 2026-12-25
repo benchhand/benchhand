@@ -1339,6 +1339,40 @@ def test_host_lease_whose_start_raises_after_the_spawn_is_a_named_failure_and_le
     assert wait_until(lambda: group_gone(process.pid), WAIT_SECONDS)
 
 
+def test_a_file_deleted_between_open_inputs_and_lease_leaves_the_lease_on_the_bytes_already_verified(
+    tmp_path: Path, site: Path, pids: Any
+) -> None:
+    host = echo_host(tmp_path, site)
+    report = call_report(host)
+    opened = host.open_inputs(report, ["echo"])
+    files = {
+        "benchhand.toml": tmp_path / "user" / "benchhand.toml",
+        "echo/benchhand-provider.toml": tmp_path / "user" / "echo" / "benchhand-provider.toml",
+    }
+    verified = {path: sha_of(file) for path, file in files.items()}
+    for file in files.values():
+        file.unlink()  # gone after the call opened and verified them, before its lease
+    try:
+        lease = host.lease("echo", report=report, inputs=opened)
+        assert lease.failure is None
+        assert lease.identity is not None
+        pids.known.append(lease.identity.pid)
+        params = {
+            "projectRoot": str(tmp_path / "project"),
+            "outDir": str(tmp_path / "project" / "out"),
+            "input": {"command": "probe", "args": []},
+        }
+        outcome = lease.call("cli/run", params).result(WAIT_SECONDS)
+        lease.release()
+    finally:
+        host.close()
+    report.freeze()
+    assert outcome.coverage == "pass", outcome.failure
+    assert named(report.inputs) == sorted(
+        [("user-config", path, digest) for path, digest in verified.items()], key=str
+    )
+
+
 def test_host_close_that_two_providers_callbacks_run_ends_within_the_close_deadline_and_leaves_no_process(
     tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
