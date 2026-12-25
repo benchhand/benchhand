@@ -32,6 +32,7 @@ from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
 from benchhand_contracts import validation
 from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
+from benchhand_core.freecad import host as freecad_host
 from benchhand_core.freecad.host import ROOT_VARIABLE, Host
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.audit import AUDIT_PATH
@@ -53,10 +54,13 @@ UV_SCRIPT = '#!/bin/sh\necho "uv 0.9.7 (0adb44480 2025-10-30)"\n'
 
 @pytest.fixture
 def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A PATH of one folder of the test's own, with no ``uv`` in it, and the working directory outside a project."""
+    """A PATH of one folder of the test's own, with no ``uv`` in it, and the working directory outside a project. The
+    lookup's system folder for ``FreeCAD.app`` is an empty one of ``tmp_path``, so no ``/Applications/FreeCAD.app`` of
+    a Mac the test runs on is found."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setattr(freecad_host, "_MACOS_APPLICATIONS", (tmp_path / "Applications",))
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
