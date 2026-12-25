@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import Final, TypedDict
+from typing import Final
 
 from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentExportInput,
@@ -88,33 +88,20 @@ def joint_objects(
     return found
 
 
-class Limits(TypedDict):
-    """A joint's eight limit properties, by field name."""
-
-    enable_angle_min: bool
-    enable_angle_max: bool
-    enable_length_min: bool
-    enable_length_max: bool
-    angle_min: float
-    angle_max: float
-    length_min: float
-    length_max: float
-
-
-def limits(joint: CadAppDocumentJoint) -> Limits:
-    """The eight limit properties of ``joint``, by field name: its ``range`` less its ``nominal``, enabled as angles
+def limits(joint: CadAppDocumentJoint) -> dict[str, bool | float]:
+    """The eight limit properties of ``joint``, by their FreeCAD names: its ``range`` less its ``nominal``, enabled as angles
     for a revolute joint and as lengths for a prismatic one, and nothing enabled for a fixed one."""
     low, high = (float(each) - float(joint.nominal) for each in joint.range)
     angle, length = joint.type is Type.revolute, joint.type is Type.prismatic
     return {
-        "enable_angle_min": angle,
-        "enable_angle_max": angle,
-        "enable_length_min": length,
-        "enable_length_max": length,
-        "angle_min": low if angle else 0.0,
-        "angle_max": high if angle else 0.0,
-        "length_min": low if length else 0.0,
-        "length_max": high if length else 0.0,
+        "EnableAngleMin": angle,
+        "EnableAngleMax": angle,
+        "EnableLengthMin": length,
+        "EnableLengthMax": length,
+        "AngleMin": low if angle else 0.0,
+        "AngleMax": high if angle else 0.0,
+        "LengthMin": low if length else 0.0,
+        "LengthMax": high if length else 0.0,
     }
 
 
@@ -141,14 +128,16 @@ def frame_matrix(origin: list[float], axis: list[float], joint: str) -> list[flo
 
 def _joint(joint: CadAppDocumentJoint, paths: _Paths) -> CadAppDocumentObject:
     frame = frame_matrix(joint.origin, joint.axis, joint.id)
-    properties = CadAppDocumentProperties(
-        visibility=True,
-        joint_type=FREECAD_JOINT_TYPES[joint.type],
-        reference1=paths.labels(joint.parent, joint.id),
-        reference2=paths.labels(joint.child, joint.id),
-        frame1=frame,
-        frame2=list(frame),
-        **limits(joint),
+    properties = CadAppDocumentProperties.model_validate(
+        {
+            "Visibility": True,
+            "JointType": FREECAD_JOINT_TYPES[joint.type],
+            "Reference1": paths.labels(joint.parent, joint.id),
+            "Reference2": paths.labels(joint.child, joint.id),
+            "Frame1": frame,
+            "Frame2": list(frame),
+            **limits(joint),
+        }
     )
     return _object(f"{joint.id} {joint.type.value}", JOINT_OBJECT_TYPE, JOINTS_LABEL, properties)
 
