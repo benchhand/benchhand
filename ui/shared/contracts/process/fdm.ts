@@ -104,6 +104,10 @@ export interface FdmCalibration {
    */
   min_skin_layers?: number;
   /**
+   * The steepest overhang this machine prints without support, in degrees from vertical, from its calibration; fdm.protect_supports maps supports past it with basis calibrated, and without it past 45 with basis generic
+   */
+  overhang_max_deg?: number;
+  /**
    * The measured accuracy in X and Y, in millimetres
    */
   xy_accuracy_mm?: number;
@@ -375,7 +379,7 @@ export interface FdmHints {
    */
   supports?: "none" | "auto" | "tree";
   /**
-   * Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38)
+   * Feature ids of faces to keep free of supports, or cosmetic. fdm.protect_supports fails the hinted orientation when one of their faces needs support or receives it, and print/hints.json gives them to the person who slices as an instruction (design-v8.7 §6 Outputs; design-v8.8 §14 M6.5; C-38)
    *
    * @minItems 1
    */

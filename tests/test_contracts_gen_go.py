@@ -385,6 +385,7 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "schemas/record/assembly.schema.json",
         "schemas/record/common.schema.json",
         "schemas/record/drawing.schema.json",
+        "schemas/store/features.schema.json",  # kernel/inspect support_map's feature slugs (M6.5b)
         "scope_slots.go",
     ]
     for rel_path in (name for name in files if name.startswith("schemas/")):

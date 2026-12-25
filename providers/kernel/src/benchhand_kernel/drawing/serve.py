@@ -14,7 +14,6 @@ that breaks ``store/features``, gives one ``KernelQueryInvalidOutput`` finding, 
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -26,15 +25,13 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelInspectOutput,
     Status,
 )
-from benchhand_contracts.models.store.features_schema import FeaturesDocument
-from benchhand_contracts.validation import violations
 from benchhand_provider import Context, HookParamsBase, HookResultBase, framing
 
 from benchhand_kernel.drawing.compose import draw_sheet
 from benchhand_kernel.drawing.findings import OVER_BUDGET, DrawingRefused, Finding
 from benchhand_kernel.drawing.sheet import painted_list
 from benchhand_kernel.drawing.titleblock import Title
-from benchhand_kernel.inspection import Refusal, read_verified, refused, scratch, verified_copy
+from benchhand_kernel.inspection import Refusal, read_features, refused, scratch, verified_copy
 
 MAX_FINDINGS = 1000
 REPLY_ENVELOPE_BYTES = 4096
@@ -46,36 +43,9 @@ MAX_REPLY_BYTES = 12 * 1024 * 1024
 reply's envelope, so a sheet past it is refused with ``drawing.over_budget`` rather than failing on the wire."""
 
 
-FEATURES_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json"
-
-
-def _constant(name: str) -> float:
-    raise ValueError(f"{name} is not JSON")
-
-
 def _features(request: KernelDrawSheetInput) -> dict[str, Any]:
-    """The part's features by id, from the request's features file; none when the file holds no entry for it. The
-    file's JSON is held to ``store/features`` as it is, so a ``false`` is never read as 0 nor a ``null`` dropped."""
-    data = read_verified(request.features, "features.json")
-    try:
-        raw = json.loads(data, parse_constant=_constant)
-    except (ValueError, UnicodeDecodeError) as failure:
-        raise Refusal("kernel.input_unreadable", f"features.json is not JSON: {failure}") from None
-    found = violations(FEATURES_SCHEMA, raw)
-    if found:
-        first = found[0]
-        where = first.pointer or "/"
-        raise Refusal(
-            "kernel.input_unreadable",
-            f"features.json breaks store/features at {where}: {first.message}"[:4000],
-        )
-    document = FeaturesDocument.model_validate(raw)
-    entry = document.parts.get(request.pn)
-    if entry is None:
-        return {}
-    return {
-        name: feature.model_dump(mode="json", exclude_none=True) for name, feature in entry.features.items()
-    }
+    """The part's features by id, from the request's features file (:func:`~benchhand_kernel.inspection.read_features`)."""
+    return read_features(request.features, request.pn)
 
 
 def _shape(request: KernelDrawSheetInput, work: Path) -> bd.Shape:

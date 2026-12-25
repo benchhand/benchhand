@@ -79,6 +79,7 @@ FDM_CHECKS = (
     "fdm.min_feature",
     "fdm.nozzle_layer",
     "fdm.print_readback",
+    "fdm.protect_supports",
     "fdm.temperatures",
 )
 PRINTS = [f"print/{pn}.{fmt}" for pn in MADE for fmt in ("3mf", "stl")]
@@ -103,6 +104,11 @@ def _inspected(asked: dict[str, Any], coverage: str, extents: Mapping[str, float
                 "faces": 6,
                 "bounds_mm": {"min": BOUNDS["min"], "max": [x, *BOUNDS["max"][1:]]},
             }
+        elif asked["operation"] == "support_map":
+            clean = {"overhangs": [], "landings": [], "unclassified": [], "support_area_mm2": 0.0}
+            maps = [{"orientation": each, **clean} for each in asked["orientations"]]
+            features = [{"id": each, "faces": [7]} for each in asked["protect"]]
+            row = {"pn": pn, "status": "mapped", "features": features, "maps": maps}
         elif asked["operation"] == "wall_thickness":
             row = {"pn": pn, "status": "sampled", "sampled_min_mm": WALL_MM, "at": [0.0, 0.0, 0.0]}
             row |= {"samples": 120, "coverage": 1.0}
@@ -262,12 +268,17 @@ EDITS = (
         "orientation = { axis = [1, 0, 0], deg = 180 }",
     ),
     (
+        "parts/LMP-0004/part.toml",
+        "orientation = { axis = [1, 0, 0], deg = 180 }",
+        'orientation = { axis = [1, 0, 0], deg = 180 }\nprotect = ["seat_bore"]',
+    ),
+    (
         "materials.toml",
         'nozzle_c = [230, 250]\nbed_c = [70, 90]\nenclosure = "none"',
         'nozzle_c = [360, 380]\nbed_c = [70, 90]\nenclosure = "required"',
     ),
 )
-"""The edited lamp's two edits: LMP-0004 hinted turned 180° about x, and the project's petg needing an enclosure and
+"""The edited lamp's edits: LMP-0004 hinted turned 180° about x and protecting ``seat_bore``, and the project's petg needing an enclosure and
 a nozzle of 360 to 380 °C, past h2d's 350 °C, where the built-in petg needs neither."""
 
 
@@ -303,6 +314,7 @@ def test_each_made_fdm_part_gets_the_plugin_s_checks_from_its_measured_geometry(
         "fdm.min_feature": ("unknown", "wall.sampled"),
         "fdm.nozzle_layer": ("unknown", "hint.missing"),
         "fdm.print_readback": ("pass", None),
+        "fdm.protect_supports": ("not_applicable", "protect.none"),
         "fdm.temperatures": ("pass", None),
     }
     assert _fdm(done) == {(check, pn): found for pn in MADE for check, found in expected.items()}
@@ -319,6 +331,28 @@ def test_each_made_fdm_part_gets_the_plugin_s_checks_from_its_measured_geometry(
         "sha256": hashlib.sha256(step.read_bytes()).hexdigest(),
     }
     assert {name for name, _, _, hook in kernel.requests if hook == "kernel/inspect"} == {PROVIDER}
+
+
+def test_a_part_that_protects_a_face_is_mapped_over_its_own_verified_features_document(
+    edited: tuple[BuildDone, ProcessFake],
+) -> None:
+    """The plugin asks for LMP-0004's support map once the machine is resolved, in its hinted orientation first,
+    past the generic 45 degrees, and the build sends it the features document its kernel wrote, with the sha256 it
+    verified; LMP-0001, which protects nothing, is never mapped."""
+    done, kernel = edited
+    mapped = [
+        (name, asked) for name, _, asked, _ in kernel.requests if asked.get("operation") == "support_map"
+    ]
+    ((name, asked),) = mapped
+    assert asked["parts"] == ["LMP-0004"]
+    assert (asked["protect"], asked["overhang_max_deg"]) == (["seat_bore"], 45.0)
+    assert asked["orientations"][0] == {"axis": [1.0, 0.0, 0.0], "deg": 180.0}
+    features = Path(asked["features"]["path"])
+    assert features == done.job.folder / f"kernel/{name.removeprefix('kernel-')}/parts/LMP-0004/features.json"
+    assert asked["features"]["sha256"] == hashlib.sha256(features.read_bytes()).hexdigest()
+    found = _fdm(done)
+    assert found[("fdm.protect_supports", "LMP-0004")] == ("pass", None)
+    assert found[("fdm.protect_supports", "LMP-0001")] == ("not_applicable", "protect.none")
 
 
 def test_each_made_fdm_part_s_print_readback_passes_from_one_export_of_both_files_with_its_evidence(
@@ -494,8 +528,8 @@ def test_a_build_of_some_parts_runs_the_plugin_over_them_alone_and_publishes_no_
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
     """A build of LMP-0004 measures and exports only it; LMP-0001's checks read ``check.not_run``, but for the
-    enclosure its material is exempt from before dispatch, and the hints, which describe the whole version, aren't
-    published."""
+    enclosure its material is exempt from and for the supports it protects no face, both before dispatch, and the
+    hints, which describe the whole version, aren't published."""
     project, version, _ = lamp
     kernel = ProcessFake()
 
@@ -510,7 +544,12 @@ def test_a_build_of_some_parts_runs_the_plugin_over_them_alone_and_publishes_no_
     found = _fdm(done)
     assert {check: found[(check, "LMP-0001")] for check in FDM_CHECKS} == {
         "fdm.enclosure": ("not_applicable", "enclosure.not_required"),
-        **{check: ("unknown", "check.not_run") for check in FDM_CHECKS if check != "fdm.enclosure"},
+        "fdm.protect_supports": ("not_applicable", "protect.none"),
+        **{
+            check: ("unknown", "check.not_run")
+            for check in FDM_CHECKS
+            if check not in {"fdm.enclosure", "fdm.protect_supports"}
+        },
     }
     assert sorted(path.name for path in (done.job.folder / "print").iterdir()) == [
         "LMP-0004.3mf",
@@ -708,6 +747,39 @@ def test_a_part_with_a_distinct_manufactured_state_is_checked_and_printed_from_i
     assert Path(installed.step.path) == parts / "LMP-0001" / "part.step"
 
 
+def test_a_part_printed_in_a_distinct_manufactured_state_is_never_credited_by_its_installed_state_s_witnesses(
+    tmp_path: Path,
+) -> None:
+    """LMP-0001 is printed flat and protects ``seat_bore``, whose witnesses features.json gives on the installed
+    STEP. A face of the manufacturing STEP can hold such a witness by chance, as an upward bore of a block turned
+    over can sit where the protected bore was, so the build never maps the part over that document: the check reads
+    unknown and offers no orientation, though the fake kernel would map any face clean."""
+    project = world(tmp_path, lamp=True)
+    part = project.folder / "parts" / "LMP-0001" / "part.toml"
+    text = part.read_text()
+    text = text.replace('model = "model.py"\n', MANUFACTURED, 1)
+    text = text.replace(
+        'orientation = "as-modelled"', 'orientation = "as-modelled"\nprotect = ["seat_bore"]', 1
+    )
+    part.write_text(text)
+    version = saved(project.save("the lamp")).version
+    kernel = ProcessFake()
+
+    done = _built(project, version, kernel)
+
+    assert [asked for _, _, asked, _ in kernel.requests if asked.get("operation") == "support_map"] == []
+    assert _fdm(done)[("fdm.protect_supports", "LMP-0001")] == ("unknown", "measurement.missing")
+    unrun = [
+        each for each in done.findings if each.code == "build.process_unrun" and each.subject == "LMP-0001"
+    ]
+    assert len(unrun) == 1
+    checks = _json(done.job.folder / "checks.json")["checks"]
+    (found,) = [
+        each for each in checks if (each["check"], each["subject"]) == ("fdm.protect_supports", "LMP-0001")
+    ]
+    assert "next_action" not in (found.get("report") or {})
+
+
 FOREIGN = b"bytes no build of this job published\n"
 
 
@@ -816,7 +888,9 @@ def test_a_second_build_with_every_part_reused_publishes_each_print_file_from_it
     export: each 3MF and STL is the first build's, listed with its part's entry as its producer, outputs_present
     misses no print role, only ``env/lock.txt``, which no build writes yet, as the first build's does, and the
     receipt credits. The plugin runs over no reused part, so each of its checks of one, ``fdm.print_readback``
-    among them, reads ``unknown`` with ``check.not_run``: a reused file is never read back as a pass."""
+    among them, reads ``unknown`` with ``check.not_run``: a reused file is never read back as a pass. The two
+    checks exempt before dispatch, ``fdm.enclosure`` and ``fdm.protect_supports`` of a part that protects no face,
+    read ``not_applicable``."""
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp")).version
     first = _built(project, version, ProcessFake(), keys=Accessor())
@@ -838,6 +912,10 @@ def test_a_second_build_with_every_part_reused_publishes_each_print_file_from_it
     assert {pn for _, pn in fdm} == set(MADE)
     exempt = {key: fdm.pop(key) for key in [key for key in fdm if key[0] == "fdm.enclosure"]}
     assert set(exempt.values()) == {("not_applicable", "enclosure.not_required")}  # planned, not run
+    unprotected = {key: fdm.pop(key) for key in [key for key in fdm if key[0] == "fdm.protect_supports"]}
+    assert set(unprotected.values()) == {
+        ("not_applicable", "protect.none")
+    }  # protects no face: planned, not run
     assert set(fdm.values()) == {("unknown", "check.not_run")}
     assert {fdm[("fdm.print_readback", pn)] for pn in MADE} == {("unknown", "check.not_run")}
     assert _credit(project, done) is None
