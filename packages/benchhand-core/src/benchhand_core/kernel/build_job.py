@@ -1282,10 +1282,7 @@ def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene 
         return "the build has no assembly built from every part, so it has no scene to run"
     if call.cancelled():
         return "the build was cancelled before its motion cases"
-    parts = _saved_parts(built.job, sorted({each.pn for each in built.scene.instances}))
-    if isinstance(parts, str):
-        return parts
-    density, estimated, declared = _part_masses(built, parts)
+    density, estimated, declared = _part_masses(built, record.parts)
     geometry = {
         pn: {
             "pn": pn,
@@ -1298,26 +1295,6 @@ def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene 
     joints = (record.assembly.joint or {}) if record.assembly is not None else {}
     requirements = built.pinned.requirements.model
     return MotionScene(joints, requirements, built.scene.instances, geometry, density, estimated, declared)
-
-
-def _saved_parts(job: Job, pns: Sequence[str]) -> dict[str, PartFile] | str:
-    """Each of ``pns``'s ``part.toml``, judged from bytes read once below the job's source, bounded, when they are
-    the bytes the version's manifest lists, so its mass inputs (a declared ``mass``, a density, a material and the
-    FDM infill) are the saved version's (PR #1324 review r1, P0); else why the motion cases can't run: a staged file
-    an editor replaced after the job staged it would run under the version's commit."""
-    found: dict[str, PartFile] = {}
-    for pn in pns:
-        path = part_file(pn)
-        data = read_bytes(job.source, path)
-        saved = job.saved.get(path)
-        if isinstance(data, ReadRefused) or saved is None or hashlib.sha256(data).hexdigest() != saved:
-            return f"{SOURCE_DIR}/{path} isn't the version's file since the job staged it, so the run has no mass of {pn}"
-        text = decode(path, data)
-        loaded = None if isinstance(text, Finding) else judge(path, text, PART).model
-        if loaded is None:
-            return f"{SOURCE_DIR}/{path} isn't a valid part file, so the run has no mass of {pn}"
-        found[pn] = loaded
-    return found
 
 
 def _part_masses(
@@ -2057,16 +2034,48 @@ class _Bound:
 
 def _bound_record(job: Job) -> tuple[LoadedProject, _Bound] | Finding:
     """The record of the job's source, read once, with the bytes of the files its joint sweep reads, the
-    assembly's and ``interfaces.toml``, read just before it and just after it, and its ``materials.toml`` judged from
-    the very bytes the version's manifest lists (:func:`_saved_materials`); ``build.source_changed`` when the staged
-    file isn't those bytes, before any part is asked."""
+    assembly's and ``interfaces.toml``, read just before it and just after it, and its ``materials.toml`` and each
+    part's ``part.toml`` judged from the very bytes the version's manifest lists (:func:`_saved_materials`,
+    :func:`_saved_parts`); ``build.source_changed`` when a staged file isn't those bytes, before any part is
+    asked."""
     before = _swept_sources(job.source)
     pinned = load_project(job.source)
     after = _swept_sources(job.source)
     materials = _saved_materials(job)
     if isinstance(materials, Finding):
         return materials
-    return replace(pinned, materials=materials), _Bound(before, after)
+    parts = _saved_parts(job, pinned.parts)
+    if isinstance(parts, Finding):
+        return parts
+    return replace(pinned, materials=materials, parts=parts), _Bound(before, after)
+
+
+def _saved_parts(job: Job, listed: Mapping[str, Loaded[PartFile]]) -> dict[str, Loaded[PartFile]] | Finding:
+    """Each listed part's ``part.toml``, read once below the job's source, bounded, and judged from those bytes
+    when they are the ones the version's manifest lists, or the loader's missing file when the version has none and
+    the source holds none. The record the parts are planned from and the motion cases' masses are both this one
+    (PR #1324 review r2, P0): a staged file an editor changed and then restored can't build one geometry and credit
+    another. ``build.source_changed`` otherwise."""
+    found: dict[str, Loaded[PartFile]] = {}
+    for pn in listed:
+        path = part_file(pn)
+        data = read_bytes(job.source, path)
+        saved = job.saved.get(path)
+        if isinstance(data, ReadRefused):
+            if data.finding.code == RECORD_MISSING and saved is None:
+                found[pn] = Loaded(path, None, None, (data.finding,))
+                continue
+        elif saved is not None and hashlib.sha256(data).hexdigest() == saved:
+            text = decode(path, data)
+            found[pn] = (
+                Loaded(path, None, None, (text,)) if isinstance(text, Finding) else judge(path, text, PART)
+            )
+            continue
+        message = (
+            f"{SOURCE_DIR}/{path} isn't the version's file since the job staged it, so the build asks no part"
+        )
+        return error(SOURCE_CHANGED, f"{SOURCE_DIR}/{path}", message, subject=PROJECT)
+    return found
 
 
 def _saved_materials(job: Job) -> Loaded[MaterialsFile] | Finding:

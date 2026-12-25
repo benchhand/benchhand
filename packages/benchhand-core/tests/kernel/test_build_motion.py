@@ -500,12 +500,14 @@ def test_an_fdm_part_s_declared_mass_added_to_the_staged_copy_earns_no_pass_unde
 ) -> None:
     """PR #1324 review r1, P0: the saved head declares no mass. An editor's declaration, swapped in atomically just
     after the job stages its source and before the build reads its record, isn't the version's part.toml, so the
-    hold is run at no mass from it and earns no pass under the version's commit."""
+    build asks no part and publishes no checks: nothing is credited under the version's commit."""
     real = build_job.open_job
+    jobs: list[Any] = []
 
     def opened(*args: Any, **kwargs: Any) -> Any:
         job = real(*args, **kwargs)
         assert not isinstance(job, Finding), job
+        jobs.append(job)
         staged = job.source / "parts" / "LMP-0004" / "part.toml"
         text = staged.read_text()
         assert text.count(HEAD_MODEL) == 1
@@ -515,13 +517,71 @@ def test_an_fdm_part_s_declared_mass_added_to_the_staged_copy_earns_no_pass_unde
         return job
 
     monkeypatch.setattr(build_job, "open_job", opened)
-    port = Port()
+    port, kernel = Port(), FakeKernel()
+    project, version = motion
 
-    held = _held(_build(*motion, port))
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), dynamics=port))
 
-    assert port.asked == []
-    assert (held["status"], held["reason"], held.get("report")) == ("unknown", "motion.not_run", None)
-    assert "source/parts/LMP-0004/part.toml isn't the version's file" in held["message"]
+    assert isinstance(done, Finding), done
+    assert (done.code, done.path) == ("build.source_changed", "source/parts/LMP-0004/part.toml")
+    assert (kernel.asked, port.asked) == ([], [])
+    assert not (jobs[0].folder / "checks.json").exists()
+
+
+def test_a_staged_part_toml_restored_after_its_parts_are_built_earns_no_pass_from_the_edited_geometry(
+    weighed_head: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1324 review r2, P0: an editor drops the head's declared mass and thins its shade wall from 2.4 to 1.2 in
+    the staged copy, then restores the version's exact bytes before the assembly. The parts must be planned from
+    the same verified read the motion masses come from, so the thinner geometry, which holds at 0.25 deg where the
+    saved one drifts 2.5 deg past the 1 deg limit, never earns a motion.hold pass under the saved version."""
+    real = build_job.open_job
+    jobs: list[Any] = []
+    saved_bytes: list[bytes] = []
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert not isinstance(job, Finding), job
+        jobs.append(job)
+        staged = job.source / "parts" / "LMP-0004" / "part.toml"
+        data = staged.read_bytes()
+        saved_bytes.append(data)
+        text = data.decode()
+        assert text.count(f"mass = {DECLARED}\n") == 1 and text.count("shade_wall = 2.4\n") == 1
+        edited = text.replace(f"mass = {DECLARED}\n", "").replace("shade_wall = 2.4\n", "shade_wall = 1.2\n")
+        fresh = staged.with_name("part.toml.new")
+        fresh.write_text(edited)
+        os.replace(fresh, staged)
+        return job
+
+    walls: list[Any] = []
+
+    class Restoring(FakeKernel):
+        def build_parts(self, kernel: Any, out_dir: Path, stage: Any) -> Any:
+            walls.extend(
+                (each.parameters or {}).get("shade_wall") for each in stage.parts if each.pn == "LMP-0004"
+            )
+            return super().build_parts(kernel, out_dir, stage)
+
+        def build_assemble(self, kernel: Any, out_dir: Path, stage: Any) -> Any:
+            staged = jobs[0].source / "parts" / "LMP-0004" / "part.toml"
+            fresh = staged.with_name("part.toml.new")
+            fresh.write_bytes(saved_bytes[0])
+            os.replace(fresh, staged)
+            return super().build_assemble(kernel, out_dir, stage)
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+    port = Port(hold=lambda stage: drift_of(0.25 if walls == [1.2] else 2.5)(stage))
+    project, version = weighed_head
+
+    done = build_version(project.open(), Restoring(), BuildCall(version, new_ulid(), dynamics=port))
+
+    checks_json = jobs[0].folder / "checks.json"
+    checks = json.loads(checks_json.read_bytes())["checks"] if checks_json.exists() else []
+    assert [each for each in checks if each["check"] == "motion.hold" and each["status"] == "pass"] == []
+    assert isinstance(done, Finding), done
+    assert (done.code, done.path) == ("build.source_changed", "source/parts/LMP-0004/part.toml")
+    assert (walls, port.asked) == ([], [])
 
 
 def test_a_fail_of_a_part_that_declares_its_mass_stands_with_no_low_end_run(
