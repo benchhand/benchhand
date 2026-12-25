@@ -53,7 +53,10 @@ def group_object_count(scene: CadAppDocumentExportInput) -> int:
 
 def sourcing_groups() -> list[CadAppDocumentObject]:
     """``Make``, ``Buy`` and ``Existing`` at the document's root, each shown."""
-    return [_object(label, GROUP_TYPE, None, CadAppDocumentProperties(visibility=True)) for label in SOURCING_GROUPS.values()]
+    return [
+        _object(label, GROUP_TYPE, None, CadAppDocumentProperties(visibility=True))
+        for label in SOURCING_GROUPS.values()
+    ]
 
 
 def construction_objects(

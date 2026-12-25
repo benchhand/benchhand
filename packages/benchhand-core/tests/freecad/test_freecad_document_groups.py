@@ -108,7 +108,9 @@ def test_construction_holds_one_hidden_frame_per_joint_at_the_joints_frame_and_n
     assert all(found[label]["properties"].keys() == {"Visibility", "Placement"} for label in frames)
     assert all(found[label]["properties"]["Visibility"] is False for label in frames)
     assert found["j-003 frame"]["properties"]["Placement"] == frame_matrix([360, 0, 40], [0, 1, 0], "j-003")
-    for frame, joint in zip(frames, ["j-003 revolute", "j-007 fixed", "j-008 fixed", "j-009 fixed"], strict=True):
+    for frame, joint in zip(
+        frames, ["j-003 revolute", "j-007 fixed", "j-008 fixed", "j-009 fixed"], strict=True
+    ):
         assert found[frame]["properties"]["Placement"] == found[joint]["properties"]["Frame1"]
 
 
@@ -155,7 +157,9 @@ def test_every_label_of_the_lamps_tree_is_its_own_and_none_carries_a_suffix() ->
     ]
 
 
-def test_a_part_titled_so_that_its_app_part_has_its_solids_label_has_no_tree_naming_both(tmp_path: Path) -> None:
+def test_a_part_titled_so_that_its_app_part_has_its_solids_label_has_no_tree_naming_both(
+    tmp_path: Path,
+) -> None:
     scene = scene_of(titled_solid(tmp_path))
 
     with pytest.raises(LabelCollisionError) as refused:
@@ -180,11 +184,23 @@ def test_a_readback_with_an_app_part_outside_its_group_or_a_frame_moved_differs_
         return CadAppDocumentExportOutput.model_validate(dumped | {"objects": objects_})
 
     frame = frame_matrix([360, 0, 40], [0, 1, 0], "j-003")
-    turned = [-frame[0], -frame[1], *frame[2:4], -frame[4], -frame[5], *frame[6:8], -frame[8], -frame[9], *frame[10:]]
+    turned = [
+        -frame[0],
+        -frame[1],
+        *frame[2:4],
+        -frame[4],
+        -frame[5],
+        *frame[6:8],
+        -frame[8],
+        -frame[9],
+        *frame[10:],
+    ]
     moved = [*frame[:3], frame[3] + 1e-6, *frame[4:]]
 
     assert tree_differences(expected, CadAppDocumentExportOutput.model_validate(dumped)) == []
-    assert tree_differences(expected, changed("LMP-0003 Upper link", parent="Make")) == ["LMP-0003 Upper link"]
+    assert tree_differences(expected, changed("LMP-0003 Upper link", parent="Make")) == [
+        "LMP-0003 Upper link"
+    ]
     assert tree_differences(expected, changed("LMP-0003 Upper link", parent=None)) == ["LMP-0003 Upper link"]
     turned_frame = {"Visibility": False, "Placement": turned}
     moved_frame = {"Visibility": False, "Placement": moved}
