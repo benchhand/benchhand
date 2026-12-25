@@ -527,7 +527,7 @@ def build_version(
         record=PlanRecord(pinned.settings, pinned.parts),
     )  # each stage as it is sent, from the record read once: the staged source isn't read for it again
     record, flow, interfaces = _record(pinned)
-    registry = call.processes.registry if call.processes is not None else ProcessRegistry()
+    registry = _registry_of(call)
     materials = resolved_materials(registry, record.parts, _materials_of(pinned))
     plan = planned_outputs(registry, record.parts)  # every output is planned before any stage is sent
     made = frozenset(pn for pn, _ in made_parts(record.parts))
@@ -553,10 +553,12 @@ def build_version(
             built.stop((each.pn for each in stage.parts if each.pn not in built.rows), "not_run")
             continue
         _run_stage(kernel, name, stage, built)
-    if call.processes is not None:
-        kernels = {each.pn: name for name, stage in planned.stages.items() for each in stage.parts}
-        dispatch = DispatchPlan(expected_set(built.checks, record, flow), plan)
-        _processes(call, built, (record, dispatch), (kernels, materials))
+    _processes(
+        call,
+        built,
+        (record, DispatchPlan(expected_set(built.checks, record, flow), plan)),
+        (planned, materials),
+    )
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
     if solver is not None:
@@ -567,6 +569,11 @@ def build_version(
     return _finish(call, built, (expected, plan, swept), (record, order))
 
 
+def _registry_of(call: BuildCall) -> ProcessRegistry:
+    """The process plugins the call runs, none when it gives none."""
+    return call.processes.registry if call.processes is not None else ProcessRegistry()
+
+
 def _materials_of(pinned: LoadedProject) -> Mapping[str, Any]:
     return pinned.materials.model.root if pinned.materials.model is not None else {}
 
@@ -575,15 +582,18 @@ def _processes(
     call: BuildCall,
     built: _Rows,
     planned: tuple[Record, DispatchPlan],
-    resolved: tuple[Mapping[str, KernelName], Mapping[str, Any]],
+    resolved: tuple[PartStages, Mapping[str, Any]],
 ) -> None:
     """Run the process plugins (:mod:`~benchhand_core.kernel.process_stage`) over each made part its kernel built in
     this build, from the record the build pinned, the machines of the version's snapshot and the resolved materials
-    the expected set was made from, then publish ``print/hints.json``. A cancel first runs none."""
+    the expected set was made from, then publish ``print/hints.json`` for a build of every part. A call with no
+    plugins runs none, and a cancel first runs no plugin."""
     processes = call.processes
-    assert processes is not None  # the caller runs the plugins only when the call gives them
+    if processes is None:
+        return
     record, plan = planned
-    kernels, materials = resolved
+    stages, materials = resolved
+    kernels = {each.pn: name for name, stage in stages.stages.items() for each in stage.parts}
     machines, unread = resolved_machines(processes.registry, built.job.source)
     built.findings.extend(unread)
     ran = sorted(
