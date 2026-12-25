@@ -66,7 +66,7 @@ from benchhand_core.record.finding import Severity
 from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
-__all__ = ["EXPORT_EMPTY", "EXPORT_MESH_FAILED", "export_body", "role_of"]
+__all__ = ["EXPORT_EMPTY", "EXPORT_MESH_FAILED", "export_body", "not_kept", "role_of"]
 
 TOOL = "model.export"
 EXPORT_MESH_FAILED = "kernel.export_mesh_failed"
@@ -253,6 +253,15 @@ def _empty(pn: str, fmt: str, reason: str) -> Finding:
     return finding_of(EXPORT_EMPTY, Severity.error, pn, f"the {fmt} of {pn} {reason}, so it isn't kept")
 
 
+def not_kept(pn: str, fmt: str, check: ExportCheck | None, data: bytes) -> Finding | None:
+    """Why the exported ``fmt`` file of ``pn``, of bytes ``data``, isn't kept: its mesh ``check`` is missing, open or
+    wound inward (``kernel.export_mesh_failed``), or it holds no mesh (``kernel.export_empty``); None to keep it."""
+    if check is None or not (check.closed and check.outward):
+        return _failure(pn, fmt, check)
+    emptiness = _emptiness(fmt, data)
+    return None if emptiness is None else _empty(pn, fmt, emptiness)
+
+
 def _publish(version: ResolvedVersion, pn: str, fmt: str, saved: VerifiedArtifact) -> Path:
     make_dirs(version.exports)
     target = version.exports / f"{pn}.{fmt}"
@@ -290,12 +299,9 @@ def _kept(
             by_role.items(), key=lambda each: _FORMAT_ORDER[each[0].removeprefix("export-")]
         ):
             fmt = role.removeprefix("export-")
-            check = checks.get((pn, fmt))
-            if check is None or not (check.closed and check.outward):
-                failures.append(_failure(pn, fmt, check))
-                continue
-            if (emptiness := _emptiness(fmt, saved.data)) is not None:
-                failures.append(_empty(pn, fmt, emptiness))
+            refused = not_kept(pn, fmt, checks.get((pn, fmt)), saved.data)
+            if refused is not None:
+                failures.append(refused)
                 continue
             target = _publish(version, pn, fmt, saved)
             files.append(

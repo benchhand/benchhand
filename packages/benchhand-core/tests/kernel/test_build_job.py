@@ -1251,13 +1251,13 @@ def test_a_build_plans_its_outputs_before_it_sends_any_stage(
     project, version, _ = lamp
     kernel = FakeKernel()
     planned: list[int] = []
-    plan = build_job.core_outputs
+    plan = build_job.planned_outputs
 
-    def planning(parts: Any) -> Any:
+    def planning(registry: Any, parts: Any) -> Any:
         planned.append(len(kernel.asked))
-        return plan(parts)
+        return plan(registry, parts)
 
-    monkeypatch.setattr(build_job, "core_outputs", planning)
+    monkeypatch.setattr(build_job, "planned_outputs", planning)
 
     done = _built(project, version, kernel)
 

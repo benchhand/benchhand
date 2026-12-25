@@ -24,3 +24,9 @@ reason = "part and assembly reuse keys stay as the receipt recipe (§13 kernel);
 path = "packages/benchhand-core/tests/kernel/test_staging.py"
 disposition = "retire"
 reason = "the staged build writer is replaced by the job directory (M3.1)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_build_process.py"
+disposition = "port"
+bead = "M3.7"
+reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: the FDM process plugin's checks in model.build, bound to the version's machine snapshot and materials (design-v8.7 M3.7e)"

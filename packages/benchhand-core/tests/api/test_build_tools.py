@@ -77,6 +77,8 @@ WAIT_SECONDS = 60.0
 SCENE_FILES = "assemble/models/assembly"
 """The assemble stage's folder of the assembly's files: its scene STEP and GLB stay there, the stage's evidence."""
 KNUCKLE = "parts/LMP-0004/part.toml"
+PRINTS = tuple(f"print/{pn}.{fmt}" for pn in MADE for fmt in ("3mf", "stl"))
+"""The FDM plugin's print files of the lamp's made parts, in the plan's order: the kernel exports each."""
 
 
 @dataclass(frozen=True)
@@ -293,6 +295,8 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ("viewer/index.html", "benchhand"),
         ("viewer/product.glb", PROVIDER),
         *((role, "benchhand") for role in documents),
+        ("print/hints.json", "benchhand"),
+        *((role, PROVIDER) for role in PRINTS),
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
         *((f"kernel/cadquery/parts/{pn}/features.json", PROVIDER) for pn in sorted((*MADE, *SCENE))),
         (f"{SCENE_FILES}/scene.step", PROVIDER),
@@ -307,7 +311,13 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ).read_bytes() == f"ISO-10303-21;\nSTEP of {pn}\nEND-ISO-10303-21;\n".encode()
     checks = json.loads((job / "checks.json").read_bytes())["checks"]
     present = next(each for each in checks if each["check"] == "outputs_present")
-    assert present["report"]["missing"] == ["env/lock.txt", "print/hints.json"]
+    assert present["report"]["missing"] == ["env/lock.txt"]
+    fdm = {
+        (each["check"], each["subject"]): each["status"]
+        for each in checks
+        if each["check"].startswith("fdm.")
+    }
+    assert {pn: fdm[("fdm.fits_build_volume", pn)] for pn in MADE} == dict.fromkeys(MADE, "pass")  # measured
     report = json.loads((job / "report" / "report.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/report/report.schema.json", report) == []
     assert report["version"] == server.version

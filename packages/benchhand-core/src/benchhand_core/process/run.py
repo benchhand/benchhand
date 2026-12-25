@@ -18,7 +18,9 @@ run: a round's reply counts only when it answers the keys that round asked and n
 replaces the first's result, and a plugin that asks one key twice is refused. An output request that carries its own
 ``content`` is written as it is. Every output is written contained
 below the build tree, create-only and whole: a role, or a folder on its way, that is a link or already taken is
-refused with ``build.path_refused`` and not credited.
+refused with ``build.path_refused`` and not credited. A caller with a writer of its own, such as a build job, which
+publishes in its own job directory, passes it as ``publish``. The run keeps the sha256 and size of each output it
+published, so its caller can credit those bytes alone.
 
 A plugin's result counts only for an expected pair that plugin owns: the part it was run for and a check of its
 family that the expected set holds for that part, of the pair's milestone. Any other result, such as one for a core
@@ -32,6 +34,7 @@ Hints, a machine or a material of another model than the plugin's is refused bef
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
@@ -72,13 +75,16 @@ PROCESS_RESULT_UNEXPECTED = "process.result_unexpected"
 PATH_REFUSED = "build.path_refused"
 
 Measure = Callable[[Part, Sequence[MeasureRequest]], PartMeasurements]
-Produce = Callable[[Part, OutputRequest], bytes]
+Produce = Callable[[Part, OutputRequest], bytes | Finding]
+Publish = Callable[[str, bytes], Finding | None]
+"""How a caller publishes one output's bytes at its role: None once they are published, else the refusal."""
 
 
 @dataclass(frozen=True)
 class BuildContext:
     """What the build gives the run: ``measure`` runs a part's requests through the kernel provider, or the provider
-    each names, and gives the results by key; ``produce`` makes the bytes of one output request. ``machines`` holds
+    each names, and gives the results by key; ``produce`` makes the bytes of one output request, or gives the finding
+    that says why it can't, and the role is then left without bytes. ``machines`` holds
     the resolved machine of each process, by process id, one per process per project (ADR-0032 38), and
     ``materials`` each made part's resolved material sub-table, by part number."""
 
@@ -92,7 +98,8 @@ class BuildContext:
 class ProcessRun:
     """What the plugins gave: their check ``results`` the run kept, the planned ``outputs`` written, the
     ``unplanned`` ones not written, each part's ``bom`` columns by part number, each plugin's report section by id,
-    the receipt's ``processes``, and a ``process.result_unexpected`` finding for each result dropped."""
+    the receipt's ``processes``, a ``process.result_unexpected`` finding for each result dropped, and the digest of
+    each output ``published``."""
 
     results: tuple[CheckResult, ...]
     outputs: tuple[PlannedOutput, ...]
@@ -101,6 +108,8 @@ class ProcessRun:
     reports: Mapping[str, Mapping[str, Any]]
     processes: Mapping[str, str]
     findings: tuple[Finding, ...] = ()
+    published: Mapping[str, tuple[str, int]] = field(default_factory=dict)
+    """The sha256 and size of the bytes the run published at each role it wrote."""
 
 
 def _role(plugin: ProcessPlugin, role: str) -> str:
@@ -198,12 +207,13 @@ class DispatchPlan:
 @dataclass
 class _Run:
     context: BuildContext
-    root: Path
+    publish: Publish
     plan: DispatchPlan
     results: list[CheckResult] = field(default_factory=list)
     outputs: list[PlannedOutput] = field(default_factory=list)
     unplanned: list[PlannedOutput] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
+    published: dict[str, tuple[str, int]] = field(default_factory=dict)
     bom: dict[str, Mapping[str, str | float]] = field(default_factory=dict)
     parts: defaultdict[str, list[Part]] = field(default_factory=lambda: defaultdict(list))
     checked: defaultdict[str, list[CheckResult]] = field(default_factory=lambda: defaultdict(list))
@@ -245,6 +255,13 @@ def _write(root: Path, role: str, data: bytes) -> Finding | None:
     return None
 
 
+def _writer(root: Path) -> Publish:
+    def write(role: str, data: bytes) -> Finding | None:
+        return _write(root, role, data)
+
+    return write
+
+
 def _refused(role: str, why: str) -> Finding:
     fields = {
         "code": PATH_REFUSED,
@@ -255,8 +272,9 @@ def _refused(role: str, why: str) -> Finding:
     return Finding.model_validate(fields)
 
 
-def _bytes(context: BuildContext, part: Part, request: OutputRequest) -> bytes:
-    """The bytes of one planned output: the plugin's own ``content``, else what the build makes for the request."""
+def _bytes(context: BuildContext, part: Part, request: OutputRequest) -> bytes | Finding:
+    """The bytes of one planned output: the plugin's own ``content``, else what the build makes for the request, or
+    the finding of a request the build couldn't make."""
     return request.content if request.content is not None else context.produce(part, request)
 
 
@@ -329,22 +347,32 @@ def _run_part(plugin: ProcessPlugin, part: Part, into: _Run) -> None:
             into.unplanned.append(output)
             continue
         pending.discard(request.role)
-        refused = _write(into.root, request.role, _bytes(context, part, request))
+        data = _bytes(context, part, request)
+        refused = data if isinstance(data, Finding) else into.publish(request.role, data)
         if refused is not None:
             into.findings.append(refused)
             continue
+        assert isinstance(data, bytes)  # a refusal is the finding, so only published bytes get here
         into.outputs.append(output)
+        into.published[request.role] = (hashlib.sha256(data).hexdigest(), len(data))
     into.bom[part.pn] = dict(plugin.bom_columns(part, material, machine, measured))
     into.parts[plugin.id].append(part)
 
 
-def run_processes(
-    registry: ProcessRegistry, parts: Parts, context: BuildContext, root: Path, plan: DispatchPlan
+def run_processes(  # noqa: PLR0913 - the run's five inputs, then the one way to publish by keyword
+    registry: ProcessRegistry,
+    parts: Parts,
+    context: BuildContext,
+    root: Path,
+    plan: DispatchPlan,
+    *,
+    publish: Publish | None = None,
 ) -> ProcessRun:
     """Each served made part of ``parts`` through its plugin, with the outputs ``plan`` gives it written under
-    ``root``: a result outside the plugin's own expected pairs is dropped, and an output outside its planned roles
-    isn't written."""
-    into = _Run(context, root, plan)
+    ``root``, or published through ``publish`` when one is given, as a build job publishes into its own directory:
+    a result outside the plugin's own expected pairs is dropped, and an output outside its planned roles isn't
+    written."""
+    into = _Run(context, publish or _writer(root), plan)
     for plugin, part in registry.served(parts):
         _run_part(plugin, part, into)
     reports = {
@@ -359,4 +387,5 @@ def run_processes(
         reports,
         registry.versions(parts),
         tuple(into.findings),
+        dict(into.published),
     )

@@ -22,7 +22,8 @@ wheel (spec 016, FR-063), which registers both under the ``benchhand.providers``
 benchhand's own four distributions at the placeholder sha256, and the host fills those pins from the wheelhouse,
 checked against the release's ``SHA256SUMS``, before kernel-cadquery and kernel-build123d each build a box part
 (bhn-qhi2r).
-The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
+A copy of lamp-fdm, unpatched, is saved and built through the installed ``benchhand mcp`` on kernel-cadquery
+(M3.7e). The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
 """
 
 from __future__ import annotations
@@ -609,3 +610,103 @@ def test_check_dist_refuses_a_candidate_whose_kernel_manifest_pins_benchhand_ker
         f"release-gate: benchhand_kernel-{candidate.version}-py3-none-any.whl: {CADQUERY_MANIFEST} pins "
         f"['benchhand-kernel==0.0.0'], not benchhand-kernel=={candidate.version} alone (FR-063)"
     ]
+
+
+LAMP = ROOT / "tests" / "fixtures" / "lamp-fdm"
+LAMP_PRINTER = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
+"""The lamp's printer, h2d, as its ``[machines]`` names it: a Bambu Lab H2D's build volume, nozzle and limits."""
+LAMP_ALL = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
+LAMP_MADE = ["LMP-0001", "LMP-0004"]
+LAMP_DOCUMENTS = ["viewer/index.html", "report/report.json", "report/index.html", "report/report.pdf"]
+LAMP_SWEEP_S = 60
+"""The deadline the copy's ``benchhand.toml`` gives kernel-build123d's ``kernel/inspect``: the joint sweep is
+``test_an_installed_candidate_sweeps_every_joint_of_lamp_fdm_*``'s (M3.12b), so here it may read ``unknown``."""
+LAMP_BUILD_S = 3600
+
+
+def _payload(envelope: dict[str, Any]) -> dict[str, Any]:
+    assert envelope["status"] == "ok", envelope
+    return envelope["payload"]
+
+
+def _model_tools_on(venv: Path) -> None:
+    """The installed ``benchhand`` package's flags.yaml with ``kernel-tools`` on: the shipped one leaves the
+    ``model.*`` tools off (spec 016, plan.md, Closing)."""
+    (flags,) = venv.glob("lib/python3*/site-packages/benchhand/flags.yaml")
+    text = flags.read_text(encoding="utf-8")
+    head, _, tail = text.partition("  kernel-tools:\n")
+    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
+    if on != tail:
+        flags.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
+
+
+def _lamp_build(candidate: Candidate, tmp_path: Path) -> tuple[dict[str, Any], Path]:
+    """A copy of lamp-fdm initialised, given its printer, saved and built through the installed ``benchhand mcp``:
+    the ``jobs.result`` payload and the job folder. The server starts twice, since ``init`` writes the project id
+    into ``benchhand.toml``, which a server started before it would find changed."""
+    project, env, _ = _user(candidate, tmp_path)
+    shutil.rmtree(project)
+    shutil.copytree(LAMP, project)
+    with (project / "benchhand.toml").open("a", encoding="utf-8") as settings:
+        settings.write(f'\n[providers.timeouts]\n"kernel-build123d:kernel/inspect" = {LAMP_SWEEP_S}\n')
+    lamp = project.resolve()
+    _model_tools_on(candidate.venv)
+    home = Path(env["HOME"])
+    first = Served(candidate.venv, tmp_path, home, env)
+    try:
+        _payload(first.call("project.open", {"folder": str(lamp), "init": True}))
+        _payload(first.call("machine.new", {"process": "fdm", "id": "h2d", "fields": LAMP_PRINTER}))
+        first.close()
+    finally:
+        first.kill()
+    server = Served(candidate.venv, lamp, home, env)
+    try:
+        _payload(server.call("project.open", {}))
+        saved = _payload(
+            server.call("version.save", {"message": "The lamp", "op_id": "01JH0000000000000000000002"})
+        )
+        started = server.call("model.build", {"version": saved["version"]})
+        assert started["status"] == "pending", started
+        job_id = started["job"]["jobId"]
+        deadline = time.monotonic() + LAMP_BUILD_S
+        while _payload(server.call("jobs.status", {"job_id": job_id}))["status"] in ("queued", "running"):
+            assert time.monotonic() < deadline, "the lamp's build didn't finish"
+            time.sleep(2)
+        result = _payload(server.call("jobs.result", {"job_id": job_id}))
+        server.close()
+    finally:
+        server.kill()
+    return result, lamp / ".benchhand" / "tmp" / f"job-{job_id}"
+
+
+def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_viewer_report_and_print_files(
+    candidate: Candidate, tmp_path: Path
+) -> None:
+    """M3.7e (bhn-ni4ib.46): from the installed candidate, ``model.build`` of a saved copy of lamp-fdm, its models
+    as the fixture holds them, builds every part and the assembly on kernel-cadquery and publishes the viewer and
+    the report, each listed in the receipt. The FDM plugin measures each made part on the same kernel: both fit the
+    printer, and each has its 3MF and STL from kernel-cadquery's export. It builds the kernel environments and six
+    real parts: a ``wheel`` test, never a PR's fast tier."""
+    result, job = _lamp_build(candidate, tmp_path)
+
+    kept = result["result"]
+    assert kept["status"] == "ok", kept
+    payload = kept["payload"]
+    assert ({row["pn"]: row["state"] for row in payload["parts"]}, payload["assembly"]) == (
+        dict.fromkeys(LAMP_ALL, "built"),
+        "built",
+    )
+    receipt = json.loads((job / "receipt.json").read_bytes())
+    producers = {row["role"]: row["producer"] for row in receipt["outputs"]}
+    prints = [f"print/{pn}.{fmt}" for pn in LAMP_MADE for fmt in ("3mf", "stl")]
+    assert {role: producers.get(role) for role in [*LAMP_DOCUMENTS, *prints]} == {
+        **dict.fromkeys(LAMP_DOCUMENTS, "benchhand"),
+        **dict.fromkeys(prints, "kernel-cadquery"),
+    }
+    assert (job / "viewer" / "index.html").stat().st_size > 0
+    assert (job / "report" / "report.pdf").read_bytes().startswith(b"%PDF")
+    report = json.loads((job / "report" / "report.json").read_bytes())
+    assert report["version"] == payload["version"]
+    checks = json.loads((job / "checks.json").read_bytes())["checks"]
+    fits = {each["subject"]: each["status"] for each in checks if each["check"] == "fdm.fits_build_volume"}
+    assert fits == dict.fromkeys(LAMP_MADE, "pass")

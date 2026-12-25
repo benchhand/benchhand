@@ -44,6 +44,7 @@ from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, bu
 from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S
 from benchhand_core.kernel.fea_stage import HostSolver
 from benchhand_core.kernel.jobs import parent_start
+from benchhand_core.kernel.process_stage import Processes
 from benchhand_core.middleware import (
     CallState,
     Envelope,
@@ -52,6 +53,8 @@ from benchhand_core.middleware import (
     ToolBody,
     ToolReport,
 )
+from benchhand_core.process.fdm.plugin import FdmPlugin
+from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import error
@@ -115,6 +118,7 @@ class _Building:
             kernel=arguments.kernel,
             settle=work.settle,
             document=kernel,
+            processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel),
         )
         return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
 

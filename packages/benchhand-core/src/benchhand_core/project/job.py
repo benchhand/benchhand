@@ -159,6 +159,9 @@ class Job:
     project_path: str = "."
     """The project folder's path in its repository that the version's manifest recorded at save, ``.`` for the
     root: the build names the project's document after its last segment (C-45), never after the folder it runs in."""
+    machines: Mapping[str, str] = field(default_factory=dict)
+    """The sha256 of each machine snapshot of the version, by process, as its manifest's ``machines`` lists them: the
+    bytes a build reads a process's machine from must be these, else it reads no machine."""
 
 
 class _Refused(Exception):
@@ -267,6 +270,7 @@ def _stage(
         dict(manifest.parts),
         dict(manifest.source),
         manifest.project,
+        dict(manifest.machines),
     )
 
 
