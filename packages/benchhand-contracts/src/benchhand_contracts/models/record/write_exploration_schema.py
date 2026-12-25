@@ -183,7 +183,7 @@ class RecordWriteExplorationArguments(ContractModel):
     )
     op_id: Annotated[str, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")]
     """
-    The call's id, a ULID: a retry with the same op_id returns the first reply
+    The call's id, a ULID: a retry with the same op_id of a write that completed returns the first reply; a refused call stores none
     """
     action: RecordWriteExplorationAction
     """

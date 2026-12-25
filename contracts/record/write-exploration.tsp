@@ -105,7 +105,7 @@ const recordWriteExplorationTool: Tool.Descriptor.ToolDescriptor = #{
   ]
 )
 model RecordWriteExplorationArguments {
-  /** The call's id, a ULID: a retry with the same op_id returns the first reply */
+  /** The call's id, a ULID: a retry with the same op_id of a write that completed returns the first reply; a refused call stores none */
   op_id: Store.OnePathPlan.OpUlid;
 
   /** create writes a new exploration, add_round its next round, update_round its latest round */

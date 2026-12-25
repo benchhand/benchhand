@@ -13,7 +13,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `op_id` | [`OpUlid`](../store/one-path-plan.md#opulid) | yes | The call's id, a ULID: a retry with the same op_id returns the first reply |
+| `op_id` | [`OpUlid`](../store/one-path-plan.md#opulid) | yes | The call's id, a ULID: a retry with the same op_id of a write that completed returns the first reply; a refused call stores none |
 | `action` | [`RecordWriteExplorationAction`](#recordwriteexplorationaction) | yes | create writes a new exploration, add_round its next round, update_round its latest round |
 | `exploration` | [`ProjectExplorationId`](../project/exploration.md#projectexplorationid) | no | The exploration a round belongs to |
 | `title` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | no | create: the exploration's title, one line of at most 120 characters, which its folder's slug comes from `maxLength: 120`, `not: {"pattern": "[\\n\\r]"}` |

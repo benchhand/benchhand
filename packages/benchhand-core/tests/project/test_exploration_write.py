@@ -560,6 +560,44 @@ def test_a_round_the_save_s_exploration_checks_fail_is_refused_and_writes_nothin
     assert files_of(project.folder) == before
 
 
+def _references_status(project: Project) -> str:
+    saved = project.call("version.save", {"op_id": new_ulid(), "message": "The merge"})
+    assert saved["status"] == "ok", saved
+    repo = pygit2.Repository(str(project.folder))
+    tree = repo.revparse_single(saved["payload"]["version_commit"]).peel(pygit2.Tree)
+    checks = json.loads(tree[".benchhand/version/checks.json"].peel(pygit2.Blob).data)
+    return next(check["status"] for check in checks if check["check"] == "references")
+
+
+def test_an_update_that_removes_an_earlier_round_s_merge_target_is_refused_and_keeps_both_rounds(
+    project: Project,
+) -> None:
+    """M6.10a reports a missing merge target on the earlier round, a path the update doesn't write, so the
+    write must judge what it introduces, not only failures at its own paths (PR #1243 delta review, P0)."""
+    _created(project)
+    _ok(
+        _round(project, {"title": "One", "concepts": [{"id": "source", "label": "Source", "status": "open"}]})
+    )
+    fates = [{"id": "source", "status": "merged", "into": "target", "reason": "One part"}]
+    target = {"title": "Two", "concepts": [{"id": "target", "label": "Target", "status": "open"}]}
+    _ok(_round(project, target, fates=fates))
+    assert _references_status(project) == "pass"
+    before = {path: (project.folder / path).read_bytes() for path in (ROUND_1, ROUND_2)}
+
+    result = _write(
+        project,
+        action="update_round",
+        exploration="EX-001",
+        number=2,
+        sha256=_sha256(project, ROUND_2),
+        round={"title": "Two", "concepts": [{"id": "other", "label": "Other", "status": "open"}]},
+    )
+
+    assert (result["status"], codes(result)) == ("refused", ["exploration.merge_target"])
+    assert result["findings"][0]["path"] == ROUND_1
+    assert {path: (project.folder / path).read_bytes() for path in before} == before
+
+
 # --- round history rechecked at the install (PR #1243 review r1, P1) -------------------------------------------
 
 _ROUND_2_BY_HAND = """round = 2

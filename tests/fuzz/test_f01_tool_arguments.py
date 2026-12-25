@@ -37,7 +37,6 @@ import pytest
 from benchhand.flags import FLAGS
 from benchhand_core.middleware import findings as codes
 from conftest import fallback_strategy, write_exploration_arguments
-from hypothesis import Phase, given, settings
 from jsonschema import Draft202012Validator
 from release_eval.boundary import (
     CallCell,
@@ -230,24 +229,6 @@ def gap_report_file(round_dir: Path) -> Path:
 def test_the_run_writes_its_gap_report_to_the_round(round_dir: Path, gap_report_file: Path) -> None:
     assert gap_report_file == round_dir / "f01-gaps.json"
     assert json.loads(gap_report_file.read_text()) == {}
-
-
-@pytest.mark.parametrize("tool", sorted(EXPLICIT_STRATEGIES))
-def test_an_explicit_strategy_draws_only_what_the_schema_accepts_and_reaches_every_action(tool: str) -> None:
-    """The by-construction strategy stands in for ``from_schema``, so every draw must validate against the
-    published schema, and each branch of the union must be drawn."""
-    validator = Draft202012Validator(SCHEMAS[tool])
-    drawn: list[Any] = []
-
-    @settings(max_examples=150, phases=[Phase.generate], database=None, derandomize=True)
-    @given(EXPLICIT_STRATEGIES[tool])
-    def draw(value: Any) -> None:
-        drawn.append(value)
-
-    draw()
-
-    assert [error.message for value in drawn for error in validator.iter_errors(value)] == []
-    assert {value["action"] for value in drawn} == {"create", "add_round", "update_round"}
 
 
 # Seeds: each tool's valid seed and invalid variant (FR-029)

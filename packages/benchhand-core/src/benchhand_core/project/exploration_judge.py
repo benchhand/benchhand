@@ -11,7 +11,10 @@ image it checked. The ``schema`` and ``references`` checks of M6.10a
 (:mod:`~benchhand_core.project.checks.explorations`) then judge it, so a call never leaves a file of the
 exploration those checks fail: a ``fail`` at a file the call writes refuses it, and so does an exploration whose
 references the checks can't judge (``references.input_invalid``), since the new round's would go unjudged. A
-``fail`` in a file the call leaves as it was is the user's to fix, and doesn't refuse it; a warning never does."""
+``fail`` the write introduces refuses it wherever it lands: a round update that removes the concept an earlier
+round merged into fails that earlier round (PR #1243 delta review, P0). So the exploration as it is on disk is
+judged too, and only a ``fail`` in a file the call leaves as it was that the disk already has is the user's to
+fix, and doesn't refuse it; a warning never does."""
 
 from __future__ import annotations
 
@@ -26,8 +29,8 @@ from benchhand_core.project.checks.explorations import (
     exploration_references_issues,
     exploration_schema_issues,
 )
-from benchhand_core.project.checks.loaded import load_project
-from benchhand_core.project.checks.status import FAIL
+from benchhand_core.project.checks.loaded import LoadedProject, load_project
+from benchhand_core.project.checks.status import FAIL, Issue
 from benchhand_core.project.explorations import (
     EXPLORATIONS_DIR,
     ROUND,
@@ -50,13 +53,25 @@ def candidate_refusal(
     """The first finding of the save's exploration checks that refuses the write of ``written``, each project path
     with the bytes the call gives it, into ``explorations/<folder>``, whose entries are ``entries``; None when
     none does."""
-    candidate = _candidate(root, folder, entries, written)
-    project = replace(load_project(root), explorations=(candidate,), linked=())
-    for found in (*exploration_schema_issues(project), *exploration_references_issues(project)):
+    project = replace(load_project(root), linked=())
+    baseline = {_key(found.finding) for found in _issues(project, _candidate(root, folder, entries, {}))}
+    for found in _issues(project, _candidate(root, folder, entries, written)):
         finding = found.finding
-        if (found.status == FAIL and finding.path in written) or finding.code == _UNJUDGED:
+        introduced = finding.path in written or _key(finding) not in baseline
+        if (found.status == FAIL and introduced) or finding.code == _UNJUDGED:
             return finding.model_copy(update={"severity": Severity.error})
     return None
+
+
+def _issues(project: LoadedProject, exploration: LoadedExploration) -> tuple[Issue, ...]:
+    """The ``schema`` and ``references`` issues of ``project`` with ``exploration`` as its only one."""
+    alone = replace(project, explorations=(exploration,))
+    return (*exploration_schema_issues(alone), *exploration_references_issues(alone))
+
+
+def _key(finding: Finding) -> tuple[str, str | None, str | None, str]:
+    """What tells one finding from another across the two judgments: its code, file, place in it and words."""
+    return (finding.code, finding.path, finding.pointer, finding.message)
 
 
 def _candidate(

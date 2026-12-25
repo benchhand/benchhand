@@ -13,7 +13,7 @@
   ],
   "properties": {
     "op_id": {
-      "description": "The call's id, a ULID: a retry with the same op_id returns the first reply",
+      "description": "The call's id, a ULID: a retry with the same op_id of a write that completed returns the first reply; a refused call stores none",
       "$ref": "../store/one-path-plan.schema.json#/$defs/OpUlid"
     },
     "action": {
