@@ -157,6 +157,14 @@ class Wire:
     def reply(self) -> dict[str, Any]:
         return json.loads(self._replies.get(timeout=WAIT_S))
 
+    def replies(self, count: int) -> dict[int | str | None, dict[str, Any]]:
+        """The next ``count`` replies by id. A protocol-error refusal has a writer of its own, so it can land after
+        the answer to a request sent after it; a client matches replies by id, not by order."""
+        replies = [self.reply() for _ in range(count)]
+        by_id = {reply["id"]: reply for reply in replies}
+        assert len(by_id) == count, replies
+        return by_id
+
     def end_input(self) -> bool:
         """Close the server's input and answer whether the server stopped serving within the wait."""
         self._to_server.close()
@@ -250,8 +258,10 @@ def test_an_over_bound_request_whose_id_token_is_whole_in_the_prefix_but_its_sep
     wire.send(line)
     wire.send(call(43, "after", b"{}"))
 
-    assert wire.reply() == refused("req", -32600, "Request too large", {"code": "server.request_too_large"})
-    assert wire.reply() == answered(43)
+    assert wire.replies(2) == {
+        "req": refused("req", -32600, "Request too large", {"code": "server.request_too_large"}),
+        43: answered(43),
+    }
     assert wire.calls == [Call("after", {}, b"{}")]
 
 
@@ -539,8 +549,7 @@ def test_a_member_whose_nested_scan_ends_short_of_the_top_level_one_is_refused_u
     )
     wire.send(call(12, "after", b"{}"))
 
-    assert wire.reply() == refused(None, -32700, "Parse error")
-    assert wire.reply() == answered(12)
+    assert wire.replies(2) == {None: refused(None, -32700, "Parse error"), 12: answered(12)}
     assert wire.calls == [Call("after", {}, b"{}")]
 
 
