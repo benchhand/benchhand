@@ -43,8 +43,11 @@ on the wire.
 - **The initialize reply.** The SDK answers ``initialize`` in its read loop, which takes no message from the reader
   until that reply is sent, so its reply goes to the same writer, handed off unwaited, never to the write side's
   queue behind a write that holds (bead bhn-7uz9n). It ends its request once that writer takes it to write.
-- **The bound.** At most ``PENDING_REPLIES`` refusals and initialize replies wait to be written; past that the reply
-  is dropped rather than waited for or held, and the first drop of the connection says so on stderr.
+- **The bound.** At most ``PENDING_REFUSALS`` refusals wait to be written, and apart from them at most
+  ``PENDING_HANDSHAKES`` initialize replies, so a backlog of refusals never takes the slot of the reply a client
+  waits for to finish its handshake (PR #1254 review r1, P1). Past its bound a reply is dropped rather than waited for
+  or held, and the first drop of the connection says so on stderr, from a thread of its own that nothing waits for,
+  so a stderr nobody reads can't keep the reader from end of input either.
 
 FR-016's re-serialised bytes apply only where a transport keeps none: none over stdio."""
 
@@ -53,8 +56,9 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from types import TracebackType
 from typing import BinaryIO, TextIO
@@ -89,9 +93,10 @@ INITIALIZE = "initialize"
 CANCELLED = "notifications/cancelled"
 REQUEST_TOO_LARGE = "server.request_too_large"
 """The ``data.code`` of the refusal of a request over the bound (FR-038)."""
-PENDING_REPLIES = 16
-"""How many protocol-error refusals and initialize replies wait at most to be written, the reading going on
-meanwhile."""
+PENDING_REFUSALS = 16
+"""How many protocol-error refusals wait at most to be written, the reading going on meanwhile."""
+PENDING_HANDSHAKES = 1
+"""How many initialize replies wait at most to be written, in slots of their own that no refusal takes."""
 PLACEHOLDER = b"{}"
 """What the SDK sees as a ``tools/call``'s ``arguments``, and the slice of a call that sent none (FR-015)."""
 
@@ -491,33 +496,37 @@ class _Wire:
 
 
 class _Handoff:
-    """The replies the read loops never wait for, protocol-error refusals and initialize replies: each waits here,
-    at most ``PENDING_REPLIES`` of them, for a writer of its own, or is dropped, the first drop of the connection
-    saying so on stderr."""
+    """The replies the read loops never wait for, protocol-error refusals and initialize replies: each waits here for
+    a writer of its own, at most ``PENDING_REFUSALS`` refusals and ``PENDING_HANDSHAKES`` initialize replies, or is
+    dropped, the first drop of the connection saying so on stderr."""
 
     def __init__(self, in_flight: InFlightRequests, diagnostics: TextIO) -> None:
         self._send, self._receive = anyio.create_memory_object_stream[tuple[SessionMessage, bool]](
-            PENDING_REPLIES
+            PENDING_REFUSALS + PENDING_HANDSHAKES
         )
+        self._waiting = {False: 0, True: 0}
+        """How many replies wait, refusals under False and initialize replies under True."""
         self._in_flight = in_flight
         self._diagnostics = diagnostics
         self._dropped = False
 
     def hand(self, item: SessionMessage, *, answers: bool, what: str) -> None:
-        """Hand ``item`` to the writer without waiting. When it ``answers`` an admitted request, that request ends
-        once the writer takes it, or now, unanswered, when it is dropped."""
-        try:
-            self._send.send_nowait((item, answers))
-        except (anyio.WouldBlock, anyio.ClosedResourceError, anyio.BrokenResourceError):
-            if answers:
-                self._answered(item)
-            if not self._dropped:
-                self._dropped = True
-                print(
-                    f"benchhand: dropped {what}: {PENDING_REPLIES} wait for stdout to be read",
-                    file=self._diagnostics,
-                    flush=True,
-                )
+        """Hand ``item`` to the writer without waiting. When it ``answers`` an admitted request, an initialize, it
+        waits in a slot of its own, and that request ends once the writer takes it, or now, unanswered, when it is
+        dropped."""
+        if self._waiting[answers] < (PENDING_HANDSHAKES if answers else PENDING_REFUSALS):
+            try:
+                self._send.send_nowait((item, answers))
+            except (anyio.WouldBlock, anyio.ClosedResourceError, anyio.BrokenResourceError):
+                pass
+            else:
+                self._waiting[answers] += 1
+                return
+        if answers:
+            self._answered(item)
+        if not self._dropped:
+            self._dropped = True
+            _say(self._diagnostics, f"benchhand: dropped {what}: stdout isn't being read")
 
     def _answered(self, item: SessionMessage) -> None:
         request = self._in_flight.answered(_response_id(item))
@@ -533,12 +542,24 @@ class _Handoff:
         initialize reply ends its request before it is written and settles it once it is on the wire."""
         async with self._receive:
             async for item, answers in self._receive:
+                self._waiting[answers] -= 1
                 answered = self._in_flight.answered(_response_id(item)) if answers else None
                 try:
                     await wire.send(item)
                 finally:
                     if answered is not None:
                         answered.settle()
+
+
+def _say(diagnostics: TextIO, line: str) -> None:
+    """Write ``line`` to ``diagnostics`` from a thread of its own, never joined or awaited, so a full stderr holds
+    only that thread. A daemon: it never holds the process's exit."""
+
+    def write() -> None:
+        with suppress(OSError, ValueError):  # a stderr closed or gone loses only the line
+            print(line, file=diagnostics, flush=True)
+
+    threading.Thread(target=write, name="benchhand-diagnostic", daemon=True).start()
 
 
 def _response_id(item: SessionMessage) -> RequestId:

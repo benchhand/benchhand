@@ -7,7 +7,8 @@ the exit deadline's arithmetic on a clock the test controls, and the job port's 
 ``SessionJobs`` and ``JobThread`` whose job service is a stand-in that records its close. A ``jobs.status`` queued on
 the job thread goes through the shipped chain, and a reply still being flushed, and a protocol-error reply still being
 written at the end of input, go through ``serve()`` itself (PR #1227 review r1, P1, and its delta review; bead
-bhn-3ca0.speckit.implement.8).
+bhn-3ca0.speckit.implement.8), as do an initialize reply behind a backlog of refusals and a drop whose stderr line
+holds (bead bhn-7uz9n; PR #1254 review r1). ``SdkRead`` is the barrier that the SDK's read loop is past a request.
 
 The shutdown thread reads its clock each time it looks at the in-flight count and at cleanup, so
 :meth:`Clock.looked` is the barrier that it has seen the clock's current instant. No assertion rests on how long
@@ -22,7 +23,7 @@ import os
 import queue
 import signal
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -38,7 +39,6 @@ from benchhand.flags import file_provider
 from benchhand.server.jobs_port import SessionJobs
 from benchhand.server.lifecycle import END_SIGNALS, STOP_ALLOWANCE_S, Lifecycle
 from benchhand.server.serve import SHUTDOWN_GRACE, serve
-from benchhand.server.stdio import PENDING_REPLIES
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
@@ -55,7 +55,8 @@ from benchhand_core.middleware import (
     build_chain,
 )
 from benchhand_core.middleware.descriptors import defined_flags
-from mcp_types import PARSE_ERROR
+from mcp.shared.message import SessionMessage
+from mcp_types import PARSE_ERROR, JSONRPCRequest, RequestId
 from wait_support import wait_until
 
 WAIT_S = 30.0
@@ -65,6 +66,8 @@ LONG_GRACE_S = 600.0
 """A grace no test waits out."""
 GATE_S = 4 * WAIT_S
 """How long a gated open holds at most: past every other wait of its test, so only the test's release ends it."""
+PENDING = 16
+"""How many protocol-error refusals wait at most to be written, pinned here rather than read from the transport."""
 
 
 class Clock:
@@ -441,17 +444,100 @@ class HeldStdout:
         if self.hold.is_set():
             self.hold.clear()
             self.holding.set()
-            await anyio.to_thread.run_sync(self.release.wait, GATE_S)
+            await anyio.to_thread.run_sync(self.release.wait)  # the test or its teardown releases it
             self._events.append("flushed")
         lines, self._unflushed = self._unflushed, []
         for line in lines:
             self.lines.put(line)
 
 
+class HeldDiagnostics:
+    """The server's stderr, the ``diagnostics`` of its transport: once ``hold`` is set, each write holds, with
+    ``holding`` set, until ``release``. What reached it is in ``text``."""
+
+    def __init__(self) -> None:
+        self.hold, self.holding, self.release = threading.Event(), threading.Event(), threading.Event()
+        self.text: list[str] = []
+
+    def write(self, text: str) -> int:
+        if self.hold.is_set():
+            self.holding.set()
+            self.release.wait()  # the test's fixture releases it at teardown
+        self.text.append(text)
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+
+class SdkRead:
+    """The read stream ``serve()`` hands the SDK, which records the id of each request the SDK takes from it. The SDK
+    relays each message through a hop of its own that holds one, so once it took a request, its read loop is past
+    the request before the one ahead of it."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._took: list[RequestId] = []
+        self._changed = threading.Condition()
+
+    @property
+    def last_context(self) -> object:
+        return getattr(self._stream, "last_context", None)
+
+    async def receive(self) -> object:
+        item = await self._stream.receive()
+        if isinstance(item, SessionMessage) and isinstance(item.message, JSONRPCRequest):
+            with self._changed:
+                self._took.append(item.message.id)
+                self._changed.notify_all()
+        return item
+
+    def __aiter__(self) -> SdkRead:
+        return self
+
+    async def __anext__(self) -> object:
+        try:
+            return await self.receive()
+        except anyio.EndOfStream:
+            raise StopAsyncIteration from None
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+    async def __aenter__(self) -> SdkRead:
+        return self
+
+    async def __aexit__(self, *_exception: object) -> None:
+        await self.aclose()
+
+    def took(self, request_id: RequestId) -> None:
+        """Wait until the SDK took request ``request_id``."""
+        with self._changed:
+            assert self._changed.wait_for(lambda: request_id in self._took, WAIT_S), (
+                f"the SDK never took request {request_id}"
+            )
+
+
+def _watched(monkeypatch: pytest.MonkeyPatch, diagnostics: HeldDiagnostics) -> list[SdkRead]:
+    """Each ``SdkRead`` ``serve()``'s transport hands the SDK, the transport writing its diagnostics to
+    ``diagnostics``."""
+    made: list[SdkRead] = []
+    transport = serve_module.bounded_stdio_server
+
+    @contextlib.asynccontextmanager
+    async def watched(bound: int, **keywords: Any) -> AsyncIterator[tuple[SdkRead, Any]]:
+        async with transport(bound, **keywords, diagnostics=diagnostics) as (read, write):  # type: ignore[arg-type]
+            made.append(SdkRead(read))
+            yield made[-1], write
+
+    monkeypatch.setattr(serve_module, "bounded_stdio_server", watched)
+    return made
+
+
 @dataclass
 class Served:
-    """``serve()`` of an unbound edge on a thread of its own, with the test's clock, exit and stdout, and the client's
-    end of its input."""
+    """``serve()`` of an unbound edge on a thread of its own, with the test's clock, exit, stdout and stderr, the
+    SDK's read stream, and the client's end of its input."""
 
     edge: Edge
     stdout: HeldStdout
@@ -461,6 +547,8 @@ class Served:
     stdin: BinaryIO
     thread: Outcome
     cleanup: Cleanup
+    diagnostics: HeldDiagnostics
+    sdk: SdkRead
 
     def send(self, message: dict[str, Any]) -> None:
         self.send_line(json.dumps(message).encode())
@@ -523,16 +611,21 @@ def _serving(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served
     edge = build_edge(None, host, server=True)
     events: list[str] = []
     clock, exit_, stdout, cleanup = Clock(), Exit(events), HeldStdout(events), Cleanup()
+    diagnostics = HeldDiagnostics()
     made = _clocked(monkeypatch, clock, cleanup)
+    reads = _watched(monkeypatch, diagnostics)
     in_read, in_write = os.pipe()
     stdin = os.fdopen(in_write, "wb")
     thread = _started(lambda: serve(edge, stdin=os.fdopen(in_read, "rb"), stdout=stdout, exit=exit_))  # type: ignore[arg-type]
     try:
-        wait_until(lambda: bool(made), WAIT_S, what="the server to make its lifecycle")
-        yield Served(edge, stdout, exit_, clock, made[0], stdin, thread, cleanup)
+        wait_until(
+            lambda: bool(made) and bool(reads), WAIT_S, what="the server to make its lifecycle and transport"
+        )
+        yield Served(edge, stdout, exit_, clock, made[0], stdin, thread, cleanup, diagnostics, reads[0])
     finally:
         stdout.release.set()
         cleanup.release.set()
+        diagnostics.release.set()
         with contextlib.suppress(OSError):
             stdin.close()
         thread.join(WAIT_S)
@@ -657,14 +750,14 @@ def test_a_protocol_error_whose_write_holds_doesnt_keep_the_end_of_input_from_st
 def test_refusals_past_the_pending_bound_are_dropped_and_the_end_of_input_still_starts_shutdown(
     served: Served,
 ) -> None:
-    """Delta review (P0): the first refusal's write holds, and the client sends ``PENDING_REPLIES`` plus one more
-    lines that aren't JSON, then closes its input. The reader keeps ``PENDING_REPLIES`` of them waiting, drops the
-    last, and reads on to the end of input, so shutdown starts while the first still holds. Once released, the
-    client gets the first refusal and the ones kept, and no other."""
+    """Delta review (P0): the first refusal's write holds, and the client sends ``PENDING`` plus one more lines that
+    aren't JSON, then closes its input. The reader keeps ``PENDING`` of them waiting, drops the last, and reads on to
+    the end of input, so shutdown starts while the first still holds. Once released, the client gets the first
+    refusal and the ones kept, and no other."""
     served.stdout.hold.set()
     served.send_line(b"not json")
     assert served.stdout.holding.wait(WAIT_S), "the refusal was never written"
-    for _ in range(PENDING_REPLIES + 1):
+    for _ in range(PENDING + 1):
         served.send_line(b"not json")
 
     served.stdin.close()
@@ -673,17 +766,40 @@ def test_refusals_past_the_pending_bound_are_dropped_and_the_end_of_input_still_
     )
     served.stdout.release.set()
     served.thread.join(WAIT_S)
-    refusals: list[dict[str, Any]] = []
-    while not served.stdout.lines.empty():
-        refusals.append(served.stdout.lines.get_nowait())
 
     assert not served.thread.is_alive()
-    assert [(each.get("id"), each["error"]["code"]) for each in refusals] == [(None, PARSE_ERROR)] * (
-        PENDING_REPLIES + 1
+    assert [(each.get("id"), each["error"]["code"]) for each in _written(served)] == [(None, PARSE_ERROR)] * (
+        PENDING + 1
     )
 
 
 # ---- an initialize whose reply can't be written (bead bhn-7uz9n) ----------------------------------------------------
+
+
+def _written(server: Served) -> list[dict[str, Any]]:
+    """Every line on the server's stdout so far."""
+    lines: list[dict[str, Any]] = []
+    while not server.stdout.lines.empty():
+        lines.append(server.stdout.lines.get_nowait())
+    return lines
+
+
+def _pings(server: Served, *request_ids: int) -> None:
+    """Ping once with each id, and wait until the SDK took the last: its read loop is past every request ahead of
+    the last ping, the SDK's relay hop holding that one."""
+    for request_id in request_ids:
+        server.send({"jsonrpc": "2.0", "id": request_id, "method": "ping"})
+    server.sdk.took(request_ids[-1])
+
+
+def _backlog(server: Served, refusals: int) -> None:
+    """The first refusal's write holds, as when nobody reads stdout, and ``refusals`` more lines that aren't JSON
+    follow it."""
+    server.stdout.hold.set()
+    server.send_line(b"not json")
+    assert server.stdout.holding.wait(WAIT_S), "the refusal was never written"
+    for _ in range(refusals):
+        server.send_line(b"not json")
 
 
 def test_an_initialize_whose_reply_waits_behind_a_held_write_doesnt_keep_the_end_of_input_from_starting_shutdown(
@@ -708,6 +824,7 @@ def test_an_initialize_whose_reply_waits_behind_a_held_write_doesnt_keep_the_end
     unanswered_at_the_start = fresh.stdout.lines.empty()
     fresh.stdout.release.set()
     replies = sorted((fresh.reply() for _ in range(2)), key=lambda reply: reply["id"])
+    assert fresh.exit.called.wait(WAIT_S)
     fresh.thread.join(WAIT_S)
 
     assert unanswered_at_the_start
@@ -717,31 +834,69 @@ def test_an_initialize_whose_reply_waits_behind_a_held_write_doesnt_keep_the_end
     assert fresh.exit.statuses == [0]
 
 
-def test_an_initialize_reply_past_the_pending_bound_is_dropped_and_the_end_of_input_still_starts_shutdown(
+def test_the_first_initialize_reply_waits_in_a_slot_no_refusal_takes(fresh: Served) -> None:
+    """PR #1254 review r1 (P1): on a fresh connection the first refusal's write holds and ``PENDING`` more wait, a
+    full backlog. The client's first ``initialize`` follows, and two pings, which the SDK takes only once its read
+    loop is past ``initialize``. With its input still open, as a client waiting for its handshake keeps it, the
+    write is released: the client gets its ``InitializeResult``, never dropped behind the refusals."""
+    _backlog(fresh, PENDING)
+    fresh.send(_initialize(1))
+    _pings(fresh, 2, 3)
+
+    fresh.stdout.release.set()
+    reply = fresh.reply()
+    while reply.get("id") != 1:
+        reply = fresh.reply()
+
+    assert ("error" in reply, reply["result"]["protocolVersion"]) == (False, "2025-06-18")
+
+
+def test_an_initialize_reply_past_its_own_bound_is_dropped_and_the_end_of_input_still_starts_shutdown(
     served: Served,
 ) -> None:
-    """Bead bhn-7uz9n: the initialize reply waits with the protocol-error refusals, under one bound. The first
-    refusal's write holds and ``PENDING_REPLIES`` more wait; the client then sends ``initialize`` again and closes
-    its input. Its reply is dropped rather than waited for, so shutdown starts; once released, the client gets the
-    refusals and no initialize reply."""
-    served.stdout.hold.set()
-    served.send_line(b"not json")
-    assert served.stdout.holding.wait(WAIT_S), "the refusal was never written"
-    for _ in range(PENDING_REPLIES):
-        served.send_line(b"not json")
+    """Bead bhn-7uz9n, PR #1254 review r1 (P2): the first refusal's write holds and ``PENDING`` more wait; the client
+    sends ``initialize`` twice and two pings, which the SDK takes once its read loop is past both. The first reply
+    waits in the slot of its own; the second, past that bound, is dropped rather than waited for. The client closes
+    its input and shutdown starts; once released, the client gets the refusals kept and the first initialize reply,
+    and not the second. The pings are only the barrier: the end of input cancels what the SDK still runs."""
+    _backlog(served, PENDING)
     served.send(_initialize(5))
+    served.send(_initialize(6))
+    _pings(served, 7, 8)
 
     served.stdin.close()
     wait_until(
         lambda: served.lifecycle.exit_deadline is not None, WAIT_S, what="the end of input to start shutdown"
     )
     served.stdout.release.set()
+    assert served.exit.called.wait(WAIT_S)
     served.thread.join(WAIT_S)
-    replies: list[dict[str, Any]] = []
-    while not served.stdout.lines.empty():
-        replies.append(served.stdout.lines.get_nowait())
+    written = _written(served)
 
     assert not served.thread.is_alive()
-    assert [(each.get("id"), each["error"]["code"]) for each in replies] == [(None, PARSE_ERROR)] * (
-        PENDING_REPLIES + 1
+    assert [each["id"] for each in written if each.get("id") in (5, 6)] == [5]
+    assert [each["error"]["code"] for each in written if each.get("id") is None] == [PARSE_ERROR] * (
+        PENDING + 1
     )
+    assert served.exit.statuses == [0]
+
+
+def test_a_drop_whose_stderr_line_holds_doesnt_keep_the_end_of_input_from_starting_shutdown(
+    fresh: Served,
+) -> None:
+    """PR #1254 review r1 (P1): on a fresh connection the first refusal's write holds and ``PENDING`` more wait, and
+    stderr holds too, as when nobody reads it. One more refusal is dropped, whose stderr line holds; the client's
+    ``initialize`` and two pings follow, and it closes its input. The SDK reads past ``initialize`` and the reader
+    reads the end of input, so shutdown starts with both writes still held."""
+    fresh.diagnostics.hold.set()
+    _backlog(fresh, PENDING + 1)
+    assert fresh.diagnostics.holding.wait(WAIT_S), "the drop was never said on stderr"
+    fresh.send(_initialize(1))
+    _pings(fresh, 2, 3)
+
+    fresh.stdin.close()
+    wait_until(
+        lambda: fresh.lifecycle.exit_deadline is not None, WAIT_S, what="the end of input to start shutdown"
+    )
+
+    assert (fresh.stdout.lines.empty(), fresh.diagnostics.text) == (True, [])
