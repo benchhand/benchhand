@@ -43,3 +43,9 @@ path = "packages/benchhand/tests/test_flags.py"
 disposition = "port"
 bead = "M5.7g"
 reason = "the flag provider cases stay over flags.json: the shipped file defining each flag with its default variant and deciding every flag off, a flag the file turns on that FLAGS lacks never enabled, an enabled flag serving on or off, each way the file cannot serve a flag giving the caller's default with an error code (missing, malformed, disabled, no state, unknown variant, non-boolean), and another type giving a type mismatch; the PyYAML reads and the flags.yaml text edits change to JSON"
+
+[[module]]
+path = "packages/benchhand/tests/test_surface_catalogue.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "new v8 test module, which reaches the old layout through test_cli_wide's table: the listed tools and mounted commands agree with the capability catalogue (bhn-axlq1)"

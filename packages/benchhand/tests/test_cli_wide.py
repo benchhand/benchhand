@@ -51,6 +51,7 @@ from benchhand.cli import edge as edge_module
 from benchhand.cli import main
 from benchhand.cli.edge import Host
 from benchhand.server import serve as serve_module
+from benchhand_contracts import Envelope
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.env.setup_schema import SetupStep
 from benchhand_core.cel import compile as celcompile
@@ -648,6 +649,115 @@ class TestWriteAllowlistOfTheCompile(TestWriteAllowlist):
     def case(self, request: pytest.FixtureRequest) -> tuple[Words, Row | None]:
         case: tuple[Words, Row | None] = request.param
         return case
+
+
+class JsonResult(NamedTuple):
+    """What a command's ``--json`` output holds on its first row: the envelope's status, its finding codes, and the
+    keys of its payload (``()`` for a result with none)."""
+
+    status: str
+    codes: tuple[str, ...]
+    payload: tuple[str, ...]
+
+
+CONFIG_LIMITS = JsonResult("ok", (), ("limits",))
+RECOVERED = JsonResult("ok", (), ("goals_kept", "slots", "total_bytes"))
+DOCTOR = JsonResult("ok", (), ("benchhand_version", "checks", "elapsed_ms", "results_unknown", "status"))
+INSTALLED = JsonResult("ok", (), ("change", "config_file", "dry_run", "harness", "registration"))
+SETUP_KEYS = ("applied", "plan_sha256", "project_root", "steps", "unavailable")
+JSON_RESULTS: dict[Words, JsonResult | None] = {
+    ("setup",): JsonResult("ok", (), SETUP_KEYS),
+    ("version",): None,  # prints the version alone: it takes no --json
+    ("doctor",): DOCTOR,
+    ("mcp",): None,  # serves stdio: it takes no --json
+    ("install",): INSTALLED,
+    ("replay",): JsonResult("error", ("write.not_interrupted",), ()),
+    ("config", "list"): CONFIG_LIMITS,
+    ("config", "get"): CONFIG_LIMITS,
+    ("config", "set"): CONFIG_LIMITS,
+    ("rules", "compile"): JsonResult("ok", (), ("bundles",)),
+    ("debug", "call"): DOCTOR,
+    ("recovered", "list"): RECOVERED,
+    ("recovered", "clear"): RECOVERED,
+}
+"""Each command's first row's ``--json`` result, by its words (bhn-axlq1). A command with no entry fails the
+collection of ``TestEachCommandResult``."""
+
+
+def _first_rows(*, compile_tool: bool) -> list[Any]:
+    """Each leaf of the mounted app as a parameter. A leaf with no row in ``ROWS`` or no result in ``JSON_RESULTS``
+    fails the collection of this module, naming it."""
+    lacking = [
+        f"`{' '.join(path)}` has no {', and no '.join(names)}"
+        for path in LEAVES
+        if (
+            names := [
+                n
+                for n, table in (("row in ROWS", ROWS), ("result in JSON_RESULTS", JSON_RESULTS))
+                if path not in table
+            ]
+        )
+    ]
+    if lacking:
+        pytest.fail("; ".join(lacking) + ": give each command its cases", pytrace=False)
+    return [
+        pytest.param(path, id=" ".join(path)) for path in LEAVES if ROWS[path][0].celcheck == compile_tool
+    ]
+
+
+class TestEachCommandResult:
+    """One case for each command: its first row, run in a world of its own, exits with the row's code and, where the
+    command takes ``--json``, prints an envelope that passes its contract and holds the result of ``JSON_RESULTS``."""
+
+    @pytest.fixture(params=_first_rows(compile_tool=False))
+    def path(self, request: pytest.FixtureRequest) -> Words:
+        words: Words = request.param
+        return words
+
+    def test_each_command_exits_with_its_code_and_prints_its_structured_result(  # noqa: PLR0913  (the fixtures of one run)
+        self,
+        path: Words,
+        make_world: Callable[..., World],
+        request: pytest.FixtureRequest,
+        capsys: pytest.CaptureFixture[str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        row = _rows(path)[0]
+        _controlled_path(tmp_path, monkeypatch)
+        for needed, fixture in ((row.one_step, "one_step_setup"), (row.stdin, "served_empty")):
+            if needed:
+                request.getfixturevalue(fixture)
+        world = make_world(row.layout)
+
+        result = run_main(_argv(path, row, world), capsys)
+
+        assert result.code == row.code, (result.out, result.err)
+        expected = JSON_RESULTS[path]
+        takes_json = any("--json" in getattr(param, "opts", ()) for param in LEAVES[path].params)
+        assert takes_json == (expected is not None)
+        if expected is None:
+            return
+        envelope = result.envelope()
+        Envelope.model_validate(envelope)
+        assert (
+            JsonResult(
+                envelope["status"],
+                tuple(dict.fromkeys(result.finding_codes())),
+                tuple(sorted(envelope.get("payload") or {})),
+            )
+            == expected
+        )
+
+
+@pytest.mark.usefixtures("selected_celcheck")
+class TestEachCommandResultOfTheCompile(TestEachCommandResult):
+    """The commands that need the compile tool, which the session builds before any test changes ``HOME``."""
+
+    @pytest.fixture(params=_first_rows(compile_tool=True))
+    def path(self, request: pytest.FixtureRequest) -> Words:
+        words: Words = request.param
+        return words
 
 
 def test_setup_writes_the_managed_files_the_storage_step_restores(
