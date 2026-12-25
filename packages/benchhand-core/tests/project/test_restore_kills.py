@@ -15,6 +15,7 @@ the same way [C-14]."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pygit2
@@ -23,6 +24,7 @@ from benchhand_contracts import Finding
 from benchhand_core.project.named_save import SaveRequest, save_version
 from benchhand_core.project.open import Opened, Refused, inspect_project, open_project
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
+from benchhand_core.project.plan_records import read_intent
 from benchhand_core.project.ulid import new_ulid
 from git_support import git, snapshot
 
@@ -143,6 +145,37 @@ def test_c18_killed_by_rc8_after_the_result_every_replay_and_retry_after_the_upg
     assert op_id in retried.message and legacy == retried.subject
     assert snapshot(root) == unchanged
     assert intent_exists(project.folder)
+
+
+def test_c18_killed_by_rc8_after_the_result_the_refused_replay_names_the_delete_that_lets_resume_finish(
+    project: Restorable,
+) -> None:
+    """A replay that rc.8's result refuses names its way out: read the record, and when it holds this plan's id,
+    delete that ref with the matching ``git update-ref -d``. ``--resume``, the direction the reply records, then
+    finishes the restore, and a retry returns its reply "to T"."""
+    op_id = killed_at(project, "result.created")
+    legacy = as_rc8(project.folder, op_id)
+    site = site_at(project.folder)
+    found = read_intent(site)
+    assert isinstance(found, tuple), found
+    plan_id = found[1].plan_id
+    target = site.store.repo.references[legacy].target
+
+    refusals = [replay(site_at(project.folder), direction) for direction in (ABORT, RESUME)]
+
+    assert [refusal.action for refusal in refusals if isinstance(refusal, Finding)] == [
+        f"Read it with `git cat-file -p {target}`. If its plan_id is {plan_id}, it is this plan's reply: delete it "
+        f"with `git update-ref -d {legacy} {target}`, then run `benchhand replay --resume` or `benchhand replay "
+        "--abort`, the direction its reply records. If it names another plan, it is another worktree's reply: "
+        "leave it."
+    ] * 2
+    assert json.loads(git(project.world.root, "cat-file", "-p", str(target)))["plan_id"] == plan_id
+    git(project.world.root, "update-ref", "-d", legacy, str(target))
+    _finished(replay(site_at(project.folder), RESUME))
+    retried = _finished(project.restore(op_id))
+
+    assert (retried.to, files(project.folder), head(project.folder)) == (project.t, _TARGET, project.t)
+    assert not intent_exists(project.folder)
 
 
 def test_c18_killed_after_the_result_a_retry_before_the_replay_is_interrupted_and_moves_nothing(

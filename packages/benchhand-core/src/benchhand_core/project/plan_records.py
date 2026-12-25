@@ -9,11 +9,12 @@ bhn-gp6tx.2).
   plan's ``from`` and ``to``, so both stay reachable while it runs.
 - **Slot and check records**, ``store/slot`` and ``store/slot-check``, are the one-path write's
   (:mod:`~benchhand_core.project.slots`), shared, so ``benchhand recovered list`` reads both.
-- **The result**, ``store/result``: the blob that ``<P>/results/by-id/<wtid>/<op_id>`` names, created only, keyed
+- **The result**, ``store/result``: the blob that ``<P>/results/by-id/wt-<wtid>/<op_id>`` names, created only, keyed
   by the worktree's id as drafts are, so no folder name can make two worktrees share a bucket (design-v8.7 §3;
   ADR-0032). rc.8 created it under ``<P>/results/<name>/<op_id>``, ``<name>`` a worktree's folder name, which two
   worktrees can share, so a result found only there is never taken for this worktree's reply: it is
-  ``write.result_owner_unknown``, kept, and the call isn't run again (:func:`read_result`).
+  ``write.result_owner_unknown``, kept, and the call isn't run again (:func:`read_result`). A replay it refuses
+  names the person's way out (:func:`with_replay_recovery`).
 
 Every reader goes through the format dispatch rule first [C-40]: a record that declares a format this benchhand
 doesn't read gives ``store.format_unknown`` before anything else of it is read, and nothing changes. A record that
@@ -57,6 +58,7 @@ __all__ = [
     "result_ref",
     "result_too_large",
     "utc_now",
+    "with_replay_recovery",
     "write_intent",
     "write_result",
 ]
@@ -203,7 +205,7 @@ def read_intent(site: PlanSite) -> tuple[pygit2.Oid, IntentRecord] | Finding | N
 
 
 def result_ref(site: PlanSite, op_id: str) -> str:
-    """``<P>/results/by-id/<wtid>/<op_id>``, this worktree's result of ``op_id``."""
+    """``<P>/results/by-id/wt-<wtid>/<op_id>``, this worktree's result of ``op_id``."""
     return f"{results_bucket(site.project_id, site.state.worktree_id)}{op_id}"
 
 
@@ -226,6 +228,25 @@ def _owner_unknown(name: str, op_id: str) -> Finding:
         "nothing was written again: retry with a new op_id"
     )
     return Finding(code=RESULT_OWNER_UNKNOWN, severity=Severity.error, subject=name, message=message)
+
+
+def with_replay_recovery(site: PlanSite, refused: Finding, plan_id: str) -> Finding:
+    """``refused`` with the way out of a replay of the plan ``plan_id`` that an rc.8 result of its ``op_id``
+    refuses (:func:`read_result`): no replay can finish it, so the action names how a person checks that the
+    result is this plan's, the one delete that frees it, and the replay that then finishes it. Any other finding,
+    or one whose result is gone, is ``refused`` itself."""
+    name = refused.subject
+    reference = None if name is None else site.store.repo.references.get(name)
+    if refused.code != RESULT_OWNER_UNKNOWN or reference is None:
+        return refused
+    target = reference.target
+    action = (
+        f"Read it with `git cat-file -p {target}`. If its plan_id is {plan_id}, it is this plan's reply: delete "
+        f"it with `git update-ref -d {name} {target}`, then run `benchhand replay --resume` or "
+        "`benchhand replay --abort`, the direction its reply records. If it names another plan, it is another "
+        "worktree's reply: leave it."
+    )
+    return refused.model_copy(update={"action": action})
 
 
 def read_result(site: PlanSite, op_id: str) -> ResultRecord | Finding | None:
