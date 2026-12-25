@@ -163,8 +163,13 @@ capabilities:
     layer: core
     container: containers.md:flowEngine
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/flow/decision_writer.py#FlowDecisionWriter
+      - packages/benchhand-core/src/benchhand_core/flow/decision_request.py
+      - packages/benchhand-core/tests/flow/test_decision_writer.py
+      - packages/benchhand-core/tests/flow/test_transition_void.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
@@ -196,8 +201,15 @@ capabilities:
     layer: core
     container: containers.md:flowEngine
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/flow/approval_scope.py#item_scope
+      - packages/benchhand-core/src/benchhand_core/flow/item_states.py#item_states
+      - packages/benchhand-core/src/benchhand_core/flow/freeze_check.py
+      - packages/benchhand-core/tests/flow/test_approval_scope.py
+      - packages/benchhand-core/tests/flow/test_item_states.py
+      - packages/benchhand-core/tests/flow/test_migrated_confirmation.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
@@ -263,8 +275,12 @@ capabilities:
     layer: core
     container: containers.md:runStore
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/storage/state.py#connect
+      - packages/benchhand-core/src/benchhand_core/storage/state_tables.py
+      - packages/benchhand-core/tests/storage/test_state.py
     source:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#decision
@@ -294,8 +310,12 @@ capabilities:
     layer: core
     container: containers.md:versions
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/storage/ignores.py#render_gitignore
+      - packages/benchhand-core/src/benchhand_core/storage/ignores.py#render_gitattributes
+      - packages/benchhand-core/tests/storage/test_ignores.py
     source:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#decision
@@ -320,8 +340,12 @@ capabilities:
     layer: core
     container: containers.md:versions
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/storage/objects.py#FilesystemObjectStore
+      - packages/benchhand-core/src/benchhand_core/storage/collection.py
+      - packages/benchhand-core/tests/storage/test_objects.py
     source:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#decision
@@ -348,8 +372,14 @@ capabilities:
     layer: contracts
     container: containers.md:record
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - contracts/record/annotations.tsp
+      - packages/benchhand-core/src/benchhand_core/record/rules/annotation_index.py
+      - packages/benchhand-core/src/benchhand_core/record/rules/annotations.py
+      - packages/benchhand-core/tests/record/test_annotations.py
+      - packages/benchhand-core/tests/record/test_annotation_edits.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
@@ -418,8 +448,11 @@ capabilities:
     layer: contracts
     container: containers.md:record
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - contracts/record/product.tsp
+      - packages/benchhand-contracts/src/benchhand_contracts/models/record/product_schema.py
     source:
       kind: plan
       ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
@@ -440,8 +473,11 @@ capabilities:
     layer: contracts
     container: containers.md:record
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - contracts/record/decision.tsp
+      - packages/benchhand-contracts/src/benchhand_contracts/examples/record/decision.examples.json
     source:
       kind: plan
       ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27

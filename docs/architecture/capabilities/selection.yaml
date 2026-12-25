@@ -82,8 +82,16 @@ capabilities:
     layer: core
     container: containers.md:record
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - contracts/record/part.tsp
+      - contracts/record/assembly.tsp
+      - packages/benchhand-core/src/benchhand_core/record/rules/roles.py
+      - packages/benchhand-core/src/benchhand_core/record/rules/interfaces.py
+      - packages/benchhand-core/src/benchhand_core/record/evidence/obligations.py
+      - packages/benchhand-core/tests/record/test_existing_parts.py
+      - packages/benchhand-core/tests/record/test_assembly_roles.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
@@ -173,8 +181,15 @@ capabilities:
     layer: contracts
     container: containers.md:record
     phase: 2
-    status: planned
+    status: partial
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/record/fidelity.py#check
+      - packages/benchhand-core/tests/record/test_fidelity.py
+    note: The F3-envelope and F3-as-bought basis of a bought part, and the
+      findings of its check, are on main (record/fidelity.py). The
+      release BOM and release notes that list every envelope-only part
+      are not built, as no release tool is registered.
     source:
       kind: plan
       ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
@@ -198,8 +213,11 @@ capabilities:
     layer: contracts
     container: containers.md:record
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/record/calibration.py#select
+      - packages/benchhand-core/tests/record/test_calibration_select.py
     source:
       kind: plan
       ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27

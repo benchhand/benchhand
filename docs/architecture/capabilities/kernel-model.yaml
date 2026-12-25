@@ -198,8 +198,12 @@ capabilities:
     layer: providers
     container: containers.md:sheetProvider
     phase: 4
-    status: planned
+    status: partial
     scope: baseline
+    evidence:
+      - providers/sheet-flatmat/src/benchhand_sheet_flatmat/provider.py
+      - packages/benchhand-core/src/benchhand_core/providers/unfold.py
+      - providers/sheet-flatmat/tests/test_check.py
     note: The engine moved from the SheetMetal addon to flatmat on
       2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The
       sheet-flatmat provider runs it, in a uv project of its own so OCP stays
@@ -211,7 +215,6 @@ capabilities:
       ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
     owner:
       - providers/sheet-flatmat
-      - providers/checks-process
     contracts:
       - provider/protocol.schema.json#/$defs/CadAppUnfoldParams
       - provider/protocol.schema.json#/$defs/CadAppUnfoldResult

@@ -9,13 +9,22 @@ capabilities:
     layer: harness-integration
     container: layers.md:harnessDir
     phase: 6
-    status: planned
+    status: partial
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/harness/install.py
+      - packages/benchhand-core/src/benchhand_core/harness/hosts.py
+      - packages/benchhand/src/benchhand/cli/install.py
+      - packages/benchhand/tests/test_cli_install.py
+      - packages/benchhand-core/tests/harness/test_hosts.py
+    note: benchhand install registers the MCP server with Claude Code and
+      Claude Desktop, merging into the host's own configuration
+      (harness.install). The bootstrap skill, the generated agent
+      profiles and the Codex and Pi hosts are not built.
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
     owner:
-      - harness
       - packages/benchhand
     prototype:
       - harness/generate.py
@@ -77,15 +86,21 @@ capabilities:
     layer: distribution
     container: layers.md:containerDir
     phase: 7
-    status: planned
+    status: partial
     scope: baseline
+    evidence:
+      - .github/workflows/release.yml
+      - release.toml
+      - tools/release/release-gate.toml
+    note: The PyPI release, by trusted publishing from release.yml, with its
+      release gate, is on main. No workflow publishes the OCI image to
+      GHCR, the Claude Desktop .mcpb, the Claude Code plugin or the
+      Codex and Pi packages yet.
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
-      - container
-      - harness
     depends_on:
       - harness-install
       - container-launcher

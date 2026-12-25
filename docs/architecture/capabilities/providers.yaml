@@ -8,13 +8,16 @@ capabilities:
     layer: providers
     container: containers.md:providerRuntime
     phase: 4
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-provider/src/benchhand_provider/provider.py
+      - packages/benchhand-provider/src/benchhand_provider/framing.py
+      - packages/benchhand-provider/src/benchhand_provider/conformance/kit.py
+      - packages/benchhand-provider/tests/test_conformance.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
-    note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md#built-ahead-waiting-for-their-gate);
-      not on main.
     owner:
       - packages/benchhand-provider
     contracts:
@@ -40,8 +43,14 @@ capabilities:
     layer: core
     container: containers.md:providerHost
     phase: 4
-    status: planned
-    scope: deferred
+    status: built
+    scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/providers/host.py
+      - packages/benchhand-core/src/benchhand_core/providers/deadlines.py
+      - packages/benchhand-core/src/benchhand_core/providers/process.py
+      - packages/benchhand-core/src/benchhand_core/providers/residency.py
+      - packages/benchhand-core/tests/providers/test_deadlines.py
     source:
       kind: plan
       ref: docs/design-plan.md#1-layered-architecture
@@ -75,8 +84,14 @@ capabilities:
     layer: providers
     container: containers.md:providerRuntime
     phase: 4
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/providers/environments/builder.py
+      - packages/benchhand-core/src/benchhand_core/providers/environments/key.py
+      - packages/benchhand-core/src/benchhand_core/env/warm.py
+      - packages/benchhand-core/tests/providers/test_environment_key.py
+      - packages/benchhand-core/tests/env/test_warm.py
     source:
       kind: plan
       ref: docs/design-plan.md#6-provider-protocol-d13
@@ -134,13 +149,19 @@ capabilities:
     layer: providers
     container: containers.md:freecadProvider
     phase: 4
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/freecad/locator.py
+      - packages/benchhand-core/src/benchhand_core/freecad/install.py
+      - packages/benchhand-core/src/benchhand_core/freecad/versions.py
+      - providers/freecad/src/benchhand_cad_app_freecad/job_main.py
+      - .github/workflows/freecad-qualification.yml
+      - packages/benchhand-core/tests/freecad/test_freecad_locator.py
+      - packages/benchhand-core/tests/freecad/test_freecad_install.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
-    note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md#built-ahead-waiting-for-their-gate);
-      not on main.
     owner:
       - packages/benchhand-core
       - providers/freecad

@@ -9,32 +9,32 @@ Every Phase 2 capability of the catalogue, in catalogue order.
 | Capability | Title | Catalogue status | Spec |
 |---|---|---|---|
 | [flow-engine](../architecture/capabilities.md#flow-engine) | Flow engine | planned | [flow-engine](flow-engine.md) |
-| [cel-rule-pipeline](../architecture/capabilities.md#cel-rule-pipeline) | CEL rule pipeline | planned | [cel-pipeline](cel-pipeline.md) |
-| [rule-lists](../architecture/capabilities.md#rule-lists) | Rule lists | planned | [cel-pipeline](cel-pipeline.md) |
+| [cel-rule-pipeline](../architecture/capabilities.md#cel-rule-pipeline) | CEL rule pipeline | built | [cel-pipeline](cel-pipeline.md) |
+| [rule-lists](../architecture/capabilities.md#rule-lists) | Rule lists | partial | [cel-pipeline](cel-pipeline.md) |
 | [gate-policy](../architecture/capabilities.md#gate-policy) | Gate policy | planned | [flow-engine](flow-engine.md) |
-| [decision-records](../architecture/capabilities.md#decision-records) | Gate decisions and decision records | planned | [decisions-approvals](decisions-approvals.md) |
-| [scoped-reapproval](../architecture/capabilities.md#scoped-reapproval) | Scoped approvals and changed-since-approval | planned | [decisions-approvals](decisions-approvals.md) |
+| [decision-records](../architecture/capabilities.md#decision-records) | Gate decisions and decision records | built | [decisions-approvals](decisions-approvals.md) |
+| [scoped-reapproval](../architecture/capabilities.md#scoped-reapproval) | Scoped approvals and changed-since-approval | built | [decisions-approvals](decisions-approvals.md) |
 | [result-envelope](../architecture/capabilities.md#result-envelope) | Result envelope and next actions | partial | [flow-engine](flow-engine.md) |
 | [guide-service](../architecture/capabilities.md#guide-service) | Guidance from the server | planned | [SpecKit 008-result-envelope-guidance](../../specs/008-result-envelope-guidance/spec.md) |
 | [version-snapshots](../architecture/capabilities.md#version-snapshots) | Version snapshots, seal and verify | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
-| [state-database](../architecture/capabilities.md#state-database) | The project state database | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
-| [managed-ignores](../architecture/capabilities.md#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
-| [object-store](../architecture/capabilities.md#object-store) | Content-addressed object store | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
-| [job-journal](../architecture/capabilities.md#job-journal) | In-memory jobs with a journal in the state database | planned | [SpecKit 004-jobs](../../specs/004-jobs/spec.md) |
-| [run-leases](../architecture/capabilities.md#run-leases) | Run leases | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
+| [state-database](../architecture/capabilities.md#state-database) | The project state database | built | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
+| [managed-ignores](../architecture/capabilities.md#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | built | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
+| [object-store](../architecture/capabilities.md#object-store) | Content-addressed object store | built | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
+| [job-journal](../architecture/capabilities.md#job-journal) | In-memory jobs with a journal in the state database | built | [SpecKit 004-jobs](../../specs/004-jobs/spec.md) |
+| [run-leases](../architecture/capabilities.md#run-leases) | Run leases | built | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
 | [project-profile](../architecture/capabilities.md#project-profile) | Project-start profile | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 | [selection-assessment](../architecture/capabilities.md#selection-assessment) | Use case and candidate selection | planned | [selection-change-impact](selection-change-impact.md) |
 | [change-impact](../architecture/capabilities.md#change-impact) | Change impact | planned | [selection-change-impact](selection-change-impact.md) |
-| [existing-equipment](../architecture/capabilities.md#existing-equipment) | Existing equipment and occurrence roles | planned | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
+| [existing-equipment](../architecture/capabilities.md#existing-equipment) | Existing equipment and occurrence roles | built | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
 | [assembly-steps-and-coupons](../architecture/capabilities.md#assembly-steps-and-coupons) | Assembly steps and joint evidence | planned | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
-| [annotation-set](../architecture/capabilities.md#annotation-set) | Annotation set | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
-| [middleware-chain](../architecture/capabilities.md#middleware-chain) | Middleware chain | planned | [SpecKit 011-tool-contract-middleware](../../specs/011-tool-contract-middleware/spec.md) |
+| [annotation-set](../architecture/capabilities.md#annotation-set) | Annotation set | built | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [middleware-chain](../architecture/capabilities.md#middleware-chain) | Middleware chain | built | [SpecKit 011-tool-contract-middleware](../../specs/011-tool-contract-middleware/spec.md) |
 | [design-recheck](../architecture/capabilities.md#design-recheck) | Design recheck record | planned | [selection-change-impact](selection-change-impact.md) |
 | [freecad-environment-pins](../architecture/capabilities.md#freecad-environment-pins) | FreeCAD addon pins and Python lock | built | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
-| [purchased-part-fidelity](../architecture/capabilities.md#purchased-part-fidelity) | Bought-part fidelity levels | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
-| [supplier-calibration](../architecture/capabilities.md#supplier-calibration) | Supplier data as calibration | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
-| [product-identity](../architecture/capabilities.md#product-identity) | Product identity fields | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
-| [decision-manifest-hash](../architecture/capabilities.md#decision-manifest-hash) | The manifest hash of an approval | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [purchased-part-fidelity](../architecture/capabilities.md#purchased-part-fidelity) | Bought-part fidelity levels | partial | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [supplier-calibration](../architecture/capabilities.md#supplier-calibration) | Supplier data as calibration | built | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [product-identity](../architecture/capabilities.md#product-identity) | Product identity fields | built | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [decision-manifest-hash](../architecture/capabilities.md#decision-manifest-hash) | The manifest hash of an approval | built | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 | [product-scene-structure](../architecture/capabilities.md#product-scene-structure) | Product and scene exports by occurrence role | proposed | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
 | [units-model](../architecture/capabilities.md#units-model) | Units model, quantities and dimensions | partial | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 | [design-parameters](../architecture/capabilities.md#design-parameters) | Design-parameter specs | partial | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |

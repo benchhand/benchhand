@@ -144,14 +144,21 @@ capabilities:
     layer: providers
     container: containers.md:freecadProvider
     phase: 4
-    status: planned
+    status: partial
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/freecad/document_tree.py
+      - providers/freecad/tests/test_document_export.py
+      - packages/benchhand-core/tests/freecad/test_freecad_document_tree.py
+    note: The structured .FCStd export, the cad-app/document-export hook, is
+      on main with its tests. The part and assembly drawings, the
+      keynoted section details, the labelled views and the build guide
+      have no tool in the registry yet.
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
     owner:
       - providers/freecad
-      - providers/render-chromium
       - packages/benchhand-core
     contracts:
       - provider/protocol.schema.json#/$defs/CadAppDocumentExportParams
@@ -169,11 +176,6 @@ capabilities:
       - existing-equipment
     open_questions:
       - annotation-set-phase
-    note: The structured .FCStd is the cad-app hook cad-app/document-export,
-      one hook entry in the provider protocol (owner decision O26,
-      2026-12-22; docs/contract/provider-protocol.md#4-hooks). Its id has
-      a hyphen where the design plan's document.export has a dot, because
-      a HookId has no dot.
     adrs:
       - 7
       - 18
