@@ -437,3 +437,79 @@ def test_a_build_with_no_provider_port_leaves_the_case_not_run(motion: tuple[Wor
     held = _held(_build(*motion, None))
 
     assert (held["status"], held["reason"]) == ("unknown", "motion.not_run")
+
+
+# --- a declared part mass (M6.9c; bead bhn-9ga8a) --------------------------------------------------------------
+
+HEAD_MODEL = 'model = "model.py"\n'
+
+
+def _declaring(tmp_path: Path, mass: str) -> tuple[World, str]:
+    """``lamp-fdm-motion`` with the head, an FDM part with no infill stated, declaring ``mass``, a TOML inline table."""
+    project = world(tmp_path, source=LAMP_MOTION)
+    part = project.folder / "parts" / "LMP-0004" / "part.toml"
+    text = part.read_text()
+    assert text.count(HEAD_MODEL) == 1
+    part.write_text(text.replace(HEAD_MODEL, f"{HEAD_MODEL}mass = {mass}\n"))
+    return project, saved(project.save("a weighed head")).version
+
+
+@pytest.fixture(scope="module")
+def weighed_head(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """The head weighed at 42.5 g, where the kernel's solid gives 10 g."""
+    return _declaring(
+        tmp_path_factory.mktemp("weighed"), '{ value = { value = 42.5, units = "g" }, source = "weighed" }'
+    )
+
+
+def test_a_moving_fdm_part_that_declares_its_mass_is_run_at_it_and_a_drift_within_the_limit_passes(
+    weighed_head: tuple[World, str],
+) -> None:
+    """The declared mass is known: the head is sent at 42.5 g, its inertia scaled with it and its centre kept, and
+    the hold earns its pass with no motion.mass_estimated. The base, an FDM part that moves with no held joint, keeps
+    the kernel's mass."""
+    port = Port()
+
+    held = _held(_build(*weighed_head, port))
+
+    assert [hook for *_, hook in port.asked] == ["kernel/inspect", "dynamics/hold"]
+    hold = port.asked[1][2]
+    assert violations(HOLD_INPUT, hold) == []
+    assert _head(hold)["mass_g"] == 42.5
+    assert _head(hold)["inertia_g_mm2"] == pytest.approx([each * 4.25 for each in INERTIA])
+    assert _head(hold)["centre_mm"] == [0.0, 0.0, 4.0]
+    base = next(each for each in hold["bodies"] if each["occurrence"] == "base")
+    assert (base["mass_g"], base["inertia_g_mm2"]) == (10.0, INERTIA)
+    assert (held["subject"], held["status"], held.get("reason"), held["measured"]) == (
+        SUBJECT,
+        "pass",
+        None,
+        {"quantity": "drift", "value": 0.25, "unit": "deg"},
+    )
+
+
+def test_a_fail_of_a_part_that_declares_its_mass_stands_with_no_low_end_run(
+    weighed_head: tuple[World, str],
+) -> None:
+    port = Port(hold=drift_of(2.5))
+
+    held = _held(_build(*weighed_head, port))
+
+    assert (held["status"], held.get("reason"), held["measured"]["value"]) == ("fail", None, 2.5)
+    assert [hook for *_, hook in port.asked] == ["kernel/inspect", "dynamics/hold"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['{ lower = 40, upper = 45, units = "g" }', '{ value = 0, units = "g" }'],
+    ids=["interval", "zero"],
+)
+def test_a_declared_mass_that_is_no_single_mass_above_0_sends_no_case(tmp_path: Path, value: str) -> None:
+    """Fail closed: the run has no figure for the head, and its solid mass is not what the record declares."""
+    port = Port()
+
+    held = _held(_build(*_declaring(tmp_path, f'{{ value = {value}, source = "slicer estimate" }}'), port))
+
+    assert port.asked == []
+    assert (held["status"], held["reason"]) == ("unknown", "motion.not_run")
+    assert "LMP-0004 declares a mass" in held["message"]

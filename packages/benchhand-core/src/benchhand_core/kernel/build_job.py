@@ -162,7 +162,7 @@ from benchhand_contracts.models.process.check_result_schema import CheckResult, 
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint
 from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.project.materials_schema import MaterialMechanical, MaterialsFile
-from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.project.part_schema import PartDeclaredMass, PartFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelJointSweepInput,
@@ -1274,7 +1274,7 @@ def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene 
         return "the build has no assembly built from every part, so it has no scene to run"
     if call.cancelled():
         return "the build was cancelled before its motion cases"
-    density, estimated = _part_masses(built, record)
+    density, estimated, declared = _part_masses(built, record)
     geometry = {
         pn: {
             "pn": pn,
@@ -1286,27 +1286,33 @@ def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene 
     }
     joints = (record.assembly.joint or {}) if record.assembly is not None else {}
     requirements = built.pinned.requirements.model
-    return MotionScene(joints, requirements, built.scene.instances, geometry, density, estimated)
+    return MotionScene(joints, requirements, built.scene.instances, geometry, density, estimated, declared)
 
 
-def _part_masses(built: _Rows, record: Record) -> tuple[dict[str, float], dict[str, float]]:
+def _part_masses(
+    built: _Rows, record: Record
+) -> tuple[dict[str, float], dict[str, float], dict[str, PartDeclaredMass]]:
     """Each part's density in g/cm^3, its own ``density_g_cm3`` where it states one, as the part contract and the
-    FreeCAD document read it, else its material's, and, for each part whose solid mass is only an upper bound (an FDM
-    part whose infill isn't stated as 100 %), the fraction of it the part weighs at least."""
+    FreeCAD document read it, else its material's; for each part whose solid mass is only an upper bound (an FDM
+    part whose infill isn't stated as 100 %) and that declares no ``mass``, the fraction of it the part weighs at
+    least; and each part's declared ``mass``, which the run uses as known (M6.9c)."""
     materials = built.pinned.materials.model
     densities = materials.root if materials is not None else {}
     density: dict[str, float] = {}
     estimated: dict[str, float] = {}
+    declared: dict[str, PartDeclaredMass] = {}
     for pn, part in record.parts.items():
         entry = densities.get(part.material or "")
         if part.density_g_cm3 is not None:
             density[pn] = part.density_g_cm3
         elif entry is not None:
             density[pn] = entry.density_g_cm3
-        if mass_is_upper_bound(part):
+        if part.mass is not None:
+            declared[pn] = part.mass
+        elif mass_is_upper_bound(part):
             fdm = part.hints.fdm if part.hints is not None else None
             estimated[pn] = low_fraction(fdm.infill_pct if fdm is not None else None)
-    return density, estimated
+    return density, estimated, declared
 
 
 def _sweep(

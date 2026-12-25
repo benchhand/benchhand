@@ -173,6 +173,34 @@ class LoadCaseForce(ContractModel):
     """
 
 
+class PartDeclaredMass(ContractModel):
+    """
+    A part's declared mass and where it comes from, such as a scale or a slicer's estimate for the print settings. Both are required, and a blank source is none. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    value: Annotated[
+        quantity_schema.Quantity | quantity_schema.Quantity4,
+        Field(examples=[{"value": 3, "units": "mm"}, {"lower": 20, "upper": 60, "units": "deg_C"}]),
+    ]
+    """
+    The mass: a single value, not an interval, above 0. One that isn't sends no motion case
+    """
+    source: Annotated[
+        str,
+        Field(
+            min_length=1,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ]
+    """
+    Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \\s differently
+    """
+
+
 class PartFurnished(ContractModel):
     """
     The equipment a customer furnishes for an existing part, with the ranges the product is modelled over. The ranges are authored and never checked (design-v8.7 §2)
@@ -256,6 +284,10 @@ class PartFile(ContractModel):
     density_g_cm3: Annotated[float | None, Field(gt=0.0)] = None
     """
     The density in g/cm3; omitted, the material's
+    """
+    mass: PartDeclaredMass | None = None
+    """
+    The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density (design-v8.8 M6.9c)
     """
     manufacturer: Annotated[str | None, Field(min_length=1)] = None
     """

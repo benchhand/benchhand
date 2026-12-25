@@ -4,7 +4,7 @@
   "title": "PartFile",
   "description": "Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.5.0",
+  "x-version": "0.6.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -53,6 +53,10 @@
       "description": "The density in g/cm3; omitted, the material's",
       "type": "number",
       "exclusiveMinimum": 0
+    },
+    "mass": {
+      "description": "The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density (design-v8.8 M6.9c)",
+      "$ref": "#/$defs/PartDeclaredMass"
     },
     "manufacturer": {
       "description": "The manufacturer of a bought part, who owns its mpn",
@@ -563,6 +567,34 @@
             0,
             -10
           ]
+        }
+      ]
+    },
+    "PartDeclaredMass": {
+      "description": "A part's declared mass and where it comes from, such as a scale or a slicer's estimate for the print settings. Both are required, and a blank source is none. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "source"
+      ],
+      "properties": {
+        "value": {
+          "description": "The mass: a single value, not an interval, above 0. One that isn't sends no motion case",
+          "x-dimension": "mass",
+          "$ref": "../common/quantity.schema.json#/$defs/quantity"
+        },
+        "source": {
+          "$ref": "../record/common.schema.json#/$defs/nonblank_text"
+        }
+      },
+      "examples": [
+        {
+          "value": {
+            "value": 42.5,
+            "units": "g"
+          },
+          "source": "weighed on the kitchen scale, 2026-12-24"
         }
       ]
     }

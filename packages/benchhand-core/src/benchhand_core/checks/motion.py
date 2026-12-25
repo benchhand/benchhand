@@ -30,7 +30,8 @@ degrees for a revolute joint and mm for a prismatic one. Each held joint is one 
   ``pass``: it is ``unknown`` with ``motion.mass_estimated``, its drift kept in ``measured`` as information. Opposing
   loads mean a heavier part doesn't bound the drift, so a lighter one can move a joint the estimate holds. A ``fail``
   stays one only when the case fails at the low end of every estimated mass too; otherwise it is ``unknown`` the same
-  way.
+  way. A part whose ``part.toml`` declares its ``mass``, weighed or a slicer's figure for the print settings, has a
+  known mass, and the run uses it (M6.9c).
 
 A drift is simulated motion and never clearance evidence: no collision check reads this module. :func:`hold_input`
 builds the request, with the record's quantities in the wire's seconds and grams and the built scene's bodies, and
@@ -89,6 +90,7 @@ __all__ = [
     "hold_input",
     "hold_of",
     "estimated_results",
+    "grams",
     "hold_results",
     "moving",
     "not_run",
@@ -195,6 +197,12 @@ def _quantity_problems(case: ProjectMotionCase) -> Iterable[str]:
     for payload in case.payload or []:
         if _in(payload.mass, _GRAMS) is None:
             yield f"its payload on {payload.occurrence} has the mass {_shown(payload.mass)}, no single value of a mass"
+
+
+def grams(figure: Quantity | Quantity4) -> float | None:
+    """``figure``'s value in grams, such as a part's declared mass; None when it is an interval, no mass, or no finite
+    number."""
+    return _in(figure, _GRAMS)
 
 
 def _in(figure: Quantity | Quantity4, unit: str) -> float | None:
@@ -358,7 +366,10 @@ def estimated_results(
     None when no low run was made. Any other result stays as it is."""
     lows = {each.subject: each for each in low or []}
     parts = ", ".join(estimated)
-    why = f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density"
+    why = (
+        f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density; a mass "
+        "its part.toml declares, weighed or reported for the print settings, is known"
+    )
     found: list[CheckResult] = []
     for result in nominal:
         if result.status is CheckResultStatus.fail and _failed(lows.get(result.subject)):
