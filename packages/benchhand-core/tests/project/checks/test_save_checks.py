@@ -608,6 +608,46 @@ def test_a_friction_figure_without_its_source_is_schema_fail_at_the_figure(
     ]
 
 
+MOVING = "parts/HSW-0002/part.toml"
+MODEL = 'model = "model.py"\n'
+
+
+def test_a_part_that_declares_its_mass_with_a_source_passes_the_save_checks(tmp_path: Path) -> None:
+    """M6.9c (bhn-9ga8a): a part's declared mass, a mass quantity and its source, is part of the record."""
+    root = hinge_hold(tmp_path)
+    edit(root, MOVING, MODEL, MODEL + 'mass = { value = { value = 4.2, units = "g" }, source = "weighed" }\n')
+
+    results = save_checks(root)
+
+    assert {name: each.status.value for name, each in results.items()} == {
+        "schema": "pass",
+        "references": "pass",
+        "assembly_lint": "pass",
+    }
+
+
+@pytest.mark.parametrize(
+    ("figure", "pointer"),
+    [
+        ('mass = { value = { value = 4.2, units = "g" } }', "/mass"),
+        ('mass = { value = { value = 4.2, units = "g" }, source = " " }', "/mass/source"),
+        ('mass = { value = { value = 4.2, units = "mm" }, source = "weighed" }', "/mass/value"),
+    ],
+    ids=["no-source", "blank-source", "not-a-mass"],
+)
+def test_a_declared_mass_without_its_source_or_of_no_mass_is_schema_fail_at_the_mass(
+    tmp_path: Path, figure: str, pointer: str
+) -> None:
+    root = hinge_hold(tmp_path)
+    edit(root, MOVING, MODEL, f"{MODEL}{figure}\n")
+
+    result = save_checks(root)["schema"]
+
+    assert (result.status.value, result.reason) == ("fail", "record.schema")
+    assert result.report is not None
+    assert [(each["path"], each["pointer"]) for each in result.report["findings"]] == [(MOVING, pointer)]
+
+
 DURATION = 'duration = { value = 1, units = "s" }'
 PAYLOAD_MASS = 'mass = { value = 50, units = "g" }'
 DURATION_VALUE = "/motion_case/0/duration/value"

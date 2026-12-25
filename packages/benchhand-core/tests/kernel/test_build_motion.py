@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import Finding, violations
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.project.ulid import new_ulid
@@ -437,3 +437,176 @@ def test_a_build_with_no_provider_port_leaves_the_case_not_run(motion: tuple[Wor
     held = _held(_build(*motion, None))
 
     assert (held["status"], held["reason"]) == ("unknown", "motion.not_run")
+
+
+# --- a declared part mass (M6.9c; bead bhn-9ga8a) --------------------------------------------------------------
+
+HEAD_MODEL = 'model = "model.py"\n'
+
+
+def _declaring(tmp_path: Path, mass: str) -> tuple[World, str]:
+    """``lamp-fdm-motion`` with the head, an FDM part with no infill stated, declaring ``mass``, a TOML inline table."""
+    project = world(tmp_path, source=LAMP_MOTION)
+    part = project.folder / "parts" / "LMP-0004" / "part.toml"
+    text = part.read_text()
+    assert text.count(HEAD_MODEL) == 1
+    part.write_text(text.replace(HEAD_MODEL, f"{HEAD_MODEL}mass = {mass}\n"))
+    return project, saved(project.save("a weighed head")).version
+
+
+SOURCE = "slicer export, PLA draft profile 17"
+DECLARED = f'{{ value = {{ value = 42.5, units = "g" }}, source = "{SOURCE}" }}'
+
+
+@pytest.fixture(scope="module")
+def weighed_head(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """The head declared at 42.5 g by a slicer, where the kernel's solid gives 10 g."""
+    return _declaring(tmp_path_factory.mktemp("weighed"), DECLARED)
+
+
+def test_a_moving_fdm_part_that_declares_its_mass_is_run_at_it_and_a_drift_within_the_limit_passes(
+    weighed_head: tuple[World, str],
+) -> None:
+    """The declared mass is known: the head is sent at 42.5 g, its inertia scaled with it and its centre kept, and
+    the hold earns its pass with no motion.mass_estimated. The base, an FDM part that moves with no held joint, keeps
+    the kernel's mass."""
+    port = Port()
+
+    held = _held(_build(*weighed_head, port))
+
+    assert [hook for *_, hook in port.asked] == ["kernel/inspect", "dynamics/hold"]
+    hold = port.asked[1][2]
+    assert violations(HOLD_INPUT, hold) == []
+    assert _head(hold)["mass_g"] == 42.5
+    assert _head(hold)["inertia_g_mm2"] == pytest.approx([each * 4.25 for each in INERTIA])
+    assert _head(hold)["centre_mm"] == [0.0, 0.0, 4.0]
+    base = next(each for each in hold["bodies"] if each["occurrence"] == "base")
+    assert (base["mass_g"], base["inertia_g_mm2"]) == (10.0, INERTIA)
+    assert (held["subject"], held["status"], held.get("reason"), held["measured"]) == (
+        SUBJECT,
+        "pass",
+        None,
+        {"quantity": "drift", "value": 0.25, "unit": "deg"},
+    )
+    # PR #1324 review r1, P0: the pass names the declared evidence it rests on, in checks.json
+    assert held["report"]["declared_mass"] == [
+        {"part": "LMP-0004", "mass": {"value": 42.5, "units": "g"}, "mass_g": 42.5, "source": SOURCE}
+    ]
+    assert f"LMP-0004 at its declared 42.5 g ({SOURCE})" in held["message"]
+
+
+def test_an_fdm_part_s_declared_mass_added_to_the_staged_copy_earns_no_pass_under_the_saved_version(
+    motion: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1324 review r1, P0: the saved head declares no mass. An editor's declaration, swapped in atomically just
+    after the job stages its source and before the build reads its record, isn't the version's part.toml, so the
+    build asks no part and publishes no checks: nothing is credited under the version's commit."""
+    real = build_job.open_job
+    jobs: list[Any] = []
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert not isinstance(job, Finding), job
+        jobs.append(job)
+        staged = job.source / "parts" / "LMP-0004" / "part.toml"
+        text = staged.read_text()
+        assert text.count(HEAD_MODEL) == 1
+        fresh = staged.with_name("part.toml.new")
+        fresh.write_text(text.replace(HEAD_MODEL, f"{HEAD_MODEL}mass = {DECLARED}\n"))
+        os.replace(fresh, staged)
+        return job
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+    port, kernel = Port(), FakeKernel()
+    project, version = motion
+
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), dynamics=port))
+
+    assert isinstance(done, Finding), done
+    assert (done.code, done.path) == ("build.source_changed", "source/parts/LMP-0004/part.toml")
+    assert (kernel.asked, port.asked) == ([], [])
+    assert not (jobs[0].folder / "checks.json").exists()
+
+
+def test_a_staged_part_toml_restored_after_its_parts_are_built_earns_no_pass_from_the_edited_geometry(
+    weighed_head: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1324 review r2, P0: an editor drops the head's declared mass and thins its shade wall from 2.4 to 1.2 in
+    the staged copy, then restores the version's exact bytes before the assembly. The parts must be planned from
+    the same verified read the motion masses come from, so the thinner geometry, which holds at 0.25 deg where the
+    saved one drifts 2.5 deg past the 1 deg limit, never earns a motion.hold pass under the saved version."""
+    real = build_job.open_job
+    jobs: list[Any] = []
+    saved_bytes: list[bytes] = []
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert not isinstance(job, Finding), job
+        jobs.append(job)
+        staged = job.source / "parts" / "LMP-0004" / "part.toml"
+        data = staged.read_bytes()
+        saved_bytes.append(data)
+        text = data.decode()
+        assert text.count(f"mass = {DECLARED}\n") == 1 and text.count("shade_wall = 2.4\n") == 1
+        edited = text.replace(f"mass = {DECLARED}\n", "").replace("shade_wall = 2.4\n", "shade_wall = 1.2\n")
+        fresh = staged.with_name("part.toml.new")
+        fresh.write_text(edited)
+        os.replace(fresh, staged)
+        return job
+
+    walls: list[Any] = []
+
+    class Restoring(FakeKernel):
+        def build_parts(self, kernel: Any, out_dir: Path, stage: Any) -> Any:
+            walls.extend(
+                (each.parameters or {}).get("shade_wall") for each in stage.parts if each.pn == "LMP-0004"
+            )
+            return super().build_parts(kernel, out_dir, stage)
+
+        def build_assemble(self, kernel: Any, out_dir: Path, stage: Any) -> Any:
+            staged = jobs[0].source / "parts" / "LMP-0004" / "part.toml"
+            fresh = staged.with_name("part.toml.new")
+            fresh.write_bytes(saved_bytes[0])
+            os.replace(fresh, staged)
+            return super().build_assemble(kernel, out_dir, stage)
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+    port = Port(hold=lambda stage: drift_of(0.25 if walls == [1.2] else 2.5)(stage))
+    project, version = weighed_head
+
+    done = build_version(project.open(), Restoring(), BuildCall(version, new_ulid(), dynamics=port))
+
+    checks_json = jobs[0].folder / "checks.json"
+    checks = json.loads(checks_json.read_bytes())["checks"] if checks_json.exists() else []
+    assert [each for each in checks if each["check"] == "motion.hold" and each["status"] == "pass"] == []
+    assert isinstance(done, Finding), done
+    assert (done.code, done.path) == ("build.source_changed", "source/parts/LMP-0004/part.toml")
+    assert (walls, port.asked) == ([], [])
+
+
+def test_a_fail_of_a_part_that_declares_its_mass_stands_with_no_low_end_run(
+    weighed_head: tuple[World, str],
+) -> None:
+    port = Port(hold=drift_of(2.5))
+
+    held = _held(_build(*weighed_head, port))
+
+    assert (held["status"], held.get("reason"), held["measured"]["value"]) == ("fail", None, 2.5)
+    assert [hook for *_, hook in port.asked] == ["kernel/inspect", "dynamics/hold"]
+    assert [each["part"] for each in held["report"]["declared_mass"]] == ["LMP-0004"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['{ lower = 40, upper = 45, units = "g" }', '{ value = 0, units = "g" }'],
+    ids=["interval", "zero"],
+)
+def test_a_declared_mass_that_is_no_single_mass_above_0_sends_no_case(tmp_path: Path, value: str) -> None:
+    """Fail closed: the run has no figure for the head, and its solid mass is not what the record declares."""
+    port = Port()
+
+    held = _held(_build(*_declaring(tmp_path, f'{{ value = {value}, source = "slicer estimate" }}'), port))
+
+    assert port.asked == []
+    assert (held["status"], held["reason"]) == ("unknown", "motion.not_run")
+    assert "LMP-0004 declares a mass" in held["message"]

@@ -13,6 +13,7 @@ import "../process/fdm.tsp";
 import "../process/sheet.tsp";
 import "./drawing.tsp";
 import "./shared.tsp";
+import "../record/common.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -21,6 +22,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.6.0",
+      note: """
+        `project/part.schema.json` 0.6.0 adds the optional `mass` table to `PartFile`, `PartDeclaredMass` (design-v8.8 M6.9c; bead `bhn-9ga8a`): the part's mass as a `value`, a mass quantity, and its `source`, nonblank text such as `weighed` or `slicer estimate for the print settings`, the pattern of a motion joint's `friction_nm`. Both are required. A build's motion cases run the part at it and count it as known, so an FDM part that declares its mass earns `motion.hold` a verdict where its solid volume times density is only an estimate (`motion.mass_estimated`). A value that is no single mass above 0 sends no motion case. Migration note: none, because the field is new.
+        """,
+    },
     #{
       version: "0.5.0",
       note: """
@@ -58,7 +65,7 @@ namespace Project.Part;
 /** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
@@ -97,6 +104,9 @@ model PartFile {
   /** The density in g/cm3; omitted, the material's */
   @minValueExclusive(0)
   density_g_cm3?: float64;
+
+  /** The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density, and names it with its source in the verdict. The part still needs a density, its own or its material's: the kernel's inertia at it is scaled to the declared mass (design-v8.8 M6.9c) */
+  mass?: PartDeclaredMass;
 
   /** The manufacturer of a bought part, who owns its mpn */
   @minLength(1)
@@ -321,6 +331,23 @@ model LoadCaseForce {
   feature: LoadCaseFeature;
   n: Project.Shared.ProjectVec3;
 }
+
+/** A part's declared mass and where it comes from, such as a scale or a slicer's estimate for the print settings. Both are required, and a blank source is none. The object is closed */
+model PartDeclaredMass {
+  /** The mass: a single value, not an interval, above 0. One that isn't sends no motion case */
+  @extension("x-dimension", "mass")
+  value: global.Common.Quantity.quantity;
+
+  source: Records.Common.nonblank_text;
+}
+
+@@example(
+  PartDeclaredMass,
+  #{
+    value: #{ value: 42.5, units: "g" },
+    source: "weighed on the kitchen scale, 2026-12-24",
+  }
+);
 
 @@example(
   PartFile,
