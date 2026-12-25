@@ -18,23 +18,34 @@ a name stays the enforcement.
   syntax-checked: a prefix of them says nothing of the whole, so the chain's size finding is what is reported.
 - The envelope is printed as ``--json`` or text, and the exit code is the mapping's (FR-048).
 
-A tool that runs as a job answers ``pending``. Waiting for its final result is bhn-mol-rk7c.2's: until it lands the
-command prints that envelope on stderr, leaves stdout empty and exits 1, so a job's start is never taken for its
-result (STUB(bhn-mol-rk7c.2))."""
+A tool that runs as a job answers ``pending``. The command prints that envelope on stderr and waits for the job to
+end: it asks the run's job service for the job's status until the job is ``succeeded``, ``failed``, ``cancelled`` or
+``interrupted``, then calls ``jobs.result`` through the chain, which reads the result spec 011's finaliser stamped and
+audited when the job ended. It prints that final envelope on stdout and exits by it (FR-048). A job that ended
+``interrupted``, which has no kept result, prints ``jobs.result``'s own answer for it: a ``refused`` envelope with the
+call that started the job as its next action. So does a wait that is interrupted (Ctrl-C): the job is stopped as the
+run ends, and the command prints that interrupted result. A run with no job service, a start that no job service
+holds, prints the ``pending`` envelope on stderr, leaves stdout empty and exits 1, so a job's start is never taken for
+its result."""
 
 from __future__ import annotations
 
 import json
 import sys
+import time
 from typing import Annotated
 
 import typer
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.common.finding_schema import FindingArgument
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.jobs.job_schema import JobStatus, ReRunCall
 from benchhand_core.envelope import ResultParts, build
-from benchhand_core.middleware import Surface
-from benchhand_core.record.finding import argument
+from benchhand_core.jobs import Answered, job_status
+from benchhand_core.jobs.errors import NotFinalised
+from benchhand_core.middleware import JobServiceShuttingDown, JobServiceUnavailable, Surface
+from benchhand_core.record.finding import argument, error
+from pydantic import ValidationError
 
 from benchhand.cli.edge import Edge, JsonOption, LimitOption, ProjectOption
 from benchhand.cli.output import print_envelope, render_json
@@ -43,7 +54,13 @@ JSON_INVALID = "cli.debug.json_invalid"
 USAGE_EXIT = 2
 NO_ARGUMENTS = b"{}"
 """The arguments of a call given none: the empty object."""
-JOB_NOT_WAITED = "debug call: the tool started a job, and waiting for its final result isn't built yet"
+JOB_NOT_HELD = "debug call: the tool started a job, and this run has no job service to wait for it"
+JOB_RESULT_UNREADABLE = "cli.debug.job_result_unreadable"
+JOBS_RESULT = "jobs.result"
+POLL_SECONDS = 0.05
+"""How long the wait for a job sleeps between two asks of its status."""
+ENDED = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
+"""The statuses of a job that has ended, which is the end of the wait."""
 
 debug = typer.Typer(no_args_is_help=True, help="Call a tool through the chain, as an MCP client would.")
 
@@ -79,9 +96,70 @@ def debug_call(  # noqa: PLR0913  (each command takes --limit, --project and --j
     envelope = edge.call(tool, raw, surface=Surface.debug)
     if envelope.status is EnvelopeStatus.pending:
         typer.echo(render_json(envelope), err=True)
-        typer.echo(JOB_NOT_WAITED, err=True)
-        raise typer.Exit(1)
+        envelope = _final(edge, envelope, tool, raw)
     _leave(edge, envelope, json_output)
+
+
+def _final(edge: Edge, pending: Envelope, tool: str, raw: bytes) -> Envelope:
+    """The final result of the job ``pending`` names, after the wait for its end (FR-048). An envelope with no job, or
+    a run with no job service, is no result: the command exits 1 with nothing on stdout."""
+    if pending.job is None or edge.runtime is None:
+        typer.echo(JOB_NOT_HELD, err=True)
+        raise typer.Exit(1)
+    job_id = pending.job.job_id
+    try:
+        _wait_for_end(edge, job_id)
+    except KeyboardInterrupt:
+        return _interrupted(job_id, tool, raw)
+    result = edge.call(JOBS_RESULT, json.dumps({"job_id": job_id}).encode(), surface=Surface.debug)
+    return _kept(result) if result.status is EnvelopeStatus.ok else result
+
+
+def _pause() -> None:
+    time.sleep(POLL_SECONDS)
+
+
+def _wait_for_end(edge: Edge, job_id: str) -> None:
+    """Ask the job service for the job's status, between pauses, until the job ended. Each ask reaps the job if its
+    work is over, which is what finalises it (spec 004). An answer that isn't a status, or a service that is gone,
+    ends the wait: ``jobs.result`` then gives the reason."""
+    assert edge.runtime is not None  # noqa: S101 - _final checked it
+    while True:
+        _pause()
+        try:
+            answer = edge.runtime.jobs.run(lambda service: job_status(service, job_id))
+        except (JobServiceUnavailable, JobServiceShuttingDown):
+            return
+        if not isinstance(answer, Answered) or answer.handle.status in ENDED:
+            return
+
+
+def _kept(result: Envelope) -> Envelope:
+    """The final envelope inside an ``ok`` ``jobs.result``: the one the finaliser kept, as it kept it."""
+    payload = result.payload
+    kept = payload.get("result") if isinstance(payload, dict) else None
+    try:
+        return Envelope.model_validate(kept)
+    except ValidationError:
+        finding = error(
+            JOB_RESULT_UNREADABLE,
+            JOBS_RESULT,
+            "the job's kept result is not an envelope",
+            subject=JOBS_RESULT,
+        )
+        return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+
+
+def _interrupted(job_id: str, tool: str, raw: bytes) -> Envelope:
+    """The interrupted result of a wait that was interrupted: spec 004's answer for an interrupted job, ``refused`` with
+    ``jobs.not_finalised`` and, as its next action, the call that started the job, which is the call to make again."""
+    refusal = NotFinalised(job_id, JobStatus.interrupted, ReRunCall(tool=tool, arguments=json.loads(raw)))
+    finding = error(NotFinalised.code, JOBS_RESULT, str(refusal), subject=JOBS_RESULT)
+    actions = [EnvelopeNextAction.model_validate(item) for item in refusal.next_actions]
+    parts = ResultParts(
+        status=EnvelopeStatus.refused, findings=[finding], reason=finding.message, next_actions=actions
+    )
+    return build(parts)
 
 
 def _leave(edge: Edge, envelope: Envelope, as_json: bool) -> None:

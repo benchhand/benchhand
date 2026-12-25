@@ -144,10 +144,13 @@ PROVIDER_AUTHORITY = frozenset({RULES_COMPILE})
 which may write beside a policy provider's lists (spec 009, FR-043). Such a call runs that discovery only when its
 classification needs it, inside a project or outside one, and outside a project no other call runs it, so none reads a
 provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
+DEBUG_CALL = ("debug", "call")
+"""The command path of ``debug call``, the one command that runs a job service (FR-048)."""
 V8_COMMANDS = frozenset(
     {
         ("setup",),
         ("rules", "compile"),
+        DEBUG_CALL,
         ("config", "list"),
         ("config", "get"),
         ("config", "set"),
@@ -784,7 +787,8 @@ def build_edge(
     providers = _provider_host(loaded, roots, host, limits)
     search = _search(loaded, host, providers)
     authorized: set[str] = set()
-    runtime = _runtime(session, (paths, roots, host), limits) if server else None
+    jobs_wanted = server or (tuple(command) == DEBUG_CALL and session.binding() is not None)
+    runtime = _runtime(session, (paths, roots, host), limits) if jobs_wanted else None
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -801,7 +805,7 @@ def build_edge(
         policy_folders=lambda call, target: (
             _policy_folders(loaded, search, call, target) if call.context.call_id in authorized else ()
         ),
-        **_runtime_inputs(runtime, providers),
+        **_runtime_inputs(runtime, providers, server=server),
     )
     try:
         registry, chain = _chain(
@@ -832,7 +836,7 @@ def build_edge(
         runtime=runtime,
         **_server_fields(server, given, host),
     )
-    if runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
+    if server and runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
         runtime.builds.chain = chain  # with model.build off, an open dispatches nothing
         runtime.builds.roots_of = edge.provider_roots_of  # each build has its own project's provider roots
     return edge
@@ -864,11 +868,16 @@ def _runtime(
     return ServerRuntime(SessionJobs(session, open_service), SessionHosts(make_host), ChainBuilds())
 
 
-def _runtime_inputs(runtime: ServerRuntime | None, providers: ProviderHost | None) -> dict[str, Any]:
-    """The edge inputs a server's runtime supplies: its job port, its build runner and, when the start made no
-    provider host, its maker of the bound project's host."""
+def _runtime_inputs(
+    runtime: ServerRuntime | None, providers: ProviderHost | None, *, server: bool
+) -> dict[str, Any]:
+    """The edge inputs a runtime supplies. A server's: its job port, its build runner and, when the start made no
+    provider host, its maker of the bound project's host. ``debug call``'s: its job port alone, so a job tool it
+    calls starts a job it then waits for (FR-048), and no open queues a build."""
     if runtime is None:
         return {}
+    if not server:
+        return {"jobs": runtime.jobs}
     found: dict[str, Any] = {"jobs": runtime.jobs, "builds": runtime.builds, "client": CallingClient()}
     if providers is None:
         found["provider_hosts"] = runtime.hosts

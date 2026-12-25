@@ -2,11 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``benchhand debug call`` for tools that finish in one call (spec 009, FR-046 to FR-048, research R10; bead
-bhn-li5a).
+"""``benchhand debug call`` (spec 009, FR-046 to FR-048, research R10; beads bhn-li5a and bhn-mol-rk7c.2).
 
 Each test runs ``main()``, the production path: the edge, the chain on surface ``debug`` and what the process prints.
-Waiting for a job tool's final result is bhn-mol-rk7c.2's, so a job tool's tests are its."""
+The ``test_job_*`` tests call a tool that runs as a job and wait for its final result."""
 
 from __future__ import annotations
 
@@ -19,8 +18,8 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
-from benchhand.cli import main
-from benchhand.cli.edge import Edge
+from benchhand.cli import debug, main
+from benchhand.cli.edge import Edge, Host
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.envelope import ResultParts, build
@@ -29,6 +28,16 @@ from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import RunInputs
 from benchhand_core.tools import wiring
 from test_cli_exit_codes import _envelope
+from test_server_build import (  # noqa: F401 - `served` and `world` are fixtures
+    Served,
+    World,
+    _initialised,
+    _ok,
+    _save,
+    _serve,
+    served,
+    world,
+)
 
 SECRET = "hunter2-SEEDED-SECRET-9f3a"
 CHECK_TOOL = "selection.assess"
@@ -255,18 +264,16 @@ def test_a_passing_check_exits_0(
     assert (code, json.loads(out)["verdict"], err) == (0, "pass", "debug call: pass\n")
 
 
-def test_a_job_tool_s_pending_envelope_is_on_stderr_with_no_final_result_yet(
+def test_a_pending_start_with_no_job_service_is_never_taken_for_a_result(
     machine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """STUB(bhn-mol-rk7c.2): waiting for the job isn't built, so the start is never taken for the result: stdout is
-    empty and the exit code is 1."""
+    """Fail closed (FR-048): outside a project the run has no job service to wait on, so the ``pending`` start goes
+    to stderr, stdout stays empty and the exit code is 1."""
     _replace_body(monkeypatch, lambda: _envelope("pending", job=True))
     code, out, err = _run(["debug", "call", CHECK_TOOL, "{}"], capsys)
     assert (code, out) == (1, "")
     assert json.loads(err.splitlines()[0])["status"] == "pending"
-    assert err.splitlines()[1] == (
-        "debug call: the tool started a job, and waiting for its final result isn't built yet"
-    )
+    assert err.splitlines()[1] == debug.JOB_NOT_HELD
 
 
 def test_debug_arguments_secret_absent(
@@ -291,3 +298,94 @@ def test_debug_arguments_secret_absent(
     audit = [path for path in files if path.name.endswith(".jsonl")]
     assert audit, "the chain wrote no audit entry, so the scan below would prove nothing"
     assert [path for path in files if SECRET.encode() in path.read_bytes()] == []
+
+
+# --- a tool that runs as a job (FR-048, bhn-mol-rk7c.2) -------------------------------------------------------------
+# The job is a real ``model.build`` of a saved lamp-fdm version, run by the run's own job service on the fixture kernel
+# provider of ``test_server_build.py``, through the real chain and its finaliser. Each test is over 1 s (a provider
+# process), so they run in the heavy tier.
+
+
+@pytest.fixture
+def lamp_build(
+    world: World,  # noqa: F811 - the imported fixture
+    served: list[Served],  # noqa: F811 - the imported fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[World, str]:
+    """A lamp-fdm project with a saved version no build has built, and ``main()`` run in it with the kernel tools on:
+    the world and the version."""
+    _initialised(world, served)
+    saver = _serve(world, world.lamp, served)
+    _ok(saver.call("project.open", {}))
+    version = _save(saver)
+    saver.end()
+    made = world.host(world.lamp)
+    monkeypatch.setattr(Host, "current", classmethod(lambda _cls: made))
+    return world, version
+
+
+def _audit(lamp: Path) -> list[dict[str, Any]]:
+    """Every audit entry of the project, in the order written."""
+    folder = lamp / ".benchhand" / "logs" / "audit"
+    lines = [line for path in sorted(folder.glob("*.jsonl")) for line in path.read_text().splitlines()]
+    return [json.loads(line) for line in lines]
+
+
+def test_job_completed_prints_final_result(
+    lamp_build: tuple[World, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-048: the ``pending`` start is on stderr, the job's final envelope is the only thing on stdout, and the exit
+    code is the final envelope's by FR-006."""
+    _world, version = lamp_build
+    code, out, err = _run(
+        ["debug", "call", "model.build", json.dumps({"version": version}), "--json"], capsys
+    )
+    started = json.loads(err.splitlines()[0])
+    final = json.loads(out)
+    assert (started["status"], final["status"], code) == ("pending", "ok", 0)
+    assert (final["payload"]["job_id"], final["payload"]["version"]) == (started["job"]["jobId"], version)
+    assert {row["state"] for row in final["payload"]["parts"]} == {"built"}
+    assert err.splitlines()[1:] == ["debug call: ok"]
+
+
+def test_job_interrupted_prints_interrupted_result(
+    lamp_build: tuple[World, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-048: an interrupt of the wait prints spec 004's interrupted result on stdout: ``refused`` with
+    ``jobs.not_finalised`` and the call that started the job as the next action; exit 1 by FR-006."""
+    _world, version = lamp_build
+
+    def interrupt() -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(debug, "_pause", interrupt)
+    code, out, err = _run(
+        ["debug", "call", "model.build", json.dumps({"version": version}), "--json"], capsys
+    )
+    final = json.loads(out)
+    assert json.loads(err.splitlines()[0])["status"] == "pending"
+    assert (code, final["status"], [each["code"] for each in final["findings"]]) == (
+        1,
+        "refused",
+        ["jobs.not_finalised"],
+    )
+    assert [(each["tool"], each["arguments"]) for each in final["next_actions"]] == [
+        ("model.build", {"version": version})
+    ]
+
+
+def test_job_final_result_is_stamped_and_audited(
+    lamp_build: tuple[World, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-048, spec 011 FR-062: the final envelope carries the stamp spec 011's finaliser gave it, and the audit log
+    holds the call's entry, with the job's id, beside the start's."""
+    project, version = lamp_build
+    _code, out, err = _run(
+        ["debug", "call", "model.build", json.dumps({"version": version}), "--json"], capsys
+    )
+    job_id = json.loads(err.splitlines()[0])["job"]["jobId"]
+    final = json.loads(out)
+    assert final["provenance"]["tool"] == "model.build"
+    entries = [entry for entry in _audit(project.lamp) if entry["tool"] == "model.build"]
+    assert [(entry["status"], entry["job_id"]) for entry in entries] == [("pending", job_id), ("ok", job_id)]
+    assert entries[-1]["provenance"] == final["provenance"]
