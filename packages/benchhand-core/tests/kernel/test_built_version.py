@@ -350,6 +350,26 @@ def test_a_saved_version_with_a_build_of_only_some_parts_is_geometry_missing_nam
     ]
 
 
+def test_coverage_is_checked_on_the_verified_receipt_and_not_the_listing_that_chose_it(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1295 final review, P2: the listing of receipts says the build of LMP-0001 alone holds every part, as a
+    receipt replaced before it was credited would. A call that needs every part is geometry missing and sends
+    nothing."""
+    job_id = served.build(["LMP-0001"])
+    monkeypatch.setattr(
+        built_version, "receipts_of", lambda _root, _commit: [(job_id, frozenset(LAMP_PARTS))]
+    )
+
+    result = served.call("model.mass_props", {"version": served.version})
+
+    assert result.status is EnvelopeStatus.error
+    assert [(each.code, each.subject) for each in result.findings] == [
+        ("kernel.geometry_missing", "LMP-0003")
+    ]
+    assert served.link.requests == []
+
+
 def test_the_receipt_a_call_reports_reading_is_the_bytes_its_credit_check_parsed(
     built: tuple[Served, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
