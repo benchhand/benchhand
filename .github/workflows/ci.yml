@@ -116,6 +116,8 @@ jobs:
       heavy: ${{ steps.plan.outputs.heavy }}
       # The runners of `celcheck-wheel`: Linux on every event, and macOS too outside a pull request and the queue.
       celcheck-os: ${{ steps.plan.outputs.celcheck-os }}
+      # The providers `provider-unit-tests` runs, as a JSON list: those a pull request changes, all of them in a merge group.
+      providers: ${{ steps.plan.outputs.providers }}
     steps:
       # A pull request's checkout is the merge of its head into the base, so the diff between the merge commit and its
       # first parent lists the files the pull request changes. Two commits are enough; no other event reads them. The
@@ -152,6 +154,10 @@ jobs:
           # The inputs of `test-ui`, the companion page's browser tests: everything under ui/ (the page, its fixtures and
           # tests, the ui/ lockfile and lint config), and the files that define how the job runs.
           UI_TESTS: ^(ui/.+|\.github/workflows/ci\.yml|Taskfile\.yml|\.github/actions/setup-ci/.+)$
+          # The providers with a uv project of their own, whose unit tests run in `provider-unit-tests`.
+          PROVIDERS: sheet-flatmat solver-calculix topopt-scikit dynamics-mujoco
+          # The packages every one of those provider projects depends on by path: a change to either can break all four.
+          PROVIDER_DEPS: ^packages/(benchhand-provider|benchhand-contracts)/
           EVENT: ${{ github.event_name }}
           HEAVY: ${{ steps.tier.outputs.heavy }}
           HEAVY_REASON: ${{ steps.tier.outputs.heavy-reason }}
@@ -201,6 +207,33 @@ jobs:
               echo "verapdf on this merge group: $verapdf; kernel-lock: $kernel_lock"
             fi
           fi
+          # `provider-unit-tests` runs the unit tests of each provider with its own project: on a pull request, the providers
+          # whose folder it changes, and all of them when it changes `benchhand-provider`, `benchhand-contracts` or a file
+          # that defines how the job runs (all four projects depend on those two packages by path); on every merge group,
+          # all of them. A heavy-tier run plans none: `provider-conformance` runs the same suites. No path filter on the
+          # trigger: it would skip the required check.
+          all_providers=false
+          if [ "$EVENT" = merge_group ]; then
+            all_providers=true
+          elif [ "$EVENT" = pull_request ] && { grep -zEq "$PROVIDER_DEPS" "$RUNNER_TEMP/changed.txt" || grep -zEq "$PR_CHECKS" "$RUNNER_TEMP/changed.txt"; }; then
+            all_providers=true
+          fi
+          selected=()
+          for provider in $PROVIDERS; do
+            if [ "$HEAVY" = true ]; then
+              continue
+            elif [ "$all_providers" = true ] || { [ "$EVENT" = pull_request ] && grep -zEq "^providers/$provider/" "$RUNNER_TEMP/changed.txt"; }; then
+              selected+=("$provider")
+            fi
+          done
+          providers='[]'
+          provider_unit_tests=false
+          if [ "${#selected[@]}" -gt 0 ]; then
+            providers=$(printf '"%s",' "${selected[@]}")
+            providers="[${providers%,}]"
+            provider_unit_tests=true
+          fi
+          echo "provider-unit-tests on this $EVENT: $providers"
           # `package-contents` (about 23 s) runs on every event but the nightly one: a pull request, the merge queue and a
           # release candidate build and check every project before anything lands or ships, and release.yml checks the
           # files it uploads. A nightly run of an unchanged `main` would repeat the merge queue's check.
@@ -218,7 +251,7 @@ jobs:
             exit 1
           fi
           groups=$(seq 1 "$SPLITS" | paste -sd, -)
-          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"celcheck-wheel":true,"verapdf":'"$verapdf"',"kernel-lock":'"$kernel_lock"',"provider-conformance":'"$heavy"',"provider-dynamics-mujoco-host":'"$heavy"',"test-ui":'"$test_ui"'}'
+          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"celcheck-wheel":true,"verapdf":'"$verapdf"',"kernel-lock":'"$kernel_lock"',"provider-conformance":'"$heavy"',"provider-dynamics-mujoco-host":'"$heavy"',"provider-unit-tests":'"$provider_unit_tests"',"test-ui":'"$test_ui"'}'
           echo "$plan"
           {
             echo "plan=$plan"
@@ -227,6 +260,7 @@ jobs:
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
             echo "heavy=$heavy"
             echo "celcheck-os=$celcheck_os"
+            echo "providers=$providers"
           } >> "$GITHUB_OUTPUT"
 
   # The tests, side by side: the shards, with line coverage on a heavy-tier run and without it otherwise.
@@ -630,6 +664,54 @@ jobs:
       - name: The lamp's motion case through the host, with the real kernels and the real dynamics-mujoco
         run: task provider-dynamics-mujoco-host
 
+  # The unit tests of each provider with a uv project of its own (sheet-flatmat, solver-calculix, topopt-scikit,
+  # dynamics-mujoco), on a pull request that changes that provider's folder, `benchhand-provider`, `benchhand-contracts`
+  # or the files that define how the job runs, and on every merge group (bead bhn-ewa00). Without it an unlabelled pull
+  # request ran none of them: `provider-conformance` is heavy-tier, and a heavy-tier run plans this job out. One job, in
+  # one setup, runs the plan's providers serially: each is a minute or two (a heavy run measured sheet 2:36, calculix
+  # 0:31 plus 0:10 for EGL, topopt 1:34, mujoco 5:22), less than the setup a matrix entry repeats. Every provider runs
+  # even after one fails; the job fails at the end. Only each provider's `tests/`: `host_tests/` builds kernels from the
+  # index and stays in the heavy tier (`provider-conformance`, `provider-dynamics-mujoco-host`).
+  provider-unit-tests:
+    name: provider unit tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['provider-unit-tests'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      # The solver-calculix render tests draw offscreen through VTK's EGL, as in `provider-conformance`.
+      - name: Mesa's EGL for the solver-calculix render tests
+        if: ${{ contains(fromJSON(needs.changes.outputs.providers), 'solver-calculix') }}
+        run: |
+          if ! grep -q 'libEGL.so.1' <<<"$(ldconfig -p)"; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+              libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0
+          fi
+      - name: Each provider's unit tests, in its own uv project, all of them even after a failure
+        env:
+          PROVIDERS: ${{ join(fromJSON(needs.changes.outputs.providers), ' ') }}
+        run: |
+          failed=()
+          for provider in $PROVIDERS; do
+            echo "::group::$provider"
+            if uv run --project "providers/$provider" --locked pytest "providers/$provider/tests" -n 4 --dist loadgroup; then
+              echo "$provider: passed"
+            else
+              echo "$provider: failed"
+              failed+=("$provider")
+            fi
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::the unit tests failed for: ${failed[*]}"
+            exit 1
+          fi
+
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `task test-fuzz`). A pull
   # request runs the corpus replay alone (`task test-fuzz-replay`: FR-030, a few seconds): the fixed matrices run
   # 4.5 minutes on one serial runner, and they test the release eval's harness and some product behaviour (a damaged
@@ -902,7 +984,7 @@ jobs:
   # and the gate accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared block
   # merges coverage.py data.
   check:
-    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, shards, wheels, celcheck-wheel, verapdf, kernel-lock, provider-conformance, provider-dynamics-mujoco-host, fuzz, test-ui]
+    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, shards, wheels, celcheck-wheel, verapdf, kernel-lock, provider-conformance, provider-dynamics-mujoco-host, provider-unit-tests, fuzz, test-ui]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
