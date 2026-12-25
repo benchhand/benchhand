@@ -294,6 +294,7 @@ from benchhand_core.project.job import (
     PATH_REFUSED,
     SOURCE_DIR,
     Job,
+    checks_too_large,
     empty_job_folder,
     make_new_job_folder,
     open_job,
@@ -1751,6 +1752,8 @@ def _finish(
         ],
     )
     data = _checks_bytes(job, matched.results, built.declared)
+    if isinstance(data, Finding):
+        return data
     written = publish_in_job(job, CHECKS_FILE, data)
     if isinstance(written, Finding):
         return written
@@ -1775,9 +1778,10 @@ def _finish(
 
 def _checks_bytes(
     job: Job, results: Sequence[CheckResult], declared: Mapping[str, PartDeclaredMass]
-) -> bytes:
+) -> bytes | Finding:
     """The ``checks.json`` bytes of ``results``, with each declared mass a ``motion.hold`` result names listed once
-    (bead bhn-vxfcy)."""
+    (bead bhn-vxfcy), or ``build.checks_too_large`` when they are past the bytes the evidence reader reads: nothing
+    of a source or a result is cut to fit, so the build fails instead (PR #1367 review r1, P2)."""
     document: dict[str, Any] = {
         "format": CHECKS_FORMAT,
         "version_commit": str(job.version_commit),
@@ -1787,7 +1791,8 @@ def _checks_bytes(
     if rows:
         document["declared_mass"] = rows
     checks = BuildChecks.model_validate(document)
-    return canonical_json(checks.model_dump(mode="json", by_alias=True, exclude_none=True))
+    data = canonical_json(checks.model_dump(mode="json", by_alias=True, exclude_none=True))
+    return checks_too_large(CHECKS_FILE, data) or data
 
 
 def _late_change(stopped: Finding | None, before: Finding | None, built: _Rows) -> Finding | None:
@@ -1815,7 +1820,10 @@ def _late_withdrawn(
         "over is credited"
     )
     found = tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
-    written = replace_in_job(job, CHECKS_FILE, _checks_bytes(job, found, built.declared))
+    data = _checks_bytes(job, found, built.declared)
+    if isinstance(data, Finding):
+        return data
+    written = replace_in_job(job, CHECKS_FILE, data)
     return written if isinstance(written, Finding) else found
 
 

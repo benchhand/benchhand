@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.7.0",
+      note: """
+        `project/part.schema.json` 0.7.0 bounds `PartDeclaredMass`'s `source` to at most 256 characters, as a string parameter is (`PartParameterText`; bead `bhn-vxfcy`). The source is copied once per part into a build's `checks.json`, so an unbounded one could push it past the 64 MiB its evidence reader reads, and the build now fails with `build.checks_too_large` rather than publish it. The bound is new on a field `0.6.0` left open, so the minor version goes up. Migration note: a `part.toml` whose `mass.source` is longer than 256 characters shortens it. `0.6.0` is the version the field first shipped in, so no such file is expected.
+        """,
+    },
+    #{
       version: "0.6.0",
       note: """
         `project/part.schema.json` 0.6.0 adds the optional `mass` table to `PartFile`, `PartDeclaredMass` (design-v8.8 M6.9c; bead `bhn-9ga8a`): the part's mass as a `value`, a mass quantity, and its `source`, nonblank text such as `weighed` or `slicer estimate for the print settings`, the pattern of a motion joint's `friction_nm`. Both are required. A build's motion cases run the part at it and count it as known, so an FDM part that declares its mass earns `motion.hold` a verdict where its solid volume times density is only an estimate (`motion.mass_estimated`). A value that is no single mass above 0 sends no motion case. Migration note: none, because the field is new.
@@ -65,7 +71,7 @@ namespace Project.Part;
 /** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
@@ -338,6 +344,8 @@ model PartDeclaredMass {
   @extension("x-dimension", "mass")
   value: global.Common.Quantity.quantity;
 
+  /** Where the mass comes from, at most 256 characters */
+  @maxLength(256)
   source: Records.Common.nonblank_text;
 }
 

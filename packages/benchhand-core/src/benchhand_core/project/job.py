@@ -87,6 +87,7 @@ __all__ = [
     "VERSION_UNKNOWN",
     "Job",
     "StagedInput",
+    "checks_too_large",
     "empty_job_folder",
     "make_new_job_folder",
     "open_job",
@@ -112,6 +113,7 @@ PATH_REFUSED = "build.path_refused"
 LINK_SKIPPED = "build.link_skipped"
 RECIPE_INVALID = "build.recipe_invalid"
 RECEIPT_TOO_LARGE = "build.receipt_too_large"
+CHECKS_TOO_LARGE = "build.checks_too_large"
 MAX_FILES = 100_000
 """The most files one job materialises."""
 MAX_ENTRIES = 400_000
@@ -316,6 +318,19 @@ def write_receipt(
         return error(RECEIPT_TOO_LARGE, RECEIPT_FILE, message, subject="project")
     published = publish_in_job(job, RECEIPT_FILE, data)
     return published if isinstance(published, Finding) else job.folder / RECEIPT_FILE
+
+
+def checks_too_large(relative: str, data: bytes) -> Finding | None:
+    """``build.checks_too_large`` for the ``checks.json`` bytes ``data`` past ``RECEIPT_MAX_BYTES``, the most its
+    evidence reader reads, so a build never publishes or receipts a check document no reader would read; None when
+    they fit. Nothing of it is cut: the build fails instead."""
+    if len(data) <= RECEIPT_MAX_BYTES:
+        return None
+    message = (
+        f"the build's checks are {len(data):,} bytes, past the {RECEIPT_MAX_BYTES:,} its evidence reader reads, "
+        "so they aren't published"
+    )
+    return error(CHECKS_TOO_LARGE, relative, message, subject="project")
 
 
 def publish_in_job(job: Job, relative: str, data: bytes) -> Path | Finding:

@@ -292,10 +292,12 @@ def _declared(scene: MotionScene, pns: Sequence[str]) -> dict[str, float] | str:
 
 def _known(body: dict[str, Any], declared_g: float | None) -> dict[str, Any]:
     """``body`` at the mass its part declares, its inertia scaled with it and its centre kept, since the declared
-    mass is the solid's own spread over the same shape; as it is when the part declares none."""
+    mass is the solid's own spread over the same shape; as it is when the part declares none. The body's mass is the
+    declared one itself, not the kernel's times a ratio, which can round to another float (PR #1367 review r1, P0)."""
     if declared_g is None:
         return body
-    return _lighter(body, declared_g / body["mass_g"])
+    scaled = _lighter(body, declared_g / body["mass_g"])
+    return {**scaled, "mass_g": declared_g}
 
 
 def _masses(

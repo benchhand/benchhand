@@ -192,12 +192,13 @@ class PartDeclaredMass(ContractModel):
     source: Annotated[
         str,
         Field(
+            max_length=256,
             min_length=1,
             pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
     ]
     """
-    Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \\s differently
+    Where the mass comes from, at most 256 characters
     """
 
 
