@@ -50,8 +50,10 @@ each folder opened from the one above it with no link followed, the put-back of 
 way to the path, or ``.benchhand/recovered/`` and the plan's folder in it, that is a link or not a folder is
 ``write.path_outside``, and nothing moves there, even when a checkout swapped the link in after an earlier step
 looked. The install opens its folders the same way and creates the goal through the last one's descriptor, so a
-link swapped in after the check sends no file outside; a folder replaced meanwhile is ``write.path_outside`` once the
-goal is in the folder it opened. The first path that stops,
+link swapped in after the check sends no file outside. The folder is checked to be still the one at the path once
+it is opened and again right before the rename or link that publishes the goal, so a folder moved out meanwhile gets
+nothing, ``write.path_outside``; one moved out once the goal is published is ``write.path_outside`` too, and the
+file stays in it, never removed, since an editor may have saved over it in place. The first path that stops,
 with ``write.conflict``, ``write.path_outside`` or ``write.cross_device``, stops the run: no later path is written,
 and the intent stays.
 
@@ -1004,9 +1006,10 @@ def _displaced_other(slot: Slot) -> Finding:
 def _install(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> list[Finding]:
     """Step 4: the goal's bytes, created only, at the plan's mode, in the path's folder as the descriptor that
     opened each folder above it, and made each missing one, with no link followed, holds it. That folder is
-    checked to be still the one at the path (:func:`_still_in_place`) right before the goal is published, so a
-    folder moved out of the project after it was opened gets nothing, and again after it. A file system with no
-    no-replace rename keeps the goal's other name beside the plan's slots, as ``write.goal_kept``."""
+    checked to be still the one at the path (:func:`_still_in_place`) once it is opened, again right before the
+    rename or the link that publishes the goal, so a folder moved out of the project while the goal was staged gets
+    nothing, and again after it (:func:`_publish`). A file system with no no-replace rename keeps the goal's other
+    name beside the plan's slots, as ``write.goal_kept``."""
     blob = site.store.repo[pygit2.Oid(hex=sides.goal)]
     assert isinstance(blob, pygit2.Blob)  # a plan's side is a blob id
     parts = PurePosixPath(path).parts
@@ -1016,12 +1019,7 @@ def _install(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> lis
             assert folder_fd is not None  # each missing folder was made
             fault_point("folder.opened")
             _still_in_place(site, parts, path, folder_fd)
-            hooks = NewFileHooks(
-                keep=lambda: retained_goal(site.folder, PlanRef(intent.plan_id), path),
-                before=_witness(site, intent, path, sides, folder_fd),
-            )
-            kept = write_new_at(folder_fd, site.folder / path, blob.data, mode=sides.goal_mode, hooks=hooks)
-            _still_in_place(site, parts, path, folder_fd)
+            kept = _publish(site, (intent, path, sides), folder_fd, blob.data)
     except FileExistsError:
         return [_conflict(path, "an editor created it before benchhand installed the goal, and it is kept")]
     except OSError as failed:
@@ -1030,6 +1028,25 @@ def _install(site: PlanSite, intent: PlanOwner, path: str, sides: _Sides) -> lis
         return [cross_device(path)]
     fault_point("installed")
     return [] if kept is None else [goal_kept(site.folder, path, kept)]
+
+
+def _publish(
+    site: PlanSite, install: tuple[PlanOwner, str, _Sides], folder_fd: int, data: bytes
+) -> Path | None:
+    """Publish the goal ``data`` of ``install``, its plan, path and sides, in the open folder ``folder_fd``, checked
+    in place right before the rename or link that publishes it and right after. A folder that detached after the
+    publication is ``write.path_outside``, and the file stays in it: an editor may have saved over it in place since,
+    so benchhand can't tell its own bytes from theirs and never removes it (bead bhn-5trm5)."""
+    intent, path, sides = install
+    parts = PurePosixPath(path).parts
+    hooks = NewFileHooks(
+        keep=lambda: retained_goal(site.folder, PlanRef(intent.plan_id), path),
+        before=_witness(site, intent, path, sides, folder_fd),
+        publishing=lambda: _still_in_place(site, parts, path, folder_fd),
+    )
+    kept = write_new_at(folder_fd, site.folder / path, data, mode=sides.goal_mode, hooks=hooks)
+    _still_in_place(site, parts, path, folder_fd)
+    return kept
 
 
 def _witness(

@@ -24,7 +24,8 @@ from typing import Any
 
 import pytest
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
-from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
+from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay, replay_directions
+from benchhand_core.project.slots import TMP_DIR
 from benchhand_core.project.ulid import new_ulid
 from git_support import plain_git
 
@@ -255,3 +256,79 @@ def test_an_update_killed_after_its_sketch_whose_round_an_editor_moved_is_never_
     assert [(each.code, each.path) for each in resumed.findings] == [("write.conflict", ROUND_1)]
     assert not (project.folder / ROUND_1).exists()
     assert moved.read_bytes() == held
+
+
+# --- recovery as main has it, kept by bead bhn-5trm5 (PR #1264 delta review) -----------------------------------
+
+ROUND_3 = f"{FOLDER}/round-03.toml"
+_ROUND_3_BY_HAND = """round = 3
+title = "An editor's round"
+date = "2026-12-24"
+
+[[concepts]]
+id = "lever"
+label = "Lever"
+status = "open"
+"""
+
+
+def _fated_add(project: Project, target: dict[str, Any]) -> dict[str, Any]:
+    """Round 1 with an open ``source`` written, and the arguments of the add of round 2 that holds ``target`` and
+    merges round 1's ``source`` into it: its plan installs round 2, then round 1's fates."""
+    created = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Harness anchor"})
+    assert created["status"] == "ok", created
+    first = {"title": "One", "concepts": [{"id": "source", "label": "Source", "status": "open"}]}
+    added = project.call(
+        WRITE, {"op_id": new_ulid(), "action": "add_round", "exploration": "EX-001", "round": first}
+    )
+    assert added["status"] == "ok", added
+    return {
+        "op_id": new_ulid(),
+        "action": "add_round",
+        "exploration": "EX-001",
+        "round": {"title": "Two", "concepts": [target]},
+        "fates": [{"id": "source", "status": "merged", "into": "target", "reason": "One part"}],
+    }
+
+
+def test_an_add_killed_before_its_fates_resumes_though_an_editor_added_the_next_round(
+    project: Project,
+) -> None:
+    """Killed once round 2 is installed and before round 1's fates, an editor adds round 3 by hand. The resume is
+    offered and writes only round 1's fates, so the merge finds its target and rounds 2 and 3 keep their bytes:
+    no abort is needed, which would take round 2 away and leave round 3 after a gap (PR #1264 delta review, P1)."""
+    target = {"id": "target", "label": "Target", "status": "dropped", "reason": "Too big"}
+    _killed_at(project.folder, _fated_add(project, target), f"installed({ROUND_2})")
+    (project.folder / ROUND_3).write_text(_ROUND_3_BY_HAND, encoding="utf-8")
+    before = {path: (project.folder / path).read_bytes() for path in (ROUND_2, ROUND_3)}
+
+    directions = replay_directions(site_at(project.folder))
+    resumed = replay(site_at(project.folder), RESUME)
+
+    assert directions is not None and RESUME in directions.possible, directions
+    assert isinstance(resumed, Replayed) and resumed.finished, resumed
+    assert resumed.findings == ()
+    fate = tomllib.loads((project.folder / ROUND_1).read_text(encoding="utf-8"))["concepts"][0]
+    assert (fate["status"], fate["into"]) == ("merged", "target")
+    assert {path: (project.folder / path).read_bytes() for path in before} == before
+    assert not intent_exists(project.folder)
+
+
+def test_an_abort_of_an_intent_with_no_witness_of_its_rewritten_round_runs_the_add_back(
+    project: Project,
+) -> None:
+    """Killed once both rounds are installed, with no witness of the rewritten round 1, as main's plans keep none:
+    the abort puts round 1's bytes back, removes round 2 and clears the intent (PR #1264 delta review, P1)."""
+    arguments = _fated_add(project, {"id": "target", "label": "Target", "status": "open"})
+    held = (project.folder / ROUND_1).read_bytes()
+    _killed_at(project.folder, arguments, f"installed({ROUND_1})")
+    for each in (project.folder / TMP_DIR).glob(f"created-*/{ROUND_1}"):
+        each.unlink()  # the intent as main left it: only a created path has a witness
+
+    aborted = replay(site_at(project.folder), ABORT)
+
+    assert isinstance(aborted, Replayed) and aborted.finished, aborted
+    assert aborted.findings == ()
+    assert (project.folder / ROUND_1).read_bytes() == held
+    assert not (project.folder / ROUND_2).exists()
+    assert not intent_exists(project.folder)

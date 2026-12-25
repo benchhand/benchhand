@@ -749,3 +749,123 @@ def test_what_the_tool_writes_is_saved_and_passes_the_save_s_checks(project: Pro
     assert (statuses["schema"], statuses["references"]) == ("pass", "pass")
     assert tree[f"{FOLDER}/sketches/knob.png"].peel(pygit2.Blob).data == PNG
     assert tree[ROUND_2].peel(pygit2.Blob).data == (project.folder / ROUND_2).read_bytes()
+
+
+# --- the hardening of bead bhn-5trm5 (PR #1243 delta review) ---------------------------------------------------
+
+
+def _moved_at(monkeypatch: pytest.MonkeyPatch, project: Project, moved: Path, name: str) -> list[str]:
+    """Move the exploration's folder to ``moved``, outside the project, right after ``storage.atomic``'s ``name``
+    returns from its first call for ``round-01.toml``; the names the folder held then."""
+    from benchhand_core.storage import atomic
+
+    real = getattr(atomic, name)
+    held: list[str] = []
+
+    def editor_after(*arguments: Any) -> Any:
+        returned = real(*arguments)
+        if not held and any(str(each).lstrip(".").startswith("round-01.toml") for each in arguments):
+            (project.folder / FOLDER).rename(moved)
+            held.extend(sorted(os.listdir(moved)))
+        return returned
+
+    monkeypatch.setattr(atomic, name, editor_after)
+    return held
+
+
+def test_an_exploration_folder_moved_out_as_the_round_is_staged_gets_neither_the_round_nor_its_staged_file(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder moves out right after the round's staged file is written and synced: the folder is checked again
+    right before the publication, so the moved folder gets no ``round-01.toml`` and keeps no staged file."""
+    _created(project)
+    moved = tmp_path / "moved"
+    held = _moved_at(monkeypatch, project, moved, "_synced_temporary_at")
+
+    result = _round(project, TWO_CONCEPTS)
+
+    assert (result["status"], codes(result)) == ("refused", ["write.path_outside"])
+    staged = [name for name in held if name.startswith(".round-01.toml.") and name.endswith(".tmp")]
+    assert (len(staged), len(held)) == (1, 2)  # the staged file was there as the folder moved
+    assert sorted(os.listdir(moved)) == ["exploration.toml"]
+
+
+def test_an_exploration_folder_moved_out_once_the_round_is_published_keeps_the_round_where_it_is(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder moves out right after the rename that published the round: the call is ``write.path_outside``
+    and the round stays in the moved folder, since benchhand never removes a file an editor may have saved over in
+    place (bead bhn-5trm5, review r1 P0)."""
+    _created(project)
+    moved = tmp_path / "moved"
+    held = _moved_at(monkeypatch, project, moved, "rename_new_at")
+
+    result = _round(project, TWO_CONCEPTS)
+
+    assert (result["status"], codes(result)) == ("refused", ["write.path_outside"])
+    assert held == ["exploration.toml", "round-01.toml"]
+    assert sorted(os.listdir(moved)) == ["exploration.toml", "round-01.toml"]
+
+
+def test_a_scale_an_editor_lowers_as_the_round_plan_begins_is_judged_again_and_refuses_the_round(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The round scores 3 at scale 5, which passes; at ``plan.begin`` an editor sets the scale to 2, which changes
+    no file the call writes. The save's exploration checks run again before the intent, so the call is
+    ``exploration.score_range`` and no round is written."""
+    from benchhand_core.project import plan as plans
+
+    _ok(_write(project, action="create", title="Harness anchor", scale=5))
+    exploration = project.folder / FOLDER / "exploration.toml"
+    lowered = exploration.read_text(encoding="utf-8").replace("scale = 5", "scale = 2")
+    real = plans.pause
+
+    def editor_at(point: str) -> None:
+        if point == "plan.begin":
+            exploration.write_text(lowered, encoding="utf-8")
+        real(point)
+
+    monkeypatch.setattr(plans, "pause", editor_at)
+    scored = {
+        "title": "Scored",
+        "criteria": _GRIP,
+        "concepts": [{"id": "knob", "label": "Knob", "status": "open", "scores": {"grip": 3}}],
+    }
+
+    result = _round(project, scored)
+
+    assert (result["status"], codes(result)) == ("refused", ["exploration.score_range"])
+    assert not (project.folder / ROUND_1).exists()
+    assert not intent_exists(project.folder)
+
+
+def test_a_sketch_name_too_long_to_stage_is_refused_before_anything_is_written(project: Project) -> None:
+    """A concept id the contract takes can make a sketch name that, with its staged suffix, is past a file name's
+    255 bytes: the call is ``exploration.sketch_name`` before any intent, and nothing is written."""
+    _created(project)
+    concept = "k" * 230
+    source = _image(project, "render.png", PNG)
+    before = files_of(project.folder)
+    content = {"title": "Long", "concepts": [{"id": concept, "label": "Knob", "status": "open"}]}
+
+    result = _round(project, content, sketches=[{"concept": concept, "from": source}])
+
+    assert (result["status"], codes(result)) == ("refused", ["exploration.sketch_name"])
+    assert result["findings"][0]["pointer"] == "/sketches/0/concept"
+    assert files_of(project.folder) == before
+
+
+def test_a_sketch_name_that_stages_in_exactly_255_bytes_is_written(project: Project) -> None:
+    """The longest sketch name the plan stages in a file name's 255 bytes, ``.<name>.<16 hex>.tmp``, is written:
+    a 229-character concept and ``.png`` is 233 bytes, 255 staged (bead bhn-5trm5, review r1 P1)."""
+    _created(project)
+    concept = "k" * 229
+    source = _image(project, "render.png", PNG)
+    content = {"title": "Long", "concepts": [{"id": concept, "label": "Knob", "status": "open"}]}
+
+    reply = _ok(_round(project, content, sketches=[{"concept": concept, "from": source}]))
+
+    sketch = f"{FOLDER}/sketches/{concept}.png"
+    assert reply["written"] == [ROUND_1, sketch]
+    assert (project.folder / sketch).read_bytes() == PNG
+    assert _toml(project, ROUND_1)["concepts"][0]["sketch"] == f"sketches/{concept}.png"
