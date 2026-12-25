@@ -1,0 +1,17 @@
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+
+benchhand-dynamics-mujoco notice
+================================
+
+benchhand-dynamics-mujoco is licensed under the Mozilla Public License,
+Version 2.0. It runs its simulations with MuJoCo, which it installs as a
+dependency and doesn't bundle:
+
+  mujoco-core 4.2.0
+      MuJoCo, the physics engine and its Python bindings.
+      Copyright 2021 DeepMind Technologies Limited.
+      Licensed under the Apache License, Version 2.0 (Apache-2.0),
+      https://www.apache.org/licenses/LICENSE-2.0.
+      Source: https://github.com/google-deepmind/mujoco

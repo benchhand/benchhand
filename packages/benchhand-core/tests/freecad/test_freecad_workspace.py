@@ -94,6 +94,7 @@ def test_every_checkout_provider_manifest_is_package_data_of_the_built_in_folder
     """An installed host reads only benchhand_core's built-in folder, so a manifest outside it would ship in no
     wheel: each entry's manifest lies there, beside its lock (bhn-mlgww)."""
     assert {name: entry.manifest for name, entry in CHECKOUT_PROVIDERS.items()} == {
+        "dynamics-mujoco": CORE_PACKAGE / "providers/builtin/dynamics-mujoco/benchhand-provider.toml",
         "sheet-flatmat": CORE_PACKAGE / "providers/builtin/sheet-flatmat/benchhand-provider.toml",
         "solver-calculix": CORE_PACKAGE / "providers/builtin/solver-calculix/benchhand-provider.toml",
         "topopt-scikit": CORE_PACKAGE / "providers/builtin/topopt-scikit/benchhand-provider.toml",

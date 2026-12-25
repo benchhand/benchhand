@@ -1,0 +1,46 @@
+# LMP-0004: see ../../MAPPING.md for where each field comes from.
+title = "Lamp head housing"
+supply = "make"
+material = "petg"
+process = "fdm"
+finish = "Deburr; no sharp edges"
+mass_target_g = 62
+model = "model.py"
+
+[parameters]
+pivot_origin = [360.0, 0.0, 40.0]
+knuckle_r = 9.0
+knuckle_t = 7.0
+knuckle_to_x = 384.0
+neck_x = 404.0
+neck_r = 8.0
+edge_fillet = 1.5
+seat_d = 7.77  # SPIROL CL8100 M4 recommended hole 7.73/7.81, mid-limit; drilled after printing
+seat_cbore_d = 10.0  # CL8100 head 9.35/9.60 plus FDM hole tolerance
+seat_cbore_depth = 1.0  # CL8100 head T ref
+bore_chamfer = 0.4
+shade_axis_x = 430.0
+cap_r = 17.0
+cap_wall = 3.0
+cap_bottom_z = 34.0
+cap_top_z = 66.0
+cap_fillet = 4.0
+split_z = 50.0
+split_depth = 0.6
+shade_mid = [35.2, 21.4]  # (r, z) of the dome's mid point
+rim = [46.0, 2.0]  # (r, z) of the outer rim edge
+shade_wall = 2.4
+socket_boss_r = 12.5  # 6.0 minimum wall around the 12.6 insert (CNC Kitchen M10 x 12.7)
+socket_boss_z = 50.0
+insert_hole_d = 11.95  # source UNKNOWN (see interfaces.yaml heat_set note)
+insert_hole_depth = 13.7  # insert L 12.7 + 1 mm (CNC Kitchen heat-set guidance)
+grip_flutes = 20
+grip_r = 0.8
+grip_z = [53.0, 60.0]
+cable_d = 6.0
+cable_entry_d = 7.0  # 1 mm over the run, see the module docstring
+cable_entry_x = 410.0
+
+[hints.fdm]
+# Printed shade down; the model frame is the print frame. Proposed in the reference, not yet approved by a decision.
+orientation = "as-modelled"

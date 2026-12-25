@@ -107,6 +107,9 @@ model KernelMassPropsInput {
     @minValueExclusive(0)
     gPerCm3: float64;
   }[];
+
+  /** When true, each part with a density also gets its inertia tensor, `inertia_g_mm2`, for a dynamics scene (provider protocol 2.18.0). Absent or false, no part gets one */
+  inertia?: boolean;
 }
 
 /** One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths) */
@@ -492,6 +495,11 @@ model KernelMassPropsOutput {
       @minItems(3)
       @maxItems(3)
       centre_mm: float64[];
+
+      /** The inertia tensor about `centre_mm`, in the part's frame, in g mm^2, for a part with a density when the request asks for `inertia`: the entries `[xx, yy, zz, xy, xz, yz]` of OCCT's matrix of inertia, an off-diagonal one the negated product of inertia, times the density */
+      @minItems(6)
+      @maxItems(6)
+      inertia_g_mm2?: float64[];
     }[];
   };
 }
@@ -1170,6 +1178,7 @@ model KernelQueryInvalidOutput {
       }
     ],
     densities: #[#{ pn: "LMP-0003", gPerCm3: 1.27 }],
+    inertia: true,
   }
 );
 
@@ -1786,6 +1795,7 @@ model KernelQueryInvalidOutput {
           volume_mm3: 43070.75,
           mass_g: 54.7,
           centre_mm: #[50.0, 0.0, 6.0],
+          inertia_g_mm2: #[52000.0, 61000.0, 98000.0, 0.0, -120.0, 0.0],
         },
         #{ pn: "LMP-0004", volume_mm3: 1200.0, centre_mm: #[10.0, 5.0, 3.0] }
       ],

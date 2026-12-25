@@ -460,6 +460,7 @@ source_modules = ["benchhand_core"]
 forbidden_modules = [
   "benchhand_kernel",
   "benchhand_cad_app_freecad",
+  "benchhand_dynamics_mujoco",
   "benchhand_sheet_flatmat",
   "benchhand_solver_calculix",
   "benchhand_topopt_scikit",
@@ -491,6 +492,10 @@ source_modules = [
   "benchhand_core.kernel.sweep_stage",
 ]
 forbidden_modules = ["benchhand_core.checks.motion"]
+# kernel.inspecting imports the middleware package, whose registry wires every tool, model.build too, and so the
+# build's motion stage (M6.9b). That path reaches checks.motion only as a tool of the registry: no collision check
+# reads a motion result through it.
+ignore_imports = ["benchhand_core.middleware.build -> benchhand_core.tools.wiring"]
 
 [[tool.importlinter.contracts]]
 name = "The packages keep their layers"

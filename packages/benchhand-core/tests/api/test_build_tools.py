@@ -431,11 +431,12 @@ def test_a_travel_the_sweeper_sends_as_a_json_true_is_never_read_as_one_degree(
         assert swept["j-003/high"][4] == {"code": "kernel.reply_invalid"}
 
 
-def test_a_plain_lamp_fdm_build_builds_neither_the_topology_nor_the_solver_environment(
+def test_a_plain_lamp_fdm_build_builds_no_topology_solver_or_dynamics_environment(
     tmp_path: Path, lamp: tuple[World, str]
 ) -> None:
-    """Over 1 s: it starts a provider process. PR tier because it holds the one rule that a build never reaches the
-    shipped ``topopt-scikit`` and ``solver-calculix`` (design-v8.7 §6 Topology optimisation; M3.21): the host finds both
+    """Over 1 s: it starts a provider process. PR tier because it holds the one rule that a build of a version with
+    no load case and no motion case never reaches the shipped ``topopt-scikit``, ``solver-calculix`` and
+    ``dynamics-mujoco`` (design-v8.7 §6 Topology optimisation; M3.21; design-v8.8 M6.9b): the host finds all three
     built-in, its builder is the real one with a ``uv`` that doesn't exist, and no environment is made."""
     project, version = lamp
     cache = tmp_path / "cache"
@@ -448,7 +449,7 @@ def test_a_plain_lamp_fdm_build_builds_neither_the_topology_nor_the_solver_envir
     finally:
         server.close()
 
-    assert {"solver-calculix", "topopt-scikit", PROVIDER} <= found
+    assert {"dynamics-mujoco", "solver-calculix", "topopt-scikit", PROVIDER} <= found
     assert status["payload"]["status"] == "succeeded", status
     assert not environments_folder(cache).exists()
 

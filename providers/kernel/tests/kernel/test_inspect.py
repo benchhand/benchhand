@@ -169,6 +169,32 @@ def test_mass_props_of_named_parts_measures_only_those(world: World, twoarm: lis
     assert [each["pn"] for each in values["parts"]] == [ARM]
 
 
+def test_mass_props_asked_for_inertia_gives_each_dense_part_its_tensor_about_its_centre(world: World) -> None:
+    """A 10 x 2 x 2 mm bar turned 45 degrees about z: about its centre, along its own axes, it has m (b^2 + c^2) / 12
+    lengthwise and m (a^2 + c^2) / 12 across, so in the part's axes xx = yy is their mean, and xy, the negated
+    product of inertia, is half their difference: -160 mm^5 times the density. Without ``inertia`` the reply has
+    none, nor does a part without a density."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.gp import gp_Ax1, gp_Trsf
+
+    turn = gp_Trsf()
+    turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), math.radians(45))
+    bar = BRepBuilderAPI_Transform(box((0, 0, 0), (10, 2, 2)), turn, True).Shape()
+    geometry = [world.part(BASE, bar), world.part(ARM, swing_arm())]
+    request = {"operation": "mass_props", "geometry": geometry, "densities": [{"pn": BASE, "gPerCm3": 1.27}]}
+
+    asked = world.values({**request, "inertia": True})["parts"]
+    plain = world.values(request)["parts"]
+
+    per_mm3 = 1.27 / 1000
+    along, across = 40 * (4 + 4) / 12, 40 * (100 + 4) / 12
+    wanted = [(along + across) / 2, (along + across) / 2, across, (along - across) / 2, 0.0, 0.0]
+    assert asked[0]["inertia_g_mm2"] == pytest.approx([each * per_mm3 for each in wanted], abs=1e-9)
+    assert wanted[3] == pytest.approx(-160.0)
+    assert "inertia_g_mm2" not in asked[1]
+    assert [("inertia_g_mm2" in each) for each in plain] == [False, False]
+
+
 class Counted:
     """A stand-in for a measurement that keeps each shape it was given and gives the real answer."""
 

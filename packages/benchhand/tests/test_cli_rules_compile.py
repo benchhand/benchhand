@@ -287,10 +287,10 @@ def test_compile_stamp_lists_inputs(
     assert result.exit_code == 0, result.output
     inputs = [(item["root"], item["path"]) for item in envelope_of(result)["provenance"]["inputs"]]
     assert inputs == [
-        ("package", "providers/builtin/freecad/benchhand-provider.toml"),
-        ("package", "providers/builtin/sheet-flatmat/benchhand-provider.toml"),
-        ("package", "providers/builtin/solver-calculix/benchhand-provider.toml"),
-        ("package", "providers/builtin/topopt-scikit/benchhand-provider.toml"),
+        *(
+            ("package", f"providers/builtin/{name}/benchhand-provider.toml")
+            for name in sorted(builtin.SHIPPED)
+        ),
         ("package", "rule_list.checks_by_iteration.binpb"),
         ("package", "rule_list.checks_by_iteration.profile.json"),
         ("package", "rule_list.dispatch.binpb"),

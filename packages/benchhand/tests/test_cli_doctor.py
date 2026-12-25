@@ -358,11 +358,12 @@ def test_doctor_stamp_inputs(
     (user_config_dir / CONFIG_FILE).write_bytes(user)
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
     product = (project / "design" / "product.yaml").read_bytes()
-    # the built-in providers ship with the package, so their manifests are provider check's input as well
-    shipped = (Path(builtin_providers.__file__).parent / "freecad" / "benchhand-provider.toml").read_bytes()
-    shipped_sheet = (
-        Path(builtin_providers.__file__).parent / "sheet-flatmat" / "benchhand-provider.toml"
-    ).read_bytes()
+    # the built-in providers ship with the package, so their manifests are provider check's input as well, one per
+    # shipped provider, in the order discovery reads them
+    shipped = {
+        name: (Path(builtin_providers.__file__).parent / name / "benchhand-provider.toml").read_bytes()
+        for name in sorted(builtin_providers.SHIPPED)
+    }
     monkeypatch.chdir(project)
 
     edge = make_edge(["doctor"], provider_dirs=(tmp_path / "site",))
@@ -373,25 +374,13 @@ def test_doctor_stamp_inputs(
     assert stamped is not None
     assert [item.model_dump(mode="json", exclude_none=True) for item in stamped.inputs] == [
         {"path": "design/product.yaml", "sha256": _sha(product)},
-        {
-            "root": "package",
-            "path": "providers/builtin/freecad/benchhand-provider.toml",
-            "sha256": _sha(shipped),
-        },
-        {
-            "root": "package",
-            "path": "providers/builtin/sheet-flatmat/benchhand-provider.toml",
-            "sha256": _sha(shipped_sheet),
-        },
         *(
             {
                 "root": "package",
                 "path": f"providers/builtin/{name}/benchhand-provider.toml",
-                "sha256": _sha(
-                    (Path(builtin_providers.__file__).parent / name / "benchhand-provider.toml").read_bytes()
-                ),
+                "sha256": _sha(manifest),
             }
-            for name in ("solver-calculix", "topopt-scikit")
+            for name, manifest in shipped.items()
         ),
         {
             "root": "provider",

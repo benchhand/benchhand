@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The dynamics-mujoco provider (design-v8.8 M6.9b), whose code is the distribution benchhand-dynamics-mujoco
+# (providers/dynamics-mujoco). Discovery reads this file as package data; the host builds the environment from
+# requirements.txt beside it, which `providers/dynamics-mujoco/lock.py` writes, only when a build sends a motion case.
+# Its pins of benchhand's own three distributions carry the empty file's sha256 until a release stamps each wheel's
+# (tools/release/release_gate/dist.py); from a source checkout the host builds those three wheels itself.
+name = "dynamics-mujoco"
+version = "1.0.0"
+summary = "Runs a motion case's hold with MuJoCo 4.2.0 (mujoco-core, Apache-2.0): each held joint's drift."
+kinds = ["dynamics"]
+command = ["python", "-m", "benchhand_dynamics_mujoco"]
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "dynamics"
+id = "hold"
+
+[environment]
+kind = "uv"
+requires-python = ">=3.12"
+dependencies = ["benchhand-dynamics-mujoco"]
+
+[environment.lock]
+path = "requirements.txt"
+sha256 = "538df247500ee31f1be7c1524d878422e4a77b2280481a0aaac36429b24fc489"
+
+[needs]
+freecad = false
+chromium = false
+network = false
