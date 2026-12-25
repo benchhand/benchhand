@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        Adds `InstallResult.skill`, present for `claude-code` only: the bootstrap skill `benchhand install` writes beside the registration, at `<project>/.claude/skills/benchhand/SKILL.md` or, with the user scope, in the user's `skills` folder of Claude Code's configuration directory. Its `file` names the path and its `change` says what the write does or would do. An older client that ignores the field still reads every other field as before. Migration note: none, because the field is optional and additive.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `harness/install.schema.json` (version `0.1.0`) is provisional and new. Its root, `InstallInput`, holds the arguments of `harness.install`, the admin tool that `benchhand install --harness X [--user|--project DIR]` runs (spec 009, FR-003; spec 41, FR-003; bead `bhn-dvcjf.9`), and its payload is `InstallResult`. 0.3.0 registers `claude-code` and `claude-desktop`. The tool merges one `benchhand` server entry into the host's own JSON configuration, keeps every other server and key, and writes through a temporary file and a rename. It refuses a configuration that is a link, or that it can't parse or keep exactly, and writes nothing; a `benchhand` entry that chose a remote transport is made a command, and `removed_keys` names what was removed. A second run changes nothing, and `dry_run` reports the change without writing it. Migration note: none, because the contract is new.
@@ -46,7 +52,7 @@ const harnessInstallTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the project the command names, whose folder the registration starts the server in with --project. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts */
 @summary("benchhand install arguments, provisional")
 @id("https://benchhand.dev/contracts/harness/install.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", harnessInstallTool)
 @extension("x-tool-payload", InstallResult)
@@ -82,6 +88,17 @@ model InstallResult {
   /** The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed */
   @minItems(1)
   removed_keys?: string[];
+
+  /** The bootstrap skill written beside the registration. Absent for claude-desktop, which gets no skill */
+  skill?: InstalledSkill;
+}
+
+/** The bootstrap skill of a claude-code install (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone */
+model InstalledSkill {
+  @minLength(1)
+  file: string;
+
+  change: Change;
 }
 
 /** What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder */

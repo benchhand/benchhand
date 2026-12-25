@@ -25,3 +25,9 @@ path = "packages/benchhand-core/tests/guide/test_guide_units.py"
 disposition = "port"
 bead = "M1.6"
 reason = "a unit narrowing the guide to the engine's items stays under O3 (c): port part_unit_narrows, an unknown or ambiguous unit refused, an unrelated global blocker excluded and a shared gate listed"
+
+[[module]]
+path = "packages/benchhand-core/tests/guide/test_bootstrap_text.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the bootstrap skill and server instructions stay (spec 008 B9); the test reads the skill's front matter with PyYAML (:37), so M5.7g chooses the reader and the cases carry over unchanged"

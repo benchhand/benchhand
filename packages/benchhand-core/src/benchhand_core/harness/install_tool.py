@@ -12,7 +12,9 @@ validated before the file is written, so nothing can fail once it is: an entry i
 or reports the change under ``dry_run``, is ``ok`` with the change; one that finds nothing to change is ``ok`` with
 ``unchanged``. A refusal is a ``refused`` envelope with its finding, and writes nothing: a project registration with
 no project, no program to register, a host file with no folder, or a file that is a link or can't be read, parsed,
-kept exactly or written."""
+kept exactly or written. For Claude Code the bootstrap skill (``harness.skill``) is planned with the registration
+and written after it; a skill that refuses once the registration is written says that the registration stays, and
+the skill write's warnings, such as a slot that kept an editor's save, go on the ``ok`` envelope."""
 
 from __future__ import annotations
 
@@ -22,6 +24,8 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.harness.install_schema import (
+    Harness,
+    InstalledSkill,
     InstallInput,
     InstallResult,
     Registration,
@@ -30,6 +34,7 @@ from benchhand_contracts.models.harness.install_schema import (
 from pydantic import ValidationError
 
 from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.guide.bootstrap import render_skill
 from benchhand_core.harness.hosts import (
     HostPlaces,
     benchhand_executable,
@@ -37,8 +42,10 @@ from benchhand_core.harness.hosts import (
     desired_entry,
     entry_command,
     file_label,
+    skill_file,
 )
 from benchhand_core.harness.install import Merge, Refused, plan_install, publish, refusal
+from benchhand_core.harness.skill import SkillPlan, plan_skill, publish_skill
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.middleware.build import RunInputs
 
@@ -48,6 +55,12 @@ _TOOL = "harness.install"
 _NO_PROJECT = "harness.no_project"
 _NO_PROGRAM = "harness.executable_missing"
 _NO_FOLDER = "harness.no_config_folder"
+
+_NO_FOLDER_MESSAGE = (
+    "The host's configuration file has no folder to lie in: the home folder is unknown, or "
+    "CLAUDE_CONFIG_DIR isn't an absolute path."
+)
+_NO_FOLDER_FIX = "Set HOME, or CLAUDE_CONFIG_DIR to an absolute path, then run benchhand install again."
 
 Executable = Callable[[], Path | None]
 """How the body finds the installed program: ``benchhand_executable``, or a test's stand-in."""
@@ -61,7 +74,7 @@ def harness_install_body(inputs: RunInputs, executable: Executable = benchhand_e
         if not isinstance(arguments, InstallInput):
             raise TypeError("harness.install runs only on its validated arguments")
         try:
-            return _ok(_install(inputs, call, arguments, executable))
+            return _ok(*_install(inputs, call, arguments, executable))
         except Refused as refused:
             return _refused(refused.finding)
 
@@ -70,7 +83,7 @@ def harness_install_body(inputs: RunInputs, executable: Executable = benchhand_e
 
 def _install(
     inputs: RunInputs, call: CallState, arguments: InstallInput, executable: Executable
-) -> InstallResult:
+) -> tuple[InstallResult, tuple[Finding, ...]]:
     project = call.context.project_root if arguments.scope is Scope.project else None
     if arguments.scope is Scope.project and project is None:
         raise refusal(
@@ -93,16 +106,43 @@ def _install(
         raise refusal(
             _NO_FOLDER,
             arguments.harness.value,
-            "The host's configuration file has no folder to lie in: the home folder is unknown, or "
-            "CLAUDE_CONFIG_DIR isn't an absolute path.",
-            "Set HOME, or CLAUDE_CONFIG_DIR to an absolute path, then run benchhand install again.",
+            _NO_FOLDER_MESSAGE,
+            _NO_FOLDER_FIX,
         )
     label = file_label(file, inputs.home)
     plan = plan_install(file, label, desired_entry(program, project))
-    result = _result(arguments, label, plan.merge)
-    if not arguments.dry_run:
-        publish(plan)
-    return result
+    skill = _skill_plan(arguments, places)
+    result = _result(arguments, label, plan.merge, skill)
+    if arguments.dry_run:
+        return result, ()
+    publish(plan)
+    return result, () if skill is None else _publish_skill(skill, label if plan.data is not None else None)
+
+
+def _publish_skill(skill: SkillPlan, registered: str | None) -> tuple[Finding, ...]:
+    """``publish_skill``, once the registration is in place. A refusal after the install wrote the registration
+    file ``registered`` says so, since that file stays written."""
+    try:
+        return publish_skill(skill)
+    except Refused as refused:
+        if registered is None:
+            raise
+        finding = refused.finding
+        message = f"{finding.message} {registered} was written already, and stays."
+        raise Refused(finding.model_copy(update={"message": message})) from refused
+
+
+def _skill_plan(arguments: InstallInput, places: HostPlaces) -> SkillPlan | None:
+    """The bootstrap skill's plan for a Claude Code install, or None for a host that gets no skill. Planned before
+    anything is written, so a skill file that can't be used refuses the whole install."""
+    if arguments.harness is not Harness.claude_code:
+        return None
+    file = skill_file(arguments.harness, arguments.scope, places)
+    if file is None:
+        raise refusal(_NO_FOLDER, "SKILL.md", _NO_FOLDER_MESSAGE, _NO_FOLDER_FIX)
+    # A project install writes only in the project; a user install only in the user's skills folder.
+    root = places.project_root if arguments.scope is Scope.project else None
+    return plan_skill(file, file_label(file, places.home), render_skill(), root or file.parent.parent)
 
 
 def _registration(entry: object) -> Registration | None:
@@ -117,7 +157,7 @@ def _registration(entry: object) -> Registration | None:
         return None
 
 
-def _result(arguments: InstallInput, label: str, merge: Merge) -> InstallResult:
+def _result(arguments: InstallInput, label: str, merge: Merge, skill: SkillPlan | None) -> InstallResult:
     after = merge.document["mcpServers"]["benchhand"]
     registration = _registration(after)
     assert registration is not None  # the merge sets a command and its arguments
@@ -130,13 +170,16 @@ def _result(arguments: InstallInput, label: str, merge: Merge) -> InstallResult:
         registration=registration,
         previous=previous,
         removed_keys=list(merge.removed) or None,
+        skill=None if skill is None else InstalledSkill(file=skill.label, change=skill.change),
     )
 
 
-def _ok(result: InstallResult) -> Envelope:
+def _ok(result: InstallResult, warnings: tuple[Finding, ...]) -> Envelope:
     return build(
         ResultParts(
-            status=EnvelopeStatus.ok, payload=result.model_dump(mode="json", by_alias=True, exclude_none=True)
+            status=EnvelopeStatus.ok,
+            findings=warnings,
+            payload=result.model_dump(mode="json", by_alias=True, exclude_none=True),
         )
     )
 

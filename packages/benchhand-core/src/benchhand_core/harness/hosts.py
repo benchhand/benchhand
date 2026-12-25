@@ -51,6 +51,7 @@ __all__ = [
     "desired_entry",
     "entry_command",
     "remote_keys",
+    "skill_file",
     "user_file",
 ]
 
@@ -62,6 +63,10 @@ USER_FILE = ".claude.json"
 DESKTOP_FILE = "claude_desktop_config.json"
 CONFIG_DIR_VARIABLE = "CLAUDE_CONFIG_DIR"
 """The variable that moves Claude Code's configuration directory, ``.claude.json`` with it (module docstring)."""
+CONFIG_DIR_NAME = ".claude"
+SKILL_PATH = ("skills", "benchhand", "SKILL.md")
+"""Where Claude Code finds a skill, below its ``.claude`` folder (https://code.claude.com/docs/en/skills): the
+project's ``.claude/skills/<name>/SKILL.md``, and the user's ``~/.claude/skills/<name>/SKILL.md``."""
 STDIO = "stdio"
 REMOTE_KEYS = ("type", "url", "headers", "headersHelper", "oauth")
 """The keys of a Claude Code entry that choose or configure a remote transport. An entry with any of them, other
@@ -141,6 +146,26 @@ def user_file(places: HostPlaces) -> Path | None:
         folder = Path(moved)
         return folder / USER_FILE if folder.is_absolute() else None
     return None if places.home is None else places.home / USER_FILE
+
+
+def skill_file(harness: Harness, scope: Scope, places: HostPlaces) -> Path | None:
+    """The bootstrap skill's file for ``harness`` and ``scope``, or None for a host that gets no skill (Claude
+    Desktop) or when its folder is unknown: no project for a project install, no home, or a relative
+    ``CLAUDE_CONFIG_DIR``. The user's folder is ``skills`` in ``CLAUDE_CONFIG_DIR`` when that is set, else in
+    ``~/.claude`` (module docstring)."""
+    if harness is not Harness.claude_code:
+        return None
+    if scope is Scope.project:
+        return (
+            None
+            if places.project_root is None
+            else places.project_root.joinpath(CONFIG_DIR_NAME, *SKILL_PATH)
+        )
+    moved = places.environ.get(CONFIG_DIR_VARIABLE)
+    if moved:
+        folder = Path(moved)
+        return folder.joinpath(*SKILL_PATH) if folder.is_absolute() else None
+    return None if places.home is None else places.home.joinpath(CONFIG_DIR_NAME, *SKILL_PATH)
 
 
 def file_label(path: Path, home: Path | None) -> str:

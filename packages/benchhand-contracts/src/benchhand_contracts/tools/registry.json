@@ -430,11 +430,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/harness/install.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/harness/install.schema.json#/$defs/InstallResult",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "harness.install.input.schema.json",
       "output_schema": "harness.install.output.schema.json"
