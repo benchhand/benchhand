@@ -10,7 +10,7 @@ bhn-gp6tx.9) [FI-6, FI-7, C-40].
   when step 8 records its ``disposition``, and deleted by matching delete at step 9. Besides the save's refs it holds
   the facts of its reply that no later read can rebuild (its findings, save checks, suggestion and whether
   ``[git] branch`` is ``never``), so the result is the reply the save gave whichever process writes it.
-- **The result**, ``store/save-result``: the blob ``<P>/results/<wt>/<op_id>`` names, created only.
+- **The result**, ``store/save-result``: the blob ``<P>/results/by-id/<wtid>/<op_id>`` names, created only.
 - **Writes are bounded as reads are.** The writer refuses a record past :data:`RECORD_CAP`, the record step 8
   rewrites with its ``disposition`` too, and a record whose result would be past :data:`RESULT_CAP`, with
   :class:`RecordTooLarge`, before any ref names it, so a save never publishes a version its own settlement can't

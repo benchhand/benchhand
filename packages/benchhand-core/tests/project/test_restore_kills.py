@@ -26,7 +26,7 @@ from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
 from git_support import git, snapshot
 
-from .plan_support import Child, codes, editor_save, head, intent_exists, site_at
+from .plan_support import Child, as_rc8, codes, editor_save, head, intent_exists, site_at
 from .restore_support import (
     EA,
     EB,
@@ -118,6 +118,46 @@ def test_c18_killed_after_the_result_abort_is_refused_resume_finishes_and_a_retr
 
     assert (retried.to, files(project.folder), head(project.folder)) == (project.t, _TARGET, project.t)
     assert checkout(project.world.root) == before
+
+
+def test_c18_killed_by_rc8_after_the_result_abort_after_the_upgrade_is_refused_and_resume_finishes(
+    project: Restorable,
+) -> None:
+    """rc.8 kept the result under the main worktree's name, ``main``: after the upgrade the replay still finds it,
+    so ``--abort`` is ``write.result_recorded`` and touches nothing, and ``--resume`` finishes the restore."""
+    op_id = killed_at(project, "result.created")
+    as_rc8(project.folder, op_id)
+    unchanged = snapshot(project.world.root)
+
+    refused = replay(site_at(project.folder), ABORT)
+    assert codes(refused) == [("write.result_recorded", None)]
+    assert snapshot(project.world.root) == unchanged
+
+    _finished(replay(site_at(project.folder), RESUME))
+    retried = _finished(project.restore(op_id))
+    assert (retried.to, files(project.folder), head(project.folder)) == (project.t, _TARGET, project.t)
+
+
+def test_killed_by_rc8_after_the_result_beside_a_linked_worktree_main_the_replay_credits_its_own_plans_reply(
+    project: Restorable,
+) -> None:
+    """rc.8 kept the results of the main worktree and of a linked worktree called ``main`` under one name; the
+    plan id the result records shows it is the interrupted plan's, so ``--abort`` is still refused and ``--resume``
+    finishes. A retry, which names no plan, is ``write.result_owner_unknown`` and moves nothing."""
+    op_id = killed_at(project, "result.created")
+    root = project.world.root
+    git(root, "worktree", "add", "-q", "--detach", str(root.parent / "linked" / "main"))
+    as_rc8(project.folder, op_id)
+    unchanged = snapshot(root)
+
+    refused = replay(site_at(project.folder), ABORT)
+    assert codes(refused) == [("write.result_recorded", None)]
+    assert snapshot(root) == unchanged
+
+    _finished(replay(site_at(project.folder), RESUME))
+    retried = project.restore(op_id)
+    assert isinstance(retried, Finding) and retried.code == "write.result_owner_unknown", retried
+    assert (files(project.folder), head(project.folder)) == (_TARGET, project.t)
 
 
 def test_c18_killed_after_the_result_a_retry_before_the_replay_is_interrupted_and_moves_nothing(

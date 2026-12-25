@@ -29,7 +29,7 @@ from benchhand_contracts.models.store.intent_schema import PlanKind
 from benchhand_core.project.open import Opened, inspect_project, open_project
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, begin_plan
-from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.plan_records import PlanSite, result_ref
 from benchhand_core.project.refs import WorktreeState, create_ref
 from benchhand_core.project.slots import Slot, plan_ids, read_slots
 from benchhand_core.project.store import Store, find_store, new_ulid
@@ -63,6 +63,21 @@ def site_at(folder: Path) -> PlanSite:
     return PlanSite(
         store, WorktreeState(opened.project_id, opened.worktree_id), opened.folder, opened.project_path
     )
+
+
+def as_rc8(folder: Path, op_id: str) -> str:
+    """Move the result of ``op_id`` that the worktree of ``folder`` stored to the name the rc.8 tag gave it,
+    ``<P>/results/<name>/<op_id>``: ``<name>`` is ``main`` for the main worktree and git's folder name of a linked
+    one. The store is then as rc.8 left it, upgraded in place. Gives the name."""
+    site = site_at(folder)
+    references = site.store.repo.references
+    stored = references[result_ref(site, op_id)]
+    store = site.store
+    name = "main" if store.git_dir == store.common_dir else store.git_dir.name
+    legacy = f"refs/benchhand/{site.project_id}/results/{name}/{op_id}"
+    references.create(legacy, stored.target)
+    stored.delete()
+    return legacy
 
 
 def _commit(repo: pygit2.Repository, files: dict[str, bytes]) -> pygit2.Oid:

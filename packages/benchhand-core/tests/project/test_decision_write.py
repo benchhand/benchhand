@@ -13,19 +13,32 @@ from __future__ import annotations
 
 import errno
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.middleware import ProjectSession, ServerSession
 from benchhand_core.project import decision_rename, plan
 from benchhand_core.project.decisions import decision_digest
 from benchhand_core.project.load import parse_decision
 from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.ulid import new_ulid
-from git_support import plain_git
+from git_support import git, plain_git
 from git_support import refs as listed_refs
 
-from .decision_support import Inputs, Project, codes, files_of, open_project, server, sha256, unchanged
+from .decision_support import (
+    Inputs,
+    Project,
+    SessionSlot,
+    codes,
+    files_of,
+    open_project,
+    server,
+    sha256,
+    unchanged,
+)
+from .plan_support import as_rc8, site_at
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
@@ -46,6 +59,33 @@ def project(run: tuple[Inputs, Any], tmp_path: Path) -> Project:
 
 def _three(project: Project) -> list[dict[str, Any]]:
     return [project.create(title) for title in ("Print in PETG", "Use M3 screws", "Press-fit pivot pins")]
+
+
+@dataclass(frozen=True)
+class _Worktrees:
+    """The sessions of the project in its main worktree and in a linked one, each bound to its own folder."""
+
+    slot: SessionSlot
+    sessions: dict[Path, ProjectSession]
+
+    def write(self, project: Project, op_id: str, title: str) -> dict[str, Any]:
+        self.slot.current = self.sessions[project.folder]
+        return project.write(op_id, title=title)
+
+
+def _linked(run: tuple[Inputs, Any], project: Project, name: str) -> tuple[Project, _Worktrees]:
+    """The project committed, and opened in a linked worktree of its repository whose folder is ``name``."""
+    inputs, chain = run
+    git(project.folder, "add", "-A")
+    git(project.folder, "commit", "-q", "-m", "project")
+    folder = project.folder.parent / "linked" / name
+    git(project.folder, "worktree", "add", "-q", "--detach", str(folder))
+    main = inputs.session.current
+    inputs.session.current = ServerSession()
+    linked = Project(chain, inputs.session, folder)
+    opened = linked.call("project.open", {"folder": str(folder)})
+    assert opened["status"] == "ok", opened
+    return linked, _Worktrees(inputs.session, {project.folder: main, folder: inputs.session.current})
 
 
 def _hand_written(project: Project, name: str, front: str, body: str = "Why.\n") -> Path:
@@ -108,6 +148,62 @@ def test_a_retry_with_the_same_op_id_returns_the_first_reply_and_takes_no_second
     assert first["payload"]["decision"] == "DR-004"
     assert again["payload"] == first["payload"]
     assert [name for name in project.decisions() if name.startswith("DR-005")] == []
+
+
+def test_a_retry_after_an_upgrade_from_rc8_returns_the_reply_rc8_stored_and_takes_no_second_number(
+    project: Project,
+) -> None:
+    """rc.8 kept the reply under the main worktree's name, ``main``: the retry after the upgrade still finds it."""
+    op_id = new_ulid()
+    first = project.write(op_id, title="Hinge pin")
+    as_rc8(project.folder, op_id)
+
+    again = project.write(op_id, title="Hinge pin")
+
+    assert first["payload"]["decision"] == "DR-001"
+    assert again["payload"] == first["payload"]
+    assert project.decisions() == ["DR-001-hinge-pin.md"]
+
+
+def test_after_an_upgrade_a_linked_worktree_rc8_named_after_the_main_worktrees_id_never_answers_its_retry(
+    run: tuple[Inputs, Any], project: Project
+) -> None:
+    """rc.8 kept the linked worktree's reply under its folder name, here the main worktree's id, which never reads
+    as the main worktree's results: the main worktree's retry gets its own reply, and the linked one's its own."""
+    worktree_id = site_at(project.folder).state.worktree_id
+    linked, worktrees = _linked(run, project, worktree_id)
+    op_id = new_ulid()
+    first = worktrees.write(project, op_id, "Hinge pin")
+    as_rc8(project.folder, op_id)
+    other = worktrees.write(linked, op_id, "Pins with a shoulder")
+    assert as_rc8(linked.folder, op_id).endswith(f"/results/{worktree_id}/{op_id}")
+
+    again = worktrees.write(project, op_id, "Hinge pin")
+    linked_again = worktrees.write(linked, op_id, "Pins with a shoulder")
+
+    assert (first["status"], other["status"]) == ("ok", "ok")
+    assert first["payload"]["path"] != other["payload"]["path"]
+    assert (again["payload"], linked_again["payload"]) == (first["payload"], other["payload"])
+
+
+def test_after_an_upgrade_a_reply_rc8_kept_under_main_beside_a_linked_worktree_main_is_refused_in_both(
+    run: tuple[Inputs, Any], project: Project
+) -> None:
+    """rc.8 kept the replies of the main worktree and of a linked worktree called ``main`` under one name, so
+    nothing shows whose a reply there is: a retry of its ``op_id`` in either is ``write.result_owner_unknown``, and
+    neither writes a decision."""
+    linked, worktrees = _linked(run, project, "main")
+    op_id = new_ulid()
+    first = worktrees.write(project, op_id, "Hinge pin")
+    as_rc8(project.folder, op_id)
+
+    refused = [worktrees.write(folder, op_id, "Hinge pin") for folder in (project, linked)]
+
+    assert first["payload"]["decision"] == "DR-001"
+    assert [(reply["status"], codes(reply)) for reply in refused] == [
+        ("refused", ["write.result_owner_unknown"])
+    ] * 2
+    assert (project.decisions(), linked.decisions()) == (["DR-001-hinge-pin.md"], [])
 
 
 def test_a_title_with_no_ascii_letter_or_digit_is_refused(project: Project) -> None:

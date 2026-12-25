@@ -26,7 +26,7 @@ Every write runs under the project's store lock, in this order:
 4. **Approve** writes the status the user chose and ``[approval] {by, channel, quote, at, status,
    decision_sha256}``, when ``decision_sha256`` is the digest of the decision as it reads now; otherwise
    ``decision.stale``. It is a one-path write whose start is the sha256 of the bytes it hashed.
-5. Each ends by creating the result ``<P>/results/<wt>/<op_id>`` with the reply, after the pause point
+5. Each ends by creating the result ``<P>/results/by-id/<wtid>/<op_id>`` with the reply, after the pause point
    ``decision.installed``. The reply goes into the write's ``plan.json`` before the install. A kill between the
    install and the result leaves that ``plan.json``; the next open, or the next decision write in any session,
    runs :func:`decision_recovery` on it, which stores the reply the plan holds when the plan's own records show the
@@ -538,7 +538,7 @@ def _recover_installed(site: PlanSite, plan_id: str, plan: OnePathPlan) -> Findi
     """:func:`decision_recovery`'s step for a plan whose install happened: the reply its ``plan.json`` holds."""
     if plan.reply is None:
         return None
-    if (stored := _synced_result(site, plan.op_id)) is not False:
+    if (stored := _synced_result(site, plan.op_id, plan_id)) is not False:
         return None if stored is True else stored
     pause("decision.recovering")
     return store_reply(site, plan.op_id, plan_id, plan.reply)
@@ -550,7 +550,7 @@ def _recover_undetermined(
     """:func:`decision_recovery`'s step for a plan whose install can't be told: an ``UndeterminedReply``."""
     if plan.reply is None:
         return None
-    if (stored := _synced_result(site, plan.op_id)) is not False:
+    if (stored := _synced_result(site, plan.op_id, plan_id)) is not False:
         return None if stored is True else stored
     reply: UndeterminedReply | UndeterminedExplorationReply
     if isinstance(plan.reply, ExplorationReply):
@@ -565,11 +565,12 @@ def _recover_undetermined(
     return written if isinstance(written, Finding) else None
 
 
-def _synced_result(site: PlanSite, op_id: str) -> Finding | bool:
-    """Whether ``op_id``'s result is stored, its refusal when it can't be read. A stored one has its B2 run again
+def _synced_result(site: PlanSite, op_id: str, plan_id: str) -> Finding | bool:
+    """Whether ``op_id``'s result is stored, its refusal when it can't be read; one rc.8 stored where nothing else
+    shows whose it is counts when it records ``plan_id``, the recovered plan's. A stored one has its B2 run again
     first, since the write that created it may have failed its own: a failed sync raises ``RefSyncError``, and the
     plan stays for the next recovery, as a write plan's replay keeps its intent (ADR-0032, decision 23)."""
-    stored = read_result(site, op_id)
+    stored = read_result(site, op_id, plan_id)
     if isinstance(stored, Finding):
         return stored
     if stored is None:

@@ -178,7 +178,7 @@ def test_a_record_nested_too_deeply_to_parse_is_record_invalid_and_nothing_moves
 
 def test_a_linked_worktree_named_main_keeps_its_own_results_bucket(tmp_path: Path) -> None:
     """The primary worktree and a linked one whose folder is ``main`` store the same ``op_id`` apart: each result
-    sits under its worktree's id, and each worktree reads back its own reply."""
+    sits under ``by-id/`` and its worktree's id, and each worktree reads back its own reply."""
     primary = repository(tmp_path / "project")
     opened = open_project(primary, init=True)
     assert isinstance(opened, Opened), opened
@@ -204,8 +204,8 @@ def test_a_linked_worktree_named_main_keeps_its_own_results_bucket(tmp_path: Pat
 
     refs = [result_ref(site, op_id) for site in sites]
     assert refs == [
-        f"refs/benchhand/{opened.project_id}/results/{opened.worktree_id}/{op_id}",
-        f"refs/benchhand/{opened.project_id}/results/{other.worktree_id}/{op_id}",
+        f"refs/benchhand/{opened.project_id}/results/by-id/{opened.worktree_id}/{op_id}",
+        f"refs/benchhand/{opened.project_id}/results/by-id/{other.worktree_id}/{op_id}",
     ]
     assert opened.worktree_id != other.worktree_id
     read = [read_result(site, op_id) for site in sites]
