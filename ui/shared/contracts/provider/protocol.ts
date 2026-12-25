@@ -509,6 +509,13 @@ export type CadAppMatrix4 = [
  */
 export type CadAppBounds = [number, number, number, number, number, number];
 /**
+ * What a joint's reference names, as the readback reads it: the Label of the reference's object, the App::Link of the first occurrence of the joint's instance path, then the Label of each object its subname names, in order: the Assembly of each subassembly that no occurrence places and the link of each later occurrence of the path. A reference to an occurrence of the top is its link's Label alone. At most 257 occurrences of a path, with the nesting ceiling of 256, and the 1,000 subassemblies between them
+ *
+ * @minItems 1
+ * @maxItems 1257
+ */
+export type CadAppDocumentReference = [CadAppObjectLabel, ...CadAppObjectLabel[]];
+/**
  * The Placement of an App::Link, an Assembly, an App::Part or a Part::Feature, as a matrix in its parent's frame: the document's own, so a shifted Assembly, or a solid moved inside its App::Part, reads as shifted
  *
  * @minItems 16
@@ -539,6 +546,68 @@ export type CadAppMatrix41 = [
  * @maxItems 6
  */
 export type CadAppBounds1 = [number, number, number, number, number, number];
+/**
+ * What the joint's first reference names: the joint's `parent` instance. Omitted when a subname of the reference names an element or an object the document lacks, or when its subnames differ
+ *
+ * @minItems 1
+ * @maxItems 1257
+ */
+export type CadAppDocumentReference1 = [CadAppObjectLabel, ...CadAppObjectLabel[]];
+/**
+ * What the joint's second reference names: the joint's `child` instance, omitted as `Reference1` is
+ *
+ * @minItems 1
+ * @maxItems 1257
+ */
+export type CadAppDocumentReference2 = [CadAppObjectLabel, ...CadAppObjectLabel[]];
+/**
+ * The joint's first coordinate system in world coordinates, as a 4×4 row-major matrix in mm: its `Placement1`, which FreeCAD holds in the frame of `Reference1`'s object, composed with that object's global placement, as FreeCAD's Assembly composes it. The joint turns about, or slides along, its +Z. Omitted when the reference names no object
+ *
+ * @minItems 16
+ * @maxItems 16
+ */
+export type CadAppMatrix42 = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number
+];
+/**
+ * The joint's second coordinate system in world coordinates, from `Placement2` and `Reference2`, as `Frame1` is
+ *
+ * @minItems 16
+ * @maxItems 16
+ */
+export type CadAppMatrix43 = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number
+];
 /**
  * A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
  */
@@ -4661,7 +4730,8 @@ export interface CadAppDocumentExportInput {
  * The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
  * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
  * Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the
- * solid of a part with a material has `Material`.
+ * solid of a part with a material has `Material`. A joint of the `Joints` group has `JointType`, its references, its
+ * frames and its eight limit properties, and a grounded joint has `ObjectToGround`.
  */
 export interface CadAppDocumentProperties {
   /**
@@ -4669,7 +4739,7 @@ export interface CadAppDocumentProperties {
    */
   Visibility: boolean;
   /**
-   * An App::Link's linked object: its Label
+   * An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit, and so does a subassembly's id (64), a space and its title (200), which is 265
    */
   LinkedObject?: string;
   Placement?: CadAppMatrix41;
@@ -4679,6 +4749,75 @@ export interface CadAppDocumentProperties {
   ShapeType?: "Null" | "Compound" | "CompSolid" | "Solid" | "Shell" | "Face" | "Wire" | "Edge" | "Vertex";
   BoundBox?: CadAppBounds1;
   Material?: CadAppDocumentMaterial2;
+  /**
+   * A joint's type, as FreeCAD 1.1's Assembly names it: the record's `revolute` is `Revolute`, `prismatic` is `Slider` and `fixed` is `Fixed` (design-v8.7 §22, M4.19). Only a joint of the `Joints` group has it, and so the joint's references, frames and limits below
+   */
+  JointType?:
+    | "Fixed"
+    | "Revolute"
+    | "Cylindrical"
+    | "Slider"
+    | "Ball"
+    | "Distance"
+    | "Parallel"
+    | "Perpendicular"
+    | "Angle"
+    | "RackPinion"
+    | "Screw"
+    | "Gears"
+    | "Belt";
+  Reference1?: CadAppDocumentReference1;
+  Reference2?: CadAppDocumentReference2;
+  Frame1?: CadAppMatrix42;
+  Frame2?: CadAppMatrix43;
+  /**
+   * Whether the joint is suppressed. A suppressed joint constrains nothing though it keeps every other value, so the document's joints are all `false`
+   */
+  Suppressed?: boolean;
+  /**
+   * Whether the joint's first coordinate system is detached, so FreeCAD never recomputes `Placement1` from the reference's geometry. The document's joints are all `true`
+   */
+  Detach1?: boolean;
+  /**
+   * Whether the joint's second coordinate system is detached, as `Detach1` is for the first
+   */
+  Detach2?: boolean;
+  /**
+   * Whether the joint's lower angle limit is enabled
+   */
+  EnableAngleMin?: boolean;
+  /**
+   * Whether the joint's upper angle limit is enabled
+   */
+  EnableAngleMax?: boolean;
+  /**
+   * Whether the joint's lower length limit is enabled
+   */
+  EnableLengthMin?: boolean;
+  /**
+   * Whether the joint's upper length limit is enabled
+   */
+  EnableLengthMax?: boolean;
+  /**
+   * The joint's lower angle limit, in degrees from the pose the document is built in
+   */
+  AngleMin?: number;
+  /**
+   * The joint's upper angle limit, in degrees from the pose the document is built in
+   */
+  AngleMax?: number;
+  /**
+   * The joint's lower length limit, in mm from the pose the document is built in
+   */
+  LengthMin?: number;
+  /**
+   * The joint's upper length limit, in mm from the pose the document is built in
+   */
+  LengthMax?: number;
+  /**
+   * An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit, and so does a subassembly's id (64), a space and its title (200), which is 265
+   */
+  ObjectToGround?: string;
 }
 /**
  * A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own

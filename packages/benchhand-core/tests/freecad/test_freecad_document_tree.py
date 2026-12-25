@@ -84,9 +84,19 @@ def rows() -> list[tuple[str, str, str | None]]:
     return [(each["label"], each["typeId"], each["parent"]) for each in tree["objects"]]
 
 
-def test_the_tree_holds_the_assembly_the_parts_the_subassemblies_and_a_link_per_occurrence() -> None:
+def test_the_tree_holds_the_assembly_the_parts_the_subassemblies_a_link_per_occurrence_and_the_joints() -> (
+    None
+):
+    """With no joint, every occurrence has a grounded joint (M4.19)."""
     assert rows() == [
         ("Assembly", "Assembly::AssemblyObject", None),
+        ("Grounded arm", "App::FeaturePython", "Joints"),
+        ("Grounded base", "App::FeaturePython", "Joints"),
+        ("Grounded cap", "App::FeaturePython", "Joints"),
+        ("Grounded elbow", "App::FeaturePython", "Joints"),
+        ("Grounded head", "App::FeaturePython", "Joints"),
+        ("Grounded rail", "App::FeaturePython", "Joints"),
+        ("Joints", "Assembly::JointGroup", "Assembly"),
         ("LMP-0001 Base plate and pivot boss", "App::Part", None),
         ("LMP-0001 solid", "Part::Feature", "LMP-0001 Base plate and pivot boss"),
         ("LMP-0004 Lamp head", "App::Part", None),

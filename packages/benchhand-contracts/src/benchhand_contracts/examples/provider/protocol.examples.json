@@ -15828,6 +15828,68 @@
             ],
             "ShapeType": "Solid"
           }
+        },
+        {
+          "label": "j-003 revolute",
+          "typeId": "App::FeaturePython",
+          "parent": "Joints",
+          "properties": {
+            "Visibility": true,
+            "JointType": "Revolute",
+            "Reference1": [
+              "upper-link"
+            ],
+            "Reference2": [
+              "head"
+            ],
+            "Frame1": [
+              1,
+              0,
+              0,
+              360,
+              0,
+              0,
+              1,
+              0,
+              0,
+              -1,
+              0,
+              40,
+              0,
+              0,
+              0,
+              1
+            ],
+            "Frame2": [
+              1,
+              0,
+              0,
+              360,
+              0,
+              0,
+              1,
+              0,
+              0,
+              -1,
+              0,
+              40,
+              0,
+              0,
+              0,
+              1
+            ],
+            "Suppressed": false,
+            "Detach1": true,
+            "Detach2": true,
+            "EnableAngleMin": true,
+            "EnableAngleMax": true,
+            "EnableLengthMin": false,
+            "EnableLengthMax": false,
+            "AngleMin": -45,
+            "AngleMax": 45,
+            "LengthMin": 0,
+            "LengthMax": 0
+          }
         }
       ],
       "invalid": [
@@ -15924,6 +15986,207 @@
                 1
               ],
               "ShapeType": "Solid"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/label",
+          "instance": {
+            "typeId": "App::FeaturePython",
+            "parent": "Joints",
+            "properties": {
+              "Visibility": true,
+              "JointType": "Revolute",
+              "Reference1": [
+                "upper-link"
+              ],
+              "Reference2": [
+                "head"
+              ],
+              "Frame1": [
+                1,
+                0,
+                0,
+                360,
+                0,
+                0,
+                1,
+                0,
+                0,
+                -1,
+                0,
+                40,
+                0,
+                0,
+                0,
+                1
+              ],
+              "Frame2": [
+                1,
+                0,
+                0,
+                360,
+                0,
+                0,
+                1,
+                0,
+                0,
+                -1,
+                0,
+                40,
+                0,
+                0,
+                0,
+                1
+              ],
+              "Suppressed": false,
+              "Detach1": true,
+              "Detach2": true,
+              "EnableAngleMin": true,
+              "EnableAngleMax": true,
+              "EnableLengthMin": false,
+              "EnableLengthMax": false,
+              "AngleMin": -45,
+              "AngleMax": 45,
+              "LengthMin": 0,
+              "LengthMax": 0
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "label": "j-003 revolute",
+            "typeId": "App::FeaturePython",
+            "parent": "Joints",
+            "properties": {
+              "Visibility": true,
+              "JointType": "Revolute",
+              "Reference1": [
+                "upper-link"
+              ],
+              "Reference2": [
+                "head"
+              ],
+              "Frame1": [
+                1,
+                0,
+                0,
+                360,
+                0,
+                0,
+                1,
+                0,
+                0,
+                -1,
+                0,
+                40,
+                0,
+                0,
+                0,
+                1
+              ],
+              "Frame2": [
+                1,
+                0,
+                0,
+                360,
+                0,
+                0,
+                1,
+                0,
+                0,
+                -1,
+                0,
+                40,
+                0,
+                0,
+                0,
+                1
+              ],
+              "Suppressed": false,
+              "Detach1": true,
+              "Detach2": true,
+              "EnableAngleMin": true,
+              "EnableAngleMax": true,
+              "EnableLengthMin": false,
+              "EnableLengthMax": false,
+              "AngleMin": -45,
+              "AngleMax": 45,
+              "LengthMin": 0,
+              "LengthMax": 0
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/label",
+          "instance": {
+            "label": 12345,
+            "typeId": "App::FeaturePython",
+            "parent": "Joints",
+            "properties": {
+              "Visibility": true,
+              "JointType": "Revolute",
+              "Reference1": [
+                "upper-link"
+              ],
+              "Reference2": [
+                "head"
+              ],
+              "Frame1": [
+                1,
+                0,
+                0,
+                360,
+                0,
+                0,
+                1,
+                0,
+                0,
+                -1,
+                0,
+                40,
+                0,
+                0,
+                0,
+                1
+              ],
+              "Frame2": [
+                1,
+                0,
+                0,
+                360,
+                0,
+                0,
+                1,
+                0,
+                0,
+                -1,
+                0,
+                40,
+                0,
+                0,
+                0,
+                1
+              ],
+              "Suppressed": false,
+              "Detach1": true,
+              "Detach2": true,
+              "EnableAngleMin": true,
+              "EnableAngleMax": true,
+              "EnableLengthMin": false,
+              "EnableLengthMax": false,
+              "AngleMin": -45,
+              "AngleMax": 45,
+              "LengthMin": 0,
+              "LengthMax": 0
             }
           }
         }

@@ -33,6 +33,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelName,
 )
+from benchhand_core.freecad.document_joints import frame_matrix
 from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
@@ -44,6 +45,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.connection import HookRequest
 from benchhand_core.providers.diagnostics import host_failure
+from freecad.test_freecad_document_joints import moved_parent, turned
 from project.save_support import World, saved, world
 
 from kernel.test_build_job import LAMP_PARTS, FakeKernel, step_of
@@ -601,3 +603,82 @@ def test_a_document_reply_past_1_gib_is_refused_before_the_host_copies_a_byte(
     assert copied == []
     calls.outcome_of({"coverage": {"status": "pass"}, "artifacts": [{**document, "bytes": 1 << 30}]}, request)
     assert copied == [1]
+
+
+# ---- The joints (design-v8.7 §22; M4.19, bead bhn-hdcaj.19) ------------------------------------------------------
+
+REVOLUTE = "j-003 revolute"
+
+
+def revolute(output: dict[str, Any]) -> dict[str, Any]:
+    return next(each for each in output["objects"] if each["label"] == REVOLUTE)["properties"]
+
+
+def assert_mismatch_in_the_revolute_joint(done: BuildDone) -> None:
+    assert_failed_with_no_document(done, "build.document_mismatch")
+    (mismatch,) = [finding for finding in done.errors if finding.code == "build.document_mismatch"]
+    assert f"{REVOLUTE} differ" in mismatch.message
+
+
+@pytest.fixture(scope="module")
+def moved_lamp(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """The lamp with ``upper-link``, ``j-003``'s parent, at [10, 20, 30] turned +90° about +Z, saved."""
+    source = moved_parent(tmp_path_factory.mktemp("moved-source"))
+    found = world(tmp_path_factory.mktemp("moved"), subfolder="lamp-fdm", source=source)
+    return found, saved(found.save("the moved lamp")).version
+
+
+def test_a_document_whose_joint_frames_ignore_their_parents_placement_fails_the_build_with_no_receipt(
+    moved_lamp: tuple[World, str],
+) -> None:
+    """PR #1263 review r1 (P0): a readback of ``j-003``'s frames at the record's [360, 0, 40] about [0, 1, 0], as if
+    they were world coordinates, though its parent ``upper-link`` is moved and turned, is no document. The frames at
+    [10, 380, 70] about [-1, 0, 0] are: the control."""
+    project, version = moved_lamp
+    raw = frame_matrix([360, 0, 40], [0, 1, 0], "j-003")
+
+    def at_raw_values(output: dict[str, Any]) -> None:
+        revolute(output).update(Frame1=raw, Frame2=list(raw))
+
+    seen: list[dict[str, Any]] = []
+    faithful = built(project, version, FakeFreeCAD(change=lambda output: seen.append(revolute(output))))
+
+    assert not faithful.failed, faithful.errors
+    assert [round(seen[0]["Frame2"][index], 9) for index in (3, 7, 11, 2, 6, 10)] == [10, 380, 70, -1, 0, 0]
+    assert_mismatch_in_the_revolute_joint(built(project, version, FakeFreeCAD(change=at_raw_values)))
+
+
+def test_a_document_whose_second_joint_frame_alone_turns_about_its_axis_fails_the_build_with_no_receipt(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1263 review r1 (P1): ``j-003``'s ``Frame2`` turned 30° about its own +Z, the ±45° limits unchanged, with
+    matching artifact and readback digests, moves FreeCAD's zero of the joint. Both frames turned together don't: the
+    control."""
+    project, version, _ = lamp
+
+    def turn(*names: str) -> Callable[[dict[str, Any]], None]:
+        def change(output: dict[str, Any]) -> None:
+            joint = revolute(output)
+            for name in names:
+                joint[name] = turned(joint[name], [0.0, 1.0, 0.0], math.radians(30))
+
+        return change
+
+    assert_mismatch_in_the_revolute_joint(built(project, version, FakeFreeCAD(change=turn("Frame2"))))
+    both = built(project, version, FakeFreeCAD(change=turn("Frame1", "Frame2")))
+    assert not both.failed, both.errors
+    assert (both.job.folder / ROLE).read_bytes() == DOCUMENT
+
+
+@pytest.mark.parametrize(
+    "properties", [{"Suppressed": True}, {"Detach2": False}], ids=["suppressed", "frame-2-attached"]
+)
+def test_a_document_whose_joint_is_suppressed_or_has_an_attached_frame_fails_the_build_with_no_receipt(
+    lamp: tuple[World, str, pygit2.Oid], properties: dict[str, Any]
+) -> None:
+    """PR #1263 review r1 (P1): the joint keeps every other value, and the digests match."""
+    project, version, _ = lamp
+
+    done = built(project, version, FakeFreeCAD(change=lambda output: revolute(output).update(properties)))
+
+    assert_mismatch_in_the_revolute_joint(done)
