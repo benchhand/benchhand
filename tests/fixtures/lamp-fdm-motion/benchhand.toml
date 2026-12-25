@@ -1,0 +1,12 @@
+[project]
+title = "Lamp arm"
+units = "mm"
+
+[machines]
+fdm = "h2d"
+
+[build]
+kernel = "cadquery"
+
+[build.inputs]
+font = "assets/fonts/base-engraving.ttf"

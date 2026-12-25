@@ -25,7 +25,7 @@ of the workspace. An installed wheel's ``benchhand_core`` lives in a ``site-pack
 
 A ``uv`` provider's lock may pin benchhand's own distributions the same way, one to a line,
 ``<name>==<version> --hash=sha256:<the empty file's>``, as the built-in ``requirements.txt`` of the sheet-flatmat,
-solver-calculix and topopt-scikit providers do. Only a provider ``CHECKOUT_PROVIDERS`` names, found built-in at the
+solver-calculix, topopt-scikit and dynamics-mujoco providers do. Only a provider ``CHECKOUT_PROVIDERS`` names, found built-in at the
 manifest that entry names in the checkout, gets wheels in their place, and only for the distributions that entry
 lists: the host decides that (``providers/host.py``), and every other lock goes to the builder as it is. A copy of one
 that a user lists stays theirs.
@@ -128,8 +128,20 @@ TOPOPT_MEMBERS: Mapping[str, Path] = MappingProxyType(
 )
 """The distributions the topopt-scikit provider's built-in lock pins at the placeholder (M3.21a).
 ``providers/topopt-scikit`` is a uv project of its own, outside the root workspace, but a checkout holds it."""
+DYNAMICS_MEMBERS: Mapping[str, Path] = MappingProxyType(
+    {
+        "benchhand-contracts": Path("packages/benchhand-contracts"),
+        "benchhand-dynamics-mujoco": Path("providers/dynamics-mujoco"),
+        "benchhand-provider": Path("packages/benchhand-provider"),
+    }
+)
+"""The distributions the dynamics-mujoco provider's built-in lock pins at the placeholder (M6.9b).
+``providers/dynamics-mujoco`` is a uv project of its own, outside the root workspace, but a checkout holds it."""
 CHECKOUT_PROVIDERS: Mapping[str, CheckoutProvider] = MappingProxyType(
     {
+        "dynamics-mujoco": CheckoutProvider(
+            CORE_PACKAGE / "providers/builtin/dynamics-mujoco/benchhand-provider.toml", DYNAMICS_MEMBERS
+        ),
         "sheet-flatmat": CheckoutProvider(
             CORE_PACKAGE / "providers/builtin/sheet-flatmat/benchhand-provider.toml", FLATMAT_MEMBERS
         ),

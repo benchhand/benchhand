@@ -48,7 +48,7 @@ vars:
   # The directories `package:contents` builds. The root is the uv workspace (packages/*, providers/kernel and
   # providers/freecad); the other three are the uv projects of their own that the release builds from their folders
   # (`release_gate pypi-inventory`, kind `own`).
-  PACKAGE_CONTENTS_PATHS: . providers/sheet-flatmat providers/solver-calculix providers/topopt-scikit
+  PACKAGE_CONTENTS_PATHS: . providers/sheet-flatmat providers/solver-calculix providers/topopt-scikit providers/dynamics-mujoco
   # The same globs as ci.yml's `hygiene` job (exclude-paths), so a local run and CI give the same findings.
   HYGIENE_EXCLUDE: |
     reference/**
@@ -93,7 +93,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck lint-ui test-ui reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck lint-ui test-ui reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -754,6 +754,17 @@ tasks:
     cmds:
       - uv run --project providers/topopt-scikit --locked pytest providers/topopt-scikit/tests -n 4
       - uv run --locked pytest -c pyproject.toml --rootdir . --timeout=0 providers/topopt-scikit/host_tests
+
+  # The dynamics-mujoco provider's tests, in its own uv project: MuJoCo stays out of the root workspace
+  # (providers/dynamics-mujoco/README.md). They start the provider and drive it with the conformance kit, with real
+  # MuJoCo runs against closed-form answers. Then, in the root workspace, the real host builds the provider's
+  # environment from its shipped lock and runs the lamp-fdm-motion case through a build (host_tests/, which fetches
+  # mujoco-core from the index).
+  provider-dynamics-mujoco:
+    desc: The dynamics-mujoco provider's tests, in its own uv project, then the lamp's motion case through the host.
+    cmds:
+      - uv run --project providers/dynamics-mujoco --locked pytest providers/dynamics-mujoco/tests -n 4
+      - uv run --locked pytest -c pyproject.toml --rootdir . --timeout=0 providers/dynamics-mujoco/host_tests
 
   # The FreeCAD provider's lock (spec 015, FR-046; providers/freecad/README.md): `uv lock` providers/freecad/lock/,
   # export

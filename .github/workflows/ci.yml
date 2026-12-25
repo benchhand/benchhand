@@ -588,6 +588,8 @@ jobs:
         run: task provider-solver-calculix
       - name: The topopt-scikit provider's tests, in its own uv project, and its start from its lock through the host
         run: task provider-topopt-scikit
+      - name: The dynamics-mujoco provider's tests, in its own uv project, and the lamp's motion case through the host
+        run: task provider-dynamics-mujoco
       # The `gate_run` tests (a whole project through the gate tools, 1.5 to 2 s each) stay off the pull request and the
       # merge group: `addopts` leaves them out, so the heavy tier runs them here, in the nightly run and in every
       # release candidate's run.
@@ -868,6 +870,7 @@ jobs:
         providers/sheet-flatmat
         providers/solver-calculix
         providers/topopt-scikit
+        providers/dynamics-mujoco
 
   # The context the `main` ruleset requires, and the gate of the run: the last step is the shared ci-gate
   # (ci-workflows v3.0.0, actions/ci-gate), so the context keeps the name `check` and the run needs no aggregator job
