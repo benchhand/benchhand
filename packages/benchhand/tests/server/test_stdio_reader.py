@@ -362,20 +362,6 @@ def test_an_over_bound_line_is_discarded_without_being_kept_and_reading_resumes_
     assert said(diagnostics) == TOO_LARGE_LINE
 
 
-class EndSignalled(io.BytesIO):
-    """Input whose read of its end sets ``ended``."""
-
-    def __init__(self, data: bytes) -> None:
-        super().__init__(data)
-        self.ended = threading.Event()
-
-    def readline(self, size: int | None = -1, /) -> bytes:
-        line = super().readline(size)
-        if not line:
-            self.ended.set()
-        return line
-
-
 class ToldShutdown:
     """The transport's ``shutdown``: records, when it is told of the end of input, whether the request it watches
     still held its arguments then, that is, hadn't reached a handler; and each request settled."""
@@ -400,12 +386,22 @@ def test_end_of_input_waits_for_each_request_read_to_reach_its_handler_and_settl
     """Bead bhn-zajv8: the SDK cancels its handlers when the read stream ends, so the stream stays open past end of
     input until the requests read are answered, and the end is told only once a call has reached its handler, so
     shutdown never starts ahead of the call it would refuse. Each step waits on an event, never on time: the
-    dispatch wait has no bound here, and the stream's state is read once every task is blocked."""
+    dispatch wait has no bound here. The end of input is the reader's return from its read loop, seen on the event
+    loop, not the source's read of its end, which signals before the reader has the end: the state is read once the
+    reader has returned and every task is blocked, so a drain without its dispatch wait tells shutdown by then."""
     monkeypatch.setattr(stdio_module, "DISPATCH_WAIT_S", math.inf)
     shutdown = ToldShutdown()
-    source = EndSignalled(call(5, "a", b"[2]"))
+    source = io.BytesIO(call(5, "a", b"[2]"))
+    reader_run = stdio_module._Reader.run  # noqa: SLF001 - the reader's return is the end of input's event
 
     async def run() -> tuple[list[bool | None], list[str]]:
+        read_to_end = anyio.Event()
+
+        async def run_then_signal(reader: Any, incoming: Any) -> None:
+            await reader_run(reader, incoming)
+            read_to_end.set()
+
+        monkeypatch.setattr(stdio_module._Reader, "run", run_then_signal)  # noqa: SLF001
         received: list[str] = []
         untold: list[bool | None] = []
         open_while_unanswered: list[str] = []
@@ -426,9 +422,7 @@ def test_end_of_input_waits_for_each_request_read_to_reach_its_handler_and_settl
             anyio.create_task_group() as group,
         ):
             shutdown.watched = request = kept(await read.receive())
-            assert await anyio.to_thread.run_sync(source.ended.wait, WAIT_S), (
-                "input was never read to its end"
-            )
+            await read_to_end.wait()
             await anyio.wait_all_tasks_blocked()
             untold += shutdown.told  # read to its end, but the call hasn't reached a handler
             request.take_arguments()
