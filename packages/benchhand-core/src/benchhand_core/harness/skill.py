@@ -15,18 +15,14 @@ user's ``skills`` folder for ``--user``. A file that already holds the text is `
 ``publish_skill`` writes it by the one-path write (``project.onepath``, ADR-0026), under a lock on the ``benchhand``
 folder, with the plan and its slots in that folder's ``.benchhand/tmp/`` and ``.benchhand/recovered/``: a save
 made after planning is ``harness.config_changed`` and stays, a save made while the file is moved aside stays in its
-slot (``write.recovered``), and the file replaced is kept in a slot while the write runs. A write a kill
-interrupted is settled by the next install's publication, even one that has nothing to write because the file
-already holds the text. Once a write has settled with nothing to warn of, its slots are removed, so a reinstall
-leaves only ``SKILL.md`` in the folder; a slot that kept a user's bytes stays, and so does a ``.benchhand`` folder
-that still holds one."""
+slot (``write.recovered``), and the file replaced is kept in a slot too. A write a kill interrupted is settled by the
+next install's publication, even one that has nothing to write because the file already holds the text. Nothing is
+removed afterwards: the files a write displaced or kept stay in the folder's ``.benchhand/recovered/``, as they do
+for every one-path write, because only the editor that saved them can say they hold nothing of the user's."""
 
 from __future__ import annotations
 
-import contextlib
 import os
-import shutil
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,8 +39,6 @@ from benchhand_core.harness.install import (
     refusal,
 )
 from benchhand_core.project.onepath import (
-    GOAL_KEPT,
-    WRITE_PREFIX,
     OnePathResult,
     OnePathWrite,
     pending_paths,
@@ -97,10 +91,10 @@ def plan_skill(path: Path, label: str, text: str, root: Path) -> SkillPlan:
 
 def publish_skill(plan: SkillPlan) -> tuple[Finding, ...]:
     """Write ``plan``'s bytes by the one-path write, from the bytes planning read; the warnings of the write, such
-    as a slot that kept an editor's save. A file that changed since planning is ``harness.config_changed``, and its
-    bytes stay; any other failure is a refusal naming the file. A plan with nothing to write writes nothing, but a
-    write a kill left in the folder is still settled, so a retry after a kill that came just after the file was
-    published finishes it. Once a write has settled with nothing to keep, its slots are removed (``_prune``)."""
+    as a slot that kept a save made while it ran. A file that changed since planning is ``harness.config_changed``,
+    and its bytes stay; any other failure is a refusal naming the file. A plan with nothing to write writes
+    nothing, but a write a kill left in the folder is still settled, so a retry after a kill that came just after the
+    file was published finishes it. The settling puts nothing over a newer edit, by the checks the write makes."""
     folder = plan.path.parent
     if plan.data is None and not pending_paths(folder):
         return ()
@@ -109,21 +103,16 @@ def publish_skill(plan: SkillPlan) -> tuple[Finding, ...]:
         if write is not None:
             make_dirs(folder)
         with hold_folder_lock(folder):
-            ids = _plan_ids(folder)
             settled = recover_one_path_writes(folder, PROJECT)
             if isinstance(settled, Finding):
                 raise Refused(_relabelled(settled, plan.label))
-            found = [*settled]
-            if write is not None:
-                result = write_one_path(folder, write, PROJECT)
-                found.extend(_outcome(result, plan.label))
-                ids = (*ids, *filter(None, [result.plan_id]))
-            _prune(folder, ids, found)
+            result = None if write is None else write_one_path(folder, write, PROJECT)
     except StorageBusyError as error:
         raise _unwritable(plan.label, "another benchhand install is writing it; try again") from error
     except OSError as error:
         raise _unwritable(plan.label, f"{type(error).__name__}") from error
-    return tuple(_relabelled(finding, plan.label) for finding in _worth_showing(found))
+    written = () if result is None else _outcome(result, plan.label)
+    return (*(_relabelled(finding, plan.label) for finding in settled), *written)
 
 
 def _one_path_write(plan: SkillPlan, data: bytes) -> OnePathWrite:
@@ -136,37 +125,10 @@ def _one_path_write(plan: SkillPlan, data: bytes) -> OnePathWrite:
     )
 
 
-def _plan_ids(folder: Path) -> tuple[str, ...]:
-    """The ids of the writes a kill left in ``folder``, which the recovery about to run settles."""
-    return tuple(path.parent.name.removeprefix(WRITE_PREFIX) for path in pending_paths(folder))
-
-
-def _worth_showing(found: Sequence[Finding]) -> list[Finding]:
-    """The warnings worth showing: not ``write.goal_kept``, which names a second name of the skill file that the
-    prune removes."""
-    return [finding for finding in found if finding.code != GOAL_KEPT]
-
-
-def _prune(folder: Path, plan_ids: Sequence[str], found: Sequence[Finding]) -> None:
-    """Remove the slots of the writes that settled in this install, and the ``.benchhand`` folders left empty, once
-    nothing in them is worth keeping. The skill is benchhand's own file and its replaced bytes are a copy of an
-    older text, so its slots only keep what a user changed: a warning other than ``write.goal_kept`` (an editor's
-    save, a put-back, a conflict) keeps them all. A kept goal name is a second name of the installed file, so
-    removing it leaves the file."""
-    if _worth_showing(found):
-        return
-    base = folder / PROJECT.recovered
-    for plan_id in filter(None, plan_ids):
-        shutil.rmtree(base / plan_id, ignore_errors=True)
-    for empty in (base, folder / PROJECT.tmp, base.parent):
-        with contextlib.suppress(OSError):  # a folder that still holds something stays
-            empty.rmdir()
-
-
 def _outcome(result: OnePathResult, label: str) -> tuple[Finding, ...]:
-    """The warnings of a write that installed its file, as the write gave them; a refusal for one that didn't."""
+    """The warnings of a write that installed its file; a refusal for one that didn't."""
     if result.written:
-        return result.findings
+        return tuple(_relabelled(finding, label) for finding in result.findings)
     if result.missing or any(finding.code == _CONFLICT for finding in result.findings):
         raise refusal(
             CONFIG_CHANGED,
