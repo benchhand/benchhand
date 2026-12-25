@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -45,16 +46,30 @@ def test_mcp_launcher_real_entry(tmp_path: Path) -> None:
         {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
     )
 
-    ended = subprocess.run(  # noqa: S603
+    server = subprocess.Popen(  # noqa: S603
         [sys.executable, "-c", ENTRY, "--project", str(lamp.resolve())],
-        input=requests,
-        capture_output=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
         env=environ,
-        timeout=WAIT_S,
-        check=False,
     )
+    watchdog = threading.Timer(WAIT_S, server.kill)  # a server that never answers fails the read below
+    watchdog.start()
+    try:
+        assert server.stdin is not None
+        assert server.stdout is not None
+        server.stdin.write(requests)
+        server.stdin.flush()
+        replies = {reply["id"]: reply for reply in (json.loads(server.stdout.readline()) for _ in range(2))}
+        server.stdin.close()  # end of input ends the server
+        status = server.wait(WAIT_S)
+    finally:
+        watchdog.cancel()
+        server.kill()
+        server.wait()
+        for pipe in (server.stdin, server.stdout):
+            if pipe is not None:
+                pipe.close()
 
-    replies = {reply["id"]: reply for reply in map(json.loads, ended.stdout.splitlines())}
-    assert ended.returncode == 0
+    assert status == 0
     assert replies[0]["result"]["instructions"] == INSTRUCTIONS
     assert [tool["name"] for tool in replies[1]["result"]["tools"]] == v8_view()

@@ -37,6 +37,7 @@ from benchhand.cli.edge import Host, build_edge
 from benchhand_core.middleware import CallState, Surface, ToolBody
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import RunInputs
+from benchhand_core.project import decision_write
 from benchhand_core.tools import wiring
 from test_server_stdio import Client, host, v8_view
 from test_server_tools import (  # noqa: F401 - the module fixtures `opened_project` and `saved_project`
@@ -63,6 +64,16 @@ JOB = "<job>"
 OVER_BUDGET = 200
 """The bound on a call's arguments, in bytes, of the over-budget case: ``chain.max_arguments_bytes`` lowered from its
 1 MiB so the case needs no megabyte of text."""
+
+
+CLOCK = "2026-12-25T00:00:00Z"
+
+
+@pytest.fixture(autouse=True)
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second ``record.approve_decision`` writes into the decision (``approval.at``) is a fixed one, so the digest
+    of the file it gives is the same for the two calls, which run in this process a second or more apart."""
+    monkeypatch.setattr(decision_write, "utc_now", lambda: CLOCK)
 
 
 def _calls() -> dict[str, Call]:
