@@ -58,6 +58,9 @@ PRINTER = "kernel-build123d"
 """The provider that exports and reads back the print files, whatever kernel built the part: the only one with lib3mf
 and trimesh."""
 KERNEL = {"name": "cadquery", "version": "2.5.2"}
+"""The kernel the measuring provider reports."""
+PRINT_KERNEL = {"name": "build123d", "version": "0.9.1"}
+"""The kernel the exporting provider reports."""
 BOUNDS = {"min": [0.0, 0.0, 0.0], "max": [40.0, 30.0, 20.0]}
 WALL_MM = 2.5
 VOLUME_MM3 = 1500.0
@@ -109,14 +112,18 @@ def _inspected(asked: dict[str, Any], coverage: str, extents: Mapping[str, float
 @dataclass
 class ProcessFake(Kernel):
     """:class:`Kernel` with ``kernel/inspect`` and ``kernel/export``, recording each request. ``unknown`` names
-    the operations it answers with an ``unknown`` coverage, ``open`` the formats whose mesh check says open, and
-    ``extents`` the x extent it measures of a STEP by its file name. ``at_parts`` runs on the job directory as a
+    the operations it answers with an ``unknown`` coverage, ``open`` the formats whose mesh check says open,
+    ``inward`` each part and format whose mesh check says wound inward, and ``extents`` the x extent it measures of a
+    STEP by its file name. An export reply fails, as the provider's does, when a mesh check is open or inward, else
+    passes, unless ``coverage`` gives its coverage. ``at_parts`` runs on the job directory as a
     ``parts`` reply returns, ``at_assemble`` as an ``assemble`` stage is sent and ``at_export`` once, as the first
     export reply returns its verified artifact; ``contradict`` may change an export reply's output. A part exported
     in both formats is read back as ``readback`` gives its row by part number, else as a pass."""
 
     unknown: frozenset[str] = frozenset()
     open: frozenset[str] = frozenset()
+    inward: frozenset[tuple[str, str]] = frozenset()
+    coverage: str | None = None
     extents: Mapping[str, float] = field(default_factory=dict)
     at_parts: Callable[[Path], None] | None = None
     at_assemble: Callable[[Path], None] | None = None
@@ -156,16 +163,26 @@ class ProcessFake(Kernel):
                 VerifiedArtifact(name_in, f"model/{fmt}", f"export-{fmt}", len(data), sha256, data)
             )
             files.append({"pn": pn, "format": fmt, "path": str(path), "sha256": sha256, "bytes": len(data)})
-            checks.append({"pn": pn, "format": fmt, "closed": fmt not in self.open, "outward": True})
+            checks.append(
+                {
+                    "pn": pn,
+                    "format": fmt,
+                    "closed": fmt not in self.open,
+                    "outward": (pn, fmt) not in self.inward,
+                }
+            )
         pairs = [pn for pn in {each["pn"] for each in files} if sorted(asked["formats"]) == ["3mf", "stl"]]
         rows = [self.readback.get(pn, {"pn": pn, "status": "pass", "failures": []}) for pn in sorted(pairs)]
-        output = {"kernel": KERNEL, "files": files, "checks": checks, "readback": rows}
+        output = {"kernel": PRINT_KERNEL, "files": files, "checks": checks, "readback": rows}
+        broken = [each for each in checks if not (each["closed"] and each["outward"])]
+        coverage = self.coverage or ("fail" if broken else "pass")
         if self.contradict is not None:
             self.contradict(output)
         if self.at_export is not None:
             at_export, self.at_export = self.at_export, None
             at_export(out_dir.parents[2])
-        return HookOutcome("pass", None, {"output": output}, tuple(artifacts))
+        reason = "a mesh breaks closed or outward" if coverage != "pass" else None
+        return HookOutcome(coverage, reason, {"output": output}, tuple(artifacts))
 
 
 @pytest.fixture(scope="module")
@@ -314,27 +331,37 @@ def test_each_made_fdm_part_s_print_readback_passes_from_one_export_of_both_file
 
 
 @pytest.mark.parametrize(
-    ("row", "found"),
+    ("row", "inward", "found", "withheld"),
     [
         pytest.param(
             {"status": "fail", "failures": [{"field": "stl.winding", "message": "a face is flipped"}]},
+            frozenset({("LMP-0004", "stl")}),
             ("fail", None, {"fields": ["stl.winding"]}),
+            {"print/LMP-0004.stl"},
             id="a face flipped",
         ),
         pytest.param(
             {"status": "unknown", "failures": [], "reason": "readback.oracle_missing"},
+            frozenset(),
             ("unknown", "readback.oracle_missing", {}),
+            set(),
             id="no lib3mf",
         ),
     ],
 )
 def test_a_print_readback_the_kernel_found_wrong_or_couldn_t_read_is_never_a_pass(
-    lamp: tuple[World, str, pygit2.Oid], row: dict[str, Any], found: tuple[str, str | None, dict[str, Any]]
+    lamp: tuple[World, str, pygit2.Oid],
+    row: dict[str, Any],
+    inward: frozenset[tuple[str, str]],
+    found: tuple[str, str | None, dict[str, Any]],
+    withheld: set[str],
 ) -> None:
-    """A readback that found a field wrong fails naming it; one from a host without lib3mf, as Linux arm64 is, is
-    unknown with ``readback.oracle_missing``. The files are still published."""
+    """A face flipped in LMP-0004's STL is what the kernel reports it as: the STL's mesh check wound inward, a
+    ``fail`` coverage naming it and a readback failing ``stl.winding``. The STL isn't kept, but the readback's
+    failure is: the check fails naming the field, and the healthy 3MF is still published. A readback from a host
+    without lib3mf, as Linux arm64 is, is unknown with ``readback.oracle_missing``, and both files are published."""
     project, version, _ = lamp
-    kernel = ProcessFake(readback={"LMP-0004": {"pn": "LMP-0004", **row}})
+    kernel = ProcessFake(inward=inward, readback={"LMP-0004": {"pn": "LMP-0004", **row}})
 
     done = _built(project, version, kernel)
 
@@ -345,7 +372,12 @@ def test_a_print_readback_the_kernel_found_wrong_or_couldn_t_read_is_never_a_pas
     report = {key: value for key, value in result["report"].items() if key != "files"}
     assert (result["status"], result.get("reason"), report) == found
     assert _fdm(done)[("fdm.print_readback", "LMP-0001")] == ("pass", None)
-    assert {"print/LMP-0004.3mf", "print/LMP-0004.stl"}.isdisjoint(_missing_roles(done))
+    roles = {"print/LMP-0004.3mf", "print/LMP-0004.stl"}
+    assert roles & set(_missing_roles(done)) == withheld
+    listed = {row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]}
+    assert roles & listed == roles - withheld
+    codes = [each.code for each in done.findings if each.subject == "LMP-0004"]
+    assert codes == (["kernel.export_mesh_failed"] if withheld else [])
 
 
 def test_each_print_file_is_the_kernel_s_export_in_the_part_s_orientation_and_the_receipt_lists_it(
@@ -742,23 +774,37 @@ def _open_after(output: dict[str, Any]) -> None:
     output["checks"].append({**stl, "closed": False})
 
 
+def _cracked(output: dict[str, Any]) -> None:
+    (stl,) = [each for each in output["checks"] if each["format"] == "stl"]
+    stl["crack"] = "edge (12, 13) has one triangle"
+
+
+def _other_kernel(output: dict[str, Any]) -> None:
+    output["kernel"] = KERNEL
+
+
 @pytest.mark.parametrize(
-    "contradict",
+    "kernel",
     [
-        pytest.param(_no_files, id="no file row"),
-        pytest.param(_other_digest, id="another digest"),
-        pytest.param(_open_after, id="a closed check then an open one"),
+        pytest.param(lambda: ProcessFake(contradict=_no_files), id="no file row"),
+        pytest.param(lambda: ProcessFake(contradict=_other_digest), id="another digest"),
+        pytest.param(lambda: ProcessFake(contradict=_open_after), id="a closed check then an open one"),
+        pytest.param(lambda: ProcessFake(coverage="fail"), id="a fail no mesh check explains"),
+        pytest.param(lambda: ProcessFake(contradict=_cracked), id="a closed stl with a crack"),
+        pytest.param(lambda: ProcessFake(contradict=_other_kernel), id="another kernel than build123d"),
     ],
 )
 def test_an_export_reply_that_contradicts_its_artifact_credits_no_print_file(
-    lamp: tuple[World, str, pygit2.Oid], contradict: Callable[[dict[str, Any]], None]
+    lamp: tuple[World, str, pygit2.Oid], kernel: Callable[[], ProcessFake]
 ) -> None:
-    """Each pair's reply keeps valid artifacts, a pass readback and a ``pass`` coverage, but its output contradicts
-    its STL: neither file of the pair is published, their roles are missing and the receipt lists neither, and
-    ``fdm.print_readback`` reads ``readback.missing``, never the reply's pass."""
+    """Each pair's reply keeps valid artifacts and a pass readback, but its output contradicts its STL, its
+    coverage or the provider asked: a ``fail`` coverage while both mesh checks are closed and wound outward, an STL
+    check that is closed and has a crack, or the kernel cadquery from kernel-build123d. Neither file of the pair is
+    published, their roles are missing and the receipt lists neither, and ``fdm.print_readback`` reads
+    ``readback.missing``, never the reply's pass."""
     project, version, _ = lamp
 
-    done = _built(project, version, ProcessFake(contradict=contradict))
+    done = _built(project, version, kernel())
 
     assert [role for role in _missing_roles(done) if role.startswith("print/")] == PRINTS
     assert not any((done.job.folder / role).exists() for role in PRINTS)

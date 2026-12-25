@@ -31,9 +31,12 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   are in the build123d environment only (M3.20). It goes in a new folder ``process/<pn>/<n>/`` with ``exports/``
   made before dispatch. A file counts only as the verified artifact at its destination whose mesh check is closed
   and wound outward and that holds a mesh (:func:`~benchhand_core.kernel.exporting.not_kept`), from a reply that
-  lists exactly the two files asked, at their destinations with their sha256 and size, and one check of each; a
-  reply that contradicts itself keeps neither. The part's measurement is the reply's ``readback`` with the sha256
-  of each file, only when both files are kept; else the plugin gets none, so ``fdm.print_readback`` reads unknown.
+  names :data:`PRINT_KERNEL` as its kernel, lists exactly the two files asked, at their destinations with their
+  sha256 and size, and one check of each, none closed with a crack, and whose ``fail`` coverage, if it fails, a
+  mesh check that isn't closed and wound outward explains; a reply that contradicts itself keeps neither. The
+  part's measurement is the reply's ``readback`` with the sha256 of each kept file: the whole readback only when both
+  files are kept, else only a ``fail`` that names the fields found wrong, which is never a pass, so
+  ``fdm.print_readback`` fails naming them or reads unknown.
   Each ``export`` output request of the part is then given the kept bytes of its format, or the finding that says
   why there are none: one asked in another orientation than the pair, or of a part whose pair wasn't exported,
   gets none. The run publishes the bytes at the role in the job's own directory, opened again with no link
@@ -376,7 +379,8 @@ class _Stage:
 
     def _paired(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding | None:
         """Export the part's print pair in one request and keep each file; the measurement is the reply's readback
-        with each file's sha256 when both are kept, None when one isn't, and the finding of a pair not asked."""
+        with each kept file's sha256: all of it when both are kept, else only a failed readback of the part
+        (:func:`_failure_only`); None when it holds neither, and the finding of a pair not asked."""
         if pn in self.pairs or list(request.arguments.get("formats") or ()) != list(PRINT_FORMATS):
             return _unrun(pn, f"the measurement {request.key} isn't the one print pair a build exports")
         rotation = export_rotation(request.arguments.get("orientation"))
@@ -389,7 +393,9 @@ class _Stage:
         files, readback = _exported(name, folder, asked, outcome)
         self.pairs[pn] = _Pair(rotation, name, files)
         kept = {fmt: data for fmt, data in files.items() if isinstance(data, bytes)}
-        if len(kept) != len(PRINT_FORMATS) or readback is None:
+        if len(kept) != len(PRINT_FORMATS) and readback is not None:
+            readback = _failure_only(pn, readback)
+        if readback is None:
             return None
         digests = {fmt: hashlib.sha256(data).hexdigest() for fmt, data in kept.items()}
         return {"readback": readback, "files": digests}
@@ -427,6 +433,16 @@ def _unrun(pn: str, why: str) -> Finding:
     return error(PROCESS_UNRUN, PROCESS_OUT, message[:_MESSAGE_MAX], subject=pn)
 
 
+def _failure_only(pn: str, readback: list[Any]) -> list[Any] | None:
+    """The part's rows of a pair ``readback`` when a file of the pair isn't kept: kept only when each is a ``fail``
+    that names a field found wrong, as a mesh the export's own check marks bad reads back, since a failure found is
+    never softened and never a pass; None for any other, which read files the build doesn't keep."""
+    own = [each for each in readback if isinstance(each, Mapping) and each.get("pn") == pn]
+    if own and all(each.get("status") == FAIL and each.get("failures") for each in own):
+        return own
+    return None
+
+
 def _invalid(name: str, pn: str, why: str) -> Finding:
     return error(REPLY_INVALID, name, f"the {why} reply of {name} for {pn} breaks its contract", subject=pn)
 
@@ -458,13 +474,26 @@ def _entry(
     return dict(own[0])
 
 
+def _disagreement(output: KernelExportOutput, coverage: str) -> str | None:
+    """Why a print-pair reply's ``output`` disagrees with itself or with its ``coverage``, or None: another kernel
+    than :data:`PRINT_KERNEL`, a mesh check closed with a crack, or a ``fail`` no mesh check explains, as each of
+    the provider's fails names an open or inward mesh."""
+    if output.kernel.name is not PRINT_KERNEL:
+        return f"names the kernel {output.kernel.name.value}, not {PRINT_KERNEL.value}, the one asked"
+    if any(each.closed and each.crack is not None for each in output.checks):
+        return "holds a mesh check that is closed and has a crack"
+    if coverage == FAIL and all(each.closed and each.outward for each in output.checks):
+        return "fails while each of its mesh checks is closed and wound outward"
+    return None
+
+
 def _whole(
     name: str, folder: Path, asked: Mapping[str, Any], outcome: HookOutcome | ProviderFailure
 ) -> tuple[KernelExportOutput, dict[str, VerifiedArtifact], Any] | Finding:
     """The output, each verified artifact by format and the raw readback of a print-pair reply that agrees with
-    itself: a ``pass``, or a ``fail`` whose mesh checks say which file broke, of exactly the two files asked, each at
-    its destination with its artifact's sha256 and size, and one mesh check of each. Else the finding that says why
-    neither file is kept."""
+    itself: of :data:`PRINT_KERNEL`, a ``pass``, or a ``fail`` whose mesh checks say which file broke, of exactly
+    the two files asked, each at its destination with its artifact's sha256 and size, and one mesh check of each, no
+    closed one with a crack. Else the finding that says why neither file is kept."""
     outputs = asked["outputs"]
     pn = outputs[0]["pn"]
     hooked, raw = _outcome(outcome)
@@ -496,6 +525,9 @@ def _whole(
         (pn, fmt) for fmt in saved
     ):
         return _contradicts(name, pn, "holds other mesh checks than one of each file asked")
+    disagreement = _disagreement(answer.output, hooked.coverage)
+    if disagreement is not None:
+        return _contradicts(name, pn, disagreement)
     return answer.output, saved, raw.get("readback")
 
 
