@@ -332,9 +332,9 @@ def compile_rule_list(
     with tempfile.TemporaryDirectory(prefix="benchhand-celcheck-", dir=_temp_root(source)) as folder:
         work = Path(folder)
         profile = profile if profile is not None else _packaged_profile(source)
+        anchor = _destination(source)  # captured before the version check, which a retarget must not outlast
         _confirm_version(source, tool, work, profile)
         run = _ToolRun(source, tool, _write_profile(source, profile, work), text, work)
-        anchor = _destination(source)  # a redirected destination is refused before the tool runs
         if source.origin is Origin.project:
             published, findings = _compile_project(run, old_layout=old_layout)
         else:
