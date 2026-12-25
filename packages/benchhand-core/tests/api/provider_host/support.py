@@ -30,9 +30,9 @@ from benchhand_core.providers import (
     call_hook,
 )
 from job_support import STARTUP_SECONDS, running, wait_until
-from repo_support import CHECKOUT, TESTS
+from repo_support import CHECKOUT, PACKAGES
 
-SYNTHETIC = TESTS / "fixtures" / "synthetic_provider.py"
+SYNTHETIC = PACKAGES / "benchhand-core" / "tests" / "fixtures" / "synthetic_provider.py"
 
 
 PROTOCOL_DOC = CHECKOUT / "docs" / "contract" / "provider-protocol.md"

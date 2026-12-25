@@ -34,5 +34,3 @@ def find_checkout(start: Path) -> Path:
 
 CHECKOUT = find_checkout(Path(__file__))
 PACKAGES = CHECKOUT / "packages"
-# The folder of this file: the tests' own, which a test reaches its fixtures by.
-TESTS = Path(__file__).resolve().parent

@@ -15,9 +15,9 @@ from benchhand_core.flow.limits import over_byte_bound
 from benchhand_core.gateflow.bounds import file_bound
 from benchhand_core.record import documents
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
-from repo_support import TESTS
+from repo_support import PACKAGES
 
-SHIPPED = TESTS.parent / "src" / "benchhand_core" / "flow" / "data"
+SHIPPED = PACKAGES / "benchhand-core" / "src" / "benchhand_core" / "flow" / "data"
 SECRET = "hunter2-sensitive"  # gitleaks:allow (a synthetic sensitive literal the findings must never show)
 
 
