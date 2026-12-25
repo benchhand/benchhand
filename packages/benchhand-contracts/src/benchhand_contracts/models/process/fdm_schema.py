@@ -80,6 +80,10 @@ class FdmCalibration(ContractModel):
     """
     The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic
     """
+    overhang_max_deg: Annotated[float | None, Field(gt=0.0, lt=90.0)] = None
+    """
+    The steepest overhang this machine prints without support, in degrees from vertical, from its calibration; fdm.protect_supports maps supports past it with basis calibrated, and without it past 45 with basis generic
+    """
     xy_accuracy_mm: Annotated[float | None, Field(gt=0.0)] = None
     """
     The measured accuracy in X and Y, in millimetres
@@ -396,7 +400,7 @@ class FdmHints(ContractModel):
         None
     )
     """
-    Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38)
+    Feature ids of faces to keep free of supports, or cosmetic. fdm.protect_supports fails the hinted orientation when one of their faces needs support or receives it, and print/hints.json gives them to the person who slices as an instruction (design-v8.7 §6 Outputs; design-v8.8 §14 M6.5; C-38)
     """
     note: Annotated[str | None, Field(min_length=1)] = None
     """

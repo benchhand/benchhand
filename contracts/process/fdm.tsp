@@ -19,6 +19,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `process/fdm.schema.json` 0.4.0 gives `FdmCalibration` the optional `overhang_max_deg`, over 0 and under 90 (M6.5b, bead `bhn-bn3w.9.16`): the steepest overhang this machine prints without support, in degrees from vertical. `fdm.protect_supports` maps supports past it with basis `calibrated`, and without it past 45 with basis `generic`. `FdmHints.protect` is now read by that check, which judges the hinted orientation against it; `print/hints.json` still gives it to the person who slices. Each field of a calibration is optional, so the change is additive.
+        Migration note: none: a machine or part that 0.3.0 accepted still validates.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `process/fdm.schema.json` 0.3.0 gives `FdmCalibration` the optional `min_skin_layers`, an integer from 1 to 1000 (M6.5a, bead `bhn-bn3w.9.15`): the fewest layers a horizontal skin needs: `fdm.min_feature` fails a top or bottom skin of fewer, with basis `calibrated`, and without it one of fewer than 3, with basis `generic`. A skin of enough layers adds nothing to the check's wall rule. Each field of a calibration is optional, so the change is additive.
@@ -44,7 +51,7 @@ namespace Process.Fdm;
 /** Provisional: the FDM process plugin's machine, material sub-table and part hints (design-v8.3 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions */
 @summary("FdmProcess")
 @id("https://benchhand.dev/contracts/process/fdm.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 union FdmProcess {
   unknown,
@@ -89,6 +96,11 @@ model FdmCalibration {
   @minValue(1)
   @maxValue(1000)
   min_skin_layers?: integer;
+
+  /** The steepest overhang this machine prints without support, in degrees from vertical, from its calibration; fdm.protect_supports maps supports past it with basis calibrated, and without it past 45 with basis generic */
+  @minValueExclusive(0)
+  @maxValueExclusive(90)
+  overhang_max_deg?: float64;
 
   /** The measured accuracy in X and Y, in millimetres */
   @minValueExclusive(0)
@@ -236,7 +248,7 @@ model FdmHints {
   /** The support style: none, auto or tree */
   supports?: FdmSupports;
 
-  /** Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38) */
+  /** Feature ids of faces to keep free of supports, or cosmetic. fdm.protect_supports fails the hinted orientation when one of their faces needs support or receives it, and print/hints.json gives them to the person who slices as an instruction (design-v8.7 §6 Outputs; design-v8.8 §14 M6.5; C-38) */
   @minItems(1)
   @uniqueItems
   protect?: FdmFeatureId[];

@@ -59,6 +59,12 @@
           "minimum": 1,
           "maximum": 1000
         },
+        "overhang_max_deg": {
+          "description": "The steepest overhang this machine prints without support, in degrees from vertical, from its calibration; fdm.protect_supports maps supports past it with basis calibrated, and without it past 45 with basis generic",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 90
+        },
         "xy_accuracy_mm": {
           "description": "The measured accuracy in X and Y, in millimetres",
           "type": "number",

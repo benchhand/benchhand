@@ -61,12 +61,10 @@ direction: right
   "name": "KernelName = cadquery|build123d" { constraint: "req" }
   "version": "string" { constraint: "req" }
 }
-"provider_protocol__KernelFileRef": {
-  class: owned
-  label: "KernelFileRef  «type»"
-  shape: sql_table
-  "path": "KernelAbsPath" { constraint: "req" }
-  "sha256": "Sha256" { constraint: "req" }
+"stub__provider_protocol__KernelFileRef": {
+  class: stub
+  label: "KernelFileRef"
+  link: "./kerneltoolreachinput.svg"
 }
 
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildPartsOutput" -> "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildOutput": { class: inheritance }
@@ -75,5 +73,5 @@ direction: right
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelPartResult"."error" -> "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelPartResult__error": "error [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildPartsOutput"."parts" -> "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelPartResult": "parts [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildAssembleOutput"."kernel" -> "provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
-"aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildAssembleOutput__models"."files" -> "provider_protocol__KernelFileRef": "files [1..4]" { class: composition }
+"aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildAssembleOutput__models"."files" -> "stub__provider_protocol__KernelFileRef": "files [1..4]" { class: composition }
 "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildAssembleOutput"."models" -> "aggregate__provider_protocol__KernelBuildOutput"."provider_protocol__KernelBuildAssembleOutput__models": "models [1..8000]" { class: composition }
