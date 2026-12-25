@@ -467,9 +467,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).wheels }}
     runs-on: ubuntu-latest
     # `task test-wheel` runs the tier on four xdist workers (bhn-p49v2). Serial it took 8:20 to 9:15 here and hit the
-    # old 10-minute limit (run 51739572807). The budget is about twice the step time measured on the PR that set it,
-    # and at least 8 minutes.
-    timeout-minutes: 15
+    # old 10-minute limit (run 51739572807). With four workers the step took 5:35 on #1293 (job 160007826043); the
+    # budget is about twice that, and at least 8 minutes.
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
