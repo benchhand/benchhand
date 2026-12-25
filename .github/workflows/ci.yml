@@ -218,7 +218,7 @@ jobs:
             exit 1
           fi
           groups=$(seq 1 "$SPLITS" | paste -sd, -)
-          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"celcheck-wheel":true,"verapdf":'"$verapdf"',"kernel-lock":'"$kernel_lock"',"provider-conformance":'"$heavy"',"test-ui":'"$test_ui"'}'
+          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"celcheck-wheel":true,"verapdf":'"$verapdf"',"kernel-lock":'"$kernel_lock"',"provider-conformance":'"$heavy"',"provider-dynamics-mujoco-host":'"$heavy"',"test-ui":'"$test_ui"'}'
           echo "$plan"
           {
             echo "plan=$plan"
@@ -591,6 +591,8 @@ jobs:
         run: task provider-solver-calculix
       - name: The topopt-scikit provider's tests, in its own uv project, and its start from its lock through the host
         run: task provider-topopt-scikit
+      - name: The dynamics-mujoco provider's tests, in its own uv project (its host test runs in `provider-dynamics-mujoco-host`)
+        run: task provider-dynamics-mujoco
       # The `gate_run` tests (a whole project through the gate tools, 1.5 to 2 s each) stay off the pull request and the
       # merge group: `addopts` leaves them out, so the heavy tier runs them here, in the nightly run and in every
       # release candidate's run.
@@ -609,6 +611,24 @@ jobs:
         run: |
           task kernel-conformance -- cadquery
           task kernel-conformance -- build123d
+
+  # The dynamics-mujoco provider's host test: the lamp's motion case through the real provider host, which builds the
+  # kernel and provider environments from their locks and fetches their packages from the index. It has a job of its own, so
+  # `provider-conformance` stays inside its time budget (it took 36 minutes with this test in it). Hosted, and in the
+  # heavy tier only, like `provider-conformance`; it starts beside `lint` and the shards.
+  provider-dynamics-mujoco-host:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['provider-dynamics-mujoco-host'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      - name: The lamp's motion case through the host, with the real kernels and the real dynamics-mujoco
+        run: task provider-dynamics-mujoco-host
 
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `task test-fuzz`). A pull
   # request runs the corpus replay alone (`task test-fuzz-replay`: FR-030, a few seconds): the fixed matrices run
@@ -871,6 +891,7 @@ jobs:
         providers/sheet-flatmat
         providers/solver-calculix
         providers/topopt-scikit
+        providers/dynamics-mujoco
 
   # The context the `main` ruleset requires, and the gate of the run: the last step is the shared ci-gate
   # (ci-workflows v3.0.0, actions/ci-gate), so the context keeps the name `check` and the run needs no aggregator job
@@ -881,7 +902,7 @@ jobs:
   # and the gate accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared block
   # merges coverage.py data.
   check:
-    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, shards, wheels, celcheck-wheel, verapdf, kernel-lock, provider-conformance, fuzz, test-ui]
+    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, shards, wheels, celcheck-wheel, verapdf, kernel-lock, provider-conformance, provider-dynamics-mujoco-host, fuzz, test-ui]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

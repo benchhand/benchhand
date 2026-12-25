@@ -37,7 +37,7 @@ def dist(tmp_path: Path) -> Path:
 # --- the inventory ---
 
 
-def test_the_inventory_lists_the_eleven_reserved_projects_and_each_workspace_member_from_its_folder() -> None:
+def test_the_inventory_lists_the_twelve_reserved_projects_and_each_workspace_member_from_its_folder() -> None:
     sources = {source.project: source for source in pypi.inventory(ROOT)}
     assert set(sources) == {*WORKSPACE, *OWN_VERSIONS}
     for name, pyproject in workspace_packages(ROOT).items():
@@ -102,6 +102,7 @@ def test_the_inventory_command_prints_each_project_its_kind_and_folder(
     rows = [line.split() for line in capsys.readouterr().out.splitlines()]
     assert ["benchhand-core", "workspace", "packages/benchhand-core"] in rows
     assert ["benchhand-topopt-scikit", "own", "providers/topopt-scikit"] in rows
+    assert ["benchhand-dynamics-mujoco", "own", "providers/dynamics-mujoco"] in rows
     assert len(rows) == len(pypi.PROJECTS)
 
 

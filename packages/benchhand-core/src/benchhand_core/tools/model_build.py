@@ -119,6 +119,7 @@ class _Building:
             settle=work.settle,
             document=kernel,
             processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel),
+            dynamics=kernel,
         )
         return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
 

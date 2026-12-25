@@ -169,8 +169,8 @@ jobs:
       # The stamp changes this checkout only; no commit carries a release version. release.yml's build job is this
       # one, step for step. Each PyPI project that is a uv project of its own (pypi-inventory, kind `own`: a provider
       # outside the workspace, such as benchhand-flatmat) is built from its folder at its own version; the stamp
-      # pinned the wheel of each own provider (benchhand-flatmat, benchhand-solver-calculix, benchhand-topopt-scikit),
-      # and the two it needs, in its built-in lock (design-v8.7 §6, C-15; bhn-mlgww). check-dist then checks the
+      # pinned the wheel of each own provider (benchhand-flatmat, benchhand-solver-calculix, benchhand-topopt-scikit,
+      # benchhand-dynamics-mujoco), and the two it needs, in its built-in lock (design-v8.7 §6, C-15; bhn-mlgww). check-dist then checks the
       # workspace packages at the release version, each own project at its own and each of those locks against the
       # built wheels, and check-pypi refuses a file of a project with no
       # benchhand PyPI project before any release.

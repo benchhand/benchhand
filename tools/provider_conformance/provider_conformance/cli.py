@@ -138,6 +138,7 @@ OWN_PROJECT = {
     "sheet-flatmat": "task provider-sheet-flatmat",
     "solver-calculix": "task provider-solver-calculix",
     "topopt-scikit": "task provider-topopt-scikit",
+    "dynamics-mujoco": "task provider-dynamics-mujoco",
 }
 """The built-in providers that run in a uv project of their own, which this run's environment lacks, and the task that
 runs the kit against each one there."""

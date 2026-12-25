@@ -1,0 +1,57 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__DynamicsHoldInput": {
+  class: aggregate
+  label: "DynamicsHoldInput"
+  "provider_protocol__DynamicsHoldInput": {
+    class: owned
+    label: "DynamicsHoldInput  «type»"
+    shape: sql_table
+    "case": "KernelSlug" { constraint: "req" }
+    "joints": "DynamicsJoint[1..5000]" { constraint: "req" }
+    "gravity_m_s2": "number[3]" { constraint: "req" }
+    "duration_s": "number" { constraint: "req" }
+    "payloads": "DynamicsPayload[0..64]" { constraint: "req" }
+    "bodies": "DynamicsBody[1..5000]"
+  }
+  "provider_protocol__DynamicsJoint": {
+    class: owned
+    label: "DynamicsJoint  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "type": "KernelSweepJointType = revolute|prismatic|fixed" { constraint: "req" }
+    "parent": "KernelInstancePath" { constraint: "req" }
+    "child": "KernelInstancePath" { constraint: "req" }
+    "axis": "number[3]" { constraint: "req" }
+    "origin": "number[3]" { constraint: "req" }
+    "nominal": "number" { constraint: "req" }
+    "range": "number[2]" { constraint: "req" }
+    "start": "number" { constraint: "req" }
+    "held": "boolean" { constraint: "req" }
+    "friction_nm": "number"
+    "damping": "number"
+  }
+  "provider_protocol__DynamicsPayload": {
+    class: owned
+    label: "DynamicsPayload  «type»"
+    shape: sql_table
+    "occurrence": "KernelInstancePath" { constraint: "req" }
+    "mass_g": "number" { constraint: "req" }
+    "at": "number[3]" { constraint: "req" }
+  }
+  "provider_protocol__DynamicsBody": {
+    class: owned
+    label: "DynamicsBody  «type»"
+    shape: sql_table
+    "occurrence": "KernelInstancePath" { constraint: "req" }
+    "placement": "number[16]" { constraint: "req" }
+    "mass_g": "number" { constraint: "req" }
+    "centre_mm": "number[3]" { constraint: "req" }
+    "inertia_g_mm2": "number[6]"
+  }
+}
+
+"aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsHoldInput"."joints" -> "aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsJoint": "joints [1..5000]" { class: composition }
+"aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsHoldInput"."payloads" -> "aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsPayload": "payloads [0..64]" { class: composition }
+"aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsHoldInput"."bodies" -> "aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsBody": "bodies [0..5000]" { class: composition }

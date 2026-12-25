@@ -49,6 +49,8 @@ PROJECTS: dict[str, Path] = {
     "benchhand-flatmat": Path("providers/sheet-flatmat"),
     "benchhand-solver-calculix": Path("providers/solver-calculix"),
     "benchhand-topopt-scikit": Path("providers/topopt-scikit"),
+    # M6.9b: the owner registered it on PyPI on 2026-12-25.
+    "benchhand-dynamics-mujoco": Path("providers/dynamics-mujoco"),
 }
 """The PyPI projects the owner reserved, each with the pending trusted publisher of release.yml's `pypi` job, and
 the folder its package is built from. A file of any other project would fail at PyPI after the files before it
