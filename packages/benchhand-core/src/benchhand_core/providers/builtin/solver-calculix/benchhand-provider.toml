@@ -37,7 +37,7 @@ dependencies = ["benchhand-solver-calculix"]
 
 [environment.lock]
 path = "requirements.txt"
-sha256 = "50ff56800320f8b64f6792d4f0c796ddddf40c00a7583e2ebada957e3a4bd507"
+sha256 = "0f385f858a132394ffc8c11015056db0983c0ae6b3b90f558a1686dadae39056"
 
 [needs]
 freecad = false

@@ -2,15 +2,15 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""A PNG of the von Mises stress on the deformed mesh (M6.8a, a trial; design-v8.8 §M6.8).
+"""A PNG of the von Mises stress on the deformed mesh (M6.8a; design-v8.8 §M6.8).
 
-PyVista and VTK are this provider's alone (the ``render`` extra): no benchhand package imports them, and the module
+PyVista and VTK are this provider's dependencies and its alone (bhn-7np5b): no benchhand package imports them, and the module
 imports them when it draws, so the provider starts without them. The image is a picture for a person to look at. It
 is never evidence of a check and earns no credit: ``fea.strength`` and ``fea.stiffness`` read ``solver/solve``'s
 numbers, never this file.
 
-Nothing calls the module yet. The trial measures the render time, whether two runs write the same bytes and what the
-wheels weigh (docs/phases/m6-8a-pyvista-trial.md); no hook writes the image until the owner accepts them.
+Nothing calls the module yet: M6.8b (bhn-bn3w.9.23) wires the image into the build, the report and the zip. The owner
+accepted the render's cost (docs/phases/m6-8a-pyvista-trial.md), so the libraries ship in every install.
 """
 
 from __future__ import annotations
@@ -84,8 +84,8 @@ def _row(table: dict[int, tuple[float, ...]], node: int, what: str) -> tuple[flo
 def deformed_grid(mesh: Msh, fields: Fields, scale: float) -> pyvista.UnstructuredGrid:
     """The mesh's tetrahedra with each node moved by ``scale`` times its displacement, and the von Mises stress at
     each node as the point data ``von Mises``. Raises :class:`RenderError`."""
-    import numpy  # noqa: PLC0415 - numpy comes with pyvista, the render extra
-    import pyvista  # noqa: PLC0415 - the render extra, imported when it draws
+    import numpy  # noqa: PLC0415 - numpy comes with pyvista
+    import pyvista  # noqa: PLC0415 - pyvista is imported when it draws
 
     elements = _volume_elements(mesh)
     tags = sorted({tag for _, nodes in elements for tag in nodes})
@@ -118,7 +118,7 @@ def deformed_grid(mesh: Msh, fields: Fields, scale: float) -> pyvista.Unstructur
 def render(mesh: Msh, fields: Fields, out: Path, *, size: tuple[int, int] = SIZE) -> None:
     """Write the PNG of the von Mises stress on the deformed mesh to ``out``. The displacement is drawn at
     :func:`warp_scale`, so the picture says where the part bends, never by how much. Raises :class:`RenderError`."""
-    import pyvista  # noqa: PLC0415 - the render extra, imported when it draws
+    import pyvista  # noqa: PLC0415 - pyvista is imported when it draws
 
     grid = deformed_grid(mesh, fields, warp_scale(mesh, fields))
     plotter = pyvista.Plotter(off_screen=True, window_size=list(size))

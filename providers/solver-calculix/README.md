@@ -54,9 +54,9 @@ A failed check gives `fea.load_mismatch`, each group's deck load and resultant, 
 
 `tests/test_solve.py` and `tests/test_solve_results.py` run the hook with a stand-in ccx (`tests/ccx_stand_in.py`) that writes a ccx 2.23 run's records for the deck it is given, on meshes of their own (`tests/solve_cases.py`), so the pull request covers every outcome. `tests/test_solve_ccx.py` meshes and solves the fea-beam with a real gmsh and ccx at its finest level: its tip deflection lies within 3 % of Euler-Bernoulli's 2.0 mm, the same beam with its 10 N along its axis (`fea-bar`) extends within 2 % of 0.005 mm, the largest stress outside a 20 mm zone lies within 5 % of the 4.8 MPa bending stress there, and the reaction and the resultant equal the 10 N within 0.1 %. A ccx that drops the deck's `*CLOAD` lines, the reference's dropped load, gives `fea.load_mismatch` and no value. The fea-beam's loaded end and its top face, which share an edge, solve as a deck of their nodal loads summed by node does, and a ccx that drops only the top's small Y force, beside the end's 10 N, gives `fea.load_mismatch`. A host without both tools skips it, and `freecad-qualification.yml` runs it with FreeCAD's bundled tools, its cases required in the leg's evidence. Each finest-level solve takes about 50 s on one thread.
 
-## The render trial
+## The render
 
-`render.py` draws the von Mises stress on the deformed mesh to a PNG with PyVista and VTK (M6.8a, `docs/phases/m6-8a-pyvista-trial.md`). It is a trial: no hook calls it, the two libraries are the `render` extra and the `dev` group, and the shipped lock leaves them out. The image is a picture for a person and never evidence of a check.
+`render.py` draws the von Mises stress on the deformed mesh to a PNG with PyVista and VTK (M6.8a, `docs/phases/m6-8a-pyvista-trial.md`). The owner decided on 2026-12-25 (bhn-7np5b) that FEA stress images ship in a normal install, so `pyvista` and `vtk` are dependencies of this provider and `lock.py` carries them: about 178 MiB of wheels on Linux x86-64 and 133 MiB on macOS arm64. No benchhand package imports either (an import-linter contract). No hook calls the render yet: M6.8b (bhn-bn3w.9.23) wires the image into the build, the report and the zip. The image is a picture for a person and never evidence of a check.
 
 ## Finding the tools
 
