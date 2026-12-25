@@ -10,10 +10,14 @@
 # yamllint disable rule:line-length
 name: mutation
 
-# A nightly mutation testing report for benchhand-core with mutmut (the
+# A by-hand mutation testing report for benchhand-core with mutmut (the
 # shared mutation.yml, docs/mutation.md of sjors-agentic/ci-workflows).
-# The owner's decision of 2026-12-25: one scheduled report, no pull
-# request label, no pull request trigger.
+# The owner's decision of 2026-12-25: no pull request label, no pull
+# request trigger. The nightly schedule is off (gh-runner-pool supervisor,
+# 2026-12-25): the whole project is 175,619 mutants at about 1.67 a second,
+# about 29 h, so a hosted 6 h job only ever reaches the same first 19.5 %
+# (run 51817119419). It comes back once ciwf v3.11.0 (grp-tmu.87) scopes a
+# release run to the files changed since the last `rc/v*` tag.
 # It is report-only: keep it out of the ruleset, ci-gate's needs and every
 # required list. It never runs in the merge queue, and `gate` stays off, so
 # a low score or an `error` verdict never fails the run.
@@ -23,12 +27,8 @@ name: mutation
 # the providers are not mutated. The survivor list, the shared workflow's
 # `results` output, is uploaded as the `mutation-survivors` artifact; the
 # job summary of the shared workflow carries the score.
-# The cron is 02:23 UTC, a quiet hour for the runner pool. `workflow_dispatch`
-# starts a run by hand. If the nightly runner time proves too high, change
-# the cron to weekly (`23 2 * * 1`).
+# `workflow_dispatch` starts a run by hand.
 on:
-  schedule:
-    - cron: "23 2 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -47,13 +47,12 @@ jobs:
       tool: mutmut
       mode: release
       root: packages/benchhand-core
-      # Release mode time-boxes mutmut and scores only finished mutants, in a
-      # fixed order, so a short box scores the same first slice every night.
-      # #1204's run 51647506088: about 24 min of generation and stats, then
-      # about 8.3 mutants/s over about 157k. 345 minutes, under the hosted
-      # 360-minute job limit, should fit the whole project; after the first
-      # dispatched run, set this to about 1.25x its measured time if it
-      # finished (gh-runner-pool supervisor, 2026-12-25).
+      # Release mode time-boxes mutmut, in a fixed mutant order. A run the box
+      # truncates reports the finished counts with verdict `error` and no
+      # score; it doesn't score the finished slice. 345 minutes, under the
+      # hosted 360-minute job limit, doesn't cover the whole project: run
+      # 51817119419 finished 34,199 of 175,619 mutants (about 1.67 a second).
+      # Scoping to changed files is grp-tmu.87 (ciwf v3.11.0).
       timeout-minutes: 345
       # go, buf and task are in `tools` because the core's CEL tests build
       # the compile tool and the rule scopes with them and run
