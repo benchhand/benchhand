@@ -31,6 +31,7 @@ from benchhand_core.providers.environments.warmer import WarmStart
 from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding
 from benchhand_core.providers.inspection import ProviderInspection
 from benchhand_core.providers.residency import ProviderUse
+from benchhand_core.providers.startup_warm import runnable_environments
 
 __all__ = ["env_warm_body"]
 
@@ -39,7 +40,7 @@ def env_warm_body(host: ProviderHost) -> ToolBody:
     """The body of ``env.warm`` over the run's provider host."""
 
     def body(call: CallState) -> Envelope:
-        runnable = _environments(host)
+        runnable = runnable_environments(host)
         try:
             opened = host.open_inputs(call.report, [each.name for each in runnable])
             start = host.warm(opened)
@@ -51,21 +52,12 @@ def env_warm_body(host: ProviderHost) -> ToolBody:
         for use in uses:
             call.report.provider(use.name)
         host.record_uses(call.context.call_id, uses)
-        payload = _report(_environments(host), start).model_dump(
+        payload = _report(runnable_environments(host), start).model_dump(
             mode="json", by_alias=True, exclude_none=True
         )
         return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, provider_uses=uses))
 
     return body
-
-
-def _environments(host: ProviderHost) -> list[ProviderInspection]:
-    """The runnable providers whose environments the host builds, read without starting anything."""
-    return [
-        each
-        for each in host.inspect().providers
-        if each.authorization == "runnable" and each.builds_environment
-    ]
 
 
 def _report(environments: list[ProviderInspection], start: WarmStart) -> WarmReport:

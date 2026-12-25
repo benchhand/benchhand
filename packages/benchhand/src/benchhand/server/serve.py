@@ -24,13 +24,18 @@ then runs the SDK's low-level ``Server`` over ``bounded_stdio_server``:
   within ``server.shutdown_grace_s``, closes the job service and the provider hosts, and exits 0 by one exit
   deadline (FR-006; ``benchhand.server.lifecycle``). A call counts as running until its answer is written, so a
   reply the grace waits for is on the wire before the exit.
+- **Warm-up.** At start, a server whose project is bound (``--project``) starts spec 010's warm-up of the host's
+  runnable provider selection on a thread of its own and never waits for it: ``initialize`` and every call that needs
+  no provider answer while it runs. With no project, or no runnable provider selected, nothing warms (FR-003,
+  FR-054).
 - **Project.** Without ``--project`` the session starts unbound, and the root discovery of
   ``benchhand.server.session`` binds a client root or the working directory: after ``initialized`` it asks a
   client that advertised ``roots`` for them, again on ``notifications/roots/list_changed`` while unbound, and a
   tool call waits for it, never past its deadline (FR-026). Each call runs as a call of its client's profile, so
   ``project.open`` reports that client's sandbox state (FR-008, FR-029).
 
-Not built here, each with its bead: the binding snapshot, so a project bound after start keeps the configuration
+Not built here, each with its bead: the warm-up of a project bound after start, whose host is made on first use
+(``bhn-8c6eo`` with the binding snapshot); the binding snapshot, so a project bound after start keeps the configuration
 and limits of the start (``bhn-8c6eo``); the call budgets,
 so calls run one at a time and none waits in a bounded queue (``bhn-l4na2``); resources and prompts (``bhn-726en``, ``bhn-5xset``); and ``--http`` (``bhn-soroj``).
 
@@ -39,6 +44,8 @@ No module here imports a tool body (FR-014): the server reaches a body only thro
 from __future__ import annotations
 
 import json
+import logging
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from importlib.metadata import version
@@ -48,7 +55,9 @@ import anyio
 import anyio.to_thread
 from benchhand_contracts import Envelope
 from benchhand_core.guide.bootstrap import SERVER_INSTRUCTIONS
-from benchhand_core.middleware import ServerSession, Surface
+from benchhand_core.middleware import ServerSession, Surface, ToolReport
+from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.startup_warm import warm_runnable
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
@@ -72,6 +81,8 @@ from benchhand.server.session import ClientProfile, RootsDiscovery
 from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server
 
 __all__ = ["listed_tools", "serve"]
+
+log = logging.getLogger("benchhand.server")
 
 REQUEST_BOUND = "server.max_request_bytes"
 """The registered limit of one request's bytes, which the stdio reader enforces (FR-038)."""
@@ -214,6 +225,18 @@ def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # 
     )
 
 
+def _warm(edge: Edge) -> None:
+    """Start the warm-up of the start host's runnable provider selection, as ``env.warm`` does; with no host,
+    nothing warms. A warm-up that can't start is logged and leaves the server as it is: no call depends on it
+    (FR-003)."""
+    if edge.providers is None:
+        return
+    try:
+        warm_runnable(edge.providers, ToolReport(edge.context(Surface.mcp)))
+    except ProviderFailure as failure:
+        log.warning("the provider warm-up didn't start: %s (%s)", failure.code, failure.message)
+
+
 def _new_server(handlers: _Handlers) -> Server[Any]:
     """The low-level ``Server`` over ``handlers``, with spec 008's instructions (FR-010). The SDK's default middleware,
     its ``OpenTelemetryMiddleware``, is dropped: spec 011's telemetry slot stays a pass-through, so nothing leaves
@@ -248,6 +271,7 @@ def serve(
     timeout = edge.limits.values[DISCOVERY_TIMEOUT].value
     lifecycle = _lifecycle(edge, exit)
     lifecycle.start()
+    threading.Thread(target=_warm, args=(edge,), name="benchhand-warm-up", daemon=True).start()
     if signals:
         lifecycle.install_signal_handlers()
 
