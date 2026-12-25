@@ -421,7 +421,10 @@ def _run(tool: str, call: Call, served: Callable[[Call], Session]) -> None:
     session = served(call)
     envelope = session.client.call(tool, call.arguments(session))
     assert envelope["status"] == call.status, envelope
-    assert tuple(dict.fromkeys(finding["code"] for finding in envelope["findings"])) == call.codes
+    codes = tuple(dict.fromkeys(finding["code"] for finding in envelope["findings"]))
+    if tool == "env.doctor":  # one finding per check, which depends on the host's tools: only the checks' own
+        codes = tuple(code for code in codes if not code.startswith("doctor."))
+    assert codes == call.codes
     payload = envelope.get("payload") or {}
     assert {name: payload.get(name) for name in call.payload} == dict(call.payload), payload
     assert [name for name in call.present if name not in payload] == [], payload

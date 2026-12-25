@@ -94,10 +94,10 @@ FLOW_MOVES = frozenset({"flow.advance", "flow.loop_back"})
 FLOW_NO_PROJECT = ExpectedOutcome("error", ("flow.migration.no_project",))
 """The two flow moves in every git state: the seeded project, the prototype's layout (C-33), opens as no v8 project,
 so each ends in the flow's no-project error before any git read."""
-DOCTOR = ExpectedOutcome("ok", (), verdict="fail")
-"""``env.doctor`` in every git state: it reads only design/product.yaml (its FEA check) and no git. The debug worker's
-host passes no environment, so uv isn't found (a required fail) and the render provider isn't installed (a required
-unknown): the report fails with no findings, as F01's seed states and F6's ``UNDAMAGED_OUTCOMES`` table gives."""
+DOCTOR = ExpectedOutcome("ok", (), environment_prefix="doctor.")
+"""``env.doctor`` in every git state: it reads only design/product.yaml (its FEA check) and no git. Its
+``doctor.<check>.<status>`` findings depend on the host, so they are judged by rule (``environment_problem``): each is
+a registered code, and the verdict is ``fail`` exactly when a check failed. F6's ``UNDAMAGED_OUTCOMES`` table says the same."""
 COMMITTED = json.dumps({"committed": True})
 VERIFY_ON_HEAD = {"recheck.verify": (COMMITTED,)}
 

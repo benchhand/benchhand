@@ -663,6 +663,14 @@ class JsonResult(NamedTuple):
 CONFIG_LIMITS = JsonResult("ok", (), ("limits",))
 RECOVERED = JsonResult("ok", (), ("goals_kept", "slots", "total_bytes"))
 DOCTOR = JsonResult("ok", (), ("benchhand_version", "checks", "elapsed_ms", "results_unknown", "status"))
+
+
+def _own_codes(expected: JsonResult, codes: Iterable[str]) -> list[str]:
+    """The codes a command's result is judged by: a doctor result's one finding per check depends on the host's
+    tools, so its ``doctor.`` check codes are left out; any other code still counts."""
+    return [code for code in codes if expected is not DOCTOR or not code.startswith("doctor.")]
+
+
 INSTALLED = JsonResult("ok", (), ("change", "config_file", "dry_run", "harness", "registration"))
 SETUP_KEYS = ("applied", "plan_sha256", "project_root", "steps", "unavailable")
 JSON_RESULTS: dict[Words, JsonResult | None] = {
@@ -743,7 +751,7 @@ class TestEachCommandResult:
         assert (
             JsonResult(
                 envelope["status"],
-                tuple(dict.fromkeys(result.finding_codes())),
+                tuple(dict.fromkeys(_own_codes(expected, result.finding_codes()))),
                 tuple(sorted(envelope.get("payload") or {})),
             )
             == expected
@@ -887,6 +895,41 @@ FIXES = snapshot(
     {
         "doctor, no tools on PATH": [
             ("chromium", "Upgrade benchhand to a version with the render provider."),
+            ("doctor.chromium.unknown", "Upgrade benchhand to a version with the render provider."),
+            ("doctor.freecad.warn", "Run benchhand setup to download a supported FreeCAD."),
+            (
+                "doctor.git.warn",
+                "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of dynamics-mujoco, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of kernel-build123d, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of kernel-cadquery, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of sheet-flatmat, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of solver-calculix, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of topopt-scikit, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.uv.fail",
+                "Install uv with its official installer or your system's package manager, then run benchhand setup.",
+            ),
+            ("doctor.viewer.threejs.unknown", "Upgrade benchhand to a version with the viewer."),
             ("freecad", "Run benchhand setup to download a supported FreeCAD."),
             (
                 "git",
@@ -928,6 +971,38 @@ FIXES = snapshot(
         ],
         "doctor, a uv that fails": [
             ("chromium", "Upgrade benchhand to a version with the render provider."),
+            ("doctor.chromium.unknown", "Upgrade benchhand to a version with the render provider."),
+            ("doctor.freecad.warn", "Run benchhand setup to download a supported FreeCAD."),
+            (
+                "doctor.git.warn",
+                "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of dynamics-mujoco, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of kernel-build123d, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of kernel-cadquery, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of sheet-flatmat, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of solver-calculix, then run benchhand doctor again.",
+            ),
+            (
+                "doctor.provider.environment.unknown",
+                "Run benchhand setup to build the environment of topopt-scikit, then run benchhand doctor again.",
+            ),
+            ("doctor.uv.fail", "Reinstall uv, then run benchhand doctor again."),
+            ("doctor.viewer.threejs.unknown", "Upgrade benchhand to a version with the viewer."),
             ("freecad", "Run benchhand setup to download a supported FreeCAD."),
             (
                 "git",
@@ -1007,6 +1082,13 @@ FIXES = snapshot(
         "doctor, a user file that doesn't parse": [
             ("chromium", "Upgrade benchhand to a version with the render provider."),
             ("config", "Correct the file the message names, then run benchhand doctor again."),
+            ("doctor.chromium.unknown", "Upgrade benchhand to a version with the render provider."),
+            (
+                "doctor.config.fail",
+                "Correct the file the message names, then run benchhand doctor again.",
+            ),
+            ("doctor.freecad.warn", "Run benchhand setup to download a supported FreeCAD."),
+            ("doctor.viewer.threejs.unknown", "Upgrade benchhand to a version with the viewer."),
             ("freecad", "Run benchhand setup to download a supported FreeCAD."),
             (
                 "host",
