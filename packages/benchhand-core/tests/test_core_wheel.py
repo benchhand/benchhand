@@ -167,6 +167,7 @@ def _run(cwd: Path, *command: str | Path) -> None:
 
 
 @pytest.mark.wheel
+@pytest.mark.xdist_group("core-wheel")
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_the_installed_wheel_runs_a_job_without_a_checkout(installed_python: Path, tmp_path: Path) -> None:
     project = tmp_path / "project"
@@ -175,6 +176,7 @@ def test_the_installed_wheel_runs_a_job_without_a_checkout(installed_python: Pat
 
 
 @pytest.mark.wheel
+@pytest.mark.xdist_group("core-wheel")
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_the_installed_wheels_load_a_shipped_profile_without_a_checkout(
     installed_python: Path, tmp_path: Path
@@ -183,6 +185,7 @@ def test_the_installed_wheels_load_a_shipped_profile_without_a_checkout(
 
 
 @pytest.mark.wheel
+@pytest.mark.xdist_group("core-wheel")
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_the_installed_wheel_loads_the_shipped_flow_profiles_without_a_checkout(
     installed_python: Path, tmp_path: Path
@@ -191,6 +194,7 @@ def test_the_installed_wheel_loads_the_shipped_flow_profiles_without_a_checkout(
 
 
 @pytest.mark.wheel
+@pytest.mark.xdist_group("core-wheel")
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_the_installed_wheel_loads_the_shipped_service_class_table_without_a_checkout(
     installed_python: Path, tmp_path: Path
@@ -199,6 +203,7 @@ def test_the_installed_wheel_loads_the_shipped_service_class_table_without_a_che
 
 
 @pytest.mark.wheel
+@pytest.mark.xdist_group("core-wheel")
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_the_installed_wheel_resolves_every_guide_fragment_of_the_shipped_flow_without_a_checkout(
     installed_python: Path, tmp_path: Path
@@ -207,6 +212,7 @@ def test_the_installed_wheel_resolves_every_guide_fragment_of_the_shipped_flow_w
 
 
 @pytest.mark.wheel
+@pytest.mark.xdist_group("core-wheel")
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_the_installed_wheel_loads_the_shipped_freecad_version_list_without_a_checkout(
     installed_python: Path, tmp_path: Path

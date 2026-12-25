@@ -140,6 +140,7 @@ def _run(cwd: Path, *command: str | Path) -> None:
 
 
 @pytest.mark.wheel
+@pytest.mark.xdist_group("installed-registry")
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_the_shipped_registry_loads_from_freshly_built_wheels(
     dependency_wheels: list[Path], tmp_path: Path
@@ -153,6 +154,7 @@ def test_the_shipped_registry_loads_from_freshly_built_wheels(
 
 
 @pytest.mark.wheel
+@pytest.mark.xdist_group("installed-registry")
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_a_wheel_with_a_generated_tool_loads_it(dependency_wheels: list[Path], tmp_path: Path) -> None:
     result = load_installed(tmp_path, [contracts_wheel(tmp_path, write_smoke_registry), *dependency_wheels])
@@ -162,6 +164,7 @@ def test_a_wheel_with_a_generated_tool_loads_it(dependency_wheels: list[Path], t
 
 
 @pytest.mark.wheel
+@pytest.mark.xdist_group("installed-registry")
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_a_wheel_missing_a_bundled_schema_is_refused(dependency_wheels: list[Path], tmp_path: Path) -> None:
     result = load_installed(tmp_path, [contracts_wheel(tmp_path, without_output_schema), *dependency_wheels])
