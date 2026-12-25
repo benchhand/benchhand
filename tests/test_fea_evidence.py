@@ -7,7 +7,10 @@ bhn-ni4ib.19), over the two results both of w2's clean builds of lamp-fdm-fea re
 (``fixtures/fea-reports/lamp-fdm-fea-linux-aarch64.json``): ``unknown`` with ``fea.not_converged`` after five levels,
 the stress still changing by 24.95 % between the last two. Each case changes that record as a defect in the build
 could, and the judge must name what makes it no evidence. The first two are r1's regressions of #1287: a study
-stopped after two levels, and a report labelled converged, with measured passes, over the same 24.95 %."""
+stopped after two levels, and a report labelled converged, with measured passes, over the same 24.95 %. The converged
+controls hold the lamp's load and a reaction that balances it, as the analysis schema requires; r2's regressions empty
+those, add an explicit ``measured: null``, keep a stress eligible over too few nodes outside the zone, and round a
+failing safety factor to 1.0 with a pass."""
 
 from __future__ import annotations
 
@@ -23,6 +26,10 @@ from _fea_evidence import STIFFNESS, STRENGTH, fea_faults
 RECORDED = Path(__file__).parent / "fixtures" / "fea-reports" / "lamp-fdm-fea-linux-aarch64.json"
 STRENGTH_MPA = 40.0
 """lamp-fdm-fea's PETG ``strength_mpa``."""
+LOADS = [{"feature": "seat", "applied_n": [0.0, 0.0, -7.85], "resultant_n": [0.0, 0.0, -7.85]}]
+"""The load check of lamp-fdm-fea's ``head``: 7.85 N down on ``seat``, all of it on the mesh."""
+REACTION_N = [0.0, 0.0, 7.85]
+"""The reaction at the held faces that balances it."""
 
 Rows = dict[str, dict[str, Any]]
 
@@ -49,11 +56,7 @@ def _converged(rows: Rows, *, eligible: bool) -> Rows:
         fourth, fifth = report["levels"][3], report["levels"][4]
         fifth["max_von_mises_mpa"] = fourth["max_von_mises_mpa"] * 1.01
         report["convergence"]["stress_pct"] = 1 / 1.01
-        report.update(
-            status="converged", displacement_mm=fifth["max_displacement_mm"], loads=[], reaction_n=[]
-        )
-        report.pop("code")
-        report["eligibility"] = {"eligible": eligible, "kept_fraction": 0.94}
+        _label_converged(report, eligible=eligible)
         if eligible:
             report["safety_factor"] = STRENGTH_MPA / fifth["max_von_mises_mpa"]
         else:
@@ -70,6 +73,23 @@ def _converged(rows: Rows, *, eligible: bool) -> Rows:
     else:
         rows[STRENGTH]["reason"] = "fea.strength_ineligible"
     return rows
+
+
+def _label_converged(report: dict[str, Any], *, eligible: bool) -> None:
+    """``report`` made converged with the finest level's displacement, the lamp's load and its reaction, and an
+    eligibility whose ``kept_fraction`` is the finest level's share of nodes outside the zone."""
+    fifth = report["levels"][-1]
+    report.update(
+        status="converged",
+        displacement_mm=fifth["max_displacement_mm"],
+        loads=copy.deepcopy(LOADS),
+        reaction_n=list(REACTION_N),
+    )
+    report.pop("code")
+    report["eligibility"] = {
+        "eligible": eligible,
+        "kept_fraction": fifth["nodes_outside_zone"] / fifth["nodes"],
+    }
 
 
 def _measured(quantity: str, value: float, unit: str) -> dict[str, Any]:
@@ -100,11 +120,7 @@ def _labelled_converged(rows: Rows) -> Rows:
 
     def change(report: dict[str, Any]) -> None:
         fifth = report["levels"][4]
-        report.update(
-            status="converged", displacement_mm=fifth["max_displacement_mm"], loads=[], reaction_n=[]
-        )
-        report.pop("code")
-        report["eligibility"] = {"eligible": True, "kept_fraction": 0.94}
+        _label_converged(report, eligible=True)
         report["safety_factor"] = STRENGTH_MPA / fifth["max_von_mises_mpa"]
 
     rows = _with_report(rows, change)
@@ -142,6 +158,50 @@ def _safety_factor_off_the_stress(rows: Rows) -> Rows:
     return rows
 
 
+def _no_load_check(rows: Rows) -> Rows:
+    """r2's first regression: a converged report with no load check, which the analysis schema refuses."""
+    return _with_report(rows, lambda report: report.update(loads=[]))
+
+
+def _no_reaction(rows: Rows) -> Rows:
+    """A converged report whose reaction has no component, which the analysis schema refuses."""
+    return _with_report(rows, lambda report: report.update(reaction_n=[]))
+
+
+def _strength_measured_null(rows: Rows) -> Rows:
+    """The recorded nonconverged strength with an explicit ``measured: null``, which the check-result schema refuses
+    and an omitted ``measured`` isn't."""
+    rows[STRENGTH]["measured"] = None
+    return rows
+
+
+def _eligible_with_too_few_nodes_outside(rows: Rows) -> Rows:
+    """r2's second regression: the finest level at 2,000 nodes with 999 outside the zone, under the core's 1,000, and
+    the report still eligible with that share as ``kept_fraction``."""
+
+    def change(report: dict[str, Any]) -> None:
+        report["levels"][-1].update(nodes=2000, nodes_outside_zone=999)
+        report["eligibility"]["kept_fraction"] = 0.4995
+
+    return _with_report(rows, change)
+
+
+def _failing_factor_rounded_to_a_pass(rows: Rows) -> Rows:
+    """r2's third regression: the last two stresses at 40.00000002 MPa, no change between them, and a safety factor
+    of 1.0 reported, measured and passed, within the tolerance of 40 / 40.00000002, which is below 1 and fails."""
+    stress = 40.00000002
+
+    def change(report: dict[str, Any]) -> None:
+        for level in report["levels"][-2:]:
+            level["max_von_mises_mpa"] = stress
+        report["convergence"]["stress_pct"] = 0.0
+        report["safety_factor"] = 1.0
+
+    rows = _with_report(rows, change)
+    rows[STRENGTH]["measured"]["value"] = 1.0
+    return rows
+
+
 def _a_failed_solve(rows: Rows) -> Rows:
     rows = _with_report(rows, lambda report: report.update(status="failed", code="fea.solver_failed"))
     for row in rows.values():
@@ -170,6 +230,11 @@ def test_a_converged_study_is_evidence_with_its_strength_credited_or_withheld_wi
         (_strength_measured_while_ineligible, False, (STRENGTH, "credited_without_eligibility")),
         (_safety_factor_off_the_stress, True, ("report", "safety_factor_misreported")),
         (_a_failed_solve, None, ("report", "status_failed")),
+        (_no_load_check, True, ("report", "schema")),
+        (_no_reaction, True, ("report", "schema")),
+        (_strength_measured_null, None, (STRENGTH, "schema")),
+        (_eligible_with_too_few_nodes_outside, True, ("report", "eligibility_unsubstantiated")),
+        (_failing_factor_rounded_to_a_pass, True, (STRENGTH, "status_disagrees_with_safety_factor")),
     ],
     ids=lambda value: value.__name__.strip("_").replace("_", "-") if callable(value) else None,
 )

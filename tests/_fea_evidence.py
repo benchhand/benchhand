@@ -18,6 +18,14 @@ the report's levels, here and not with the core's own function, and checks each 
   ``fea.strength_ineligible`` and no ``measured``, which it may be beside an eligible report too.
 - Any other report, a failed solve included, is a fault.
 
+Each row must match the published ``process/check-result`` schema and its report ``solver/analysis``, so a
+converged report holds at least one load check and a three-component reaction, and an explicit ``measured: null`` is
+refused, not read as an omitted one. An eligible stress must be one the report's levels substantiate: at least
+1,000 nodes outside the zone on the finest level, at least 10 % of the nodes outside it on each of the last two, and
+the finest's share as ``kept_fraction``. The peak's clearance from the zone's edge isn't in the report, so the core's
+``peak_at_zone_edge`` is taken on trust. A credited strength's verdict is the recomputed safety factor's, ``fail``
+below 1, before the stated factor is compared with it within the tolerance, so no rounding turns a failure into a pass.
+
 Each fault is a pair: the check it is of, or ``report`` for the report both share, and its name."""
 
 from __future__ import annotations
@@ -26,11 +34,17 @@ import math
 from collections.abc import Mapping
 from typing import Any, TypeGuard
 
+from benchhand_contracts import violations
+
 STRENGTH = "fea.strength"
 STIFFNESS = "fea.stiffness"
 MAX_LEVELS = 5
 REFINE = 1.5
 CRITERION_PCT = 3.0
+KEPT_SHARE = 0.1
+KEPT_NODES = 1000
+CHECK_RESULT = "https://benchhand.dev/contracts/process/check-result.schema.json"
+ANALYSIS = "https://benchhand.dev/contracts/solver/analysis.schema.json"
 REL = 1e-9
 """The relative tolerance of a value the report states against the one recomputed from it."""
 
@@ -84,8 +98,9 @@ def _level_faults(report: Mapping[str, Any]) -> list[Fault]:
     return faults
 
 
-def _row(row: Mapping[str, Any]) -> tuple[object, object, object]:
-    return row.get("status"), row.get("reason"), row.get("measured")
+def _row(row: Mapping[str, Any]) -> tuple[object, object, bool]:
+    """The row's status, its reason, and whether it holds a ``measured``, even a null one."""
+    return row.get("status"), row.get("reason"), "measured" in row
 
 
 def _measured_faults(check: str, measured: object, quantity: str, unit: str, value: object) -> list[Fault]:
@@ -105,7 +120,7 @@ def _not_converged_faults(report: Mapping[str, Any], rows: Mapping[str, Mapping[
     if report.get("code") != "fea.not_converged":
         faults.append(("report", "code"))
     for check, row in rows.items():
-        if _row(row) != ("unknown", "fea.not_converged", None):
+        if _row(row) != ("unknown", "fea.not_converged", False):
             faults.append((check, "not_unknown_not_converged"))
     return faults
 
@@ -121,20 +136,40 @@ def _stiffness_faults(report: Mapping[str, Any], row: Mapping[str, Any]) -> list
     return faults + _measured_faults(STIFFNESS, row.get("measured"), "displacement", "mm", stated)
 
 
+def _share(level: Mapping[str, Any]) -> float:
+    return level["nodes_outside_zone"] / level["nodes"]
+
+
+def _eligibility_substantiated(levels: list[Mapping[str, Any]], eligibility: Mapping[str, Any]) -> bool:
+    """Whether the levels bear out an eligible stress: the core's node and share bounds (``checks/fea.py``
+    ``eligibility``), and the finest level's share as ``kept_fraction``."""
+    finest = levels[-1]
+    return (
+        finest["nodes_outside_zone"] >= KEPT_NODES
+        and all(_share(each) >= KEPT_SHARE for each in levels[-2:])
+        and _close(eligibility.get("kept_fraction"), _share(finest))
+    )
+
+
 def _strength_faults(report: Mapping[str, Any], row: Mapping[str, Any], strength_mpa: float) -> list[Fault]:
     """A strength withheld as ``fea.strength_ineligible`` with no ``measured`` is never false credit, whatever the
     report's eligibility says: the core may withhold it on evidence the eligibility doesn't show. A credited one needs an
-    eligible report whose safety factor is the strength over the finest level's stress, and that factor measured."""
-    if _row(row) == ("unknown", "fea.strength_ineligible", None):
+    eligible report its levels substantiate, whose safety factor is the strength over the finest level's stress, a
+    verdict that recomputed factor gives, and that factor measured."""
+    if _row(row) == ("unknown", "fea.strength_ineligible", False):
         return []
-    stress = _stress(report["levels"][-1])
+    eligibility = report.get("eligibility") or {}
     factor = report.get("safety_factor")
-    if (report.get("eligibility") or {}).get("eligible") is not True or not _number(factor):
+    if eligibility.get("eligible") is not True or not _number(factor):
         return [(STRENGTH, "credited_without_eligibility")]
-    if stress is None or not _close(factor, strength_mpa / stress):
+    if not _eligibility_substantiated(report["levels"], eligibility):
+        return [("report", "eligibility_unsubstantiated")]
+    stress = _stress(report["levels"][-1])
+    recomputed = strength_mpa / stress if stress else None
+    if recomputed is None or not _close(factor, recomputed):
         return [("report", "safety_factor_misreported")]
     faults: list[Fault] = []
-    if (row.get("status"), row.get("reason")) != ("fail" if factor < 1 else "pass", None):
+    if (row.get("status"), row.get("reason")) != ("fail" if recomputed < 1 else "pass", None):
         faults.append((STRENGTH, "status_disagrees_with_safety_factor"))
     return faults + _measured_faults(STRENGTH, row.get("measured"), "safety_factor", "dimensionless", factor)
 
@@ -160,6 +195,11 @@ def fea_faults(rows: Mapping[str, Mapping[str, Any]], strength_mpa: float) -> li
     report = rows[STRENGTH].get("report") or {}
     if rows[STIFFNESS].get("report") != report:
         return [("report", "reports_differ")]
+    refused = [(check, "schema") for check, row in sorted(rows.items()) if violations(CHECK_RESULT, row)]
+    if violations(ANALYSIS, report):
+        refused.append(("report", "schema"))
+    if refused:
+        return refused
     faults = _level_faults(report)
     status = report.get("status")
     if status == "not_converged":

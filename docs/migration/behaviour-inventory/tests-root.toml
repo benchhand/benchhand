@@ -291,7 +291,7 @@ reason = "ADR-0017 equivalence tooling"
 path = "tests/test_fea_evidence.py"
 disposition = "keep"
 bead = "M3.18"
-reason = "new v8 test module: the judge the lamp's wheel cases read a build's fea.* results with (M3.18), over the record of w2's lamp-fdm-fea builds and the defects #1287's r1 review traced: a study stopped after two levels, a report labelled converged over a 24.95 % change, and measured values off their report"
+reason = "new v8 test module: the judge the lamp's wheel cases read a build's fea.* results with (M3.18), over the record of w2's lamp-fdm-fea builds and the defects #1287's r1 review traced: a study stopped after two levels, a report labelled converged over a 24.95 % change, and measured values off their report, and r2's: no load check or reaction, an explicit measured null, an eligibility its levels don't bear out, and a failing safety factor rounded to a pass"
 
 [[module]]
 path = "tests/test_file_hash_contract.py"
