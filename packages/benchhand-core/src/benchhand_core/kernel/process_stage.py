@@ -17,9 +17,11 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   before the model reads them; any other snapshot is a ``build.process_unrun`` warning and the plugin gets no
   machine.
 - **Measurements.** Each request the plugin asks for is one ``kernel/inspect`` request of the operation it names, of
-  ``inspect``, ``wall_thickness`` and ``mass_props``, on the provider of the kernel that built the part, over the
+  ``inspect``, ``wall_thickness``, ``mass_props`` and ``support_map``, on the provider of the kernel that built the part, over the
   STEP and GLB that kernel wrote, with their verified sha256, in a new folder ``process/<pn>/<n>/``; the STEP of a
-  part built in a distinct manufactured state is its manufacturing STEP, the state it is printed in. ``mass_props``
+  part built in a distinct manufactured state is its manufacturing STEP, the state it is printed in, and its
+  ``support_map`` is ``build.process_unrun``, as its features document holds the installed state's witnesses, which
+  a face of the manufacturing STEP may hold by chance. ``mass_props``
   carries the part's density from its record: the part's own ``density_g_cm3``, else its material entry's. The
   output is checked against the generated JSON Schema before the model reads it, and only a ``pass`` reply with
   exactly one entry for the part counts: that entry, as JSON, is the plugin's measurement. Any other reply gives the
@@ -115,7 +117,7 @@ _INSPECT_HOOK = "kernel/inspect"
 _EXPORT_HOOK = "kernel/export"
 _EXPORT = "export"
 _FDM = "fdm"
-_MEASURED = frozenset({"inspect", "wall_thickness", "mass_props"})
+_MEASURED = frozenset({"inspect", "wall_thickness", "mass_props", "support_map"})
 """The ``kernel/inspect`` operations whose one entry per part the build hands a plugin as its measurement."""
 _INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
 _EXPORT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelExportOutput"
@@ -164,12 +166,15 @@ class Processes:
 @dataclass(frozen=True)
 class StageInputs:
     """What the run reads of the build: each part's ``geometry`` and the kernel that built it, by part number, each
-    part's ``densities`` from its record, and the resolved ``materials`` and ``machines``."""
+    part's ``densities`` from its record, the resolved ``materials`` and ``machines``, and each part's ``features``
+    document where its kernel wrote it, with the sha256 the build verified, for a part built in one state alone: the
+    document's witnesses lie on the installed STEP, not on a manufacturing STEP the part is measured from."""
 
     geometry: Mapping[str, tuple[KernelName, PartFiles]]
     densities: Mapping[str, float] = field(default_factory=dict)
     materials: Mapping[str, BaseModel] = field(default_factory=dict)
     machines: Mapping[str, BaseModel] = field(default_factory=dict)
+    features: Mapping[str, tuple[Path, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -397,6 +402,15 @@ class _Stage:
         asked |= {"geometry": [geometry], "parts": [pn]}
         if request.operation == "mass_props" and pn in self.given.densities:
             asked["densities"] = [{"pn": pn, "gPerCm3": self.given.densities[pn]}]
+        if request.operation == "support_map":
+            features = self.given.features.get(pn)
+            if features is None:
+                return _unrun(
+                    pn,
+                    f"the measurement {request.key} needs a features.json of the state {pn} is measured in, which"
+                    " the build lacks: a part's features are its installed state's",
+                )
+            asked["features"] = {"path": str(features[0]), "sha256": features[1]}
         try:
             KernelInspectInput.model_validate(asked)
         except ValidationError as refused:

@@ -6031,6 +6031,184 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSupportMapInput",
+      "valid": [
+        {
+          "operation": "support_map",
+          "geometry": [
+            {
+              "pn": "LMP-0003",
+              "step": {
+                "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            }
+          ],
+          "parts": [
+            "LMP-0003"
+          ],
+          "features": {
+            "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/features.json",
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "protect": [
+            "seat_bore"
+          ],
+          "orientations": [
+            {
+              "axis": [
+                1,
+                0,
+                0
+              ],
+              "deg": 180
+            },
+            "as-modelled"
+          ],
+          "overhang_max_deg": 45
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "parts": [
+              "LMP-0003"
+            ],
+            "features": {
+              "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/features.json",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "protect": [
+              "seat_bore"
+            ],
+            "orientations": [
+              {
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "deg": 180
+              },
+              "as-modelled"
+            ],
+            "overhang_max_deg": 45
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "support_map",
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "parts": [
+              "LMP-0003"
+            ],
+            "features": {
+              "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/features.json",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "protect": [
+              "seat_bore"
+            ],
+            "orientations": [
+              {
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "deg": 180
+              },
+              "as-modelled"
+            ],
+            "overhang_max_deg": 45,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "geometry": [
+              {
+                "pn": "LMP-0003",
+                "step": {
+                  "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "parts": [
+              "LMP-0003"
+            ],
+            "features": {
+              "path": "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/features.json",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "protect": [
+              "seat_bore"
+            ],
+            "orientations": [
+              {
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "deg": 180
+              },
+              "as-modelled"
+            ],
+            "overhang_max_deg": 45
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelJointSweepInput",
       "valid": [
         {
@@ -9926,6 +10104,636 @@
                 }
               ]
             }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSupportMapOutput",
+      "valid": [
+        {
+          "operation": "support_map",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0003",
+                "status": "mapped",
+                "features": [
+                  {
+                    "id": "seat_bore",
+                    "faces": [
+                      6,
+                      7
+                    ]
+                  }
+                ],
+                "maps": [
+                  {
+                    "orientation": {
+                      "axis": [
+                        1,
+                        0,
+                        0
+                      ],
+                      "deg": 180
+                    },
+                    "overhangs": [
+                      {
+                        "face": 7,
+                        "area_mm2": 28.274333882308138
+                      }
+                    ],
+                    "landings": [],
+                    "unclassified": [],
+                    "support_area_mm2": 28.274333882308138
+                  },
+                  {
+                    "orientation": "as-modelled",
+                    "overhangs": [],
+                    "landings": [],
+                    "unclassified": [],
+                    "support_area_mm2": 0
+                  }
+                ]
+              },
+              {
+                "pn": "LMP-0004",
+                "status": "unmapped",
+                "reason": "the part holds no valid closed solid",
+                "features": [
+                  {
+                    "id": "seat_bore",
+                    "unresolved": "the part isn't mapped: the part holds no valid closed solid"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "status": "mapped",
+                  "features": [
+                    {
+                      "id": "seat_bore",
+                      "faces": [
+                        6,
+                        7
+                      ]
+                    }
+                  ],
+                  "maps": [
+                    {
+                      "orientation": {
+                        "axis": [
+                          1,
+                          0,
+                          0
+                        ],
+                        "deg": 180
+                      },
+                      "overhangs": [
+                        {
+                          "face": 7,
+                          "area_mm2": 28.274333882308138
+                        }
+                      ],
+                      "landings": [],
+                      "unclassified": [],
+                      "support_area_mm2": 28.274333882308138
+                    },
+                    {
+                      "orientation": "as-modelled",
+                      "overhangs": [],
+                      "landings": [],
+                      "unclassified": [],
+                      "support_area_mm2": 0
+                    }
+                  ]
+                },
+                {
+                  "pn": "LMP-0004",
+                  "status": "unmapped",
+                  "reason": "the part holds no valid closed solid",
+                  "features": [
+                    {
+                      "id": "seat_bore",
+                      "unresolved": "the part isn't mapped: the part holds no valid closed solid"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "support_map",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "status": "mapped",
+                  "features": [
+                    {
+                      "id": "seat_bore",
+                      "faces": [
+                        6,
+                        7
+                      ]
+                    }
+                  ],
+                  "maps": [
+                    {
+                      "orientation": {
+                        "axis": [
+                          1,
+                          0,
+                          0
+                        ],
+                        "deg": 180
+                      },
+                      "overhangs": [
+                        {
+                          "face": 7,
+                          "area_mm2": 28.274333882308138
+                        }
+                      ],
+                      "landings": [],
+                      "unclassified": [],
+                      "support_area_mm2": 28.274333882308138
+                    },
+                    {
+                      "orientation": "as-modelled",
+                      "overhangs": [],
+                      "landings": [],
+                      "unclassified": [],
+                      "support_area_mm2": 0
+                    }
+                  ]
+                },
+                {
+                  "pn": "LMP-0004",
+                  "status": "unmapped",
+                  "reason": "the part holds no valid closed solid",
+                  "features": [
+                    {
+                      "id": "seat_bore",
+                      "unresolved": "the part isn't mapped: the part holds no valid closed solid"
+                    }
+                  ]
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "status": "mapped",
+                  "features": [
+                    {
+                      "id": "seat_bore",
+                      "faces": [
+                        6,
+                        7
+                      ]
+                    }
+                  ],
+                  "maps": [
+                    {
+                      "orientation": {
+                        "axis": [
+                          1,
+                          0,
+                          0
+                        ],
+                        "deg": 180
+                      },
+                      "overhangs": [
+                        {
+                          "face": 7,
+                          "area_mm2": 28.274333882308138
+                        }
+                      ],
+                      "landings": [],
+                      "unclassified": [],
+                      "support_area_mm2": 28.274333882308138
+                    },
+                    {
+                      "orientation": "as-modelled",
+                      "overhangs": [],
+                      "landings": [],
+                      "unclassified": [],
+                      "support_area_mm2": 0
+                    }
+                  ]
+                },
+                {
+                  "pn": "LMP-0004",
+                  "status": "unmapped",
+                  "reason": "the part holds no valid closed solid",
+                  "features": [
+                    {
+                      "id": "seat_bore",
+                      "unresolved": "the part isn't mapped: the part holds no valid closed solid"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSupportMapPart",
+      "valid": [
+        {
+          "pn": "LMP-0004",
+          "status": "unmapped",
+          "reason": "the part holds no valid closed solid",
+          "features": [
+            {
+              "id": "seat_bore",
+              "unresolved": "the part isn't mapped: the part holds no valid closed solid"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "status": "unmapped",
+            "reason": "the part holds no valid closed solid",
+            "features": [
+              {
+                "id": "seat_bore",
+                "unresolved": "the part isn't mapped: the part holds no valid closed solid"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0004",
+            "status": "unmapped",
+            "reason": "the part holds no valid closed solid",
+            "features": [
+              {
+                "id": "seat_bore",
+                "unresolved": "the part isn't mapped: the part holds no valid closed solid"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "status": "unmapped",
+            "reason": "the part holds no valid closed solid",
+            "features": [
+              {
+                "id": "seat_bore",
+                "unresolved": "the part isn't mapped: the part holds no valid closed solid"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSupportFeature",
+      "valid": [
+        {
+          "id": "seat_bore",
+          "faces": [
+            6,
+            7
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "faces": [
+              6,
+              7
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "seat_bore",
+            "faces": [
+              6,
+              7
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "faces": [
+              6,
+              7
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSupportMap",
+      "valid": [
+        {
+          "orientation": "as-modelled",
+          "overhangs": [
+            {
+              "face": 7,
+              "area_mm2": 28.274333882308138
+            }
+          ],
+          "landings": [
+            {
+              "face": 2,
+              "from": [
+                7
+              ]
+            }
+          ],
+          "unclassified": [
+            {
+              "face": 9,
+              "reason": "ambiguous"
+            }
+          ],
+          "support_area_mm2": 28.274333882308138
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/orientation",
+          "instance": {
+            "overhangs": [
+              {
+                "face": 7,
+                "area_mm2": 28.274333882308138
+              }
+            ],
+            "landings": [
+              {
+                "face": 2,
+                "from": [
+                  7
+                ]
+              }
+            ],
+            "unclassified": [
+              {
+                "face": 9,
+                "reason": "ambiguous"
+              }
+            ],
+            "support_area_mm2": 28.274333882308138
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "orientation": "as-modelled",
+            "overhangs": [
+              {
+                "face": 7,
+                "area_mm2": 28.274333882308138
+              }
+            ],
+            "landings": [
+              {
+                "face": 2,
+                "from": [
+                  7
+                ]
+              }
+            ],
+            "unclassified": [
+              {
+                "face": 9,
+                "reason": "ambiguous"
+              }
+            ],
+            "support_area_mm2": 28.274333882308138,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/orientation",
+          "instance": {
+            "orientation": 12345,
+            "overhangs": [
+              {
+                "face": 7,
+                "area_mm2": 28.274333882308138
+              }
+            ],
+            "landings": [
+              {
+                "face": 2,
+                "from": [
+                  7
+                ]
+              }
+            ],
+            "unclassified": [
+              {
+                "face": 9,
+                "reason": "ambiguous"
+              }
+            ],
+            "support_area_mm2": 28.274333882308138
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSupportOverhang",
+      "valid": [
+        {
+          "face": 7,
+          "area_mm2": 28.274333882308138
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/face",
+          "instance": {
+            "area_mm2": 28.274333882308138
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "face": 7,
+            "area_mm2": 28.274333882308138,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/face",
+          "instance": {
+            "face": "not-a-number",
+            "area_mm2": 28.274333882308138
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSupportLanding",
+      "valid": [
+        {
+          "face": 2,
+          "from": [
+            7
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/face",
+          "instance": {
+            "from": [
+              7
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "face": 2,
+            "from": [
+              7
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/face",
+          "instance": {
+            "face": "not-a-number",
+            "from": [
+              7
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSupportUnclassified",
+      "valid": [
+        {
+          "face": 9,
+          "reason": "shadowed"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/face",
+          "instance": {
+            "reason": "shadowed"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "face": 9,
+            "reason": "shadowed",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/face",
+          "instance": {
+            "face": "not-a-number",
+            "reason": "shadowed"
           }
         }
       ]

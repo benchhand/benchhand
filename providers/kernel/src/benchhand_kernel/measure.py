@@ -575,7 +575,7 @@ def _interior_uv(face: Any) -> tuple[float, float] | None:
     return uv.X(), uv.Y()
 
 
-def _face_samples(face: Any) -> list[tuple[Vector, Vector]]:
+def face_samples(face: Any) -> list[tuple[Vector, Vector]]:
     """The sample points of one face, each with the face's outward unit normal there: the centres of a
     ``WALL_GRID`` by ``WALL_GRID`` grid of its parametric range that lie on the face, or, when none does, as on a
     narrow ring, one point inside the face. Empty when the face has neither."""
@@ -698,7 +698,7 @@ class _Tally:
         caster.Load(solid, 1e-6)
         inside = BRepClass3d_SolidClassifier(solid)
         for face in faces_of(solid):
-            points = _face_samples(face)
+            points = face_samples(face)
             self.unsampled += not points
             for point, normal in points:
                 self.samples += 1

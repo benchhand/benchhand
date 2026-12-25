@@ -122,6 +122,10 @@ export interface FdmCalibration {
    */
   min_skin_layers?: number;
   /**
+   * The steepest overhang this machine prints without support, in degrees from vertical, from its calibration; fdm.protect_supports maps supports past it with basis calibrated, and without it past 45 with basis generic
+   */
+  overhang_max_deg?: number;
+  /**
    * The measured accuracy in X and Y, in millimetres
    */
   xy_accuracy_mm?: number;

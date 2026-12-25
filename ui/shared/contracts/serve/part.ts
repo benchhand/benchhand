@@ -766,7 +766,7 @@ export interface FdmHints {
    */
   supports?: "none" | "auto" | "tree";
   /**
-   * Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38)
+   * Feature ids of faces to keep free of supports, or cosmetic. fdm.protect_supports fails the hinted orientation when one of their faces needs support or receives it, and print/hints.json gives them to the person who slices as an instruction (design-v8.7 §6 Outputs; design-v8.8 §14 M6.5; C-38)
    *
    * @minItems 1
    *

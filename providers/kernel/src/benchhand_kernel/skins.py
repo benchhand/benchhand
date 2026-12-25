@@ -34,7 +34,7 @@ from typing import Any
 
 from benchhand_kernel import measure, rotation
 
-__all__ = ["SKIN_FACES_MAX", "SKIN_PAIRS_MAX", "Listing", "Skin", "listing", "turn_of"]
+__all__ = ["SKIN_FACES_MAX", "SKIN_PAIRS_MAX", "Listing", "Skin", "listing", "turn_of", "turned"]
 
 SKIN_FACES_MAX = 400
 """The most horizontal planar faces of a part the provider pairs: each pair is a Boolean, so the work is bounded."""
@@ -103,7 +103,8 @@ def turn_of(axis: Sequence[float], deg: float) -> rotation.Matrix:
     return found
 
 
-def _turned(shape: Any, turn: rotation.Matrix) -> Any:
+def turned(shape: Any, turn: rotation.Matrix) -> Any:
+    """``shape`` turned by ``turn`` about the origin; its faces keep their B-rep indices."""
     (a, b, c), (d, e, f), (g, h, i) = turn
     return measure.placed(shape, [a, b, c, 0.0, d, e, f, 0.0, g, h, i, 0.0, 0.0, 0.0, 0.0, 1.0])
 
@@ -237,7 +238,7 @@ def listing(shape: Any, turn: rotation.Matrix | None) -> Listing | None:
     solid, thinnest first and at most ``SKIN_PAIRS_MAX`` of them. None when the part has more horizontal planar faces,
     over all its solids, than ``SKIN_FACES_MAX``."""
     turn = turn or rotation.IDENTITY
-    lying = _turned(shape, turn)
+    lying = turned(shape, turn)
     index = measure.FaceIndex(lying)
     solids: dict[int, int] = {}
     levels = [
