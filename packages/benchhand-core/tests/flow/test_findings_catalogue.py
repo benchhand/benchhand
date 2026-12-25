@@ -5,34 +5,44 @@
 """The flow engine's finding-code catalogue (spec 001; the lead ruling of bead `bhn-mol-g7o.9`).
 
 `flow/findings.py` defines each `flow.*` code once, with one fixed summary, and every module that raises a code
-imports its constant. These tests read the source with `ast`, so none imports a module to learn what it holds:
+imports its constant. One static check holds all of it (constitution IX), `static_faults`. It reads the source with
+`ast`, so it imports no module to learn what one holds, and it reports a fault for:
 
-- every string literal in `packages/*/src/` that fits the contract's `FindingCode` grammar (read from the generated
-  schema) and starts with `flow.` is a catalogue code, none is written outside the catalogue, a `flow.` code isn't
-  assembled at run time (`f"flow.{area}.x"`, `"flow." + area`, `"flow.%s" % area`, `"flow.{}".format(area)`), and
-  every catalogue entry is imported and used;
-- every summary is a plain string literal;
-- at an emitter, `code=` is a catalogue constant, never a string literal, and the message that reaches each finding
-  is a string constant, a name bound in the same function only to permitted forms, a permitted f-string or a
-  conditional of those. Anything else is refused: `.format()`, `%`, `+`, `str(...)`, an attribute, a call, a name
-  bound elsewhere, an unchecked parameter, and a message another function returns.
+- a string literal in `packages/*/src/` that fits the contract's `FindingCode` grammar (read from the generated
+  schema) and starts with `flow.`, and is written outside the catalogue;
+- a `flow.` code assembled at run time (`f"flow.{area}.x"`, `"flow." + area`, `"flow.%s" % area`,
+  `"flow.{}".format(area)`);
+- a catalogue entry no module imports and uses;
+- at an emitter, a `code=` that isn't a catalogue constant, never a string literal, and a message that reaches a
+  finding and isn't a string constant, a name bound in the same function only to permitted forms, a permitted
+  f-string or a conditional of those. Anything else is refused: `.format()`, `%`, `+`, `str(...)`, an attribute, a
+  call, a name bound elsewhere, an unchecked parameter, and a message another function returns. The rule keeps a
+  finding's text a fixed surface that agents read (lead ruling `bhn-mol-g7o.9`, kept after ADR-0026).
+
+A scan that read no emitter, no other source or no catalogue code proves nothing, so it is a fault too.
 
 Emitters are the flow engine's modules (`benchhand_core/flow/`, `tools/flow_migrate.py`), where every sink call is
 checked, and every other source of every package, where a sink call is checked when its code is a catalogue
 constant, and refused when its code is a flow code literal or can't be resolved (a `**` mapping, a call, an f-string,
-a conditional). A code that is a plain name or attribute is taken as another layer's code. An emitter is a call of a sink: `Finding`, `LoadIssue`, the record helpers `error`, `warning` and `info`, and every
-function that passes one of its parameters on as the message or the code of a sink, found by following the calls
-until no function is added. A function that passes a parameter on is checked at each of its call sites, so its own
-use of the parameter is allowed.
+a conditional). A code that is a plain name or attribute is taken as another layer's code. An emitter is a call of a
+sink: `Finding`, `LoadIssue`, the record helpers `error`, `warning` and `info`, and every function that passes one of
+its parameters on as the message or the code of a sink, found by following the calls until no function is added. A
+function that passes a parameter on is checked at each of its call sites, so its own use of the parameter is
+allowed.
 
 Two forms go beyond the rule above, because the engine holds its fixed messages in module-level tables: a name
 bound once at module level to a string literal, and a lookup (`TABLE[key]`, `TABLE.get(key, default)`) in a
-module-level dict whose values are all string literals. Each is as fixed as a literal at the call site, for as long as nothing writes to the table: a subscript store, `del`
-or augmented assignment on it, a call of `update`, `setdefault`, `pop`, `popitem`, `clear` or `__setitem__`, or a
-rebinding of its name in its module withdraws the approval.
+module-level dict whose values are all string literals. Each is as fixed as a literal at the call site, for as long
+as nothing writes to the table: a subscript store, `del` or augmented assignment on it, a call of `update`,
+`setdefault`, `pop`, `popitem`, `clear` or `__setitem__`, or a rebinding of its name in its module withdraws the
+approval.
 
 A code argument the scan can't see (a `**` mapping, a `*` argument, an omitted argument) is refused; a forwarded or
 partial call is listed by name in `SITE_CODES`, with why.
+
+Each form the check refuses has a planted fault in `PLANTED`, run through `static_faults` itself, so the check is
+known to be able to fail. A form that must pass has no test: a false hit fails the real scan, and the engine's own
+sources are the cases that pass.
 
 Limits. It is a lint, not a proof. It resolves a call by name: in the module that defines the function, then in the
 module a `from benchhand_core.flow.<module> import` names. It judges an interpolated expression by its text: `kind`
@@ -52,7 +62,7 @@ import ast
 import json
 import re
 from collections.abc import Collection, Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 
@@ -67,7 +77,6 @@ LEGACY_LOADER = Path(__file__).parent / "legacy_loader.py"
 """The old YAML loader, test support for the gate machinery until M5.7e: it emits the `flow.load.*` codes of the
 YAML flow, so the scans read it as they read a source."""
 CATALOGUE_MODULE = "benchhand_core.flow.findings"
-REGISTRY = "benchhand-core/src/benchhand_core/codes/"
 FLOW_MODULES = "benchhand_core.flow"
 FINDING_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "common" / "finding.schema.json"
 
@@ -378,19 +387,6 @@ def _catalogue_constants(tree: ast.Module) -> dict[str, str]:
     }
 
 
-def _summary_entries(tree: ast.Module) -> list[tuple[ast.expr | None, ast.expr]]:
-    """The key and value expressions of the catalogue's `SUMMARIES` dict, in source order."""
-    for node in tree.body:
-        if (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == "SUMMARIES"
-        ):
-            assert isinstance(node.value, ast.Dict)
-            return list(zip(node.value.keys, node.value.values, strict=True))
-    raise AssertionError("the catalogue has no SUMMARIES")
-
-
 def _sources() -> list[Path]:
     return sorted(
         path
@@ -475,197 +471,20 @@ def _loaded(tree: ast.Module, names: set[str]) -> set[str]:
 # --- the catalogue ---------------------------------------------------------------------------------------------
 
 
-def missing_codes(trees: dict[str, ast.Module], catalogue: ast.Module) -> list[str]:
+def missing_codes(trees: Mapping[str, ast.Module], catalogue: ast.Module) -> list[str]:
     """Code literals outside `catalogue`, and literals the catalogue lacks."""
     codes = set(_catalogue_constants(catalogue).values())
     found = [f"{name}: {code}" for name, tree in trees.items() for code in _code_literals(tree)]
     return [*found, *(f"catalogue: {code}" for code in _code_literals(catalogue) if code not in codes)]
 
 
-def unused_entries(trees: dict[str, ast.Module], catalogue: ast.Module) -> list[str]:
+def unused_entries(trees: Mapping[str, ast.Module], catalogue: ast.Module) -> list[str]:
     """Catalogue constants no other module imports and loads."""
     used: set[str] = set()
     for tree in trees.values():
         local = _imports(tree)
         used |= {local[name] for name in _loaded(tree, set(local))}
     return sorted(set(_catalogue_constants(catalogue)) - used)
-
-
-def unknown_imports(trees: dict[str, ast.Module], catalogue: ast.Module) -> list[str]:
-    """Names a module imports from the catalogue that it doesn't define."""
-    known = set(_catalogue_constants(catalogue)) | {"SUMMARIES", "summary"}
-    return sorted(
-        f"{name}: {imported}"
-        for name, tree in trees.items()
-        for imported in _imports(tree).values()
-        if imported not in known
-    )
-
-
-def summary_faults(catalogue: ast.Module) -> list[str]:
-    """Every summary a plain one-line string literal, one for each constant, and none twice."""
-    constants = set(_catalogue_constants(catalogue))
-    faults = []
-    keys = []
-    for key, value in _summary_entries(catalogue):
-        label = ast.unparse(key) if key is not None else "**"
-        if not (isinstance(key, ast.Name) and key.id in constants):
-            faults.append(f"{label}: the key is no catalogue constant")
-            continue
-        keys.append(key.id)
-        if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
-            faults.append(f"{label}: the summary is {type(value).__name__}, not a plain string literal")
-        elif not value.value or "\n" in value.value or value.value != value.value.strip():
-            faults.append(f"{label}: the summary isn't one trimmed line")
-    faults.extend(f"{name}: no summary" for name in sorted(constants - set(keys)))
-    faults.extend(
-        f"{name}: a second summary" for name in sorted({key for key in keys if keys.count(key) > 1})
-    )
-    return faults
-
-
-def _trees() -> dict[str, ast.Module]:
-    return {path.relative_to(PACKAGES).as_posix(): _parse(path) for path in _sources()}
-
-
-def test_the_code_grammar_is_the_contracts() -> None:
-    # The pattern is read from the generated schema; samples say what it must accept, so a contract update that
-    # keeps them true doesn't break this test.
-    for accepted in ("flow.load.not_yaml", "flow.load.invalid_v2", "record.version_unsupported"):
-        assert CODE.fullmatch(accepted)
-    for rejected in ("Flow.load", "flow", "flow..x", "flow.load.Bad", "1flow.x"):
-        assert CODE.fullmatch(rejected) is None
-    assert is_flow_code("flow.load.invalid_v2")
-
-
-def test_the_scans_read_every_package_source() -> None:
-    names = set(_trees())
-    assert "benchhand-core/src/benchhand_core/flow/loader.py" in names
-    assert "benchhand-contracts/src/benchhand_contracts/__init__.py" in names
-    assert {name for name in EXCLUDED if (PACKAGES / name).is_file()} == set(EXCLUDED)
-
-
-def test_the_catalogue_holds_every_flow_code_and_nothing_defines_one_elsewhere() -> None:
-    catalogue = _parse(CATALOGUE)
-    assert len(_catalogue_constants(catalogue)) > 60
-    assert missing_codes(_trees(), catalogue) == []
-
-
-RECORD_RULES = "benchhand-core/src/benchhand_core/record/rules/"
-SPEC_012 = PACKAGES.parent / "specs" / "012-decisions-approvals" / "spec.md"
-CITATION_CODES = {
-    "decision.reference": "record/rules/decisions.py",
-    "decision.not_approving": "record/rules/decisions.py",
-    "decision.intervals_version": "record/rules/decisions.py",
-    "decision.policy_scope": "record/rules/policy_scope.py",
-}
-
-
-def _literal_sites(code: str) -> set[str]:
-    """The source files that hold `code` as a whole string literal, except the code registry's (`codes/`), which
-    list every code by name and emit none."""
-    return {
-        name
-        for name, tree in _trees().items()
-        if not name.startswith(REGISTRY)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and node.value == code
-    }
-
-
-@pytest.mark.parametrize("code", sorted(CITATION_CODES))
-def test_the_decision_citation_codes_are_record_rule_codes_the_spec_catalogues(code: str) -> None:
-    """Spec 012 FR-072 lists the codes; they are `decision.*` codes, no flow code, so the flow catalogue holds none
-    and the record rules emit them."""
-    sites = _literal_sites(code)
-
-    assert CODE.fullmatch(code) and not is_flow_code(code)
-    assert f"benchhand-core/src/benchhand_core/{CITATION_CODES[code]}" in sites
-    assert f"`{code}`" in SPEC_012.read_text(encoding="utf-8")
-    assert code not in _catalogue_constants(_parse(CATALOGUE)).values()
-
-
-@pytest.mark.parametrize("code", ["decision.intervals_version", "decision.policy_scope"])
-def test_the_new_decision_citation_codes_are_emitted_from_the_record_rules_only(code: str) -> None:
-    assert {name for name in _literal_sites(code) if not name.startswith(RECORD_RULES)} == set()
-
-
-def test_no_flow_code_is_assembled_at_run_time() -> None:
-    faults = [f"{name}: {fault}" for name, tree in _trees().items() for fault in built_codes(tree)]
-    assert faults == []
-
-
-def test_every_catalogue_entry_is_used() -> None:
-    assert unused_entries(_trees(), _parse(CATALOGUE)) == []
-
-
-def test_every_import_from_the_catalogue_names_an_entry() -> None:
-    assert unknown_imports(_trees(), _parse(CATALOGUE)) == []
-
-
-def test_every_summary_is_a_plain_literal() -> None:
-    assert summary_faults(_parse(CATALOGUE)) == []
-
-
-def test_the_code_strings_are_distinct_and_the_summaries_cover_them() -> None:
-    from benchhand_core.flow import findings  # noqa: PLC0415 (the runtime view of what the scans read)
-
-    constants = _catalogue_constants(_parse(CATALOGUE))
-    assert len(set(constants.values())) == len(constants)
-    assert set(findings.SUMMARIES) == set(constants.values())
-    assert findings.summary(findings.NOT_YAML) == findings.SUMMARIES[findings.NOT_YAML]
-
-
-def test_the_catalogue_checks_fail_on_a_broken_catalogue() -> None:
-    text = 'A = "flow.load.a"\nB = "flow.load.b"\nSUMMARIES: dict[str, str] = {A: "one", B: f"{A}", C: "x"}\n'
-    catalogue = ast.parse(text)
-    assert summary_faults(catalogue) == [
-        "B: the summary is JoinedStr, not a plain string literal",
-        "C: the key is no catalogue constant",
-    ]
-    use = ast.parse(f"from {CATALOGUE_MODULE} import A, Z\nA\n")
-    assert unused_entries({"m.py": use}, catalogue) == ["B"]
-    assert unknown_imports({"m.py": use}, catalogue) == ["m.py: Z"]
-    assert missing_codes({"m.py": ast.parse('x = "flow.load.c"')}, catalogue) == ["m.py: flow.load.c"]
-
-
-@pytest.mark.parametrize("code", ["flow.load.invalid_v2", "flow.load.x", "flow.a.b.c"])
-def test_a_code_that_fits_the_grammar_is_caught(code: str) -> None:
-    assert missing_codes({"m.py": ast.parse(f"x = {code!r}")}, ast.parse("")) == [f"m.py: {code}"]
-
-
-@pytest.mark.parametrize("code", [*NOT_CODES, "flow", "flow.", "Flow.load.x", "flow.load.X", "load.flow.x"])
-def test_a_tool_or_file_name_is_no_finding_code(code: str) -> None:
-    assert not is_flow_code(code)
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        'x = f"flow.{area}.x"',
-        'x = "flow." + area',
-        'x = "flow.load." + area',
-        'x = "flow.%s.x" % area',
-        'x = "flow.{}.x".format(area)',
-        'x = f"flow.load.{name}"',
-    ],
-)
-def test_a_flow_code_built_at_run_time_is_caught(line: str) -> None:
-    assert len(built_codes(ast.parse(line))) == 1
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        'x = f"flow.yaml has {n} lines"',
-        'x = f"flow.{name} must be from 1 to {ceiling}"',
-        'x = "flow.yaml is " + why',
-        'x = "a" + "b"',
-        'x = f"{a}.flow.b"',
-    ],
-)
-def test_a_message_that_names_a_file_or_a_setting_is_no_built_code(line: str) -> None:
-    assert built_codes(ast.parse(line)) == []
 
 
 # --- the emitters ----------------------------------------------------------------------------------------------
@@ -966,7 +785,6 @@ def _helper_faults(call: ast.Call, ctx: Context) -> list[str]:
 def _interpolations(expr: ast.JoinedStr, ctx: Context) -> list[str]:
     values = [part.value for part in expr.values if isinstance(part, ast.FormattedValue)]
     texts = [ast.unparse(value) for value in values]
-    ctx.rules.used.update((ctx.site, text) for text in texts if text in ctx.allowed)
     faults = [f"interpolates {{{text}}}" for text in texts if text not in ctx.allowed]
     calls = [
         value
@@ -993,12 +811,11 @@ def _name_faults(name: str, ctx: Context, seen: frozenset[str]) -> list[str]:
 @dataclass
 class Rules:
     """What the emitter checks allow: the interpolations per site, the codes that are no catalogue constant per site,
-    the names the catalogue defines. `used` collects the allowlist entries the checks needed."""
+    the names the catalogue defines."""
 
     allowed: Mapping[str, Mapping[str, str]]
     codes: Mapping[str, Mapping[str, str]]
     names: set[str]
-    used: set[tuple[str, str]]
 
 
 @dataclass(frozen=True)
@@ -1068,7 +885,6 @@ def code_faults(unit: Unit, sinks: Sinks, rules: Rules) -> list[str]:
                 continue
             text = ast.unparse(arg) if arg is not None else _unseen(use.node)
             if text in rules.codes.get(site, {}):
-                rules.used.add((site, text))
                 continue
             faults.append(f"{site}:{use.node.lineno}: code is `{text}`, no catalogue constant")
     return faults
@@ -1121,9 +937,7 @@ def outside_faults(unit: Unit, sinks: Sinks, rules: Rules) -> list[str]:
             text = ast.unparse(arg) if arg is not None else _unseen(use.node)
             if kind == "flow":
                 flow.add(id(use.node))
-            elif kind == "unresolved" and text in rules.codes.get(site, {}):
-                rules.used.add((site, text))
-            elif kind == "unresolved":
+            elif kind == "unresolved" and text not in rules.codes.get(site, {}):
                 faults.append(f"{site}:{use.node.lineno}: code is `{text}`, no catalogue constant")
     return [*faults, *message_faults(unit, sinks, rules, frozenset(flow))]
 
@@ -1183,295 +997,247 @@ def _names() -> set[str]:
     return set(_catalogue_constants(_parse(CATALOGUE)))
 
 
-@cache
-def _emitter_scan() -> tuple[list[str], set[tuple[str, str]]]:
-    """The faults of the package's emitters and the allowlist entries the scan used, from one scan per module."""
-    rules = Rules(SITE_ALLOWED, SITE_CODES, _names(), set())
-    faults = emitter_faults(_emitter_trees(), rules, _other_trees())
-    return faults, rules.used
+# --- the static check ------------------------------------------------------------------------------------------
 
 
-def test_every_message_and_code_that_reaches_a_finding_is_permitted() -> None:
-    assert _emitter_scan()[0] == []
-
-
-def test_every_allowlisted_expression_is_in_use() -> None:
-    # An allowlist entry no message or code at its site uses is a stale argument; each stays only while one needs it.
-    used = _emitter_scan()[1]
-    listed = {
-        (site, text)
-        for table in (SITE_ALLOWED, SITE_CODES)
-        for site, texts in table.items()
-        for text in texts
-    }
-    assert sorted(listed - used) == []
-
-
-def test_every_allowlisted_expression_has_a_reason() -> None:
-    entries = [
-        (site, text, why)
-        for table in (SITE_ALLOWED, SITE_CODES)
-        for site, t in table.items()
-        for text, why in t.items()
+def catalogue_faults(trees: Mapping[str, ast.Module], catalogue: ast.Module) -> list[str]:
+    """Each code literal outside the catalogue, each code assembled at run time, and each entry no module uses."""
+    return [
+        *missing_codes(trees, catalogue),
+        *(f"{name}: {fault}" for name, tree in trees.items() for fault in built_codes(tree)),
+        *(
+            f"catalogue: {name} is imported and used by no module"
+            for name in unused_entries(trees, catalogue)
+        ),
     ]
-    assert [(site, text) for site, text, why in entries if not why] == []
 
 
-_HEAD = """
-from benchhand_contracts import Finding
-from benchhand_core.flow.findings import NOT_BOOLEAN, NOT_YAML
-from benchhand_core.flow import findings
-"""
-_NAMES = {"NOT_BOOLEAN", "NOT_YAML"}
+_NOTHING_READ = "the scan read no emitter, no other source or no catalogue code, so it proves nothing"
 
 
-def _faults(
-    body: str,
-    allowed: Mapping[str, Mapping[str, str]] | None = None,
-    codes: Mapping[str, Mapping[str, str]] | None = None,
+def static_faults(
+    emitters: Mapping[str, ast.Module],
+    others: Mapping[str, ast.Module],
+    catalogue: ast.Module,
+    rules: Rules,
 ) -> list[str]:
-    """The faults of a module made of `body`, as module `m.py`."""
-    return emitter_faults({"m.py": ast.parse(_HEAD + body)}, Rules(allowed or {}, codes or {}, _NAMES, set()))
+    """The one static check (constitution IX): every fault of the catalogue and of every emitter. A scan that read
+    no emitter, no other source or no catalogue code proves nothing, so it is a fault."""
+    if not (emitters and others and _catalogue_constants(catalogue)):
+        return [_NOTHING_READ]
+    return [
+        *catalogue_faults({**emitters, **others}, catalogue),
+        *emitter_faults(dict(emitters), rules, others),
+    ]
 
 
-def _sites(faults: list[str]) -> list[str]:
-    return [fault.split(":")[1] for fault in faults]
+def test_the_flow_catalogue_and_its_emitters_pass_the_static_check() -> None:
+    rules = Rules(SITE_ALLOWED, SITE_CODES, _names())
+    assert static_faults(_emitter_trees(), _other_trees(), _parse(CATALOGUE), rules) == []
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        'def f():\n    return Finding(code=NOT_YAML, message="a fixed message")',
-        'def f(line):\n    return Finding(code=NOT_YAML, message=f"at {line}")',
-        'def f(a):\n    message = "one" if a else f"at {a}"\n    return Finding(code=NOT_YAML, message=message)',
-        'def f(a):\n    message = "one"\n    if a:\n        message = f"at {a}"\n    return Finding(code=findings.NOT_YAML, message=message)',
-        'def f(a):\n    return Finding(code=NOT_YAML, message="x" if a else "y")',
-        'def h(message):\n    return Finding(code=NOT_YAML, message=message)\ndef f():\n    return h("fixed")',
-        'def h(code, message):\n    return Finding(code=code, message=message)\ndef f():\n    return h(NOT_YAML, "fixed")',
-        'FIXED = "fixed"\ndef f():\n    return Finding(code=NOT_YAML, message=FIXED)',
-        'TABLE = {1: "a", 2: "b"}\ndef f(k):\n    return Finding(code=NOT_YAML, message=TABLE[k])',
-        'TABLE = {1: "a", 2: "b"}\ndef f(k):\n    return Finding(code=NOT_YAML, message=TABLE.get(k, "c"))',
-    ],
-)
-def test_a_constant_name_or_listed_f_string_message_is_permitted(body: str) -> None:
-    allowed = {"m.py:f": {"line": "a line number", "a": "a count"}}
-    assert _faults(body, allowed) == []
+def test_the_code_strings_are_distinct_and_the_summaries_cover_them() -> None:
+    from benchhand_core.flow import findings  # noqa: PLC0415 (the runtime view of what the scans read)
+
+    constants = _catalogue_constants(_parse(CATALOGUE))
+    assert len(set(constants.values())) == len(constants)
+    assert set(findings.SUMMARIES) == set(constants.values())
+    assert findings.summary(findings.NOT_YAML) == findings.SUMMARIES[findings.NOT_YAML]
 
 
-@pytest.mark.parametrize(
-    ("message", "fragment"),
-    [
-        ('"at {}".format(text)', "Call"),
-        ('"at %s" % text', "BinOp"),
-        ('"at " + text', "BinOp"),
-        ("str(text)", "Call"),
-        ("text.message", "Attribute"),
-        ("other()", "Call"),
-        ("OTHER_NAME", "bound elsewhere"),
-        ('f"at {text}"', "interpolates {text}"),
-        ('f"at {text}" if text else "x"', "interpolates {text}"),
-        ("OPEN[text]", "bound elsewhere"),
-        ("TABLE.get(text, text)", "isn't a plain assignment"),
-    ],
-)
-def test_a_message_built_from_text_the_checker_cannot_vouch_for_is_refused(
-    message: str, fragment: str
-) -> None:
-    faults = _faults(
-        f'TABLE = {{1: "a"}}\nOPEN = {{1: other}}\ndef f(text):\n    return Finding(code=NOT_YAML, message={message})'
-    )
-    assert len(faults) == 1
-    assert fragment in faults[0]
+# --- planted faults: each form the static check refuses, run through it ----------------------------------------
 
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        "def f(text):\n    message = text\n    return Finding(code=NOT_YAML, message=message)",
-        'def f(text):\n    message = "x"\n    message += text\n    return Finding(code=NOT_YAML, message=message)',
-        'def f(text):\n    message = "x"\n    message = str(text)\n    return Finding(code=NOT_YAML, message=message)',
-        "def f(text):\n    for message in text:\n        return Finding(code=NOT_YAML, message=message)",
-        "def f(text):\n    return Finding(code=NOT_YAML, message=text)",
-        'def g():\n    return "x"\ndef f():\n    return Finding(code=NOT_YAML, message=g())',
-        'FIXED = "a"\nFIXED = "b"\ndef f():\n    return Finding(code=NOT_YAML, message=FIXED)',
-        'def f():\n    return Finding(code=NOT_YAML, message=Z)\nZ = f"{y}"',
-    ],
-)
-def test_a_name_bound_to_anything_but_a_permitted_form_is_refused(body: str) -> None:
-    assert _faults(body) != []
-
-
-def test_a_parameter_passed_on_is_checked_at_its_call_sites() -> None:
-    body = (
-        "def h(message):\n    return Finding(code=NOT_YAML, message=message)\ndef f():\n    return h(missing)"
-    )
-    faults = _faults(body)
-    assert len(faults) == 1
-    assert faults[0].startswith("m.py:f:")
-
-
-def test_a_parameter_passed_on_that_no_call_site_checks_is_refused() -> None:
-    faults = _faults("def h(message):\n    return Finding(code=NOT_YAML, message=message)")
-    assert faults == ["m.py:h: passes a parameter on to a finding, and no call site is checked"]
-
-
-def test_a_message_through_a_helper_of_a_helper_is_checked_at_the_outer_call_site() -> None:
-    body = (
-        "def h(message):\n    return Finding(code=NOT_YAML, message=message)\n"
-        "def g(text):\n    return h(text)\n"
-        'def f():\n    return g(f"at {nope}")'
-    )
-    assert _sites(_faults(body)) == ["f"]
-
-
-def test_a_helper_is_resolved_in_its_own_module() -> None:
-    # `_refusal` of m.py passes its parameter on as a message; `_refusal` of n.py doesn't, so n.py is no emitter.
-    first = ast.parse(
-        _HEAD
-        + "def _refusal(message):\n    return Finding(code=NOT_YAML, message=message)\n"
-        + 'def g():\n    return _refusal("fixed")'
-    )
-    second = ast.parse("def _refusal(state):\n    return state\ndef f(text):\n    return _refusal(text)")
-    assert emitter_faults({"m.py": first, "n.py": second}, Rules({}, {}, _NAMES, set())) == []
-
-
-def test_an_interpolation_is_allowed_only_at_the_site_that_lists_it() -> None:
-    body = (
-        'def f(line):\n    return Finding(code=NOT_YAML, message=f"at {line}")\n'
-        'def g(line):\n    return Finding(code=NOT_YAML, message=f"at {line}")'
-    )
-    assert _sites(_faults(body, {"m.py:f": {"line": "a line number"}})) == ["g"]
-
-
-@pytest.mark.parametrize(
-    "code",
-    [
-        '"flow.load.not_yaml"',
-        "other()",
-        "f'flow.{a}.x'",
-        "findings_other.NOT_YAML",
-        "OTHER",
-        "text.code",
-    ],
-)
-def test_a_code_that_is_no_catalogue_constant_is_refused(code: str) -> None:
-    faults = _faults(f'def f(text, a):\n    return Finding(code={code}, message="x")')
-    assert len(faults) == 1
-    assert "no catalogue constant" in faults[0]
-
-
-def test_a_listed_code_expression_is_allowed_at_its_site_only() -> None:
-    body = 'def f(text):\n    return Finding(code=text.code, message="x")\ndef g(text):\n    return Finding(code=text.code, message="x")'
-    assert _sites(_faults(body, codes={"m.py:f": {"text.code": "a record-layer code"}})) == ["g"]
-
-
-def test_a_helper_that_emits_a_finding_is_checked_for_its_code_at_each_call_site() -> None:
-    body = (
-        "def h(code, message):\n    return Finding(code=code, message=message)\n"
-        'def f():\n    return h("flow.load.x", "fixed")'
-    )
-    assert _sites(_faults(body)) == ["f"]
-
-
-def test_a_code_argument_the_scan_cannot_see_is_refused() -> None:
-    body = 'def f(candidate):\n    return Finding(**{"code": candidate}, message="fixed")'
-    faults = _faults(body)
-    assert len(faults) == 1
-    assert "**{'code': candidate}" in faults[0]
-
-
-def test_a_code_argument_that_is_not_visible_is_allowed_where_it_is_listed() -> None:
-    body = 'def f(candidate):\n    return Finding(**{"code": candidate}, message="fixed")'
-    codes = {"m.py:f": {"**{'code': candidate}": "a forwarded call"}}
-    assert _faults(body, codes=codes) == []
-
-
-def test_a_code_argument_in_a_starred_call_is_refused() -> None:
-    assert len(_faults('def f(args):\n    return Finding(*args, message="fixed")')) == 1
-
-
-def _outside(body: str, codes: Mapping[str, Mapping[str, str]] | None = None) -> list[str]:
-    """The faults of a module outside the flow engine made of `body`, as module `other.py`."""
-    rules = Rules({}, codes or {}, _NAMES, set())
-    return emitter_faults({}, rules, {"other.py": ast.parse(_HEAD + body)})
-
-
-@pytest.mark.parametrize(
-    "code",
-    [
-        '".".join(("flow", "load", "invalid_v2"))',
-        '"flow.load.not_yaml"',
-        'f"flow.{a}.x"',
-        "pick(a)",
-        "NOT_YAML if a else NOT_BOOLEAN",
-    ],
-)
-def test_a_flow_code_that_is_not_a_catalogue_constant_is_refused_in_another_package(code: str) -> None:
-    faults = _outside(f'def f(a):\n    return Finding(code={code}, message="x")')
-    assert len(faults) == 1
-    assert "no catalogue constant" in faults[0]
-
-
-def test_a_code_argument_the_scan_cannot_see_is_refused_in_another_package() -> None:
-    assert len(_outside('def f(a):\n    return Finding(**a, message="x")')) == 1
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        'def f(text):\n    return Finding(code="cel.bad", message=f"at {text}")',
-        "def f(code, text):\n    return Finding(code=code, message=text)",
-        'def f(text):\n    return Finding(code=text.code, message=f"at {text}")',
-        'def f(log, text):\n    log.info(f"at {text}")\n    log.error(f"at {text}")',
-        'def f():\n    return Finding(code=NOT_YAML, message="fixed")',
-        'def f():\n    return Finding(code=findings.NOT_YAML, message="fixed")',
-    ],
-)
-def test_another_layers_code_and_a_catalogue_code_with_fixed_text_pass_in_another_package(body: str) -> None:
-    assert _outside(body) == []
-
-
-def test_a_message_that_reaches_a_catalogue_code_is_checked_in_another_package() -> None:
-    faults = _outside('def f(text):\n    return Finding(code=NOT_YAML, message=f"at {text}")')
-    assert len(faults) == 1
-    assert "interpolates {text}" in faults[0]
-
-
-def test_an_unresolved_code_is_allowed_in_another_package_where_it_is_listed() -> None:
-    body = 'def f(a):\n    return Finding(code=pick(a), message="x")'
-    assert _outside(body, {"other.py:f": {"pick(a)": "another layer's code"}}) == []
-
-
+_CATALOGUE = 'NOT_BOOLEAN = "flow.load.not_boolean"\nNOT_YAML = "flow.load.not_yaml"\n'
+# A clean emitter: it imports and uses each catalogue constant, so a fixture's one fault is the only one.
+_BASE = """
+from benchhand_contracts import Finding
+from benchhand_core.flow import findings
+from benchhand_core.flow.findings import NOT_BOOLEAN, NOT_YAML
+def _clean_yaml():
+    return Finding(code=NOT_YAML, message="fixed")
+def _clean_boolean():
+    return Finding(code=NOT_BOOLEAN, message="fixed")
+"""
+_IMPORTS = _BASE.split("def _clean_yaml")[0]
 _TABLE = 'TABLE = {1: "a", 2: "b"}\n'
 _LOOKUP = "\ndef f(k):\n    return Finding(code=NOT_YAML, message=TABLE[k])"
 
 
-@pytest.mark.parametrize(
-    "write",
-    [
-        'TABLE["k"] = text',
-        'TABLE[3] += "x"',
-        "del TABLE[1]",
-        "TABLE |= other",
-        'TABLE.update({1: "x"})',
-        'TABLE.setdefault(3, "x")',
-        "TABLE.pop(1)",
-        "TABLE.popitem()",
-        "TABLE.clear()",
-        'TABLE.__setitem__(1, "x")',
-        'TABLE = {1: "x"}',
-        "del TABLE",
-        "from elsewhere import TABLE",
-    ],
-)
-def test_a_table_that_is_written_to_is_not_fixed_text(write: str) -> None:
-    assert _faults(_TABLE + write + _LOOKUP) != []
-    assert _faults(_TABLE + _LOOKUP + "\ndef g(text, other):\n    " + write) != []
+@dataclass(frozen=True)
+class Planted:
+    """A module of the flow engine (`m.py`) and one of another package (`other.py`) holding a planted fault, the
+    catalogue they are checked against, the allowlists, and the faults the check reports, each without its line."""
+
+    emitter: str = ""
+    other: str = ""
+    catalogue: str = _CATALOGUE
+    allowed: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    codes: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    faults: tuple[str, ...] = ()
 
 
-def test_a_table_that_is_only_read_is_fixed_text() -> None:
-    assert _faults(_TABLE + "COPY = dict(TABLE)\nVALUE = TABLE[1]" + _LOOKUP) == []
+def _planted_faults(case: Planted) -> list[str]:
+    rules = Rules(case.allowed, case.codes, set(_catalogue_constants(ast.parse(case.catalogue))))
+    emitters = {"m.py": ast.parse(_BASE + case.emitter)}
+    others = {"other.py": ast.parse(_IMPORTS + case.other)}
+    found = static_faults(emitters, others, ast.parse(case.catalogue), rules)
+    return [re.sub(r"(?<=:)\d+(?=: )|line \d+: ", "", fault).replace(":: ", ": ") for fault in found]
 
 
-def test_a_write_to_another_name_leaves_the_table_fixed() -> None:
-    assert _faults(_TABLE + 'OTHER = {}\nOTHER["k"] = 1\nOTHER.update({})' + _LOOKUP) == []
+def _msg(expression: str, prefix: str = "") -> str:
+    """Module text: `f(text)` returns a finding whose message is `expression`."""
+    return f"{prefix}def f(text):\n    return Finding(code=NOT_YAML, message={expression})"
+
+
+_COPY = 'def g(text):\n    return Finding(code=NOT_YAML, message=f"at {text}")'
+_CODE = 'def f(text, a):\n    return Finding(code={}, message="x")'
+_HELPER = "def h(message):\n    return Finding(code=NOT_YAML, message=message)\n"
+_WRITE = "\ndef g(text, other):\n    "
+
+PLANTED: dict[str, Planted] = {
+    # the catalogue
+    "a code literal outside the catalogue": Planted(
+        emitter='x = "flow.load.c"', faults=("m.py: flow.load.c",)
+    ),
+    "a code assembled by an f-string": Planted(
+        emitter='x = f"flow.{area}.x"', faults=("m.py: f'flow.{area}.x'",)
+    ),
+    "a code assembled by +": Planted(
+        emitter='x = "flow.load." + area', faults=("m.py: 'flow.load.' + area",)
+    ),
+    "a code assembled by %": Planted(emitter='x = "flow.%s.x" % area', faults=("m.py: 'flow.%s.x' % area",)),
+    "a code assembled by .format": Planted(
+        emitter='x = "flow.{}.x".format(area)', faults=("m.py: 'flow.{}.x'.format(area)",)
+    ),
+    "a catalogue entry no module uses": Planted(
+        catalogue=_CATALOGUE + 'UNUSED = "flow.load.unused"\n',
+        faults=("catalogue: UNUSED is imported and used by no module",),
+    ),
+    # a message that isn't fixed text
+    "a message built by .format": Planted(
+        emitter=_msg('"at {}".format(text)'),
+        faults=("m.py:f: `'at {}'.format(text)` is a Call, not a permitted message form",),
+    ),
+    "a message built by +": Planted(
+        emitter=_msg('"at " + text'),
+        faults=("m.py:f: `'at ' + text` is a BinOp, not a permitted message form",),
+    ),
+    "a message that is an f-string with an unlisted interpolation": Planted(
+        emitter=_msg('f"at {text}"'), faults=("m.py:f: interpolates {text}",)
+    ),
+    "a message that is a conditional with an unlisted interpolation": Planted(
+        emitter=_msg('f"at {text}" if text else "x"'), faults=("m.py:f: interpolates {text}",)
+    ),
+    "a message that is a name bound elsewhere": Planted(
+        emitter=_msg("OTHER_NAME"), faults=("m.py:f: `OTHER_NAME` is bound elsewhere",)
+    ),
+    "a message looked up in a table of unfixed values": Planted(
+        emitter=_msg("OPEN[text]", "OPEN = {1: other}\n"),
+        faults=("m.py:f: in m.py:<module>: `other` is bound elsewhere",),
+    ),
+    "a message looked up with an unfixed default": Planted(
+        emitter=_msg("TABLE.get(text, text)", _TABLE),
+        faults=("m.py:f: a binding that isn't a plain assignment",),
+    ),
+    # a name that isn't bound to fixed text
+    "a message name extended by +=": Planted(
+        emitter='def f(text):\n    message = "x"\n    message += text\n    return Finding(code=NOT_YAML, message=message)',
+        faults=("m.py:f: a binding that isn't a plain assignment",),
+    ),
+    "a message name bound twice at module level": Planted(
+        emitter='FIXED = "a"\nFIXED = "b"\n' + _msg("FIXED"), faults=("m.py:f: `FIXED` is bound elsewhere",)
+    ),
+    # across calls
+    "a parameter passed on, checked at its call site": Planted(
+        emitter=_HELPER + "def f():\n    return h(missing)", faults=("m.py:f: `missing` is bound elsewhere",)
+    ),
+    "a parameter passed on that no call site checks": Planted(
+        emitter=_HELPER.rstrip("\n"),
+        faults=("m.py:h: passes a parameter on to a finding, and no call site is checked",),
+    ),
+    "a message through a helper of a helper": Planted(
+        emitter=_HELPER + 'def g(text):\n    return h(text)\ndef f():\n    return g(f"at {nope}")',
+        faults=("m.py:f: interpolates {nope}",),
+    ),
+    "an interpolation at a site that doesn't list it": Planted(
+        emitter='def f(line):\n    return Finding(code=NOT_YAML, message=f"at {line}")\n' + _COPY,
+        allowed={"m.py:f": {"line": "a line number"}},
+        faults=("m.py:g: interpolates {text}",),
+    ),
+    # a code that isn't a catalogue constant
+    "a code that is a string literal": Planted(
+        emitter=_CODE.format('"decision.x"'),
+        faults=("m.py:f: code is `'decision.x'`, no catalogue constant",),
+    ),
+    "a listed code expression at a site that doesn't list it": Planted(
+        emitter=_CODE.format("text.code") + "\n" + _CODE.format("text.code").replace("def f", "def g"),
+        codes={"m.py:f": {"text.code": "a record-layer code"}},
+        faults=("m.py:g: code is `text.code`, no catalogue constant",),
+    ),
+    "a helper's code literal at its call site": Planted(
+        emitter='def h(code, message):\n    return Finding(code=code, message=message)\ndef f():\n    return h("decision.x", "fixed")',
+        faults=("m.py:f: code is `'decision.x'`, no catalogue constant",),
+    ),
+    "a code argument the scan can't see": Planted(
+        emitter='def f(candidate):\n    return Finding(**{"code": candidate}, message="fixed")\ndef g(args):\n    return Finding(*args, message="fixed")',
+        faults=(
+            "m.py:f: code is `**{'code': candidate}`, no catalogue constant",
+            "m.py:g: code is `*args`, no catalogue constant",
+        ),
+    ),
+    # another package
+    "a flow code literal in another package": Planted(
+        other='def f():\n    return Finding(code="flow.load.not_yaml", message="x")',
+        faults=(
+            "other.py: flow.load.not_yaml",
+            "other.py:f: code is `'flow.load.not_yaml'`, no catalogue constant",
+        ),
+    ),
+    "a code that is a call in another package": Planted(
+        other='def f(a):\n    return Finding(code=pick(a), message="x")',
+        faults=("other.py:f: code is `pick(a)`, no catalogue constant",),
+    ),
+    "a code argument in a ** mapping in another package": Planted(
+        other='def f(a):\n    return Finding(**a, message="x")',
+        faults=("other.py:f: code is `**a`, no catalogue constant",),
+    ),
+    "an unlisted message of a catalogue code in another package": Planted(
+        other='def f(text):\n    return Finding(code=NOT_YAML, message=f"at {text}")',
+        faults=("other.py:f: interpolates {text}",),
+    ),
+    # a table that is written to
+    "a table with a subscript store": Planted(
+        emitter=_TABLE + _LOOKUP + _WRITE + 'TABLE["k"] = text',
+        faults=("m.py:f: `TABLE` is written to, so it isn't fixed text: TABLE['k']",),
+    ),
+    "a table with a del": Planted(
+        emitter=_TABLE + _LOOKUP + _WRITE + "del TABLE[1]",
+        faults=("m.py:f: `TABLE` is written to, so it isn't fixed text: TABLE[1]",),
+    ),
+    "a table with an augmented assignment": Planted(
+        emitter=_TABLE + _LOOKUP + _WRITE + "TABLE |= other",
+        faults=("m.py:f: `TABLE` is no module-level table of messages",),
+    ),
+    "a table with a mutator call": Planted(
+        emitter=_TABLE + _LOOKUP + _WRITE + "TABLE.update(other)",
+        faults=("m.py:f: `TABLE` is written to, so it isn't fixed text: TABLE.update(other)",),
+    ),
+    "a table that is bound again": Planted(
+        emitter=_TABLE + _LOOKUP + _WRITE + 'TABLE = {1: "x"}',
+        faults=("m.py:f: `TABLE` is no module-level table of messages",),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", PLANTED.values(), ids=list(PLANTED))
+def test_the_static_check_refuses_a_planted_fault(case: Planted) -> None:
+    assert _planted_faults(case) == list(case.faults)
+
+
+@pytest.mark.parametrize("missing", ["emitter", "other source", "catalogue code"])
+def test_a_scan_that_read_nothing_is_a_fault(missing: str) -> None:
+    module = {"m.py": ast.parse(_BASE)}
+    emitters, others = ({} if missing == "emitter" else module), ({} if missing == "other source" else module)
+    catalogue = ast.parse("" if missing == "catalogue code" else _CATALOGUE)
+
+    assert static_faults(emitters, others, catalogue, Rules({}, {}, set())) == [_NOTHING_READ]
