@@ -61,12 +61,12 @@ Relationships in diagram 3:
 | KernelSectionOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelSectionOutput | composition via `values` | KernelSectionOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelSectionOutput | — |
+| KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
+| KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInterferenceOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
-| KernelWallThicknessOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelWallThicknessOutput.values | composition via `parts` | KernelWallThicknessPart | 0..5000 |
-| KernelWallThicknessOutput | composition via `values` | KernelWallThicknessOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelWallThicknessOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelJointSweepOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
@@ -148,6 +148,7 @@ Relationships in diagram 6:
 | KernelInspectPartsInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelInspectPartsInput | — |
 | KernelWallThicknessInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelWallThicknessInput | association via `rotation` | ProjectRotation (project/shared) | 0..1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelWallThicknessInput | — |
 | KernelJointSweepInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelJointSweepInput | composition via `occurrences` | KernelInterferenceOccurrence | 2..5000 |
@@ -370,11 +371,25 @@ Relationships in diagram 18:
 | KernelToolReachInput | composition via `reaches` | KernelReach | 1..2000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelToolReachInput | — |
 
-### 19. `KernelDrawSheetOutput`
+### 19. `KernelWallThicknessOutput`
 
-![Diagram 19 of provider/protocol, KernelDrawSheetOutput: the table below lists its relationships](protocol/kerneldrawsheetoutput.svg)
+![Diagram 19 of provider/protocol, KernelWallThicknessOutput: the table below lists its relationships](protocol/kernelwallthicknessoutput.svg)
 
 Relationships in diagram 19:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelWallThicknessOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelWallThicknessPart | composition via `skins` | KernelWallSkin | 0..1000 |
+| KernelWallThicknessOutput.values | composition via `parts` | KernelWallThicknessPart | 0..5000 |
+| KernelWallThicknessOutput | composition via `values` | KernelWallThicknessOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelWallThicknessOutput | — |
+
+### 20. `KernelDrawSheetOutput`
+
+![Diagram 20 of provider/protocol, KernelDrawSheetOutput: the table below lists its relationships](protocol/kerneldrawsheetoutput.svg)
+
+Relationships in diagram 20:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -387,11 +402,11 @@ Relationships in diagram 19:
 | KernelDrawSheetOutput | composition via `values` | KernelDrawSheetValues | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelDrawSheetOutput | — |
 
-### 20. `KernelMountDistanceOutput`
+### 21. `KernelMountDistanceOutput`
 
-![Diagram 20 of provider/protocol, KernelMountDistanceOutput: the table below lists its relationships](protocol/kernelmountdistanceoutput.svg)
+![Diagram 21 of provider/protocol, KernelMountDistanceOutput: the table below lists its relationships](protocol/kernelmountdistanceoutput.svg)
 
-Relationships in diagram 20:
+Relationships in diagram 21:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -402,11 +417,11 @@ Relationships in diagram 20:
 | KernelMountDistanceOutput | composition via `values` | KernelMountDistanceOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMountDistanceOutput | — |
 
-### 21. `CadAppDocumentExportOutput`
+### 22. `CadAppDocumentExportOutput`
 
-![Diagram 21 of provider/protocol, CadAppDocumentExportOutput: the table below lists its relationships](protocol/cadappdocumentexportoutput.svg)
+![Diagram 22 of provider/protocol, CadAppDocumentExportOutput: the table below lists its relationships](protocol/cadappdocumentexportoutput.svg)
 
-Relationships in diagram 21:
+Relationships in diagram 22:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -415,11 +430,11 @@ Relationships in diagram 21:
 | CadAppDocumentExportOutput | composition via `meta` | CadAppDocumentMeta | 0..1 |
 | CadAppDocumentExportOutput | composition via `objects` | CadAppDocumentObject | 0..100000 |
 
-### 22. `HookResultBase`
+### 23. `HookResultBase`
 
-![Diagram 22 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/hookresultbase.svg)
+![Diagram 23 of provider/protocol, HookResultBase: the table below lists its relationships](protocol/hookresultbase.svg)
 
-Relationships in diagram 22:
+Relationships in diagram 23:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -433,38 +448,34 @@ Relationships in diagram 22:
 | KernelExportInput.parts | association via `rotation` | ProjectRotation (project/shared) | 0..1 |
 | KernelExportInput | composition via `parts` | KernelExportInput.parts | 1..5000 |
 | KernelExportInput | composition via `outputs` | KernelExportInput.outputs | 1..10000 |
-| KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
-| KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
-| KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
-
-### 23. `SolverMeshOutput`
-
-![Diagram 23 of provider/protocol, SolverMeshOutput: the table below lists its relationships](protocol/solvermeshoutput.svg)
-
-Relationships in diagram 23:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
-| SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
-| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
-| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
 | SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..128 |
 | SolverMeshOutput | composition via `quality` | SolverMeshQuality | 0..1 |
-| SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
-| SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
-| DynamicsHoldInput | composition via `joints` | DynamicsJoint | 1..5000 |
-| DynamicsHoldInput | composition via `payloads` | DynamicsPayload | 0..64 |
 
-### 24. `KernelPartDiagnostics`
+### 24. `SolverDensityInput`
 
-![Diagram 24 of provider/protocol, KernelPartDiagnostics: the table below lists its relationships](protocol/kernelpartdiagnostics.svg)
+![Diagram 24 of provider/protocol, SolverDensityInput: the table below lists its relationships](protocol/solverdensityinput.svg)
 
 Relationships in diagram 24:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
 | KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
+| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
+| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
+| SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
+| SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
+| DynamicsHoldInput | composition via `joints` | DynamicsJoint | 1..5000 |
+| DynamicsHoldInput | composition via `payloads` | DynamicsPayload | 0..64 |
+
+### 25. `KernelSectionInput`
+
+![Diagram 25 of provider/protocol, KernelSectionInput: the table below lists its relationships](protocol/kernelsectioninput.svg)
+
+Relationships in diagram 25:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
 | KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
@@ -475,27 +486,27 @@ Relationships in diagram 24:
 | KernelReachWalk | composition via `envelope_mm` | KernelReachWalk.envelope_mm | 1 |
 | KernelReachWalk | composition via `intervals` | KernelReachInterval | 0..256 |
 | SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..128 |
+| SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
 
-### 25. `SolverGroupMap`
+### 26. `SolverSolveInput`
 
-![Diagram 25 of provider/protocol, SolverGroupMap: the table below lists its relationships](protocol/solvergroupmap.svg)
+![Diagram 26 of provider/protocol, SolverSolveInput: the table below lists its relationships](protocol/solversolveinput.svg)
 
-Relationships in diagram 25:
+Relationships in diagram 26:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
 | SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
 | SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
 | SolverSolveOutput | composition via `forces` | SolverForceCheck | 1..64 |
 | DynamicsHoldOutput | composition via `drift` | DynamicsDrift | 1..64 |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 26. `ProgressParams`
+### 27. `KernelBuildPartResult`
 
-![Diagram 26 of provider/protocol, ProgressParams: the table below lists its relationships](protocol/progressparams.svg)
+![Diagram 27 of provider/protocol, KernelBuildPartResult: the table below lists its relationships](protocol/kernelbuildpartresult.svg)
 
-Relationships in diagram 26:
+Relationships in diagram 27:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -771,38 +782,34 @@ In diagram 3.
 | `perimeter_mm` | `number` | yes |  |
 | `svg` | `KernelAbsPath` | no | The section drawing at the request's svg, also listed as an artifact |
 
-### `KernelWallThicknessOutput`
+### `KernelMassPropsOutput`
 
 In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `operation` | `const wall_thickness` | yes |  |
+| `operation` | `const mass_props` | yes |  |
 | `kernel` | `KernelIdentity` | yes |  |
 | `values` | `object` | yes |  |
 
-### `KernelWallThicknessOutput.values`
+### `KernelMassPropsOutput.values`
 
 In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `parts` | `KernelWallThicknessPart[0..5000]` | yes |  |
+| `parts` | `object[0..5000]` | yes |  |
 
-### `KernelWallThicknessPart`
+### `KernelMassPropsOutput.values.parts`
 
 In diagram 3.
-
-One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `pn` | `KernelPartNumber` | yes |  |
-| `status` | `KernelWallThicknessStatus = sampled\|indeterminate` | yes |  |
-| `sampled_min_mm` | `number` | no |  |
-| `at` | `number[3]` | no |  |
-| `samples` | `integer` | yes |  |
-| `coverage` | `number` | yes |  |
+| `volume_mm3` | `number` | yes |  |
+| `mass_g` | `number` | no | Absent when the part has no density |
+| `centre_mm` | `number[3]` | yes |  |
 
 ### `KernelDiffOutput`
 
@@ -1164,13 +1171,14 @@ In diagram 6.
 
 In diagram 6.
 
-The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters
+The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters besides the orientation the horizontal skins are listed in
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `const wall_thickness` | yes |  |
 | `geometry` | `PartGeometry[1..5000]` | yes |  |
 | `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
+| `rotation` | `ProjectRotation` | no | The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid` |
 
 ### `KernelJointSweepInput`
 
@@ -2195,9 +2203,55 @@ In diagram 18.
 | `a` | `KernelInstancePath` | yes |  |
 | `b` | `KernelInstancePath` | yes |  |
 
-### `KernelDrawSheetOutput`
+### `KernelWallThicknessOutput`
 
 In diagram 19.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const wall_thickness` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelWallThicknessOutput.values`
+
+In diagram 19.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `parts` | `KernelWallThicknessPart[0..5000]` | yes |  |
+
+### `KernelWallThicknessPart`
+
+In diagram 19.
+
+One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `status` | `KernelWallThicknessStatus = sampled\|indeterminate` | yes |  |
+| `skins` | `KernelWallSkin[0..1000]` | no | The horizontal skins of a sampled part, thinnest first: at most 1,000, so a pair that isn't listed is thicker than each that is. Absent when the part isn't sampled, or has more than 400 horizontal planar faces, which the provider doesn't pair; absence lists nothing, and no consumer may read it as a part with no skin |
+| `sampled_min_mm` | `number` | no |  |
+| `at` | `number[3]` | no |  |
+| `samples` | `integer` | yes |  |
+| `coverage` | `number` | yes |  |
+
+### `KernelWallSkin`
+
+In diagram 19.
+
+One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `lower_face` | `integer` | yes |  |
+| `upper_face` | `integer` | yes |  |
+| `thickness_mm` | `number` | yes |  |
+
+### `KernelDrawSheetOutput`
+
+In diagram 20.
 
 A drawn sheet: the painted list and its annotation model; or a refused one: the findings that refused it, at least one. A refused sheet is never painted (design-v8.7 §10 Part sheets)
 
@@ -2209,7 +2263,7 @@ A drawn sheet: the painted list and its annotation model; or a refused one: the 
 
 ### `KernelDrawSheetValues` «union»
 
-In diagram 19.
+In diagram 20.
 
 A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
 
@@ -2217,7 +2271,7 @@ No fields of its own.
 
 ### `KernelDrawSheetValues.1`
 
-In diagram 19.
+In diagram 20.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2226,7 +2280,7 @@ In diagram 19.
 
 ### `KernelSheetRefused`
 
-In diagram 19.
+In diagram 20.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2234,7 +2288,7 @@ In diagram 19.
 
 ### `KernelMountDistanceOutput`
 
-In diagram 20.
+In diagram 21.
 
 What a `mount_distance` result carries in `values`: one measurement for each requested mount, in the request's order. A measurement is a distance and never a verdict over the record: the host reads it (design-v8.7 §2, M4.22a)
 
@@ -2246,7 +2300,7 @@ What a `mount_distance` result carries in `values`: one measurement for each req
 
 ### `KernelMountDistanceOutput.values`
 
-In diagram 20.
+In diagram 21.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2254,7 +2308,7 @@ In diagram 20.
 
 ### `KernelMountMeasure`
 
-In diagram 20.
+In diagram 21.
 
 One mount's measurement: the point in the world frame, and its distance to each side
 
@@ -2267,7 +2321,7 @@ One mount's measurement: the point in the world frame, and its distance to each 
 
 ### `KernelMountSide`
 
-In diagram 20.
+In diagram 21.
 
 The distance from a mount point to one side's placed occurrence: the exact distance to its nearest face, 0 where the point lies on a face, and positive both for a point in the open and for one inside the solid, which no face holds
 
@@ -2279,7 +2333,7 @@ The distance from a mount point to one side's placed occurrence: the exact dista
 
 ### `CadAppDocumentProperties`
 
-In diagram 21.
+In diagram 22.
 
 The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the solid of a part with a material has `Material`. A joint of the `Joints` group has `JointType`, its references, its frames and its eight limit properties, and a grounded joint has `ObjectToGround`. A construction frame, an `App::Placement` of the `Construction` group, has its `Placement`; a group (`App::DocumentObjectGroup`) has only `Visibility` (M4.20).
 
@@ -2311,7 +2365,7 @@ The properties of a read-back object that the readback reports. `Visibility` is 
 
 ### `CadAppDocumentMeta`
 
-In diagram 21.
+In diagram 22.
 
 What the document says of itself, as the readback reads it: the version name and commit of `Meta`'s `benchhand.version` and `benchhand.version_commit`, `benchhand.status` (DRAFT), the document's `CreatedBy` and its `Comment`. The values are as read, so a document whose stamp was changed reads as it is.
 
@@ -2325,7 +2379,7 @@ What the document says of itself, as the readback reads it: the version name and
 
 ### `CadAppDocumentObject`
 
-In diagram 21.
+In diagram 22.
 
 One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties
 
@@ -2338,7 +2392,7 @@ One object of the read-back document: its Label, its type, the Label of the obje
 
 ### `CadAppDocumentExportOutput`
 
-In diagram 21.
+In diagram 22.
 
 What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job read it back from the saved file. FreeCAD's own origin features of an App::Part or an Assembly, which it makes with the object, are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
 
@@ -2351,7 +2405,7 @@ What a `cad-app/document-export` result carries in `output`: the document's obje
 
 ### `Artifact`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2363,7 +2417,7 @@ In diagram 22.
 
 ### `HookResultBase`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2374,7 +2428,7 @@ In diagram 22.
 
 ### `Coverage`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2383,7 +2437,7 @@ In diagram 22.
 
 ### `InitializeParams`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2396,7 +2450,7 @@ In diagram 22.
 
 ### `InitializeParams.host`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2405,7 +2459,7 @@ In diagram 22.
 
 ### `InitializeParams.capabilities`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2414,7 +2468,7 @@ In diagram 22.
 
 ### `KernelExportInput`
 
-In diagram 22.
+In diagram 23.
 
 What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
 
@@ -2427,7 +2481,7 @@ What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): th
 
 ### `KernelExportInput.parts`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2438,42 +2492,13 @@ In diagram 22.
 
 ### `KernelExportInput.outputs`
 
-In diagram 22.
+In diagram 23.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `pn` | `KernelPartNumber` | yes |  |
 | `format` | `KernelExportFormat = stl\|3mf` | yes |  |
 | `path` | `KernelAbsPath` | yes |  |
-
-### `KernelMassPropsOutput`
-
-In diagram 22.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const mass_props` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `values` | `object` | yes |  |
-
-### `KernelMassPropsOutput.values`
-
-In diagram 22.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `parts` | `object[0..5000]` | yes |  |
-
-### `KernelMassPropsOutput.values.parts`
-
-In diagram 22.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `volume_mm3` | `number` | yes |  |
-| `mass_g` | `number` | no | Absent when the part has no density |
-| `centre_mm` | `number[3]` | yes |  |
 
 ### `SolverMeshQuality`
 
@@ -2515,7 +2540,7 @@ How many nodes and volume elements one group holds
 
 ### `SolverDensityCase`
 
-In diagram 23.
+In diagram 24.
 
 One load case in terms of the group map: the groups held, and a force on each loaded group, in N and in the part's frame
 
@@ -2527,7 +2552,7 @@ One load case in terms of the group map: the groups held, and a force on each lo
 
 ### `SolverDensityLoad`
 
-In diagram 23.
+In diagram 24.
 
 A total force on one group of nodes, spread evenly over them
 
@@ -2538,7 +2563,7 @@ A total force on one group of nodes, spread evenly over them
 
 ### `SolverDensityInput`
 
-In diagram 23.
+In diagram 24.
 
 What a `solver/density` request carries in `input`: the core's own verified copy of a mesh and its group map, the material, one or more load cases in terms of the map's groups, and the run's targets. The provider returns a density field and never a solid or a check result. The host checks `input` against this definition before it sends the request, and refuses a `field` that isn't a plain path beneath the request's `outDir`.
 
@@ -2557,7 +2582,7 @@ What a `solver/density` request carries in `input`: the core's own verified copy
 
 ### `DynamicsHoldInput`
 
-In diagram 23.
+In diagram 24.
 
 What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record, as the host reads it from the version's snapshot. The scene starts with each joint at its `start`, and every joint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the provider measures how far each held joint drifts from its start. The provider reads no project file. The host sends a case only when every held joint has a friction figure, and it checks `input` against this definition before it sends it
 
@@ -2571,7 +2596,7 @@ What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): 
 
 ### `DynamicsJoint`
 
-In diagram 23.
+In diagram 24.
 
 One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint has `friction_nm`: the schema refuses one without it
 
@@ -2592,7 +2617,7 @@ One joint of the scene, as the record's joint table has it, with the case's figu
 
 ### `DynamicsPayload`
 
-In diagram 23.
+In diagram 24.
 
 A point mass in grams, at `at` in the frame of the occurrence `occurrence`, in mm
 
@@ -2604,7 +2629,7 @@ A point mass in grams, at `at` in the frame of the occurrence `occurrence`, in m
 
 ### `KernelSweepFit`
 
-In diagram 23.
+In diagram 24.
 
 A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
 
@@ -2619,7 +2644,7 @@ A `fit` or `contact` interface between the occurrences `a` and `b`. Where its re
 
 ### `KernelSweepFit.a_region`
 
-In diagram 23.
+In diagram 24.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2628,7 +2653,7 @@ In diagram 23.
 
 ### `KernelSweepFit.b_region`
 
-In diagram 23.
+In diagram 24.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2660,9 +2685,19 @@ In diagram 24.
 | `file` | `string` | no | The file, relative to the project root |
 | `line` | `integer` | no |  |
 
-### `KernelSectionInput`
+### `HookParamsBase`
 
 In diagram 24.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `object` | yes |  |
+
+### `KernelSectionInput`
+
+In diagram 25.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2674,7 +2709,7 @@ In diagram 24.
 
 ### `KernelSectionInput.plane`
 
-In diagram 24.
+In diagram 25.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2683,7 +2718,7 @@ In diagram 24.
 
 ### `KernelMassPropsInput`
 
-In diagram 24.
+In diagram 25.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2694,7 +2729,7 @@ In diagram 24.
 
 ### `KernelMassPropsInput.densities`
 
-In diagram 24.
+In diagram 25.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2703,7 +2738,7 @@ In diagram 24.
 
 ### `KernelReachRun`
 
-In diagram 24.
+In diagram 25.
 
 What every reach records: its id, `base_placement`, the world placement of the reach's `base` as the request places it, which places the envelope at the engaged pose, and `envelope_mm`, the bounds in the world frame of the envelope placed there, in mm
 
@@ -2715,7 +2750,7 @@ What every reach records: its id, `base_placement`, the world placement of the r
 
 ### `KernelReachRun.envelope_mm`
 
-In diagram 24.
+In diagram 25.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2724,7 +2759,7 @@ In diagram 24.
 
 ### `KernelReachWalk`
 
-In diagram 24.
+In diagram 25.
 
 What a reach that isn't a pass records beside its `KernelReachRun`: the poses the kernel took for it and what it found of each interval of the travel
 
@@ -2738,7 +2773,7 @@ What a reach that isn't a pass records beside its `KernelReachRun`: the poses th
 
 ### `KernelReachWalk.envelope_mm`
 
-In diagram 24.
+In diagram 25.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2747,7 +2782,7 @@ In diagram 24.
 
 ### `SolverMeshInput`
 
-In diagram 24.
+In diagram 25.
 
 What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap` that isn't a plain path beneath the request's `outDir`. The provider refuses with `invalid-params`, before it writes anything, a `mesh` and `groupMap` that name one file, and either of them that names `step` or `features`, each compared by what it names on disk, not by its spelling, and it meshes one copy of `step` that it reads once. A feature with a witness point on no face of the STEP, on more than one, or on one face whose outward normal there isn't the patch's normal, resolves to no face, and is a `fail` with no `output`, as `fea.feature_unknown`. A mesh that gmsh refuses is a `fail` with no `output`, as `fea.mesh_failed`, and so is a mesh where no volume element has a face on the faces of a `loaded` group, as `fea.load_unapplied`: its force would reach no node of the volume. Each such `fail` is the hook's, never a check's: the `fea.strength` and `fea.stiffness` results of the load case are `unknown` with the same code and no `measured`.
 
@@ -2763,7 +2798,7 @@ What a `solver/mesh` request carries in `input`: one design space to mesh, with 
 
 ### `SolverGroupRequest`
 
-In diagram 24.
+In diagram 25.
 
 One group to mark: the faces of one feature, under an id the core chose
 
@@ -2800,7 +2835,7 @@ One group: the nodes on its faces, and the volume elements that own a face of it
 
 ### `SolverSolveInput`
 
-In diagram 25.
+In diagram 26.
 
 What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that aren't of this deck: of another mesh, material, load, step or increment, with any result block of another increment than the rest, cut short, or with a node twice. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a loaded group whose every node is held.
 
@@ -2816,7 +2851,7 @@ What a `solver/solve` request carries in `input`: one load case on one mesh. The
 
 ### `SolverSolveForce`
 
-In diagram 25.
+In diagram 26.
 
 A total force in N, in the part's frame, spread over one group's faces as a uniform traction
 
@@ -2827,7 +2862,7 @@ A total force in N, in the part's frame, spread over one group's faces as a unif
 
 ### `SolverForceCheck`
 
-In diagram 25.
+In diagram 26.
 
 A force against what ccx took of it, all in N: the force of the request, the deck's loads at its group's nodes that aren't held, from every force, and the sum of the forces ccx gives at those nodes
 
@@ -2840,7 +2875,7 @@ A force against what ccx took of it, all in N: the force of the request, the dec
 
 ### `SolverSolveOutput`
 
-In diagram 25.
+In diagram 26.
 
 What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own. The loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's loads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be zero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 % of the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress over the nodes outside the zone when any node lies outside it.
 
@@ -2859,7 +2894,7 @@ What a `solver/solve` result carries in `output`: what one ccx run gave back, wh
 
 ### `DynamicsHoldOutput`
 
-In diagram 25.
+In diagram 26.
 
 What a `dynamics/hold` result carries in `output`: the case it ran and one drift for each held joint, in the request's joint order. A drift is a measurement and never a verdict: the host judges it against the requirement's limit
 
@@ -2870,7 +2905,7 @@ What a `dynamics/hold` result carries in `output`: the case it ran and one drift
 
 ### `DynamicsDrift`
 
-In diagram 25.
+In diagram 26.
 
 How far a held joint moved from its start over the case: the largest distance from `start` it reached, in degrees for a revolute joint and mm for a prismatic one
 
@@ -2882,7 +2917,7 @@ How far a held joint moved from its start over the case: the largest distance fr
 
 ### `CliRunInput`
 
-In diagram 25.
+In diagram 26.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2891,7 +2926,7 @@ In diagram 25.
 
 ### `CliRunParams`
 
-In diagram 25.
+In diagram 26.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2899,19 +2934,9 @@ In diagram 25.
 | `outDir` | `AbsPath` | yes |  |
 | `input` | `CliRunInput` | yes |  |
 
-### `HookParamsBase`
-
-In diagram 25.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `projectRoot` | `AbsPath` | yes |  |
-| `outDir` | `AbsPath` | yes |  |
-| `input` | `object` | yes |  |
-
 ### `CancelParams`
 
-In diagram 25.
+In diagram 26.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2953,7 +2978,7 @@ In diagram 26.
 
 ### `KernelBuildPartResult`
 
-In diagram 26.
+In diagram 27.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2964,7 +2989,7 @@ In diagram 26.
 
 ### `KernelSweepRun`
 
-In diagram 26.
+In diagram 27.
 
 What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
 
@@ -2979,7 +3004,7 @@ What every swept side records: the joint and side, the unit of its travel, the l
 
 ### `SolverDensityOutput`
 
-In diagram 26.
+In diagram 27.
 
 What a `solver/density` result carries in `output`. A converged run has no code. A run that reached the iteration limit has `topopt.not_converged` and its field. A refusal has `topopt.no_support` or `topopt.cases_unsupported` and no run figures, and no field is written. The host holds one rule the schema can't, because it joins `output` with the artifacts: a run with figures lists a verified artifact at the input's `field` with role `density-field`. The record beside the field, with the version, the part, the load cases and the keep set, is the core's.
 
@@ -2995,7 +3020,7 @@ What a `solver/density` result carries in `output`. A converged run has no code.
 
 ### `SolverElasticMaterial`
 
-In diagram 26.
+In diagram 27.
 
 The isotropic, linear elastic data of the design space, from the part's material
 
@@ -3006,7 +3031,7 @@ The isotropic, linear elastic data of the design space, from the part's material
 
 ### `KernelReachInterval`
 
-In diagram 26.
+In diagram 27.
 
 A stretch of the travel from the engaged pose, in mm: `clear` when every pose in it is certified clear of every obstacle, `unbounded` when no clearance bound covers it for `obstacles`, and `collision` for the pose, `from` and `to` both, where the envelope overlaps the one obstacle `obstacles` names
 

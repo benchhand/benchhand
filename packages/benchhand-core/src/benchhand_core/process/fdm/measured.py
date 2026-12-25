@@ -6,7 +6,7 @@
 
 The core runs the plugin's :class:`~benchhand_core.process.plugin.MeasureRequest` and hands back, under each request's
 key, that part's entry of the kernel operation's output: ``inspect``'s ``bounds_mm``, ``wall_thickness``'s status,
-``sampled_min_mm``, ``samples`` and ``coverage``, and ``mass_props``'s ``mass_g``. A reader gives None for an entry
+``sampled_min_mm``, ``samples``, ``coverage`` and ``skins``, and ``mass_props``'s ``mass_g``. A reader gives None for an entry
 that is missing, or whose figure isn't a finite number, so a check records ``unknown`` and never reads a malformed
 figure as a pass."""
 
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from benchhand_core.process.plugin import MeasureRequest, PartMeasurements
@@ -22,11 +22,12 @@ from benchhand_core.process.plugin import MeasureRequest, PartMeasurements
 __all__ = [
     "BOUNDS",
     "MASS",
-    "REQUESTS",
     "WALL",
+    "Skin",
     "Wall",
     "bounds",
     "mass_g",
+    "requests",
     "wall",
 ]
 
@@ -34,22 +35,39 @@ BOUNDS = "bounds"
 WALL = "wall"
 MASS = "mass"
 
-REQUESTS = (
-    MeasureRequest(BOUNDS, "inspect"),
-    MeasureRequest(WALL, "wall_thickness"),
-    MeasureRequest(MASS, "mass_props"),
-)
+
+def requests(orientation: str | Mapping[str, Any]) -> tuple[MeasureRequest, ...]:
+    """The measurements of a part printed in ``orientation``, as :func:`~benchhand_core.process.fdm.hints.orientation_of`
+    gives it: the wall request carries the rotation, so the kernel lists the part's horizontal skins as it lies on the
+    bed; for ``as-modelled`` it carries none, and they are listed as modelled."""
+    turned: dict[str, Any] = {}
+    if isinstance(orientation, Mapping):
+        turned = {"rotation": {"axis": list(orientation["axis"]), "deg": orientation["deg"]}}
+    return (
+        MeasureRequest(BOUNDS, "inspect"),
+        MeasureRequest(WALL, "wall_thickness", turned),
+        MeasureRequest(MASS, "mass_props"),
+    )
+
+
+@dataclass(frozen=True)
+class Skin:
+    """A pair of opposed horizontal planar faces, with the exact distance ``thickness_mm`` between their planes."""
+
+    thickness_mm: float
 
 
 @dataclass(frozen=True)
 class Wall:
     """A part's sampled wall: whether the sampling ``sampled`` it (else it is indeterminate), the shortest ray
-    ``min_mm`` when a ray hit, and the ``samples`` cast and the ``coverage`` of them that hit."""
+    ``min_mm`` when a ray hit, the ``samples`` cast and the ``coverage`` of them that hit, and its horizontal ``skins``,
+    thinnest first: none when the kernel listed none or listed ones that don't read."""
 
     sampled: bool
     min_mm: float | None
     samples: int | None
     coverage: float | None
+    skins: tuple[Skin, ...] = field(default=())
 
 
 def _number(value: Any) -> float | None:
@@ -86,6 +104,19 @@ def bounds(
     return low, high
 
 
+def _skins(found: Any) -> tuple[Skin, ...]:
+    """The skins of a wall entry: none unless every one has a positive, finite thickness, so a list that doesn't read
+    lists nothing and is never read as a skin."""
+    if not isinstance(found, list):
+        return ()
+    thicknesses = [_number(each.get("thickness_mm")) if isinstance(each, Mapping) else None for each in found]
+    if any(each is None or each <= 0.0 for each in thicknesses):
+        return ()
+    return tuple(
+        sorted((Skin(each) for each in thicknesses if each is not None), key=lambda skin: skin.thickness_mm)
+    )
+
+
 def wall(measured: PartMeasurements) -> Wall | None:
     """The part's sampled wall thickness."""
     found = _entry(measured, WALL)
@@ -97,6 +128,7 @@ def wall(measured: PartMeasurements) -> Wall | None:
         _number(found.get("sampled_min_mm")),
         samples if isinstance(samples, int) and not isinstance(samples, bool) else None,
         _number(found.get("coverage")),
+        _skins(found.get("skins")),
     )
 
 

@@ -984,26 +984,6 @@ class KernelInspectPartsInput(ContractModel):
     """
 
 
-class KernelWallThicknessInput(ContractModel):
-    """
-    The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["wall_thickness"]
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    parts: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
-        Field(max_length=5000),
-    ] = None
-    """
-    At most 5,000 part numbers
-    """
-
-
 class KernelSweepJointType(Enum):
     """
     A joint's kind: revolute, prismatic or fixed
@@ -1409,42 +1389,18 @@ class KernelWallThicknessStatus(Enum):
     indeterminate = "indeterminate"
 
 
-class KernelWallThicknessPart(ContractModel):
+class KernelWallSkin(ContractModel):
     """
-    One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+    One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
-    """
-    A part number, as `KernelBuildPart` has it
-    """
-    status: KernelWallThicknessStatus
-    sampled_min_mm: Annotated[float | None, Field(ge=0.0)] = None
-    at: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
-    samples: Annotated[int, Field(ge=0)]
-    coverage: Annotated[float, Field(ge=0.0, le=1.0)]
-
-
-class Values5(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    parts: Annotated[list[KernelWallThicknessPart], Field(max_length=5000)]
-
-
-class KernelWallThicknessOutput(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["wall_thickness"]
-    kernel: KernelIdentity
-    values: Values5
+    lower_face: Annotated[int, Field(ge=0)]
+    upper_face: Annotated[int, Field(ge=0)]
+    thickness_mm: Annotated[float, Field(gt=0.0)]
 
 
 class KernelSweepSide(Enum):
@@ -3354,6 +3310,30 @@ class KernelMeasureInput(ContractModel):
     """
 
 
+class KernelWallThicknessInput(ContractModel):
+    """
+    The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters besides the orientation the horizontal skins are listed in
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["wall_thickness"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    parts: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    At most 5,000 part numbers
+    """
+    rotation: shared_schema.ProjectRotation | None = None
+    """
+    The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid`
+    """
+
+
 class KernelSweepJoint(ContractModel):
     """
     One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
@@ -3449,6 +3429,48 @@ class KernelDiffInput(ContractModel):
     operation: Literal["diff"]
     budget_s: Annotated[float, Field(gt=0.0, le=480.0)]
     pairs: Annotated[list[KernelDiffPair1 | KernelDiffPair2], Field(max_length=10000, min_length=1)]
+
+
+class KernelWallThicknessPart(ContractModel):
+    """
+    One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    status: KernelWallThicknessStatus
+    skins: Annotated[list[KernelWallSkin] | None, Field(max_length=1000)] = None
+    """
+    The horizontal skins of a sampled part, thinnest first: at most 1,000, so a pair that isn't listed is thicker than each that is. Absent when the part isn't sampled, or has more than 400 horizontal planar faces, which the provider doesn't pair; absence lists nothing, and no consumer may read it as a part with no skin
+    """
+    sampled_min_mm: Annotated[float | None, Field(ge=0.0)] = None
+    at: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    samples: Annotated[int, Field(ge=0)]
+    coverage: Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class Values5(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    parts: Annotated[list[KernelWallThicknessPart], Field(max_length=5000)]
+
+
+class KernelWallThicknessOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["wall_thickness"]
+    kernel: KernelIdentity
+    values: Values5
 
 
 class KernelSweepRun(ContractModel):

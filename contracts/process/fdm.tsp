@@ -19,6 +19,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `process/fdm.schema.json` 0.3.0 gives `FdmCalibration` the optional `min_skin_layers`, an integer from 1 to 1000 (M6.5a, bead `bhn-bn3w.9.15`): the fewest layers a horizontal skin needs, which `fdm.min_feature` judges a top or bottom skin by, with basis `calibrated`. Without it the check uses 3 layers with basis `generic`. Each field of a calibration is optional, so the change is additive.
+        Migration note: none: a machine that 0.2.0 accepted still validates.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `process/fdm.schema.json` 0.2.0 bounds `hotends` and `material_slots` above by 9007199254740991, the largest integer I-JSON carries, as `RequestId` of `provider/protocol` is (M3.23, bead `bhn-ni4ib.24`). A call with a larger integer was refused as `chain.validation.argument_not_json` before the contract judged it, so no argument that reached the contract is refused now that wasn't. Migration note: none.
@@ -37,7 +44,7 @@ namespace Process.Fdm;
 /** Provisional: the FDM process plugin's machine, material sub-table and part hints (design-v8.3 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions */
 @summary("FdmProcess")
 @id("https://benchhand.dev/contracts/process/fdm.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 union FdmProcess {
   unknown,
@@ -77,6 +84,11 @@ model FdmCalibration {
   /** The thinnest feature this machine prints, in millimetres; fdm.min_feature uses it with basis calibrated */
   @minValueExclusive(0)
   min_feature_mm?: float64;
+
+  /** The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature judges a top or bottom skin by it with basis calibrated, and by 3 layers with basis generic without it */
+  @minValue(1)
+  @maxValue(1000)
+  min_skin_layers?: integer;
 
   /** The measured accuracy in X and Y, in millimetres */
   @minValueExclusive(0)

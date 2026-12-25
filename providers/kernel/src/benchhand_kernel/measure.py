@@ -253,7 +253,7 @@ def boundary_distance(shape: Any, point: Sequence[float]) -> float:
     solids = [cast(found.FindKey(n)) for n in range(1, found.Extent() + 1)]
     if not solids:
         raise MeasureError("the shape holds no solid to measure to")
-    return distance(vertex(point), compound(_faces(compound(solids))))
+    return distance(vertex(point), compound(faces_of(compound(solids))))
 
 
 def faces_at(shape: Any, points: Sequence[Sequence[float]], tolerance_mm: float) -> list[list[int]]:
@@ -266,7 +266,7 @@ def faces_at(shape: Any, points: Sequence[Sequence[float]], tolerance_mm: float)
     from OCP.gp import gp_Pnt  # noqa: PLC0415
 
     boxes = []
-    for face in _faces(shape):
+    for face in faces_of(shape):
         found = Bnd_Box()
         BRepBndLib.AddOptimal_s(face, found, False, False)
         found.Enlarge(tolerance_mm)
@@ -483,7 +483,7 @@ def wall_status(hits: int, samples: int) -> str:
     return "sampled" if samples > 0 and hits * 100 >= WALL_MIN_HIT_PERCENT * samples else "indeterminate"
 
 
-def _faces(shape: Any) -> list[Any]:
+def faces_of(shape: Any) -> list[Any]:
     """The faces of ``shape`` as ``TopoDS_Face``, in B-rep order: OCP 7.9 names the cast ``Face_s``, OCP 8 ``Face``."""
     from OCP.TopAbs import TopAbs_FACE  # noqa: PLC0415
     from OCP.TopoDS import TopoDS  # noqa: PLC0415
@@ -491,6 +491,15 @@ def _faces(shape: Any) -> list[Any]:
     cast = getattr(TopoDS, "Face_s", None) or TopoDS.Face
     found = _sub_shapes(shape, TopAbs_FACE)
     return [cast(found.FindKey(n)) for n in range(1, found.Extent() + 1)]
+
+
+def face_index(shape: Any, face: Any) -> int | None:
+    """The B-rep index of ``face`` in ``shape``, counted from 0 as :func:`face_at` counts, or None when it isn't a face of
+    ``shape``."""
+    from OCP.TopAbs import TopAbs_FACE  # noqa: PLC0415
+
+    found = _sub_shapes(shape, TopAbs_FACE).FindIndex(face)
+    return found - 1 if found > 0 else None
 
 
 def _face_point(face: Any, uv: tuple[float, float]) -> tuple[Vector, Vector] | None:
@@ -589,7 +598,7 @@ def _ray_length(caster: Any, inside: Any, point: Vector, normal: Vector) -> floa
     return None
 
 
-def _closed_solids(shape: Any) -> list[Any]:
+def closed_solids(shape: Any) -> list[Any]:
     """The solids of ``shape`` that are valid, closed in every shell and of positive volume: the only boundaries a
     wall ray may cross material between."""
     from OCP.BRep import BRep_Tool  # noqa: PLC0415
@@ -622,7 +631,7 @@ class _Tally:
         caster = IntCurvesFace_ShapeIntersector()
         caster.Load(solid, 1e-6)
         inside = BRepClass3d_SolidClassifier(solid)
-        for face in _faces(solid):
+        for face in faces_of(solid):
             points = _face_samples(face)
             self.unsampled += not points
             for point, normal in points:
@@ -637,7 +646,7 @@ class _Tally:
 def wall_thickness(shape: Any) -> Wall:
     """The wall sample of ``shape``: rays cast inward from the sample points of every face of each valid closed
     solid, against that solid alone, so a disjoint compound of solids is measured part by part."""
-    solids = _closed_solids(shape)
+    solids = closed_solids(shape)
     tally = _Tally()
     for solid in solids:
         tally.solid(solid)

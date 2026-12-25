@@ -9566,6 +9566,48 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelWallSkin",
+      "valid": [
+        {
+          "lower_face": 2,
+          "upper_face": 3,
+          "thickness_mm": 0.6
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/lower_face",
+          "instance": {
+            "upper_face": 3,
+            "thickness_mm": 0.6
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "lower_face": 2,
+            "upper_face": 3,
+            "thickness_mm": 0.6,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/lower_face",
+          "instance": {
+            "lower_face": "not-a-number",
+            "upper_face": 3,
+            "thickness_mm": 0.6
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelWallThicknessOutput",
       "valid": [
         {

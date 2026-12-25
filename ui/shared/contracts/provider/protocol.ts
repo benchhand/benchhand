@@ -1558,7 +1558,7 @@ export interface KernelInspectPartsInput {
   parts?: KernelPartNumber[];
 }
 /**
- * The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters
+ * The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters besides the orientation the horizontal skins are listed in
  */
 export interface KernelWallThicknessInput {
   operation: "wall_thickness";
@@ -1573,6 +1573,14 @@ export interface KernelWallThicknessInput {
    * @maxItems 5000
    */
   parts?: KernelPartNumber[];
+  rotation?: ProjectRotation1;
+}
+/**
+ * The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid`
+ */
+export interface ProjectRotation1 {
+  axis: ProjectVec3;
+  deg: number;
 }
 /**
  * The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)
@@ -2340,6 +2348,12 @@ export interface KernelWallThicknessOutput {
 export interface KernelWallThicknessPart {
   pn: KernelPartNumber;
   status: KernelWallThicknessStatus;
+  /**
+   * The horizontal skins of a sampled part, thinnest first: at most 1,000, so a pair that isn't listed is thicker than each that is. Absent when the part isn't sampled, or has more than 400 horizontal planar faces, which the provider doesn't pair; absence lists nothing, and no consumer may read it as a part with no skin
+   *
+   * @maxItems 1000
+   */
+  skins?: KernelWallSkin[];
   sampled_min_mm?: number;
   /**
    * @minItems 3
@@ -2348,6 +2362,14 @@ export interface KernelWallThicknessPart {
   at?: [number, number, number];
   samples: number;
   coverage: number;
+}
+/**
+ * One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair
+ */
+export interface KernelWallSkin {
+  lower_face: number;
+  upper_face: number;
+  thickness_mm: number;
 }
 /**
  * What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps)

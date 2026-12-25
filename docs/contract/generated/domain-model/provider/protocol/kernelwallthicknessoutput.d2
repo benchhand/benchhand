@@ -1,0 +1,57 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelWallThicknessOutput": {
+  class: aggregate
+  label: "KernelWallThicknessOutput"
+  "provider_protocol__KernelWallThicknessOutput": {
+    class: owned
+    label: "KernelWallThicknessOutput  «type»"
+    shape: sql_table
+    "operation": "const wall_thickness" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelWallThicknessOutput__values": {
+    class: owned
+    label: "KernelWallThicknessOutput.values  «type»"
+    shape: sql_table
+    "parts": "KernelWallThicknessPart[0..5000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelWallThicknessPart": {
+    class: owned
+    label: "KernelWallThicknessPart  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "status": "KernelWallThicknessStatus = sampled|indeterminate" { constraint: "req" }
+    "skins": "KernelWallSkin[0..1000]"
+    "sampled_min_mm": "number"
+    "at": "number[3]"
+    "samples": "integer" { constraint: "req" }
+    "coverage": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelWallSkin": {
+    class: owned
+    label: "KernelWallSkin  «type»"
+    shape: sql_table
+    "lower_face": "integer" { constraint: "req" }
+    "upper_face": "integer" { constraint: "req" }
+    "thickness_mm": "number" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./kernelbuildoutput.svg"
+}
+"stub__provider_protocol__KernelInspectOutput": {
+  class: stub
+  label: "KernelInspectOutput"
+  link: "./kernelinspectoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessPart"."skins" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallSkin": "skins [0..1000]" { class: composition }
+"aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput__values"."parts" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessPart": "parts [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput"."values" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput__values": "values [1]" { class: composition }

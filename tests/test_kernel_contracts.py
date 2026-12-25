@@ -698,6 +698,30 @@ def test_a_wall_thickness_status_is_sampled_or_indeterminate_and_nothing_else() 
     assert _paths(_def("KernelWallThicknessPart"), part) != []
 
 
+def test_a_sampled_wall_lists_skins_of_a_positive_thickness_between_two_faces() -> None:
+    part = _example("KernelWallThicknessPart")
+    skin = {"lower_face": 2, "upper_face": 3, "thickness_mm": 0.6}
+    assert _paths(_def("KernelWallThicknessPart"), {**part, "skins": [skin]}) == []
+    for broken in (
+        {**skin, "thickness_mm": 0},
+        {**skin, "lower_face": -1},
+        {"upper_face": 3, "thickness_mm": 0.6},
+    ):
+        assert _paths(_def("KernelWallThicknessPart"), {**part, "skins": [broken]}) != []
+
+
+def test_a_wall_thickness_request_takes_a_rotation_and_refuses_a_short_axis() -> None:
+    request = {
+        "operation": "wall_thickness",
+        "geometry": _example("KernelWallThicknessInput")["geometry"],
+        "rotation": {"axis": [1, 0, 0], "deg": 90},
+    }
+    assert _paths(_def("KernelWallThicknessInput"), request) == []
+    assert (
+        _paths(_def("KernelWallThicknessInput"), {**request, "rotation": {"axis": [1, 0], "deg": 90}}) != []
+    )
+
+
 def test_kernel_inspect_refuses_an_unknown_operation() -> None:
     unknown = {**_example("KernelInspectPartsInput"), "operation": "render"}
     assert _paths(_def("KernelInspectInput"), unknown) == [("", f"{_def('KernelInspectInput')}/oneOf")]

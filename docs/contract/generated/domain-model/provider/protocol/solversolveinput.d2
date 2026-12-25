@@ -1,27 +1,6 @@
 ...@../../classes
 direction: right
 
-"aggregate__provider_protocol__SolverGroupMap": {
-  class: aggregate
-  label: "SolverGroupMap"
-  "provider_protocol__SolverGroupMap": {
-    class: owned
-    label: "SolverGroupMap  «type»"
-    shape: sql_table
-    "meshSha256": "Sha256" { constraint: "req" }
-    "groups": "SolverGroup[1..128]" { constraint: "req" }
-  }
-  "provider_protocol__SolverGroup": {
-    class: owned
-    label: "SolverGroup  «type»"
-    shape: sql_table
-    "id": "SolverGroupId" { constraint: "req" }
-    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
-    "feature": "SolverFeatureId" { constraint: "req" }
-    "nodes": "SolverMeshId[]" { constraint: "req" }
-    "elements": "SolverMeshId[]" { constraint: "req" }
-  }
-}
 "aggregate__provider_protocol__SolverSolveInput": {
   class: aggregate
   label: "SolverSolveInput"
@@ -111,27 +90,46 @@ direction: right
     "input": "CliRunInput" { constraint: "req" }
   }
 }
-"provider_protocol__HookParamsBase": {
-  class: owned
-  label: "HookParamsBase  «type»"
-  shape: sql_table
-  "projectRoot": "AbsPath" { constraint: "req" }
-  "outDir": "AbsPath" { constraint: "req" }
-  "input": "object" { constraint: "req" }
-}
 "provider_protocol__CancelParams": {
   class: owned
   label: "CancelParams  «type»"
   shape: sql_table
   "id": "RequestId" { constraint: "req" }
 }
+"provider_protocol__ProgressParams": {
+  class: owned
+  label: "ProgressParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+  "fraction": "number"
+  "message": "string"
+  "stage": "string"
+}
+"provider_protocol__LogParams": {
+  class: owned
+  label: "LogParams  «type»"
+  shape: sql_table
+  "level": "enum debug|info|warning|error" { constraint: "req" }
+  "message": "string" { constraint: "req" }
+  "data": "any"
+}
+"provider_protocol__KernelBuildPart": {
+  class: owned
+  label: "KernelBuildPart  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "name": "string"
+  "model": "AbsPath" { constraint: "req" }
+  "modelFrame": "string"
+  "step": "AbsPath" { constraint: "req" }
+  "manufactureStep": "AbsPath"
+}
 "stub__provider_protocol__SolverElasticMaterial": {
   class: stub
   label: "SolverElasticMaterial"
-  link: "./progressparams.svg"
+  link: "./kernelbuildpartresult.svg"
 }
 
-"aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..128]" { class: composition }
 "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
 "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."forces" -> "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveForce": "forces [1..64]" { class: composition }
 "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSolveOutput"."forces" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverForceCheck": "forces [1..64]" { class: composition }

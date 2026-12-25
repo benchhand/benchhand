@@ -25,6 +25,7 @@ from benchhand_contracts.models.process.check_result_schema import (
 from benchhand_contracts.models.process.fdm_schema import FdmMachine, FdmMaterial
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.shared_schema import ProjectRotation
+from benchhand_contracts.models.provider.protocol_schema import KernelInspectInput
 from benchhand_core.checks.expected import ExpectedSet, Parts, Record, expected_set
 from benchhand_core.checks.mass import mass_target
 from benchhand_core.checks.matching import match
@@ -306,6 +307,103 @@ def test_a_calibrated_min_feature_fails_a_0_42_mm_wall_where_the_machine_alone_o
     assert (failed.status.value, failed.basis.value if failed.basis else None) == ("fail", "calibrated")
     warned = one(tmp_path, part_file(), measured(wall=thin(0.42)))["fdm.min_feature"]
     assert (warned.status.value, warned.basis.value if warned.basis else None) == ("warn", "machine")
+
+
+def skinned(wall_min_mm: float, *thickness_mm: float) -> dict[str, Any]:
+    """A sampled wall whose kernel listed horizontal skins of ``thickness_mm``, each with its two faces."""
+    skins = [
+        {"lower_face": 2 * n, "upper_face": 2 * n + 1, "thickness_mm": each}
+        for n, each in enumerate(thickness_mm)
+    ]
+    return {**thin(wall_min_mm), "skins": skins}
+
+
+def judged(
+    tmp_path: Path, wall: Mapping[str, Any], using: FdmMachine | None = None, **hints: Any
+) -> CheckResult:
+    return one(tmp_path, part_file(layer_height_mm=0.2, **hints), measured(wall=wall), using)[
+        "fdm.min_feature"
+    ]
+
+
+def test_a_0_4_mm_floor_at_a_0_2_mm_layer_fails_naming_2_layers_against_3(tmp_path: Path) -> None:
+    found = judged(tmp_path, skinned(0.4, 0.4))
+    assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "generic")
+    assert (
+        found.message
+        == "the thinnest horizontal skin is 0.4 mm, 2 layers of 0.2 mm, against the 3 layers a skin needs"
+    )
+    assert found.report is not None and found.report["skins"] == {"count": 1, "thinnest_mm": 0.4}
+
+
+def test_a_0_6_mm_floor_at_a_0_2_mm_layer_passes_with_the_generic_basis(tmp_path: Path) -> None:
+    found = judged(tmp_path, skinned(0.6, 0.6))
+    assert (found.status.value, found.basis.value if found.basis else None, found.reason) == (
+        "pass",
+        "generic",
+        None,
+    )
+    assert (
+        found.message
+        == "the thinnest horizontal skin is 0.6 mm, 3 layers of 0.2 mm, at least the 3 layers a skin needs"
+    )
+
+
+def test_a_calibrated_min_skin_layers_of_4_fails_the_0_6_mm_floor_with_the_calibrated_basis(
+    tmp_path: Path,
+) -> None:
+    found = judged(tmp_path, skinned(0.6, 0.6), machine(calibrated={"min_skin_layers": 4}))
+    assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "calibrated")
+    assert "3 layers of 0.2 mm, against the 4 layers a skin needs" in found.message
+
+
+def test_the_floor_turned_on_its_side_is_judged_as_a_wall(tmp_path: Path) -> None:
+    found = judged(tmp_path, skinned(0.4, 20.0))
+    assert (found.status.value, found.basis.value if found.basis else None) == ("warn", "machine")
+    assert found.message.endswith("a sampled wall of 0.4 mm is under the 0.8 mm limit")
+    assert "the thinnest horizontal skin is 20 mm, 100 layers" in found.message
+
+
+def test_a_domed_skin_has_no_listed_pair_and_is_unknown_with_wall_sampled_never_pass(tmp_path: Path) -> None:
+    found = judged(tmp_path, {**thin(1.2), "skins": []})
+    assert (found.status.value, found.reason) == ("unknown", "wall.sampled")
+
+
+def test_a_thin_wall_beside_a_passing_skin_is_still_judged_as_a_wall(tmp_path: Path) -> None:
+    found = judged(tmp_path, skinned(0.3, 0.6))
+    assert found.status.value == "fail"
+    assert found.message.endswith("a sampled wall of 0.3 mm is under the 0.4 mm limit")
+
+
+def test_a_skin_with_no_layer_height_is_unknown_and_the_wall_rule_still_runs(tmp_path: Path) -> None:
+    found = one(tmp_path, part_file(), measured(wall=skinned(0.6, 0.6)))["fdm.min_feature"]
+    assert (found.status.value, found.reason) == ("unknown", "hint.missing")
+    assert "a sampled wall of" in found.message or "sampling bounds nothing" in found.message
+
+
+def test_a_skin_list_that_does_not_read_lists_nothing_and_never_passes(tmp_path: Path) -> None:
+    broken = {**thin(1.2), "skins": [{"thickness_mm": 0.6}, {"thickness_mm": "thick"}]}
+    found = judged(tmp_path, broken)
+    assert (found.status.value, found.reason) == ("unknown", "wall.sampled")
+
+
+def test_the_wall_request_carries_the_hinted_rotation_and_none_as_modelled() -> None:
+    turned = Part(PN, part_file(orientation={"axis": [1, 0, 0], "deg": 90}))
+    flat = Part(PN, part_file())
+    walls = {
+        each: next(r for r in PLUGIN.measurements(part, None) if r.key == "wall").arguments
+        for each, part in (("turned", turned), ("flat", flat))
+    }
+    assert walls == {"turned": {"rotation": {"axis": [1, 0, 0], "deg": 90}}, "flat": {}}
+    geometry = {
+        "pn": PN,
+        "step": {"path": "/x.step", "sha256": "0" * 64},
+        "glb": {"path": "/x.glb", "sha256": "0" * 64},
+        "source": "built",
+    }
+    for arguments in walls.values():
+        asked = {**arguments, "operation": "wall_thickness", "geometry": [geometry], "parts": [PN]}
+        assert KernelInspectInput.model_validate(asked).root.operation == "wall_thickness"
 
 
 def test_a_machine_without_a_layer_range_gives_nozzle_layer_the_generic_basis(tmp_path: Path) -> None:

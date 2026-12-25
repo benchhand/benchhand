@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.17.0",
+  "x-version": "2.18.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -3258,7 +3258,7 @@
       ]
     },
     "KernelWallThicknessInput": {
-      "description": "The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters",
+      "description": "The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters besides the orientation the horizontal skins are listed in",
       "type": "object",
       "properties": {
         "operation": {
@@ -3279,6 +3279,10 @@
           "items": {
             "$ref": "#/$defs/KernelPartNumber"
           }
+        },
+        "rotation": {
+          "description": "The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid`",
+          "$ref": "../project/shared.schema.json#/$defs/ProjectRotation"
         }
       },
       "required": [
@@ -5139,6 +5143,14 @@
         "status": {
           "$ref": "#/$defs/KernelWallThicknessStatus"
         },
+        "skins": {
+          "description": "The horizontal skins of a sampled part, thinnest first: at most 1,000, so a pair that isn't listed is thicker than each that is. Absent when the part isn't sampled, or has more than 400 horizontal planar faces, which the provider doesn't pair; absence lists nothing, and no consumer may read it as a part with no skin",
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/KernelWallSkin"
+          }
+        },
         "sampled_min_mm": {
           "type": "number",
           "minimum": 0
@@ -5220,6 +5232,37 @@
           "status": "indeterminate",
           "samples": 0,
           "coverage": 0
+        }
+      ]
+    },
+    "KernelWallSkin": {
+      "description": "One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair",
+      "type": "object",
+      "properties": {
+        "lower_face": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "upper_face": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "thickness_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "lower_face",
+        "upper_face",
+        "thickness_mm"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "lower_face": 2,
+          "upper_face": 3,
+          "thickness_mm": 0.6
         }
       ]
     },

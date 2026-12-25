@@ -133,6 +133,7 @@ The values a machine's calibration prints measured. Each field is omitted until 
 | `hole_offset_mm` | `number` | no | The hole compensation, in millimetres; slicer advice only |
 | `shaft_offset_mm` | `number` | no | The shaft compensation, in millimetres; slicer advice only |
 | `min_feature_mm` | `number` | no | The thinnest feature this machine prints, in millimetres; fdm.min_feature uses it with basis calibrated |
+| `min_skin_layers` | `integer` | no | The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature judges a top or bottom skin by it with basis calibrated, and by 3 layers with basis generic without it |
 | `xy_accuracy_mm` | `number` | no | The measured accuracy in X and Y, in millimetres |
 | `z_accuracy_mm` | `number` | no | The measured accuracy in Z, in millimetres |
 

@@ -79,7 +79,8 @@ class FdmPlugin:
         return [f"print/{part.pn}.{each}" for each in _FORMATS]
 
     def measurements(self, part: Part, hints: BaseModel | None) -> Sequence[MeasureRequest]:
-        return [*measured.REQUESTS, readback.print_request(_orientation(part))]
+        orientation = _orientation(part)
+        return [*measured.requests(orientation), readback.print_request(orientation)]
 
     def check(
         self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements

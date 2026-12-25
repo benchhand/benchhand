@@ -76,6 +76,10 @@ class FdmCalibration(ContractModel):
     """
     The thinnest feature this machine prints, in millimetres; fdm.min_feature uses it with basis calibrated
     """
+    min_skin_layers: Annotated[int | None, Field(ge=1, le=1000)] = None
+    """
+    The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature judges a top or bottom skin by it with basis calibrated, and by 3 layers with basis generic without it
+    """
     xy_accuracy_mm: Annotated[float | None, Field(gt=0.0)] = None
     """
     The measured accuracy in X and Y, in millimetres

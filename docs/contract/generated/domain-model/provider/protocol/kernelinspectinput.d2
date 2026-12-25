@@ -25,6 +25,7 @@ direction: right
     "operation": "const wall_thickness" { constraint: "req" }
     "geometry": "PartGeometry[1..5000]" { constraint: "req" }
     "parts": "KernelPartNumber[0..5000]"
+    "rotation": "ProjectRotation"
   }
   "provider_protocol__KernelJointSweepInput": {
     class: owned
@@ -125,6 +126,11 @@ direction: right
   label: "ProjectProductDrawing\n(project/drawing)"
   link: "../../project/drawing/projectproductdrawing.svg"
 }
+"stub__project_shared__ProjectRotation": {
+  class: stub
+  label: "ProjectRotation\n(project/shared)"
+  link: "../../project/shared/projectrotation.svg"
+}
 "stub__provider_protocol__KernelFileRef": {
   class: stub
   label: "KernelFileRef"
@@ -143,7 +149,7 @@ direction: right
 "stub__provider_protocol__KernelMassPropsInput": {
   class: stub
   label: "KernelMassPropsInput"
-  link: "./kernelpartdiagnostics.svg"
+  link: "./kernelsectioninput.svg"
 }
 "stub__provider_protocol__KernelMeasureInput": {
   class: stub
@@ -153,7 +159,7 @@ direction: right
 "stub__provider_protocol__KernelSectionInput": {
   class: stub
   label: "KernelSectionInput"
-  link: "./kernelpartdiagnostics.svg"
+  link: "./kernelsectioninput.svg"
 }
 "stub__provider_protocol__KernelStepQueryInput": {
   class: stub
@@ -163,7 +169,7 @@ direction: right
 "stub__provider_protocol__KernelSweepFit": {
   class: stub
   label: "KernelSweepFit"
-  link: "./solvermeshoutput.svg"
+  link: "./solverdensityinput.svg"
 }
 "stub__provider_protocol__KernelToolReachInput": {
   class: stub
@@ -186,6 +192,7 @@ direction: right
 "provider_protocol__PartGeometry" -> "stub__provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput"."rotation" -> "stub__project_shared__ProjectRotation": "rotation [0..1]" { class: association }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."occurrences" -> "stub__provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."joints" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSweepJoint": "joints [1..5000]" { class: composition }

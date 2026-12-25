@@ -90,31 +90,34 @@ direction: right
     "path": "KernelAbsPath" { constraint: "req" }
   }
 }
-"aggregate__provider_protocol__KernelMassPropsOutput": {
+"aggregate__provider_protocol__SolverMeshOutput": {
   class: aggregate
-  label: "KernelMassPropsOutput"
-  "provider_protocol__KernelMassPropsOutput": {
+  label: "SolverMeshOutput"
+  "provider_protocol__SolverMeshQuality": {
     class: owned
-    label: "KernelMassPropsOutput  «type»"
+    label: "SolverMeshQuality  «type»"
     shape: sql_table
-    "operation": "const mass_props" { constraint: "req" }
-    "kernel": "KernelIdentity" { constraint: "req" }
-    "values": "object" { constraint: "req" }
+    "worst": "number" { constraint: "req" }
+    "mean": "number" { constraint: "req" }
   }
-  "provider_protocol__KernelMassPropsOutput__values": {
+  "provider_protocol__SolverMeshOutput": {
     class: owned
-    label: "KernelMassPropsOutput.values  «type»"
+    label: "SolverMeshOutput  «type»"
     shape: sql_table
-    "parts": "object[0..5000]" { constraint: "req" }
+    "gmshVersion": "string" { constraint: "req" }
+    "order": "integer" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "elements": "integer" { constraint: "req" }
+    "groups": "SolverGroupCount[1..128]" { constraint: "req" }
+    "quality": "SolverMeshQuality"
   }
-  "provider_protocol__KernelMassPropsOutput__values__parts": {
+  "provider_protocol__SolverGroupCount": {
     class: owned
-    label: "KernelMassPropsOutput.values.parts  «type»"
+    label: "SolverGroupCount  «type»"
     shape: sql_table
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "volume_mm3": "number" { constraint: "req" }
-    "mass_g": "number"
-    "centre_mm": "number[3]" { constraint: "req" }
+    "id": "SolverGroupId" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "elements": "integer" { constraint: "req" }
   }
 }
 "stub__project_shared__ProjectRotation": {
@@ -126,16 +129,6 @@ direction: right
   class: stub
   label: "JobResult.result\n(provider/freecad-job)"
   link: "../freecad-job/freecad-job.svg"
-}
-"stub__provider_protocol__KernelIdentity": {
-  class: stub
-  label: "KernelIdentity"
-  link: "./kernelbuildoutput.svg"
-}
-"stub__provider_protocol__KernelInspectOutput": {
-  class: stub
-  label: "KernelInspectOutput"
-  link: "./kernelinspectoutput.svg"
 }
 "stub__provider_protocol__Limits": {
   class: stub
@@ -149,7 +142,6 @@ direction: right
 }
 
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase" -> "stub__provider_freecad_job__JobResult__result": { class: inheritance }
-"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."coverage" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Coverage": "coverage [1]" { class: composition }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."artifacts" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Artifact": "artifacts [0..*]" { class: composition }
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."host" -> "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams__host": "host [1]" { class: composition }
@@ -159,6 +151,5 @@ direction: right
 "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts"."rotation" -> "stub__project_shared__ProjectRotation": "rotation [0..1]" { class: association }
 "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."parts" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts": "parts [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."outputs" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__outputs": "outputs [1..10000]" { class: composition }
-"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
-"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
-"aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
+"aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshOutput"."groups" -> "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverGroupCount": "groups [1..128]" { class: composition }
+"aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshOutput"."quality" -> "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshQuality": "quality [0..1]" { class: composition }

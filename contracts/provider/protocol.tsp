@@ -48,6 +48,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.18.0",
+      note: """
+        `provider/protocol.schema.json` 2.18.0 lets a `wall_thickness` request of `kernel/inspect` name the part's print orientation and gives a sampled part its horizontal skins (design-v8.8 §14 M6.5; bead `bhn-bn3w.9.15`). `KernelWallThicknessInput` gains the optional `rotation`, a `ProjectRotation` that turns each part about the origin before its skins are listed, and `KernelWallThicknessPart` gains the optional `skins`, at most 1,000 `KernelWallSkin`, thinnest first: the `upper_face` that faces up above a `lower_face` that faces down, each a B-rep face index of the part's STEP, with their exact distance in z, `thickness_mm`. The wall sample is still of the part as modelled. The kernel measures and never judges. Both fields are optional, so the change is additive.
+        Migration note: none: a request or result that 2.17.0 accepted still validates.
+        """,
+    },
+    #{
       version: "2.17.0",
       note: """
         `provider/protocol.schema.json` 2.17.0 gives `CadAppDocumentProperties` the joints of a `cad-app/document-export` document (design-v8.7 §22, O26; M4.19, bead `bhn-hdcaj.19`): a joint's `JointType`, `Reference1` and `Reference2`, the Labels of what each reference names, `Frame1` and `Frame2`, its two coordinate systems in world coordinates, its `Suppressed` flag, `Detach1` and `Detach2`, its limits `AngleMin`, `AngleMax`, `LengthMin` and `LengthMax` with the four `Enable` flags, and a grounded joint's `ObjectToGround`. Each is optional, so the change is additive. The FreeCAD provider writes a `Joints` group in the Assembly with one joint per record joint and a grounded joint for each occurrence that no joint moves, and reads them back. The schema of the hook bodies is unchanged and the wire protocol version stays 1.
@@ -238,7 +245,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.17.0")
+@extension("x-version", "2.18.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

@@ -72,7 +72,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import collision, measure, mount, reach, step, sweep
+from benchhand_kernel import collision, measure, mount, reach, skins, step, sweep
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -459,13 +459,28 @@ def op_inspect(request: KernelInspectPartsInput, work: Path) -> Outcome:
     return Outcome({"parts": rows}, reason=reason)
 
 
+def _skin_rows(shape: Any, turn: Any) -> list[dict[str, Any]] | None:
+    """The horizontal skins of ``shape`` in the orientation ``turn`` (a ``ProjectRotation`` or None), as rows."""
+    try:
+        found = skins.skins(shape if turn is None else skins.turned(shape, list(turn.axis), turn.deg))
+    except ValueError as refused:
+        raise Refusal(QUERY_INVALID, str(refused)) from None
+    if found is None:
+        return None
+    return [
+        {"lower_face": each.lower_face, "upper_face": each.upper_face, "thickness_mm": each.thickness_mm}
+        for each in found
+    ]
+
+
 def op_wall_thickness(request: KernelWallThicknessInput, work: Path) -> Outcome:
-    """Each part's wall sample. The coverage is ``unknown`` when any part's sample is indeterminate, so no sample is
-    read as a pass."""
+    """Each part's wall sample, and for a sampled part its horizontal skins in the requested orientation. The coverage
+    is ``unknown`` when any part's sample is indeterminate, so no sample is read as a pass."""
     parts = Parts(request.geometry, work)
     rows, unread = [], []
     for pn in parts.select(request.parts):
-        wall = measure.wall_thickness(parts.shape(pn))
+        shape = parts.shape(pn)
+        wall = measure.wall_thickness(shape)
         row: dict[str, Any] = {
             "pn": pn,
             "status": wall.status,
@@ -474,6 +489,8 @@ def op_wall_thickness(request: KernelWallThicknessInput, work: Path) -> Outcome:
         }
         if wall.min_mm is not None and wall.at is not None:
             row |= {"sampled_min_mm": wall.min_mm, "at": list(wall.at)}
+        if wall.status == "sampled" and (listed := _skin_rows(shape, request.rotation)) is not None:
+            row["skins"] = listed
         if wall.problem is not None:
             unread.append(f"{pn} ({wall.problem})")
         rows.append(row)
