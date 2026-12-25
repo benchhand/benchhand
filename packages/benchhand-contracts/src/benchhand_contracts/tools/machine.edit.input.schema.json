@@ -54,7 +54,7 @@
           "exclusiveMinimum": 0
         },
         "min_skin_layers": {
-          "description": "The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature judges a top or bottom skin by it with basis calibrated, and by 3 layers with basis generic without it",
+          "description": "The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic",
           "type": "integer",
           "minimum": 1,
           "maximum": 1000

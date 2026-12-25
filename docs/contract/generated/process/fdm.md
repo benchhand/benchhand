@@ -81,7 +81,7 @@ Type: object
 | `hole_offset_mm` | number | no | The hole compensation, in millimetres; slicer advice only |
 | `shaft_offset_mm` | number | no | The shaft compensation, in millimetres; slicer advice only |
 | `min_feature_mm` | number | no | The thinnest feature this machine prints, in millimetres; fdm.min_feature uses it with basis calibrated `exclusiveMinimum: 0` |
-| `min_skin_layers` | integer | no | The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature judges a top or bottom skin by it with basis calibrated, and by 3 layers with basis generic without it `minimum: 1`, `maximum: 1000` |
+| `min_skin_layers` | integer | no | The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic `minimum: 1`, `maximum: 1000` |
 | `xy_accuracy_mm` | number | no | The measured accuracy in X and Y, in millimetres `exclusiveMinimum: 0` |
 | `z_accuracy_mm` | number | no | The measured accuracy in Z, in millimetres `exclusiveMinimum: 0` |
 

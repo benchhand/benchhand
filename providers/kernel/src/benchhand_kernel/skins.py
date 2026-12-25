@@ -7,9 +7,9 @@ M6.5; ``wall_thickness`` of ``kernel/inspect``).
 
 A skin is a pair of opposed horizontal planar faces of a valid closed solid: the upper faces up and the lower faces
 down, as the outward normals of a floor or a roof are, with their regions overlapping in x and y. Its thickness is
-the exact distance between the two planes in z, never a sample, so a consumer can judge it in layers; it is given to
-``THICKNESS_DECIMALS`` decimals, far below OCCT's own tolerance, so a floor modelled away from z = 0 has the thickness
-it was drawn with. The part is turned by the print orientation first, about the origin, so a face is horizontal when
+the exact distance between the two planes in z, never a sample, so a consumer can judge it in layers; it is never
+rounded up, as :func:`_apart` gives it, so a skin a hair short of a whole layer never reads as one. A floor modelled
+away from z = 0 can read a hair thinner than it was drawn, as 10.6 - 10.0 is in floating point. The part is turned by the print orientation first, about the origin, so a face is horizontal when
 its normal is along z in the turned part; the faces are named by the B-rep index they have in the part's STEP, which
 the turn doesn't change.
 
@@ -29,6 +29,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 from benchhand_kernel import measure, rotation
@@ -45,8 +46,6 @@ SEPARATION_MIN_MM = 1e-9
 """The least distance in z between two planes for a pair: coincident planes are not a skin."""
 OVERLAP_MIN_MM2 = 1e-6
 """The least area two faces share in x and y for a pair."""
-THICKNESS_DECIMALS = 9
-"""The decimals of a skin's ``thickness_mm``: OCCT confuses points closer than 1e-7 mm."""
 INSIDE_TOLERANCE_MM = 1e-6
 """How far outside a skin's region a ray's end may be and still lie in it, as a ray along a side face of a plate is."""
 
@@ -159,6 +158,14 @@ def _region(upper: _Face, lower: _Face) -> list[Any]:
     return measure.faces_of(common.Shape()) if props.Mass() > OVERLAP_MIN_MM2 else []
 
 
+def _apart(upper_z: float, lower_z: float) -> float:
+    """The distance from ``lower_z`` up to ``upper_z``, never more than it is: the float nearest their exact
+    difference, or the next one down when that nearest is above it."""
+    exact = Fraction(upper_z) - Fraction(lower_z)
+    found = float(exact)
+    return math.nextafter(found, 0.0) if Fraction(found) > exact else found
+
+
 def _solid_pairs(up: list[_Face], down: list[_Face]) -> list[tuple[Skin, _Prism]]:
     """The pairs of one solid's up-facing and down-facing faces, each with its region."""
     found = []
@@ -168,7 +175,7 @@ def _solid_pairs(up: list[_Face], down: list[_Face]) -> list[tuple[Skin, _Prism]
                 continue
             region = _region(upper, lower)
             if region:
-                skin = Skin(lower.index, upper.index, round(upper.z - lower.z, THICKNESS_DECIMALS))
+                skin = Skin(lower.index, upper.index, _apart(upper.z, lower.z))
                 box = measure.box(measure.compound(region))
                 found.append((skin, _Prism(upper.solid, lower.z, upper.z, region, box)))
     return found

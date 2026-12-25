@@ -21,7 +21,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.0",
       note: """
-        `process/fdm.schema.json` 0.3.0 gives `FdmCalibration` the optional `min_skin_layers`, an integer from 1 to 1000 (M6.5a, bead `bhn-bn3w.9.15`): the fewest layers a horizontal skin needs, which `fdm.min_feature` judges a top or bottom skin by, with basis `calibrated`. Without it the check uses 3 layers with basis `generic`. Each field of a calibration is optional, so the change is additive.
+        `process/fdm.schema.json` 0.3.0 gives `FdmCalibration` the optional `min_skin_layers`, an integer from 1 to 1000 (M6.5a, bead `bhn-bn3w.9.15`): the fewest layers a horizontal skin needs: `fdm.min_feature` fails a top or bottom skin of fewer, with basis `calibrated`, and without it one of fewer than 3, with basis `generic`. A skin of enough layers adds nothing to the check's wall rule. Each field of a calibration is optional, so the change is additive.
         Migration note: none: a machine that 0.2.0 accepted still validates.
         """,
     },
@@ -85,7 +85,7 @@ model FdmCalibration {
   @minValueExclusive(0)
   min_feature_mm?: float64;
 
-  /** The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature judges a top or bottom skin by it with basis calibrated, and by 3 layers with basis generic without it */
+  /** The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic */
   @minValue(1)
   @maxValue(1000)
   min_skin_layers?: integer;

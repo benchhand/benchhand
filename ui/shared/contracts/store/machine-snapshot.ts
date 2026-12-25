@@ -132,7 +132,7 @@ export interface FdmCalibration {
    */
   min_feature_mm?: number;
   /**
-   * The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature judges a top or bottom skin by it with basis calibrated, and by 3 layers with basis generic without it
+   * The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic
    */
   min_skin_layers?: number;
   /**
