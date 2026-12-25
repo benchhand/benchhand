@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 from collections.abc import Callable
@@ -557,7 +558,10 @@ def test_a_rerun_replaces_only_the_skill_and_leaves_the_users_other_skills(
     assert stale.read_text(encoding="utf-8") == render_skill()
     assert other.read_text(encoding="utf-8") == "my own skill\n"
     assert sorted(path.name for path in (project / ".claude" / "skills").iterdir()) == ["benchhand", "mine"]
-    assert [path.name for path in stale.parent.iterdir()] == ["SKILL.md"]
+    assert sorted(path.name for path in stale.parent.iterdir()) == [".benchhand", "SKILL.md"]
+    [kept] = [path for path in (stale.parent / ".benchhand" / "recovered").rglob("SKILL.md")]
+    # The replaced file stays in its slot (ADR-0026).
+    assert kept.read_text(encoding="utf-8") == "an old text\n"
     assert (again.exit_code, again_envelope["payload"]["skill"]["change"]) == (0, "unchanged")
 
 
@@ -582,3 +586,80 @@ def test_a_linked_skill_file_is_refused_and_nothing_is_written(project: Path, ma
     assert target.read_text(encoding="utf-8") == "not ours\n"
     assert (project / SKILL).is_symlink()
     assert not (project / ".mcp.json").exists()
+
+
+def test_a_claude_folder_linked_out_of_the_project_is_refused_and_nothing_is_written(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    outside = tmp_path / "elsewhere"
+    theirs = outside / "skills" / "benchhand" / "SKILL.md"
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text("my hand-edited skill\n", encoding="utf-8")
+    (project / ".claude").symlink_to(outside, target_is_directory=True)
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_linked"]
+    assert theirs.read_text(encoding="utf-8") == "my hand-edited skill\n"
+    assert [path.name for path in theirs.parent.iterdir()] == ["SKILL.md"]
+    assert not (project / ".mcp.json").exists()
+
+
+def test_an_editor_save_during_a_reinstall_stays_at_the_skill_or_in_recovery(
+    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skill = project / SKILL
+    skill.parent.mkdir(parents=True)
+    skill.write_text("an old text\n", encoding="utf-8")
+    saved = b"the user's save, made while install runs\n"
+    real = {"replace": os.replace, "rename": os.rename}
+    saves: list[str] = []
+
+    def saving(name: str) -> Callable[..., None]:
+        def moved(source: Any, target: Any, *args: Any, **kwargs: Any) -> None:
+            if "SKILL.md" in (Path(os.fsdecode(source)).name, Path(os.fsdecode(target)).name) and not saves:
+                saves.append(name)  # an editor saves over the file once install has checked it
+                skill.write_bytes(saved)
+            real[name](source, target, *args, **kwargs)
+
+        return moved
+
+    monkeypatch.setattr(os, "replace", saving("replace"))
+    monkeypatch.setattr(os, "rename", saving("rename"))
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert saves
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_changed"]
+    assert "~/lamp-fdm/.mcp.json was written already" in envelope["reason"]  # the registration stays
+    assert result.exit_code == 1
+    kept = [path for path in project.rglob("*") if path.is_file() and path.read_bytes() == saved]
+    assert kept, "the editor's save is neither at the skill nor in recovery"
+
+
+def test_a_user_skill_folder_linked_out_of_the_skills_folder_is_refused(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (tmp_path / ".claude" / "skills").mkdir(parents=True)
+    (tmp_path / ".claude" / "skills" / "benchhand").symlink_to(outside, target_is_directory=True)
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--user")
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_linked"]
+    assert list(outside.iterdir()) == []
+    assert not (tmp_path / ".claude.json").exists()
+
+
+def test_a_claude_folder_linked_inside_the_project_is_followed(project: Path, make_edge: MakeEdge) -> None:
+    (project / "agents").mkdir()
+    (project / ".claude").symlink_to(project / "agents", target_is_directory=True)
+
+    result, _ = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 0
+    written = project / "agents" / "skills" / "benchhand" / "SKILL.md"
+    assert written.read_text(encoding="utf-8") == render_skill()

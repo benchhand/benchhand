@@ -12,7 +12,9 @@ validated before the file is written, so nothing can fail once it is: an entry i
 or reports the change under ``dry_run``, is ``ok`` with the change; one that finds nothing to change is ``ok`` with
 ``unchanged``. A refusal is a ``refused`` envelope with its finding, and writes nothing: a project registration with
 no project, no program to register, a host file with no folder, or a file that is a link or can't be read, parsed,
-kept exactly or written."""
+kept exactly or written. For Claude Code the bootstrap skill (``harness.skill``) is planned with the registration
+and written after it; a skill that refuses once the registration is written says that the registration stays, and
+the skill write's warnings, such as a slot that kept an editor's save, go on the ``ok`` envelope."""
 
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ from benchhand_core.harness.hosts import (
     skill_file,
 )
 from benchhand_core.harness.install import Merge, Refused, plan_install, publish, refusal
-from benchhand_core.harness.skill import SkillPlan, plan_skill
+from benchhand_core.harness.skill import SkillPlan, plan_skill, publish_skill
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.middleware.build import RunInputs
 
@@ -72,7 +74,7 @@ def harness_install_body(inputs: RunInputs, executable: Executable = benchhand_e
         if not isinstance(arguments, InstallInput):
             raise TypeError("harness.install runs only on its validated arguments")
         try:
-            return _ok(_install(inputs, call, arguments, executable))
+            return _ok(*_install(inputs, call, arguments, executable))
         except Refused as refused:
             return _refused(refused.finding)
 
@@ -81,7 +83,7 @@ def harness_install_body(inputs: RunInputs, executable: Executable = benchhand_e
 
 def _install(
     inputs: RunInputs, call: CallState, arguments: InstallInput, executable: Executable
-) -> InstallResult:
+) -> tuple[InstallResult, tuple[Finding, ...]]:
     project = call.context.project_root if arguments.scope is Scope.project else None
     if arguments.scope is Scope.project and project is None:
         raise refusal(
@@ -111,11 +113,23 @@ def _install(
     plan = plan_install(file, label, desired_entry(program, project))
     skill = _skill_plan(arguments, places)
     result = _result(arguments, label, plan.merge, skill)
-    if not arguments.dry_run:
-        publish(plan)
-        if skill is not None:
-            publish(skill)
-    return result
+    if arguments.dry_run:
+        return result, ()
+    publish(plan)
+    return result, () if skill is None else _publish_skill(skill, label if plan.data is not None else None)
+
+
+def _publish_skill(skill: SkillPlan, registered: str | None) -> tuple[Finding, ...]:
+    """``publish_skill``, once the registration is in place. A refusal after the install wrote the registration
+    file ``registered`` says so, since that file stays written."""
+    try:
+        return publish_skill(skill)
+    except Refused as refused:
+        if registered is None:
+            raise
+        finding = refused.finding
+        message = f"{finding.message} {registered} was written already, and stays."
+        raise Refused(finding.model_copy(update={"message": message})) from refused
 
 
 def _skill_plan(arguments: InstallInput, places: HostPlaces) -> SkillPlan | None:
@@ -126,7 +140,9 @@ def _skill_plan(arguments: InstallInput, places: HostPlaces) -> SkillPlan | None
     file = skill_file(arguments.harness, arguments.scope, places)
     if file is None:
         raise refusal(_NO_FOLDER, "SKILL.md", _NO_FOLDER_MESSAGE, _NO_FOLDER_FIX)
-    return plan_skill(file, file_label(file, places.home), render_skill())
+    # A project install writes only in the project; a user install only in the user's skills folder.
+    root = places.project_root if arguments.scope is Scope.project else None
+    return plan_skill(file, file_label(file, places.home), render_skill(), root or file.parent.parent)
 
 
 def _registration(entry: object) -> Registration | None:
@@ -158,10 +174,12 @@ def _result(arguments: InstallInput, label: str, merge: Merge, skill: SkillPlan 
     )
 
 
-def _ok(result: InstallResult) -> Envelope:
+def _ok(result: InstallResult, warnings: tuple[Finding, ...]) -> Envelope:
     return build(
         ResultParts(
-            status=EnvelopeStatus.ok, payload=result.model_dump(mode="json", by_alias=True, exclude_none=True)
+            status=EnvelopeStatus.ok,
+            findings=warnings,
+            payload=result.model_dump(mode="json", by_alias=True, exclude_none=True),
         )
     )
 

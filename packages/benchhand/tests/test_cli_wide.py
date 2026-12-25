@@ -167,6 +167,10 @@ PROJECT_MCP = "project/.mcp.json"
 """Claude Code's registration for a project: the file ``install`` writes at the project's root."""
 CLAUDE_USER_FILE = "home/.claude.json"
 """Claude Code's user registration, in the home folder (the world's ``CLAUDE_CONFIG_DIR`` is unset)."""
+PROJECT_SKILL = "project/.claude/skills/benchhand/SKILL.md"
+"""The bootstrap skill a Claude Code install writes beside the project's registration."""
+CLAUDE_USER_SKILL = "home/.claude/skills/benchhand/SKILL.md"
+"""The bootstrap skill a Claude Code ``--user`` install writes in the user's skills folder."""
 DESKTOP_FILE = "home/*claude_desktop_config.json"
 """Claude Desktop's registration, in the home folder, where the platform puts it (a folder of ``Claude``)."""
 ROWS: dict[Words, tuple[Row, ...]] = {
@@ -181,7 +185,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     # #1183: `doctor` binds a v8 project, so its provider checks run there and its audit entry goes to the project.
     ("doctor",): (Row(tool="env.doctor", code=1, audit="project"),),
     ("mcp",): (Row(audit=None, stdin=True),),
-    # FR-003: `install` merges the `benchhand` server into the host's own file and writes nothing else. Claude Code
+    # FR-003: `install` merges the `benchhand` server into the host's own file and, for Claude Code, writes the
+    # bootstrap skill beside it (FR-030), and writes nothing else. Claude Code
     # with no option registers the working directory's project (its `.mcp.json`), which binds the project, so its
     # audit entry is the project's; `--user` and Claude Desktop write a file of the home folder.
     ("install",): (
@@ -189,15 +194,15 @@ ROWS: dict[Words, tuple[Row, ...]] = {
             ("--harness", "claude-code"),
             "harness.install",
             audit="project",
-            writes=(PROJECT_MCP,),
-            must=(PROJECT_MCP,),
+            writes=(PROJECT_MCP, PROJECT_SKILL),
+            must=(PROJECT_MCP, PROJECT_SKILL),
         ),
         Row(
             ("--harness", "claude-code", "--user"),
             "harness.install",
             audit="project",
-            writes=(CLAUDE_USER_FILE,),
-            must=(CLAUDE_USER_FILE,),
+            writes=(CLAUDE_USER_FILE, CLAUDE_USER_SKILL),
+            must=(CLAUDE_USER_FILE, CLAUDE_USER_SKILL),
         ),
         Row(
             ("--harness", "claude-desktop"),

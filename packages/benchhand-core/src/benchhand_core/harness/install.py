@@ -276,7 +276,7 @@ def install_entry(path: Path, label: str, entry: dict[str, object], *, dry_run: 
 
 class Writable(Protocol):
     """What ``publish`` writes: the file in its real folder, its label, the bytes planning read (None for no file)
-    and the bytes to write (None when nothing changes). ``Plan`` is one, and so is the bootstrap skill's plan."""
+    and the bytes to write (None when nothing changes). ``Plan`` is one."""
 
     @property
     def path(self) -> Path: ...
