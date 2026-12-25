@@ -379,33 +379,38 @@ def _slide_scene(world: World, joint: dict[str, Any], post_at: float) -> dict[st
     [
         {"type": "revolute", "child": "arm", "origin": [0, 0, 0], "nominal": HUGE, "range": [HUGE, HUGE + 1]},
         {"origin": [HUGE + 1 / 16, 0, 0], "nominal": HUGE, "range": [HUGE, HUGE + 7 / 16]},
+        {"origin": [-HUGE, 0, 0]},
+        {"axis": [HUGE, 0, 0]},
+        {"placement": HUGE},
     ],
-    ids=["revolute", "prismatic"],
+    ids=["revolute", "prismatic", "origin", "axis", "placement"],
 )
-def test_a_joint_at_2_48_is_refused_by_the_contract_and_by_the_kernel_and_never_swept(
+def test_a_number_at_2_48_is_refused_at_the_kernels_admission_and_never_swept(
     make_world: Any, huge: dict[str, Any]
 ) -> None:
     """Review r1's revolute case, where half a degree turned the arm 9/1024 rad, and the delta review's prismatic one,
     where the model adds the travel to an origin of 2**48 mm, so a pose rounds by 1/16 mm: each strays further than
-    the bound between two samples allowed for. The contract bounds every number that places a sweep at 1e6, so the
-    provider refuses the request, and the kernel refuses one it is given past the contract before it poses anything."""
+    the bound between two samples allowed for. The kernel admits no joint number or placement past 1e6 (its rule, not
+    the wire's): it refuses the request with ``kernel.query_invalid`` and a reason before it reads a part, so the host
+    reads the sweep as ``unknown``, never ``pass``."""
     from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
     from benchhand_kernel import sweep
 
     world = make_world()
     request = _slide_scene(world, SLIDE | {"origin": [0, 0, 0], "nominal": 0, "range": [0, 1]}, 3 / 8)
     request["occurrences"][1]["occurrence"] = request["joints"][0]["child"] = huge.get("child", "slide")
-    joint = request["joints"][0] | huge
+    if "placement" in huge:
+        request["occurrences"][2]["placement"][3] = huge["placement"]
+    else:
+        request["joints"][0] |= huge
 
-    error = world.inspect({**request, "joints": [joint]}).reply["error"]
-    admitted = KernelJointSweepInput.model_validate(request)
-    admitted.joints[0].nominal = HUGE
+    output = world.inspect(request).result["output"]
     with pytest.raises(sweep.SweepError) as refused:
-        sweep.joint_sweep(admitted, lambda pn: pytest.fail(f"the kernel read {pn}"))
+        sweep.joint_sweep(KernelJointSweepInput.model_validate(request), lambda pn: pytest.fail(f"read {pn}"))
 
-    assert error["data"]["code"] == "invalid-params"
-    assert error["data"]["detail"]["pointer"].startswith("/input/joints/0/")
-    assert "nominal of joint j-001 holds a number beyond 1e+06" in str(refused.value)
+    assert output["invalid"]["code"] == "kernel.query_invalid"
+    assert "holds a number beyond 1e+06 in magnitude" in output["invalid"]["message"]
+    assert output["invalid"]["message"] == str(refused.value)
 
 
 def test_past_the_admission_the_bound_of_the_poses_evaluated_at_2_48_mm_still_never_passes_the_slide(

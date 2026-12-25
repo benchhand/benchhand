@@ -46,13 +46,6 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
-      version: "3.0.0",
-      note: """
-        `provider/protocol.schema.json` 3.0.0 bounds the numbers that place a `joint_sweep` scene (design-v8.7 §6 Motion sweeps; M3.12c, bead `bhn-9mtow`). Each number of an occurrence's placement, and each of a joint's `axis`, `origin`, `nominal` and `range`, is a `KernelSweepMagnitude`: at most `1e6` mm or degrees in magnitude. `KernelJointSweepInput.occurrences` holds `KernelSweepOccurrence`s, a `KernelInterferenceOccurrence` with that bound on its placement; the other operations keep `KernelInterferenceOccurrence`. At `2**48` the poses the kinematic model evaluates round by more than the sweep's 1/64 mm or degree, so a sweep there could certify an interval that a pose between its samples collides in. At `1e6` a float's spacing is about 1e-10. A host refuses to send a larger number, and its sweep reads `unknown` with `sweep.not_run`; the provider refuses one with `invalid-params`, and the kernel refuses one it is given past the schema with `kernel.query_invalid`. The wire protocol version stays 1: benchhand is unreleased, and no scene of a real record comes near a kilometre. A bound that refuses what 2.13.0 accepted is breaking, so the schema takes a major version.\n
-        Migration note: a `joint_sweep` request with a number beyond `1e6` in magnitude no longer validates. Every other request or result that 2.13.0 accepted still validates.
-        """,
-    },
-    #{
       version: "2.13.0",
       note: """
         `provider/protocol.schema.json` 2.13.0 adds `peakClearanceMm` to `SolverSolveOutput` (design-v8.7 §6 Strength eligibility, C-06; M3.17, bead `bhn-ni4ib.18`): a lower bound on the distance in mm from the node of the largest von Mises stress outside the zone to the faces of the held and loaded groups, which the core's eligibility rule reads to tell a peak at the zone's edge from one inside the part. It is present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks, not the schema, so the change is additive. A core that gets a stress without it can't rule out a peak at the zone's edge, so it gives the stress no strength credit. It also raises the most groups of `SolverMeshInput`, `SolverMeshOutput` and `SolverGroupMap` from 64 to 128, so every load case `project/part` accepts, with 64 held features and 64 forces, reaches gmsh. It adds `solvedSha256` to `SolverSolveOutput`, the identity of what the provider solved: a digest over the bytes of the mesh and the group map it read, the material, the held groups, the forces and `excludeMm`. The core works it out from its own request and credits no level whose reply names another, so a reply replayed for another mesh or another load case is never a level. It is optional in the schema, so the change is additive; a core that gets a solve without it credits nothing from it.
@@ -216,7 +209,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "3.0.0")
+@extension("x-version", "2.13.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

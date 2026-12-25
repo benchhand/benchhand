@@ -1003,59 +1003,6 @@ class KernelWallThicknessInput(ContractModel):
     """
 
 
-class PlacementItem(RootModel[float]):
-    root: Annotated[float, Field(ge=-1000000.0, le=1000000.0)]
-    """
-    A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
-    """
-
-
-class KernelSweepOccurrence(ContractModel):
-    """
-    One placed occurrence of a sweep's scene, as a `KernelInterferenceOccurrence` is, with each number of its placement at most `1e6` in magnitude
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    occurrence: Annotated[
-        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
-    ]
-    """
-    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
-    """
-    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
-    """
-    A part number, as `KernelBuildPart` has it
-    """
-    placement: Annotated[list[PlacementItem], Field(max_length=16, min_length=16)]
-    """
-    A 4×4 row-major matrix, in mm
-    """
-
-
-class Axi(RootModel[float]):
-    root: Annotated[float, Field(ge=-1000000.0, le=1000000.0)]
-    """
-    A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
-    """
-
-
-class OriginItem(RootModel[float]):
-    root: Annotated[float, Field(ge=-1000000.0, le=1000000.0)]
-    """
-    A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
-    """
-
-
-class RangeItem(RootModel[float]):
-    root: Annotated[float, Field(ge=-1000000.0, le=1000000.0)]
-    """
-    A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
-    """
-
-
 class KernelSweepJointType(Enum):
     """
     A joint's kind: revolute, prismatic or fixed
@@ -3079,7 +3026,7 @@ class KernelMeasureInput(ContractModel):
 
 class KernelSweepJoint(ContractModel):
     """
-    One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm. Each number is at most `1e6` in magnitude
+    One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
     """
 
     model_config = ConfigDict(
@@ -3101,13 +3048,10 @@ class KernelSweepJoint(ContractModel):
     """
     The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
     """
-    axis: Annotated[list[Axi], Field(max_length=3, min_length=3)]
-    origin: Annotated[list[OriginItem], Field(max_length=3, min_length=3)]
-    nominal: Annotated[float, Field(ge=-1000000.0, le=1000000.0)]
-    """
-    A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
-    """
-    range: Annotated[list[RangeItem], Field(max_length=2, min_length=2)]
+    axis: Annotated[list[float], Field(max_length=3, min_length=3)]
+    origin: Annotated[list[float], Field(max_length=3, min_length=3)]
+    nominal: float
+    range: Annotated[list[float], Field(max_length=2, min_length=2)]
 
 
 class KernelSweepFit(ContractModel):
@@ -3773,9 +3717,9 @@ class KernelJointSweepInput(ContractModel):
     )
     operation: Literal["joint_sweep"]
     geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    occurrences: Annotated[list[KernelSweepOccurrence], Field(max_length=5000, min_length=2)]
+    occurrences: Annotated[list[KernelInterferenceOccurrence], Field(max_length=5000, min_length=2)]
     """
-    The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them, each number of a placement at most `1e6` in magnitude
+    The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them
     """
     joints: Annotated[list[KernelSweepJoint], Field(max_length=5000, min_length=1)]
     """

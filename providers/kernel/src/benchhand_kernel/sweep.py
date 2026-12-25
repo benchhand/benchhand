@@ -31,7 +31,7 @@
   (``measure.distance``, spread over OCCT's thread pool, since it is most of a sweep's time), or the gap of the two
   bounding boxes where that already exceeds the bound, which is never more than it.
 - **Magnitudes.** A request whose placements or joint values hold a number beyond ``MAX_MAGNITUDE`` (1e6 mm or
-  deg) in magnitude is refused before anything is posed, as the contract refuses it. At ``2**48`` each evaluated pose
+  deg) in magnitude is refused before anything is posed, as a rule of the kernel's admission, not of the wire. At ``2**48`` each evaluated pose
   rounds by more than the 1/64 a sweep resolves; at 1e6 a float's spacing is about 1e-10.
 - **Fit regions.** A ``fit`` or ``contact`` interface whose regions all contain the joint's origin touches at every
   pose by design. Its regions leave the clearance bound as the sample rule allows and no further: a component the fit
@@ -66,7 +66,6 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from benchhand_contracts import fit_region
-from pydantic import RootModel
 
 from benchhand_kernel import collision, measure, placement
 
@@ -84,7 +83,7 @@ MOTION_SLACK_MM: Final = 1e-9
 numbers are at most ``MAX_MAGNITUDE``."""
 MAX_MAGNITUDE: Final = 1e6
 """The largest magnitude, in mm or deg, of a number of a placement or of a joint's ``axis``, ``origin``, ``nominal``
-or ``range`` that a sweep admits, as ``KernelSweepMagnitude`` bounds it. A float's spacing there is about 1e-10, many
+or ``range`` that a sweep admits. A float's spacing there is about 1e-10, many
 orders under the 1/64 mm or deg a sweep resolves."""
 MAX_TURN: Final = math.pi / 2
 """The largest turn between two samples whose arc the chord bounds; a sweep's steps of at most 1 deg never reach it."""
@@ -106,11 +105,6 @@ class SweepError(ValueError):
     """A request the sweep can't be answered for: it is refused as a malformed query."""
 
 
-def _numbers(values: Sequence[Any]) -> tuple[float, ...]:
-    """The numbers of a generated list, whose bounded items are root models."""
-    return tuple(float(each.root if isinstance(each, RootModel) else each) for each in values)
-
-
 def _bounded(values: Sequence[float], what: str) -> None:
     if not all(abs(each) <= MAX_MAGNITUDE for each in values):
         raise SweepError(
@@ -119,13 +113,15 @@ def _bounded(values: Sequence[float], what: str) -> None:
 
 
 def _admit(request: Any) -> None:
-    """Refuse a request with a number beyond ``MAX_MAGNITUDE``, which the contract already refuses on the wire."""
+    """Refuse a request with a number beyond ``MAX_MAGNITUDE``. This is the kernel's admission rule, not a rule of the
+    wire: the contract bounds none of these numbers, so a request past it reaches here and reads ``unknown`` on the
+    host, never ``pass``."""
     for each in request.occurrences:
-        _bounded(_numbers(each.placement), f"the placement of {each.occurrence}")
+        _bounded(each.placement, f"the placement of {each.occurrence}")
     for each in request.joints:
         for name in ("axis", "origin", "range"):
-            _bounded(_numbers(getattr(each, name)), f"the {name} of joint {each.joint}")
-        _bounded((float(each.nominal),), f"the nominal of joint {each.joint}")
+            _bounded(getattr(each, name), f"the {name} of joint {each.joint}")
+        _bounded((each.nominal,), f"the nominal of joint {each.joint}")
 
 
 @dataclass(frozen=True)
@@ -255,7 +251,7 @@ class Scene:
         for each in request.occurrences:
             if each.occurrence in self.nominal:
                 raise SweepError("the occurrences name an occurrence twice")
-            self.nominal[each.occurrence] = _numbers(each.placement)
+            self.nominal[each.occurrence] = tuple(each.placement)
             self.pn[each.occurrence] = each.pn
         self.shape_of = shape_of
         self._placed: dict[str, Any] = {}
@@ -693,19 +689,17 @@ def _pairs(scene: Scene, moving: frozenset[str], fits: Sequence[Fit]) -> list[Pa
 def _world_joint(each: Any, scene: Scene) -> Joint:
     """A moving joint of the request with its origin taken into the world frame at nominal."""
     rotation, translation = placement.rigid(scene.nominal[each.parent], each.parent)
-    origin = _numbers(each.origin)
-    world = tuple(
-        translation[row] + sum(rotation[row][column] * origin[column] for column in range(3))
+    origin = tuple(
+        translation[row] + sum(rotation[row][column] * each.origin[column] for column in range(3))
         for row in range(3)
     )
-    low, high = _numbers(each.range)
     return Joint(
         each.joint,
         each.type.value == "revolute",
-        world,  # type: ignore[arg-type]
-        float(each.nominal),
-        low,
-        high,
+        origin,  # type: ignore[arg-type]
+        each.nominal,
+        each.range[0],
+        each.range[1],
     )
 
 
@@ -719,18 +713,17 @@ def _kinematics(request: Any, scene: Scene) -> Any:
         raise SweepError("the joints name a joint twice")
     joints = {}
     for each in request.joints:
-        low, high = _numbers(each.range)
-        if not low <= each.nominal <= high:
+        if not each.range[0] <= each.nominal <= each.range[1]:
             raise SweepError(f"the nominal of joint {each.joint} is outside its range")
         joints[each.joint] = ProjectJoint.model_validate(
             {
                 "type": each.type.value,
                 "parent": each.parent,
                 "child": each.child,
-                "axis": list(_numbers(each.axis)),
-                "origin": list(_numbers(each.origin)),
+                "axis": each.axis,
+                "origin": each.origin,
                 "nominal": each.nominal,
-                "range": [low, high],
+                "range": each.range,
             }
         )
     try:
@@ -802,7 +795,6 @@ def _joint_subjects(each: Any, scene: Scene, model: Any, fits: Sequence[Fit]) ->
 
 def joint_sweep(request: Any, shape_of: Callable[[str], Any]) -> dict[str, Any]:
     """The ``values`` of a ``joint_sweep`` result for ``request``, whose parts' shapes ``shape_of`` gives by part
-    number ``shape_of`` gives by part
     number in their own frame. ``SweepError`` for a request that can't be answered."""
     _admit(request)
     scene = Scene(request, shape_of)

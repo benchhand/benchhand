@@ -245,7 +245,7 @@ def sweep_reply(request: KernelJointSweepInput) -> KernelJointSweepOutput:
             subjects.append({"joint": joint.joint, "status": "not_applicable", "reason": "fixed_joint"})
             continue
         unit = "deg" if joint.type.value == "revolute" else "mm"
-        for side, end in (("low", joint.range[0].root), ("high", joint.range[1].root)):
+        for side, end in (("low", joint.range[0]), ("high", joint.range[1])):
             travel = abs(end - joint.nominal)
             subjects.append(
                 {

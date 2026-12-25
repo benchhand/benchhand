@@ -444,11 +444,8 @@ def test_a_changed_joint_range_is_a_patch_swept_again_over_the_new_range_with_ev
     assert kernel.parts == []
     assert set(_states(done).values()) == {"reused"}
     ((_, before),), ((_, after),) = first_kernel.sweeps, kernel.sweeps
-    assert (before.joints[0].joint, [each.root for each in before.joints[0].range]) == (
-        "j-003",
-        [-45.0, 45.0],
-    )
-    assert (after.joints[0].joint, [each.root for each in after.joints[0].range]) == ("j-003", [-30.0, 60.0])
+    assert (before.joints[0].joint, before.joints[0].range) == ("j-003", [-45.0, 45.0])
+    assert (after.joints[0].joint, after.joints[0].range) == ("j-003", [-30.0, 60.0])
     assert {each.pn: each.source.value for each in after.geometry} == dict.fromkeys(LAMP_PARTS, "reused")
 
     def travel(build: BuildDone) -> dict[str, tuple[str, float]]:

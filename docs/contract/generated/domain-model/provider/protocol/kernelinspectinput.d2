@@ -10,22 +10,6 @@ direction: right
     shape: sql_table
     "operation": "discriminator" { constraint: "req" }
   }
-  "provider_protocol__KernelMassPropsInput": {
-    class: owned
-    label: "KernelMassPropsInput  «type»"
-    shape: sql_table
-    "operation": "const mass_props" { constraint: "req" }
-    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
-    "parts": "KernelPartNumber[0..5000]"
-    "densities": "object[0..5000]"
-  }
-  "provider_protocol__KernelMassPropsInput__densities": {
-    class: owned
-    label: "KernelMassPropsInput.densities  «type»"
-    shape: sql_table
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "gPerCm3": "number" { constraint: "req" }
-  }
   "provider_protocol__KernelInspectPartsInput": {
     class: owned
     label: "KernelInspectPartsInput  «type»"
@@ -41,6 +25,29 @@ direction: right
     "operation": "const wall_thickness" { constraint: "req" }
     "geometry": "PartGeometry[1..5000]" { constraint: "req" }
     "parts": "KernelPartNumber[0..5000]"
+  }
+  "provider_protocol__KernelJointSweepInput": {
+    class: owned
+    label: "KernelJointSweepInput  «type»"
+    shape: sql_table
+    "operation": "const joint_sweep" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "occurrences": "KernelInterferenceOccurrence[2..5000]" { constraint: "req" }
+    "joints": "KernelSweepJoint[1..5000]" { constraint: "req" }
+    "fits": "KernelSweepFit[0..10000]"
+  }
+  "provider_protocol__KernelSweepJoint": {
+    class: owned
+    label: "KernelSweepJoint  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "type": "KernelSweepJointType = revolute|prismatic|fixed" { constraint: "req" }
+    "parent": "KernelInstancePath" { constraint: "req" }
+    "child": "KernelInstancePath" { constraint: "req" }
+    "axis": "number[3]" { constraint: "req" }
+    "origin": "number[3]" { constraint: "req" }
+    "nominal": "number" { constraint: "req" }
+    "range": "number[2]" { constraint: "req" }
   }
   "provider_protocol__KernelDiffInput": {
     class: owned
@@ -133,10 +140,10 @@ direction: right
   label: "KernelInterferenceOccurrence"
   link: "./hookresultbase.svg"
 }
-"stub__provider_protocol__KernelJointSweepInput": {
+"stub__provider_protocol__KernelMassPropsInput": {
   class: stub
-  label: "KernelJointSweepInput"
-  link: "./kerneljointsweepinput.svg"
+  label: "KernelMassPropsInput"
+  link: "./kernelpartdiagnostics.svg"
 }
 "stub__provider_protocol__KernelMeasureInput": {
   class: stub
@@ -146,30 +153,37 @@ direction: right
 "stub__provider_protocol__KernelSectionInput": {
   class: stub
   label: "KernelSectionInput"
-  link: "./kernelsweepfit.svg"
+  link: "./kernelpartdiagnostics.svg"
 }
 "stub__provider_protocol__KernelStepQueryInput": {
   class: stub
   label: "KernelStepQueryInput"
   link: "./kernelstepqueryinput.svg"
 }
+"stub__provider_protocol__KernelSweepFit": {
+  class: stub
+  label: "KernelSweepFit"
+  link: "./kernelmasspropsoutput.svg"
+}
 
 "stub__provider_protocol__KernelMeasureInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "stub__provider_protocol__KernelSectionInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
+"stub__provider_protocol__KernelMassPropsInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "stub__provider_protocol__KernelInterferenceInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
-"stub__provider_protocol__KernelJointSweepInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "stub__provider_protocol__KernelStepQueryInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDrawSheetInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMountDistanceInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "provider_protocol__PartGeometry" -> "stub__provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."densities" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput__densities": "densities [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."occurrences" -> "stub__provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."joints" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSweepJoint": "joints [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."fits" -> "stub__provider_protocol__KernelSweepFit": "fits [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair" -> "provider_protocol__PartGeometry": "a, b [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair": "pairs [1..10000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDrawSheetInput" -> "stub__provider_protocol__KernelFileRef": "step, features [1]" { class: composition }
