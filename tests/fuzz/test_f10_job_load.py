@@ -4,9 +4,9 @@
 
 """F10 job load (spec 017 FR-027, US7 scenarios 2 and 3, research R11).
 
-The job service runs in ``release_eval/job_host.py``, as in F9; the ``jobs.*`` tool path waits for bhn-3ca0.1. The
-load run starts four times the concurrency limit the limit registry declares for ``jobs.max_running_jobs``, back
-to back, and cancels every job that started: exactly the limit's count runs, the rest are refused as too many
+The job service runs in ``release_eval/job_host.py``, as in F9, which
+says why the ``jobs.*`` tools aren't driven. The load run starts four times the concurrency limit the limit
+registry declares for ``jobs.max_running_jobs``, back to back, and cancels every job that started: exactly the limit's count runs, the rest are refused as too many
 running, and no start is lost or run twice. At the ``round`` profile it repeats for 15 minutes; at ``ci`` and
 ``nightly`` it runs once. The race cell cancels a job a drawn delay after its start, while its fixture writes its
 result a drawn delay after it runs; the two meet at a barrier inside the start, so the cancel is issued while the

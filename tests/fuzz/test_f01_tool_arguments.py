@@ -333,29 +333,55 @@ def test_arguments_that_are_no_json_object_get_argument_not_json(
 # Seeds over stdio: the same schemas, the v8 project, and results of their own
 
 
+def init_project(lane: Lane, scratch_root: Path, copies: ProjectCopies) -> None:
+    """Open the work copy of the v8 project with ``init``, as F8's two-session cell does: its ``benchhand.toml`` names
+    no project id until then, so every tool that needs an open project would answer ``project.not_found`` and the
+    cell would exercise only that refusal. The init runs on a server of its own, closed after, so the cell's server
+    starts on the opened copy as a user's would: the init rewrites ``benchhand.toml``, and the server that ran it
+    then refuses its provider calls as changed settings (``env.doctor``'s ``doctor.provider.manifests.fail``), which
+    the cell's twin, a server on a copy of the opened project, wouldn't show. Fails when the open isn't ``ok``, so
+    no cell runs unopened."""
+    caller = stdio_caller(lane, scratch_root)
+    try:
+        _, envelope = caller.call_envelope(copies.work, "project.open", json.dumps({"init": True}), 60.0)
+    finally:
+        caller.close()
+    assert envelope is not None, "project.open gave no envelope over stdio"
+    assert (envelope["status"], finding_codes(envelope)) == ("ok", []), (
+        f"the init of the copy gave {envelope}"
+    )
+
+
 STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
-    # The project has no id yet, so each tool that needs an open project says so before it reads or writes.
-    "analysis.topopt": ("error", ["project.not_found"]),
-    "project.open": ("refused", ["project.not_found"]),
-    "record.edit": ("error", ["project.not_found"]),
-    "version.diff": ("error", ["project.not_found"]),
-    "version.list": ("error", ["project.not_found"]),
-    "version.restore": ("error", ["project.not_found"]),
-    "version.save": ("error", ["project.not_found"]),
-    "write.replay": ("error", ["project.not_found"]),
-    "record.approve_decision": ("error", ["decision.no_project"]),
-    "record.write_decision": ("error", ["decision.no_project"]),
-    "record.write_exploration": ("error", ["decision.no_project"]),
-    "flow.advance": ("error", ["flow.migration.no_project"]),
-    "flow.loop_back": ("error", ["flow.migration.no_project"]),
-    "env.doctor": ("ok", []),  # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS
+    # The copy is opened with ``init`` first (``init_project``), so each tool answers with its own result.
+    "analysis.topopt": (
+        "error",
+        ["build.version_unknown"],
+    ),  # the example names a build job that was never run
+    "project.open": ("ok", []),
+    "record.edit": ("refused", ["write.conflict"]),  # the example's start digest isn't the file's
+    "version.diff": ("error", ["version.unknown"]),  # the example's versions aren't sealed
+    "version.list": ("ok", []),
+    "version.restore": ("error", ["op.expired"]),  # the example's operation id is a fixed one from the past
+    "version.save": (
+        "ok",
+        ["machine.not_found"],
+    ),  # the saved project names a machine the empty library lacks
+    "write.replay": ("error", ["write.not_interrupted"]),  # no write was interrupted on the fresh copy
+    "record.approve_decision": ("refused", ["decision.reference"]),  # the example's decision doesn't exist
+    "record.write_decision": ("ok", []),
+    "record.write_exploration": ("ok", []),
+    "flow.advance": ("refused", ["flow.no_transition"]),
+    "flow.loop_back": ("refused", ["flow.not_earlier"]),
+    # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS, and the open project's provenance
+    "env.doctor": ("ok", ["chain.provenance.not_stamped"]),
     "flow.guide": ("ok", []),
     "record.read": ("ok", []),  # benchhand.toml, the first example's path, is in the project
     "sdk.describe": ("ok", []),
-    # The server runs no job service, so each jobs tool says so.
-    "jobs.cancel": ("error", ["jobs.journal_unavailable"]),
-    "jobs.result": ("error", ["jobs.journal_unavailable"]),
-    "jobs.status": ("error", ["jobs.journal_unavailable"]),
+    # The server runs no job service, and the example's job doesn't exist.
+    "jobs.cancel": ("error", ["jobs.unknown_job"]),
+    "jobs.result": ("error", ["jobs.unknown_job"]),
+    "jobs.status": ("error", ["jobs.unknown_job"]),
     # The session's machine library is an empty folder of its own: it gives machine.new a place and holds no h2d.
     "machine.edit": ("error", ["machine.not_found"]),
     "machine.list": ("ok", ["machine.not_found"]),
@@ -364,15 +390,15 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
 }
 """The intended status and findings of each tool's first schema example over ``benchhand mcp`` on
-``tests/fixtures/lamp-fdm``, whose ``benchhand.toml`` names no project id until ``project.open`` is called with
-``init``."""
+``tests/fixtures/lamp-fdm`` once ``project.open`` has initialised the copy (its ``benchhand.toml`` names no
+project id before)."""
 
 
 class StdioSeedSessions:
-    """The stdio sessions of the seed tests: one server on one copy of the v8 project for every tool whose seed
-    leaves the project as it was (each answers before it writes, or only reads), so a test costs a call, not a
-    server start; and a server of its own for each machine tool, whose result depends on the machine library its
-    predecessors left."""
+    """The stdio sessions of the seed tests, each on a copy opened with ``init``: one server on one copy of the v8
+    project for every read tool, so a test costs a call, not a server start; and a server and copy of its own for
+    each write tool, because a write changes what the next tool finds (a saved version, a written decision, the
+    machine library), and its result must not depend on which tests ran before it."""
 
     def __init__(self, lane: Lane, scratch_root: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
         self._lane, self._scratch_root, self._folders = lane, scratch_root, tmp_path_factory
@@ -382,10 +408,12 @@ class StdioSeedSessions:
     def _start(self) -> tuple[StdioCaller, ProjectCopies]:
         caller = stdio_caller(self._lane, self._scratch_root)
         self._callers.append(caller)
-        return caller, ProjectCopies.plant(self._folders.mktemp("f01-seed"), V8_PROJECT)
+        copies = ProjectCopies.plant(self._folders.mktemp("f01-seed"), V8_PROJECT)
+        init_project(self._lane, self._scratch_root, copies)
+        return caller, copies
 
     def envelope(self, tool: str, arguments: Any) -> dict[str, Any]:
-        caller, copies = self._start() if tool.startswith("machine.") else self._shared
+        caller, copies = self._start() if ENTRIES[tool]["descriptor"]["access"] == "write" else self._shared
         _, envelope = caller.call_envelope(copies.work, tool, json.dumps(arguments), 60.0)
         assert envelope is not None, f"{tool} gave no envelope over stdio"
         return envelope
@@ -522,12 +550,31 @@ def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
     return StdioCaller(lane, Path(benchhand), placement, ChildLimits(MEMORY_CAP_BYTES))
 
 
+@dataclass
+class StdioHost:
+    """The stdio server the F1 cells share, with what opens a copy of the v8 project for it."""
+
+    lane: Lane
+    scratch_root: Path
+    caller: StdioCaller
+
+    @classmethod
+    def start(cls, lane: Lane, scratch_root: Path) -> StdioHost:
+        return cls(lane, scratch_root, stdio_caller(lane, scratch_root))
+
+    def open(self, copies: ProjectCopies) -> None:
+        init_project(self.lane, self.scratch_root, copies)
+
+    def close(self) -> None:
+        self.caller.close()
+
+
 def build_f01_run(
     context: CellContext,
     debug_worker: DebugWorker,
     seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
-    stdio: StdioCaller,
+    stdio: StdioHost,
 ) -> FuzzRun:
     """Every F1 cell, each made on first use on its own project copies, the cells of one tool under its cap. A
     stdio cell serves a copy of the v8 project, a debug cell a copy of the seeded prototype project."""
@@ -537,10 +584,12 @@ def build_f01_run(
         tool = case.split("/")[1]
         deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
         over_stdio = case.endswith("/stdio")
-        caller: Caller = stdio if over_stdio else debug_worker
+        caller: Caller = stdio.caller if over_stdio else debug_worker
         copies = ProjectCopies.plant(
             tmp_path_factory.mktemp("f01-cell"), V8_PROJECT if over_stdio else seed_project
         )
+        if over_stdio:
+            stdio.open(copies)
         return context.cell(case, caller, copies, deadline)
 
     return FuzzRun("F1", CASE_IDS, make)
@@ -555,7 +604,9 @@ def f01_run(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[FuzzRun]:
     """Every F1 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
-    stdio = stdio_caller(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
+    lane: Lane = request.getfixturevalue("lane")
+    scratch_root: Path = request.getfixturevalue("scratch_root")
+    stdio = StdioHost.start(lane, scratch_root)
     yield build_f01_run(cell_context, debug_worker, seed_project, tmp_path_factory, stdio)
     stdio.close()
 

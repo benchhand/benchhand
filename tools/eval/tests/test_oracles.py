@@ -298,6 +298,21 @@ def test_o6_ignores_a_date_time_field_and_fails_a_changed_value() -> None:
     assert deterministic(an_envelope(), None, names).outcome is Outcome.incomplete
 
 
+def test_o6_ignores_the_git_object_ids_of_a_saved_version() -> None:
+    names = volatile_fields()["version.save"]
+    saved = {"tag": "v0.1.0", "tag_object": "1" * 40, "version": "0.1.0", "version_commit": "2" * 40}
+    later = saved | {"tag_object": "3" * 40, "version_commit": "4" * 40}
+
+    assert {"/payload/tag_object", "/payload/version_commit"} <= names
+    assert (
+        deterministic(an_envelope(payload=saved), an_envelope(payload=later), names).outcome is Outcome.passed
+    )
+    other = later | {"version": "0.1.1"}
+    assert (
+        deterministic(an_envelope(payload=saved), an_envelope(payload=other), names).outcome is Outcome.failed
+    )
+
+
 def test_o6_ignores_a_key_only_at_its_volatile_location() -> None:
     names = volatile_fields()["env.doctor"]
     job = published_example("schemas/jobs/job.schema.json")

@@ -5,8 +5,9 @@
 """F9 job kills (spec 017 FR-027, FR-033, FR-049, US7 scenario 1, research R11).
 
 The job service runs in ``release_eval/job_host.py``, a child in a process group of its own that hosts
-``JobService`` directly: no CLI command hosts it, and the ``jobs.*`` tool bodies are stubs until bhn-3ca0.1, so the
-tool path over the debug entry and stdio waits for it. Each cycle brings a fixture job to a checkpoint, sends
+``JobService`` directly, so the harness can kill the service from outside at a checkpoint it observed and start it
+again. These cells don't drive the ``jobs.*`` tools: ``benchhand mcp`` runs a job service of its own, in a thread of
+its server process. Each cycle brings a fixture job to a checkpoint, sends
 SIGKILL to the service or the job's child, checks the kept processes before cleanup, starts the service again and
 checks its report, the job's state and ``PRAGMA integrity_check`` (``release_eval.job_fuzz``). Each checkpoint has
 its expected state, and the two cells, service kills and child kills, draw checkpoints for their budgets. Every

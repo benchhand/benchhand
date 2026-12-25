@@ -6,8 +6,8 @@
 ``benchhand_core.jobs.JobService`` on one project and serves one request per stdin line, so the harness can kill
 the service from outside, at a checkpoint it observed, and start it again.
 
-No CLI command hosts the job service, and the ``jobs.*`` tool bodies are stubs until bhn-3ca0.1, so this host
-calls the service directly (lead ruling on bhn-yf6si). The harness runs this file by its path with the
+``benchhand mcp`` runs a job service in a thread of its own server process, which the harness can't kill from
+outside at a checkpoint, so this host calls the service directly (lead ruling on bhn-yf6si). The harness runs this file by its path with the
 candidate's interpreter, in a process group of its own. ``--flags`` names the round's copy of ``flags.yaml`` with
 ``jobs-start`` on; the host decides the flags from it once and reports them, so each result records the flag.
 
