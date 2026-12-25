@@ -45,6 +45,7 @@ from benchhand_kernel import (
     print_bodies,
     print_readback,
     print_shapes,
+    readback,
     rotation,
     step,
     threemf,
@@ -52,7 +53,8 @@ from benchhand_kernel import (
 from OCP.BRep import BRep_Builder
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex, BRepBuilderAPI_Transform
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
@@ -629,6 +631,91 @@ def test_a_pocket_in_a_face_the_files_spread_points_miss_fails_and_is_never_a_pa
         "fail",
         ["3mf.bodies", "stl.bodies"],
     )
+
+
+@needs_oracle
+def test_a_face_no_triangle_of_the_file_lies_nearest_is_unknown_and_never_a_pass(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet, whose reference lies past its budget from the torus, so it is measured on
+    the B-rep, with a Ø0.1 mm disc of its flat top a face of its own: the same solid. The files are the plain
+    cylinder's, which pass against it. Their triangle over the disc has its centre and its corners millimetres from
+    it, so no triangle of the files goes with that face, and no point of the files samples it. A triangle of another
+    face's would stand for none, so the readback can't judge the pair: unknown, never a pass."""
+    import numpy  # noqa: PLC0415
+
+    plain = filleted_cylinder(60.0, 1.2)
+    stl, package, _ = exporter(plain)
+    vertices, triangles = (numpy.array(each, dtype=float) for each in export.tessellate(plain))
+    corners = vertices[triangles.astype(int)]
+    top = float(vertices[:, 2].max())
+    tops = corners[(corners[:, :, 2] == top).all(axis=1)]
+    largest = tops[
+        numpy.argmax(numpy.linalg.norm(numpy.cross(tops[:, 1] - tops[:, 0], tops[:, 2] - tops[:, 0]), axis=1))
+    ]
+    at = (largest.mean(axis=0) + largest[0]) / 2
+    points = numpy.concatenate([corners.mean(axis=1), vertices])
+    assert (
+        numpy.linalg.norm(points - at, axis=1).min() > 1.0
+    )  # every centre and corner is far outside the disc
+    disc = BRepAlgoAPI_Fuse(plain, cylinder(0.05, 1.0, (float(at[0]), float(at[1]), top - 1.0))).Shape()
+    assert len(glb.sub_shapes(disc, "Face")) == len(glb.sub_shapes(plain, "Face")) + 1
+    assert print_readback.read_back(PN, stl, package, expected(plain)) == PASS
+    found = print_readback.read_back(PN, stl, package, expected(disc))
+    assert found == {**PASS, "status": "unknown", "reason": "readback.not_compared"}
+
+
+@needs_oracle
+def test_a_bore_left_out_where_the_reference_lies_past_its_budget_fails_and_is_never_unknown() -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet, measured on the B-rep, with a Ø2 mm bore, within the volume allowance;
+    the files are the cylinder's without it. No triangle of theirs samples the bore's face, but a point of the
+    STEP's shell on it lies far from them, so they fail, as a face no point samples would otherwise read unknown."""
+    plain = filleted_cylinder(60.0, 1.2)
+    bored = BRepAlgoAPI_Cut(plain, cylinder(1.0, 40.0, (10, 0, -10))).Shape()
+    vertices, triangles = export.tessellate(plain)
+    stl = export.stl_bytes(vertices, triangles)
+    package = threemf.dumps(vertices, triangles, name=PN)
+    found = print_readback.read_back(PN, stl, package, expected(bored, None))
+    assert (found["status"], [each["field"] for each in found["failures"]]) == (
+        "fail",
+        ["3mf.bodies", "stl.bodies"],
+    )
+
+
+@needs_oracle
+def test_a_point_over_a_reference_triangle_past_its_faces_trim_is_never_credited() -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet, measured on the B-rep, with a Ø6 mm bore. The reference's triangles of
+    the flat top reach past the bore's rim, over each chord of it, though the top's plane holds them. A point above
+    such a triangle, at a place inside the rim, lies within reach of the triangle but beyond it from the STEP's
+    shell: from the trimmed top as from every other face. The export's own mesh passes; with a point of the file
+    there, the pair can't be credited: unknown, never a pass."""
+    import numpy  # noqa: PLC0415
+
+    shape = BRepAlgoAPI_Cut(filleted_cylinder(60.0, 1.2), cylinder(3.0, 40.0, (0, 0, -10))).Shape()
+    deflection = glb.deflection_mm(shape)
+    (body,) = print_bodies.step_bodies(shape)
+    (reference,) = print_shapes.references(shape, deflection)
+    assert reference.mesh is not None and reference.exact
+    reach = readback.reach_mm(deflection) + 2 * print_bodies.quantum([body])
+    found = reference.mesh.points[reference.mesh.triangles]
+    top = found[:, :, 2].max()
+    rim = (found[:, :, 2] == top) & (abs(numpy.linalg.norm(found[:, :, :2], axis=2) - 3.0) < 1e-6)
+    chord = found[rim.sum(axis=1) == 2][0]
+    middle = chord[rim[rim.sum(axis=1) == 2][0]].mean(axis=0)
+    sag = 3.0 - numpy.linalg.norm(middle[:2])
+    inside = sag * 0.9  # how far inside the rim, still over the triangle
+    point = middle * numpy.array([(3.0 - inside) / (3.0 - sag)] * 2 + [1.0])
+    point[2] = top + (reach + math.sqrt(reach**2 - inside**2)) / 2
+    to_shell = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(gp_Pnt(*point.tolist())).Vertex(), shape)
+    assert readback.nearest(point[None, :], reference.mesh)[0] < reach < to_shell.Value()
+    vertices, triangles = export.tessellate(shape)
+    own = numpy.array(vertices, dtype=float)[numpy.array(triangles, dtype=int)]
+    assert print_shapes.apart([print_shapes.Pair(body, reference, own)], deflection) is None
+    sampled = print_shapes._chosen([(0, len(own) + 1)])
+    tiny = point + numpy.array([[0, 0, 0], [1e-6, 0, 0], [0, 1e-6, 0]])
+    held = numpy.insert(own, int(sampled[len(sampled) // 2]), tiny, axis=0)
+    with pytest.raises(print_shapes.NotCompared):
+        print_shapes.apart([print_shapes.Pair(body, reference, held)], deflection)
 
 
 @needs_oracle
