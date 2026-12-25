@@ -60,7 +60,7 @@ and the intent stays.
 **Completion**, once no path conflicts: every slot is hashed again and stays; one whose bytes differ from its start
 is named as ``write.recovered``, and each goal name a link install kept as ``write.goal_kept``, read from
 ``.benchhand/recovered/`` whenever a reply is given, so a replay or a retry names them too. Then the result
-``<P>/results/by-id/<wtid>/<op_id>`` is created, ``<W>/head`` is moved by matching update to the goal commit (``to`` on
+``<P>/results/by-id/wt-<wtid>/<op_id>`` is created, ``<W>/head`` is moved by matching update to the goal commit (``to`` on
 resume; abort leaves it at ``from``), and the intent is deleted. A result, or a ``<W>/head`` already at its commit,
 that a replay finds in place is synced again first, since the run that wrote it may have failed its sync. A
 decision retitle's result holds the decision's reply in the direction the plan finished, read from the blob the
@@ -138,6 +138,7 @@ from benchhand_core.project.plan_records import (
     read_result,
     result_ref,
     utc_now,
+    with_replay_recovery,
     write_intent,
     write_result,
 )
@@ -614,7 +615,7 @@ def _eligible(
         return None, _elsewhere(site, intent)
     stored = read_result(site, intent.op_id)
     if isinstance(stored, Finding):
-        return None, stored
+        return None, with_replay_recovery(site, stored, intent.plan_id)
     return stored, _refusal(site, intent, stored, direction)
 
 

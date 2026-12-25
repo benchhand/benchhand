@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The stored reply of a finished named save, the blob that <P>/results/<wt>/<op_id> names, so a retry with the same
-// op_id returns the same version and disposition (design-v8.7 §§3, 5 Named save step 9; bead bhn-gp6tx.9) [FI-7].
+// The stored reply of a finished named save, the blob that <P>/results/by-id/wt-<wtid>/<op_id> names, so a retry
+// with the same op_id returns the same version and disposition (design-v8.7 §§3, 5 Named save step 9; bead
+// bhn-gp6tx.9) [FI-7].
 // A restore's result is store/result's; the two share the ref folder and differ in format.
 
 import "@typespec/json-schema";
@@ -36,7 +37,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `store/save-result.schema.json` (version `0.1.0`) is provisional and new. Its root, `SaveResultRecord`, is the blob that `<P>/results/<wt>/<op_id>` names once a named save finishes, so a retry with the same `op_id` returns the same version and disposition (design-v8.7 §§3, 5 Named save step 9; bead `bhn-gp6tx.9`). It holds `format` (`benchhand.save-result/1`), `op_id`, `kind`, `at` and `reply`: the version, its tag, the tag object, the version commit, `base`, the `disposition` of `store/pending-save`, and the reply's `findings`, save `checks` and `suggestion`, so a retry gives the reply the save gave. Migration note: none, because the contract is new.
+        `store/save-result.schema.json` (version `0.1.0`) is provisional and new. Its root, `SaveResultRecord`, is the blob that `<P>/results/by-id/wt-<wtid>/<op_id>` names, with `<wtid>` the worktree id (rc.8 named it `<P>/results/<name>/<op_id>`, after the worktree's folder; ADR-0032) once a named save finishes, so a retry with the same `op_id` returns the same version and disposition (design-v8.7 §§3, 5 Named save step 9; bead `bhn-gp6tx.9`). It holds `format` (`benchhand.save-result/1`), `op_id`, `kind`, `at` and `reply`: the version, its tag, the tag object, the version commit, `base`, the `disposition` of `store/pending-save`, and the reply's `findings`, save `checks` and `suggestion`, so a retry gives the reply the save gave. Migration note: none, because the contract is new.
         """,
     }
   ]

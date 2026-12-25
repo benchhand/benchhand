@@ -31,7 +31,7 @@ a user made during the pass, is skipped; a root that can't be read then stops th
 far. A kill between deletes leaves a smaller backlog, which the next pass goes on with.
 
 **Results** (design-v8.7 §9; bead bhn-g6blk). :func:`prune_results` deletes a result of the worktree's own bucket,
-``<P>/results/by-id/<wtid>/<op_id>``, once its ``op_id``'s ULID time is more than :data:`RESULT_MAX_AGE_DAYS` old,
+``<P>/results/by-id/wt-<wtid>/<op_id>``, once its ``op_id``'s ULID time is more than :data:`RESULT_MAX_AGE_DAYS` old,
 by matching delete, at most :data:`PRUNE_BATCH` a pass, oldest first. Only a result whose retry refuses an expired
 ``op_id`` goes: a named save's (``save.result_expired``) and a restore's (``op.expired``). A decision write's, a flow
 move's or an exploration round's is kept, since its retry has no such refusal and would write again. Nothing goes
@@ -90,9 +90,10 @@ def draft_refs(project_id: str, worktree_id: str) -> str:
 
 
 def results_bucket(project_id: str, worktree_id: str) -> str:
-    """``<P>/results/by-id/<wtid>/``: the bucket of refs that holds the results of the worktree ``worktree_id``,
-    one segment deeper than rc.8's ``<P>/results/<name>/``, so no name of one is a name of the other."""
-    return f"{REF_ROOT}{project_id}/results/by-id/{worktree_id}/"
+    """``<P>/results/by-id/wt-<wtid>/``: the bucket of refs that holds the results of the worktree ``worktree_id``,
+    one segment deeper than rc.8's ``<P>/results/<name>/``, and ``wt-`` before the id, which no ULID starts with, so
+    no name of one is a name of the other, even under a worktree whose folder is ``by-id``."""
+    return f"{REF_ROOT}{project_id}/results/by-id/wt-{worktree_id}/"
 
 
 def prune_results(

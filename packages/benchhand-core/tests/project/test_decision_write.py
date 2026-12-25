@@ -22,6 +22,7 @@ from benchhand_core.middleware import ProjectSession, ServerSession
 from benchhand_core.project import decision_rename, plan
 from benchhand_core.project.decisions import decision_digest
 from benchhand_core.project.load import parse_decision
+from benchhand_core.project.plan_records import result_ref
 from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.ulid import new_ulid
 from git_support import git, plain_git
@@ -214,6 +215,32 @@ def test_after_an_upgrade_a_linked_worktree_rc8_named_after_the_main_worktrees_i
     assert again["payload"] == first["payload"]
     assert _refused_as_unknown(linked_again), linked_again
     assert linked.decisions() == ["DR-001-pins-with-a-shoulder.md"]
+
+
+def test_after_an_upgrade_a_linked_worktree_rc8_named_by_id_never_takes_the_main_worktrees_bucket(
+    run: tuple[Inputs, Any], project: Project
+) -> None:
+    """rc.8 kept a reply of a linked worktree whose folder is ``by-id`` at ``<P>/results/by-id/<op_id>``, here with
+    the main worktree's id as its ``op_id``. The main worktree's bucket is ``by-id/wt-<wtid>/``, which no rc.8 name
+    is, so its next write stores and replays its reply, and the linked one's retry is still refused."""
+    worktree_id = site_at(project.folder).state.worktree_id
+    linked, worktrees = _linked(run, project, "by-id")
+    other = worktrees.write(linked, worktree_id, "Pins with a shoulder")
+    legacy = as_rc8(linked.folder, worktree_id)
+    op_id = new_ulid()
+
+    first = worktrees.write(project, op_id, "Hinge pin")
+    again = worktrees.write(project, op_id, "Hinge pin")
+    linked_again = worktrees.write(linked, worktree_id, "Pins with a shoulder")
+
+    project_id = site_at(project.folder).project_id
+    assert (legacy, result_ref(site_at(project.folder), op_id)) == (
+        f"refs/benchhand/{project_id}/results/by-id/{worktree_id}",
+        f"refs/benchhand/{project_id}/results/by-id/wt-{worktree_id}/{op_id}",
+    )
+    assert (other["status"], first["status"], first["payload"]["decision"]) == ("ok", "ok", "DR-001")
+    assert again["payload"] == first["payload"]
+    assert _refused_as_unknown(linked_again), linked_again
 
 
 def test_after_an_upgrade_a_reply_rc8_kept_under_main_beside_a_linked_worktree_main_is_refused_in_both(

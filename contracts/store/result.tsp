@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The result blob that <P>/results/<wt>/<op_id> names: the stored reply of a finished write plan, so a retry with
-// the same op_id returns it and a replay after it only resumes (design-v8.7 §§3, 5 Restore; bead bhn-gp6tx.2)
-// [C-18, FI-8]. A named save's result (M2.8) joins this record with its own reply. A decision written without a
+// The result blob that <P>/results/by-id/wt-<wtid>/<op_id> names: the stored reply of a finished write plan, so a
+// retry with the same op_id returns it and a replay after it only resumes (design-v8.7 §§3, 5 Restore; bead
+// bhn-gp6tx.2) [C-18, FI-8]. A named save's result (M2.8) joins this record with its own reply. A decision written without a
 // plan, a create, an update or an approval, stores its tool's reply (design-v8.7 §5 Decisions, step 5; bead
 // bhn-gp6tx.13) [INV-1, C-17].
 
@@ -41,7 +41,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `store/result.schema.json` (version `0.1.0`) is provisional and new. Its root, `ResultRecord`, is the blob that `<P>/results/<wt>/<op_id>` names, the stored reply of a finished write plan, so a retry with the same `op_id` returns it and a replay after it only resumes (design-v8.7 §§3, 5 Restore; bead `bhn-gp6tx.2`) [C-18, FI-8]. It holds `format`, `op_id`, `kind`, `plan_id`, the plan that wrote it, so a replay of another plan never takes it for its own, `at`, and `reply`: the `direction`, the commit `to`, the `recovered` slots and `recovered_omitted`, how many more the record leaves out to stay within its read cap. Migration note: none, because the contract is new.
+        `store/result.schema.json` (version `0.1.0`) is provisional and new. Its root, `ResultRecord`, is the blob that `<P>/results/by-id/wt-<wtid>/<op_id>` names, with `<wtid>` the worktree id (rc.8 named it `<P>/results/<name>/<op_id>`, after the worktree's folder; ADR-0032), the stored reply of a finished write plan, so a retry with the same `op_id` returns it and a replay after it only resumes (design-v8.7 §§3, 5 Restore; bead `bhn-gp6tx.2`) [C-18, FI-8]. It holds `format`, `op_id`, `kind`, `plan_id`, the plan that wrote it, so a replay of another plan never takes it for its own, `at`, and `reply`: the `direction`, the commit `to`, the `recovered` slots and `recovered_omitted`, how many more the record leaves out to stay within its read cap. Migration note: none, because the contract is new.
         """,
     }
   ]
