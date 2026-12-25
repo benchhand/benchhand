@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -44,8 +45,15 @@ def config(**changes: object) -> dict:
     return base
 
 
+PASSED = "3 passed in 0.12s"
+"""What a trusted command prints when its tests pass: pytest's summary."""
+SHOWN = "".join(f"PASSED {test}\n" for test in gate.REQUIRED_PASSES["doctor-sandbox"])
+"""The `-rA` lines of the doctor-sandbox item's required tests, which its exit of 0 must show."""
+
+
 class Runner:
-    """Answers each argv from a table and records what ran. An argv not in the table exits 0 with no output."""
+    """Answers each argv from a table and records what ran. An argv not in the table exits 0, with pytest's summary
+    of passed tests for a trusted command and no output otherwise."""
 
     def __init__(self, answers: dict[tuple[str, ...], tuple[int, str]] | None = None) -> None:
         self.answers = answers or {}
@@ -53,7 +61,8 @@ class Runner:
 
     def __call__(self, argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
         self.ran.append(tuple(argv))
-        code, out = self.answers.get(tuple(argv), (0, ""))
+        trusted = tuple(argv) in (*gate.TRUSTED_COMMANDS.values(), *gate.TRUSTED_SCENARIOS.values())
+        code, out = self.answers.get(tuple(argv), (0, SHOWN + PASSED if trusted else ""))
         return subprocess.CompletedProcess(list(argv), code, out, "bd: boom" if code else "")
 
 
@@ -134,6 +143,168 @@ def test_a_missing_program_is_incomplete_and_exits_2(monkeypatch: pytest.MonkeyP
 def test_a_failure_outranks_an_incomplete_item() -> None:
     results = [Result("a", "a", INCOMPLETE, ""), Result("b", "b", FAIL, ""), Result("c", "c", PASS, "")]
     assert exit_code(results) == 1
+
+
+def test_an_unknown_exit_is_incomplete_only_with_a_registered_reason() -> None:
+    """A command that can't observe what it checks exits UNKNOWN_EXIT and names its reason: incomplete, exit 2.
+    The same exit without a registered reason is a failure."""
+    named = f"! _pytest.outcomes.Exit: {gate.UNKNOWN_MARK}doctor.sandbox.untraced: strace is not on PATH !"
+    results = run_gate(config(), Runner({tuple(TRUSTED): (gate.UNKNOWN_EXIT, named)}), commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert (item.status, exit_code(results)) == (INCOMPLETE, 2)
+    assert item.evidence.endswith("exit 77: unknown, doctor.sandbox.untraced: strace is not on PATH"), item
+    for output in (f"{gate.UNKNOWN_MARK}doctor.sandbox.made_up: x", "no reason"):
+        results = run_gate(
+            config(), Runner({tuple(TRUSTED): (gate.UNKNOWN_EXIT, output)}), commands_only=True
+        )
+        assert (by_id(results)["acceptance-rc1"].status, exit_code(results)) == (FAIL, 1), output
+
+
+@pytest.mark.parametrize(
+    ("output", "status", "evidence"),
+    [
+        (PASSED, PASS, "exit 0"),
+        ("1 passed, 13 skipped, 2 warnings in 3.10s", PASS, "exit 0"),
+        ("========== 1 passed in 3.10s ==========", PASS, "exit 0"),
+        ("ssssss\n6 skipped in 0.40s", INCOMPLETE, "exit 0: unknown, pytest.none_passed: 6 skipped"),
+        (
+            "14 skipped, 7194 deselected in 2.00s",
+            INCOMPLETE,
+            "pytest.none_passed: 14 skipped, 7194 deselected",
+        ),
+        ("0 passed, 2 skipped in 1.00s", INCOMPLETE, "pytest.none_passed: 0 passed, 2 skipped"),
+        ("", INCOMPLETE, "exit 0: unknown, pytest.none_passed: no pytest summary in the output"),
+    ],
+    ids=[
+        "passed",
+        "passed-and-skipped",
+        "verbose",
+        "all-skipped",
+        "skipped-and-deselected",
+        "zero",
+        "no-summary",
+    ],
+)
+def test_an_exit_of_0_passes_only_when_a_test_passed(output: str, status: str, evidence: str) -> None:
+    """An all-skipped run, such as pytest-xdist workers that skip where the observer can't run, exits 0 and is
+    never a pass: the gate reports it incomplete with the registered pytest.none_passed."""
+    argv = gate.TRUSTED_COMMANDS["doctor-sandbox"]
+    results = run_gate(config(), Runner({argv: (0, SHOWN + output)}), commands_only=True)
+    item = by_id(results)["doctor-sandbox"]
+    assert (item.status, exit_code(results)) == (status, {PASS: 0, INCOMPLETE: 2}[status]), item
+    assert evidence in item.evidence, item
+    assert gate.NONE_PASSED in gate.UNKNOWN_REASONS
+
+
+@pytest.mark.parametrize(
+    ("shown", "missing"),
+    [
+        ("", "[fresh], "),
+        (SHOWN.splitlines()[0], "[seeded]"),
+        (SHOWN.replace("PASSED", "SKIPPED [1]"), "[fresh], "),
+        (SHOWN.replace("[seeded]", "[seeded-other]"), "[seeded]"),
+    ],
+    ids=["none-shown", "seeded-not-shown", "skipped", "another-case"],
+)
+def test_an_exit_of_0_passes_only_when_the_required_tests_are_shown_passed(shown: str, missing: str) -> None:
+    """The doctor-sandbox item passes only when its `-rA` output lists the packaged-doctor cases, fresh and seeded,
+    as passed: a run that passed some other test, such as an inherited selection of the observer's own case, is
+    incomplete with pytest.required_not_passed."""
+    argv = gate.TRUSTED_COMMANDS["doctor-sandbox"]
+    results = run_gate(config(), Runner({argv: (0, f"{shown}\n1 passed in 0.10s")}), commands_only=True)
+    item = by_id(results)["doctor-sandbox"]
+    assert (item.status, exit_code(results)) == (INCOMPLETE, 2), item
+    assert f"unknown, {gate.REQUIRED_NOT_PASSED}: not shown passed: " in item.evidence, item
+    assert missing in item.evidence, item
+    assert gate.REQUIRED_NOT_PASSED in gate.UNKNOWN_REASONS
+
+
+def test_the_doctor_sandbox_item_runs_without_an_inherited_pytest_selection_or_plugin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate's own runner drops PYTEST_ADDOPTS and PYTEST_PLUGINS for the doctor-sandbox item, and only for it."""
+    seen: list[dict[str, str]] = []
+
+    def run(argv: Sequence[str], **options: object) -> subprocess.CompletedProcess[str]:
+        env = options.get("env")
+        seen.append(dict(env) if isinstance(env, dict) else dict(os.environ))
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_a_runner_without")
+    monkeypatch.setenv("PYTEST_PLUGINS", "some_plugin")
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    gate.run_process(gate.TRUSTED_COMMANDS["doctor-sandbox"])
+    gate.run_process(["bd", "list"])
+    assert not {"PYTEST_ADDOPTS", "PYTEST_PLUGINS"} & set(seen[0]), seen[0]
+    assert seen[0]["PATH"] == os.environ["PATH"]
+    assert seen[1]["PYTEST_ADDOPTS"] == "-k test_a_runner_without"
+
+
+def _sandbox_module(env: dict[str, str], ran: list[tuple[str, ...]]) -> gate.Runner:
+    """The gate's runner for the doctor-sandbox item: the pinned argv, its pytest run with this interpreter."""
+
+    def run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        ran.append(tuple(argv))
+        inner = [sys.executable, "-m", "pytest", *argv[4:], "tests/test_release_doctor_sandbox.py"]
+        return subprocess.run(
+            inner, cwd=ROOT, env=env, capture_output=True, text=True, check=False, timeout=120
+        )
+
+    return run
+
+
+def _denied_bin(tmp_path: Path) -> Path:
+    """A PATH folder whose ``unshare`` can't create a user namespace, beside the real ``uv``."""
+    denied = tmp_path / "bin"
+    denied.mkdir()
+    (denied / "unshare").write_text(
+        "#!/bin/sh\necho 'unshare: write failed /proc/self/uid_map: Operation not permitted' >&2\nexit 1\n",
+        encoding="utf-8",
+    )
+    (denied / "unshare").chmod(0o755)
+    (denied / "uv").symlink_to(shutil.which("uv") or "uv")
+    return denied
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="the doctor-sandbox item runs under uv")
+@pytest.mark.parametrize("inherited", ["", "-n 6"], ids=["serial", "xdist-inherited"])
+def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(
+    tmp_path: Path, inherited: str
+) -> None:
+    """The real doctor-sandbox module, on a runner whose ``unshare`` can't create a user namespace (an Ubuntu 24.04
+    runner without the sysctl), ends unknown before it builds a wheel, and the gate reports it incomplete with
+    ``doctor.sandbox.unavailable``: not a pass, and not the failure of a sandbox preflight. An inherited
+    ``PYTEST_ADDOPTS=-n 6`` changes nothing: the pinned ``-n 0`` keeps the run serial, so it still exits 77."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTEST_", "COV_"))}
+    env["PATH"] = os.pathsep.join([str(_denied_bin(tmp_path)), "/usr/bin", "/bin"])
+    if inherited:
+        env["PYTEST_ADDOPTS"] = inherited
+    ran: list[tuple[str, ...]] = []
+    item = gate.check_command(
+        _sandbox_module(env, ran),
+        {"id": "doctor-sandbox", "run": list(gate.TRUSTED_COMMANDS["doctor-sandbox"])},
+    )
+    assert ran == [gate.TRUSTED_COMMANDS["doctor-sandbox"]]
+    code = "doctor.sandbox.untraced" if sys.platform == "darwin" else "doctor.sandbox.unavailable"
+    assert (item.status, f"exit 77: unknown, {code}: " in item.evidence) == (INCOMPLETE, True), item
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="the doctor-sandbox item runs under uv")
+def test_an_inherited_selection_of_another_case_leaves_the_doctor_sandbox_item_incomplete() -> None:
+    """The real doctor-sandbox module, its pinned argv with an inherited ``PYTEST_ADDOPTS='-k
+    test_a_runner_without'``: pytest runs only the observer's own case, which passes without a wheel or doctor. The
+    gate reports the item incomplete, never a pass: with pytest.required_not_passed where the runner can observe
+    the run, or unknown before any test where it can't."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTEST_", "COV_"))}
+    env["PYTEST_ADDOPTS"] = "-k test_a_runner_without"
+    ran: list[tuple[str, ...]] = []
+    item = gate.check_command(
+        _sandbox_module(env, ran),
+        {"id": "doctor-sandbox", "run": list(gate.TRUSTED_COMMANDS["doctor-sandbox"])},
+    )
+    assert item.status == INCOMPLETE, item
+    observed = f"exit 0: unknown, {gate.REQUIRED_NOT_PASSED}: not shown passed: " in item.evidence
+    assert observed or "exit 77: unknown, doctor.sandbox." in item.evidence, item
 
 
 # --- the tag against the candidates ---

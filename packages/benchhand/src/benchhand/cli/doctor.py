@@ -6,8 +6,7 @@
 
 The command runs the ``env.doctor`` tool through the chain, on surface ``cli``, and prints its envelope through
 ``print_envelope``: with ``--json`` the one envelope, otherwise the check table, then the findings the envelope carries.
-Until spec 008's machine finding lands, the checks stay in the payload and the envelope has no finding of its own
-(STUB(bhn-xl9n)). The exit code is the mapping's (FR-006): a failed required check exits 1, and so does a required check
+Each check that isn't ``pass`` or ``skip`` is also a finding of the envelope (``doctor.<id>.<status>``). The exit code is the mapping's (FR-006): a failed required check exits 1, and so does a required check
 that is ``unknown``, since nothing was checked and it never passes. ``--allow-unsupported`` is the tool's
 ``allow_unsupported`` argument. The service holds the work; the command only parses its arguments and prints."""
 
