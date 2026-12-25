@@ -46,6 +46,14 @@ fields, hints among them, material entry or, with a plugin, machine aren't the o
 its kernel and plugin (:func:`process_unpinned`): its entry would hold print files of one orientation under the key
 of another.
 
+The key of an FDM part with print roles also holds the provider that exports its print files, whatever kernel built
+the part (``kernel-build123d``, :data:`~benchhand_core.kernel.process_stage.PRINT_KERNEL`), and its environment key
+(:func:`print_exporter`): the runtime the accessor gives that provider, from the same answer as its kernel runtime
+when the build also builds on it, and the one the export is launched in. An answer that still holds a placeholder
+pin, which the host replaces before it builds the environment it launches, gives no key. A build whose exporter
+has no key reports ``kernel.reuse_unkeyed`` once with its name, and no FDM part with print roles is keyed, reused or
+stored.
+
 **Binding.** :func:`bound_key` recomputes a receipt row's key document from the version's staged source and the
 row's key document, with the environment keys the row holds and the process plugin it names, which must be one the
 core ships at the version the row records (:data:`BOUND_PLUGINS`), so it needs no entry and no provider: a row
@@ -74,9 +82,17 @@ from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import BaseModel
 
 from benchhand_core.checks.outputs import PlannedOutput
+from benchhand_core.freecad.lock import PLACEHOLDER_VERSION, UNPUBLISHED_SHA256
 from benchhand_core.kernel import header
 from benchhand_core.kernel.build_stage import provider_of
-from benchhand_core.kernel.keys import REUSE_UNKEYED, EnvironmentKeys, Runtime, reuse_unkeyed, runtime_of
+from benchhand_core.kernel.keys import (
+    REUSE_UNKEYED,
+    EnvironmentKeys,
+    Runtime,
+    eligible,
+    reuse_unkeyed,
+    runtime_of,
+)
 from benchhand_core.kernel.part_cache import (
     CachedOutput,
     Hit,
@@ -96,6 +112,7 @@ from benchhand_core.kernel.part_key import (
     selected_key_document,
 )
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
+from benchhand_core.kernel.process_stage import PRINT_KERNEL
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.plugin import ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
@@ -125,6 +142,7 @@ __all__ = [
     "part_reuse",
     "place",
     "plugin_roles",
+    "print_exporter",
     "process_unpinned",
     "producer_of",
     "reused_paths",
@@ -177,6 +195,9 @@ class PartReuse:
     """The process plugin the build runs for each made part it serves, by part number, from the record it pinned."""
     planned: Sequence[PlannedOutput] = ()
     """The outputs the build planned before dispatch, which give each served part its plugin's roles."""
+    exporter: Runtime | None = None
+    """The runtime of the provider that exports the build's FDM parts' print files (:func:`print_exporter`), or None
+    when the build serves none: an FDM part with print roles then has no key."""
 
     def document(self, source: Path, request: KernelPartRequest) -> PartKeyDocument | Finding | None:
         """The key document of the part ``request`` builds; ``kernel.reuse_unkeyed`` when its staged ``part.toml``
@@ -186,7 +207,10 @@ class PartReuse:
         if found is None:
             return None
         given = _inputs(
-            found, self.benchhand_version, self.solver, (self.plugins.get(request.pn), self.planned)
+            found,
+            self.benchhand_version,
+            (self.solver, self.exporter),
+            (self.plugins.get(request.pn), self.planned),
         )
         try:
             keyed = selected_key_document(source, request, given)
@@ -208,9 +232,10 @@ class Reused:
 def _inputs(
     found: Runtime,
     benchhand_version: str,
-    solver: str | None,
+    providers: tuple[str | None, Runtime | None],
     process: tuple[ProcessPlugin | None, Sequence[PlannedOutput]] = (None, ()),
 ) -> KeyInputs:
+    solver, exporter = providers
     plugin, planned = process
     return KeyInputs(
         runtime=found,
@@ -219,6 +244,7 @@ def _inputs(
         planned=planned if plugin is not None else (),
         solver=solver,
         sheet=None,
+        exporter=exporter,
     )
 
 
@@ -262,6 +288,31 @@ def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:
         return keys.preflight(name)
     except ProviderFailure:
         return None
+
+
+def print_exporter(reuse: PartReuse, keys: EnvironmentKeys | None) -> tuple[Runtime, Finding | None]:
+    """The runtime of the provider that exports every FDM part's print files, :data:`PRINT_KERNEL`'s, and the
+    ``kernel.reuse_unkeyed`` of it when it has no key and the build hasn't reported that already. Its key is the one
+    the accessor gives for the environment the export is launched in: the answer the build already holds for that
+    provider as a kernel, else one asked now. An answer with a placeholder pin gives no key: the host launches the
+    provider in another environment, with the pin replaced, than the one that answer resolved."""
+    name = provider_of(PRINT_KERNEL)
+    answer = reuse.environments.get(PRINT_KERNEL)
+    if answer is None:
+        answer = _preflight(keys, name)
+    found = runtime_of(name, CODE_DISTRIBUTION, None if _placeholder(answer) else answer)
+    known = reuse.runtimes.get(PRINT_KERNEL)
+    reported = known is not None and not eligible(known)
+    return found, None if reported else reuse_unkeyed(found)
+
+
+def _placeholder(answer: Preflight | None) -> bool:
+    """Whether ``answer`` pins a distribution at the unpublished placeholder, its version ``0.0.0`` or the empty
+    file's sha256, which the host fills with a workspace's or a release's wheel before it builds the environment."""
+    return answer is not None and any(
+        each.version == PLACEHOLDER_VERSION or UNPUBLISHED_SHA256 in each.sha256
+        for each in answer.distributions
+    )
 
 
 def _core_version() -> str | None:
@@ -577,6 +628,17 @@ def _bound_plugin(recorded: PartKeyDocument) -> tuple[bool, ProcessPlugin | None
     return True, plugin
 
 
+def _bound_exporter(recorded: PartKeyDocument) -> tuple[bool, Runtime | None]:
+    """Whether the print exporter ``recorded`` holds is known, and its runtime: none for a document that holds
+    none. One that names another provider than :data:`PRINT_KERNEL`'s, which no build exports with, is unknown, so
+    the row binds nothing."""
+    if recorded.exporter is None:
+        return True, None
+    if recorded.exporter.provider != provider_of(PRINT_KERNEL):
+        return False, None
+    return True, Runtime(recorded.exporter.provider, recorded.exporter.key)
+
+
 def bound_key(
     source: Path,
     row: Mapping[str, Any],
@@ -604,7 +666,8 @@ def bound_key(
     (request,) = requests
     found = Runtime(provider_of(request.kernel), recorded.runtime_key)
     known, plugin = _bound_plugin(recorded)
-    if not known:
+    exported, exporter = _bound_exporter(recorded)
+    if not known or not exported:
         return None
     planned = (
         ()
@@ -618,6 +681,7 @@ def bound_key(
         planned=planned,
         solver=recorded.solver,
         sheet=recorded.sheet,
+        exporter=exporter,
     )
     try:
         document = key_document(source, request, given, digests=digests)

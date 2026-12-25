@@ -277,12 +277,14 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     payload = kept["payload"]
     assert (payload["job_id"], payload["version"], payload["assembly"]) == (job_id, server.version, "built")
     assert {row["state"] for row in payload["parts"]} == {"built"}
-    # The workspace installs the kernel provider from its folder, with no wheel sha256, so its runtime has no key.
+    # The workspace installs the kernel provider from its folder, with no wheel sha256, so its runtime has no key,
+    # and nor has build123d's, which exports every FDM part's print files whatever kernel built it.
     codes = [(f["code"], f.get("subject")) for f in kept["findings"]]
     assert codes == [
         ("build.document_refused", "project"),  # a project at the root has no name for its document
         ("output.missing", "project"),
         ("kernel.reuse_unkeyed", "kernel-cadquery"),
+        ("kernel.reuse_unkeyed", "kernel-build123d"),
     ], codes
     documents = ["report/report.json", "report/index.html", "report/report.pdf", "report/bom.csv"]
     job = server.job_dir(job_id)

@@ -39,6 +39,10 @@ document: every input a kernel result of the part consumes.
   ``solver``, the environment key of ``solver-calculix``, for a part with a ``[[load_case]]``, and ``sheet``, that
   of ``sheet-flatmat``, for a part of the ``sheet`` process. A part they serve that the caller gives no key of has
   no key; one they don't serve never keys them;
+- ``exporter``: the provider that exports the print files of a part of the ``fdm`` process whose plugin plans print
+  roles for it, whatever kernel built the part (``kernel-build123d``, M3.20), and that provider's environment key
+  (:func:`keys.runtime`), so a change to the exporter's environment changes the key of every entry that holds its
+  files. Such a part whose exporter has no key that covers its code has no key; another part never keys one;
 - ``processes``: the part's process plugin's ``{id: version}``; and ``benchhand_version``.
 
 The key's ``part.model`` names the model the staged ``part.toml`` selects when the key is read, and the kernel runs
@@ -86,6 +90,7 @@ __all__ = [
     "KERNEL_ROLES",
     "KEY_SCHEMA",
     "MANUFACTURE_ROLE",
+    "PRINT_PROCESS",
     "SHEET_PROCESS",
     "KeyInputs",
     "ModelUnselected",
@@ -114,6 +119,9 @@ FEATURES_ROLE: Final = "features"
 """The role of the part's features document, which the kernel writes, and lists, only when the request names it."""
 SHEET_PROCESS: Final = "sheet"
 """The process whose parts ``sheet-flatmat`` measures, so their key holds its environment key."""
+PRINT_PROCESS: Final = "fdm"
+"""The process whose print files the print kernel's provider exports, whatever kernel built the part, so the key
+of a part of it with print roles holds that provider's environment key."""
 CONSUMED_PART_FIELDS: Final = (
     "material",
     "process",
@@ -137,7 +145,8 @@ class KeyInputs:
     """What the key reads besides the staged source, each given, none by default: the kernel provider's
     ``runtime``, the ``benchhand_version``, the part's process ``plugin``, or None when none runs for it, the
     ``planned`` outputs of the build's plan (:class:`~benchhand_core.process.run.DispatchPlan`'s ``outputs``), and
-    the environment keys of the ``solver`` and the ``sheet`` provider, or None when the build has none. The key
+    the environment keys of the ``solver`` and the ``sheet`` provider, or None when the build has none, and the
+    runtime of the provider that exports a part's print files, the ``exporter``, or None when it isn't known. The key
     holds a provider's key only for a part it serves."""
 
     runtime: Runtime
@@ -146,6 +155,7 @@ class KeyInputs:
     planned: Sequence[PlannedOutput]
     solver: str | None
     sheet: str | None
+    exporter: Runtime | None
 
 
 @dataclass(frozen=True)
@@ -189,9 +199,8 @@ def selected_key_document(
     if plugin is not None and plugin.id != part.process:
         raise ValueError(f"{request.pn} is made by {part.process}, not by the plugin {plugin.id}")
     planned = _planned_roles(request.pn, part, plugin, given.planned)
-    solver = given.solver if part.load_case else None
-    sheet = given.sheet if part.process == SHEET_PROCESS else None
-    if (part.load_case and solver is None) or (part.process == SHEET_PROCESS and sheet is None):
+    served = _served(part, given, planned)
+    if served is None:
         return None
     try:
         value: dict[str, Any] = {
@@ -207,8 +216,7 @@ def selected_key_document(
             "benchhand_version": given.benchhand_version,
             **_present("material", _material(source, part, plugin)),
             **_present("machine", _machine(source, part.process)),
-            **_present("solver", solver),
-            **_present("sheet", sheet),
+            **served,
         }
         document = PartKeyDocument.model_validate(value)
         part_key(document)
@@ -261,6 +269,22 @@ def _unselected(source: Path, request: KernelPartRequest, part: PartFile) -> Mod
 
 def _present(name: str, value: object) -> dict[str, object]:
     return {} if value is None else {name: value}
+
+
+def _served(part: PartFile, given: KeyInputs, planned: tuple[str, ...]) -> dict[str, object] | None:
+    """The environment keys of the providers besides the kernel that serve ``part``: the solver's for a part with
+    load cases, the sheet provider's for a sheet part and, for an FDM part with the print roles ``planned``, its print
+    exporter's name and key. None when one of them serves it but has no key: the part has no key (fail closed)."""
+    solver = given.solver if part.load_case else None
+    sheet = given.sheet if part.process == SHEET_PROCESS else None
+    exported = part.process == PRINT_PROCESS and bool(planned)
+    exporter = given.exporter if exported else None
+    if (part.load_case and solver is None) or (part.process == SHEET_PROCESS and sheet is None):
+        return None
+    if exported and (exporter is None or not eligible(exporter) or exporter.key is None):
+        return None
+    printed = None if exporter is None else {"provider": exporter.provider, "key": exporter.key}
+    return {**_present("solver", solver), **_present("sheet", sheet), **_present("exporter", printed)}
 
 
 def _request(request: KernelPartRequest) -> dict[str, Any]:

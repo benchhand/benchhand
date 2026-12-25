@@ -17,6 +17,7 @@ itself credits nothing; and a job directory swapped for a link is never written 
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -36,6 +37,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelPartRequest,
 )
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_core.freecad.lock import PLACEHOLDER_VERSION
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_evidence import build_evidence
@@ -52,10 +54,11 @@ from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
+from benchhand_core.providers.host import PinnedDistribution, Preflight
 from project.save_support import H2D_TOML, World, saved, world
 
 from kernel.test_build_job import MADE
-from kernel.test_build_reuse import MANUFACTURED, Accessor, Kernel
+from kernel.test_build_reuse import BUILD123D, KEYS, MANUFACTURED, Accessor, Kernel
 
 PROVIDER = "kernel-cadquery"
 """The provider of the kernel the lamp's parts build on, which measures them."""
@@ -962,6 +965,152 @@ def test_a_part_row_keyed_with_a_plugin_the_core_doesn_t_ship_binds_nothing(tmp_
     path = done.job.folder / "receipt.json"
     receipt = _json(path)
     _other_plugin_version(receipt)
+    path.write_bytes(json.dumps(receipt).encode())
+
+    assert getattr(_credit(project, done), "code", None) == "build.reuse_unbound"
+
+
+OTHER_PRINTER_KEY = "e" * 64
+"""Another environment key of the print exporter, as a change to the build123d environment gives it."""
+
+
+def _print_producers(done: BuildDone) -> dict[str, str]:
+    listed = {row["role"]: row for row in _json(done.job.folder / "receipt.json")["outputs"]}
+    return {role: listed[role]["producer"] for role in PRINTS}
+
+
+@pytest.mark.parametrize(
+    ("printer_key", "source"),
+    [
+        pytest.param(BUILD123D, "reused", id="unchanged"),
+        pytest.param(OTHER_PRINTER_KEY, "built", id="changed"),
+    ],
+)
+def test_the_print_exporter_s_environment_decides_whether_a_second_build_reuses_the_print_files(
+    tmp_path: Path, printer_key: str, source: str
+) -> None:
+    """PR-justified: design-v8.7 §9 Part cache, an entry's print files are never reused once a fresh export would
+    differ; a stale reuse credits files from another environment, so a PR must catch it before merge.
+
+    The lamp's parts build on CadQuery and their print files are exported by build123d. After a first build stored
+    them, a second build whose build123d environment key is unchanged reuses every part and exports nothing; one
+    whose key changed, the CadQuery key the same, misses, so it exports each part's print pair again and lists each
+    print file with the exporter as its producer. Each receipt row's key document names the exporter and the key it
+    was keyed with, and the receipt credits."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    _built(project, version, ProcessFake(), keys=Accessor())
+    kernel = ProcessFake()
+
+    done = _built(project, version, kernel, keys=Accessor(keys={**KEYS, PRINTER: printer_key}))
+
+    every = {row["pn"]: row for row in _json(done.job.folder / "receipt.json")["parts"]}
+    rows = {pn: every.pop(pn) for pn in MADE}
+    assert {pn: row["source"] for pn, row in rows.items()} == dict.fromkeys(MADE, source)
+    named = {pn: row["key_document"].get("exporter") for pn, row in rows.items()}
+    assert named == dict.fromkeys(MADE, {"provider": PRINTER, "key": printer_key})
+    assert {(row["source"], row["key_document"].get("exporter")) for row in every.values()} == {
+        ("reused", None)
+    }
+    exported = sorted(
+        asked["parts"][0]["pn"] for _, _, asked, hook in kernel.requests if hook == "kernel/export"
+    )
+    assert exported == ([] if source == "reused" else sorted(MADE))
+    entries = {pn: row.get("entry") for pn, row in rows.items()}
+    wanted = {role: entries[role.removeprefix("print/").rsplit(".", 1)[0]] for role in PRINTS}
+    assert _print_producers(done) == (wanted if source == "reused" else dict.fromkeys(PRINTS, PRINTER))
+    assert _credit(project, done) is None
+
+
+@dataclass
+class _PlaceholderPrinter(Accessor):
+    """:class:`Accessor` whose answer for the print exporter pins ``benchhand-kernel`` at the unpublished placeholder
+    version, which the host replaces with a workspace's or a release's wheel before it builds the environment it
+    launches the provider in."""
+
+    def preflight(self, name: str) -> Preflight:
+        found = super().preflight(name)
+        if name != PRINTER:
+            return found
+        placeholder = PinnedDistribution("benchhand-kernel", PLACEHOLDER_VERSION, ("1" * 64,))
+        return dataclasses.replace(found, distributions=(placeholder,))
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        pytest.param(lambda: Accessor(keys={PROVIDER: KEYS[PROVIDER]}), id="no exporter key"),
+        pytest.param(_PlaceholderPrinter, id="a placeholder pin"),
+    ],
+)
+def test_a_build_whose_print_exporter_has_no_key_stores_and_reuses_no_part_with_print_files(
+    tmp_path: Path, keys: Callable[[], Accessor]
+) -> None:
+    """PR-justified: design-v8.7 §9 Part cache, fail closed: an entry stored with print files under no exporter key
+    would be reused after any build123d change, a stale credit a PR must catch before merge.
+
+    With no environment key of build123d, the print exporter, or one from an answer that still pins the
+    placeholder, the build reports ``kernel.reuse_unkeyed`` for the exporter and keys no part with print files: it
+    exports each one's print pair, lists the exporter as each print file's producer and stores no entry of it, so no
+    later build reuses one. The lamp's other parts, which have no print files, are still keyed."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    kernel = ProcessFake()
+
+    done = _built(project, version, kernel, keys=keys())
+
+    unkeyed = [each.subject for each in done.findings if each.code == "kernel.reuse_unkeyed"]
+    assert unkeyed == [PRINTER]
+    every = {row["pn"]: row for row in _json(done.job.folder / "receipt.json")["parts"]}
+    rows = {pn: every.pop(pn) for pn in MADE}
+    assert {pn: (row["source"], row.get("key")) for pn, row in rows.items()} == dict.fromkeys(
+        MADE, ("built", None)
+    )
+    assert all(row.get("key") for row in every.values())  # the parts with no print files are keyed
+    exported = sorted(
+        asked["parts"][0]["pn"] for _, _, asked, hook in kernel.requests if hook == "kernel/export"
+    )
+    assert exported == sorted(MADE)
+    assert _print_producers(done) == dict.fromkeys(PRINTS, PRINTER)
+    stored = {_json(path)["key_document"]["pn"] for path in _cache(project).glob("*/entry.json")}
+    assert stored == set(every)
+
+
+def _no_exporter(document: dict[str, Any]) -> None:
+    del document["exporter"]
+
+
+def _another_exporter(document: dict[str, Any]) -> None:
+    document["exporter"]["provider"] = PROVIDER
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [pytest.param(_no_exporter, id="no exporter"), pytest.param(_another_exporter, id="another exporter")],
+)
+def test_a_reused_row_whose_key_names_no_print_exporter_or_another_binds_nothing(
+    tmp_path: Path, edit: Callable[[dict[str, Any]], None]
+) -> None:
+    """PR-justified: design-v8.7 §9 Binding, a reused row's print files are credited only under the exporter its
+    key recomputes with; a row that drops or swaps it is false credit, so a PR must catch it before merge.
+
+    A reused FDM row whose key document holds no print exporter, or names another provider than build123d, its
+    key, entry and producers made to agree, is ``build.reuse_unbound``: the binding recomputes the key with the
+    exporter the row holds, and a part with print files has no key without build123d's."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    _built(project, version, ProcessFake(), keys=Accessor())
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+    assert _credit(project, done) is None
+    path = done.job.folder / "receipt.json"
+    receipt = _json(path)
+    (row,) = [each for each in receipt["parts"] if each["pn"] == "LMP-0001"]
+    edit(row["key_document"])
+    key = part_key(PartKeyDocument.model_validate(row["key_document"]))
+    old, row["key"], row["entry"] = row["entry"], key, f"part-cache/{key}"
+    for output in receipt["outputs"]:
+        if output["producer"] == old:
+            output["producer"] = row["entry"]
     path.write_bytes(json.dumps(receipt).encode())
 
     assert getattr(_credit(project, done), "code", None) == "build.reuse_unbound"

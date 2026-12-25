@@ -242,7 +242,7 @@ from benchhand_core.kernel.fea_stage import (
 from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
 from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
 from benchhand_core.kernel.part_cache import Hit, lookup
-from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, part_key
+from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, PRINT_PROCESS, part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
 from benchhand_core.kernel.process_stage import (
     Processes,
@@ -263,6 +263,7 @@ from benchhand_core.kernel.reuse import (
     part_reuse,
     place,
     plugin_roles,
+    print_exporter,
     process_unpinned,
     producer_of,
     source_changed,
@@ -273,6 +274,7 @@ from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.readback import held
+from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
 from benchhand_core.project.assembly import ASSEMBLY_FILE, assembly_sources, is_assembly_file
@@ -563,9 +565,7 @@ def build_version(
     _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
     keyed_solver = _keyed_solver(solver, keys, built, record)
     built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
-    if built.reuse is not None:  # each served part is keyed with its plugin and the roles the plan gives it
-        served = {part.pn: plugin for plugin, part in registry.served(record.parts)}
-        built.reuse = replace(built.reuse, plugins=served, planned=plan)
+    unkeyed.extend(_keyed_plugins(built, registry.served(record.parts), plan, keys))
     built.findings.extend(unkeyed)
     if call.document is not None:
         _plan_document(call, built)
@@ -595,6 +595,26 @@ def build_version(
         _document(call.document, built, call)
     _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
     return _finish(call, built, (expected, plan, swept), (record, order))
+
+
+def _keyed_plugins(
+    built: _Rows,
+    served: Iterable[tuple[ProcessPlugin, Part]],
+    plan: Sequence[PlannedOutput],
+    keys: EnvironmentKeys | None,
+) -> list[Finding]:
+    """Key each part a process plugin of the build serves with that plugin and the roles the plan gives it, and the
+    FDM parts' print files with the runtime of the provider that exports them (:func:`print_exporter`); the
+    ``kernel.reuse_unkeyed`` of that provider when it has no key, which then keys no FDM part with print roles."""
+    if built.reuse is None:
+        return []
+    plugins = {part.pn: plugin for plugin, part in served}
+    built.reuse = replace(built.reuse, plugins=plugins, planned=plan)
+    if not any(plugin.id == PRINT_PROCESS for plugin in plugins.values()):
+        return []
+    exporter, unkeyed = print_exporter(built.reuse, keys)
+    built.reuse = replace(built.reuse, exporter=exporter)
+    return [] if unkeyed is None else [unkeyed]
 
 
 def _registry_of(call: BuildCall) -> ProcessRegistry:
