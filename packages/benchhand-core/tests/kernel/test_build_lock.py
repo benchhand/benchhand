@@ -415,6 +415,21 @@ def test_a_sweep_provider_that_never_started_isn_t_recorded_and_the_lock_holds_t
     assert _swept(done) == dict.fromkeys(("j-003/low", "j-003/high"), ("unknown", "sweep.not_run"))
 
 
+def test_a_sweep_provider_that_never_started_leaves_the_lock_of_a_fresh_export_whole(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """With the FDM plugin and an empty cache, a sweep refused before any process ran still leaves the lock the
+    environments that ran: kernel-build123d's for the print files it exported (M3.20) and kernel-cadquery's, and
+    ``outputs_present`` passes, while the sweep's sides read ``sweep.not_run``."""
+    project, version, _ = lamp
+
+    done = _build(project, version, kernel=_refused_sweep())
+
+    assert (done.job.folder / LOCK).read_text() == EXPECTED
+    assert _present(done)["status"] == "pass"
+    assert _swept(done) == dict.fromkeys(("j-003/low", "j-003/high"), ("unknown", "sweep.not_run"))
+
+
 def _printed_rows(done: BuildDone) -> set[tuple[str, str]]:
     """The source and the print exporter's key of each receipt row whose key document holds an exporter."""
     return {

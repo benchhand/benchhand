@@ -1222,6 +1222,48 @@ def test_a_header_the_kernel_s_environment_doesnt_satisfy_refuses_a_part_with_no
     )
 
 
+def test_a_header_saved_just_before_the_staged_source_s_snapshot_is_refused_not_built_under_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-justified: design-v8.7 §9 Part cache (FR-072), PR #1358 review round 3 (P0): a header read before the
+    staged source's snapshot approves a model the kernel never builds, and the post-build check, against that
+    snapshot, passes the replacement, so a PR must catch a header check run before the snapshot.
+
+    LMP-0004 alone is built, with CadQuery 2.8.0 keyed and no print-exporter key. A header requiring
+    ``cadquery==2.4.0`` is saved to its staged model.py just before the snapshot: LMP-0004 fails with
+    ``kernel.header_incompatible``, is never sent to its kernel, and the build has no receipt and no credit."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    staged = build_job._staged_document
+    header = '# /// script\n# requires-python = ">=3.12,<3.13"\n# dependencies = ["cadquery==2.4.0"]\n# ///\n'
+    saves = []
+
+    def saved_first(request: KernelPartRequest, built: Any) -> Any:
+        if request.pn == "LMP-0004" and not saves:
+            model = Path(request.model)
+            model.chmod(0o644)
+            model.write_text(header + model.read_text())
+            saves.append(request.pn)
+        return staged(request, built)
+
+    monkeypatch.setattr(build_job, "_staged_document", saved_first)
+    kernel = ProcessFake()
+    keys = Accessor(keys={PROVIDER: KEYS[PROVIDER]}, resolved=_resolved("2.8.0"))
+
+    done = _run(project, version, kernel, ["LMP-0004"], keys)
+
+    assert isinstance(done, BuildDone), done
+    assert saves == ["LMP-0004"]
+    assert [pns for *_, pns in kernel.asked if "LMP-0004" in pns] == []
+    rows = {row["pn"]: row for row in done.rows}
+    assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
+        "failed",
+        "kernel.header_incompatible",
+    )
+    assert not (done.job.folder / "receipt.json").exists()
+    assert _credit(project, done) is not None
+
+
 def _no_exporter(document: dict[str, Any]) -> None:
     del document["exporter"]
 

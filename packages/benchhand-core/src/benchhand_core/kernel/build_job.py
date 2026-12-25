@@ -1021,25 +1021,27 @@ def _reused(
     names them, and give the request and key document of each other part with a key, which its build is stored
     under. A part whose inline header the provider's environment doesn't satisfy is refused, hit or miss, keyed or
     not; one whose staged ``part.toml`` selects another model than its request sends is built with no key, as
-    pinned. One whose key doesn't hold the pinned inputs (:func:`_unpinned_key`) is built with no key, neither looked
-    up nor stored, but its key document is kept, so its staged source is still checked again once it is built, as is
-    that of a part a provider serves with no key, its kernel included
+    pinned. The header is read once the staged source's snapshot is taken, so a save between the two refuses the
+    replacement or fails the build's source check, never approves one model while another is built; it is read
+    whether or not the part has a key document. One whose key doesn't hold the pinned inputs (:func:`_unpinned_key`)
+    is built with no key, neither looked up nor stored, but its key document is kept, so its staged source is still
+    checked again once it is built, as is that of a part a provider serves with no key, its kernel included
     (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`): the header and source checks never depend on cache
     eligibility."""
     documents: dict[str, _Staged] = {}
     if built.reuse is None:
         return documents
     for request in stage.parts:
+        found = _staged_document(request, built)
+        if found is not None and found[1]:
+            _cross(f"staged({request.pn})")
         refused = header_refusal(request, built.reuse.environments.get(name))
         if refused is not None:
             built.fail(request.pn, refused.code, refused.message)
             continue
-        found = _staged_document(request, built)
         if found is None:
             continue
         document, keyed = found
-        if keyed:
-            _cross(f"staged({request.pn})")
         if not keyed or not _reuse_one((name, out_dir), request, document, built):
             documents[request.pn] = _Staged(request, document, keyed=keyed)
     return documents
