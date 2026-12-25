@@ -86,15 +86,16 @@ def _solid(results: Sequence[CheckResult], subject: str) -> float | None:
 
 
 def _minimum(requirement: ProjectRequirement) -> float | None:
-    """The minimum safety factor ``requirement`` asks, None unless it is of ``safety_factor`` with a ``min`` in a
-    ratio unit."""
+    """The minimum safety factor ``requirement`` asks as a ratio (``dimensionless``), None unless it is of
+    ``safety_factor`` with a ``min`` in a ratio unit; a limit in percent is converted first."""
     limit = requirement.limit
     if requirement.quantity != _QUANTITY or limit is None or limit.min is None:
         return None
     entry = unit_entry(limit.unit.value)
     if entry is None or entry.dimension != "ratio" or not math.isfinite(limit.min):
         return None
-    return limit.min
+    minimum = limit.min * entry.factor + entry.offset
+    return minimum if math.isfinite(minimum) else None
 
 
 def _judge(requirements: RequirementsFile | None, subject: str) -> tuple[str, float] | None:
