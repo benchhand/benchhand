@@ -42,9 +42,10 @@ from benchhand_core.providers.environments.builder import (
 from benchhand_core.providers.environments.lock import parse_resolved_set
 from benchhand_core.providers.host import _installed_locked
 from benchhand_core.providers.manifests import load_manifest
+from repo_support import CHECKOUT
 
 CORE = Path(benchhand_core.__file__).resolve().parent
-REPO = CORE.parents[3]
+REPO = CHECKOUT
 SHIPPED_LOCK = (CORE / "providers/builtin/freecad/requirements.lock").read_bytes()
 UV = shutil.which("uv")
 RELEASED = b"benchhand-freecad==0.3.0 --hash=sha256:" + b"a" * 64 + b"\n"

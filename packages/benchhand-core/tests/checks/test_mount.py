@@ -26,8 +26,9 @@ from benchhand_core.checks.mount import (
 )
 from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.project.assembly import load_assembly
+from repo_support import CHECKOUT
 
-LAMP = Path(__file__).resolve().parents[3].parent / "tests" / "fixtures" / "lamp-fdm"
+LAMP = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 POINT = (3.935, 0.0, 21.5)
 MOUNT = Mount("j-007", "base", "base-bushing", POINT)
 SCENE = load_scene(LAMP, "lamp-fdm")

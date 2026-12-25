@@ -22,8 +22,9 @@ from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_core.project import load
 from benchhand_core.project.load import FileKind, Loaded, judge, load_decision, load_part
 from pydantic import BaseModel
+from repo_support import CHECKOUT
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "project"
+FIXTURES = CHECKOUT / "tests" / "fixtures" / "project"
 
 
 def shape(loaded: Loaded[Any]) -> list[tuple[str, str, str | None, int | None, int | None]]:

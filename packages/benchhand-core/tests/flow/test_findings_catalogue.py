@@ -59,9 +59,9 @@ from pathlib import Path
 import benchhand_contracts
 import benchhand_core
 import pytest
+from repo_support import PACKAGES
 
 SOURCE = Path(benchhand_core.__file__).parent
-PACKAGES = SOURCE.parents[2]
 CATALOGUE = SOURCE / "flow" / "findings.py"
 LEGACY_LOADER = Path(__file__).parent / "legacy_loader.py"
 """The old YAML loader, test support for the gate machinery until M5.7e: it emits the `flow.load.*` codes of the

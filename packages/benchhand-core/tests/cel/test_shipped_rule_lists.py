@@ -28,11 +28,12 @@ from benchhand_core.cel import CelHost
 from benchhand_core.cel import compile as celcompile
 from benchhand_core.cel.bundle import LoadedBundle, Origin, RuleListSource
 from benchhand_core.cel.rule_lists import RuleListResult, evaluate_rule_list, load_rule_lists
+from repo_support import CHECKOUT
 from task_support import TaskEnv
 
 from .test_rule_lists import celcheck as celcheck  # noqa: F401 - the fixture
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = CHECKOUT
 DATA = REPO_ROOT / "packages" / "benchhand-core" / "src" / "benchhand_core" / "flow" / "data"
 STEMS = {RuleListKind.fidelity: "fidelity"}
 SCOPES = {ScopeSlot(kind.value): f"rule_list.{kind.value}" for kind in STEMS}

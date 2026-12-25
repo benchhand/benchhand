@@ -37,6 +37,7 @@ from benchhand_core.providers.environments.store import (
     prebuilt_root,
 )
 from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
+from repo_support import CHECKOUT, PACKAGES
 
 KERNEL = "a CAD kernel or FreeCAD"
 BUILTIN = "a built-in provider's package"
@@ -76,7 +77,7 @@ start with ``freecad:``, to ``benchhand_core.freecad``'s), and prints each loade
 folders it came from. An import that fails ends the probe."""
 
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = CHECKOUT
 KERNEL_CONTRACT = "The core loads no CAD kernel or FreeCAD"
 PROVIDER_PACKAGES_CONTRACT = "The core loads no provider package"
 """The names of the import-linter contracts in ``pyproject.toml`` that the two sets below must match."""
@@ -456,7 +457,7 @@ STEP_NAMES = frozenset(
         "parse_arguments",
     }
 )
-SRC = Path(__file__).resolve().parents[2]
+SRC = PACKAGES
 PROVIDERS_FOLDER = Path(benchhand_core.__file__).parent / "providers"
 PROVIDER_COMMANDS = SRC / "benchhand" / "src" / "benchhand" / "provider_commands.py"
 """The mount of the providers' subcommands, which lies in the ``benchhand`` package."""

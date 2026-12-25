@@ -42,8 +42,9 @@ from benchhand_core.project.manifest import (
     version_manifest,
 )
 from benchhand_core.project.read import TOML_CAP_BYTES
+from repo_support import CHECKOUT
 
-LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
+LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 GOLDENS = Path(__file__).resolve().parent / "goldens" / "lamp-fdm"
 FONT = "assets/fonts/base-engraving.ttf"
 FONT_SHA256 = "2f529a3e60c007979d95d29794c3660694217fb882429fb33919d2245fe969e9"

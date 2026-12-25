@@ -30,8 +30,9 @@ from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_core.process.plugin import MeasureRequest, Part, PartMeasurements
 from benchhand_core.process.sheet import SheetPlugin
 from benchhand_core.project.load import load_materials, load_part
+from repo_support import CHECKOUT
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 RECORDED = Path(__file__).with_name("sheet_unfolds.json")
 BRAKE = "brake-a"
 COUPON = {

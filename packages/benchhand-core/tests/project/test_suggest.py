@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -54,8 +53,9 @@ from benchhand_core.project.suggest import (
     suggest,
     version_order,
 )
+from repo_support import CHECKOUT
 
-LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
+LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 COMMIT = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 H2D = {"process": "fdm", "build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350}
 CLIP = """title = "Cable clip"

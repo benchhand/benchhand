@@ -78,6 +78,7 @@ from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.warmer import EnvironmentState
 from job_support import running, wait_until
 from record_support import convert
+from repo_support import CHECKOUT
 
 from .provider_support import SYSTEM, Session, manifest_text, select, selected, session, switch_link
 from .provider_support import UV as UV_ENVIRONMENT
@@ -442,7 +443,7 @@ def test_finding_message_and_action_reach_the_check() -> None:
 
 # --- Phase 3 sources (B4) -----------------------------------------------------------------------------------
 
-TEMPLATE_HW = Path(__file__).resolve().parents[4] / "reference/skills/cad-record/assets/project-template/hw"
+TEMPLATE_HW = CHECKOUT / "reference/skills/cad-record/assets/project-template/hw"
 SECRET = "sk-SEEDED-0123456789abcdef"  # gitleaks:allow (a seeded test value, never a credential)
 PROFILE = {
     "stack_up": "auto",

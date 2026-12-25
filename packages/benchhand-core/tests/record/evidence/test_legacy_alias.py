@@ -29,11 +29,12 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import read_record
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import legacy_tree
+from repo_support import CHECKOUT
 
 from .conftest import sha256
 from .digest_case import write_case
 
-SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
+SHIPPED = CHECKOUT / "reference/skills/cad-record/assets/manufacturing/guidelines"
 SOURCES = "design/manufacturing/sources"
 
 

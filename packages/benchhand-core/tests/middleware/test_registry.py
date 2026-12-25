@@ -24,13 +24,12 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, ENTRY_WITHOUT_BODY, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from repo_support import CHECKOUT
 
 from .conftest import tool_descriptor, write_registry
 
 FLAG = "example-flag"
-SHIPPED_FLAGS = (
-    Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
-)
+SHIPPED_FLAGS = CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
 
 
 def body(call: CallState) -> Envelope:

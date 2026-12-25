@@ -20,10 +20,11 @@ from benchhand_core.cel import CelHost, ScopeIdentity, ScopeRefused
 from benchhand_core.cel.findings import DESCRIPTOR_SET_MISMATCH, PROFILE_INVALID
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.profile import PROFILE_SUFFIX
+from repo_support import CHECKOUT
 
 from .conftest import GATE, rewrite_manifest
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = CHECKOUT
 CORE_PYPROJECT = REPO_ROOT / "packages" / "benchhand-core" / "pyproject.toml"
 HOST = "cel-expr-python"
 TOOL = "benchhand-celcheck"

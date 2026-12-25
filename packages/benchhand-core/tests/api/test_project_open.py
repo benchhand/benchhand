@@ -41,12 +41,11 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.project.open import Opened, open_project
 from git_support import git, lamp, plain_git, repository, snapshot
+from repo_support import CHECKOUT
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
 
-FLAGS = defined_flags(
-    Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
-)
+FLAGS = defined_flags(CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
 
 
 class ServerSession:

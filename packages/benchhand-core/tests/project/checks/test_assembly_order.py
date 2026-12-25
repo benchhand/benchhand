@@ -28,11 +28,12 @@ from benchhand_core.record.rules.assembly import MAX_STEPS
 from benchhand_core.record.rules.steps import access
 from benchhand_core.record.rules.steps import sequence as walk
 from benchhand_core.record.rules.steps.build_rules import UNKNOWN_INTERFACE_END
+from repo_support import CHECKOUT
 
 from ..save_support import World, saved, world
 from .support import edit, findings
 
-FIXTURES = Path(__file__).resolve().parents[5] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 
 FLOW = '[save]\nchecks = ["schema", "references", "assembly_lint", "assembly_operations", "assembly_order"]\n'
 PARTS = {

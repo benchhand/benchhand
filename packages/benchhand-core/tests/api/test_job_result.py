@@ -56,6 +56,7 @@ from job_support import (
     wait_until,
 )
 from pydantic import JsonValue
+from repo_support import CHECKOUT
 
 from api.chain_jobs import (
     NO_ARGUMENTS,
@@ -69,7 +70,7 @@ from api.chain_jobs import (
 )
 
 Pids = Any  # tests/conftest.py's Pids fixture, which tests/api can't import by name
-DATA_MODEL = Path(__file__).resolve().parents[4] / "specs" / "004-jobs" / "data-model.md"
+DATA_MODEL = CHECKOUT / "specs" / "004-jobs" / "data-model.md"
 SLEEP = python("import time; time.sleep(600)")
 WRITES_OUTPUT = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"answer\": 42}')"
 WRITES_FLOATS_PAST_2_53 = (

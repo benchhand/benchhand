@@ -20,8 +20,9 @@ from benchhand_core.cel import CelHost, host
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from contracts_gen.cel_proto import BUF_COMMAND
 from contracts_gen.fixture_scopes import write_fixture_scopes
+from repo_support import CHECKOUT
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = CHECKOUT
 GATE = "flow.gate"
 TEST_PART = "test.part"
 TEST_VERIFICATION = "test.verification"

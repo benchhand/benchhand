@@ -14,8 +14,9 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
 from benchhand_core.freecad.document_input import document_input, document_role, project_name
 from benchhand_core.project.checks.loaded import load_project
+from repo_support import CHECKOUT
 
-LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
+LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 COMMIT = "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
 PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
 STEPS = {pn: Path(f"/job/step/{pn}.step") for pn in PARTS}
