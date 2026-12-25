@@ -46,6 +46,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.14.0",
+      note: """
+        `provider/protocol.schema.json` 2.14.0 gives `CadAppDocumentExportOutput` the optional `sha256`: the sha256 of the saved file's bytes that the readback job of `cad-app/document-export` opened, which binds the read-back tree to one file (design-v8.7 §22, O26; M4.18, bead `bhn-hdcaj.18`). The FreeCAD provider reads the staged document's bytes once, opens a private copy of them, reports their sha256 and lists the document only when the file it publishes has those bytes. The core credits a document only when its verified artifact's sha256 is the output's. The schema of the hook bodies is unchanged and the wire protocol version stays 1.
+        Migration note: a result that 2.13.0 accepted still validates; one without `sha256` is never credited by the core, so its document isn't published.
+        """,
+    },
+    #{
       version: "2.13.0",
       note: """
         `provider/protocol.schema.json` 2.13.0 adds `peakClearanceMm` to `SolverSolveOutput` (design-v8.7 §6 Strength eligibility, C-06; M3.17, bead `bhn-ni4ib.18`): a lower bound on the distance in mm from the node of the largest von Mises stress outside the zone to the faces of the held and loaded groups, which the core's eligibility rule reads to tell a peak at the zone's edge from one inside the part. It is present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks, not the schema, so the change is additive. A core that gets a stress without it can't rule out a peak at the zone's edge, so it gives the stress no strength credit. It also raises the most groups of `SolverMeshInput`, `SolverMeshOutput` and `SolverGroupMap` from 64 to 128, so every load case `project/part` accepts, with 64 held features and 64 forces, reaches gmsh. It adds `solvedSha256` to `SolverSolveOutput`, the identity of what the provider solved: a digest over the bytes of the mesh and the group map it read, the material, the held groups, the forces and `excludeMm`. The core works it out from its own request and credits no level whose reply names another, so a reply replayed for another mesh or another load case is never a level. It is optional in the schema, so the change is additive; a core that gets a solve without it credits nothing from it.
@@ -209,7 +216,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.13.0")
+@extension("x-version", "2.14.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

@@ -77,6 +77,7 @@ REPLY_INVALID = "kernel.reply_invalid"
 STEP_ROLE = "step"
 GLB_ROLE = "glb"
 FEATURES_ROLE = "features"
+RECORD_ROLE = "part-build"
 _PARTS_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsOutput"
 _POLL_S = 0.25
 STOP_ALLOWANCE_S = _POLL_S + CANCEL_GRACE_SECONDS + KILL_SECONDS + STDERR_SETTLE_SECONDS
@@ -88,7 +89,7 @@ _ROLES = {
     "step": STEP_ROLE,
     "glb": GLB_ROLE,
     "manufactureStep": "manufacture-step",
-    "record": "part-build",
+    "record": RECORD_ROLE,
     "features": FEATURES_ROLE,
 }
 """The role of each output a ``parts`` request names, by its key in the request's ``outputs``: the roles the kernel
@@ -145,8 +146,8 @@ class HostPartsKernel:
         outcome = self._send(name, out_dir, sendable)
         if outcome is None:
             return KernelParts(name, refused=refused)
-        if isinstance(outcome, ProviderFailure):
-            return _failed(name, outcome)
+        if isinstance(outcome, ProviderFailure):  # the parts already refused keep their findings
+            return replace(_failed(name, outcome), refused=refused)
         return replace(parts_of(name, outcome), refused=refused)
 
     def request(
@@ -166,7 +167,9 @@ class HostPartsKernel:
         hook: str = "kernel/build",
     ) -> HookOutcome | ProviderFailure | None:
         """:meth:`request` of the stage ``sendable`` gives for the provider's negotiated features, once the lease
-        has them; None, with nothing sent, when it gives none."""
+        has them; None, with nothing sent, when it gives none. A call the lease completed without dispatching it,
+        as for a provider that doesn't declare ``method``, gives its failure, so a caller tells a request that
+        wasn't sent from a reply (``PendingCall.dispatched``)."""
         try:
             opened = self._host.open_inputs(self._report, [name])
         except ProviderFailure as failure:
@@ -189,6 +192,8 @@ class HostPartsKernel:
         self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
         for use in pending.uses:
             self._report.provider(use.name)
+        if not pending.dispatched and outcome.failure is not None:
+            return outcome.failure
         return outcome
 
     def _wait(self, pending: Any) -> HookOutcome:

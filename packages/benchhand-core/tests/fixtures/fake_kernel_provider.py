@@ -19,7 +19,10 @@ what a test checks is that the request reached it as the host built it. The prov
 ``kernel-build123d`` when it has none.
 Its second argument, when given, is a way its ``kernel/build`` reply is wrong, for the host's checks of it:
 ``empty-step``, each STEP with no bytes; ``step-elsewhere``, each STEP written and listed at another name in the
-part's folder; ``two-rows``, a failing row beside each passing one. Its ``assemble`` reply is otherwise whole but
+part's folder; ``two-rows``, a failing row beside each passing one. With ``measured`` the reply is right, and each
+build record is a whole ``record/part-build`` one, as a kernel of protocol 2.11.0 writes: it names the part's STEP at
+its canonical entry ``parts/<pn>.step`` with that STEP's sha256 and measures its one solid at ``MEASURED_BOX`` and
+the identity, so a FreeCAD document of the build has an expected tree. Its ``assemble`` reply is otherwise whole but
 wrong in one way: ``assemble-coverage-fail`` and ``assemble-coverage-unknown``, that coverage;
 ``assemble-stale-sha256``, a product STEP written with other bytes than the ones its output's sha256 names, as when
 the file is replaced between the worker's result and the artifact list; ``assemble-short-bin``, a product GLB whose
@@ -55,6 +58,8 @@ from benchhand_provider import (
 )
 
 KERNEL = {"name": "build123d", "version": "0.13.0"}
+MEASURED_BOX = [0.0, 0.0, 0.0, 10.0, 10.0, 15.0]
+IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 STALL_SECONDS = 120.0
 _CONTENT_TYPES = (
     '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -183,6 +188,33 @@ def step_text(pn: str) -> bytes:
     return f"ISO-10303-21;\nSTEP of {pn}\nEND-ISO-10303-21;\n".encode()
 
 
+def measured_record(pn: str, files: dict[str, bytes]) -> dict[str, Any]:
+    """A whole build record of ``pn``: its STEP and GLB at their canonical entries, and its one solid measured."""
+    low, high = MEASURED_BOX[:3], MEASURED_BOX[3:]
+    return {
+        "pn": pn,
+        "kernel": {"name": "cadquery", "version": "2.5.2"},
+        "outputs": [
+            {
+                "path": f"parts/{pn}.step",
+                "sha256": hashlib.sha256(files["step"]).hexdigest(),
+                "step_data_sha256": hashlib.sha256(b"").hexdigest(),
+            },
+            {"path": f"parts/{pn}.glb", "sha256": hashlib.sha256(files["glb"]).hexdigest()},
+        ],
+        "metrics": {
+            "volume_mm3": 1500.0,
+            "solids": 1,
+            "faces": 6,
+            "bounds_mm": {"min": low, "max": high},
+            "per_solid": [{"bounds_mm": MEASURED_BOX, "pose": IDENTITY}],
+        },
+        "readback": {"valid": True, "solids_match": True, "agreement": "agree"},
+        "glb": {"faces": 6, "edges_node": 1},
+        "warnings": [],
+    }
+
+
 _ROLES = (("step", "model/step"), ("glb", "model/gltf-binary"), ("features", "application/json"))
 
 
@@ -217,13 +249,13 @@ def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
                 name = name.replace("part.step", "other.step")
             artifacts.append(ctx.write_artifact(name, files[role], media, role))
         record = Path(outputs["record"]).relative_to(ctx.out_dir).as_posix()
+        written = (
+            measured_record(pn, files)
+            if WRONG == "measured"
+            else {"pn": pn, "parameters": part.get("parameters") or {}}
+        )
         artifacts.append(
-            ctx.write_artifact(
-                record,
-                json.dumps({"pn": pn, "parameters": part.get("parameters") or {}}).encode(),
-                "application/json",
-                "part-build",
-            )
+            ctx.write_artifact(record, json.dumps(written).encode(), "application/json", "part-build")
         )
         rows.append({"pn": pn, "status": "pass", "warnings": [], "record": record})
         if WRONG == "two-rows":

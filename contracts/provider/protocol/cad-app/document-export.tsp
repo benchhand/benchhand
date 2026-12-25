@@ -259,6 +259,9 @@ model CadAppDocumentExportOutput {
 
   @maxItems(100000)
   objects: CadAppDocumentObject[];
+
+  /** The sha256 of the bytes the export job saved, which the readback job checks before it reads this tree from them, so a file changed between the two jobs gives no tree. The FreeCAD provider always reports it, and lists a document only when the artifact it publishes has these bytes; the core credits a document only when its verified artifact's sha256 is this one. It is optional so that a result of 2.12.0, which had none, still validates, and a result without it is never credited */
+  sha256?: Sha256;
 }
 
 @@example(CadAppRotation, #{ axis: #[1, 0, 0], deg: 90 });
@@ -420,5 +423,6 @@ model CadAppDocumentExportOutput {
         },
       }
     ],
+    sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
   }
 );
