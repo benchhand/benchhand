@@ -7,7 +7,8 @@ bhn-bn3w.9.17).
 
 The kernel is :class:`~kernel.test_build_process.ProcessFake` and the solver
 :class:`~kernel.test_build_fea.FakeSolver`, which answers the three levels of :data:`CONVERGED` with a stress of 5 MPa:
-the plate's solid safety factor is 40 MPa over 5 MPa, 8. Each test reads what the build wrote into the job directory:
+the plate's solid safety factor is 40 MPa over 5 MPa, 8. Each level's bands show that no zone governs, so that factor
+is the whole part's. Each test reads what the build wrote into the job directory:
 ``print/hints.json``, ``report/report.json`` and ``checks.json``."""
 
 from __future__ import annotations
@@ -39,11 +40,16 @@ WEIGHT = (0, 0, -7.85)
 """The head's weight on the pivot bore: the force the fixture's load case applies."""
 LOADED_GROUP = 3
 """The mesh group of that force: the two held features, ``mount_slots`` and ``mount_counterbores``, come first."""
+BANDS = ((1, 400, 2.0), (2, 300, 1.0), (LOADED_GROUP, 300, 1.0))
+"""Each held and loaded feature's band, well below 80 % of the 5 MPa peak: no zone governs, so the solid's safety
+factor is the whole part's."""
 
 
-def _level(displacement: float, stress: float) -> dict[str, Any]:
-    """One level's solve of the lamp's load case: ``solved``, with its one force on the loaded group."""
-    reply = solved(displacement, stress, applied=WEIGHT)
+def _level(
+    displacement: float, stress: float, bands: Sequence[tuple[int, int, float | None]] = BANDS
+) -> dict[str, Any]:
+    """One level's solve of the lamp's load case: ``solved``, with its one force on the loaded group and ``bands``."""
+    reply = solved(displacement, stress, applied=WEIGHT, bands=bands)
     return {**reply, "forces": [{**force, "group": LOADED_GROUP} for force in reply["forces"]]}
 
 
@@ -157,6 +163,29 @@ def test_an_unconverged_case_gives_no_suggestion(tmp_path: Path) -> None:
         if (each["check"], each["subject"]) == ("fea.strength", "LMP-0001/head")
     )
     assert (strength["status"], strength["reason"]) == ("unknown", "fea.not_converged")
+
+
+def test_a_zone_that_may_govern_gives_no_suggestion(tmp_path: Path) -> None:
+    """The loaded feature's band carries the peak, so the zone may govern and the whole part gets no strength credit:
+    a suggestion that some infill meets the limit would be that credit, so there is none."""
+    project, version = _lamp(tmp_path)
+    at_the_peak = ((1, 400, 2.0), (2, 300, 1.0), (LOADED_GROUP, 300, 5.0))
+
+    done = _build(project, version, [*CONVERGED[:-1], _level(2.00, 5.00, at_the_peak)])
+
+    assert "infill_suggestion" not in _row(done)
+    assert _json(done, "report/report.json")["infill"] == []
+    strength = next(
+        each
+        for each in _json(done, "checks.json")["checks"]
+        if (each["check"], each["subject"]) == ("fea.strength", "LMP-0001/head")
+    )
+    assert (strength["status"], strength["reason"], strength.get("measured")) == (
+        "unknown",
+        "fea.strength_ineligible",
+        None,
+    )
+    assert strength["report"]["eligibility"]["reason"] == "zone_may_govern"
 
 
 def test_the_report_lists_the_same_suggestion_as_the_hints(tmp_path: Path) -> None:
