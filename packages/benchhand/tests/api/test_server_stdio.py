@@ -372,11 +372,14 @@ def test_every_request_written_before_end_of_input_is_answered_before_the_server
         build_edge(None, host(work, tmp_path), server=True), stdin=stdin, stdout=anyio.wrap_file(sink)
     )
 
-    replies = {reply["id"]: reply for reply in map(json.loads, sink.getvalue().splitlines())}
+    replies = [json.loads(line) for line in sink.getvalue().splitlines()]
+    by_id = {reply["id"]: reply for reply in replies}
     assert status == 0
-    assert sorted(replies) == [0, 1, *range(2, 2 + calls)]
+    assert sorted(reply["id"] for reply in replies) == [0, 1, *range(2, 2 + calls)]  # each exactly once
+    assert by_id[0]["result"]["serverInfo"]["name"] == "benchhand"
+    assert by_id[1]["result"]["tools"]
     for number in range(calls):
-        result = replies[2 + number]["result"]
+        result = by_id[2 + number]["result"]
         assert (result["structuredContent"]["status"], result["isError"]) == ("ok", False)
 
 

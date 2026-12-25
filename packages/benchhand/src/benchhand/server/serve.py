@@ -22,8 +22,9 @@ then runs the SDK's low-level ``Server`` over ``bounded_stdio_server``:
   interrupt it (FR-020).
 - **End.** End of input, SIGTERM, SIGINT or SIGHUP starts shutdown, which stops intake, lets running calls finish
   within ``server.shutdown_grace_s``, closes the job service and the provider hosts, and exits 0 by one exit
-  deadline (FR-006; ``benchhand.server.lifecycle``). A call counts as running until its answer is written, so a
-  reply the grace waits for is on the wire before the exit.
+  deadline (FR-006; ``benchhand.server.lifecycle``). A call counts as running until its answer is written, and every
+  other request read, ``initialize`` and ``tools/list`` too, until its reply is written, so a reply the grace waits
+  for is on the wire before the exit (bead bhn-zajv8).
 - **Project.** Without ``--project`` the session starts unbound, and the root discovery of
   ``benchhand.server.session`` binds a client root or the working directory: after ``initialized`` it asks a
   client that advertised ``roots`` for them, again on ``notifications/roots/list_changed`` while unbound, and a
@@ -256,8 +257,7 @@ def serve(
             raise TypeError("benchhand mcp serves only a server's session")
         discovery = RootsDiscovery(edge.session, edge.working_directory, timeout, bound_project)
         server = _new_server(_Handlers(edge, discovery, lifecycle))
-        ended = lifecycle.end_of_input
-        async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, on_end_of_input=ended) as (
+        async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, shutdown=lifecycle) as (
             read,
             write,
         ):

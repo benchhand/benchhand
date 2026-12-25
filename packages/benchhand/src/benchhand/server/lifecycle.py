@@ -13,8 +13,11 @@ stop margin and a build job's stop allowance, ``STOP_ALLOWANCE_S``), derived, no
    starts (its call gets the ``shutting-down`` refusal). Neither waits: not on a job service still opening, which
    may wait on the project lock, nor on a running operation. The job service stays open until cleanup.
 2. **Until ``T`` plus the grace** the shutdown waits on the in-flight counter, which counts a call until its answer is
-   written, so the exit never comes ahead of a reply the grace waits for. It never joins a call's worker thread.
-3. **At ``T`` plus the grace** one stderr line goes out per call still running, naming only its tool, and cleanup
+   written, and on each request the server read and hasn't answered, ``initialize`` and ``tools/list`` too, until its
+   reply is written and flushed. So the exit never comes ahead of a reply the grace waits for (bead bhn-zajv8). It
+   never joins a call's worker thread.
+3. **At ``T`` plus the grace** one stderr line goes out per call still running, naming only its tool, and one per
+   other request still unanswered, naming only its method, and cleanup
    starts: the job service's close (spec 004) and the provider hosts' close (spec 010), each on a thread of its own.
 4. **When cleanup ends or the exit deadline passes**, whichever is first, the process exits 0 with ``os._exit``: the
    interpreter's join of its threads would otherwise wait on a blocked worker or the job thread.
@@ -52,6 +55,8 @@ END_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 POLL_S = 0.05
 """How often the shutdown thread looks again at the in-flight count and at cleanup while it waits."""
 THREAD_NAME = "benchhand-shutdown"
+CALL_METHOD = "tools/call"
+"""The method of a call, which the in-flight counter names by its tool instead."""
 
 
 class _End(Enum):
@@ -83,6 +88,8 @@ class Lifecycle:
         self._lock = threading.Lock()
         self._numbers = count()
         self._in_flight: dict[int, str] = {}
+        self._unanswered: dict[int, str] = {}
+        """The method of each request read and not yet answered on the wire, by its number."""
         self._stopped = False
         self.exit_deadline: float | None = None
         """The monotonic instant by which the process exits, fixed at the first end signal."""
@@ -119,6 +126,20 @@ class Lifecycle:
         with self._lock:
             self._in_flight.pop(number, None)
 
+    def answering(self, method: str) -> Callable[[], None]:
+        """Count a request of ``method`` the server read as unanswered until the hook this gives runs: once its reply
+        is written and flushed, or it ended with none. It counts whether or not intake stopped, so the shutdown waits
+        for its reply through the grace as for a call's."""
+        with self._lock:
+            number = next(self._numbers)
+            self._unanswered[number] = method
+
+        def answered() -> None:
+            with self._lock:
+                self._unanswered.pop(number, None)
+
+        return answered
+
     @property
     def in_flight(self) -> tuple[str, ...]:
         """The tool of each call admitted and not yet over, in the order they were admitted."""
@@ -153,7 +174,7 @@ class Lifecycle:
 
     def _idle(self) -> bool:
         with self._lock:
-            return not self._in_flight
+            return not self._in_flight and not self._unanswered
 
     def _until(self, instant: float, done: Callable[[], bool]) -> None:
         """Wait until ``done`` holds or ``instant`` passes; a second signal moves the exit deadline, and ``instant``,
@@ -186,11 +207,15 @@ class Lifecycle:
         ).start()
 
     def _report_abandoned(self) -> None:
-        """One stderr line per call still running, naming only its tool."""
+        """One stderr line per call still running, naming only its tool, and one per other request still unanswered,
+        naming only its method. A ``tools/call`` is named by its tool, once."""
         with self._lock:
             tools = list(self._in_flight.values())
-        if tools:
-            self._say("".join(f"benchhand: abandoned a running {tool} call at shutdown\n" for tool in tools))
+            methods = [method for method in self._unanswered.values() if method != CALL_METHOD]
+        lines = [f"benchhand: abandoned a running {tool} call at shutdown\n" for tool in tools]
+        lines += [f"benchhand: abandoned the reply to a {method} request at shutdown\n" for method in methods]
+        if lines:
+            self._say("".join(lines))
 
 
 def _write(stream: TextIO, text: str) -> None:
