@@ -13,14 +13,17 @@
   explains is an unintended overlap, a collision. FCL only orders the pairs, nearest first; it never clears one.
 - **Between samples.** A sample proves nothing about the poses beside it. Between samples a step apart, every pose is
   within half a step of one of them, so no point of a moving occurrence is then more than ``r`` times half the step
-  (in radians) from where it was, ``r`` being the farthest corner of its bounding box from the axis, or half the step
-  for a prismatic joint. A pair is certified clear on the interval when its exact distance at both samples exceeds
-  that bound. Otherwise the step is halved, only for the pairs not yet certified, down to 1/64 of the first step. At
+  (in radians) from where it was, ``r`` being its distance from the axis, or half the step for a prismatic joint. A
+  point where the pair could meet on the interval lies in the other occurrence's bounding box and within that
+  distance of the moving one's box at one of the two samples, so ``r`` is at most the farthest corner from the axis
+  of what those boxes share, and of the moving occurrence's own box; where they share nothing the pair can't meet.
+  A pair is certified clear on the interval when its exact distance at both samples exceeds that bound. Otherwise
+  the step is halved, only for the pairs not yet certified, down to 1/64 of the first step. At
   the floor an uncertified pair leaves the interval unbounded. The search goes from ``nominal`` outwards: an interval
   is searched, its middle sample and then its earlier half first, before the sample at its end, so the collision a
   side reports is the earliest the search reaches. The distance is the exact one between the boundaries
-  (``measure.distance``), or the gap of the two bounding boxes where that already exceeds the bound, which is never
-  more than it.
+  (``measure.distance``, spread over OCCT's thread pool, since it is most of a sweep's time), or the gap of the two
+  bounding boxes where that already exceeds the bound, which is never more than it.
 - **Fit regions.** A ``fit`` or ``contact`` interface whose regions all contain the joint's origin touches at every
   pose by design. Its regions leave the clearance bound as the sample rule allows and no further: a component the fit
   doesn't explain reaches outside one of its regions' strict interior, so it meets what is left of that region's
@@ -278,16 +281,22 @@ class Pose:
     def apart(self, pair: Pair, piece: Piece) -> float:
         """The exact distance ``piece`` of the pair takes: inf when its remainder has nothing left."""
         if piece.path is None:
-            return measure.distance(self.shape(pair.moving), self.shape(pair.other))
+            return measure.distance(self.shape(pair.moving), self.shape(pair.other), parallel=True)
         if piece.shape is None:
             return math.inf
         opposite = pair.other if piece.path == pair.moving else pair.moving
         cut = self.scene.moved(piece.path, self.matrix(piece.path), piece.shape)
-        return measure.distance(cut, self.shape(opposite))
+        return measure.distance(cut, self.shape(opposite), parallel=True)
 
 
 _READINGS: Final = (fit_region.OUTSIDE, fit_region.BOUNDARY, fit_region.INSIDE)
 """The containments from the weakest to the strongest."""
+
+
+def _corners(box: Any) -> tuple[Point, Point]:
+    """The lowest and the highest corner of an OCCT bounding box, its gap included."""
+    low, high = box.CornerMin(), box.CornerMax()
+    return (low.X(), low.Y(), low.Z()), (high.X(), high.Y(), high.Z())
 
 
 def _inverse(matrix: Sequence[float], who: str) -> Matrix:
@@ -352,8 +361,12 @@ class Joint:
 
     def reach(self, box: Any) -> float:
         """How far the farthest corner of ``box`` is from the axis."""
-        low, high = box.CornerMin(), box.CornerMax()
-        corners = itertools.product((low.X(), high.X()), (low.Y(), high.Y()), (low.Z(), high.Z()))
+        return self.farthest(*_corners(box))
+
+    def farthest(self, low: Sequence[float], high: Sequence[float]) -> float:
+        """How far the farthest corner of the box from ``low`` to ``high`` is from the axis: no point of the box is
+        farther, since the distance from a line is convex."""
+        corners = itertools.product(*zip(low, high, strict=True))
         return max(self._from_axis(corner) for corner in corners)
 
     def _from_axis(self, corner: Sequence[float]) -> float:
@@ -459,9 +472,12 @@ class Side:
         return self._apart[cached] - CLEAR_SLACK_MM > bound
 
     def cleared(self, pair: Pair, start: float, end: float) -> bool:
-        """Whether no pose from ``start`` to ``end`` can bring the pair into an unintended overlap: the boxes are
-        apart by more than the bound at both ends, or every piece of one of the pair's bounds is."""
-        bound = pair.rate * (end - start) / 2
+        """Whether no pose from ``start`` to ``end`` can bring the pair into an unintended overlap: the pair can't meet
+        there at all, or the boxes are apart by more than the bound at both ends, or every piece of one of the pair's
+        bounds is."""
+        bound = self._bound(pair, start, end)
+        if bound is None:
+            return True
         if all(self.pose(each).gap(pair) - CLEAR_SLACK_MM > bound for each in (start, end)):
             return True
         return any(
@@ -472,6 +488,29 @@ class Side:
             )
             for which, pieces in enumerate(pair.bounds)
         )
+
+    def _bound(self, pair: Pair, start: float, end: float) -> float | None:
+        """The most a point where the pair could meet travels from the nearer of ``start`` and ``end``, or None when
+        the pair can't meet between them. Such a point is in the other occurrence's box and, at the nearer end, no
+        farther than the moving occurrence's widest travel from its box: its distance from the axis is at most the
+        farthest corner of where those boxes meet."""
+        half = (end - start) / 2
+        travel = pair.rate * half + CLEAR_SLACK_MM
+        (first_low, first_high), (last_low, last_high) = (
+            _corners(self.pose(each).box(pair.moving)) for each in (start, end)
+        )
+        other_low, other_high = _corners(self.scene.box(pair.other))
+        low = [
+            max(min(one, other) - travel, static)
+            for one, other, static in zip(first_low, last_low, other_low, strict=True)
+        ]
+        high = [
+            min(max(one, other) + travel, static)
+            for one, other, static in zip(first_high, last_high, other_high, strict=True)
+        ]
+        if any(one > other for one, other in zip(low, high, strict=True)):
+            return None
+        return min(pair.rate, self.joint.rate(self.joint.farthest(low, high))) * half
 
     def certify(self, start: float, end: float, pairs: Sequence[Pair], found: Outcome) -> Hit | None:
         """Certify ``pairs`` clear from ``start`` to ``end``, whose start is a clear sample, halving where a bound is

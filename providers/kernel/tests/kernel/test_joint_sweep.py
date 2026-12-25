@@ -125,7 +125,7 @@ def test_in_hinge_sweep_high_fails_with_a_collision_at_the_first_halved_sample_p
     assert high["reason"] == "sweep.collision"
     assert high["collision"]["pose"] == 60 + FLOOR
     assert (high["collision"]["a"], high["collision"]["b"]) == ("moving", "stop-block")
-    assert high["measured"] == 60 - 2 * FLOOR
+    assert high["measured"] == 60 - FLOOR
     assert high["collision"]["overlap_mm3"] == pytest.approx(0.0006872123811414914, rel=1e-6)
 
 
@@ -236,6 +236,106 @@ def test_a_collision_at_a_first_step_sample_never_hides_an_earlier_one_between_s
 
     assert (high["status"], high["collision"]["a"], high["collision"]["b"]) == ("fail", "fin", "post")
     assert (high["collision"]["pose"], high["measured"]) == (10.453125, 10.4375)
+
+
+def _turned(degrees: float) -> list[float]:
+    """The placement that turns an occurrence ``degrees`` about the X axis through the origin."""
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    matrix = IDENTITY.copy()
+    matrix[5], matrix[6], matrix[9], matrix[10] = c, -s, s, c
+    return matrix
+
+
+def _arm_scene(
+    world: World, parts: dict[str, Any], others: list[dict[str, Any]], span: list[int]
+) -> dict[str, Any]:
+    """A request with a fixed ``base``, an ``arm`` (part TST-0002) on a revolute joint about the X axis through the
+    origin, and ``others`` that don't move."""
+    return {
+        "operation": "joint_sweep",
+        "geometry": [world.part(pn, shape) for pn, shape in parts.items()],
+        "occurrences": [
+            {"occurrence": "base", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "arm", "pn": "TST-0002", "placement": IDENTITY},
+            *others,
+        ],
+        "joints": [
+            {
+                "joint": "j-001",
+                "type": "revolute",
+                "parent": "base",
+                "child": "arm",
+                "axis": [1, 0, 0],
+                "origin": [0, 0, 0],
+                "nominal": 0,
+                "range": span,
+            }
+        ],
+    }
+
+
+def _overlapping(arm: Any, post: Any, post_at: float, poses: range) -> list[float]:
+    """The exhaustive sweep: the poses, ``poses`` in steps of 1/64 deg, at which the arm turned that far overlaps the
+    post turned ``post_at``, by the kernel's exact Boolean at every pose."""
+    from benchhand_kernel import measure
+
+    still = measure.placed(post, _turned(post_at))
+    return [
+        step * FLOOR
+        for step in poses
+        if measure.overlap_components(measure.placed(arm, _turned(step * FLOOR)), still)
+    ]
+
+
+def test_a_thin_post_near_the_axis_of_a_long_arm_fails_where_the_exhaustive_sweep_first_finds_an_overlap(
+    make_world: Any,
+) -> None:
+    """An arm 99 mm long and 0.05 mm thick, and a post 0.05 mm thick 8 to 12 mm from the axis at 30.5 deg, which
+    meet only between the samples at 30 and 31 deg. The bound near the post is the post's reach, a fraction of the
+    arm's, and still the sweep certifies no travel past the first pose of the exhaustive one, every 1/64 deg, that
+    overlaps."""
+    world = make_world()
+    arm, post = box((-1, 1, -0.025), (2, 99, 0.05)), box((-1, 8, -0.025), (2, 4, 0.05))
+    parts = {"TST-0001": box((100, 100, 100), (1, 1, 1)), "TST-0002": arm, "TST-0003": post}
+    placed = {"occurrence": "post", "pn": "TST-0003", "placement": _turned(30.5)}
+
+    subjects = _sweep(world, _arm_scene(world, parts, [placed], [-10, 45]))
+    exhaustive_high = _overlapping(arm, post, 30.5, range(45 * 64 + 1))
+    exhaustive_low = _overlapping(arm, post, 30.5, range(-10 * 64, 1))
+
+    high = subjects["j-001/high"]
+    assert (exhaustive_high[0], exhaustive_high[-1]) == (30.15625, 30.84375)
+    assert (high["status"], high["reason"], high["collision"]["b"]) == ("fail", "sweep.collision", "post")
+    assert (high["measured"], high["collision"]["pose"]) == (30.125, 30.15625)
+    assert exhaustive_low == []
+    assert (subjects["j-001/low"]["status"], subjects["j-001/low"]["measured"]) == ("pass", 10.0)
+
+
+def test_a_long_arm_turning_0_2_mm_between_the_plates_of_a_fork_is_certified_without_halving_a_first_step(
+    make_world: Any,
+) -> None:
+    """The lamp's head turns in its link like this: an arm 100 mm long whose knuckle turns 0.2 mm from each plate of
+    a fork about the axis. A point of the arm can only meet a plate within the plate's reach of 4.24 mm from the axis,
+    so 0.2 mm certifies each first step of 1 deg, and a side takes one sample a degree."""
+    world = make_world()
+    parts = {
+        "TST-0001": box((100, 100, 100), (1, 1, 1)),
+        "TST-0002": box((-1, -2, -1), (2, 102, 2)),
+        "TST-0003": box((1.2, -3, -3), (1, 6, 6)),
+    }
+    across = IDENTITY.copy()
+    across[3] = -3.4
+    plates = [
+        {"occurrence": "plate-1", "pn": "TST-0003", "placement": IDENTITY},
+        {"occurrence": "plate-2", "pn": "TST-0003", "placement": across},
+    ]
+
+    subjects = _sweep(world, _arm_scene(world, parts, plates, [-10, 20]))
+
+    assert {name: (each["status"], each["measured"], each["samples"]) for name, each in subjects.items()} == {
+        "j-001/low": ("pass", 10.0, 11),
+        "j-001/high": ("pass", 20.0, 21),
+    }
 
 
 def test_a_fit_whose_region_holds_the_whole_post_still_bounds_the_fin_outside_its_own_region(

@@ -221,11 +221,20 @@ def vertex(point: Sequence[float]) -> Any:
     return BRepBuilderAPI_MakeVertex(gp_Pnt(*point)).Vertex()
 
 
-def distance(one: Any, other: Any) -> float:
-    """The exact distance between two shapes, in mm."""
+def distance(one: Any, other: Any, *, parallel: bool = False) -> float:
+    """The exact distance between two shapes, in mm. ``parallel`` spreads OCCT's search over its thread pool: the same
+    exact distance, to the rounding of the order its candidates are compared in, for a caller that measures complex
+    shapes many times."""
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape  # noqa: PLC0415
 
-    found = BRepExtrema_DistShapeShape(one, other)
+    if parallel:
+        found = BRepExtrema_DistShapeShape()
+        found.SetMultiThread(True)
+        found.LoadS1(one)
+        found.LoadS2(other)
+        found.Perform()
+    else:
+        found = BRepExtrema_DistShapeShape(one, other)
     if not found.IsDone():
         raise MeasureError("OCCT couldn't measure the distance")
     return float(found.Value())
