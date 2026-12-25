@@ -1745,14 +1745,8 @@ def edit_manifest(live: Session) -> None:
     )
 
 
-def add_project_settings(live: Session) -> None:
-    (live.project / "benchhand.toml").write_text("[providers]\n")
-
-
 @pytest.mark.parametrize(
-    "edit",
-    [edit_manifest, lambda live: select(live, "alpha"), add_project_settings],
-    ids=["manifest edited", "selection edited", "settings file appeared"],
+    "edit", [edit_manifest, lambda live: select(live, "alpha")], ids=["manifest edited", "selection edited"]
 )
 def test_doctor_an_edit_after_discovery_fails_each_provider_check_with_manifest_changed(
     tmp_path: Path, wheels: Path, fake_uv: FakeUv, edit: Any

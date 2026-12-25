@@ -123,7 +123,6 @@ from benchhand_core.providers.inputs import (
     manifest_file,
     open_inputs,
     over_cap,
-    presence_changed,
     read_file,
     settings_file,
     settings_target_changed,
@@ -372,7 +371,7 @@ class ProviderHost:
             return ProviderLease(None, None, _not_runnable(discovery, name))
         checked = [*self._settings_files(), manifest_file(provider, self.input_roots)]
         refusal = (
-            self._presence_refusal()
+            self._target_refusal()
             or check_opened(name, inputs, checked, report)
             or _unstartable(provider, self._builder, uv_missing=self._uv_missing)
         )
@@ -402,25 +401,14 @@ class ProviderHost:
         roots = self.input_roots
         return [settings_file(read, roots) for read in self._loaded.reads]
 
-    def _presence_refusal(self) -> ProviderFailure | None:
-        """``infra.provider.manifest_changed`` when a settings path the loader looked at, or a manifest path
-        discovery looked at, has a file now where it had none, or none where it had one, or a settings or manifest
-        path it read leads to another file now; else None."""
-        settings = [(path, present, "a benchhand.toml", False) for path, present in self._loaded.looked]
-        looked = self.discover().looked
-        manifests = [
-            (each.path, each.present, f"the provider manifest {each.label}", each.by_file) for each in looked
-        ]
+    def _target_refusal(self) -> ProviderFailure | None:
+        """``infra.provider.manifest_changed`` when a settings or manifest path discovery read leads to another file
+        now, such as a switched link; else None. A file that appears at a path discovery found empty is no input of
+        it and changes nothing until a restart (bead bhn-tiz66)."""
         links = [
-            (each.lookup, each.path, f"the provider manifest {each.label}")
-            for each in looked
-            if each.lookup is not None
+            (each.lookup, each.path, f"the provider manifest {each.label}") for each in self.discover().looked
         ]
-        return (
-            presence_changed([*settings, *manifests])
-            or settings_target_changed(self._loaded.reads)
-            or target_changed(links)
-        )
+        return settings_target_changed(self._loaded.reads) or target_changed(links)
 
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """The files the host read, each under its project path or named root with the sha256 of the bytes it
@@ -451,20 +439,20 @@ class ProviderHost:
         no path again. Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file
         that differs from the one discovery read, ``infra.provider.environment_failed`` for a lock outside its
         provider's package, which isn't opened, or over the cap, and the opener's ``InputOutsideRoots`` for a file
-        outside every root. A settings or manifest path that had no file at discovery and has one now, or had one and
-        has none, is ``infra.provider.manifest_changed`` too, before anything is opened."""
-        refusal = self._presence_refusal()
+        outside every root. A settings or manifest path that leads to another file than the one discovery read is
+        ``infra.provider.manifest_changed`` too, before anything is opened."""
+        refusal = self._target_refusal()
         if refusal is not None:
             raise refusal
         return open_inputs(report, self._call_files(providers))
 
     def check_inputs(self) -> ProviderFailure | None:
         """The per-call input check for a caller with no step interface, such as the doctor or setup: None when
-        every settings and manifest file discovery read still holds the same bytes and every path it looked at is
-        as present as it was, else the refusal, ``infra.provider.manifest_changed``. Discovery runs once per
+        every settings and manifest file discovery read still holds the same bytes and is still the file its path
+        leads to, else the refusal, ``infra.provider.manifest_changed``. Discovery runs once per
         session, so after such a change its inspection no longer shows the settings, and a lease would refuse the
         call: a caller reports nothing from it and builds nothing for it. Starts nothing and reloads nothing."""
-        return self._presence_refusal() or check_unchanged(self._call_files(None))
+        return self._target_refusal() or check_unchanged(self._call_files(None))
 
     def preflight(self, name: str) -> Preflight:
         """The environment key and the pinned distributions of the runnable provider ``name``, from its manifest and
