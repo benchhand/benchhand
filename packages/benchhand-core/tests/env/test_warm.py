@@ -45,7 +45,12 @@ from benchhand_core.providers import ProviderHost
 from benchhand_core.providers import builtin as builtin_providers
 from benchhand_core.providers import host as host_module
 from benchhand_core.providers.discovery import DiscoveredProvider
-from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder, ResolvedBuild
+from benchhand_core.providers.environments.builder import (
+    BuildRequest,
+    EnvironmentBuilder,
+    EnvironmentBuildFailure,
+    ResolvedBuild,
+)
 from benchhand_core.providers.environments.warmer import POOL_SIZE, QUEUE_KEYS
 from benchhand_core.providers.inputs import InputRoots
 from repo_support import CHECKOUT
@@ -307,14 +312,11 @@ class HoldingBuilder(EnvironmentBuilder):
         return super().resolve(request, **options)
 
 
-def test_a_warm_call_that_reuses_a_running_warm_up_leaves_the_inputs_it_started_with(
-    tmp_path: Path, wheels: Path, fake_uv: FakeUv
-) -> None:
-    """FR-024, FR-058: the warm-up keeps the lock bytes of the call that started it. The warm-up's workers all hold
-    their resolution, its queue is full, and the warm-up waits to admit the one provider whose build request it
-    hasn't asked for. A second call, whose opened lock of that provider was edited since the first, reuses the
-    warm-up and doesn't replace its inputs: when the warm-up goes on it builds that provider from the lock the
-    first call opened, and its hash still matches."""
+def full_queue_host(
+    tmp_path: Path, wheels: Path, builder: EnvironmentBuilder
+) -> tuple[ProviderHost, Path, list[str]]:
+    """A host over more locked ``uv`` providers than the build pool and its queue hold, each built by ``builder``:
+    the host, the user folder and the provider names."""
     lock = lock_for(wheels, "1.0")
     sha = hashlib.sha256(lock.encode()).hexdigest()
     user, project = tmp_path / "user", tmp_path / "project"
@@ -331,7 +333,6 @@ def test_a_warm_call_that_reuses_a_running_warm_up_leaves_the_inputs_it_started_
     listing = [f"{name}/benchhand-provider.toml" for name in names]
     (user / "benchhand.toml").write_text(f"[providers]\nmanifests = {json.dumps(listing)}\n")
     (tmp_path / "builtin").mkdir()
-    builder = HoldingBuilder(str(fake_uv.path), tmp_path / "cache")
     host = ProviderHost(
         load_config(
             ConfigPaths(user_file=user / "benchhand.toml", project_file=None, home=tmp_path / "home")
@@ -341,7 +342,21 @@ def test_a_warm_call_that_reuses_a_running_warm_up_leaves_the_inputs_it_started_
         roots=[tmp_path / "site"],
         builder=builder,
     )
-    machine = machine_of(Session(host, None, tmp_path / "cache", user, project), tmp_path)  # type: ignore[arg-type]
+    return host, user, names
+
+
+def test_a_warm_call_that_reuses_a_running_warm_up_leaves_the_inputs_it_started_with(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """FR-024, FR-058: the warm-up keeps the lock bytes of the call that started it. The warm-up's workers all hold
+    their resolution, its queue is full, and the warm-up waits to admit the one provider whose build request it
+    hasn't asked for. A second call, whose opened lock of that provider was edited since the first, reuses the
+    warm-up and doesn't replace its inputs: when the warm-up goes on it builds that provider from the lock the
+    first call opened, and its hash still matches."""
+    lock = lock_for(wheels, "1.0")
+    builder = HoldingBuilder(str(fake_uv.path), tmp_path / "cache")
+    host, user, names = full_queue_host(tmp_path, wheels, builder)
+    machine = machine_of(Session(host, None, tmp_path / "cache", user, tmp_path / "project"), tmp_path)  # type: ignore[arg-type]
     try:
         first = report_of(machine.warm("one"))
         for _worker in range(POOL_SIZE):
@@ -361,6 +376,41 @@ def test_a_warm_call_that_reuses_a_running_warm_up_leaves_the_inputs_it_started_
     assert [each["reused"] for each in first["environments"]] == [False] * len(names)
     assert [each["reused"] for each in second["environments"]] == [True] * len(names)
     assert outcomes == {name: ("finished", "ready", None) for name in names}
+
+
+@dataclass
+class StallingBuilder(EnvironmentBuilder):
+    """A builder whose every resolution stalls until its job's cancel is set, and counts the ones that began in
+    ``entered``. Only the host's close sets a job's cancel."""
+
+    entered: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(0))
+
+    def resolve(self, request: BuildRequest, **options: Any) -> ResolvedBuild:
+        self.entered.release()
+        assert options["cancel"].wait(WAIT)
+        raise EnvironmentBuildFailure("the build was cancelled", state="stopped")
+
+
+def test_a_close_cuts_every_warm_up_short_as_stopped_including_the_providers_it_had_not_asked_for(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """FR-024: the warm-up waits to admit the providers past the pool and its queue; a close that comes then ends it,
+    and every provider it covered, those with a running job, those queued and those it hadn't yet asked for, reads
+    ``stopped``, none ``missing``."""
+    builder = StallingBuilder(str(fake_uv.path), tmp_path / "cache")
+    host, _user, names = full_queue_host(tmp_path, wheels, builder)
+    live = Session(host, None, tmp_path / "cache", tmp_path / "user", tmp_path / "project")  # type: ignore[arg-type]
+    machine = machine_of(live, tmp_path)
+    try:
+        report_of(machine.warm())
+        for _worker in range(POOL_SIZE):
+            assert builder.entered.acquire(timeout=WAIT)  # every worker holds a resolution
+        host.close()
+        outcomes = {each.name: each.environment.warm_up for each in host.inspect().providers}
+    finally:
+        host.close()
+
+    assert outcomes == {name: "stopped" for name in names}
 
 
 BUILTIN = Path(builtin_providers.__file__).resolve().parent

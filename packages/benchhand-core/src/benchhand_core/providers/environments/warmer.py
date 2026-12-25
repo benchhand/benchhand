@@ -23,7 +23,8 @@ FR-037, FR-074, FR-075; research R12; critique C5; security review S1 and S6).
   is the accepted call's, from before the first provider is asked for to the warm-up's end. ``state`` starts nothing.
 - ``close`` refuses later callers, wakes every lease's wait with the closed failure, fails the queued jobs, cancels
   the running ones, and gives and logs the threads still running at its deadline. A job that ends after the close
-  reads ``stopped``, even on a found folder. A stopped build removes its partial folder.
+  reads ``stopped``, even on a found folder, and so does a provider the warm-up hadn't asked for yet. A stopped build
+  removes its partial folder.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from benchhand_core.config.provider_limits import ENTRIES
@@ -232,9 +233,10 @@ class EnvironmentWarmer:
     def _warm(self, providers: tuple[DiscoveredProvider, ...], ended: threading.Event) -> None:
         held: list[_Job] = []
         try:
-            for provider in providers:
+            for index, provider in enumerate(providers):
                 with self._lock:
                     if self._closed:
+                        self._stop_unasked(providers[index:])
                         break
                     if (job := self._warm_one(provider)) is not None:
                         held.append(job)
@@ -250,6 +252,16 @@ class EnvironmentWarmer:
                 self._warm_names = frozenset()
                 self._warm_up = None
             ended.set()
+
+    def _stop_unasked(self, providers: tuple[DiscoveredProvider, ...]) -> None:
+        """The close came before the warm-up asked for these providers: each reads ``stopped``, as the ones it had
+        asked for do, and keeps the key an earlier outcome knew. The caller holds the lock."""
+        for provider in providers:
+            known = self._outcomes.get(provider.name)
+            stopped = _Outcome("stopped", None, _closed_failure())
+            self._outcomes[provider.name] = (
+                stopped if known is None else replace(known, warm_up="stopped", failure=stopped.failure)
+            )
 
     def _warm_one(self, provider: DiscoveredProvider) -> _Job | None:
         """The job the warm-up holds for one provider, admitted once the build queue has space, or None. The
