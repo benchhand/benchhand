@@ -126,7 +126,7 @@ def test_a_data_limit_the_system_refuses_stops_the_provider_only_where_the_limit
         raise ValueError("current limit exceeds maximum limit")
 
     monkeypatch.setattr(memory.resource, "setrlimit", refused)
-    monkeypatch.setattr(memory.sys, "platform", platform)
+    monkeypatch.setattr(sys, "platform", platform)
 
     if starts:
         memory.limit_memory()
