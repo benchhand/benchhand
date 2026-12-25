@@ -7,8 +7,12 @@
 Each tool has one valid call and one refused call, a case of ``CASES`` each. Both run on the scripted stdio client of
 ``test_server_stdio`` against the edge ``benchhand mcp`` builds, on a copy of ``tests/fixtures/lamp-fdm`` (or, for
 ``write.replay``, a project whose restore a kill interrupted), and assert the envelope's structured fields: its status,
-the codes of its findings, and the payload fields the tool gives, never a message. A tool the server lists that has no
-entry in ``CASES`` fails its two cases by name.
+the codes of its findings, and the payload fields the tool gives, never a message. The cases are parametrized from the
+registry's tools: a tool the server lists that has no entry in ``CASES`` fails the collection of this module, by name.
+
+A call starts from a copy of a project the module made once, not from its own: the lamp opened (``opened_project``),
+or, for a call that needs a saved version, saved (``saved_project``). A save takes about 0.8 s. No case changes the
+shared projects; the project of the interrupted restore is each call's own.
 
 The jobs the job tools read are the ones ``analysis.topopt`` starts. Those run no provider: the server of these cases
 has no solver, so the job ends failed at once, which is its kept result."""
@@ -48,6 +52,8 @@ class Session:
 
     client: Client
     folder: Path
+    version: str | None = None
+    """The version the project was saved at when the session started, for a call that starts ``saved``."""
 
     def ok(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """The payload of a call that must have succeeded."""
@@ -60,10 +66,9 @@ class Session:
         return self.ok("machine.new", {"process": "fdm", "id": "h2d", "fields": H2D})
 
     def saved(self) -> str:
-        """The lamp with its printer, saved: the version."""
-        self.machine()
-        saved = self.ok("version.save", {"message": "The lamp", "op_id": new_ulid()})
-        return str(saved["version"])
+        """The version of the lamp with its printer, saved: the project of a call that starts ``saved`` holds it."""
+        assert self.version is not None, "the call doesn't start from the saved project: give it `saved=True`"
+        return self.version
 
     def decision(self) -> dict[str, Any]:
         return self.ok(
@@ -105,6 +110,8 @@ class Call(NamedTuple):
     """Payload fields that must be there, whose value changes from run to run."""
     interrupted: bool = False
     """Whether the project is one whose restore a kill interrupted."""
+    saved: bool = False
+    """Whether the project is the lamp with its printer, saved (a copy of the module's ``saved_project``)."""
 
 
 class Case(NamedTuple):
@@ -180,7 +187,7 @@ def _restore(session: Session) -> dict[str, Any]:
 
 CASES: dict[str, Case] = {
     "analysis.topopt": Case(
-        Call(_topopt(lambda session: session.saved()), "pending"),
+        Call(_topopt(lambda session: session.saved()), "pending", saved=True),
         Call(_topopt(lambda _session: "0.1.0"), "error", ("build.version_unknown",)),
     ),
     "env.doctor": Case(Call(_fixed({}), "ok", present=("checks",)), _invalid()),
@@ -201,9 +208,9 @@ CASES: dict[str, Case] = {
             ("flow.not_earlier",),
         ),
     ),
-    "jobs.cancel": Case(Call(_job, "ok", present=("status",)), UNKNOWN),
-    "jobs.result": Case(Call(_job, "ok", present=("result",)), UNKNOWN),
-    "jobs.status": Case(Call(_job, "ok", payload={"status": "failed"}), UNKNOWN),
+    "jobs.cancel": Case(Call(_job, "ok", present=("status",), saved=True), UNKNOWN),
+    "jobs.result": Case(Call(_job, "ok", present=("result",), saved=True), UNKNOWN),
+    "jobs.status": Case(Call(_job, "ok", payload={"status": "failed"}, saved=True), UNKNOWN),
     "machine.edit": Case(
         Call(
             _after(Session.machine, {"id": "h2d", "fields": {"hotend_max_c": 340}}),
@@ -281,12 +288,22 @@ CASES: dict[str, Case] = {
     ),
     "sdk.describe": Case(Call(_fixed({}), "ok", present=("sdk_version", "functions")), _invalid()),
     "version.diff": Case(
-        Call(_saved(lambda version: {"from": version, "to": "@working"}), "ok", payload={"changes": []}),
-        Call(_saved(lambda version: {"from": version, "to": "9.9.9"}), "error", ("version.unknown",)),
+        Call(
+            _saved(lambda version: {"from": version, "to": "@working"}),
+            "ok",
+            payload={"changes": []},
+            saved=True,
+        ),
+        Call(
+            _saved(lambda version: {"from": version, "to": "9.9.9"}),
+            "error",
+            ("version.unknown",),
+            saved=True,
+        ),
     ),
     "version.list": Case(Call(_fixed({}), "ok", payload={"versions": [], "previous": None}), _invalid()),
     "version.restore": Case(
-        Call(_restore, "ok", present=("version",)),
+        Call(_restore, "ok", present=("version",), saved=True),
         Call(lambda _s: {"version": "9.9.9", "op_id": new_ulid()}, "error", ("restore.version_unknown",)),
     ),
     "version.save": Case(
@@ -296,10 +313,11 @@ CASES: dict[str, Case] = {
             payload={"version": "0.1.0", "tag": "v0.1.0"},
         ),
         Call(
-            _after(Session.saved, {"message": "Again", "op_id": new_ulid()}),
+            lambda _s: {"message": "Again", "op_id": new_ulid()},
             "error",
             ("save.no_change",),
             payload={"published": False},
+            saved=True,
         ),
     ),
     "write.replay": Case(
@@ -315,31 +333,81 @@ CASES: dict[str, Case] = {
 """The tools ``benchhand mcp`` lists, each with its valid call and its refused call."""
 
 
-def _session(tmp_path: Path, *, interrupted: bool) -> Iterator[Session]:
-    """A server started in a project and its session, the server ended when the session is done."""
-    if interrupted:
+def _lacking_cases() -> list[str]:
+    """The tools the registry lists that ``CASES`` has no entry for."""
+    return [tool for tool in v8_view() if tool not in CASES]
+
+
+if _lacking_cases():
+    pytest.fail(
+        f"the tools {_lacking_cases()} have no entry in CASES (test_server_tools.py): give each its valid call "
+        "and its refused call",
+        pytrace=False,
+    )
+
+
+def _start(folder: Path, tmp_path: Path) -> Session:
+    """A server started in the project at ``folder``, and its session."""
+    return Session(Client(build_edge(None, host(folder, tmp_path), server=True)), folder)
+
+
+@pytest.fixture(scope="module")
+def opened_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The lamp, opened with ``init`` once for the module: the folder of the test's own host (the project in
+    ``lamp-fdm``), which no case changes (each copies it)."""
+    root = tmp_path_factory.mktemp("opened")
+    folder = root / "lamp-fdm"
+    shutil.copytree(LAMP_FDM, folder)
+    session = _start(folder.resolve(), root)
+    session.ok("project.open", {"init": True})
+    assert session.client.end_input() == 0
+    return root
+
+
+@pytest.fixture(scope="module")
+def saved_project(opened_project: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
+    """The lamp with its printer, saved once for the module: the folder of the test's own host (the project in
+    ``lamp-fdm``, the printer in the user's library under it), which no case changes (each copies it), and the
+    version."""
+    root = tmp_path_factory.mktemp("saved")
+    shutil.copytree(opened_project, root, dirs_exist_ok=True)
+    session = _start((root / "lamp-fdm").resolve(), root)
+    session.ok("project.open", {})
+    session.machine()
+    version = str(session.ok("version.save", {"message": "The lamp", "op_id": new_ulid()})["version"])
+    assert session.client.end_input() == 0
+    return root, version
+
+
+def _session(tmp_path: Path, call: Call, request: pytest.FixtureRequest) -> Iterator[Session]:
+    """A server started in the project ``call`` starts from and its session, the server ended when it is done."""
+    version = None
+    if call.interrupted:
         folder = tmp_path / "project"
         folder.mkdir()
         planned = planned_at(folder.resolve())
         killed_at(planned, f"displaced({PART})")
         folder = planned.folder
+    elif call.saved:
+        source, version = request.getfixturevalue("saved_project")
+        shutil.copytree(source, tmp_path, dirs_exist_ok=True)
+        folder = (tmp_path / "lamp-fdm").resolve()
     else:
-        folder = tmp_path / "lamp-fdm"
-        shutil.copytree(LAMP_FDM, folder)
-        folder = folder.resolve()
-    client = Client(build_edge(None, host(folder, tmp_path), server=True))
-    session = Session(client, folder)
-    session.ok("project.open", {} if interrupted else {"init": True})
+        shutil.copytree(request.getfixturevalue("opened_project"), tmp_path, dirs_exist_ok=True)
+        folder = (tmp_path / "lamp-fdm").resolve()
+    session = _start(folder, tmp_path)
+    session.version = version
+    session.ok("project.open", {})
     yield session
-    assert client.end_input() == 0
+    assert session.client.end_input() == 0
 
 
 @pytest.fixture
-def served(tmp_path: Path) -> Iterator[Callable[[Call], Session]]:
+def served(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Callable[[Call], Session]]:
     sessions: list[Iterator[Session]] = []
 
     def start(call: Call) -> Session:
-        opened = _session(tmp_path, interrupted=call.interrupted)
+        opened = _session(tmp_path, call, request)
         sessions.append(opened)
         return next(opened)
 

@@ -680,15 +680,28 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("recovered", "list"): RECOVERED,
     ("recovered", "clear"): RECOVERED,
 }
-"""Each command's first row's ``--json`` result, by its words (bhn-axlq1). A command with no entry fails its case."""
+"""Each command's first row's ``--json`` result, by its words (bhn-axlq1). A command with no entry fails the
+collection of ``TestEachCommandResult``."""
 
 
 def _first_rows(*, compile_tool: bool) -> list[Any]:
-    """Each leaf of the mounted app as a parameter; a leaf with no row is among the cases that need no compile tool."""
-    return [
-        pytest.param(path, id=" ".join(path))
+    """Each leaf of the mounted app as a parameter. A leaf with no row in ``ROWS`` or no result in ``JSON_RESULTS``
+    fails the collection of this module, naming it."""
+    lacking = [
+        f"`{' '.join(path)}` has no {', and no '.join(names)}"
         for path in LEAVES
-        if (ROWS[path][0].celcheck if path in ROWS else False) == compile_tool
+        if (
+            names := [
+                n
+                for n, table in (("row in ROWS", ROWS), ("result in JSON_RESULTS", JSON_RESULTS))
+                if path not in table
+            ]
+        )
+    ]
+    if lacking:
+        pytest.fail("; ".join(lacking) + ": give each command its cases", pytrace=False)
+    return [
+        pytest.param(path, id=" ".join(path)) for path in LEAVES if ROWS[path][0].celcheck == compile_tool
     ]
 
 
@@ -711,7 +724,6 @@ class TestEachCommandResult:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         row = _rows(path)[0]
-        assert path in JSON_RESULTS, f"the command `{' '.join(path)}` has no entry in JSON_RESULTS"
         _controlled_path(tmp_path, monkeypatch)
         for needed, fixture in ((row.one_step, "one_step_setup"), (row.stdin, "served_empty")):
             if needed:
