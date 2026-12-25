@@ -327,11 +327,33 @@ def _none_passed(output: str) -> str | None:
     return None if re.search(r"\b[1-9]\d* passed\b", counts) else f"{NONE_PASSED}: {counts}"
 
 
+def _short_summary(output: str) -> str:
+    """The text after pytest's last `short test summary info` header, where `-rA` lists each test it ran, or ''.
+    A test's own captured output, which `-rA` prints earlier, is not in it."""
+    _, header, section = output.rpartition("short test summary info")
+    return section if header else ""
+
+
+def _passed_count(output: str) -> int:
+    """The number pytest's last summary line reports as passed, or 0."""
+    summaries = _SUMMARY.findall(output)
+    found = re.search(r"\b(\d+) passed\b", summaries[-1]) if summaries else None
+    return int(found[1]) if found else 0
+
+
 def _required_not_passed(command_id: str, output: str) -> str | None:
-    """Which of the command's REQUIRED_PASSES its `-rA` output doesn't list as `PASSED <test>`, or None."""
-    passed = set(re.findall(r"^PASSED (\S+)", output, re.MULTILINE))
-    missing = [test.rsplit("::", 1)[-1] for test in REQUIRED_PASSES.get(command_id, ()) if test not in passed]
-    return f"{REQUIRED_NOT_PASSED}: not shown passed: {', '.join(missing)}" if missing else None
+    """Which of the command's REQUIRED_PASSES the short summary of its `-rA` output doesn't list as
+    `PASSED <test>`, or None. A summary line that reports fewer passes than there are required tests contradicts
+    the list, so it is the same incomplete."""
+    required = REQUIRED_PASSES.get(command_id, ())
+    passed = set(re.findall(r"^PASSED (\S+)", _short_summary(output), re.MULTILINE))
+    missing = [test.rsplit("::", 1)[-1] for test in required if test not in passed]
+    if missing:
+        return f"{REQUIRED_NOT_PASSED}: not shown passed: {', '.join(missing)}"
+    count = _passed_count(output)
+    if count < len(required):
+        return f"{REQUIRED_NOT_PASSED}: the summary reports {count} passed, fewer than the {len(required)} required"
+    return None
 
 
 def _vacuous(command_id: str, argv: Sequence[str], output: str) -> str | None:

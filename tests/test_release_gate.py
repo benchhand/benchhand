@@ -47,8 +47,10 @@ def config(**changes: object) -> dict:
 
 PASSED = "3 passed in 0.12s"
 """What a trusted command prints when its tests pass: pytest's summary."""
-SHOWN = "".join(f"PASSED {test}\n" for test in gate.REQUIRED_PASSES["doctor-sandbox"])
-"""The `-rA` lines of the doctor-sandbox item's required tests, which its exit of 0 must show."""
+SUMMARY_HEADER = "=========== short test summary info ===========\n"
+SHOWN_LINES = [f"PASSED {test}\n" for test in gate.REQUIRED_PASSES["doctor-sandbox"]]
+SHOWN = SUMMARY_HEADER + "".join(SHOWN_LINES)
+"""The `-rA` short summary of the doctor-sandbox item's required tests, which its exit of 0 must show."""
 
 
 class Runner:
@@ -164,8 +166,14 @@ def test_an_unknown_exit_is_incomplete_only_with_a_registered_reason() -> None:
     ("output", "status", "evidence"),
     [
         (PASSED, PASS, "exit 0"),
-        ("1 passed, 13 skipped, 2 warnings in 3.10s", PASS, "exit 0"),
-        ("========== 1 passed in 3.10s ==========", PASS, "exit 0"),
+        ("2 passed, 13 skipped, 2 warnings in 3.10s", PASS, "exit 0"),
+        ("========== 2 passed in 3.10s ==========", PASS, "exit 0"),
+        (
+            "1 passed, 13 skipped in 3.10s",
+            INCOMPLETE,
+            "the summary reports 1 passed, fewer than the 2 required",
+        ),
+        ("========== 1 passed in 3.10s ==========", INCOMPLETE, "fewer than the 2 required"),
         ("ssssss\n6 skipped in 0.40s", INCOMPLETE, "exit 0: unknown, pytest.none_passed: 6 skipped"),
         (
             "14 skipped, 7194 deselected in 2.00s",
@@ -179,6 +187,8 @@ def test_an_unknown_exit_is_incomplete_only_with_a_registered_reason() -> None:
         "passed",
         "passed-and-skipped",
         "verbose",
+        "one-pass-for-two-required",
+        "verbose-one-pass-for-two-required",
         "all-skipped",
         "skipped-and-deselected",
         "zero",
@@ -200,11 +210,12 @@ def test_an_exit_of_0_passes_only_when_a_test_passed(output: str, status: str, e
     ("shown", "missing"),
     [
         ("", "[fresh], "),
-        (SHOWN.splitlines()[0], "[seeded]"),
+        (SUMMARY_HEADER + SHOWN_LINES[0], "[seeded]"),
         (SHOWN.replace("PASSED", "SKIPPED [1]"), "[fresh], "),
         (SHOWN.replace("[seeded]", "[seeded-other]"), "[seeded]"),
+        ("".join(SHOWN_LINES) + SUMMARY_HEADER, "[fresh], "),
     ],
-    ids=["none-shown", "seeded-not-shown", "skipped", "another-case"],
+    ids=["none-shown", "seeded-not-shown", "skipped", "another-case", "listed-outside-the-short-summary"],
 )
 def test_an_exit_of_0_passes_only_when_the_required_tests_are_shown_passed(shown: str, missing: str) -> None:
     """The doctor-sandbox item passes only when its `-rA` output lists the packaged-doctor cases, fresh and seeded,

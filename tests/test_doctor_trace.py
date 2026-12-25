@@ -189,6 +189,7 @@ def test_a_call_off_the_allowlist_is_a_named_finding(tmp_path: Path, lines: list
 def test_a_trace_that_is_missing_empty_or_unfinished_fails(tmp_path: Path) -> None:
     assert _codes(findings(tmp_path, ALLOWED)) == [MISSING]
     assert _codes(findings(_logs(tmp_path, p100=HONEST, p200=[]), ALLOWED)) == [EMPTY]
+    assert _codes(findings(_logs(tmp_path, p100=HONEST, p200=CHILD[-1:]), ALLOWED)) == [EMPTY]
     assert _codes(findings(_logs(tmp_path, p100=HONEST, p200=CHILD[:-1]), ALLOWED)) == [UNFINISHED]
 
 

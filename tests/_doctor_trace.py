@@ -441,7 +441,7 @@ def check_line(line: str, process: Process) -> str | None:
 
 def _log_findings(log: Path, process: Process) -> list[str]:
     lines = log.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
-    if not lines:
+    if not lines or (len(lines) == 1 and _EXIT.match(lines[0])):
         return [f"{EMPTY}: {log.name} holds no call"]
     found = []
     for number, line in enumerate(lines[:-1], 1):

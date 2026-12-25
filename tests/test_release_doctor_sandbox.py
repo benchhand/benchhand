@@ -353,6 +353,7 @@ def _seed(sandbox: Sandbox, env: dict[str, str], project: Path) -> None:
     shutil.copyfile(project / AUDIT / f"{_today()}.jsonl", project / AUDIT / OLDER)
 
 
+@pytest.mark.enable_socket
 def test_the_sandbox_refuses_every_write_but_the_logs_and_every_connect(
     machine: tuple[Sandbox, dict[str, str], Path, Path], tmp_path: Path
 ) -> None:
