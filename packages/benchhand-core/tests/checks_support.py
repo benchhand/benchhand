@@ -24,17 +24,18 @@ PARTS = ("LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010")
 EXAMPLE_BUILD = ["readback", "features_present", "no_interference", "mass_target", "fdm.*"]
 
 
-def lamp_parts() -> dict[str, PartFile]:
-    loaded = {pn: load_part(LAMP_FDM, pn) for pn in PARTS}
+def lamp_parts(root: Path = LAMP_FDM) -> dict[str, PartFile]:
+    loaded = {pn: load_part(root, pn) for pn in PARTS}
     assert all(each.model is not None for each in loaded.values())
     return {pn: each.model for pn, each in loaded.items() if each.model is not None}
 
 
-def lamp_record() -> Record:
-    """lamp-fdm's parts and its assembly, with the revolute head tilt J-003 and six occurrences."""
-    assembly = load_assembly(LAMP_FDM)
+def lamp_record(root: Path = LAMP_FDM) -> Record:
+    """lamp-fdm's parts and its assembly, with the revolute head tilt J-003 and six occurrences; ``root`` names a copy
+    of it, such as lamp-fdm-fea."""
+    assembly = load_assembly(root)
     assert assembly.model is not None, assembly.findings
-    return Record(lamp_parts(), assembly.model)
+    return Record(lamp_parts(root), assembly.model)
 
 
 def flow(text: str) -> FlowFile:

@@ -131,7 +131,7 @@ SPDX-License-Identifier = "MPL-2.0"
 
 # The solver-calculix provider's fea-beam fixture (providers/solver-calculix/tests/fixtures/fea-beam/): BEAM-0001 of
 # tests/fixtures/fea-beam as CadQuery builds it, its STEP and the features.json the kernel writes beside it, and
-# fea-ear's EAR-0001 the same way (fea-ear/). Neither file takes a header.
+# fea-ear's EAR-0001 and fea-kirsch's KRS-0001 the same way (fea-ear/, fea-kirsch/). Neither file takes a header.
 [[annotations]]
 path = "providers/solver-calculix/tests/fixtures/**"
 precedence = "closest"

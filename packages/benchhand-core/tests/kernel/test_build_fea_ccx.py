@@ -12,7 +12,8 @@ gives the beam's STEP and ``features.json`` as the cadquery kernel wrote them fo
 names, which has the provider installed, with the ``gmsh`` and ``ccx`` that ``PATH`` finds, such as FreeCAD 1.1.4's
 bundled ones. Each hook's artifacts are read back where the provider wrote them and checked against the sha256 it
 lists, as the host does. Without both, the test is skipped. A run takes minutes: each level's ccx runs on one thread,
-and the finest the beam reaches takes about 50 s."""
+and the finest the beam reaches takes about 50 s. ``fea-kirsch``, a plate with a hole, is the curved case: its peak at
+the hole's edge has an analytic value that straight-sided second-order elements must converge to (M3.18)."""
 
 from __future__ import annotations
 
@@ -57,6 +58,17 @@ SOLVED = ROOT / "providers/solver-calculix/tests/fixtures"
 FIXTURES = ROOT / "tests/fixtures"
 TIP_DEFLECTION_MM = 2.0
 """Euler-Bernoulli's tip deflection of the beam, F L³ / (3 E I) = 10 × 100³ / (3 × 2000 × 833.3) mm."""
+KIRSCH_GROSS_MPA = 400.0 / (40.0 * 2.0)
+"""fea-kirsch's gross tension: 400 N over the plate's 40 by 2 mm section."""
+KIRSCH_RATIO = 10.0 / 40.0
+"""The hole's diameter over the plate's width."""
+KIRSCH_PEAK_MPA = (2.0 + (1.0 - KIRSCH_RATIO) ** 3) / (1.0 - KIRSCH_RATIO) * KIRSCH_GROSS_MPA
+"""The hoop stress at the hole's edge: Heywood's net-section factor 2 + (1 - d/W)³ = 2.422 over the net section,
+3.229 on the gross stress, 16.146 MPa. Kirsch's factor for a hole in a plate of infinite width is 3; Howland's
+solution for d/W = 0.25, as Peterson fits it, gives 3.230."""
+KIRSCH_TOLERANCE = 0.03
+"""How near the converged peak lies to :data:`KIRSCH_PEAK_MPA`: the 2 mm plate isn't in plane stress at its
+mid-plane, which moves the 3D peak by a few per cent (README)."""
 
 pytestmark = [
     pytest.mark.skipif(
@@ -214,6 +226,27 @@ def test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_
     assert stiffness.status.value == "pass"
     assert stiffness.measured is not None
     assert stiffness.measured.value > 0
+
+
+def test_the_kirsch_plate_converges_to_the_peak_at_its_hole_s_edge_on_straight_sided_elements(
+    tmp_path: Path,
+) -> None:
+    """A curved stress raiser on second-order elements whose mid-side nodes lie on straight edges (M3.18): the hole of
+    fea-kirsch is neither held nor loaded, so its edge lies outside the zone, and the study converges there to the
+    analytic peak within :data:`KIRSCH_TOLERANCE`, which a faceted hole that read low, or a peak moved off the hole,
+    would miss. The whole part's strength is then credited at the material's strength over that peak."""
+    found = _build(tmp_path, FixtureKernel(name="fea-kirsch", bounds=([0.0, -20.0, -1.0], [80.0, 20.0, 1.0])))
+    stiffness, strength = found["fea.stiffness"], found["fea.strength"]
+    report = strength.report or {}
+    assert report["status"] == "converged", report
+    assert report["eligibility"]["eligible"] is True, report["eligibility"]
+    peak = report["levels"][-1]["max_von_mises_mpa"]
+    assert abs(peak - KIRSCH_PEAK_MPA) / KIRSCH_PEAK_MPA < KIRSCH_TOLERANCE, (peak, KIRSCH_PEAK_MPA)
+    assert (strength.status.value, strength.reason) == ("pass", None)
+    assert strength.measured is not None
+    assert (strength.measured.quantity, strength.measured.unit.value) == ("safety_factor", "dimensionless")
+    assert strength.measured.value == pytest.approx(40.0 / peak)
+    assert stiffness.status.value == "pass"
 
 
 def test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed(tmp_path: Path) -> None:
