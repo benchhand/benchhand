@@ -17,10 +17,11 @@ The calling tool opens each reported file through spec 011's step interface (``T
 reports it as a tool input and hashes the bytes it hands out. ``open_inputs`` does that, reads each file to its end,
 and keeps the bytes with the file they came from: the host and the builder use them and open no path again. A
 settings or manifest file whose bytes differ from the discovery's is refused with ``infra.provider.manifest_changed``,
-and so is a settings or manifest path that had no file at discovery and has one now, or had one and has none
-(``presence_changed``; analyze.md), and a configured settings or manifest path that leads to another file now, such as
-a switched link (``target_changed``); a lock over ``MAX_INPUT_BYTES`` is refused unread past the cap. The lock's bytes are judged against its sha256 by the
-build (FR-076), which runs before any ``uv`` command.
+and so is one that is gone and a configured settings or manifest path that leads to another file now, such as a
+switched link (``target_changed``): the content and identity of each file discovery read. A file that appears at a
+path discovery found empty isn't one of its inputs: the server keeps what discovery found, and a restart picks the new
+file up (owner decision 2026-12-20, bead bhn-tiz66). A lock over ``MAX_INPUT_BYTES`` is refused unread past the cap.
+The lock's bytes are judged against its sha256 by the build (FR-076), which runs before any ``uv`` command.
 
 ``check_opened`` is the lease's gate: a lease is given only for opened bytes of the settings files and the
 provider's manifest that match the discovery's, and that the same call's report opened: the bytes are bound to that
@@ -32,7 +33,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import stat
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -266,53 +266,6 @@ def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:
             opened[file.real] = _open_one(report, file, _narrowest(files, file.real))
         kept.append(file)
     return OpenedInputs(opened, tuple(kept), report)
-
-
-def entry_present(path: Path) -> bool | None:
-    """Whether ``path`` has a directory entry, by ``lstat``: a dangling link is present. None when the system
-    won't say, such as a folder it refuses to search."""
-    try:
-        os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    except (OSError, ValueError):
-        return None
-    return True
-
-
-def file_present(path: Path) -> bool | None:
-    """Whether ``path`` leads to a regular file, by ``stat``, as ``is_file`` chooses a manifest: False when nothing
-    is there or what is there isn't a regular file, None when the system won't say, such as a folder it refuses to
-    search."""
-    try:
-        found = os.stat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    except (OSError, ValueError):
-        return None
-    return stat.S_ISREG(found.st_mode)
-
-
-Look = tuple[Path, bool, str, bool]
-"""A path discovery looked at: the path, whether it was present, what a failure calls it, and whether presence is
-``is_file`` (a candidate discovery selects by that predicate) rather than the entry's presence by ``lstat``."""
-
-
-def presence_changed(looked: Iterable[Look]) -> ProviderFailure | None:
-    """The refusal of a call when a settings or manifest path discovery looked at, given as a ``Look``, now has a
-    file where it had none, or has none where it had one: ``infra.provider.manifest_changed``. Presence is judged as
-    discovery judged it: a regular file by ``stat`` for a candidate it selects by ``is_file`` (``file_present``), else
-    the entry by ``lstat``, never a link's target. A path whose file or entry the system won't tell now is refused
-    too, since the call can't show it is unchanged (fail closed). None when nothing appeared or went."""
-    for path, present, subject, by_file in looked:
-        now = file_present(path) if by_file else entry_present(path)
-        if now != present:
-            why = "can't be checked" if now is None else "is gone" if present else "appeared"
-            return host_failure(
-                MANIFEST_CHANGED,
-                f"{subject} {why} since discovery looked for it, so the call is refused; restart to pick up the change",
-            )
-    return None
 
 
 def target_changed(links: Iterable[tuple[Path, Path, str]]) -> ProviderFailure | None:

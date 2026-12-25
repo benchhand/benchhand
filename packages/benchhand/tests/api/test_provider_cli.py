@@ -634,32 +634,6 @@ def test_body_a_settings_link_switched_to_another_file_after_discovery_is_refuse
     assert attempts == []
 
 
-def test_body_a_passed_over_candidate_whose_folder_cannot_be_searched_refuses_the_call_with_a_typed_finding(
-    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A built-in folder with no manifest is a candidate discovery passed over; once its folder can't be searched,
-    # the call can't show no manifest appeared there.
-    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
-    candidate = tmp_path / "builtin" / "empty"
-    candidate.mkdir()
-    host = where.host()
-    hosts.append(host)
-    host.discover()
-    attempts = spawns(monkeypatch)
-    candidate.chmod(0)
-    try:
-        result = run(where, host)
-    finally:
-        candidate.chmod(0o700)
-    assert result.status is EnvelopeStatus.error
-    assert finding_codes(result) == ["infra.provider.manifest_changed"]
-    assert "can't be checked" in result.findings[0].message
-    assert attempts == []
-
-
-# ------------------------------------------------------------------------------------------------ the out folder
-
-
 def test_body_a_cli_folder_that_is_a_link_out_of_the_cache_is_refused_before_the_provider_starts(
     tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
 ) -> None:
