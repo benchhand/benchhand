@@ -92,43 +92,33 @@ direction: right
     "forceN": "SolverVec3" { constraint: "req" }
   }
 }
-"aggregate__provider_protocol__DynamicsHoldInput": {
+"aggregate__provider_protocol__KernelSweepFit": {
   class: aggregate
-  label: "DynamicsHoldInput"
-  "provider_protocol__DynamicsHoldInput": {
+  label: "KernelSweepFit"
+  "provider_protocol__KernelSweepFit": {
     class: owned
-    label: "DynamicsHoldInput  «type»"
+    label: "KernelSweepFit  «type»"
     shape: sql_table
-    "case": "KernelSlug" { constraint: "req" }
-    "joints": "DynamicsJoint[1..5000]" { constraint: "req" }
-    "gravity_m_s2": "number[3]" { constraint: "req" }
-    "duration_s": "number" { constraint: "req" }
-    "payloads": "DynamicsPayload[0..64]" { constraint: "req" }
+    "id": "KernelLabel" { constraint: "req" }
+    "kind": "KernelSweepFitKind = fit|contact" { constraint: "req" }
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "a_region": "object"
+    "b_region": "object"
   }
-  "provider_protocol__DynamicsJoint": {
+  "provider_protocol__KernelSweepFit__a_region": {
     class: owned
-    label: "DynamicsJoint  «type»"
+    label: "KernelSweepFit.a_region  «type»"
     shape: sql_table
-    "joint": "KernelSlug" { constraint: "req" }
-    "type": "KernelSweepJointType = revolute|prismatic|fixed" { constraint: "req" }
-    "parent": "KernelInstancePath" { constraint: "req" }
-    "child": "KernelInstancePath" { constraint: "req" }
-    "axis": "number[3]" { constraint: "req" }
-    "origin": "number[3]" { constraint: "req" }
-    "nominal": "number" { constraint: "req" }
-    "range": "number[2]" { constraint: "req" }
-    "start": "number" { constraint: "req" }
-    "held": "boolean" { constraint: "req" }
-    "friction_nm": "number"
-    "damping": "number"
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
   }
-  "provider_protocol__DynamicsPayload": {
+  "provider_protocol__KernelSweepFit__b_region": {
     class: owned
-    label: "DynamicsPayload  «type»"
+    label: "KernelSweepFit.b_region  «type»"
     shape: sql_table
-    "occurrence": "KernelInstancePath" { constraint: "req" }
-    "mass_g": "number" { constraint: "req" }
-    "at": "number[3]" { constraint: "req" }
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
   }
 }
 "stub__provider_protocol__KernelIdentity": {
@@ -144,10 +134,12 @@ direction: right
 "stub__provider_protocol__SolverElasticMaterial": {
   class: stub
   label: "SolverElasticMaterial"
-  link: "./logparams.svg"
+  link: "./kernelsweeprun.svg"
 }
 
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."a_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__a_region": "a_region [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."b_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__b_region": "b_region [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
@@ -156,5 +148,3 @@ direction: right
 "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
 "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityCase"."loads" -> "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityLoad": "loads [1..64]" { class: composition }
 "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityInput"."cases" -> "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityCase": "cases [1..16]" { class: composition }
-"aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsHoldInput"."joints" -> "aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsJoint": "joints [1..5000]" { class: composition }
-"aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsHoldInput"."payloads" -> "aggregate__provider_protocol__DynamicsHoldInput"."provider_protocol__DynamicsPayload": "payloads [0..64]" { class: composition }

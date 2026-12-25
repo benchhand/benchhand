@@ -48,6 +48,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.16.0",
+      note: """
+        `provider/protocol.schema.json` 2.16.0 gives `DynamicsHoldInput` the optional `bodies`: every part occurrence of the built scene as a `DynamicsBody`, with its world placement at nominal, its mass in grams and its centre of mass in its own frame, from the kernel's `mass_props` (design-v8.8 M6.9b; bead `bhn-bn3w.9.25`). A dynamics provider can't run a case without the masses, and 2.15.0's input carried none, so a provider refuses a request without `bodies` with `invalid-params`; the schema keeps it optional so that the change is a minor one. Migration note: a 2.15.0 request still validates; the core sends `bodies` from this version on, and `dynamics-mujoco`, the first shipped provider of `dynamics/hold`, refuses a request without them.
+        """,
+    },
+    #{
       version: "2.15.0",
       note: """
         `provider/protocol.schema.json` 2.15.0 adds the `dynamics` hook kind and its one method, `dynamics/hold`, with `DynamicsHoldParams` and `DynamicsHoldResult`, and the bodies they carry (design-v8.8 M6.9a; O29 (c); bead `bhn-bn3w.9.24`): `DynamicsHoldInput`, one motion case of the record with every joint of the scene as a `DynamicsJoint` (a `KernelSweepJoint` with its `start`, whether the case holds it, and its `friction_nm` and `damping`; a held joint without `friction_nm` is refused), gravity in m/s^2, `duration_s` and the `payloads`; and `DynamicsHoldOutput`, one `DynamicsDrift` for each held joint, in degrees or mm. A new kind and a new hook are a minor change. Migration note: none, because the kind and the method are new and no shipped provider serves them yet.
@@ -224,7 +230,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.15.0")
+@extension("x-version", "2.16.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

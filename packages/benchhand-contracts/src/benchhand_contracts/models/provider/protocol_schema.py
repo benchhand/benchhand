@@ -2682,6 +2682,26 @@ class DynamicsHoldResult(RootModel[HookResultBase]):
     root: HookResultBase
 
 
+class DynamicsBody(ContractModel):
+    """
+    One part occurrence of the built scene: its world `placement` with every joint at `nominal`, a 4×4 row-major matrix in mm, and its mass in grams at `centre_mm`, in the occurrence's frame, as the kernel's `mass_props` gives them from the part's verified STEP and its material's density. A joint's `parent` and `child` each name one, and so does a payload's `occurrence`
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    occurrence: Annotated[
+        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    placement: Annotated[list[float], Field(max_length=16, min_length=16)]
+    mass_g: Annotated[float, Field(gt=0.0)]
+    centre_mm: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
 class DynamicsJoint(ContractModel):
     """
     One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint has `friction_nm`: the schema refuses one without it
@@ -3690,10 +3710,11 @@ class SolverSolveOutput(ContractModel):
 class DynamicsHoldInput(ContractModel):
     """
     What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record,
-    as the host reads it from the version's snapshot. The scene starts with each joint at its `start`, and every
-    joint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the provider measures how
-    far each held joint drifts from its start. The provider reads no project file. The host sends a case only when
-    every held joint has a friction figure, and it checks `input` against this definition before it sends it
+    as the host reads it from the version's snapshot, with the built scene's `bodies`. The scene starts with each joint at
+    its `start`, and every joint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the
+    provider measures how far each held joint drifts from its start. The provider reads no project file. The host sends
+    a case only when every held joint has a friction figure and every part occurrence has a mass, and it checks `input`
+    against this definition before it sends it
     """
 
     model_config = ConfigDict(
@@ -3714,6 +3735,10 @@ class DynamicsHoldInput(ContractModel):
     """
     duration_s: Annotated[float, Field(gt=0.0, le=3600.0)]
     payloads: Annotated[list[DynamicsPayload], Field(max_length=64)]
+    bodies: Annotated[list[DynamicsBody] | None, Field(max_length=5000, min_length=1)] = None
+    """
+    Every part occurrence of the built scene, with its mass (provider protocol 2.16.0, M6.9b). Optional in the schema only so that a 2.15.0 request still validates: the core always sends it, and a provider refuses a request without it, since it can't run a case without the masses
+    """
 
 
 class DynamicsHoldOutput(ContractModel):

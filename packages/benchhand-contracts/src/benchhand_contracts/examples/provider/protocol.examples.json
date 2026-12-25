@@ -15542,6 +15542,62 @@
                 20
               ]
             }
+          ],
+          "bodies": [
+            {
+              "occurrence": "fixed",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ],
+              "mass_g": 25,
+              "centre_mm": [
+                0,
+                0,
+                -2
+              ]
+            },
+            {
+              "occurrence": "moving",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ],
+              "mass_g": 12.5,
+              "centre_mm": [
+                0,
+                0,
+                10
+              ]
+            }
           ]
         }
       ],
@@ -15592,6 +15648,62 @@
                   0,
                   0,
                   20
+                ]
+              }
+            ],
+            "bodies": [
+              {
+                "occurrence": "fixed",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "mass_g": 25,
+                "centre_mm": [
+                  0,
+                  0,
+                  -2
+                ]
+              },
+              {
+                "occurrence": "moving",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "mass_g": 12.5,
+                "centre_mm": [
+                  0,
+                  0,
+                  10
                 ]
               }
             ]
@@ -15647,6 +15759,62 @@
                 ]
               }
             ],
+            "bodies": [
+              {
+                "occurrence": "fixed",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "mass_g": 25,
+                "centre_mm": [
+                  0,
+                  0,
+                  -2
+                ]
+              },
+              {
+                "occurrence": "moving",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "mass_g": 12.5,
+                "centre_mm": [
+                  0,
+                  0,
+                  10
+                ]
+              }
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -15699,6 +15867,192 @@
                   20
                 ]
               }
+            ],
+            "bodies": [
+              {
+                "occurrence": "fixed",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "mass_g": 25,
+                "centre_mm": [
+                  0,
+                  0,
+                  -2
+                ]
+              },
+              {
+                "occurrence": "moving",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "mass_g": 12.5,
+                "centre_mm": [
+                  0,
+                  0,
+                  10
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsBody",
+      "valid": [
+        {
+          "occurrence": "moving",
+          "placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "mass_g": 12.5,
+          "centre_mm": [
+            0,
+            0,
+            10
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/occurrence",
+          "instance": {
+            "placement": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "mass_g": 12.5,
+            "centre_mm": [
+              0,
+              0,
+              10
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "occurrence": "moving",
+            "placement": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "mass_g": 12.5,
+            "centre_mm": [
+              0,
+              0,
+              10
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/occurrence",
+          "instance": {
+            "occurrence": 12345,
+            "placement": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "mass_g": 12.5,
+            "centre_mm": [
+              0,
+              0,
+              10
             ]
           }
         }
