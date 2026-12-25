@@ -921,7 +921,8 @@ def test_a_decisions_folder_linked_away_after_the_install_opened_it_gets_nothing
     project: Project,
 ) -> None:
     """The install writes through the descriptor of the folder it checked, so a link put in its place after the
-    check doesn't redirect the new file, and the folder no longer at the path stops the plan at the new file."""
+    check doesn't redirect the new file, and the folder no longer at the path gets nothing: it is checked right
+    before the publication (PR #1243 review r1, P0)."""
     created = _three(project)
     child = Child(project.folder, _retitle_arguments(created), f"folder.opened({SHOULDER})")
     child.wait()
@@ -935,7 +936,7 @@ def test_a_decisions_folder_linked_away_after_the_install_opened_it_gets_nothing
     assert reply["status"] == "refused", reply
     assert [(each["code"], each["path"]) for each in reply["findings"]] == [("write.path_outside", SHOULDER)]
     assert list(sibling.iterdir()) == []
-    assert (project.folder / "decisions-aside" / "DR-003-pins-with-a-shoulder.md").is_file()
+    assert not (project.folder / "decisions-aside" / "DR-003-pins-with-a-shoulder.md").exists()
 
 
 # --- a killed create in a folder that moved before the next open [C-17, V7-15] ---------------------------------

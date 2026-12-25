@@ -14,12 +14,19 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| one-path-plan.reply (store/one-path-plan) | inheritance (the source is the parent) | DecisionReply | — |
+| one-path-plan.reply (store/one-path-plan) | inheritance (the source is the parent) | ExplorationReply | — |
 | PlanReply | composition via `recovered` | RecoveredSlot | 0..* |
 | PlanReply | composition via `decision` | DecisionReply | 0..1 |
+| PlanReply | composition via `exploration` | ExplorationReply | 0..1 |
 | result.reply | inheritance (the source is the parent) | PlanReply | — |
 | result.reply | inheritance (the source is the parent) | DecisionReply | — |
 | result.reply | inheritance (the source is the parent) | UndeterminedReply | — |
+| result.reply | inheritance (the source is the parent) | ExplorationReply | — |
+| result.reply | inheritance (the source is the parent) | UndeterminedExplorationReply | — |
 | result | composition via `reply` | result.reply | 1 |
+
+Types of other contracts, drawn as stubs: [`store/one-path-plan`](one-path-plan.md).
 
 ## Types
 
@@ -38,6 +45,19 @@ The reply of record.write_decision or record.approve_decision, as the tool retur
 | `sha256` | `string` | yes |  |
 | `decision_sha256` | `string` | yes |  |
 
+### `ExplorationReply`
+
+The reply of record.write_exploration (bead bhn-bn3w.9.28): the exploration's id, path, the file the call wrote, exploration.toml or the round file, round, that round's number, created for a new exploration or round, written, every file the call wrote, sorted, and sha256, the sha256 of path's bytes, the start of the next update of it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `exploration` | `ProjectExplorationId` | yes |  |
+| `path` | `ResultFilePath` | yes |  |
+| `round` | `integer` | no |  |
+| `created` | `boolean` | yes |  |
+| `written` | `ResultFilePath[1..26]` | yes |  |
+| `sha256` | `string` | yes |  |
+
 ### `RecoveredSlot`
 
 A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder
@@ -53,10 +73,10 @@ A slot the reply names as write.recovered: the project path it was displaced fro
 |---|---|---|---|
 | `format` | `const benchhand.result/1` | yes |  |
 | `op_id` | `string` | yes |  |
-| `kind` | `enum restore\|decision\|flow` | yes |  |
+| `kind` | `enum restore\|decision\|flow\|exploration` | yes |  |
 | `plan_id` | `string` | yes |  |
 | `at` | `ResultTimestamp` | yes |  |
-| `reply` | `PlanReply or DecisionReply or UndeterminedReply` | yes |  |
+| `reply` | `PlanReply or DecisionReply or UndeterminedReply or ExplorationReply or UndeterminedExplorationReply` | yes |  |
 
 ### `result.reply` «union»
 
@@ -74,6 +94,7 @@ The reply of a write plan that finished: the direction it finished in, to, the c
 | `recovered_omitted` | `integer` | yes |  |
 | `decision` | `DecisionReply` | no | A decision retitle's reply in the direction the plan finished: the decision as the plan left it, so a retry returns it without reading the commits. For a flow loop back, the proposed decision it added, on resume only |
 | `stage` | `FlowName` | no | A flow loop back's stage in the direction the plan finished: the stage it moved to on resume, the one it started from on abort. Absent for another plan, and for a benchhand.toml with no [flow] stage, which means the first stage |
+| `exploration` | `ExplorationReply` | no | A round that record.write_exploration wrote by this plan, as the plan installed it, on resume only |
 
 ### `UndeterminedReply`
 
@@ -83,5 +104,16 @@ A decision write that a kill interrupted as it linked the new file to path, on a
 |---|---|---|---|
 | `outcome` | `const undetermined` | yes |  |
 | `decision` | `ProjectDecisionId` | yes |  |
+| `path` | `ResultFilePath` | yes |  |
+| `kept` | `ResultFilePath[]` | yes |  |
+
+### `UndeterminedExplorationReply`
+
+An exploration write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: exploration is the exploration it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes. A retry of its op_id is refused, never run again
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `outcome` | `const undetermined` | yes |  |
+| `exploration` | `ProjectExplorationId` | yes |  |
 | `path` | `ResultFilePath` | yes |  |
 | `kept` | `ResultFilePath[]` | yes |  |

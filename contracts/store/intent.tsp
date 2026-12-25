@@ -16,6 +16,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `store/intent.schema.json` 0.2.0 is additive (bead `bhn-bn3w.9.28`, M6.10b): `kind` also takes `exploration.round`, the write plan of `record.write_exploration` that adds a round and sets the fates of the previous round's open concepts, or updates the latest round, with the sketches it imports. Every 0.1.0 intent stays valid, and at 0.x the minor version goes up. Migration note: none, because a 0.1.0 intent stays valid.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `store/intent.schema.json` (version `0.1.0`) is provisional and new. Its root, `IntentRecord`, is `intent.json` in the commit that `<W>/intent` names while a multi-file write plan runs, a commit whose parents are the plan's `from` and `to` (design-v8.7 §§3, 5 Write plans; bead `bhn-gp6tx.2`). It holds `format` (`benchhand.intent/1`, the format dispatch key [C-40]), `kind`, `op_id`, `plan_id`, `project_path`, `from`, `to`, `git_head` and `plan`, each path once with its `expect` and `target` blob or `absent` and the mode each side installs. Migration note: none, because the contract is new.
@@ -25,10 +31,10 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.Intent;
 
-/** Provisional: a running write plan, intent.json of the commit that <W>/intent names (design-v8.7 §5 Write plans). kind names the operation: a restore, a decision retitle or a flow loop back. op_id is the caller's id of the call, which keys its result; plan_id names the plan's folder of slots, .benchhand/recovered/<plan_id>/. from and to are the commits the plan runs between: resume goes from each path's expect to its target, abort back. git_head is what git's HEAD named when the intent was created. plan lists each path once, in the order the plan runs them. The object is closed */
+/** Provisional: a running write plan, intent.json of the commit that <W>/intent names (design-v8.7 §5 Write plans). kind names the operation: a restore, a decision retitle, a flow loop back or an exploration round. op_id is the caller's id of the call, which keys its result; plan_id names the plan's folder of slots, .benchhand/recovered/<plan_id>/. from and to are the commits the plan runs between: resume goes from each path's expect to its target, abort back. git_head is what git's HEAD named when the intent was created. plan lists each path once, in the order the plan runs them. The object is closed */
 @summary("IntentRecord")
 @id("https://benchhand.dev/contracts/store/intent.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model IntentRecord {
   format: "benchhand.intent/1";
@@ -47,11 +53,12 @@ model IntentRecord {
   plan: PlanPath[];
 }
 
-/** The operation a write plan belongs to: restore, version.restore; decision.rename, a decision retitle; flow.loop_back, a loop back that adds a decision and moves the stage */
+/** The operation a write plan belongs to: restore, version.restore; decision.rename, a decision retitle; flow.loop_back, a loop back that adds a decision and moves the stage; exploration.round, a round that record.write_exploration adds or updates with the files beside it */
 union PlanKind {
   "restore",
   "decision.rename",
   "flow.loop_back",
+  "exploration.round",
 }
 
 /** A folder's path relative to the worktree root, with / separators: not absolute, normalised, and no control character, as store/location's WorktreeRelativePath */

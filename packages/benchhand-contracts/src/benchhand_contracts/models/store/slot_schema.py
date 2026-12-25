@@ -23,6 +23,7 @@ class SlotPlanKind(Enum):
     restore = "restore"
     decision_rename = "decision.rename"
     flow_loop_back = "flow.loop_back"
+    exploration_round = "exploration.round"
     save = "save"
 
 

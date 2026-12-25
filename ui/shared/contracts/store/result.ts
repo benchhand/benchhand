@@ -16,10 +16,10 @@ export type ResultFilePath = string;
 export interface ResultRecord {
   format: "benchhand.result/1";
   op_id: string;
-  kind: "restore" | "decision" | "flow";
+  kind: "restore" | "decision" | "flow" | "exploration";
   plan_id: string;
   at: ResultTimestamp;
-  reply: PlanReply | DecisionReply1 | UndeterminedReply;
+  reply: PlanReply | DecisionReply1 | UndeterminedReply | ExplorationReply1 | UndeterminedExplorationReply;
 }
 /**
  * The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply, or the decision a flow loop back added; stage is a flow loop back's stage once it finished
@@ -34,6 +34,7 @@ export interface PlanReply {
    * A flow loop back's stage in the direction the plan finished: the stage it moved to on resume, the one it started from on abort. Absent for another plan, and for a benchhand.toml with no [flow] stage, which means the first stage
    */
   stage?: string;
+  exploration?: ExplorationReply;
 }
 /**
  * A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder
@@ -63,6 +64,24 @@ export interface DecisionReply {
   rewritten: ResultFilePath[];
   sha256: string;
   decision_sha256: string;
+}
+/**
+ * A round that record.write_exploration wrote by this plan, as the plan installed it, on resume only
+ */
+export interface ExplorationReply {
+  /**
+   * An exploration id, EX- and three digits
+   */
+  exploration: string;
+  path: ResultFilePath;
+  round?: number;
+  created: boolean;
+  /**
+   * @minItems 1
+   * @maxItems 26
+   */
+  written: [ResultFilePath, ...ResultFilePath[]];
+  sha256: string;
 }
 /**
  * The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval
@@ -95,6 +114,36 @@ export interface UndeterminedReply {
    * A decision id, DR- and three digits
    */
   decision: string;
+  path: ResultFilePath;
+  kept: ResultFilePath[];
+}
+/**
+ * The reply of record.write_exploration (bead bhn-bn3w.9.28): the exploration's id, path, the file the call wrote, exploration.toml or the round file, round, that round's number, created for a new exploration or round, written, every file the call wrote, sorted, and sha256, the sha256 of path's bytes, the start of the next update of it
+ */
+export interface ExplorationReply1 {
+  /**
+   * An exploration id, EX- and three digits
+   */
+  exploration: string;
+  path: ResultFilePath;
+  round?: number;
+  created: boolean;
+  /**
+   * @minItems 1
+   * @maxItems 26
+   */
+  written: [ResultFilePath, ...ResultFilePath[]];
+  sha256: string;
+}
+/**
+ * An exploration write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: exploration is the exploration it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes. A retry of its op_id is refused, never run again
+ */
+export interface UndeterminedExplorationReply {
+  outcome: "undetermined";
+  /**
+   * An exploration id, EX- and three digits
+   */
+  exploration: string;
   path: ResultFilePath;
   kept: ResultFilePath[];
 }

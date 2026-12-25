@@ -90,7 +90,7 @@ def decision_site(root: Path | None, session: ProjectSession | None = None) -> D
 def answer(written: Written, tool: str, again: str = _AGAIN) -> Envelope:
     """The envelope of a decision write: ``ok`` with the reply, else ``refused`` or ``error``."""
     if written.reply is not None:
-        payload = written.reply.model_dump(mode="json")
+        payload = written.reply.model_dump(mode="json", exclude_none=True)
         return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=written.findings))
     return _failed(written.findings, tool, again)
 

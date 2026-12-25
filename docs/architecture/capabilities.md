@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 126 (71 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built, 12 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 127 (72 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built, 12 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -90,7 +90,7 @@ MCP tools: 126 (71 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built,
 | [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 0 |
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 2 |
 | [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 0 | 1 |
-| [record-ops](#record-ops) | Typed record operations | mcp-surface | `containers.md:recordOps` | planned | baseline | `packages/benchhand`, `packages/benchhand-core` | 8 | 0 |
+| [record-ops](#record-ops) | Typed record operations | mcp-surface | `containers.md:recordOps` | planned | baseline | `packages/benchhand`, `packages/benchhand-core` | 9 | 0 |
 | [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 6 | 0 |
 | [interaction-chat-fallbacks](#interaction-chat-fallbacks) | Interaction layer, chat baseline | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand` | 0 | 0 |
 | [gate-packet](#gate-packet) | Gate packet | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
@@ -608,6 +608,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `record.set_route` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
 | `record.validate` | [record-validate](#record-validate) | read | `validation/tools.schema.json#/$defs/RecordValidateInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | sync | none | P3 | planned | contract: `contracts/validation/tools.tsp#recordValidateTool` | `validate.py` |
 | `record.write_decision` | [record-ops](#record-ops) | write | `record/write-decision.schema.json` | `record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload` | sync | none | P3 | planned | contract: `contracts/record/write-decision.tsp#recordWriteDecisionTool` | – |
+| `record.write_exploration` | [record-ops](#record-ops) | write | `record/write-exploration.schema.json` | `record/write-exploration.schema.json#/$defs/RecordWriteExplorationPayload` | sync | none | P3 | planned | contract: `contracts/record/write-exploration.tsp#recordWriteExplorationTool` | – |
 | `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
 | `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
@@ -1764,7 +1765,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P3, planned, baseline
 - Owner: `packages/benchhand`, `packages/benchhand-core`
 - Contracts: `record/requirements.schema.json`, `record/interfaces.schema.json`, `record/part.schema.json`, `record/bom-row.schema.json`, `record/manufacturing-evidence.schema.json`
-- MCP tools: `record.add_requirement`, `record.add_interface`, `record.add_part`, `record.set_route`, `record.add_evidence`, `record.add_bom_row`, `record.write_decision`, `record.approve_decision`
+- MCP tools: `record.add_requirement`, `record.add_interface`, `record.add_part`, `record.set_route`, `record.add_evidence`, `record.add_bom_row`, `record.write_decision`, `record.approve_decision`, `record.write_exploration`
 - CLI: –
 - Depends on: [record-store](#record-store), [mcp-server](#mcp-server)
 - ADRs: ADR-0007, ADR-0017, ADR-0018

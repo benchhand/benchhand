@@ -4,7 +4,7 @@
   "title": "ResultRecord",
   "description": "Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -27,7 +27,8 @@
       "enum": [
         "restore",
         "decision",
-        "flow"
+        "flow",
+        "exploration"
       ]
     },
     "plan_id": {
@@ -47,6 +48,12 @@
         },
         {
           "$ref": "#/$defs/UndeterminedReply"
+        },
+        {
+          "$ref": "#/$defs/ExplorationReply"
+        },
+        {
+          "$ref": "#/$defs/UndeterminedExplorationReply"
         }
       ]
     }
@@ -166,6 +173,10 @@
         "stage": {
           "description": "A flow loop back's stage in the direction the plan finished: the stage it moved to on resume, the one it started from on abort. Absent for another plan, and for a benchhand.toml with no [flow] stage, which means the first stage",
           "$ref": "../project/flow.schema.json#/$defs/FlowName"
+        },
+        "exploration": {
+          "description": "A round that record.write_exploration wrote by this plan, as the plan installed it, on resume only",
+          "$ref": "#/$defs/ExplorationReply"
         }
       }
     },
@@ -213,6 +224,74 @@
         "decision_sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "ExplorationReply": {
+      "description": "The reply of record.write_exploration (bead bhn-bn3w.9.28): the exploration's id, path, the file the call wrote, exploration.toml or the round file, round, that round's number, created for a new exploration or round, written, every file the call wrote, sorted, and sha256, the sha256 of path's bytes, the start of the next update of it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "exploration",
+        "path",
+        "created",
+        "written",
+        "sha256"
+      ],
+      "properties": {
+        "exploration": {
+          "$ref": "../project/exploration.schema.json#/$defs/ProjectExplorationId"
+        },
+        "path": {
+          "$ref": "#/$defs/ResultFilePath"
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "written": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 26,
+          "items": {
+            "$ref": "#/$defs/ResultFilePath"
+          }
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "UndeterminedExplorationReply": {
+      "description": "An exploration write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: exploration is the exploration it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes. A retry of its op_id is refused, never run again",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "exploration",
+        "path",
+        "kept"
+      ],
+      "properties": {
+        "outcome": {
+          "const": "undetermined"
+        },
+        "exploration": {
+          "$ref": "../project/exploration.schema.json#/$defs/ProjectExplorationId"
+        },
+        "path": {
+          "$ref": "#/$defs/ResultFilePath"
+        },
+        "kept": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultFilePath"
+          }
         }
       }
     },

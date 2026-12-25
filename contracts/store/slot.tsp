@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `store/slot.schema.json` version `0.4.0` is additive (bead `bhn-bn3w.9.28`, M6.10b): `plan_kind` also takes `exploration.round`, the write plan of `record.write_exploration` that adds or updates a round with the files it touches beside it. Every 0.3.0 record stays valid. Migration note: none, because a 0.3.0 record stays valid.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `store/slot.schema.json` version `0.3.0` is additive (bead `bhn-gp6tx.10`): `plan_kind` also takes `save`, a named save's worktree plan for `.gitignore` and `.benchhand/version/**`, which its pending-save record holds and §12 step 4 runs in the resume direction (design-v8.7 §§5, 12). Migration note: none, because a reader of `0.2.0` records reads them unchanged.
@@ -36,7 +42,7 @@ namespace Store.Slot;
 /** Provisional: the record of one slot, written before the rename that fills it. path is the displaced file's path relative to the project folder; plan_kind and direction name the plan and the way it ran: single for a one-path write, which only resumes, or the operation of a multi-file write plan, whose abort displaces too; start is the sha256 the plan expected at the path, and start_mode the permission bits the start file had; start_held_by is the commit that holds start at the path, D for a plan's resume and T for its abort, or none when no commit does, as for a one-path write; at is when the record was written, in UTC to the second. A record with no slot folder names only benchhand's own file, from a kill before the rename. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans) */
 @summary("SlotRecord")
 @id("https://benchhand.dev/contracts/store/slot.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model SlotRecord {
   format: "benchhand.slot/1";
@@ -59,6 +65,7 @@ union SlotPlanKind {
   "restore",
   "decision.rename",
   "flow.loop_back",
+  "exploration.round",
   "save",
 }
 

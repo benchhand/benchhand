@@ -849,6 +849,22 @@ tools:
     note: 'Records the users approval of a decision, accepted or rejected, with
       by, channel and quote, bound to the digest of its content (design-v8.7 §5
       Decisions, step 6; O18; bead bhn-gp6tx.13).'
+  - name: record.write_exploration
+    capability: record-ops
+    access: write
+    input: record/write-exploration.schema.json
+    output: record/write-exploration.schema.json#/$defs/RecordWriteExplorationPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/record/write-exploration.tsp#recordWriteExplorationTool
+    note: 'Creates an exploration, adds a round with the fates of the previous
+      rounds open concepts and updates the latest round in
+      explorations/EX-nnn-<slug>/, through the one-path write and a write plan,
+      with sketch imports and a retry by op_id (bead bhn-bn3w.9.28, M6.10b).'
   - name: evidence.assess
     capability: evidence-assessment
     access: read

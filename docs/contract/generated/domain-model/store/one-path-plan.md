@@ -14,7 +14,9 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| one-path-plan | association via `reply` | DecisionReply (store/result) | 0..1 |
+| one-path-plan.reply | inheritance (the source is the parent) | DecisionReply (store/result) | — |
+| one-path-plan.reply | inheritance (the source is the parent) | ExplorationReply (store/result) | — |
+| one-path-plan | composition via `reply` | one-path-plan.reply | 0..1 |
 
 Types of other contracts, drawn as stubs: [`store/result`](result.md).
 
@@ -33,4 +35,8 @@ Types of other contracts, drawn as stubs: [`store/result`](result.md).
 | `allocated` | `string` | no |  |
 | `limit` | `ReadLimit` | no |  |
 | `existing` | `boolean` | no |  |
-| `reply` | `DecisionReply` | no | A decision write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17] |
+| `reply` | `DecisionReply or ExplorationReply` | no | A decision or exploration write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17] |
+
+### `one-path-plan.reply` «union»
+
+No fields of its own.

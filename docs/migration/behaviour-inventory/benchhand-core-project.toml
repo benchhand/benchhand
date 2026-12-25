@@ -25,3 +25,13 @@ path = "packages/benchhand-core/tests/project/test_decision_races.py"
 disposition = "keep"
 bead = "M2.12"
 reason = "decision writes racing an editor at the one-path write's fault points, a decisions/ linked outside the project, a retitle's B1 before its intent, and its retry after another draft and git gc (INV-1, C-17, ADR-0026)"
+
+[[module]]
+path = "packages/benchhand-core/tests/project/test_exploration_write.py"
+disposition = "keep"
+reason = "record.write_exploration through the chain (bhn-bn3w.9.28, M6.10b): create, add_round with fates, update_round, sketch imports and their names, the save's exploration checks before the write, round history rechecked at the install, strict UTF-8, folders moved or linked during a write (C-17, ADR-0026)"
+
+[[module]]
+path = "packages/benchhand-core/tests/project/test_exploration_write_kills.py"
+disposition = "keep"
+reason = "record.write_exploration killed at its pause points in a real process (bhn-bn3w.9.28, M6.10b): a create's number kept for its retry, a round plan finished by resume or abort, an abort that keeps a file the plan never published, and a moved round never recreated (C-17)"

@@ -37,6 +37,7 @@ import stat
 import sys
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from pathlib import Path
 
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
@@ -239,27 +240,42 @@ def write_new(
     return kept
 
 
+@dataclass(frozen=True)
+class NewFileHooks:
+    """What :func:`write_new_at` runs around a publication: ``keep`` makes the second name a link install keeps,
+    where there is no no-replace rename, and ``before`` gets the synced temporary file's name right before the
+    file is published, such as to link a witness of the file the write publishes."""
+
+    keep: Callable[[], Path] | None = None
+    before: Callable[[str], None] | None = None
+
+
 def write_new_at(
     folder_fd: int,
     path: Path,
     data: bytes,
     *,
     mode: int | None = None,
-    keep: Callable[[], Path] | None = None,
+    hooks: NewFileHooks | None = None,
 ) -> Path | None:
     """`write_new` of `path` through the open folder `folder_fd`, which holds it: the temporary file, its move to
     the name and the folder's sync all go through the descriptor, so a folder of the path swapped for a link after
-    the caller opened it sends nothing elsewhere. Where there is no no-replace rename, the second name is `keep`'s,
-    or `.<name>.<hex>.kept` in the same folder, returned beside `path`."""
+    the caller opened it sends nothing elsewhere. Where there is no no-replace rename, the second name is the
+    `hooks`' `keep`'s, or `.<name>.<hex>.kept` in the same folder, returned beside `path`. The `hooks`' `before`
+    runs with the temporary file's name in `folder_fd` once it is synced and before it is published; when it
+    raises, the temporary file is removed and nothing is published."""
     folder, name = path.parent, path.name
+    hooks = hooks or NewFileHooks()
     temporary = f".{name}.{secrets.token_hex(8)}.tmp"
     _synced_temporary_at(folder_fd, temporary, data, mode)
     try:
+        if hooks.before is not None:
+            hooks.before(temporary)
         published = rename_new_at(folder_fd, temporary, folder_fd, name)
     except BaseException:
         _unlink_at(folder_fd, temporary)  # never published: benchhand's own name, and the file's only one
         raise
-    kept = None if published else _link_keeping_at(folder_fd, folder, temporary, name, keep)
+    kept = None if published else _link_keeping_at(folder_fd, folder, temporary, name, hooks.keep)
     try:
         _sync(folder_fd)
     except OSError as error:

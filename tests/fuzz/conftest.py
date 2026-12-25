@@ -13,7 +13,8 @@ It also gives the targets their round folder, the run's seed, the debug-entry wo
 project: the reference lamp-arm record converted to the current layout, as the record tests convert it, in a git
 repository with one commit, which ``recheck.verify`` reads. F8 gets a stampable seed, the record tests' sealed
 project, and F9 and F10 the place of their job-service hosts, with ``jobs-start`` on. A tool schema that ``hypothesis-jsonschema`` can't
-resolve gets ``fallback_strategy``, built from the same schema (research R1)."""
+resolve gets ``fallback_strategy``, built from the same schema (research R1); one it filters too much on gets a
+strategy built by construction, as ``write_exploration_arguments`` is."""
 
 from __future__ import annotations
 
@@ -106,6 +107,131 @@ def fallback_strategy(schema: Mapping[str, Any]) -> st.SearchStrategy[Any] | Non
     """The strategy of a tool schema ``hypothesis-jsonschema`` can't resolve: the schema's own examples (research
     R1)."""
     return schema_examples(schema)
+
+
+_LOWER = "abcdefghijklmnopqrstuvwxyz"
+_NAME_TAIL = _LOWER + "0123456789_-"
+
+
+def _text(max_size: int) -> st.SearchStrategy[str]:
+    """Text the schema's non-blank pattern accepts, by construction: a letter first, then letters, digits,
+    punctuation, symbols and spaces. The tail has no newline, so one text fits a one-line member too."""
+    tail = st.text(
+        alphabet=st.one_of(st.characters(categories=("L", "N", "P", "S")), st.just(" ")),
+        max_size=max_size - 1,
+    )
+    return st.builds(lambda head, rest: head + rest, st.sampled_from(_LOWER), tail)
+
+
+def _entity_id() -> st.SearchStrategy[str]:
+    return st.builds(
+        lambda head, rest: head + rest, st.sampled_from(_LOWER), st.text(alphabet=_NAME_TAIL, max_size=20)
+    )
+
+
+def _numbered(prefix: str) -> st.SearchStrategy[str]:
+    return st.integers(0, 999).map(lambda number: f"{prefix}-{number:03d}")
+
+
+def _with_status_rules(
+    optional: dict[str, st.SearchStrategy[Any]], statuses: list[str], reason: st.SearchStrategy[str]
+) -> st.SearchStrategy[dict[str, Any]]:
+    """A concept or a fate as the schema's status rules have it: dropped gives a reason, merged an ``into`` and a
+    reason, and no other status an ``into``. Each rule is its own branch, so nothing is filtered out."""
+    plain = [status for status in statuses if status not in ("dropped", "merged")]
+    return st.one_of(
+        st.fixed_dictionaries({"status": st.just("dropped"), "reason": reason}, optional=optional),
+        st.fixed_dictionaries(
+            {"status": st.just("merged"), "reason": reason, "into": _entity_id()}, optional=optional
+        ),
+        st.fixed_dictionaries({"status": st.sampled_from(plain)}, optional={**optional, "reason": reason}),
+    )
+
+
+def _concept() -> st.SearchStrategy[dict[str, Any]]:
+    sketch = st.builds(
+        lambda name, extension: f"sketches/{name}.{extension}",
+        st.text(alphabet=_LOWER + "0123456789", min_size=1, max_size=12),
+        st.sampled_from(["png", "jpg", "jpeg", "webp"]),
+    )
+    scores = st.dictionaries(_entity_id(), st.integers(0, 10), max_size=12)
+    optional = {
+        "summary": _text(1000),
+        "sketch": sketch,
+        "from": st.lists(_entity_id(), unique=True, max_size=12),
+        "scores": scores,
+    }
+    statuses = ["open", "carried", "dropped", "merged", "chosen"]
+    return st.builds(
+        lambda concept, ident, label: {"id": ident, "label": label, **concept},
+        _with_status_rules(optional, statuses, _text(500)),
+        _entity_id(),
+        _text(60),
+    )
+
+
+def _fate() -> st.SearchStrategy[dict[str, Any]]:
+    return st.builds(
+        lambda fate, ident: {"id": ident, **fate},
+        _with_status_rules({}, ["carried", "dropped", "merged", "chosen"], _text(500)),
+        _entity_id(),
+    )
+
+
+def _criterion() -> st.SearchStrategy[dict[str, Any]]:
+    return st.fixed_dictionaries(
+        {"id": _entity_id(), "label": _text(120), "weight": st.integers(1, 100)},
+        optional={"requirement": _numbered("REQ")},
+    )
+
+
+def _round() -> st.SearchStrategy[dict[str, Any]]:
+    return st.fixed_dictionaries(
+        {"title": _text(120), "concepts": st.lists(_concept(), min_size=1, max_size=12)},
+        optional={
+            "stage": _entity_id(),
+            "decision": _numbered("DR"),
+            "summary": _text(2000),
+            "criteria": st.lists(_criterion(), max_size=12),
+        },
+    )
+
+
+def _sketch() -> st.SearchStrategy[dict[str, Any]]:
+    segment = st.text(alphabet=_NAME_TAIL, min_size=1, max_size=12)
+    path = st.lists(segment, min_size=1, max_size=4).map("/".join)
+    return st.fixed_dictionaries({"concept": _entity_id(), "from": path})
+
+
+def write_exploration_arguments() -> st.SearchStrategy[dict[str, Any]]:
+    """The valid arguments of ``record.write_exploration``, built by construction, one branch per action. The
+    schema's ``allOf`` of ``if``/``then`` rules, which each action's member set hangs on, makes
+    ``hypothesis-jsonschema`` draw a whole call and keep it only if the rules hold, and the health check
+    ``filter_too_much`` fails the cell. Each branch here gives the members its action needs and takes only those
+    it takes."""
+    op_id = st.from_regex(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", fullmatch=True)
+    exploration = _numbered("EX")
+    sketches = st.lists(_sketch(), max_size=12)
+    create = st.fixed_dictionaries(
+        {"op_id": op_id, "action": st.just("create"), "title": _text(120)},
+        optional={"question": _text(1000), "scale": st.integers(2, 10)},
+    )
+    add_round = st.fixed_dictionaries(
+        {"op_id": op_id, "action": st.just("add_round"), "exploration": exploration, "round": _round()},
+        optional={"fates": st.lists(_fate(), max_size=12), "sketches": sketches},
+    )
+    update_round = st.fixed_dictionaries(
+        {
+            "op_id": op_id,
+            "action": st.just("update_round"),
+            "exploration": exploration,
+            "round": _round(),
+            "number": st.integers(1, 99),
+            "sha256": st.from_regex(r"[0-9a-f]{64}", fullmatch=True),
+        },
+        optional={"sketches": sketches},
+    )
+    return st.one_of(create, add_round, update_round)
 
 
 def _core_support(name: str) -> Any:
