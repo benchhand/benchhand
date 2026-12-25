@@ -176,6 +176,7 @@ markers = [
   "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
   "verapdf: the release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1; needs the install that VERAPDF_HOME names, fails without it; `task verapdf`, from release-candidate.yml",
   "agent: an agent-driven eval task (spec 017); never in CI",
+  "eval_smoke: the candidate's eval smoke (spec 017): the simple suite and the corpus replay; the release gate runs `pytest -m eval_smoke`, and `task eval-smoke` runs it on the wheels about to be published",
   "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
   "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (test_provider_environments.py)",
 ]
@@ -330,6 +331,12 @@ ignore_decorators = [
 ignore_names = [
   "pytestmark",                    # read by pytest: a test module's marks (tests/fuzz)
   "pytest_configure",              # a pytest hook (tests/fuzz/conftest.py)
+  "pytest_collection_finish",      # a pytest hook (tools/eval/release_eval/round_plugin.py)
+  "pytest_runtest_logreport",      # a pytest hook (tools/eval/release_eval/round_plugin.py)
+  "pytest_collectreport",          # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
+  "pytest_addoption",              # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
+  "pytest_sessionfinish",          # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
+  "pytest_terminal_summary",       # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
   "pytest_collection_modifyitems", # a pytest hook (tools/pytest_env/benchhand_pytest_env.py, packages/benchhand-core/tests/conftest.py)
   "model_config",                  # read by pydantic
   "__getattr__",                   # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python

@@ -40,7 +40,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Protocol, TypeIs
+from typing import Any, Protocol
 from urllib.parse import urldefrag, urljoin
 
 import tomlkit
@@ -50,6 +50,7 @@ from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES
 from benchhand_core.cel.profile import DECLARATION_SUFFIX, read_scope_declaration
 from hypothesis import strategies as st
 from tomlkit.exceptions import TOMLKitError
+from typing_extensions import TypeIs
 
 from release_eval.boundary import FINDING_ID, ProjectCopies, call_bounded, record_changed, worst
 from release_eval.budget import NO_TIME_LEFT, Cap, dispatch_within

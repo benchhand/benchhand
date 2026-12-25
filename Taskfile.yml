@@ -1120,11 +1120,40 @@ tasks:
   # candidate's `benchhand mcp` as its only tools and only its own credential. The runs, their ordered logs and raw
   # output go to the round's agents/ folder, with results.jsonl and the finding drafts. `--host-check` starts each host
   # headless and prints the tools it lists and whether a resumed reply reached it (research R12). `--benchhand` names
-  # the candidate's executable; default the one on PATH.
+  # the candidate's executable, default the one on PATH; a run on a manifest refuses any executable but the one the
+  # manifest names, and an agents/ folder that already holds runs.
   eval-agents:
     desc: Run the agent suite (spec 017 US4) on a round; its arguments after `--`.
     cmds:
       - PYTHONPATH=tools/eval uv run python -m release_eval agents {{.CLI_ARGS}}
+
+  # A round of a candidate (spec 017, How a round runs): `fnox exec -- task eval-round -- rc/v0.3.0-rc.N`. It checks the
+  # tag out as a worktree in a scratch directory, installs the prerelease's verified wheels, writes the manifest with the
+  # plan the cut froze in the tag's tree (the release scope under `## Scope` of docs/phases/rcN-eval-fuzz.md, and the
+  # cases and cell budgets of docs/phases/rcN-eval-fuzz.plan.json) and the prerequisite check, runs the simple suite,
+  # the fuzz targets at the `round` profile and the agent suite, each within the 24-hour deadline, then removes the
+  # worktree and the scratch directory. Its results stay in .git/agent-scratch/eval/rcN/. `--harness REV` runs a later
+  # harness commit.
+  eval-round:
+    desc: 'Run a candidate''s round (spec 017): `task eval-round -- rc/vX.Y.Z-rc.N`.'
+    cmds:
+      - PYTHONPATH=tools/eval:tools/release:tools/catalogue uv run python -m release_eval round {{.CLI_ARGS}}
+
+  # The round's report: rejects every result with another manifest digest or from an earlier candidate, reconciles the
+  # rest with the manifest's frozen plan and the lead's triage.json, writes report.md and findings.json into the round
+  # folder, and exits 0 only on a clean verdict. It never writes triage.json.
+  eval-report:
+    desc: 'Write a round''s report and finding drafts: `task eval-report -- .git/agent-scratch/eval/rcN`.'
+    cmds:
+      - PYTHONPATH=tools/eval:tools/release:tools/catalogue uv run python -m release_eval report {{.CLI_ARGS}}
+
+  # The candidate's smoke acceptance (`pytest -m eval_smoke`: the simple suite and the corpus replay) on the wheels of a
+  # folder, installed outside the checkout: `BENCHHAND_RC_DIST=dist task eval-smoke`. release-candidate.yml's `smoke`
+  # job runs it on the wheels it is about to publish.
+  eval-smoke:
+    desc: 'The eval smoke selection on the wheels of BENCHHAND_RC_DIST: `BENCHHAND_RC_DIST=dist task eval-smoke`.'
+    cmds:
+      - PYTHONPATH=tools/eval:tools/release:tools/catalogue uv run python -m release_eval smoke "${BENCHHAND_RC_DIST:?name the wheel folder in BENCHHAND_RC_DIST}"
 
   # Install the pi packages that .pi/settings.json lists into this checkout's .pi/npm, which git ignores and so a fresh
   # worktree lacks. Without it the packages' agents (ui-ux-specialist, design-critic and so on) don't resolve there.

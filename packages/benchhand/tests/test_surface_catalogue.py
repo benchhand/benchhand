@@ -9,10 +9,13 @@ app (``api/test_server_tools.py``, ``test_cli_wide.py``), so a new one gets case
 
 from __future__ import annotations
 
+import pytest
 from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.cli import CATALOGUE_FILE, REPO_ROOT
 from test_cli_wide import LEAVES
 from test_server_stdio import v8_view
+
+pytestmark = pytest.mark.eval_smoke
 
 
 def _command(name: str) -> str:

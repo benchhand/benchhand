@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """``python -m release_eval agents <manifest>``: run the agent suite on a round's manifest; ``agents
---host-check``: check each host before the cut (spec 017 R12, FR-026)."""
+--host-check``: check each host before the cut (spec 017 R12, FR-026); ``round <tag>``: install a candidate and run
+the fuzz targets and the agent suite on it; ``report <round-dir>``: write the round's report and finding drafts."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -23,7 +25,53 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="release_eval", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     _add_agents(commands)
-    return run_agents(parser.parse_args(argv))
+    _add_round(commands)
+    arguments = parser.parse_args(argv)
+    if arguments.command == "smoke":
+        from release_eval.smoke import run_smoke
+
+        return run_smoke(arguments.dist.resolve())
+    if arguments.command == "round":
+        return run_round_command(arguments)
+    if arguments.command == "report":
+        return run_report_command(arguments)
+    return run_agents(arguments)
+
+
+def _add_round(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    round_ = commands.add_parser("round", help="install a candidate and run its round (steps 1 to 6 and 8)")
+    round_.add_argument("tag", help="the candidate tag, rc/vX.Y.Z-rc.N")
+    round_.add_argument("--harness", help="a later harness commit to run instead of the tag's own (R4)")
+    smoke = commands.add_parser("smoke", help="run the eval_smoke selection on a folder of release wheels")
+    smoke.add_argument("dist", type=Path, help="the folder of wheels, BENCHHAND_RC_DIST")
+    report = commands.add_parser("report", help="write a round's report.md and findings.json (step 7)")
+    report.add_argument("round_dir", type=Path, help="the round's folder under .git/agent-scratch/eval/")
+
+
+def run_round_command(arguments: argparse.Namespace) -> int:
+    """The ``round`` command: 0 when every step ran to its end, else 1. The report comes from ``report``."""
+    from release_eval.round import run_round
+
+    states = run_round(arguments.tag, arguments.harness)
+    print(json.dumps(states, sort_keys=True))
+    return 0 if all(state == "complete" for state in states.values()) else 1
+
+
+def run_report_command(arguments: argparse.Namespace) -> int:
+    """The ``report`` command: 0 when the verdict is clean, 1 when it isn't, 2 when the round can't be reported.
+    Earlier rounds are the folders beside it."""
+    from release_eval.findings import FindingsError
+    from release_eval.report import ReportRefusedError, write_report
+    from release_eval.round import earlier_rounds
+
+    round_dir = arguments.round_dir.resolve()
+    try:
+        report = write_report(round_dir, earlier_rounds(round_dir.parent, round_dir.name))
+    except (ReportRefusedError, FindingsError, FileNotFoundError) as error:
+        print(f"eval-report: {error}", file=sys.stderr)
+        return 2
+    print(f"{report.manifest['round']}: {report.verdict.state}")
+    return 0 if report.verdict.clean else 1
 
 
 def _add_agents(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -78,14 +126,39 @@ def _host_check(profiles: list[HostProfile], benchhand: Path) -> int:
     return 0 if all(check.benchhand_only and check.resume == "delivered" for check in checks) else 1
 
 
+def candidate_problem(manifest: Path, benchhand: Path) -> str | None:
+    """Why ``benchhand`` isn't the candidate executable the round's ``manifest`` names, or None when it is. The
+    round names the one it installed, so a run on another one is refused before it writes anything a report could
+    credit to the candidate (FR-004)."""
+    try:
+        named = json.loads(manifest.read_text(encoding="utf-8")).get("benchhand")
+    except (OSError, ValueError, AttributeError) as error:
+        return f"{manifest} can't be read: {error}"
+    if not isinstance(named, str) or not named:
+        return f"{manifest} names no candidate benchhand; run the agent suite through eval-round"
+    if Path(named).resolve() != benchhand:
+        return f"{benchhand} isn't the candidate's benchhand, {named}, that {manifest} names"
+    return None
+
+
 def _run_suite(
     arguments: argparse.Namespace, profiles: list[HostProfile], benchhand: Path, manifest: Path
 ) -> int:
+    """The suite on ``manifest``: 0 when every task passed, 1 when one didn't, 2 when it can't run, on another
+    executable than the candidate's or into a folder that already holds runs: those runs never ran to their end."""
+    problem = candidate_problem(manifest, benchhand)
+    if problem is not None:
+        print(f"eval-agents: {problem}", file=sys.stderr)
+        return 2
     try:
         tasks = [task for task in load_tasks() if not arguments.tasks or task.id in arguments.tasks]
     except TaskError as error:
         print(f"eval-agents: {error}", file=sys.stderr)
-        return 1
+        return 2
     setup = AgentSetup(benchhand, manifest.parent, dict(os.environ))
-    verdicts = run_suite(manifest, tasks, profiles, setup, arguments.runs)
+    try:
+        verdicts = run_suite(manifest, tasks, profiles, setup, arguments.runs)
+    except FileExistsError as error:
+        print(f"eval-agents: {error}", file=sys.stderr)
+        return 2
     return 0 if all(verdict.status == "pass" for verdict in verdicts) else 1

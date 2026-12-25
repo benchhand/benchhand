@@ -31,6 +31,8 @@ BENCHHAND_PACKAGES = (
 )
 """The workspace's import packages, probed by name: an editable install's import finder can serve one that no
 path entry lists."""
+HARNESS_MODULES = frozenset({"benchhand_pytest_env"})
+"""The checkout's own pytest plugin (``-p benchhand_pytest_env`` in the pytest addopts): harness, not product."""
 
 
 def installed_run(environ: Mapping[str, str] = os.environ) -> bool:
@@ -53,9 +55,13 @@ def benchhand_module_paths() -> dict[str, Path]:
     found: dict[str, Path] = {}
     for name, module in list(sys.modules.items()):
         file = getattr(module, "__file__", None)
-        if name.startswith("benchhand") and file:
+        if name.startswith("benchhand") and file and name.partition(".")[0] not in HARNESS_MODULES:
             found[name] = Path(file).resolve()
-    offered = {info.name for info in pkgutil.iter_modules() if info.name.startswith("benchhand")}
+    offered = {
+        info.name
+        for info in pkgutil.iter_modules()
+        if info.name.startswith("benchhand") and info.name not in HARNESS_MODULES
+    }
     for name in sorted(offered | set(BENCHHAND_PACKAGES)):
         if name not in found:
             spec = importlib.util.find_spec(name)

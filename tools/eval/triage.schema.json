@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/tools/eval/triage.schema.json",
+  "title": "Release eval triage",
+  "description": "One round's triage.json (spec 017 FR-036 to FR-040; plan, Filing findings): the lead's triage of the round's findings, by crash class. The lead writes it and the report only reads it, laying each entry over the generated finding of its class in findings.json. A dev-tool format beside its tool, as research R7 places the eval's formats.",
+  "type": "object",
+  "propertyNames": {"pattern": "^[0-9a-f]{12}$"},
+  "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "minProperties": 1,
+    "properties": {
+      "severity": {"description": "The final severity under FR-036", "enum": ["P0", "P1", "P2", "P3"]},
+      "status": {"enum": ["open", "closed"]},
+      "source_refs": {
+        "description": "The spec, ADR or other document the finding breaks, by file and heading or id",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "id"],
+          "properties": {"file": {"type": "string", "minLength": 1}, "id": {"type": "string", "minLength": 1}}
+        }
+      },
+      "bead": {"type": ["string", "null"], "pattern": "\\S"},
+      "regression_test": {"description": "The test that lands with the fix (FR-039)", "type": ["string", "null"], "pattern": "\\S"},
+      "corpus_path": {"description": "Set only when the reviewed fix promotes the reproducer", "type": "string", "minLength": 1},
+      "note": {"description": "Why: a changed note confirms the triage for evidence that arrived after it", "type": "string"}
+    }
+  }
+}

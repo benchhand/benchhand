@@ -13,6 +13,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+DIGEST_VARIABLE = "BENCHHAND_EVAL_MANIFEST_DIGEST"
+"""The manifest's digest, which the round names to each suite it runs, for the suite's evidence to carry."""
+
 
 def manifest_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -21,3 +24,12 @@ def manifest_digest(path: Path) -> str:
 def result_line(digest: str, result: Mapping[str, Any]) -> str:
     """One ``results.jsonl`` line: the result with the manifest's digest, which the report checks (FR-004)."""
     return json.dumps({**result, "manifest": digest}, sort_keys=True)
+
+
+def bound_document(environ: Mapping[str, str], document: Mapping[str, Any]) -> str:
+    """An evidence document a suite writes, a budget report or a flag observation, with the digest the round named:
+    the report counts only one that carries its manifest's (FR-004)."""
+    return (
+        json.dumps({**document, "manifest": environ.get(DIGEST_VARIABLE, "")}, indent=2, sort_keys=True)
+        + "\n"
+    )
