@@ -45,6 +45,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.env.doctor_schema import DoctorInput, DoctorReport, DoctorStatus
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 
+from benchhand_core.config.load import ConfigRead
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.freecad.host import Host
 from benchhand_core.harness.check import HostsCheck
@@ -108,18 +109,26 @@ def _report_reads(call: CallState, root: Path, reads: dict[str, bytes]) -> None:
             call.report.unstampable = "a file the doctor read was removed after it was read"
 
 
-def _report_manifests(call: CallState, host: DoctorProviders | None, watched: _Watched | None) -> None:
+def _report_manifests(
+    call: CallState, host: DoctorProviders | None, watched: _Watched | None, config: Sequence[ConfigRead]
+) -> None:
     """Report each manifest ``host`` read, under its root with the digest discovery validated (FR-058). The
-    settings files are the run's own report (``report_config``). A refused one is kept as the report's refusal; one
-    gone since its read leaves the call unstampable. So does a settings or manifest file that no longer holds the
-    bytes discovery read, whether a provider check of the call (``watched``) or the input check run here found it:
-    nothing is registered then, since discovery's digest is no longer that of the bytes the checks judged."""
+    settings files are the run's own report (``report_config``), the files ``config`` names. A refused one is kept
+    as the report's refusal; one gone since its read leaves the call unstampable. So does a settings or manifest
+    file that no longer holds the bytes discovery read, whether a provider check of the call (``watched``) or the
+    input check run here found it: nothing is registered then, since discovery's digest is no longer that of the
+    bytes the checks judged. So does a settings file the host holds with other bytes than the run's report names,
+    as once the host took the server's own write of ``benchhand.toml`` (bead bhn-9v7xw): the provider checks judged
+    the host's bytes, and the stamp would name the run's."""
     if host is None:
         return
     if (watched is not None and watched.changed) or host.check_inputs() is not None:
         call.report.unstampable = (
             "a provider manifest or settings file changed since the host discovered the providers"
         )
+        return
+    if not _same_settings(host, config):
+        call.report.unstampable = "the provider host holds other settings files than the ones this run loaded"
         return
     for file in host.input_files():
         if file.kind != "manifest":
@@ -130,6 +139,13 @@ def _report_manifests(call: CallState, host: DoctorProviders | None, watched: _W
             continue
         except FileNotFoundError:
             call.report.unstampable = "a provider manifest the doctor read was removed after it was read"
+
+
+def _same_settings(host: DoctorProviders, config: Sequence[ConfigRead]) -> bool:
+    """Whether each settings file ``host`` read is one of ``config``, at the same resolved path with the same
+    digest."""
+    loaded = {(read.resolved, read.sha256) for read in config}
+    return all((file.real, file.sha256) in loaded for file in host.input_files() if file.kind == "settings")
 
 
 class _Watched:
@@ -193,7 +209,7 @@ def env_doctor_body(
             report = service.run()
         if call.context.project_root is not None:
             _report_reads(call, call.context.project_root, reads)
-        _report_manifests(call, providers, watched)
+        _report_manifests(call, providers, watched, inputs.config_files)
         lead = config.lead
         return _envelope(report, {config.id: lead} if lead is not None else {})
 

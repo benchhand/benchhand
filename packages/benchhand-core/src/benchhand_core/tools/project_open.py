@@ -27,8 +27,9 @@ An open that succeeds hands the versions it queued (``Opened.queued``, design-v8
 job of each. A run of one command dispatches nothing.
 
 An open that wrote ``benchhand.toml``, an ``init``'s ``[project] id`` or a new repository's ``[git] branch``, tells the
-run so (``settings_written``, with the folder), so a server's provider host that read the file before takes the
-edit it made and keeps its providers usable without a restart (bead bhn-9v7xw).
+run so (``settings_written``, with the folder and the digests of the bytes the write started from and installed), so
+a server's provider host that read the file before takes exactly that edit and keeps its providers usable without a
+restart (bead bhn-9v7xw).
 
 ``read_only`` is the calling client's sandbox state, which the run's ``ClientState`` gives: for ``benchhand mcp``
 the profile of the client that made the call (spec 014, FR-029), and false for a run of one command. It is reported,
@@ -37,7 +38,6 @@ never enforced: a write tool isn't refused for it."""
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -59,7 +59,7 @@ from benchhand_core.middleware import (
     QueuedBuilds,
     ToolBody,
 )
-from benchhand_core.project.open import Opened, Refused, open_project
+from benchhand_core.project.open import Opened, Refused, SettingsWrite, SettingsWritten, open_project
 
 __all__ = ["SESSION_BOUND", "TOOL", "needs_user", "project_open_body"]
 
@@ -144,11 +144,11 @@ def project_open_body(
     session: ProjectSession,
     builds: QueuedBuilds | None = None,
     client: ClientState | None = None,
-    settings_written: Callable[[Path], None] | None = None,
+    settings_written: SettingsWritten | None = None,
 ) -> ToolBody:
     """The body of ``project.open`` over the session's project binding ``session``, handing the versions an open
-    queued to ``builds``, reporting the calling client's sandbox state from ``client`` and the folder of an open that
-    wrote ``benchhand.toml`` to ``settings_written``."""
+    queued to ``builds``, reporting the calling client's sandbox state from ``client`` and the folder and the write of
+    an open that wrote ``benchhand.toml`` to ``settings_written``."""
     runner = builds if builds is not None else NoQueuedBuilds()
     caller = client if client is not None else NoClientState()
     written = settings_written if settings_written is not None else _unwatched
@@ -175,17 +175,17 @@ def project_open_body(
 
 
 def _after_open(
-    call: CallState, opened: Opened, runner: QueuedBuilds, settings_written: Callable[[Path], None]
+    call: CallState, opened: Opened, runner: QueuedBuilds, settings_written: SettingsWritten
 ) -> None:
     """What follows an open that succeeded: the run is told when it wrote ``benchhand.toml``, then the versions it
     queued go to ``runner``."""
-    if opened.initialised or opened.created_repo:
-        settings_written(opened.folder)
+    if opened.settings_write is not None:
+        settings_written(opened.folder, opened.settings_write)
     if opened.queued:
         runner.dispatch(call.context, opened.folder, opened.queued)
 
 
-def _unwatched(_folder: Path) -> None:
+def _unwatched(_folder: Path, _write: SettingsWrite) -> None:
     """A run with nothing that read ``benchhand.toml`` before an open wrote it."""
 
 
