@@ -716,6 +716,39 @@ def test_a_part_with_a_distinct_manufactured_state_is_checked_and_printed_from_i
     assert Path(installed.step.path) == parts / "LMP-0001" / "part.step"
 
 
+def test_a_part_printed_in_a_distinct_manufactured_state_is_never_credited_by_its_installed_state_s_witnesses(
+    tmp_path: Path,
+) -> None:
+    """LMP-0001 is printed flat and protects ``seat_bore``, whose witnesses features.json gives on the installed
+    STEP. A face of the manufacturing STEP can hold such a witness by chance, as an upward bore of a block turned
+    over can sit where the protected bore was, so the build never maps the part over that document: the check reads
+    unknown and offers no orientation, though the fake kernel would map any face clean."""
+    project = world(tmp_path, lamp=True)
+    part = project.folder / "parts" / "LMP-0001" / "part.toml"
+    text = part.read_text()
+    text = text.replace('model = "model.py"\n', MANUFACTURED, 1)
+    text = text.replace(
+        'orientation = "as-modelled"', 'orientation = "as-modelled"\nprotect = ["seat_bore"]', 1
+    )
+    part.write_text(text)
+    version = saved(project.save("the lamp")).version
+    kernel = ProcessFake()
+
+    done = _built(project, version, kernel)
+
+    assert [asked for _, _, asked, _ in kernel.requests if asked.get("operation") == "support_map"] == []
+    assert _fdm(done)[("fdm.protect_supports", "LMP-0001")] == ("unknown", "measurement.missing")
+    unrun = [
+        each for each in done.findings if each.code == "build.process_unrun" and each.subject == "LMP-0001"
+    ]
+    assert len(unrun) == 1
+    checks = _json(done.job.folder / "checks.json")["checks"]
+    (found,) = [
+        each for each in checks if (each["check"], each["subject"]) == ("fdm.protect_supports", "LMP-0001")
+    ]
+    assert "next_action" not in (found.get("report") or {})
+
+
 FOREIGN = b"bytes no build of this job published\n"
 
 

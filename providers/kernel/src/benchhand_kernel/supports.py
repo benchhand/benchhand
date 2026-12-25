@@ -15,17 +15,28 @@ STEP, which the turn doesn't change:
   curved face is sampled on the wall grid (``measure.face_samples``): a sample point off the bed whose normal points
   down past the threshold is a witness that the face needs support. A curved face with no witness is ``curved``,
   unclassified, as a sample bounds nothing between samples.
+- **Bands.** A tolerance never proves a face clear. A normal whose height lies within the float error of the
+  threshold's sine, either side, or a downward face whose top lies above the bed by no more than that error, is
+  ``ambiguous``, unclassified. Only a face exactly on the bed lies on it.
+- **The print files' turn.** The export applies the orientation's matrix at six decimals (``rotation.rounded``).
+  When that matrix is a rotation, as each quarter turn's is, the map turns the part by it, so it decides the part
+  the print files place. When it isn't, the map turns the part by the exact rotation, and reads each normal, and
+  projects each face, through the linear map from that rotation to the print files' placement, which is exact for a
+  plane and a projection. What the rounding can still move it bands: a vertical cylinder's or cone's normal height
+  by ``ROUNDED_NORMAL``, as its axis leans, and a height by its share of the part's reach, so no face lies on the bed.
 - **Landings.** From each overhang's sample points that need support, a ray along -z, started just off the face in
   air, meets the first face of the part below it. It lands there when it meets the face inside it and enters the
   material, the face's outward normal pointing up. A ray that meets a face on its boundary, or from inside, makes
   that face ``boundary``. A ray that meets no face lands on the bed.
 - **Protected faces** are decided exactly: a protected face that no overhang lists and no ray lands on, and that
   can take a vertical ray at all, is ``shadowed`` when the exact projection along -z of an overhang or an undecided
-  face covers part of it, as material between may stop the supports and the rays can't tell. One under no such
+  face covers any of it, as material between may stop the supports and the rays can't tell. One under no such
   projection receives none.
 
-A part with no valid closed solid, or more than ``SUPPORT_FACES_MAX`` faces, is unmapped. Each orientation's map is
-made once per direction the part's up takes, as a spin about z moves no face's normal height and no ray's target."""
+A part with more than ``SUPPORT_FACES_MAX`` faces, no valid closed solid, or a face outside its valid closed solids,
+which the map would neither decide nor cast onto, is unmapped. Each orientation's map is made once per direction
+the part's up takes, as a spin about z moves no face's normal height and no ray's target, and once per turn where
+the print files' rounding is read."""
 
 from __future__ import annotations
 
@@ -40,21 +51,28 @@ __all__ = ["SUPPORT_FACES_MAX", "Map", "PartMap", "part_map"]
 
 SUPPORT_FACES_MAX = 2000
 """The most faces of a part the provider maps: each protected face's projection test is a Boolean per overhang."""
-LATERAL_TOLERANCE = 1e-9
-"""How far a unit normal's x and y may be from 0 for a face to lie flat, and an axis's for it to be along z."""
-ANGLE_TOLERANCE = 1e-9
-"""How far past the threshold's sine a normal must point down to need support, so a face at the threshold doesn't."""
-BED_TOLERANCE_MM = 1e-6
-"""How near the bed a flat face's plane, or a sample point, lies on it."""
+LATERAL_TOLERANCE = 1e-12
+"""How far a unit normal's x and y may be from 0 for a face to lie flat, and an axis's for it to be along z: past
+the float error of a unit vector turned by a rotation."""
+ANGLE_TOLERANCE = 1e-12
+"""The float error of a unit normal's height: one within it of the threshold's sine, either side, is ambiguous."""
+BED_TOLERANCE_MM = 1e-9
+"""The float error of a height: a downward face whose top lies above the bed by no more is ambiguous, and a sample
+point no higher is on the bed."""
+ROUNDED_NORMAL = 1e-5
+"""How far a unit normal's height may move between the exact rotation and the six-decimal matrix the print files
+apply, when that matrix isn't a rotation: each entry is off by at most half a millionth, which moves the normal by
+under 3e-6. It bands a vertical cylinder or cone, whose axis the print files lean by as much."""
+ORTHONORMAL = 1e-14
+"""How far the six-decimal matrix's rows may be from orthonormal for the map to turn the part by it."""
 RAY_LIFT_MM = 1e-4
 """How far off an overhang, along its outward normal, a landing ray starts, so it doesn't meet the face it leaves."""
-SHADOW_AREA_MIN_MM2 = 1e-6
-"""The least area of a protected face under a projection that counts: a shared edge has none."""
 WITNESS_MM = 1e-5
 """How far a feature's witness point may be from the face it names, as ``draw_sheet`` reads it."""
 NORMAL_COSINE = 1 - 1e-6
 """How near the face's outward normal at a witness point must be to the witness's normal."""
-CURVED, BOUNDARY, SHADOWED = "curved", "boundary", "shadowed"
+CURVED, BOUNDARY, SHADOWED, AMBIGUOUS = "curved", "boundary", "shadowed", "ambiguous"
+OVERHANG, CLEAR = "overhang", "clear"
 
 Vector = tuple[float, float, float]
 
@@ -99,11 +117,25 @@ class PartMap:
 
 
 @dataclass(frozen=True)
+class _Bands:
+    """How one orientation's map reads the threshold and the bed: ``sine`` is the threshold's, ``axial`` how far a
+    vertical cylinder's or cone's normal height may be off besides, ``bed_mm`` how far a height may be. ``placed``
+    turns a normal of the map into the print files' direction of it, and ``down`` is the print files' -z in the map;
+    ``placed`` is None when the map turns the part as they do."""
+
+    sine: float
+    axial: float = 2 * LATERAL_TOLERANCE
+    bed_mm: float = BED_TOLERANCE_MM
+    placed: rotation.Matrix | None = None
+    down: Vector = (0.0, 0.0, -1.0)
+
+
+@dataclass(frozen=True)
 class _Face:
     index: int
     face: Any
     verdict: str
-    """``overhang``, ``clear`` or ``curved``."""
+    """``overhang``, ``clear``, ``curved`` or ``ambiguous``."""
     samples: tuple[tuple[Vector, Vector], ...] = ()
     """The points a landing ray starts from, each with the face's outward normal there."""
     vertical_only: bool = False
@@ -126,37 +158,62 @@ def _along_z(direction: Any) -> bool:
     return abs(direction.X()) <= LATERAL_TOLERANCE and abs(direction.Y()) <= LATERAL_TOLERANCE
 
 
-def _down(normal: Vector, sine: float) -> bool:
-    return -normal[2] > sine + ANGLE_TOLERANCE
+def _height(normal: Vector, bands: _Bands) -> float:
+    """The height of ``normal`` as the print files place it."""
+    if bands.placed is None:
+        return normal[2]
+    seen = rotation.turn([normal], bands.placed)[0]
+    return seen[2] / math.hypot(*seen)
 
 
-def _planar(index: int, face: Any, surface: Any, sine: float, bed: float) -> _Face:
-    """A planar face, decided by its one outward normal."""
+def _slope(normal: Vector, bands: _Bands, slack: float = 0.0) -> str:
+    """Whether ``normal`` points down past the threshold, ``overhang``, short of it, ``clear``, or within the band of
+    it either side, ``ambiguous``: a tolerance never proves a face clear."""
+    down, band = -_height(normal, bands), ANGLE_TOLERANCE + slack
+    if down > bands.sine + band:
+        return OVERHANG
+    if down < bands.sine - band:
+        return CLEAR
+    return AMBIGUOUS
+
+
+def _level(normal: Vector, bands: _Bands) -> bool:
+    """Whether no vertical ray can enter a face with ``normal``: it is level or points down."""
+    return _height(normal, bands) <= 0.0
+
+
+def _planar(index: int, face: Any, surface: Any, bands: _Bands, bed: float) -> _Face:
+    """A planar face, decided by its one outward normal: a downward face lies on the bed only when its top is the
+    bed's height exactly, in a map that turns the part as the print files do."""
     normal = _normal(face, surface.FirstUParameter(), surface.FirstVParameter())
     if normal is None:
         return _Face(index, face, CURVED)
+    slope = _slope(normal, bands)
+    if slope == CLEAR:
+        return _Face(index, face, CLEAR, vertical_only=_level(normal, bands))
     flat = abs(normal[0]) <= LATERAL_TOLERANCE and abs(normal[1]) <= LATERAL_TOLERANCE
-    level = normal[2] <= LATERAL_TOLERANCE
-    if not _down(normal, sine):
-        return _Face(index, face, "clear", vertical_only=level)
-    if flat and abs(measure.geometry_bounds_of(face)[5] - bed) <= BED_TOLERANCE_MM:
-        return _Face(index, face, "clear", vertical_only=True)
-    return _Face(index, face, "overhang", tuple(measure.face_samples(face)), vertical_only=True)
+    gap = measure.geometry_bounds_of(face)[5] - bed
+    if flat and gap <= 0.0 and bands.placed is None:
+        return _Face(index, face, CLEAR, vertical_only=True)
+    if gap <= bands.bed_mm or slope == AMBIGUOUS:
+        return _Face(index, face, AMBIGUOUS, vertical_only=_level(normal, bands))
+    return _Face(index, face, OVERHANG, tuple(measure.face_samples(face)), vertical_only=True)
 
 
-def _axial(index: int, face: Any, sine: float) -> _Face:
-    """A cylinder or cone about a vertical axis: one normal height all round, read at a sample."""
+def _axial(index: int, face: Any, bands: _Bands) -> _Face:
+    """A cylinder or cone about a vertical axis: one normal height all round, read at a sample, with the band
+    widened by how far its axis may lean."""
     samples = measure.face_samples(face)
     if not samples:
         return _Face(index, face, CURVED)
     normal = samples[0][1]
-    level = normal[2] <= LATERAL_TOLERANCE
-    if _down(normal, sine):
-        return _Face(index, face, "overhang", tuple(samples), vertical_only=True)
-    return _Face(index, face, "clear", vertical_only=level)
+    slope = _slope(normal, bands, bands.axial)
+    if slope == OVERHANG:
+        return _Face(index, face, OVERHANG, tuple(samples), vertical_only=True)
+    return _Face(index, face, slope, vertical_only=_level(normal, bands))
 
 
-def _decide(index: int, face: Any, sine: float, bed: float) -> _Face:
+def _decide(index: int, face: Any, bands: _Bands, bed: float) -> _Face:
     """Whether ``face`` needs support (see the module)."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
     from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane  # noqa: PLC0415
@@ -164,17 +221,17 @@ def _decide(index: int, face: Any, sine: float, bed: float) -> _Face:
     surface = BRepAdaptor_Surface(face, True)
     kind = surface.GetType()
     if kind == GeomAbs_Plane:
-        return _planar(index, face, surface, sine, bed)
+        return _planar(index, face, surface, bands, bed)
     if kind == GeomAbs_Cylinder and _along_z(surface.Cylinder().Axis().Direction()):
-        return _axial(index, face, sine)
+        return _axial(index, face, bands)
     if kind == GeomAbs_Cone and _along_z(surface.Cone().Axis().Direction()):
-        return _axial(index, face, sine)
+        return _axial(index, face, bands)
     over = tuple(
         (point, normal)
         for point, normal in measure.face_samples(face)
-        if _down(normal, sine) and point[2] > bed + BED_TOLERANCE_MM
+        if _slope(normal, bands) == OVERHANG and point[2] > bed + bands.bed_mm
     )
-    return _Face(index, face, "overhang", over) if over else _Face(index, face, CURVED)
+    return _Face(index, face, OVERHANG, over) if over else _Face(index, face, CURVED)
 
 
 class _Caster:
@@ -205,17 +262,18 @@ class _Caster:
         return found, caster.State(1) == TopAbs_IN and met is not None and met[2] > LATERAL_TOLERANCE
 
 
-def _shadowed(source: Any, target: Any, bed: float) -> bool:
-    """Whether the projection of ``source`` along -z down to the bed covers part of ``target``. A Boolean OCCT
-    can't finish counts as covering, so nothing it can't tell is clean."""
+def _shadowed(source: Any, target: Any, bed: float, down: Vector) -> bool:
+    """Whether the projection of ``source`` along ``down``, the print files' -z, past the bed covers any of
+    ``target``. A Boolean OCCT can't finish counts as covering, so nothing it can't tell is clean; a shared edge
+    covers no area."""
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: PLC0415
     from OCP.BRepGProp import BRepGProp  # noqa: PLC0415
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism  # noqa: PLC0415
     from OCP.gp import gp_Vec  # noqa: PLC0415
     from OCP.GProp import GProp_GProps  # noqa: PLC0415
 
-    depth = measure.geometry_bounds_of(source)[5] - bed + 1.0
-    prism = BRepPrimAPI_MakePrism(source, gp_Vec(0.0, 0.0, -depth)).Shape()
+    reach = (measure.geometry_bounds_of(source)[5] - bed + 1.0) / -down[2]
+    prism = BRepPrimAPI_MakePrism(source, gp_Vec(*(each * reach for each in down))).Shape()
     if measure.box(prism).IsOut(measure.box(target)):
         return False
     common = BRepAlgoAPI_Common(prism, target)
@@ -223,7 +281,7 @@ def _shadowed(source: Any, target: Any, bed: float) -> bool:
         return True
     props = GProp_GProps()
     BRepGProp.SurfaceProperties_s(common.Shape(), props)
-    return props.Mass() > SHADOW_AREA_MIN_MM2
+    return props.Mass() > 0.0
 
 
 def _area(face: Any) -> float:
@@ -238,7 +296,7 @@ def _area(face: Any) -> float:
 def _land(found: Map, faces: Sequence[_Face], caster: _Caster) -> None:
     """Cast each overhang's rays and record where they land, or the faces they meet but can't land on."""
     for each in faces:
-        if each.verdict != "overhang":
+        if each.verdict != OVERHANG:
             continue
         for point, normal in each.samples:
             hit = caster.land(point, normal)
@@ -251,22 +309,73 @@ def _land(found: Map, faces: Sequence[_Face], caster: _Caster) -> None:
                 found.unclassified.setdefault(face, BOUNDARY)
 
 
-def _protected(found: Map, faces: Sequence[_Face], protected: set[int], bed: float) -> None:
+def _protected(found: Map, faces: Sequence[_Face], protected: set[int], bed: float, down: Vector) -> None:
     """Decide each protected face exactly: one that no overhang lists, no ray lands on and that can take a vertical
     ray is shadowed under the projection of an overhang or an undecided face."""
-    sources = [each for each in faces if each.verdict in ("overhang", CURVED)]
+    sources = [each for each in faces if each.verdict in (OVERHANG, CURVED, AMBIGUOUS)]
     for each in faces:
         if each.index not in protected or each.vertical_only:
             continue
         if each.index in found.overhangs or each.index in found.landings or each.index in found.unclassified:
             continue
-        if any(_shadowed(source.face, each.face, bed) for source in sources if source.index != each.index):
+        if any(
+            _shadowed(source.face, each.face, bed, down) for source in sources if source.index != each.index
+        ):
             found.unclassified[each.index] = SHADOWED
 
 
-def _map(shape: Any, turn: rotation.Matrix | None, sine: float, protected: set[int]) -> Map:
-    """The map of ``shape`` turned by ``turn``."""
-    lying = skins.turned(shape, turn or rotation.IDENTITY)
+def _orthonormal(found: rotation.Matrix) -> bool:
+    """Whether ``found`` is a rotation to within float error: its rows orthonormal and its determinant positive."""
+    for i, one in enumerate(found):
+        for j, other in enumerate(found):
+            dot = math.fsum(a * b for a, b in zip(one, other, strict=True))
+            if abs(dot - (1.0 if i == j else 0.0)) > ORTHONORMAL:
+                return False
+    (a, b, c), (d, e, f), (g, h, i) = found
+    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) > 0.0
+
+
+def _inverse(found: rotation.Matrix) -> rotation.Matrix:
+    (a, b, c), (d, e, f), (g, h, i) = found
+    det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+    return (
+        ((e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det),
+        ((f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det),
+        ((d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det),
+    )
+
+
+def _product(one: rotation.Matrix, other: rotation.Matrix) -> rotation.Matrix:
+    a, b, c = (tuple(math.fsum(row[k] * other[k][j] for k in range(3)) for j in range(3)) for row in one)
+    return ((a[0], a[1], a[2]), (b[0], b[1], b[2]), (c[0], c[1], c[2]))
+
+
+def _transposed(found: rotation.Matrix) -> rotation.Matrix:
+    (a, b, c), (d, e, f), (g, h, i) = found
+    return ((a, d, g), (b, e, h), (c, f, i))
+
+
+def _turning(shape: Any, turn: rotation.Matrix | None, sine: float) -> tuple[rotation.Matrix, _Bands]:
+    """The matrix the map turns the part by and the bands it reads the turned part with: the print files' own
+    six-decimal matrix when it is a rotation, else the exact rotation, read through the linear map from it to the
+    print files' placement (see the module). A normal ``n`` of the map is ``back^T n`` there, and their -z is
+    ``back`` of it in the map."""
+    exact = turn or rotation.IDENTITY
+    written = rotation.rounded(exact)
+    if _orthonormal(written):
+        return written, _Bands(sine)
+    back = _product(exact, _inverse(written))
+    x, y, z = (-row[2] for row in back)
+    length = math.hypot(x, y, z)
+    low, high = measure.bounds_of(shape)
+    reach = math.fsum(max(abs(lo), abs(hi)) for lo, hi in zip(low, high, strict=True))
+    shift = 4 * 0.5 * 10.0**-rotation.DECIMALS * reach + BED_TOLERANCE_MM
+    return exact, _Bands(sine, ROUNDED_NORMAL, shift, _transposed(back), (x / length, y / length, z / length))
+
+
+def _map(shape: Any, turn: rotation.Matrix, bands: _Bands, protected: set[int]) -> Map:
+    """The map of ``shape`` turned by ``turn``, read with ``bands``."""
+    lying = skins.turned(shape, turn)
     solids = measure.compound(measure.closed_solids(lying))
     index = measure.FaceIndex(lying)
     bed = measure.geometry_bounds_of(solids)[2]
@@ -274,15 +383,15 @@ def _map(shape: Any, turn: rotation.Matrix | None, sine: float, protected: set[i
     for face in measure.faces_of(solids):
         found = index.of(face)
         if found is not None and found not in faces:
-            faces[found] = _decide(found, face, sine, bed)
+            faces[found] = _decide(found, face, bands, bed)
     result = Map()
     for each in faces.values():
-        if each.verdict == "overhang":
+        if each.verdict == OVERHANG:
             result.overhangs[each.index] = _area(each.face)
-        elif each.verdict == CURVED:
-            result.unclassified[each.index] = CURVED
+        elif each.verdict in (CURVED, AMBIGUOUS):
+            result.unclassified[each.index] = each.verdict
     _land(result, list(faces.values()), _Caster(solids, index))
-    _protected(result, list(faces.values()), protected, bed)
+    _protected(result, list(faces.values()), protected, bed, bands.down)
     return result
 
 
@@ -325,17 +434,25 @@ def _resolve_one(shape: Any, name: str, feature: Mapping[str, Any] | None) -> di
 
 
 def _unmapped(shape: Any) -> str | None:
-    if not measure.closed_solids(shape):
-        return "the part holds no valid closed solid"
+    """Why ``shape`` isn't mapped, None when it is: a face the map leaves out could need support or take it."""
     faces = measure.count_faces(shape)
     if faces > SUPPORT_FACES_MAX:
         return f"the part has {faces} faces, more than the {SUPPORT_FACES_MAX} the provider maps"
+    solids = measure.closed_solids(shape)
+    if not solids:
+        return "the part holds no valid closed solid"
+    outside = faces - measure.count_faces(measure.compound(solids))
+    if outside > 0:
+        return f"{outside} faces of the part's STEP lie outside its valid closed solids, which the map can't decide"
     return None
 
 
-def _up(turn: rotation.Matrix | None) -> tuple[float, ...]:
-    """The part's direction that the turn takes up: the maps of two turns with the same one are the same."""
-    return tuple(round(each, 12) + 0.0 for each in (turn or rotation.IDENTITY)[2])
+def _key(turn: rotation.Matrix, bands: _Bands) -> tuple[float, ...]:
+    """What makes two maps the same: the part's direction that ``turn`` takes up, as a spin about z moves no normal
+    height, no ray and no projection; the whole of ``turn`` where the print files' rounding reads it, which a spin
+    changes."""
+    rows = turn[2:] if bands.placed is None else turn
+    return (float(bands.placed is None), *(each + 0.0 for row in rows for each in row))
 
 
 def part_map(
@@ -346,18 +463,22 @@ def part_map(
     overhang_max_deg: float,
 ) -> PartMap:
     """The support map of ``shape`` in each of ``turns`` (None as modelled), with the ``protect`` features resolved
-    through ``features``, the part's entry of ``features.json`` by id."""
-    resolved = [_resolve_one(shape, name, features.get(name)) for name in protect]
+    through ``features``, the part's entry of ``features.json`` by id. An unmapped part resolves none, so the face
+    cap bounds the witnesses' work too."""
     why = _unmapped(shape)
     if why is not None:
-        return PartMap(resolved, reason=why)
+        return PartMap(
+            [{"id": name, "unresolved": f"the part isn't mapped: {why}"} for name in protect], reason=why
+        )
+    resolved = [_resolve_one(shape, name, features.get(name)) for name in protect]
     protected = {face for each in resolved for face in each.get("faces", ())}
     sine = math.sin(math.radians(overhang_max_deg))
     made: dict[tuple[float, ...], Map] = {}
     maps = []
     for turn in turns:
-        key = _up(turn)
+        matrix, bands = _turning(shape, turn, sine)
+        key = _key(matrix, bands)
         if key not in made:
-            made[key] = _map(shape, turn, sine, protected)
+            made[key] = _map(shape, matrix, bands, protected)
         maps.append(made[key])
     return PartMap(resolved, maps)

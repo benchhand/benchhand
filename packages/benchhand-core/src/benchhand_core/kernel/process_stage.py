@@ -19,7 +19,9 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
 - **Measurements.** Each request the plugin asks for is one ``kernel/inspect`` request of the operation it names, of
   ``inspect``, ``wall_thickness``, ``mass_props`` and ``support_map``, on the provider of the kernel that built the part, over the
   STEP and GLB that kernel wrote, with their verified sha256, in a new folder ``process/<pn>/<n>/``; the STEP of a
-  part built in a distinct manufactured state is its manufacturing STEP, the state it is printed in. ``mass_props``
+  part built in a distinct manufactured state is its manufacturing STEP, the state it is printed in, and its
+  ``support_map`` is ``build.process_unrun``, as its features document holds the installed state's witnesses, which
+  a face of the manufacturing STEP may hold by chance. ``mass_props``
   carries the part's density from its record: the part's own ``density_g_cm3``, else its material entry's. The
   output is checked against the generated JSON Schema before the model reads it, and only a ``pass`` reply with
   exactly one entry for the part counts: that entry, as JSON, is the plugin's measurement. Any other reply gives the
@@ -155,7 +157,8 @@ class Processes:
 class StageInputs:
     """What the run reads of the build: each part's ``geometry`` and the kernel that built it, by part number, each
     part's ``densities`` from its record, the resolved ``materials`` and ``machines``, and each part's ``features``
-    document where its kernel wrote it, with the sha256 the build verified."""
+    document where its kernel wrote it, with the sha256 the build verified, for a part built in one state alone: the
+    document's witnesses lie on the installed STEP, not on a manufacturing STEP the part is measured from."""
 
     geometry: Mapping[str, tuple[KernelName, PartFiles]]
     densities: Mapping[str, float] = field(default_factory=dict)
@@ -371,7 +374,9 @@ class _Stage:
             features = self.given.features.get(pn)
             if features is None:
                 return _unrun(
-                    pn, f"the measurement {request.key} needs {pn}'s features.json, which the build lacks"
+                    pn,
+                    f"the measurement {request.key} needs a features.json of the state {pn} is measured in, which"
+                    " the build lacks: a part's features are its installed state's",
                 )
             asked["features"] = {"path": str(features[0]), "sha256": features[1]}
         try:

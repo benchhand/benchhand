@@ -1362,7 +1362,7 @@ In diagram 7.
 
 In diagram 7.
 
-One part's support map. `mapped` when the part holds a valid closed solid and at most 2,000 faces, with one `maps` entry for each requested orientation, in the request's order; otherwise `unmapped`, with `reason` and no map, which says nothing about where supports go. `features` resolves each requested `protect` id
+One part's support map. `mapped` when the part has at most 2,000 faces and holds a valid closed solid, and every face of its STEP belongs to one, with one `maps` entry for each requested orientation, in the request's order; otherwise `unmapped`, with `reason` and no map, which says nothing about where supports go. `features` resolves each requested `protect` id, and none of an unmapped part
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1388,7 +1388,7 @@ A `protect` feature id with the B-rep faces of the part's STEP that hold its wit
 
 In diagram 7.
 
-Where supports go with the part in `orientation`, turned about the origin and resting on the bed, the plane of its lowest point. `overhangs` lists each face that needs support: a planar face whose outward normal points down past the threshold, or a curved face where a sample point's normal does, either off the bed. `landings` lists each face a ray cast along -z from an overhang's sample points first meets, entering the material from above, with the overhangs whose rays met it. `unclassified` lists each face the provider can't decide: a curved face no sample shows to need support and no exact rule clears, a face a ray met on its boundary or from inside, and a resolved protected face that lies under an overhang or an undecided face, by the exact projection of that face along -z, where no ray was seen to land. A resolved protected face in none of the three lists needs no support and receives none: exact. Every other face is decided only as far as its samples go. `support_area_mm2` is the summed area of the overhang faces, whole faces, to order orientations by
+Where supports go with the part in `orientation`, turned about the origin and resting on the bed, the plane of its lowest point. `overhangs` lists each face that needs support: a planar face whose outward normal points down past the threshold, or a curved face where a sample point's normal does, either off the bed. `landings` lists each face a ray cast along -z from an overhang's sample points first meets, entering the material from above, with the overhangs whose rays met it. `unclassified` lists each face the provider can't decide: a curved face no sample shows to need support and no exact rule clears, a face a ray met on its boundary or from inside, a face whose normal or height lies within numerical error of the threshold or the bed, and a resolved protected face that lies under an overhang or an undecided face, by the exact projection of that face along -z, where no ray was seen to land. No tolerance clears a face, and the map decides the part as the print files' six-decimal matrix places it: turned by that matrix when it is a rotation, else read through the linear map from the exact rotation to it, with a vertical cylinder's or cone's normal and a height banded by what the rounding can still move. A resolved protected face in none of the three lists needs no support and receives none: exact. Every other face is decided only as far as its samples go. `support_area_mm2` is the summed area of the overhang faces, whole faces, to order orientations by
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1424,12 +1424,12 @@ A face supports land on, and the overhang faces whose rays landed there, each on
 
 In diagram 7.
 
-A face the provider can't decide, and why: `curved` for a curved face whose need of support no sample or exact rule decides, `boundary` for one a ray met on its edge or from inside, `shadowed` for a protected face under an overhang or an undecided face where no ray was seen to land
+A face the provider can't decide, and why: `curved` for a curved face whose need of support no sample or exact rule decides, `boundary` for one a ray met on its edge or from inside, `shadowed` for a protected face under any area of an overhang's or an undecided face's projection where no ray was seen to land, `ambiguous` for a face whose normal lies within numerical error of the threshold, either side, or a downward face whose top lies above the bed by no more than that error, or on it where the print files' matrix isn't a rotation, so the rounding may lift it
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `face` | `KernelFaceIndex` | yes |  |
-| `reason` | `KernelSupportUnclassifiedReason = curved\|boundary\|shadowed` | yes |  |
+| `reason` | `KernelSupportUnclassifiedReason = curved\|boundary\|shadowed\|ambiguous` | yes |  |
 
 ### `KernelStepSelect` «abstract»
 
@@ -3228,7 +3228,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `KernelStrictBooleanStatus` | `pass`, `fail`, `not_run` | OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check |
 | `KernelWallThicknessStatus` | `sampled`, `indeterminate` | Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14) |
 | `KernelSupportMapStatus` | `mapped`, `unmapped` | Whether a part is mapped |
-| `KernelSupportUnclassifiedReason` | `curved`, `boundary`, `shadowed` | Why a face is unclassified |
+| `KernelSupportUnclassifiedReason` | `curved`, `boundary`, `shadowed`, `ambiguous` | Why a face is unclassified |
 | `KernelSweepSide` | `low`, `high` | The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum |
 | `KernelSweepUnit` | `deg`, `mm` | The unit of a travel: degrees for a revolute joint, mm for a prismatic one |
 | `KernelReachIntervalStatus` | `clear`, `unbounded`, `collision` | What the kernel found of a stretch of the travel |

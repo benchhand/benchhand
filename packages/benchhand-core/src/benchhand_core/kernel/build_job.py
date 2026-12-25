@@ -649,6 +649,7 @@ def _processes(
             pn: (built.job.folder / built.features[pn][0], built.features[pn][1])
             for pn in ran
             if pn in built.features
+            and pn not in built.manufactured  # its witnesses are the installed state's
         },
     )
     if not built.cancelled() and ran:

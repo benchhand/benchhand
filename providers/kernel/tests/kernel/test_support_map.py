@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -24,10 +25,11 @@ from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_core.process.fdm import supports
 from benchhand_core.process.fdm.inputs import Inputs
 from benchhand_core.process.plugin import Part
-from benchhand_kernel import measure
+from benchhand_kernel import measure, rotation
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt
 from test_inspect import World, box
 
 PN = "TST-0041"
@@ -73,7 +75,15 @@ def _features(world: World, features: dict[str, list[dict[str, Any]]]) -> dict[s
     return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
-def _inputs(shape: Any, hints: dict[str, Any], row: dict[str, Any] | None) -> Inputs:
+def _calibrated(overhang_max_deg: float) -> FdmMachine:
+    """:data:`MACHINE` calibrated to print overhangs up to ``overhang_max_deg`` without support."""
+    document = MACHINE.model_dump(mode="json", exclude_none=True)
+    return FdmMachine.model_validate({**document, "calibrated": {"overhang_max_deg": overhang_max_deg}})
+
+
+def _inputs(
+    shape: Any, hints: dict[str, Any], row: dict[str, Any] | None, machine: FdmMachine = MACHINE
+) -> Inputs:
     document = {
         "title": "Seat",
         "supply": "make",
@@ -85,12 +95,18 @@ def _inputs(shape: Any, hints: dict[str, Any], row: dict[str, Any] | None) -> In
     found: dict[str, Any] = {"bounds": {"bounds_mm": {"min": list(low), "max": list(high)}}}
     if row is not None:
         found[supports.SUPPORTS] = row
-    return Inputs(Part(PN, PartFile.model_validate(document)), None, MACHINE, found)
+    return Inputs(Part(PN, PartFile.model_validate(document)), None, machine, found)
 
 
-def _judged(world: World, shape: Any, features: dict[str, str], hints: dict[str, Any]) -> CheckResult:
+def _judged(
+    world: World,
+    shape: Any,
+    features: dict[str, str],
+    hints: dict[str, Any],
+    machine: FdmMachine = MACHINE,
+) -> CheckResult:
     """``fdm.protect_supports`` over the provider's map of ``shape``, asked as the plugin asks it."""
-    asked = supports.request(_inputs(shape, hints, None))
+    asked = supports.request(_inputs(shape, hints, None, machine))
     assert asked is not None
     request = {
         "operation": asked.operation,
@@ -99,7 +115,7 @@ def _judged(world: World, shape: Any, features: dict[str, str], hints: dict[str,
         "features": features,
     }
     (row,) = world.values(request)["parts"]
-    return supports.protect_supports(_inputs(shape, hints, row))
+    return supports.protect_supports(_inputs(shape, hints, row, machine))
 
 
 def _seat_block() -> Any:
@@ -189,3 +205,107 @@ def test_a_feature_with_no_face_at_its_witness_is_unknown_with_support_feature_u
     features = _features(world, {"seat_bore": [_patch((10, 10, 6), (0, 0, 1), "plane")]})
     found = _judged(world, _seat_block(), features, {"protect": ["seat_bore"]})
     assert (found.status.value, found.reason) == ("unknown", "support.feature_unknown")
+
+
+def test_a_seat_bore_facing_down_fails_past_a_calibrated_limit_whose_sine_is_within_a_billionth_of_one(
+    world: World,
+) -> None:
+    """At 89.999 degrees the threshold's sine is 1 - 1.5e-10: the bore's floor, a horizontal ceiling once flipped,
+    still points down past it, and no tolerance clears it."""
+    found = _judged(
+        world,
+        _seat_block(),
+        _seat(world),
+        {"orientation": FLIPPED, "protect": ["seat_bore"]},
+        _calibrated(89.999),
+    )
+    assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "calibrated")
+    assert found.report is not None
+    assert ("seat_bore", "needs_support") in {
+        (each["feature"], each["found"]) for each in found.report["hinted"]
+    }
+
+
+def test_a_flat_underside_a_hair_above_the_bed_is_never_clear(world: World) -> None:
+    """Two blocks side by side, the second raised 8e-7 mm: its underside is in the air, however little."""
+    raised = measure.compound([box((0, 0, 0), (10, 10, 10)), box((20, 0, 8e-7), (10, 10, 10))])
+    features = _features(world, {"underside": [_patch((25, 5, 8e-7), (0, 0, -1), "plane")]})
+    found = _judged(world, raised, features, {"protect": ["underside"]})
+    assert found.status.value != "pass"
+    assert found.report is not None
+    assert [each["found"] for each in found.report["hinted"]] in (["needs_support"], ["unclassified"])
+
+
+def test_a_protected_face_outside_the_part_s_closed_solids_is_unknown_never_clean(world: World) -> None:
+    """A block and a loose sheet facing down above the bed: the map decides only faces of closed solids, so the part
+    is unmapped and the sheet, protected by its witness, is never credited as clean."""
+    sheet = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(30, 10, 5), gp_Dir(0, 0, -1)), -2.0, 2.0, -2.0, 2.0).Face()
+    loose = measure.compound([box((0, 0, 0), (20, 20, 10)), sheet])
+    features = _features(world, {"sheet": [_patch((30, 10, 5), (0, 0, -1), "plane")]})
+    found = _judged(world, loose, features, {"protect": ["sheet"]})
+    assert (found.status.value, found.reason) == ("unknown", "support.unclassified")
+
+
+def _padded() -> Any:
+    """The bridge with a 0.0005 by 0.001 mm pad 0.5 mm high on its deck at x 10, y 10, under the roof between the
+    columns its rays drop from."""
+    return BRepAlgoAPI_Fuse(_bridge(), box((10, 10, 5), (0.0005, 0.001, 0.5))).Shape()
+
+
+def _pad(world: World) -> dict[str, str]:
+    return _features(world, {"pad": [_patch((10.00025, 10.0005, 5.5), (0, 0, 1), "plane")]})
+
+
+def test_a_protected_face_under_an_overhang_is_shadowed_however_small_its_shadow(world: World) -> None:
+    found = _judged(world, _padded(), _pad(world), {"protect": ["pad"]})
+    assert (found.status.value, found.reason) == ("unknown", "support.unclassified")
+    assert found.report is not None
+    assert [(each["found"], each["reason"]) for each in found.report["hinted"]] == [
+        ("unclassified", "shadowed")
+    ]
+
+
+def test_a_turn_that_leaves_a_tiny_protected_face_in_shadow_is_never_offered_as_clean(world: World) -> None:
+    found = _judged(world, _padded(), _pad(world), {"orientation": FLIPPED, "protect": ["pad"]})
+    assert found.status.value == "fail"
+    assert found.report is not None
+    offered = [each["orientation"] for each in found.report["next_action"]["orientations"]]
+    assert "as-modelled" not in offered
+
+
+def test_a_wall_the_print_files_tilt_past_the_threshold_by_their_rounding_never_passes(world: World) -> None:
+    """A block turned 44.99999 degrees about +x against a limit of 44.999995: its -y wall points down at 44.99999
+    degrees, short of the limit, but the print files turn it by the six-decimal matrix, whose sine and cosine
+    both read 0.707107, which tilts the wall to 45 degrees, past it. The map reads the wall as they place it."""
+    hinted = {"axis": [1, 0, 0], "deg": 44.99999}
+    limit = 44.999995
+    corners = [(0.0, 0.0, 0.0), (20.0, 0.0, 0.0), (0.0, 0.0, 10.0)]
+    exact = rotation.matrix(hinted["axis"], hinted["deg"])
+    assert exact is not None
+    (a, b, c) = rotation.turn(corners, rotation.rounded(exact))
+    one = [q - p for p, q in zip(a, b, strict=True)]
+    other = [q - p for p, q in zip(a, c, strict=True)]
+    normal = (
+        one[1] * other[2] - one[2] * other[1],
+        one[2] * other[0] - one[0] * other[2],
+        one[0] * other[1] - one[1] * other[0],
+    )
+    assert normal[1] < 0, "the cross product is the wall's outward normal, along -y before the turn"
+    assert -normal[2] / math.hypot(*normal) > math.sin(math.radians(limit)), (
+        "the printed wall is past the limit"
+    )
+
+    features = _features(world, {"wall": [_patch((10, 0, 5), (0, -1, 0), "plane")]})
+    shape = box((0, 0, 0), (20, 20, 10))
+    found = _judged(world, shape, features, {"orientation": hinted, "protect": ["wall"]}, _calibrated(limit))
+    assert found.status.value == "fail"
+    assert found.report is not None
+    assert [each["found"] for each in found.report["hinted"]] == ["needs_support"]
+
+
+def test_the_seat_bore_passes_spun_by_a_turn_the_print_files_round(world: World) -> None:
+    """Spun 30 degrees about z, the print files' matrix isn't a rotation, so the map reads the part through it: the
+    bore still opens up, under nothing, and its floor is clean."""
+    hints = {"orientation": {"axis": [0, 0, 1], "deg": 30}, "protect": ["seat_bore"]}
+    found = _judged(world, _seat_block(), _seat(world), hints)
+    assert found.status.value == "pass"
