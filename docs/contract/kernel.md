@@ -47,6 +47,12 @@ A `kernel/build` request is at one stage, `parts` or `assemble`.
 
 The provider that assembles is a fixed function of the kernels the record uses, so the same inputs give the same bytes: the only kernel when there is one, and `kernel-build123d` when there are both.
 
+## The environment lock
+
+Every build writes `env/lock.txt`, and a part-cache hit never stands in for it. It holds one section for each provider whose reply the build credited (each kernel a part was built or reused on, the assembling and sweeping kernels, a process plugin's provider, the solver when its probe answered, and `freecad` when its document was published), sorted by provider name. A section gives the provider's environment key, its interpreter and platform, and the resolved set in `uv export` form with every wheel hash, sorted by name and marker. The text holds nothing of the build or the host, so two builds of one version in one environment give the same bytes, and a changed lock or key gives other bytes.
+
+The host's preflight accessor gives each environment. A provider it can't give one of, such as one installed from a folder with no lock, leaves the role `output.missing` and gives `build.environment_unlocked`: a lock without that environment would record less than the build ran in. Code: `kernel/build_lock.py`.
+
 ## The per-face GLB
 
 Each part's GLB holds one glTF primitive per B-rep face, plus an edge layer: a second node with one `LINES` primitive per B-rep edge. Every node's mesh exists and has at least one primitive (FR-023; research R7). The part's `PartBuildRecord` names the face count and the edge layer's node index for the viewer. The build checks that each GLB depicts the STEP shape it is placed for (FR-024). A disagreement fails the part with `kernel.glb_disagrees`. An agreement that abstains passes the part with `kernel.agreement_unknown`, and no later step may credit it as agreement.
