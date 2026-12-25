@@ -1,0 +1,6 @@
+[REQ-001]
+text = "The beam holds 200 N at mid-span with a safety factor of at least 2."
+priority = "must"
+quantity = "safety_factor"
+limit = { min = 2, unit = "dimensionless" }
+verified_by = [{ check = "fea.strength", subject = "BEAM-0002/mid" }]

@@ -1,0 +1,27 @@
+title = "Beam with a necked span under a couple"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+root_length = 20.0
+taper_length = 30.0
+neck_length = 40.0
+tip_length = 40.0
+height = 16.0
+neck_height = 8.0
+width = 12.0
+strip_length = 4.0
+top_strip_x = 126.0
+bottom_strip_x = 146.0
+
+# Held at the root's end face, x = 0; 64 N down on the top strip at x = 128 and 64 N up on the bottom strip at x = 148,
+# a 1280 N mm couple with no net force.
+[[load_case]]
+id = "couple"
+fixed = ["fixed_root"]
+forces = [
+  { feature = "couple_down", n = [0.0, 0.0, -64.0] },
+  { feature = "couple_up", n = [0.0, 0.0, 64.0] },
+]

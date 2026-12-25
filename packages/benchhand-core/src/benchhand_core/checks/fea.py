@@ -22,7 +22,11 @@ core's judgement of the levels a load case was solved at:
   and its peak lies farther than one coarse element (the first level's size) beyond the zone's edge
   (:func:`eligibility`). The peak's distance is the provider's ``peakClearanceMm``, a lower bound, so a stress
   without it is never eligible. These are the reference's kept-region and boundary-peak rules
-  (``reference/skills/cad-analysis/tests/test_fea_stress.py``).
+  (``reference/skills/cad-analysis/tests/test_fea_stress.py``). The safety factor is the whole part's, so the zone,
+  whose stress is never read, must also be shown not to govern: on the finest level every held and loaded feature's
+  band, the nodes outside the zone within twice its distance of the feature's faces, must hold a node, and its
+  largest stress must be at most ``BAND_SHARE``, 80 %, of the peak (:func:`zone_governs`). A stress that rises into
+  a zone, as at the built-in end of a beam, and a solve with no bands, are ``zone_may_govern``.
 - *Results* (:func:`results`). Only a converged report sets ``measured``: ``fea.stiffness`` passes with its
   ``displacement`` in mm, and ``fea.strength``, when the stress is eligible and the material states
   ``strength_mpa``, has the ``safety_factor``, the strength over the stress, and fails below 1. Every other report,
@@ -50,12 +54,14 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisCode, Anal
 from benchhand_core.checks.expected import load_case_subject
 
 __all__ = [
+    "BAND_SHARE",
     "CRITERION_PCT",
     "DEFAULT_EXCLUDE_MM",
     "LABEL",
     "MAX_LEVELS",
     "STIFFNESS",
     "STRENGTH",
+    "Band",
     "Level",
     "Study",
     "change",
@@ -63,6 +69,7 @@ __all__ = [
     "level_sizes",
     "results",
     "unknown_results",
+    "zone_governs",
 ]
 
 STRENGTH: Final = "fea.strength"
@@ -75,6 +82,9 @@ CRITERION_PCT: Final = 3.0
 DEFAULT_EXCLUDE_MM: Final = 5.0
 KEPT_SHARE: Final = 0.1
 KEPT_NODES: Final = 1000
+BAND_SHARE: Final = 0.8
+"""The most a feature's band may carry, as a share of the peak, for the zone round it to be shown not to govern: a
+stress that falls by over a fifth from the zone's edge to the peak is not rising into the zone."""
 NOT_CONVERGED: Final = "fea.not_converged"
 INELIGIBLE: Final = "fea.strength_ineligible"
 MATERIAL_MISSING: Final = "fea.material_missing"
@@ -87,10 +97,27 @@ def level_sizes(diagonal_mm: float) -> list[float]:
 
 
 @dataclass(frozen=True)
+class Band:
+    """The band just outside the zone round one held or loaded feature: its nodes outside the zone within twice the
+    zone's distance of the feature's faces, and the largest stress among them, None when it has none."""
+
+    feature: str
+    nodes: int
+    max_von_mises_mpa: float | None
+
+    def as_json(self) -> dict[str, object]:
+        value: dict[str, object] = {"feature": self.feature, "nodes": self.nodes}
+        if self.max_von_mises_mpa is not None:
+            value["max_von_mises_mpa"] = self.max_von_mises_mpa
+        return value
+
+
+@dataclass(frozen=True)
 class Level:
     """One level's solve: its size, the nodes, the largest displacement, the largest stress outside the zone (None
-    when no node lies outside it), the nodes outside the zone, the peak's clearance from the zone's faces and the
-    sha256 of the mesh it was solved on, None when it isn't known, so the level refines nothing."""
+    when no node lies outside it), the nodes outside the zone, the peak's clearance from the zone's faces, the
+    sha256 of the mesh it was solved on, None when it isn't known, so the level refines nothing, and the band of
+    each held and loaded feature, None when the solve gave none."""
 
     size_mm: float
     nodes: int
@@ -99,6 +126,7 @@ class Level:
     nodes_outside_zone: int
     peak_clearance_mm: float | None = None
     mesh_sha256: str | None = None
+    bands: tuple[Band, ...] | None = None
 
     def as_json(self, number: int) -> dict[str, object]:
         return {
@@ -155,22 +183,38 @@ def _share(level: Level) -> float:
     return level.nodes_outside_zone / level.nodes if level.nodes else 0.0
 
 
-def eligibility(levels: Sequence[Level], exclude_mm: float) -> dict[str, object]:
-    """Whether the finest level's stress is strength evidence [C-06], with the share of its nodes outside the zone:
-    ``region_empty`` when none lies outside it, ``region_small`` below 10 % on either of the last two levels or
-    below 1,000 nodes on the finest, and ``peak_at_zone_edge`` when the peak's clearance, a lower bound, is within
-    one coarse element of the zone's edge or unknown."""
+def zone_governs(bands: Sequence[Band] | None, features: Sequence[str], peak: float) -> bool:
+    """Whether the zone may govern the part's strength: unless ``bands`` holds a band of each of ``features``, of
+    those features alone, each with a node and a stress at most ``BAND_SHARE`` of ``peak``."""
+    if not bands or {each.feature for each in bands} != set(features):
+        return True
+    return any(
+        each.nodes <= 0 or each.max_von_mises_mpa is None or each.max_von_mises_mpa > BAND_SHARE * peak
+        for each in bands
+    )
+
+
+def eligibility(levels: Sequence[Level], exclude_mm: float, features: Sequence[str]) -> dict[str, object]:
+    """Whether the finest level's stress is strength evidence [C-06], with the share of its nodes outside the zone
+    and the bands of the held and loaded ``features``: ``region_empty`` when none lies outside it, ``region_small``
+    below 10 % on either of the last two levels or below 1,000 nodes on the finest, ``peak_at_zone_edge`` when the
+    peak's clearance, a lower bound, is within one coarse element of the zone's edge or unknown, and
+    ``zone_may_govern`` when the bands don't show that no zone governs (:func:`zone_governs`)."""
     finest = levels[-1]
-    kept = _share(finest)
+    value: dict[str, object] = {"eligible": False, "kept_fraction": _share(finest)}
+    if finest.bands:
+        value["bands"] = [each.as_json() for each in finest.bands]
     if finest.nodes_outside_zone == 0 or finest.max_von_mises_mpa is None:
-        return {"eligible": False, "reason": "region_empty", "kept_fraction": kept}
+        return {**value, "reason": "region_empty"}
     compared = levels[-2:]
     if any(_share(each) < KEPT_SHARE for each in compared) or finest.nodes_outside_zone < KEPT_NODES:
-        return {"eligible": False, "reason": "region_small", "kept_fraction": kept}
+        return {**value, "reason": "region_small"}
     edge = exclude_mm + levels[0].size_mm
     if finest.peak_clearance_mm is None or finest.peak_clearance_mm <= edge:
-        return {"eligible": False, "reason": "peak_at_zone_edge", "kept_fraction": kept}
-    return {"eligible": True, "kept_fraction": kept}
+        return {**value, "reason": "peak_at_zone_edge"}
+    if zone_governs(finest.bands, features, finest.max_von_mises_mpa):
+        return {**value, "reason": "zone_may_govern"}
+    return {**value, "eligible": True}
 
 
 @dataclass
@@ -213,7 +257,7 @@ class Study:
                 {**self._base(), "status": "not_converged", "code": NOT_CONVERGED}
             )
         finest = self.levels[-1]
-        eligible = eligibility(self.levels, self.exclude_mm)
+        eligible = eligibility(self.levels, self.exclude_mm, self.features)
         value = {
             **self._base(),
             "status": "converged",
@@ -297,19 +341,50 @@ def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) 
     if strength_mpa is None:
         message = f"{subject}: the material states no strength_mpa, so no safety factor is judged"
         return _result(STRENGTH, subject, unknown, message, code=MATERIAL_MISSING, report=report)
-    eligible = report.eligibility
-    if report.safety_factor is None or eligible is None or not eligible.eligible:
-        why = eligible.reason.value if eligible is not None and eligible.reason is not None else "unknown"
+    why = _ineligible(report)
+    if report.safety_factor is None or why is not None:
         message = (
             f"{subject}: the converged stress of {finest.max_von_mises_mpa:.4g} MPa outside the "
-            f"{report.zone.exclude_mm:g} mm zone isn't strength evidence ({why}), so no safety factor is credited"
+            f"{report.zone.exclude_mm:g} mm zone isn't strength evidence for the whole part ({why or 'unknown'}), "
+            f"so no safety factor is credited{_bands_text(report)}"
         )
         return _result(STRENGTH, subject, unknown, message, code=INELIGIBLE, report=report)
     factor = report.safety_factor
     status = CheckResultStatus.fail if factor < 1 else CheckResultStatus.pass_
     message = (
         f"{subject}: safety factor {factor:.4g}, {strength_mpa:g} MPa over the largest von Mises stress "
-        f"{finest.max_von_mises_mpa:.4g} MPa outside the {report.zone.exclude_mm:g} mm zone ({LABEL})"
+        f"{finest.max_von_mises_mpa:.4g} MPa outside the {report.zone.exclude_mm:g} mm zone, which no zone "
+        f"governs{_bands_text(report)} ({LABEL})"
     )
     measured = CheckResultMeasured(quantity="safety_factor", value=factor, unit=Units.dimensionless)
     return _result(STRENGTH, subject, status, message, measured=measured, report=report)
+
+
+def _ineligible(report: AnalysisReport) -> str | None:
+    """Why the report's stress isn't whole-part strength evidence, or None when it is. The bands are judged again from
+    the report itself, so a report that claims eligibility without the bands that show it, such as one a part cache
+    kept from before they were read, gets no credit."""
+    eligible = report.eligibility
+    if eligible is None:
+        return "unknown"
+    if not eligible.eligible:
+        return eligible.reason.value if eligible.reason is not None else "unknown"
+    bands = [Band(each.feature, each.nodes, each.max_von_mises_mpa) for each in eligible.bands or ()]
+    if zone_governs(bands, report.zone.features, report.levels[-1].max_von_mises_mpa):
+        return "zone_may_govern"
+    return None
+
+
+def _bands_text(report: AnalysisReport) -> str:
+    """The bands' stresses beside the share of the peak each may carry, or nothing when the report has none."""
+    bands = report.eligibility.bands if report.eligibility is not None else None
+    if not bands:
+        return ""
+    shown = ", ".join(
+        f"{each.feature} {each.max_von_mises_mpa:.4g} MPa"
+        if each.max_von_mises_mpa is not None
+        else f"{each.feature} no node"
+        for each in bands
+    )
+    limit = BAND_SHARE * report.levels[-1].max_von_mises_mpa
+    return f"; just outside each zone: {shown}, against {BAND_SHARE:.0%} of the peak, {limit:.4g} MPa"

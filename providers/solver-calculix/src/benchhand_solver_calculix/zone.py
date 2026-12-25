@@ -20,6 +20,10 @@ triangle whose bounding sphere settles the question is not measured at all.
 The peak's clearance (:meth:`Zone.clearance`) is the other side of the same bound: the least distance from a point
 to a triangle less that triangle's bound, so the true distance to the surface is never smaller. The core reads it
 to tell a stress peak at the zone's edge from one inside the part (design-v8.7 §6, C-06).
+
+A zone made ``outer`` takes the bound the other way, for a band that must never be smaller than the true one: a node
+is in it when it lies within the distance plus a triangle's bound of that triangle, so every node the surface puts
+within the distance is in it. The solve's band round each group's faces is such a zone (``solving``).
 """
 
 from __future__ import annotations
@@ -120,20 +124,24 @@ def _tree(triangles: list[_Triangle], distance: float) -> _Box:
 
 class Zone:
     """The points within ``distance`` of a corner of any of ``triangles``, each given with its bound, or within
-    ``distance`` less that bound of the triangle itself."""
+    ``distance`` less that bound of the triangle itself; when ``outer``, within ``distance`` plus that bound."""
 
-    def __init__(self, triangles: Iterable[tuple[tuple[Vec, Vec, Vec], float]], distance: float) -> None:
+    def __init__(
+        self, triangles: Iterable[tuple[tuple[Vec, Vec, Vec], float]], distance: float, *, outer: bool = False
+    ) -> None:
         self._distance = distance
+        self._sign = 1.0 if outer else -1.0
         found = [_triangle(corners, bound) for corners, bound in triangles]
-        self._root = _tree(found, distance) if found else None
+        widest = max((each.bound for each in found), default=0.0) if outer else 0.0
+        self._root = _tree(found, distance + widest) if found else None
 
     def _near(self, point: Vec, triangle: _Triangle) -> bool:
         centre = math.dist(point, triangle.centre)
-        if centre - triangle.radius > self._distance:
+        reach = self._distance + self._sign * triangle.bound
+        if centre - triangle.radius > max(reach, self._distance):
             return False
         if any(math.dist(point, corner) <= self._distance for corner in triangle.corners):
             return True
-        reach = self._distance - triangle.bound
         if reach < 0:
             return False
         if centre + triangle.radius <= reach:

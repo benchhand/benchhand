@@ -60,7 +60,19 @@
           ],
           "eligibility": {
             "eligible": true,
-            "kept_fraction": 0.42
+            "kept_fraction": 0.42,
+            "bands": [
+              {
+                "feature": "fixed_end",
+                "nodes": 310,
+                "max_von_mises_mpa": 2.4
+              },
+              {
+                "feature": "load_end",
+                "nodes": 260,
+                "max_von_mises_mpa": 0.5
+              }
+            ]
           },
           "displacement_mm": 1.36,
           "safety_factor": 6.5
@@ -150,7 +162,19 @@
             ],
             "eligibility": {
               "eligible": true,
-              "kept_fraction": 0.42
+              "kept_fraction": 0.42,
+              "bands": [
+                {
+                  "feature": "fixed_end",
+                  "nodes": 310,
+                  "max_von_mises_mpa": 2.4
+                },
+                {
+                  "feature": "load_end",
+                  "nodes": 260,
+                  "max_von_mises_mpa": 0.5
+                }
+              ]
             },
             "displacement_mm": 1.36,
             "safety_factor": 6.5
@@ -216,7 +240,19 @@
             ],
             "eligibility": {
               "eligible": true,
-              "kept_fraction": 0.42
+              "kept_fraction": 0.42,
+              "bands": [
+                {
+                  "feature": "fixed_end",
+                  "nodes": 310,
+                  "max_von_mises_mpa": 2.4
+                },
+                {
+                  "feature": "load_end",
+                  "nodes": 260,
+                  "max_von_mises_mpa": 0.5
+                }
+              ]
             },
             "displacement_mm": 1.36,
             "safety_factor": 6.5,
@@ -283,7 +319,19 @@
             ],
             "eligibility": {
               "eligible": true,
-              "kept_fraction": 0.42
+              "kept_fraction": 0.42,
+              "bands": [
+                {
+                  "feature": "fixed_end",
+                  "nodes": 310,
+                  "max_von_mises_mpa": 2.4
+                },
+                {
+                  "feature": "load_end",
+                  "nodes": 260,
+                  "max_von_mises_mpa": 0.5
+                }
+              ]
             },
             "displacement_mm": 1.36,
             "safety_factor": 6.5
@@ -605,6 +653,23 @@
           "eligible": false,
           "reason": "region_small",
           "kept_fraction": 0.04
+        },
+        {
+          "eligible": false,
+          "reason": "zone_may_govern",
+          "kept_fraction": 0.78,
+          "bands": [
+            {
+              "feature": "fixed_left",
+              "nodes": 410,
+              "max_von_mises_mpa": 7.2
+            },
+            {
+              "feature": "load_strip",
+              "nodes": 190,
+              "max_von_mises_mpa": 6.9
+            }
+          ]
         }
       ],
       "invalid": [
@@ -663,6 +728,114 @@
             "eligible": "not-a-boolean",
             "reason": "region_small",
             "kept_fraction": 0.04
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/eligible",
+          "instance": {
+            "reason": "zone_may_govern",
+            "kept_fraction": 0.78,
+            "bands": [
+              {
+                "feature": "fixed_left",
+                "nodes": 410,
+                "max_von_mises_mpa": 7.2
+              },
+              {
+                "feature": "load_strip",
+                "nodes": 190,
+                "max_von_mises_mpa": 6.9
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "eligible": false,
+            "reason": "zone_may_govern",
+            "kept_fraction": 0.78,
+            "bands": [
+              {
+                "feature": "fixed_left",
+                "nodes": 410,
+                "max_von_mises_mpa": 7.2
+              },
+              {
+                "feature": "load_strip",
+                "nodes": 190,
+                "max_von_mises_mpa": 6.9
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/eligible",
+          "instance": {
+            "eligible": "not-a-boolean",
+            "reason": "zone_may_govern",
+            "kept_fraction": 0.78,
+            "bands": [
+              {
+                "feature": "fixed_left",
+                "nodes": 410,
+                "max_von_mises_mpa": 7.2
+              },
+              {
+                "feature": "load_strip",
+                "nodes": 190,
+                "max_von_mises_mpa": 6.9
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/solver/analysis.schema.json#/$defs/AnalysisZoneBand",
+      "valid": [
+        {
+          "feature": "fixed_end",
+          "nodes": 310,
+          "max_von_mises_mpa": 2.4
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/feature",
+          "instance": {
+            "nodes": 310,
+            "max_von_mises_mpa": 2.4
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "feature": "fixed_end",
+            "nodes": 310,
+            "max_von_mises_mpa": 2.4,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/feature",
+          "instance": {
+            "feature": 12345,
+            "nodes": 310,
+            "max_von_mises_mpa": 2.4
           }
         }
       ]
