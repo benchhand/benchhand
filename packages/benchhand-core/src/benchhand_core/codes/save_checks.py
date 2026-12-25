@@ -62,6 +62,7 @@ CODES: Mapping[str, str] = {
     "requirement.bound_one_sided": "a requirement's lower limit is on a quantity that its check reports only as an upper bound",
     "requirement.check_mismatch": "a requirement's verified_by names a check that doesn't establish the requirement's quantity",
     "requirement.check_unknown": "a requirement's verified_by names a check with no declared quantity",
+    "requirement.field_not_check": "a requirement's verified_by names topopt, a topology field, which is a suggestion to model from and never a check",
     "requirement.no_limit": "a requirement measures a scalar quantity and states no limit to judge it by",
     "requirement.unit_mismatch": "a requirement's limit is in a unit of another dimension than its quantity",
 }
