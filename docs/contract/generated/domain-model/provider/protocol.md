@@ -337,11 +337,26 @@ Relationships in diagram 16:
 | KernelInspectPartsOutput | composition via `values` | KernelInspectPartsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
 
-### 17. `CadAppUnfoldInput`
+### 17. `KernelWallThicknessOutput`
 
-![Diagram 17 of provider/protocol, CadAppUnfoldInput: the table below lists its relationships](protocol/cadappunfoldinput.svg)
+![Diagram 17 of provider/protocol, KernelWallThicknessOutput: the table below lists its relationships](protocol/kernelwallthicknessoutput.svg)
 
 Relationships in diagram 17:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelWallThicknessOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelWallThicknessPart | composition via `skins` | KernelWallSkin | 0..1000 |
+| KernelWallThicknessPart | composition via `rays_outside_skins` | KernelWallRaysOutside | 0..1 |
+| KernelWallThicknessOutput.values | composition via `parts` | KernelWallThicknessPart | 0..5000 |
+| KernelWallThicknessOutput | composition via `values` | KernelWallThicknessOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelWallThicknessOutput | — |
+
+### 18. `CadAppUnfoldInput`
+
+![Diagram 18 of provider/protocol, CadAppUnfoldInput: the table below lists its relationships](protocol/cadappunfoldinput.svg)
+
+Relationships in diagram 18:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -350,11 +365,11 @@ Relationships in diagram 17:
 | CadAppUnfoldCheckInput | composition via `tooling` | CadAppUnfoldTooling | 0..1 |
 | CadAppUnfoldInput | composition via `check` | CadAppUnfoldCheckInput | 0..1 |
 
-### 18. `KernelToolReachInput`
+### 19. `KernelToolReachInput`
 
-![Diagram 18 of provider/protocol, KernelToolReachInput: the table below lists its relationships](protocol/kerneltoolreachinput.svg)
+![Diagram 19 of provider/protocol, KernelToolReachInput: the table below lists its relationships](protocol/kerneltoolreachinput.svg)
 
-Relationships in diagram 18:
+Relationships in diagram 19:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -370,20 +385,6 @@ Relationships in diagram 18:
 | KernelReach | composition via `envelope` | KernelReachEnvelope | 1 |
 | KernelToolReachInput | composition via `reaches` | KernelReach | 1..2000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelToolReachInput | — |
-
-### 19. `KernelWallThicknessOutput`
-
-![Diagram 19 of provider/protocol, KernelWallThicknessOutput: the table below lists its relationships](protocol/kernelwallthicknessoutput.svg)
-
-Relationships in diagram 19:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
-| KernelWallThicknessOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelWallThicknessPart | composition via `skins` | KernelWallSkin | 0..1000 |
-| KernelWallThicknessOutput.values | composition via `parts` | KernelWallThicknessPart | 0..5000 |
-| KernelWallThicknessOutput | composition via `values` | KernelWallThicknessOutput.values | 1 |
-| KernelInspectOutput | inheritance (the source is the parent) | KernelWallThicknessOutput | — |
 
 ### 20. `KernelDrawSheetOutput`
 
@@ -2052,9 +2053,68 @@ In diagram 16.
 | `min` | `number[3]` | yes |  |
 | `max` | `number[3]` | yes |  |
 
-### `CadAppUnfoldInput`
+### `KernelWallThicknessOutput`
 
 In diagram 17.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const wall_thickness` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelWallThicknessOutput.values`
+
+In diagram 17.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `parts` | `KernelWallThicknessPart[0..5000]` | yes |  |
+
+### `KernelWallThicknessPart`
+
+In diagram 17.
+
+One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it. With `skins`, `unskinned_min_mm` and `rays_outside_skins` set the rays of each listed skin apart from the rest: a consumer judges a skin by its exact thickness, every other ray by the wall rules, and a ray outside every skin by the sample alone
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `status` | `KernelWallThicknessStatus = sampled\|indeterminate` | yes |  |
+| `skins` | `KernelWallSkin[0..1000]` | no | The horizontal skins of a sampled part, thinnest first: at most 1,000, so a pair that isn't listed is thicker than each that is. Absent when the part isn't sampled, or has more than 400 horizontal planar faces, which the provider doesn't pair; absence lists nothing, and no consumer may read it as a part with no skin |
+| `unskinned_min_mm` | `number` | no | With `skins`: the shortest ray of the sample that doesn't run from one face of a listed skin to its other face, the first face it leaves the material through. Absent when every ray that hit runs so. A ray is never set apart by its length: one inside a skin's region, or a skin's own ray of a pair that isn't listed, is counted here |
+| `rays_outside_skins` | `KernelWallRaysOutside` | no | With `skins`: the rays of the sample, besides each listed skin's own, that lie in no listed skin. The provider gives it with every `skins`; a consumer that finds `skins` without it sets no ray apart and judges every ray as a wall |
+| `sampled_min_mm` | `number` | no |  |
+| `at` | `number[3]` | no |  |
+| `samples` | `integer` | yes |  |
+| `coverage` | `number` | yes |  |
+
+### `KernelWallSkin`
+
+In diagram 17.
+
+One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample, to 9 decimals. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `lower_face` | `integer` | yes |  |
+| `upper_face` | `integer` | yes |  |
+| `thickness_mm` | `number` | yes |  |
+
+### `KernelWallRaysOutside`
+
+In diagram 17.
+
+The rays of a sampled part, besides each listed skin's own, that lie in no listed skin of their solid, counted by their direction in the orientation the request names. A ray lies in a skin when both its ends are between the skin's two planes and over the region its two faces share in x and y, to 1e-6 mm, and it is at least as long as the skin is thick, so the skin is the thinner way across there: a ray across a plate lies in the plate's skin, and one across an upright wall lies in none
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `across` | `integer` | yes | The rays that run more across than up or down, as through a wall |
+| `up` | `integer` | yes | The rays that run at least as much up or down as across, as through a curved or sloped skin |
+
+### `CadAppUnfoldInput`
+
+In diagram 18.
 
 What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold (CAD-libraries D-44, amended 2026-12-16), with the K model that develops its bends and an optional block of manufacturability checks. The host checks `input` against this definition before it sends the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`. Exactly one K model is given, as `kFactor`, `kTable` or `kStandard`: the host refuses to send a request with none or more than one, and a provider refuses one as `invalid-params`, because the schema can't say "exactly one" for a receiver that drops unknown properties. A host that doesn't know the provider takes `kTable`, `kStandard` or `check` sends `kFactor` alone.
 
@@ -2070,7 +2130,7 @@ What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part 
 
 ### `CadAppUnfoldKRow`
 
-In diagram 17.
+In diagram 18.
 
 One row of a K table: the K at an inner radius over thickness.
 
@@ -2081,7 +2141,7 @@ One row of a K table: the K at an inner radius over thickness.
 
 ### `CadAppUnfoldCheckInput`
 
-In diagram 17.
+In diagram 18.
 
 The manufacturability checks to run on the flat pattern (flatmat's `check`). A rule that lacks an input it needs doesn't run, and the output's `check.notRun` says so: it is never read as no finding.
 
@@ -2097,7 +2157,7 @@ The manufacturability checks to run on the flat pattern (flatmat's `check`). A r
 
 ### `CadAppUnfoldMaterial`
 
-In diagram 17.
+In diagram 18.
 
 A material's figures for the checks (flatmat's `Material`). The caller states them: the provider has no table of its own.
 
@@ -2113,7 +2173,7 @@ A material's figures for the checks (flatmat's `Material`). The caller states th
 
 ### `CadAppUnfoldTooling`
 
-In diagram 17.
+In diagram 18.
 
 The press brake's tools, by flatmat's built-in catalogue names: a die is also `V<opening in mm>`.
 
@@ -2124,7 +2184,7 @@ The press brake's tools, by flatmat's built-in catalogue names: a die is also `V
 
 ### `KernelToolReachInput`
 
-In diagram 18.
+In diagram 19.
 
 The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state that don't move with the operated part. It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037)
 
@@ -2138,7 +2198,7 @@ The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool 
 
 ### `KernelReach`
 
-In diagram 18.
+In diagram 19.
 
 One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`, so none of it is an obstacle: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` outside `unit` is an obstacle
 
@@ -2155,7 +2215,7 @@ One tool access of a step, in the step's state. `base` is the operated part: the
 
 ### `KernelReachEnvelope` «union»
 
-In diagram 18.
+In diagram 19.
 
 The tool's envelope: a project part's built geometry, by its part number among the request's `geometry` (the tool access's `envelope_part`), or a sourced STEP file with its sha256 (its `envelope`). It holds at least one solid
 
@@ -2163,7 +2223,7 @@ No fields of its own.
 
 ### `KernelReachEnvelopeFile`
 
-In diagram 18.
+In diagram 19.
 
 An envelope from a sourced STEP file, read from its verified bytes as a part's STEP is
 
@@ -2173,7 +2233,7 @@ An envelope from a sourced STEP file, read from its verified bytes as a part's S
 
 ### `KernelInterferenceInput`
 
-In diagram 18.
+In diagram 19.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2184,7 +2244,7 @@ In diagram 18.
 
 ### `KernelInterferenceOccurrence`
 
-In diagram 18.
+In diagram 19.
 
 One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)
 
@@ -2196,58 +2256,12 @@ One placed occurrence to check for interference: an ExportTreeLeaf, whose occurr
 
 ### `KernelInterferenceInput.pairs`
 
-In diagram 18.
+In diagram 19.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `a` | `KernelInstancePath` | yes |  |
 | `b` | `KernelInstancePath` | yes |  |
-
-### `KernelWallThicknessOutput`
-
-In diagram 19.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const wall_thickness` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `values` | `object` | yes |  |
-
-### `KernelWallThicknessOutput.values`
-
-In diagram 19.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `parts` | `KernelWallThicknessPart[0..5000]` | yes |  |
-
-### `KernelWallThicknessPart`
-
-In diagram 19.
-
-One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `status` | `KernelWallThicknessStatus = sampled\|indeterminate` | yes |  |
-| `skins` | `KernelWallSkin[0..1000]` | no | The horizontal skins of a sampled part, thinnest first: at most 1,000, so a pair that isn't listed is thicker than each that is. Absent when the part isn't sampled, or has more than 400 horizontal planar faces, which the provider doesn't pair; absence lists nothing, and no consumer may read it as a part with no skin |
-| `sampled_min_mm` | `number` | no |  |
-| `at` | `number[3]` | no |  |
-| `samples` | `integer` | yes |  |
-| `coverage` | `number` | yes |  |
-
-### `KernelWallSkin`
-
-In diagram 19.
-
-One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `lower_face` | `integer` | yes |  |
-| `upper_face` | `integer` | yes |  |
-| `thickness_mm` | `number` | yes |  |
 
 ### `KernelDrawSheetOutput`
 

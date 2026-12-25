@@ -701,13 +701,27 @@ def test_a_wall_thickness_status_is_sampled_or_indeterminate_and_nothing_else() 
 def test_a_sampled_wall_lists_skins_of_a_positive_thickness_between_two_faces() -> None:
     part = _example("KernelWallThicknessPart")
     skin = {"lower_face": 2, "upper_face": 3, "thickness_mm": 0.6}
-    assert _paths(_def("KernelWallThicknessPart"), {**part, "skins": [skin]}) == []
+    outside = {"across": 0, "up": 0}
+    assert (
+        _paths(_def("KernelWallThicknessPart"), {**part, "skins": [skin], "rays_outside_skins": outside})
+        == []
+    )
     for broken in (
         {**skin, "thickness_mm": 0},
         {**skin, "lower_face": -1},
         {"upper_face": 3, "thickness_mm": 0.6},
     ):
-        assert _paths(_def("KernelWallThicknessPart"), {**part, "skins": [broken]}) != []
+        listed = {**part, "skins": [broken], "rays_outside_skins": outside}
+        assert _paths(_def("KernelWallThicknessPart"), listed) != []
+
+
+def test_the_rays_outside_the_skins_are_counts() -> None:
+    part = {**_example("KernelWallThicknessPart"), "skins": []}
+    assert (
+        _paths(_def("KernelWallThicknessPart"), {**part, "rays_outside_skins": {"across": 3, "up": 0}}) == []
+    )
+    for broken in ({"across": -1, "up": 0}, {"across": 1.5, "up": 0}, {"across": 1}):
+        assert _paths(_def("KernelWallThicknessPart"), {**part, "rays_outside_skins": broken}) != []
 
 
 def test_a_wall_thickness_request_takes_a_rotation_and_refuses_a_short_axis() -> None:

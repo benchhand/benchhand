@@ -3693,7 +3693,7 @@ Type: one of `"sampled"`, `"indeterminate"`
 
 ### `KernelWallThicknessPart`
 
-One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it. With `skins`, `unskinned_min_mm` and `rays_outside_skins` set the rays of each listed skin apart from the rest: a consumer judges a skin by its exact thickness, every other ray by the wall rules, and a ray outside every skin by the sample alone
 
 Type: object
 
@@ -3702,6 +3702,8 @@ Type: object
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `status` | [`KernelWallThicknessStatus`](#kernelwallthicknessstatus) | yes |  |
 | `skins` | array of [`KernelWallSkin`](#kernelwallskin) | no | The horizontal skins of a sampled part, thinnest first: at most 1,000, so a pair that isn't listed is thicker than each that is. Absent when the part isn't sampled, or has more than 400 horizontal planar faces, which the provider doesn't pair; absence lists nothing, and no consumer may read it as a part with no skin `maxItems: 1000` |
+| `unskinned_min_mm` | number | no | With `skins`: the shortest ray of the sample that doesn't run from one face of a listed skin to its other face, the first face it leaves the material through. Absent when every ray that hit runs so. A ray is never set apart by its length: one inside a skin's region, or a skin's own ray of a pair that isn't listed, is counted here `minimum: 0` |
+| `rays_outside_skins` | [`KernelWallRaysOutside`](#kernelwallraysoutside) | no | With `skins`: the rays of the sample, besides each listed skin's own, that lie in no listed skin. The provider gives it with every `skins`; a consumer that finds `skins` without it sets no ray apart and judges every ray as a wall |
 | `sampled_min_mm` | number | no | `minimum: 0` |
 | `at` | array of number | no | `minItems: 3`, `maxItems: 3` |
 | `samples` | integer | yes | `minimum: 0` |
@@ -3763,6 +3765,35 @@ Example:
 
 ```json
 {
+  "pn": "LMP-0005",
+  "status": "sampled",
+  "sampled_min_mm": 0.6,
+  "at": [
+    10,
+    10,
+    0
+  ],
+  "samples": 150,
+  "coverage": 1,
+  "skins": [
+    {
+      "lower_face": 4,
+      "upper_face": 5,
+      "thickness_mm": 0.6
+    }
+  ],
+  "unskinned_min_mm": 20,
+  "rays_outside_skins": {
+    "across": 0,
+    "up": 0
+  }
+}
+```
+
+Example:
+
+```json
+{
   "pn": "LMP-0004",
   "status": "indeterminate",
   "samples": 0,
@@ -3772,7 +3803,7 @@ Example:
 
 ### `KernelWallSkin`
 
-One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair
+One pair of opposed horizontal planar faces of a valid closed solid, in the orientation the request names: `upper_face` faces up (its outward normal is +z) above `lower_face`, which faces down, with their regions overlapping in x and y. `thickness_mm` is the exact distance between the two planes in z, never a sample, to 9 decimals. A face is named by its B-rep index in the part's STEP, as a `KernelFaceRef` names it. A pair may span a cavity between its faces, and each skin of the cavity is its own pair. A face that is part of a curved or sloped surface is in no pair
 
 Type: object
 
@@ -3791,6 +3822,28 @@ Example:
   "lower_face": 2,
   "upper_face": 3,
   "thickness_mm": 0.6
+}
+```
+
+### `KernelWallRaysOutside`
+
+The rays of a sampled part, besides each listed skin's own, that lie in no listed skin of their solid, counted by their direction in the orientation the request names. A ray lies in a skin when both its ends are between the skin's two planes and over the region its two faces share in x and y, to 1e-6 mm, and it is at least as long as the skin is thick, so the skin is the thinner way across there: a ray across a plate lies in the plate's skin, and one across an upright wall lies in none
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `across` | integer | yes | The rays that run more across than up or down, as through a wall `minimum: 0` |
+| `up` | integer | yes | The rays that run at least as much up or down as across, as through a curved or sloped skin `minimum: 0` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "across": 0,
+  "up": 0
 }
 ```
 

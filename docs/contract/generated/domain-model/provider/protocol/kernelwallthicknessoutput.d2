@@ -25,6 +25,8 @@ direction: right
     "pn": "KernelPartNumber" { constraint: "req" }
     "status": "KernelWallThicknessStatus = sampled|indeterminate" { constraint: "req" }
     "skins": "KernelWallSkin[0..1000]"
+    "unskinned_min_mm": "number"
+    "rays_outside_skins": "KernelWallRaysOutside"
     "sampled_min_mm": "number"
     "at": "number[3]"
     "samples": "integer" { constraint: "req" }
@@ -37,6 +39,13 @@ direction: right
     "lower_face": "integer" { constraint: "req" }
     "upper_face": "integer" { constraint: "req" }
     "thickness_mm": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelWallRaysOutside": {
+    class: owned
+    label: "KernelWallRaysOutside  «type»"
+    shape: sql_table
+    "across": "integer" { constraint: "req" }
+    "up": "integer" { constraint: "req" }
   }
 }
 "stub__provider_protocol__KernelIdentity": {
@@ -53,5 +62,6 @@ direction: right
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessPart"."skins" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallSkin": "skins [0..1000]" { class: composition }
+"aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessPart"."rays_outside_skins" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallRaysOutside": "rays_outside_skins [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput__values"."parts" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessPart": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput"."values" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput__values": "values [1]" { class: composition }

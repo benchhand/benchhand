@@ -309,80 +309,159 @@ def test_a_calibrated_min_feature_fails_a_0_42_mm_wall_where_the_machine_alone_o
     assert (warned.status.value, warned.basis.value if warned.basis else None) == ("warn", "machine")
 
 
-def skinned(wall_min_mm: float, *thickness_mm: float) -> dict[str, Any]:
-    """A sampled wall whose kernel listed horizontal skins of ``thickness_mm``, each with its two faces."""
+def listed(sampled_min_mm: float, *thickness_mm: float) -> dict[str, Any]:
+    """A sampled wall whose kernel listed horizontal skins of ``thickness_mm``, each with its two faces, and set no
+    ray apart from them, as a kernel before the rays were set apart did."""
     skins = [
         {"lower_face": 2 * n, "upper_face": 2 * n + 1, "thickness_mm": each}
         for n, each in enumerate(thickness_mm)
     ]
-    return {**thin(wall_min_mm), "skins": skins}
+    return {**thin(sampled_min_mm), "skins": skins}
+
+
+def skinned(
+    sampled_min_mm: float,
+    *thickness_mm: float,
+    unskinned: float | None = 20.0,
+    across: int = 0,
+    up: int = 0,
+) -> dict[str, Any]:
+    """A wall row of ``listed`` skins with the rays apart from them: the shortest other ray ``unskinned``, and the
+    rays outside every skin, ``across`` and ``up``. By default every other ray lies in a skin, as across a plate."""
+    row = {**listed(sampled_min_mm, *thickness_mm), "rays_outside_skins": {"across": across, "up": up}}
+    return row if unskinned is None else {**row, "unskinned_min_mm": unskinned}
 
 
 def judged(
-    tmp_path: Path, wall: Mapping[str, Any], using: FdmMachine | None = None, **hints: Any
+    tmp_path: Path, wall: Mapping[str, Any], using: FdmMachine | None = None, layer: float = 0.2
 ) -> CheckResult:
-    return one(tmp_path, part_file(layer_height_mm=0.2, **hints), measured(wall=wall), using)[
-        "fdm.min_feature"
-    ]
+    return one(tmp_path, part_file(layer_height_mm=layer), measured(wall=wall), using)["fdm.min_feature"]
+
+
+def statuses(found: CheckResult) -> tuple[str, str | None, str | None]:
+    return found.status.value, found.basis.value if found.basis else None, found.reason
 
 
 def test_a_0_4_mm_floor_at_a_0_2_mm_layer_fails_naming_2_layers_against_3(tmp_path: Path) -> None:
     found = judged(tmp_path, skinned(0.4, 0.4))
-    assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "generic")
-    assert (
-        found.message
-        == "the thinnest horizontal skin is 0.4 mm, 2 layers of 0.2 mm, against the 3 layers a skin needs"
+    assert statuses(found) == ("fail", "generic", None)
+    assert found.message.startswith(
+        "the thinnest horizontal skin is 0.4 mm, 2 layers of 0.2 mm, against the 3 layers a skin needs; "
     )
     assert found.report is not None and found.report["skins"] == {"count": 1, "thinnest_mm": 0.4}
 
 
 def test_a_0_6_mm_floor_at_a_0_2_mm_layer_passes_with_the_generic_basis(tmp_path: Path) -> None:
     found = judged(tmp_path, skinned(0.6, 0.6))
-    assert (found.status.value, found.basis.value if found.basis else None, found.reason) == (
-        "pass",
-        "generic",
-        None,
+    assert statuses(found) == ("pass", "generic", None)
+    assert found.message == (
+        "the thinnest horizontal skin is 0.6 mm, 3 layers of 0.2 mm, at least the 3 layers a skin needs; "
+        "every other sampled ray lies in a horizontal skin and none is thin: the shortest other ray is 20 mm"
     )
-    assert (
-        found.message
-        == "the thinnest horizontal skin is 0.6 mm, 3 layers of 0.2 mm, at least the 3 layers a skin needs"
-    )
+    assert found.report is not None and found.report["apart"] == {
+        "unskinned_min_mm": 20.0,
+        "across": 0,
+        "up": 0,
+    }
 
 
 def test_a_calibrated_min_skin_layers_of_4_fails_the_0_6_mm_floor_with_the_calibrated_basis(
     tmp_path: Path,
 ) -> None:
     found = judged(tmp_path, skinned(0.6, 0.6), machine(calibrated={"min_skin_layers": 4}))
-    assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "calibrated")
+    assert statuses(found) == ("fail", "calibrated", None)
     assert "3 layers of 0.2 mm, against the 4 layers a skin needs" in found.message
 
 
+def test_a_skin_short_of_three_layers_by_any_amount_fails(tmp_path: Path) -> None:
+    """PR #1311 review 1: 0.749999875 mm is 2.9999995 layers of 0.25 mm."""
+    found = judged(tmp_path, skinned(0.749999875, 0.749999875), layer=0.25)
+    assert statuses(found) == ("fail", "generic", None)
+    assert "2 layers of 0.25 mm, against the 3 layers" in found.message
+
+
 def test_the_floor_turned_on_its_side_is_judged_as_a_wall(tmp_path: Path) -> None:
-    found = judged(tmp_path, skinned(0.4, 20.0))
-    assert (found.status.value, found.basis.value if found.basis else None) == ("warn", "machine")
+    found = judged(tmp_path, skinned(0.4, 20.0, unskinned=0.4, across=50))
+    assert statuses(found) == ("warn", "machine", None)
     assert found.message.endswith("a sampled wall of 0.4 mm is under the 0.8 mm limit")
     assert "the thinnest horizontal skin is 20 mm, 100 layers" in found.message
 
 
-def test_a_domed_skin_has_no_listed_pair_and_is_unknown_with_wall_sampled_never_pass(tmp_path: Path) -> None:
-    found = judged(tmp_path, {**thin(1.2), "skins": []})
+def test_a_thin_upright_wall_beside_a_passing_floor_is_judged_as_a_wall(tmp_path: Path) -> None:
+    """PR #1311 review 1: a 0.65 mm floor earns three layers, and the sample's minimum is its own, but the 0.7 mm
+    wall beside it fails the calibrated 0.75 mm, and without it warns under two nozzles."""
+    wall = skinned(0.65, 0.65, 20.0, unskinned=0.7, across=50)
+    failed = judged(tmp_path, wall, machine(calibrated={"min_feature_mm": 0.75}))
+    assert statuses(failed) == ("fail", "calibrated", None)
+    assert "a sampled wall of 0.7 mm is under the 0.75 mm limit" in failed.message
+    assert statuses(judged(tmp_path, wall)) == ("warn", "machine", None)
+
+
+def test_an_upright_wall_a_hair_under_the_nozzle_beside_a_passing_skin_fails(tmp_path: Path) -> None:
+    found = judged(tmp_path, skinned(0.39995, 0.4, unskinned=0.39995, across=50), layer=0.125)
+    assert statuses(found) == ("fail", "machine", None)
+
+
+def test_a_wall_outside_every_skin_none_of_it_thin_is_unknown_not_a_pass(tmp_path: Path) -> None:
+    found = judged(tmp_path, skinned(0.6, 0.6, unskinned=2.4, across=50))
+    assert statuses(found) == ("unknown", None, "wall.sampled")
+    assert "50 sampled rays lie outside every horizontal skin" in found.message
+
+
+@pytest.mark.parametrize("sampled_mm", [0.6, 1.2])
+def test_a_domed_skin_is_unknown_with_wall_sampled_never_pass(tmp_path: Path, sampled_mm: float) -> None:
+    found = judged(tmp_path, skinned(sampled_mm, unskinned=sampled_mm, across=10, up=40))
+    assert (found.status.value, found.reason) == ("unknown", "wall.sampled")
+
+
+def test_a_floor_with_a_dome_beside_it_does_not_pass_on_its_skin(tmp_path: Path) -> None:
+    found = judged(tmp_path, skinned(0.6, 0.6, unskinned=1.2, up=40))
     assert (found.status.value, found.reason) == ("unknown", "wall.sampled")
 
 
 def test_a_thin_wall_beside_a_passing_skin_is_still_judged_as_a_wall(tmp_path: Path) -> None:
-    found = judged(tmp_path, skinned(0.3, 0.6))
+    found = judged(tmp_path, skinned(0.3, 0.6, unskinned=0.3, across=50))
     assert found.status.value == "fail"
-    assert found.message.endswith("a sampled wall of 0.3 mm is under the 0.4 mm limit")
+    assert "a sampled wall of 0.3 mm is under the 0.4 mm limit" in found.message
 
 
-def test_a_skin_with_no_layer_height_is_unknown_and_the_wall_rule_still_runs(tmp_path: Path) -> None:
+def test_a_skin_without_a_layer_height_is_counted_in_the_machine_s_largest_layer(tmp_path: Path) -> None:
     found = one(tmp_path, part_file(), measured(wall=skinned(0.6, 0.6)))["fdm.min_feature"]
+    assert statuses(found) == ("fail", "generic", None)
+    assert "0.6 mm, 2 layers of the machine's largest layer of 0.3 mm, against the 3 layers" in found.message
+
+
+def test_a_skin_with_no_layer_height_anywhere_is_unknown(tmp_path: Path) -> None:
+    unranged = FdmMachine.model_validate({k: v for k, v in MACHINE_FIELDS.items() if k != "layer_max_mm"})
+    found = one(tmp_path, part_file(), measured(wall=skinned(0.6, 0.6)), unranged)["fdm.min_feature"]
     assert (found.status.value, found.reason) == ("unknown", "hint.missing")
-    assert "a sampled wall of" in found.message or "sampling bounds nothing" in found.message
+
+
+@pytest.mark.parametrize(
+    "wall",
+    [
+        listed(1.2, 1.2),
+        {**skinned(1.2, 1.2), "unskinned_min_mm": 1.0},
+        {**skinned(1.2, 1.2), "rays_outside_skins": {"across": True, "up": 0}},
+        skinned(1.2, 1.2, unskinned=None, across=3),
+        skinned(1.0, 1.2),
+    ],
+    ids=["not-apart", "shorter-than-all", "bool-count", "outside-without-a-ray", "shorter-than-a-skin"],
+)
+def test_a_skin_whose_rays_are_not_set_apart_consistently_never_passes(
+    tmp_path: Path, wall: dict[str, Any]
+) -> None:
+    found = judged(tmp_path, wall)
+    assert (found.status.value, found.reason) == ("unknown", "wall.sampled")
+
+
+def test_no_listed_skin_with_no_ray_outside_one_never_passes(tmp_path: Path) -> None:
+    found = judged(tmp_path, skinned(1.2, unskinned=1.2))
+    assert (found.status.value, found.reason) == ("unknown", "wall.sampled")
 
 
 def test_a_skin_list_that_does_not_read_lists_nothing_and_never_passes(tmp_path: Path) -> None:
-    broken = {**thin(1.2), "skins": [{"thickness_mm": 0.6}, {"thickness_mm": "thick"}]}
+    broken = {**skinned(1.2, 0.6), "skins": [{"thickness_mm": 0.6}, {"thickness_mm": "thick"}]}
     found = judged(tmp_path, broken)
     assert (found.status.value, found.reason) == ("unknown", "wall.sampled")
 

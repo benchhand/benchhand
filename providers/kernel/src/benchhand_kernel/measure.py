@@ -19,7 +19,8 @@ environment without a kernel. A measurement is a value with its unit in its name
   face's outward normal points along the ray (the ray leaves the material there). A face outside every valid closed
   solid, such as a loose face or an open shell, has no material to measure across, so it is never sampled and its
   shape's sample is indeterminate. A sample is a lower-bound witness, never a bound: a region between samples can be
-  thinner than every sample. ``Wall.status`` says whether the sample can be read at all.
+  thinner than every sample. ``Wall.status`` says whether the sample can be read at all. A ``RayKind`` the caller
+  gives sorts each ray that hit into ``Wall.apart``, as :mod:`benchhand_kernel.skins` sets a skin's own rays apart.
 - **Strict Boolean check.** OCCT's ``BOPAlgo_ArgumentAnalyzer`` with every mode on, run on the shape as one Boolean
   argument. It reports what it finds and gates nothing."""
 
@@ -27,7 +28,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -70,12 +71,37 @@ class Section:
     polylines: tuple[tuple[tuple[float, float], ...], ...]
 
 
+RAY_SKIN = "skin"
+"""A ray a :data:`RayKind` sets apart: it runs from one face of a pair to the other."""
+RAY_INSIDE = "inside"
+"""A ray a :data:`RayKind` places inside a region it vouches for."""
+RAY_ACROSS = "across"
+"""A ray outside every region, that runs more across than up or down."""
+RAY_UP = "up"
+"""A ray outside every region, that runs at least as much up or down as across."""
+
+RayKind = Callable[[Any, Any, Vector, Vector], str]
+"""What a ray that hit is, from the face it starts on, the face it leaves the material through, and its two ends:
+one of ``RAY_SKIN``, ``RAY_INSIDE``, ``RAY_ACROSS`` and ``RAY_UP``."""
+
+
+@dataclass(frozen=True)
+class Apart:
+    """A wall sample with the rays of a :data:`RayKind` sorted: the shortest ray that isn't ``RAY_SKIN``, None when
+    none hit, and how many rays are ``RAY_ACROSS`` and ``RAY_UP``."""
+
+    min_mm: float | None
+    across: int
+    up: int
+
+
 @dataclass(frozen=True)
 class Wall:
     """One shape's wall sample: the rays cast, how many hit an opposite face, and the shortest hit with the point on
     its starting face. ``min_mm`` and ``at`` are None when no ray hit. ``loose_faces`` counts the faces outside every
     valid closed solid, which no ray starts from, and ``unsampled_faces`` the faces of those solids with no sample
-    point. Either makes the sample indeterminate, as a whole face is missing from it."""
+    point. Either makes the sample indeterminate, as a whole face is missing from it. ``apart`` sorts the rays that
+    hit by the :data:`RayKind` the sample was given, None without one."""
 
     samples: int
     hits: int
@@ -83,6 +109,7 @@ class Wall:
     at: Vector | None
     loose_faces: int = 0
     unsampled_faces: int = 0
+    apart: Apart | None = None
 
     @property
     def coverage(self) -> float:
@@ -493,13 +520,18 @@ def faces_of(shape: Any) -> list[Any]:
     return [cast(found.FindKey(n)) for n in range(1, found.Extent() + 1)]
 
 
-def face_index(shape: Any, face: Any) -> int | None:
-    """The B-rep index of ``face`` in ``shape``, counted from 0 as :func:`face_at` counts, or None when it isn't a face of
-    ``shape``."""
-    from OCP.TopAbs import TopAbs_FACE  # noqa: PLC0415
+class FaceIndex:
+    """The B-rep indices of a shape's faces, counted from 0 as :func:`face_at` counts, from one map of them."""
 
-    found = _sub_shapes(shape, TopAbs_FACE).FindIndex(face)
-    return found - 1 if found > 0 else None
+    def __init__(self, shape: Any) -> None:
+        from OCP.TopAbs import TopAbs_FACE  # noqa: PLC0415
+
+        self._faces = _sub_shapes(shape, TopAbs_FACE)
+
+    def of(self, face: Any) -> int | None:
+        """The index of ``face``, or None when it isn't a face of the shape."""
+        found = self._faces.FindIndex(face)
+        return found - 1 if found > 0 else None
 
 
 def _face_point(face: Any, uv: tuple[float, float]) -> tuple[Vector, Vector] | None:
@@ -557,9 +589,9 @@ def _face_samples(face: Any) -> list[tuple[Vector, Vector]]:
     return [sample] if sample is not None else []
 
 
-def _exit_length(caster: Any, start: Any, inward: Any) -> float | None:
-    """How far the ray from ``start`` along ``inward`` goes to the first face it meets, when it leaves the material
-    there; None when it meets no face, or meets one it enters through, which is no opposite wall."""
+def _exit(caster: Any, start: Any, inward: Any) -> tuple[float, Any] | None:
+    """How far the ray from ``start`` along ``inward`` goes to the first face it meets, and that face, when it leaves
+    the material there; None when it meets no face, or meets one it enters through, which is no opposite wall."""
     from OCP.BRepGProp import BRepGProp_Face  # noqa: PLC0415
     from OCP.gp import gp_Lin, gp_Pnt, gp_Vec  # noqa: PLC0415
 
@@ -567,8 +599,9 @@ def _exit_length(caster: Any, start: Any, inward: Any) -> float | None:
     if caster.NbPnt() < 1:
         return None
     out = gp_Vec()
-    BRepGProp_Face(caster.Face(1)).Normal(caster.UParameter(1), caster.VParameter(1), gp_Pnt(), out)
-    return float(caster.WParameter(1)) if out.Dot(gp_Vec(inward)) > 0.0 else None
+    face = caster.Face(1)
+    BRepGProp_Face(face).Normal(caster.UParameter(1), caster.VParameter(1), gp_Pnt(), out)
+    return (float(caster.WParameter(1)), face) if out.Dot(gp_Vec(inward)) > 0.0 else None
 
 
 def _clear_run(caster: Any, point: Vector, inward: Any, advance: float) -> bool:
@@ -580,11 +613,11 @@ def _clear_run(caster: Any, point: Vector, inward: Any, advance: float) -> bool:
     return all(caster.WParameter(n) <= WALL_CLASSIFY_TOLERANCE_MM for n in range(1, caster.NbPnt() + 1))
 
 
-def _ray_length(caster: Any, inside: Any, point: Vector, normal: Vector) -> float | None:
-    """How far the ray inward from ``point`` goes before it leaves the solid, from the first start of
-    ``WALL_RAY_STARTS_MM`` that ``inside`` (the solid's classifier) places in the material with no face between it
-    and ``point``. None when the ray leaves through no face, or no start qualifies: the ray is unsampled and never
-    credits a hit."""
+def _ray(caster: Any, inside: Any, point: Vector, normal: Vector) -> tuple[float, Any] | None:
+    """How far the ray inward from ``point`` goes before it leaves the solid, and the face it leaves through, from
+    the first start of ``WALL_RAY_STARTS_MM`` that ``inside`` (the solid's classifier) places in the material with no
+    face between it and ``point``. None when the ray leaves through no face, or no start qualifies: the ray is
+    unsampled and never credits a hit."""
     from OCP.gp import gp_Dir, gp_Pnt  # noqa: PLC0415
     from OCP.TopAbs import TopAbs_IN  # noqa: PLC0415
 
@@ -593,9 +626,15 @@ def _ray_length(caster: Any, inside: Any, point: Vector, normal: Vector) -> floa
         start = gp_Pnt(*(c - n * advance for c, n in zip(point, normal, strict=True)))
         inside.Perform(start, WALL_CLASSIFY_TOLERANCE_MM)
         if inside.State() == TopAbs_IN and _clear_run(caster, point, inward, advance):
-            length = _exit_length(caster, start, inward)
-            return None if length is None else length + advance
+            found = _exit(caster, start, inward)
+            return None if found is None else (found[0] + advance, found[1])
     return None
+
+
+def _ray_length(caster: Any, inside: Any, point: Vector, normal: Vector) -> float | None:
+    """The length :func:`_ray` gives the ray inward from ``point``, None when it is unsampled."""
+    found = _ray(caster, inside, point, normal)
+    return None if found is None else found[0]
 
 
 def closed_solids(shape: Any) -> list[Any]:
@@ -618,10 +657,29 @@ def closed_solids(shape: Any) -> list[Any]:
 
 @dataclass
 class _Tally:
+    kind: RayKind | None = None
     samples: int = 0
     hits: int = 0
     unsampled: int = 0
     shortest: tuple[float, Vector] | None = None
+    kinds: Counter[str] = field(default_factory=Counter)
+    unskinned: float | None = None
+
+    def sort(self, face: Any, ray: tuple[float, Any], point: Vector, normal: Vector) -> None:
+        """Sort one ray that hit by the tally's kind, when it has one."""
+        if self.kind is None:
+            return
+        length, out = ray
+        end = (point[0] - normal[0] * length, point[1] - normal[1] * length, point[2] - normal[2] * length)
+        kind = self.kind(face, out, point, end)
+        self.kinds[kind] += 1
+        if kind != RAY_SKIN and (self.unskinned is None or length < self.unskinned):
+            self.unskinned = length
+
+    def apart(self) -> Apart | None:
+        if self.kind is None:
+            return None
+        return Apart(self.unskinned, self.kinds[RAY_ACROSS], self.kinds[RAY_UP])
 
     def solid(self, solid: Any) -> None:
         """Cast the rays of every face of ``solid`` against its own boundary."""
@@ -636,18 +694,20 @@ class _Tally:
             self.unsampled += not points
             for point, normal in points:
                 self.samples += 1
-                length = _ray_length(caster, inside, point, normal)
-                if length is not None:
+                ray = _ray(caster, inside, point, normal)
+                if ray is not None:
                     self.hits += 1
-                    if self.shortest is None or length < self.shortest[0]:
-                        self.shortest = (length, point)
+                    if self.shortest is None or ray[0] < self.shortest[0]:
+                        self.shortest = (ray[0], point)
+                    self.sort(face, ray, point, normal)
 
 
-def wall_thickness(shape: Any) -> Wall:
+def wall_thickness(shape: Any, kind: RayKind | None = None) -> Wall:
     """The wall sample of ``shape``: rays cast inward from the sample points of every face of each valid closed
-    solid, against that solid alone, so a disjoint compound of solids is measured part by part."""
+    solid, against that solid alone, so a disjoint compound of solids is measured part by part. ``kind``, when given,
+    sorts each ray that hit into the sample's ``apart``."""
     solids = closed_solids(shape)
-    tally = _Tally()
+    tally = _Tally(kind)
     for solid in solids:
         tally.solid(solid)
     loose = count_faces(shape) - (count_faces(compound(solids)) if solids else 0)
@@ -659,6 +719,7 @@ def wall_thickness(shape: Any) -> Wall:
         shortest[1] if shortest else None,
         loose_faces=loose,
         unsampled_faces=tally.unsampled,
+        apart=tally.apart(),
     )
 
 

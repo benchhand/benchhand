@@ -9472,6 +9472,30 @@
           "coverage": 1
         },
         {
+          "pn": "LMP-0005",
+          "status": "sampled",
+          "sampled_min_mm": 0.6,
+          "at": [
+            10,
+            10,
+            0
+          ],
+          "samples": 150,
+          "coverage": 1,
+          "skins": [
+            {
+              "lower_face": 4,
+              "upper_face": 5,
+              "thickness_mm": 0.6
+            }
+          ],
+          "unskinned_min_mm": 20,
+          "rays_outside_skins": {
+            "across": 0,
+            "up": 0
+          }
+        },
+        {
           "pn": "LMP-0004",
           "status": "indeterminate",
           "samples": 0,
@@ -9535,13 +9559,100 @@
           "mutation": "remove-property",
           "pointer": "/pn",
           "instance": {
+            "status": "sampled",
+            "sampled_min_mm": 0.6,
+            "at": [
+              10,
+              10,
+              0
+            ],
+            "samples": 150,
+            "coverage": 1,
+            "skins": [
+              {
+                "lower_face": 4,
+                "upper_face": 5,
+                "thickness_mm": 0.6
+              }
+            ],
+            "unskinned_min_mm": 20,
+            "rays_outside_skins": {
+              "across": 0,
+              "up": 0
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0005",
+            "status": "sampled",
+            "sampled_min_mm": 0.6,
+            "at": [
+              10,
+              10,
+              0
+            ],
+            "samples": 150,
+            "coverage": 1,
+            "skins": [
+              {
+                "lower_face": 4,
+                "upper_face": 5,
+                "thickness_mm": 0.6
+              }
+            ],
+            "unskinned_min_mm": 20,
+            "rays_outside_skins": {
+              "across": 0,
+              "up": 0
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "status": "sampled",
+            "sampled_min_mm": 0.6,
+            "at": [
+              10,
+              10,
+              0
+            ],
+            "samples": 150,
+            "coverage": 1,
+            "skins": [
+              {
+                "lower_face": 4,
+                "upper_face": 5,
+                "thickness_mm": 0.6
+              }
+            ],
+            "unskinned_min_mm": 20,
+            "rays_outside_skins": {
+              "across": 0,
+              "up": 0
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
             "status": "indeterminate",
             "samples": 0,
             "coverage": 0
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -9553,7 +9664,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "wrong-type",
           "pointer": "/pn",
           "instance": {
@@ -9603,6 +9714,44 @@
             "lower_face": "not-a-number",
             "upper_face": 3,
             "thickness_mm": 0.6
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelWallRaysOutside",
+      "valid": [
+        {
+          "across": 0,
+          "up": 0
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/across",
+          "instance": {
+            "up": 0
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "across": 0,
+            "up": 0,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/across",
+          "instance": {
+            "across": "not-a-number",
+            "up": 0
           }
         }
       ]

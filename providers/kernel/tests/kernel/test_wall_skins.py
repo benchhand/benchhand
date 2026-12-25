@@ -6,7 +6,9 @@
 
 `task kernel-test -- cadquery|build123d providers/kernel/tests/kernel/test_wall_skins.py` drives the real provider
 over the protocol, in either kernel, because the operation needs OCCT only. A skin is a pair of opposed horizontal
-planar faces with the exact distance between their planes; the part is turned by the request's ``rotation`` first."""
+planar faces with the exact distance between their planes; the part is turned by the request's ``rotation`` first.
+Beside the skins the row sets each skin's own rays apart, so ``fdm.min_feature`` judges a wall beside a skin as a wall:
+the regressions of PR #1311's first review run the real provider's row through the real check."""
 
 from __future__ import annotations
 
@@ -14,13 +16,29 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.fdm_schema import FdmMachine
+from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_core.process.fdm.feature import min_feature
+from benchhand_core.process.fdm.inputs import Inputs
+from benchhand_core.process.plugin import Part
 from benchhand_kernel import measure, skins
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
-from test_inspect import World, box, hollow_box
+from test_inspect import World, box, hollow_box, open_box
 
 FLOOR, DOME = "TST-0031", "TST-0032"
+MACHINE: dict[str, Any] = {
+    "process": "fdm",
+    "build_volume_mm": [256, 256, 256],
+    "nozzle_mm": [0.4],
+    "hotend_max_c": 300,
+    "bed_max_c": 110,
+    "enclosed": True,
+    "layer_min_mm": 0.08,
+    "layer_max_mm": 0.3,
+}
 
 
 @pytest.fixture
@@ -28,12 +46,36 @@ def world(tmp_path: Path) -> World:
     return World(tmp_path)
 
 
-def _rows(world: World, shape: Any, **extra: Any) -> list[dict[str, Any]] | None:
-    """The ``skins`` of the one part's wall row, None when the row has none."""
+def _row(world: World, shape: Any, **extra: Any) -> dict[str, Any]:
+    """The one part's sampled wall row."""
     request = {"operation": "wall_thickness", "geometry": [world.part(FLOOR, shape)], **extra}
     (row,) = world.values(request)["parts"]
     assert row["status"] == "sampled"
-    return row.get("skins")
+    return row
+
+
+def _rows(world: World, shape: Any, **extra: Any) -> list[dict[str, Any]] | None:
+    """The ``skins`` of the one part's wall row, None when the row has none."""
+    return _row(world, shape, **extra).get("skins")
+
+
+def _judged(row: dict[str, Any], layer_mm: float, **calibrated: float) -> CheckResult:
+    """``fdm.min_feature`` over the provider's ``row``, for a part printed at ``layer_mm`` on a 0.4 mm nozzle."""
+    machine = FdmMachine.model_validate({**MACHINE, **({"calibrated": calibrated} if calibrated else {})})
+    document = {"title": "Floor", "supply": "make", "material": "petg", "process": "fdm"}
+    file = PartFile.model_validate({**document, "hints": {"fdm": {"layer_height_mm": layer_mm}}})
+    return min_feature(Inputs(Part(FLOOR, file), None, machine, {"wall": row}))
+
+
+def _dome(outer: float, inner: float, z: float = 0.0) -> Any:
+    """A hemispherical shell about the z axis from height ``z``, its walls ``outer - inner`` thick."""
+    shells = [
+        BRepPrimAPI_MakeSphere(
+            gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), radius, 0.0, 1.5707963267948966
+        ).Shape()
+        for radius in (outer, inner)
+    ]
+    return BRepAlgoAPI_Cut(*shells).Shape()
 
 
 def _levels(shape: Any, skin: dict[str, Any]) -> tuple[float, float]:
@@ -72,16 +114,71 @@ def test_a_hollow_box_lists_each_skin_of_its_cavity_thinnest_first(world: World)
 
 
 def test_a_dome_has_no_pair_of_horizontal_planar_faces(world: World) -> None:
-    sphere = BRepPrimAPI_MakeSphere(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 10.0, 0.0, 1.5707963267948966)
-    inner = BRepPrimAPI_MakeSphere(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 9.4, 0.0, 1.5707963267948966)
-    dome = BRepAlgoAPI_Cut(sphere.Shape(), inner.Shape()).Shape()
-    assert _rows(world, dome) == []
+    assert _rows(world, _dome(10.0, 9.4)) == []
 
 
-def test_a_rotation_about_an_axis_of_no_length_is_refused(world: World) -> None:
+def test_a_0_6_mm_floor_passes_its_skin_and_its_rays_across_lie_in_it(world: World) -> None:
+    row = _row(world, box((0, 0, 0), (20, 20, 0.6)))
+    assert [each["thickness_mm"] for each in row["skins"]] == [0.6]
+    assert row["sampled_min_mm"] == pytest.approx(0.6, abs=1e-6)
+    assert row["unskinned_min_mm"] == pytest.approx(20.0, abs=1e-6), "the rays up and down are the skin's own"
+    assert row["rays_outside_skins"] == {"across": 0, "up": 0}
+    found = _judged(row, 0.2)
+    assert (found.status.value, found.basis.value if found.basis else None) == ("pass", "generic")
+
+
+def test_a_floor_drawn_away_from_z_0_has_the_thickness_it_was_drawn_with(world: World) -> None:
+    (skin,) = _rows(world, box((0, 0, 10.0), (20, 20, 0.6))) or []
+    assert skin["thickness_mm"] == 0.6, "10.6 - 10.0 is 0.5999999999999996 in floating point"
+
+
+def test_a_thin_upright_wall_beside_a_passing_floor_fails_by_its_calibrated_limit_and_warns_without_it(
+    world: World,
+) -> None:
+    """PR #1311 review 1: the floor earns three layers, and the global minimum is its 0.65 mm, but the 0.7 mm wall
+    is still judged."""
+    floor, wall = box((0, 0, 0), (20, 20, 0.65)), box((30, 0, 0), (20, 0.7, 20))
+    row = _row(world, measure.compound([floor, wall]))
+    assert row["sampled_min_mm"] == pytest.approx(0.65, abs=1e-6)
+    assert row["skins"][0]["thickness_mm"] == 0.65
+    assert row["unskinned_min_mm"] == pytest.approx(0.7, abs=1e-6)
+    assert row["rays_outside_skins"]["across"] > 0
+    failed = _judged(row, 0.2, min_feature_mm=0.75)
+    assert (failed.status.value, failed.basis.value if failed.basis else None) == ("fail", "calibrated")
+    warned = _judged(row, 0.2)
+    assert (warned.status.value, warned.basis.value if warned.basis else None) == ("warn", "machine")
+    assert "a sampled wall of 0.7 mm is under the 0.8 mm limit" in warned.message
+
+
+def test_an_upright_wall_a_hair_under_the_nozzle_beside_a_passing_skin_fails(world: World) -> None:
+    floor, wall = box((0, 0, 0), (20, 20, 0.4)), box((30, 0, 0), (20, 0.39995, 20))
+    row = _row(world, measure.compound([floor, wall]))
+    found = _judged(row, 0.125)
+    assert "3 layers of 0.125 mm, at least the 3 layers" in found.message
+    assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "machine")
+
+
+@pytest.mark.parametrize("thickness_mm", [0.6, 1.2])
+def test_a_domed_skin_is_unknown_with_wall_sampled_never_pass(world: World, thickness_mm: float) -> None:
+    row = _row(world, _dome(10.0, 10.0 - thickness_mm))
+    assert row["rays_outside_skins"]["up"] > 0
+    found = _judged(row, 0.2)
+    assert (found.status.value, found.reason) == ("unknown", "wall.sampled")
+
+
+def test_a_floor_with_a_dome_beside_it_does_not_pass_on_its_skin(world: World) -> None:
+    row = _row(world, measure.compound([box((20, 20, 0), (20, 20, 0.6)), _dome(10.0, 8.8)]))
+    assert row["skins"][0]["thickness_mm"] == 0.6
+    found = _judged(row, 0.2)
+    assert (found.status.value, found.reason) == ("unknown", "wall.sampled")
+    assert "the thinnest horizontal skin is 0.6 mm, 3 layers of 0.2 mm, at least" in found.message
+
+
+@pytest.mark.parametrize("shape", [box((0, 0, 0), (20, 20, 0.4)), open_box()], ids=["sampled", "open"])
+def test_a_rotation_about_an_axis_of_no_length_is_refused(world: World, shape: Any) -> None:
     request = {
         "operation": "wall_thickness",
-        "geometry": [world.part(FLOOR, box((0, 0, 0), (20, 20, 0.4)))],
+        "geometry": [world.part(FLOOR, shape)],
         "rotation": {"axis": [0, 0, 0], "deg": 90},
     }
     output = world.inspect(request).result["output"]
@@ -91,12 +188,20 @@ def test_a_rotation_about_an_axis_of_no_length_is_refused(world: World) -> None:
 
 def test_a_part_with_more_horizontal_faces_than_the_bound_lists_none(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(skins, "SKIN_FACES_MAX", 1)
-    assert skins.skins(box((0, 0, 0), (20, 20, 0.4))) is None
+    assert skins.listing(box((0, 0, 0), (20, 20, 0.4)), None) is None
+
+
+def test_the_bound_on_horizontal_faces_is_over_the_whole_part_not_each_solid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(skins, "SKIN_FACES_MAX", 3)
+    two = measure.compound([box((0, 0, 0), (10, 10, 1)), box((20, 0, 0), (10, 10, 1))])
+    assert skins.listing(two, None) is None, "each box has 2 horizontal faces, the part 4"
 
 
 def test_only_the_thinnest_pairs_are_kept_when_there_are_more_than_the_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(skins, "SKIN_PAIRS_MAX", 1)
-    kept = skins.skins(hollow_box()) or []
-    assert [round(each.thickness_mm, 9) for each in kept] == [2.4]
+    found = skins.listing(hollow_box(), None)
+    assert [round(each.thickness_mm, 9) for each in (found.skins if found else [])] == [2.4]
