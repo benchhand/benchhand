@@ -77,6 +77,13 @@ PayloadText = Callable[[Envelope], str]
 with a newline, after the findings."""
 
 
+def show_payload(envelope: Envelope) -> str:
+    """The payload of an ``ok`` envelope as indented JSON, so the text output shows what the tool returned."""
+    if envelope.payload is None:
+        return ""
+    return json.dumps(envelope.payload, indent=2) + "\n"
+
+
 def render_text(envelope: Envelope, home: Path | None = None, show: PayloadText | None = None) -> str:
     """The text output of ``envelope`` (FR-009): one line per finding, its fix on the next line, in the
     envelope's order, which spec 008's builder sets with the first actionable finding first (research R5). A

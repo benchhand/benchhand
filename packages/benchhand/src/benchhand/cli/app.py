@@ -53,6 +53,9 @@ CORE_COMMANDS = frozenset(
         "docs",
         "standards",
         "docset",
+        # design-v8.7 §13 cli/: the first word of each read-only command 0.3.0 adds on a v8 project
+        "versions",
+        "machine",
     }
 )
 """The first word of every command the CLI offers of its own, registered here or not yet (spec 009, FR-001, FR-049).

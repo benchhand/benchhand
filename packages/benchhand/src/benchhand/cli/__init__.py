@@ -25,8 +25,8 @@ from benchhand.cli.edge import (
     require_readable_settings,
     require_valid_cli_limits,
 )
-from benchhand.cli.output import print_edge_failure, print_usage_failure
-from benchhand.cli.readonly import file_rows, registry_rows, with_read_only
+from benchhand.cli.output import print_edge_failure, print_envelope, print_usage_failure
+from benchhand.cli.readonly import edge_rows, file_rows, retired_refusal, with_read_only
 
 SERVER_COMMAND = ("mcp",)
 """The command whose edge is the MCP server's (``build_edge(server=True)``)."""
@@ -38,7 +38,7 @@ def _mounted(edge: Edge) -> typer.Typer:
     the top: importing it first would meet this package half built."""
     from benchhand.provider_commands import provider_mount, with_providers  # noqa: PLC0415
 
-    return with_providers(with_read_only(cli_app, registry_rows(edge.registry)), provider_mount(edge))
+    return with_providers(with_read_only(cli_app, edge_rows(edge)), provider_mount(edge))
 
 
 def _close(edge: Edge) -> None:
@@ -88,6 +88,7 @@ def main(args: Sequence[str] | None = None) -> None:
     # From here on the host is the run's: every exit, a refused setting's included, closes it.
     try:
         _require_settings(edge, invocation, home)
+        _refuse_retired(edge, invocation)
         _mounted(edge)(args=argv, obj=edge, prog_name="benchhand")
     finally:
         _close(edge)
@@ -105,6 +106,15 @@ def _require_settings(edge: Edge, invocation: Invocation, home: Path | None) -> 
     except EdgeFailed as failed:
         raise SystemExit(_failure_exit(failed, invocation, home)) from None
     print_config_findings(edge, invocation.command)
+
+
+def _refuse_retired(edge: Edge, invocation: Invocation) -> None:
+    """Refuse, before dispatch, an FR-049 command that 0.3.0 doesn't keep, run on a v8 project: its ``refused``
+    envelope, and exit 1. Any other command goes on (``readonly.retired_refusal``)."""
+    refusal = retired_refusal(edge, invocation.command)
+    if refusal is not None:
+        command = " ".join(invocation.command)
+        raise SystemExit(print_envelope(refusal, command=command, as_json=invocation.json, home=edge.home))
 
 
 def _failure_exit(failed: EdgeFailed, invocation: Invocation, home: Path | None) -> int:
