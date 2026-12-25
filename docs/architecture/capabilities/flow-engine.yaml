@@ -49,8 +49,16 @@ capabilities:
     layer: core
     container: containers.md:celTypes
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/cel/bundle.py#load_bundle
+      - packages/benchhand-core/src/benchhand_core/cel/rules_compile.py#rules_compile_body
+      - packages/benchhand-core/src/benchhand_core/cel/profile.py#profile_digest
+      - tools/celcheck/bundlecmd.go
+      - packages/benchhand/src/benchhand/cli/rules.py#rules_compile
+      - packages/benchhand-core/tests/cel/test_shipped_rule_lists.py
+      - packages/benchhand/tests/test_cli_rules_compile.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
@@ -82,13 +90,23 @@ capabilities:
     layer: core
     container: layers.md:flowDir
     phase: 2
-    status: planned
+    status: partial
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/cel/rule_lists.py#evaluate_rule_list
+      - packages/benchhand-core/src/benchhand_core/flow/data/fidelity.cel.toml
+      - packages/benchhand-core/tests/cel/test_rule_lists.py
+      - packages/benchhand-core/tests/cel/test_shipped_rule_lists.py
+    note: Only the fidelity list ships on main, flow/data/fidelity.cel.toml,
+      which maps a stage to its form-check fidelity. The rigor, dispatch
+      and checks-by-iteration lists retired with the gate machinery they
+      served (design-v8.7 section 5), as
+      tests/cel/test_shipped_rule_lists.py says.
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
     owner:
-      - flow
+      - packages/benchhand-core
     contracts:
       - flow/rules.schema.json
     prototype:
@@ -100,11 +118,6 @@ capabilities:
       - 14
       - 20
     no_tool_reason: Data the flow engine and the check tools evaluate.
-    note: The owner admitted `explanation` on 2026-11-27, so dispatch
-      findings keep the prototype's "no handler for" text; every choice
-      of a list has one or none does, and its checked type is `string`
-      (docs/phases/phase-0-1.md,
-      docs/adr/0020-cel-rule-pipeline.md).
   - id: gate-policy
     title: Gate policy
     purpose: Each project sets a mode per gate in design/policy.yaml (ask,

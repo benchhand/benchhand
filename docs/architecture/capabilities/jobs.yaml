@@ -36,34 +36,41 @@ capabilities:
       - 18
       - 23
   - id: job-journal
-    title: In-memory jobs with a journal in the state database
+    title: In-memory jobs with a journal in .benchhand/jobs.sqlite
     purpose: 'Keep job state in memory while the server runs, and journal
-      each job''s start, finish and failure, its arguments, their digest
-      and its idempotency key in the jobs table. The same key with the
-      same inputs replays; different inputs are a conflict. After a
-      restart jobs.status answers interrupted with the exact re-run
-      call, long jobs resume from their checkpoints in facts, and a
-      start judges and removes leftover staging folders by the rule
-      in docs/contract/jobs.md, section "Staging cleanup and garbage
-      collection".'
+      a job''s start, finish and failure, its arguments, their digest and
+      its idempotency key in the jobs table of .benchhand/jobs.sqlite when
+      the journal is on and free; an unkeyed job runs in memory only
+      otherwise. While a key has a claim, the same inputs join it and
+      different inputs are a conflict; a matching retry after a failure,
+      a cancellation or an interruption starts fresh. After a restart,
+      jobs.status answers interrupted, with the exact re-run call, for a
+      recorded unfinished job whose owner is gone.'
     layer: core
     container: containers.md:jobService
     phase: 2
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/jobs/journal.py
+      - packages/benchhand-core/src/benchhand_core/jobs/database.py
+      - packages/benchhand-core/tests/test_job_journal.py
+      - packages/benchhand-core/tests/test_job_database.py
     source:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#decision
-    note: It replaces the per-job JSON files under .benchhand/runs/ on
-      main (bead bhn-5qa), and its contract change updates
-      contracts/jobs/. Job logs stay files under .benchhand/logs/.
+    note: The journal is durable, but the checkpoint store is
+      process-local (jobs/checkpoints.py), so a restarted job recomputes
+      its units; restart-resumable work is not built. It replaces the
+      per-job JSON files under .benchhand/runs/ on main (bead bhn-5qa),
+      and its contract change updates contracts/jobs/. Job logs stay
+      files under .benchhand/logs/.
     owner:
       - packages/benchhand-core
     contracts:
       - jobs/job.schema.json
     depends_on:
       - job-service
-      - state-database
     adrs:
       - 4
       - 18
@@ -71,16 +78,21 @@ capabilities:
     no_tool_reason: The jobs tools of job-service read it.
   - id: run-leases
     title: Run leases
-    purpose: The run guard that keeps two processes off the same version
-      or build, in place of lock and PID files. The earlier design held
-      it as a leases table with a heartbeat. One project lock, an
-      exclusive flock on .benchhand/lock, and a 24-hour GC grace replace
-      that table.
+    purpose: One project lock, an exclusive flock on
+      <git-common-dir>/benchhand/<project-id>.lock shared by every
+      worktree of the project, in place of lock and PID files. The job
+      service takes it for the two file-moving steps, moving a damaged
+      journal aside and removing a stale tmp/job-<ulid>/ folder. Journal
+      writes never take it; SQLite's own write lock serialises them.
     layer: core
     container: containers.md:jobService
     phase: 2
-    status: planned
+    status: partial
     scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/storage/lock.py#hold_store_lock
+      - packages/benchhand-core/src/benchhand_core/project/job_service.py#project_job_service
+      - packages/benchhand-core/tests/test_job_project_lock.py
     source:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#amendment-2026-12-06
@@ -89,10 +101,13 @@ capabilities:
     prototype:
       - skills/cad-flow/scripts/process_lifecycle.py
     depends_on:
-      - state-database
       - job-service
     adrs:
       - 23
+    note: The lock and the job service's use of it are on main. A guard
+      that keeps two processes off the same version or build is not built
+      from them, and the earlier .benchhand/lock and its 24-hour object GC
+      grace belong to the retired store (docs/adr/0032-git-store-and-project-format.md).
     no_tool_reason: Internal to the job and version services.
   - id: scratch-workspaces
     title: Scratch workspaces for worker units

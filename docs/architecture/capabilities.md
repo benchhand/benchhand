@@ -14,14 +14,14 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
 | P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
-| P2 | 30 | 1 | 3 | 25 | 1 | 0 | 27 | 3 |
-| P3 | 11 | 0 | 1 | 9 | 1 | 0 | 9 | 2 |
-| P4 | 32 | 0 | 0 | 24 | 8 | 0 | 23 | 9 |
+| P2 | 30 | 7 | 7 | 9 | 1 | 6 | 22 | 8 |
+| P3 | 11 | 1 | 2 | 7 | 1 | 0 | 9 | 2 |
+| P4 | 32 | 4 | 2 | 18 | 8 | 0 | 24 | 8 |
 | P5 | 10 | 0 | 0 | 7 | 2 | 1 | 7 | 3 |
-| P6 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
-| P7 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
+| P6 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
+| P7 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
-| **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
+| **all** | **100** | 18 | 16 | 47 | 12 | 7 | 74 | 26 |
 
 MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built, 11 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
@@ -51,32 +51,32 @@ MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built,
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
 | [flow-engine](#flow-engine) | Flow engine | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core`, `flow` | 4 | 0 |
-| [cel-rule-pipeline](#cel-rule-pipeline) | CEL rule pipeline | core | `containers.md:celTypes` | planned | baseline | `packages/benchhand-core`, `tools/celcheck`, `tools/gen` | 0 | 1 |
-| [rule-lists](#rule-lists) | Rule lists | core | `layers.md:flowDir` | planned | baseline | `flow` | 0 | 0 |
+| [cel-rule-pipeline](#cel-rule-pipeline) | CEL rule pipeline | core | `containers.md:celTypes` | built | baseline | `packages/benchhand-core`, `tools/celcheck`, `tools/gen` | 0 | 1 |
+| [rule-lists](#rule-lists) | Rule lists | core | `layers.md:flowDir` | partial | baseline | `packages/benchhand-core` | 0 | 0 |
 | [gate-policy](#gate-policy) | Gate policy | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 2 |
-| [decision-records](#decision-records) | Gate decisions and decision records | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
-| [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
+| [decision-records](#decision-records) | Gate decisions and decision records | core | `containers.md:flowEngine` | dropped | deferred | `packages/benchhand-core` | 2 | 0 |
+| [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
 | [result-envelope](#result-envelope) | Result envelope and next actions | mcp-surface | `containers.md:surface` | partial | baseline | `packages/benchhand-core`, `contracts` | 0 | 0 |
 | [guide-service](#guide-service) | Guidance from the server | core | `containers.md:guide` | planned | baseline | `packages/benchhand-core`, `flow` | 1 | 0 |
 | [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 8 | 2 |
-| [state-database](#state-database) | The project state database | core | `containers.md:runStore` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
-| [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
-| [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
-| [job-journal](#job-journal) | In-memory jobs with a journal in the state database | core | `containers.md:jobService` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
-| [run-leases](#run-leases) | Run leases | core | `containers.md:jobService` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
+| [state-database](#state-database) | The project state database | core | `containers.md:runStore` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
+| [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
+| [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
+| [job-journal](#job-journal) | In-memory jobs with a journal in .benchhand/jobs.sqlite | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 0 | 0 |
+| [run-leases](#run-leases) | Run leases | core | `containers.md:jobService` | partial | baseline | `packages/benchhand-core` | 0 | 0 |
 | [project-profile](#project-profile) | Project-start profile | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 3 | 0 |
 | [selection-assessment](#selection-assessment) | Use case and candidate selection | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [change-impact](#change-impact) | Change impact | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
-| [existing-equipment](#existing-equipment) | Existing equipment and occurrence roles | core | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
+| [existing-equipment](#existing-equipment) | Existing equipment and occurrence roles | core | `containers.md:record` | built | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | Assembly steps and joint evidence | core | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 1 | 0 |
-| [annotation-set](#annotation-set) | Annotation set | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
-| [middleware-chain](#middleware-chain) | Middleware chain | core | `containers.md:middleware` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
+| [annotation-set](#annotation-set) | Annotation set | contracts | `containers.md:record` | partial | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
+| [middleware-chain](#middleware-chain) | Middleware chain | core | `containers.md:middleware` | built | baseline | `packages/benchhand-core` | 0 | 0 |
 | [design-recheck](#design-recheck) | Design recheck record | core | `containers.md:domain` | planned | deferred | `packages/benchhand-core` | 3 | 0 |
 | [freecad-environment-pins](#freecad-environment-pins) | FreeCAD addon pins and Python lock | contracts | `containers.md:freecadProvider` | built | baseline | `contracts` | 0 | 0 |
-| [purchased-part-fidelity](#purchased-part-fidelity) | Bought-part fidelity levels | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
-| [supplier-calibration](#supplier-calibration) | Supplier data as calibration | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
-| [product-identity](#product-identity) | Product identity fields | contracts | `containers.md:record` | planned | baseline | `contracts` | 0 | 0 |
-| [decision-manifest-hash](#decision-manifest-hash) | The manifest hash of an approval | contracts | `containers.md:record` | planned | baseline | `contracts` | 0 | 0 |
+| [purchased-part-fidelity](#purchased-part-fidelity) | Bought-part fidelity levels | contracts | `containers.md:record` | partial | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
+| [supplier-calibration](#supplier-calibration) | Supplier data as calibration | contracts | `containers.md:record` | built | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
+| [product-identity](#product-identity) | Product identity fields | contracts | `containers.md:record` | built | baseline | `contracts` | 0 | 0 |
+| [decision-manifest-hash](#decision-manifest-hash) | The manifest hash of an approval | contracts | `containers.md:record` | dropped | deferred | `contracts` | 0 | 0 |
 | [product-scene-structure](#product-scene-structure) | Product and scene exports by occurrence role | core | `containers.md:record` | proposed | deferred | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [units-model](#units-model) | Units model, quantities and dimensions | core | `containers.md:record` | partial | baseline | `packages/benchhand-contracts`, `packages/benchhand-core` | 0 | 0 |
 | [design-parameters](#design-parameters) | Design-parameter specs | core | `containers.md:record` | partial | baseline | `packages/benchhand-contracts`, `packages/benchhand-core` | 0 | 0 |
@@ -89,10 +89,10 @@ MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built,
 | [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 7 |
 | [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 0 |
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 2 |
-| [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 0 | 1 |
+| [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | built | baseline | `packages/benchhand` | 0 | 1 |
 | [record-ops](#record-ops) | Typed record operations | mcp-surface | `containers.md:recordOps` | planned | baseline | `packages/benchhand`, `packages/benchhand-core` | 9 | 0 |
 | [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 6 | 0 |
-| [interaction-chat-fallbacks](#interaction-chat-fallbacks) | Interaction layer, chat baseline | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand` | 0 | 0 |
+| [interaction-chat-fallbacks](#interaction-chat-fallbacks) | Interaction layer, chat baseline | interaction | `containers.md:interaction` | partial | baseline | `packages/benchhand` | 0 | 0 |
 | [gate-packet](#gate-packet) | Gate packet | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [bounded-results](#bounded-results) | Bounded results with a retrieve handle | mcp-surface | `containers.md:surface` | planned | deferred | `packages/benchhand`, `contracts` | 1 | 0 |
 | [docs-index](#docs-index) | benchhand's own manual over MCP | mcp-surface | `containers.md:surface` | proposed | deferred | `packages/benchhand` | 1 | 1 |
@@ -101,11 +101,11 @@ MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built,
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [provider-runtime](#provider-runtime) | Provider runtime and conformance kit | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
-| [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
-| [provider-environments](#provider-environments) | Provider environments | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
+| [provider-runtime](#provider-runtime) | Provider runtime and conformance kit | providers | `containers.md:providerRuntime` | built | baseline | `packages/benchhand-provider` | 0 | 0 |
+| [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | built | baseline | `packages/benchhand-core` | 0 | 0 |
+| [provider-environments](#provider-environments) | Provider environments | providers | `containers.md:providerRuntime` | built | baseline | `packages/benchhand-provider` | 0 | 0 |
 | [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 1 | 2 |
-| [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `packages/benchhand-core`, `providers/freecad` | 0 | 1 |
+| [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | built | baseline | `packages/benchhand-core`, `providers/freecad` | 0 | 1 |
 | [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 1 | 0 |
 | [model-export](#model-export) | Mesh exports | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 1 | 0 |
 | [model-inspect](#model-inspect) | Inspect geometry | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 5 | 2 |
@@ -121,10 +121,10 @@ MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built,
 | [drawings](#drawings) | Part and assembly drawings | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 5 | 0 |
 | [bom](#bom) | Engineering BOM | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [release-packaging](#release-packaging) | Release packaging | core | `containers.md:release` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
-| [documentation-set](#documentation-set) | Documentation set | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad`, `providers/render-chromium`, `packages/benchhand-core` | 0 | 0 |
+| [documentation-set](#documentation-set) | Documentation set | providers | `containers.md:freecadProvider` | partial | baseline | `providers/freecad`, `packages/benchhand-core` | 0 | 0 |
 | [store-provider](#store-provider) | Artifact store provider | providers | `containers.md:store` | planned | baseline | `providers/store-fs` | 0 | 0 |
 | [part-source-provider](#part-source-provider) | Part sources | providers | `containers.md:providers` | planned | baseline | `contracts`, `providers/freecad` | 0 | 0 |
-| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:sheetProvider` | planned | baseline | `providers/sheet-flatmat`, `providers/checks-process` | 0 | 0 |
+| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:sheetProvider` | partial | baseline | `providers/sheet-flatmat` | 0 | 0 |
 | [standards-parts-data](#standards-parts-data) | Standards and parts data | core | `containers.md:domain` | proposed | deferred | `packages/benchhand-core` | 5 | 2 |
 | [step-import](#step-import) | Supplier STEP import | core | `containers.md:recordOps` | proposed | deferred | `packages/benchhand-core` | 1 | 0 |
 | [product-docs](#product-docs) | Product documents (Typst) | providers | `containers.md:providers` | proposed | deferred | `packages/benchhand-core`, `providers/docs-typst` | 4 | 4 |
@@ -153,14 +153,14 @@ MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built,
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [harness-install](#harness-install) | Harness install | harness-integration | `layers.md:harnessDir` | planned | baseline | `harness`, `packages/benchhand` | 0 | 1 |
+| [harness-install](#harness-install) | Harness install | harness-integration | `layers.md:harnessDir` | partial | baseline | `packages/benchhand` | 0 | 1 |
 | [skills-over-mcp](#skills-over-mcp) | Skills over MCP | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 0 | 0 |
 
 ### P7
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [distribution](#distribution) | Packaging and distribution | distribution | `layers.md:containerDir` | planned | baseline | `packages/benchhand`, `container`, `harness` | 0 | 3 |
+| [distribution](#distribution) | Packaging and distribution | distribution | `layers.md:containerDir` | partial | baseline | `packages/benchhand` | 0 | 3 |
 | [golden-parity](#golden-parity) | Golden end-to-end parity | dev-tooling | `layers.md:support` | planned | baseline | `tools/golden` | 0 | 0 |
 
 ### no phase
@@ -193,32 +193,32 @@ flowchart LR
   end
   subgraph phase_P2["P2"]
     flow_engine["Flow engine<br/>P2, planned"]:::planned
-    cel_rule_pipeline["CEL rule pipeline<br/>P2, planned"]:::planned
-    rule_lists["Rule lists<br/>P2, planned"]:::planned
+    cel_rule_pipeline["CEL rule pipeline<br/>P2, built"]:::built
+    rule_lists["Rule lists<br/>P2, partial"]:::partial
     gate_policy["Gate policy<br/>P2, planned"]:::planned
-    decision_records["Gate decisions and decision records<br/>P2, planned"]:::planned
-    scoped_reapproval["Scoped approvals and changed-since-approval<br/>P2, planned"]:::planned
+    decision_records["Gate decisions and decision records<br/>P2, dropped"]:::dropped
+    scoped_reapproval["Scoped approvals and changed-since-approval<br/>P2, dropped"]:::dropped
     result_envelope["Result envelope and next actions<br/>P2, partial"]:::partial
     guide_service["Guidance from the server<br/>P2, planned"]:::planned
     version_snapshots["Version snapshots, seal and verify<br/>P2, planned"]:::planned
-    state_database["The project state database<br/>P2, planned"]:::planned
-    managed_ignores["Managed .benchhand/.gitignore and .gitattributes<br/>P2, planned"]:::planned
-    object_store["Content-addressed object store<br/>P2, planned"]:::planned
-    job_journal["In-memory jobs with a journal in the state database<br/>P2, planned"]:::planned
-    run_leases["Run leases<br/>P2, planned"]:::planned
+    state_database["The project state database<br/>P2, dropped"]:::dropped
+    managed_ignores["Managed .benchhand/.gitignore and .gitattributes<br/>P2, dropped"]:::dropped
+    object_store["Content-addressed object store<br/>P2, dropped"]:::dropped
+    job_journal["In-memory jobs with a journal in .benchhand/jobs.sqlite<br/>P2, built"]:::built
+    run_leases["Run leases<br/>P2, partial"]:::partial
     project_profile["Project-start profile<br/>P2, planned"]:::planned
     selection_assessment["Use case and candidate selection<br/>P2, planned"]:::planned
     change_impact["Change impact<br/>P2, planned"]:::planned
-    existing_equipment["Existing equipment and occurrence roles<br/>P2, planned"]:::planned
+    existing_equipment["Existing equipment and occurrence roles<br/>P2, built"]:::built
     assembly_steps_and_coupons["Assembly steps and joint evidence<br/>P2, planned"]:::planned
-    annotation_set["Annotation set<br/>P2, planned"]:::planned
-    middleware_chain["Middleware chain<br/>P2, planned"]:::planned
+    annotation_set["Annotation set<br/>P2, partial"]:::partial
+    middleware_chain["Middleware chain<br/>P2, built"]:::built
     design_recheck["Design recheck record<br/>P2, planned"]:::planned
     freecad_environment_pins["FreeCAD addon pins and Python lock<br/>P2, built"]:::built
-    purchased_part_fidelity["Bought-part fidelity levels<br/>P2, planned"]:::planned
-    supplier_calibration["Supplier data as calibration<br/>P2, planned"]:::planned
-    product_identity["Product identity fields<br/>P2, planned"]:::planned
-    decision_manifest_hash["The manifest hash of an approval<br/>P2, planned"]:::planned
+    purchased_part_fidelity["Bought-part fidelity levels<br/>P2, partial"]:::partial
+    supplier_calibration["Supplier data as calibration<br/>P2, built"]:::built
+    product_identity["Product identity fields<br/>P2, built"]:::built
+    decision_manifest_hash["The manifest hash of an approval<br/>P2, dropped"]:::dropped
     product_scene_structure["Product and scene exports by occurrence role<br/>P2, proposed"]:::proposed
     units_model["Units model, quantities and dimensions<br/>P2, partial"]:::partial
     design_parameters["Design-parameter specs<br/>P2, partial"]:::partial
@@ -228,20 +228,20 @@ flowchart LR
     cli_app["The benchhand CLI<br/>P3, partial"]:::partial
     project_session["Project session<br/>P3, planned"]:::planned
     env_doctor["Environment doctor<br/>P3, planned"]:::planned
-    setup["Setup and the managed FreeCAD install<br/>P3, planned"]:::planned
+    setup["Setup and the managed FreeCAD install<br/>P3, built"]:::built
     record_ops["Typed record operations<br/>P3, planned"]:::planned
     machine_profile["Machine capability profile<br/>P3, planned"]:::planned
-    interaction_chat_fallbacks["Interaction layer, chat baseline<br/>P3, planned"]:::planned
+    interaction_chat_fallbacks["Interaction layer, chat baseline<br/>P3, partial"]:::partial
     gate_packet["Gate packet<br/>P3, planned"]:::planned
     bounded_results["Bounded results with a retrieve handle<br/>P3, planned"]:::planned
     docs_index["benchhand's own manual over MCP<br/>P3, proposed"]:::proposed
   end
   subgraph phase_P4["P4"]
-    provider_runtime["Provider runtime and conformance kit<br/>P4, planned"]:::planned
-    provider_host["Provider host<br/>P4, planned"]:::planned
-    provider_environments["Provider environments<br/>P4, planned"]:::planned
+    provider_runtime["Provider runtime and conformance kit<br/>P4, built"]:::built
+    provider_host["Provider host<br/>P4, built"]:::built
+    provider_environments["Provider environments<br/>P4, built"]:::built
     provider_cli["Provider-declared CLI subcommands<br/>P4, planned"]:::planned
-    freecad_runtime["FreeCAD provider and supported versions<br/>P4, planned"]:::planned
+    freecad_runtime["FreeCAD provider and supported versions<br/>P4, built"]:::built
     model_build["Build a version<br/>P4, planned"]:::planned
     model_export["Mesh exports<br/>P4, planned"]:::planned
     model_inspect["Inspect geometry<br/>P4, planned"]:::planned
@@ -257,10 +257,10 @@ flowchart LR
     drawings["Part and assembly drawings<br/>P4, planned"]:::planned
     bom["Engineering BOM<br/>P4, planned"]:::planned
     release_packaging["Release packaging<br/>P4, planned"]:::planned
-    documentation_set["Documentation set<br/>P4, planned"]:::planned
+    documentation_set["Documentation set<br/>P4, partial"]:::partial
     store_provider["Artifact store provider<br/>P4, planned"]:::planned
     part_source_provider["Part sources<br/>P4, planned"]:::planned
-    sheet_metal_unfold["Sheet-metal unfold<br/>P4, planned"]:::planned
+    sheet_metal_unfold["Sheet-metal unfold<br/>P4, partial"]:::partial
     standards_parts_data["Standards and parts data<br/>P4, proposed"]:::proposed
     step_import["Supplier STEP import<br/>P4, proposed"]:::proposed
     product_docs["Product documents (Typst)<br/>P4, proposed"]:::proposed
@@ -283,11 +283,11 @@ flowchart LR
     concept_overlay["Concept overlay<br/>P5, proposed"]:::proposed
   end
   subgraph phase_P6["P6"]
-    harness_install["Harness install<br/>P6, planned"]:::planned
+    harness_install["Harness install<br/>P6, partial"]:::partial
     skills_over_mcp["Skills over MCP<br/>P6, planned"]:::planned
   end
   subgraph phase_P7["P7"]
-    distribution["Packaging and distribution<br/>P7, planned"]:::planned
+    distribution["Packaging and distribution<br/>P7, partial"]:::partial
     golden_parity["Golden end-to-end parity<br/>P7, planned"]:::planned
   end
   subgraph phase_no phase["no phase"]
@@ -306,8 +306,8 @@ flowchart LR
   job_service --> contract_validation
   flow_engine -.-> record_store
   flow_engine -.-> cel_rule_pipeline
-  cel_rule_pipeline -.-> contracts_pipeline
-  rule_lists -.-> cel_rule_pipeline
+  cel_rule_pipeline --> contracts_pipeline
+  rule_lists --> cel_rule_pipeline
   gate_policy -.-> flow_engine
   gate_policy -.-> decision_records
   gate_policy -.-> rule_lists
@@ -324,20 +324,18 @@ flowchart LR
   state_database -.-> record_store
   managed_ignores -.-> record_store
   object_store -.-> state_database
-  job_journal -.-> job_service
-  job_journal -.-> state_database
-  run_leases -.-> state_database
-  run_leases -.-> job_service
+  job_journal --> job_service
+  run_leases --> job_service
   project_profile -.-> record_store
   project_profile -.-> flow_engine
   selection_assessment -.-> evidence_assessment
   change_impact -.-> evidence_assessment
   change_impact -.-> scoped_reapproval
-  existing_equipment -.-> record_store
+  existing_equipment --> record_store
   assembly_steps_and_coupons -.-> record_store
   assembly_steps_and_coupons -.-> evidence_assessment
-  annotation_set -.-> record_store
-  middleware_chain -.-> contract_validation
+  annotation_set --> record_store
+  middleware_chain --> contract_validation
   middleware_chain -.-> gate_policy
   design_recheck -.-> evidence_assessment
   scratch_workspaces -.->|no phase| record_store
@@ -349,24 +347,24 @@ flowchart LR
   project_session -.-> mcp_server
   project_session -.-> record_store
   env_doctor -.-> provider_environments
-  setup -.-> freecad_runtime
+  setup --> freecad_runtime
   record_ops -.-> record_store
   record_ops -.-> mcp_server
   machine_profile -.-> record_store
   interaction_chat_fallbacks -.-> mcp_server
   interaction_chat_fallbacks -.-> decision_records
-  interaction_chat_fallbacks -.-> job_service
+  interaction_chat_fallbacks --> job_service
   gate_packet -.-> decision_records
   gate_packet -.-> scoped_reapproval
   gate_packet -.-> evidence_assessment
-  provider_runtime -.-> provider_protocol_contract
-  provider_runtime -.-> contract_validation
-  provider_host -.-> provider_runtime
-  provider_host -.-> job_service
-  provider_environments -.-> provider_runtime
+  provider_runtime --> provider_protocol_contract
+  provider_runtime --> contract_validation
+  provider_host --> provider_runtime
+  provider_host --> job_service
+  provider_environments --> provider_runtime
   provider_cli -.-> provider_runtime
   provider_cli -.-> provider_host
-  freecad_runtime -.-> provider_runtime
+  freecad_runtime --> provider_runtime
   model_build -.-> provider_host
   model_build -.-> provider_environments
   model_build -.-> version_snapshots
@@ -400,10 +398,10 @@ flowchart LR
   release_packaging -.-> version_snapshots
   release_packaging -.-> evidence_assessment
   release_packaging -.-> existing_equipment
-  documentation_set -.-> annotation_set
+  documentation_set --> annotation_set
   documentation_set -.-> drawings
   documentation_set -.-> render_output
-  documentation_set -.-> existing_equipment
+  documentation_set --> existing_equipment
   store_provider -.-> provider_host
   policy_provider -.->|no phase| provider_host
   policy_provider -.->|no phase| gate_policy
@@ -430,9 +428,9 @@ flowchart LR
   container_launcher -.->|no phase| mcp_server
   container_launcher -.->|no phase| env_doctor
   container_launcher -.->|no phase| job_service
-  distribution -.-> harness_install
+  distribution --> harness_install
   distribution -.->|no phase| container_launcher
-  distribution -.-> cel_rule_pipeline
+  distribution --> cel_rule_pipeline
   golden_parity -.-> mcp_server
   golden_parity -.-> model_build
   golden_parity -.-> drawings
@@ -441,15 +439,15 @@ flowchart LR
   golden_parity -.-> interaction_chat_fallbacks
   part_source_provider -.->|proposed| standards_parts_data
   part_source_provider -.-> freecad_environment_pins
-  sheet_metal_unfold -.-> freecad_runtime
-  sheet_metal_unfold -.-> supplier_calibration
+  sheet_metal_unfold --> freecad_runtime
+  sheet_metal_unfold --> supplier_calibration
   sheet_metal_unfold -.-> process_checks
-  freecad_environment_pins -.-> provider_environments
-  purchased_part_fidelity -.-> record_validate
-  purchased_part_fidelity -.-> rule_lists
-  supplier_calibration -.-> evidence_assessment
+  freecad_environment_pins --> provider_environments
+  purchased_part_fidelity --> record_validate
+  purchased_part_fidelity --> rule_lists
+  supplier_calibration --> evidence_assessment
   supplier_calibration -.-> machine_profile
-  product_identity -.-> record_store
+  product_identity --> record_store
   decision_manifest_hash -.-> decision_records
   decision_manifest_hash -.-> scoped_reapproval
   hazards_risk_assessment -.->|proposed| product_docs
@@ -788,17 +786,17 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 #### Capabilities with no MCP tool (17)
 
-- [scoped-reapproval](#scoped-reapproval) (P2, planned)
-- [annotation-set](#annotation-set) (P2, planned)
+- [scoped-reapproval](#scoped-reapproval) (P2, dropped)
+- [annotation-set](#annotation-set) (P2, partial)
 - [generators](#generators) (P4, planned)
-- [documentation-set](#documentation-set) (P4, planned)
+- [documentation-set](#documentation-set) (P4, partial)
 - [part-source-provider](#part-source-provider) (P4, planned)
-- [sheet-metal-unfold](#sheet-metal-unfold) (P4, planned)
+- [sheet-metal-unfold](#sheet-metal-unfold) (P4, partial)
 - [freecad-environment-pins](#freecad-environment-pins) (P2, built)
-- [purchased-part-fidelity](#purchased-part-fidelity) (P2, planned)
-- [supplier-calibration](#supplier-calibration) (P2, planned)
-- [product-identity](#product-identity) (P2, planned)
-- [decision-manifest-hash](#decision-manifest-hash) (P2, planned)
+- [purchased-part-fidelity](#purchased-part-fidelity) (P2, partial)
+- [supplier-calibration](#supplier-calibration) (P2, built)
+- [product-identity](#product-identity) (P2, built)
+- [decision-manifest-hash](#decision-manifest-hash) (P2, dropped)
 - [hazards-risk-assessment](#hazards-risk-assessment) (no phase, planned)
 - [viewer-ocp](#viewer-ocp) (P5, dropped)
 - [product-scene-structure](#product-scene-structure) (P2, proposed)
@@ -1344,13 +1342,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **CEL rule pipeline.** The CEL environment as data: a FileDescriptorSet and a profile manifest per rule scope, generated from the published schemas with a JCS digest; a pinned cel-go tool that compiles rule lists into a rules bundle; and the host's cel-expr-python adapter, which verifies the bundle and refuses a missing or stale entry, naming `benchhand rules compile`.
 
 - Layer and container: core, `containers.md:celTypes`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, built, baseline
 - Owner: `packages/benchhand-core`, `tools/celcheck`, `tools/gen`
 - Contracts: `common/cel.schema.json`, `flow/rules.schema.json`
 - MCP tools: –
 - CLI: `benchhand rules compile`
 - Depends on: [contracts-pipeline](#contracts-pipeline)
 - ADRs: ADR-0014, ADR-0020
+- Evidence: `packages/benchhand-core/src/benchhand_core/cel/bundle.py#load_bundle`, `packages/benchhand-core/src/benchhand_core/cel/rules_compile.py#rules_compile_body`, `packages/benchhand-core/src/benchhand_core/cel/profile.py#profile_digest`, `tools/celcheck/bundlecmd.go`, `packages/benchhand/src/benchhand/cli/rules.py#rules_compile`, `packages/benchhand-core/tests/cel/test_shipped_rule_lists.py`, `packages/benchhand/tests/test_cli_rules_compile.py`
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Contracts not yet published: the environment profile manifest; the rules bundle
 - Open questions: [user-bundle-location](#user-bundle-location)
@@ -1360,14 +1359,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Rule lists.** The ordered first-match CEL rule lists that replace the prototype's decision tables: checks by iteration, process-check dispatch, fidelity per stage, and rigor. Dispatch ends in `unknown`, recorded as UNKNOWN coverage and never PASS.
 
 - Layer and container: core, `layers.md:flowDir`
-- Phase and status: P2, planned, baseline
-- Owner: `flow`
+- Phase and status: P2, partial, baseline
+- Owner: `packages/benchhand-core`
 - Contracts: `flow/rules.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [cel-rule-pipeline](#cel-rule-pipeline)
 - ADRs: ADR-0014, ADR-0020
-- Note: The owner admitted `explanation` on 2026-11-27, so dispatch findings keep the prototype's "no handler for" text; every choice of a list has one or none does, and its checked type is `string` (docs/phases/phase-0-1.md, docs/adr/0020-cel-rule-pipeline.md).
+- Evidence: `packages/benchhand-core/src/benchhand_core/cel/rule_lists.py#evaluate_rule_list`, `packages/benchhand-core/src/benchhand_core/flow/data/fidelity.cel.toml`, `packages/benchhand-core/tests/cel/test_rule_lists.py`, `packages/benchhand-core/tests/cel/test_shipped_rule_lists.py`
+- Note: Only the fidelity list ships on main, flow/data/fidelity.cel.toml, which maps a stage to its form-check fidelity. The rigor, dispatch and checks-by-iteration lists retired with the gate machinery they served (design-v8.7 section 5), as tests/cel/test_shipped_rule_lists.py says.
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-design/scripts/process_checks/dispatch.py`, `skills/cad-record/scripts/fail_fast.py`
 
@@ -1391,14 +1391,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Gate decisions and decision records.** Record who approved what, through which channel (app, chat or auto), with the user's words quoted; an empty or declined answer leaves the gate open. The engine writes design/decisions/ itself, including the VOIDs it records after a failing full check.
 
 - Layer and container: core, `containers.md:flowEngine`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: `flow/flow.schema.json#/$defs/TransitionRequest`, `record/decision.schema.json`
 - MCP tools: `flow.record_decision`, `flow.record_provisional`
 - CLI: –
 - Depends on: [flow-engine](#flow-engine), [record-store](#record-store)
 - ADRs: ADR-0003, ADR-0018, ADR-0019
-- Note: The engine supplies the citation of the interval-acceptance decision from the record, and TransitionRequest has no field for it; the owner decided this on 2026-11-27 (docs/phases/phase-0-1.md#decided, docs/contract/flow.md#gate-decisions).
+- Note: Historical. The gate engine that wrote these records (FlowDecisionWriter, the VOIDs after a failing full check) is still in the tree but no tool binds it. The active flow binds flow.advance and flow.loop_back, not flow.transition, and the owner removed gate decisions from it (docs/adr/0019-scoped-reapproval.md). The current design decisions are a distinct behaviour, specified in contracts/project/decision.tsp, and this row does not credit them.
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-record/scripts/decision_records.py`
 
@@ -1407,14 +1407,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Scoped approvals and changed-since-approval.** A human-gate approval records the items it covers with their fingerprints. A later change marks only the changed items changed_since_approval; the stage stays where it is, and the next human gate confirms each item with a diff. A CEL selector in flow.yaml picks the affected items.
 
 - Layer and container: core, `containers.md:flowEngine`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: `flow/flow.schema.json#/$defs/ApprovalScope`, `flow/flow.schema.json#/$defs/ApprovedItemState`
 - MCP tools: –
 - CLI: –
 - Depends on: [decision-records](#decision-records), [evidence-assessment](#evidence-assessment)
 - ADRs: ADR-0019
-- Note: A migrated decision has no approval scope and needs confirmation at the next human gate; it does not cover the whole stage (docs/phases/phase-0-1.md, docs/adr/0019-scoped-reapproval.md#amendment-2026-11-27). The owner decided on 2026-11-28 how the confirmation is recorded, and that freeze and release are refused until then (docs/specs/decisions-approvals.md REQ-17 and REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
+- Note: Historical. ADR-0019 retires item-scoped reapproval, changed_since_approval and the confirmation of migrated decisions (docs/adr/0019-scoped-reapproval.md). The fingerprint and diff code is still in the tree, but the active flow advances without a renewed item approval, so no next-human-gate workflow is on main.
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### result-envelope
@@ -1470,14 +1470,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **The project state database.** One SQLite file in WAL mode, .benchhand/state.sqlite, for the state that is derivable or disposable: the tables facts, jobs, search, renders, objects_index, preview and work_units. Nothing in it is the only copy of anything that matters, so deleting it costs time, never correctness. BENCHHAND_STATE_DIR moves it out of the project.
 
 - Layer and container: core, `containers.md:runStore`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0023
-- Note: Phase 2 builds the file with the jobs and objects_index tables. The earlier design's leases table is superseded by one project lock (docs/adr/0023-storage-layout.md#amendment-2026-12-06). Each later table lands with the capability that fills it, facts with fact-cache, renders with render-output, search with docs-index and standards-parts-data, preview with preview-host and work_units with scratch-workspaces (docs/adr/0023-storage-layout.md).
+- Note: Historical. ADR-0032 supersedes this layout (docs/adr/0032-git-store-and-project-format.md). The jobs journal moved to .benchhand/jobs.sqlite, which job-journal credits, and the wide state.sqlite is not the baseline. The earlier design's leases table was already superseded by one project lock (docs/adr/0023-storage-layout.md#amendment-2026-12-06).
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 
 ### managed-ignores
@@ -1485,14 +1485,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Managed .benchhand/.gitignore and .gitattributes.** Write and keep the two managed files under .benchhand/: ignore everything by default, track the sealed text (json, yaml, csv, md), treat the sealed binaries as the project's storage choice says (ignored, git LFS or plain git), and mark the sealed folders linguist-generated -diff. Nothing in design/ is ignored, and the user's top-level .gitignore stays as the user wrote it.
 
 - Layer and container: core, `containers.md:versions`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0023
-- Note: It replaces the prototype's hw/.gitignore storage block and settles the managed-block part of IR-012.
+- Note: Historical. The two rendered files under .benchhand/ are retired behaviour, and setup writes no project files. The first named save appends .benchhand/*, !.benchhand/version/ and exports/ to the project's own .gitignore and never rewrites a rule (docs/adr/0032-git-store-and-project-format.md, decision 5).
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 - Prototype: `skills/cad-record/scripts/layout.py`
 
@@ -1501,44 +1501,47 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Content-addressed object store.** Keep the binary outputs (STEP, STL, 3MF, GLB, PNG, PDF, SVG, FCStd) once each under .benchhand/objects/sha256/, hard-linked into the sealed bundles, with the objects_index table of the state database for garbage collection.
 
 - Layer and container: core, `containers.md:versions`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [state-database](#state-database)
 - ADRs: ADR-0023
-- Note: The store is per project; no store is shared across projects (docs/adr/0023-storage-layout.md). Which component puts a provider's verified artifacts into it stays open under artifact-placement.
+- Note: Historical. ADR-0032 removes .benchhand/objects/ and the sealed bundles from the version path (docs/adr/0032-git-store-and-project-format.md); a saved version is a Git commit, not a hard-linked bundle. The filesystem store code is still in the tree and is not credited. Which component puts a provider's verified artifacts into the store stays open under artifact-placement.
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 - Open questions: [artifact-placement](#artifact-placement)
 
 ### job-journal
 
-**In-memory jobs with a journal in the state database.** Keep job state in memory while the server runs, and journal each job's start, finish and failure, its arguments, their digest and its idempotency key in the jobs table. The same key with the same inputs replays; different inputs are a conflict. After a restart jobs.status answers interrupted with the exact re-run call, long jobs resume from their checkpoints in facts, and a start judges and removes leftover staging folders by the rule in docs/contract/jobs.md, section "Staging cleanup and garbage collection".
+**In-memory jobs with a journal in .benchhand/jobs.sqlite.** Keep job state in memory while the server runs, and journal a job's start, finish and failure, its arguments, their digest and its idempotency key in the jobs table of .benchhand/jobs.sqlite when the journal is on and free; an unkeyed job runs in memory only otherwise. While a key has a claim, the same inputs join it and different inputs are a conflict; a matching retry after a failure, a cancellation or an interruption starts fresh. After a restart, jobs.status answers interrupted, with the exact re-run call, for a recorded unfinished job whose owner is gone.
 
 - Layer and container: core, `containers.md:jobService`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, built, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `jobs/job.schema.json`
 - MCP tools: –
 - CLI: –
-- Depends on: [job-service](#job-service), [state-database](#state-database)
+- Depends on: [job-service](#job-service)
 - ADRs: ADR-0004, ADR-0018, ADR-0023
-- Note: It replaces the per-job JSON files under .benchhand/runs/ on main (bead bhn-5qa), and its contract change updates contracts/jobs/. Job logs stay files under .benchhand/logs/.
+- Evidence: `packages/benchhand-core/src/benchhand_core/jobs/journal.py`, `packages/benchhand-core/src/benchhand_core/jobs/database.py`, `packages/benchhand-core/tests/test_job_journal.py`, `packages/benchhand-core/tests/test_job_database.py`
+- Note: The journal is durable, but the checkpoint store is process-local (jobs/checkpoints.py), so a restarted job recomputes its units; restart-resumable work is not built. It replaces the per-job JSON files under .benchhand/runs/ on main (bead bhn-5qa), and its contract change updates contracts/jobs/. Job logs stay files under .benchhand/logs/.
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 
 ### run-leases
 
-**Run leases.** The run guard that keeps two processes off the same version or build, in place of lock and PID files. The earlier design held it as a leases table with a heartbeat. One project lock, an exclusive flock on .benchhand/lock, and a 24-hour GC grace replace that table.
+**Run leases.** One project lock, an exclusive flock on <git-common-dir>/benchhand/<project-id>.lock shared by every worktree of the project, in place of lock and PID files. The job service takes it for the two file-moving steps, moving a damaged journal aside and removing a stale tmp/job-<ulid>/ folder. Journal writes never take it; SQLite's own write lock serialises them.
 
 - Layer and container: core, `containers.md:jobService`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, partial, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
-- Depends on: [state-database](#state-database), [job-service](#job-service)
+- Depends on: [job-service](#job-service)
 - ADRs: ADR-0023
+- Evidence: `packages/benchhand-core/src/benchhand_core/storage/lock.py#hold_store_lock`, `packages/benchhand-core/src/benchhand_core/project/job_service.py#project_job_service`, `packages/benchhand-core/tests/test_job_project_lock.py`
+- Note: The lock and the job service's use of it are on main. A guard that keeps two processes off the same version or build is not built from them, and the earlier .benchhand/lock and its 24-hour object GC grace belong to the retired store (docs/adr/0032-git-store-and-project-format.md).
 - Source: adr: `docs/adr/0023-storage-layout.md#amendment-2026-12-06`
 - Prototype: `skills/cad-flow/scripts/process_lifecycle.py`
 
@@ -1592,13 +1595,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Existing equipment and occurrence roles.** The record side, which Phase 2 adds: make_buy `existing` for customer equipment, with a dimension range and its basis, the occurrence role (product, context or tooling), and obligation generation that marks parts nobody orders not_applicable with a reason. Its Phase 4 consumers are model-build, which exports product and scene files by role, and release-packaging, which refuses a product export with a context or tooling part.
 
 - Layer and container: core, `containers.md:record`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, built, baseline
 - Owner: `contracts`, `packages/benchhand-core`
 - Contracts: `record/part.schema.json`, `record/assembly.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017
+- Evidence: `contracts/record/part.tsp`, `contracts/record/assembly.tsp`, `packages/benchhand-core/src/benchhand_core/record/rules/roles.py`, `packages/benchhand-core/src/benchhand_core/record/rules/interfaces.py`, `packages/benchhand-core/src/benchhand_core/record/evidence/obligations.py`, `packages/benchhand-core/tests/record/test_existing_parts.py`, `packages/benchhand-core/tests/record/test_assembly_roles.py`
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### assembly-steps-and-coupons
@@ -1622,13 +1626,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Annotation set.** One annotation set per part and assembly, derived from the record and editable by the user: groups (subassemblies and sourcing), callout targets, one material per body, surface finish, notes and weld callouts, and the numbered assembly order. The drawings, renders, viewer and .FCStd export all read it.
 
 - Layer and container: contracts, `containers.md:record`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, partial, baseline
 - Owner: `contracts`, `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017
+- Evidence: `contracts/record/annotations.tsp`, `packages/benchhand-core/src/benchhand_core/record/rules/annotation_index.py`, `packages/benchhand-core/src/benchhand_core/record/rules/annotations.py`, `packages/benchhand-core/tests/record/test_annotations.py`, `packages/benchhand-core/tests/record/test_annotation_edits.py`
+- Note: The contract and the validators of authored edits are on main. The validator takes an already derived set. Deriving the set from the record, and the drawings, renders, viewer and .FCStd export that read it, are not built; spec 005 assigns them to Phase 4 (specs/005-record-model-extensions/spec.md).
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Contracts not yet published: contracts/record/annotations
 - Open questions: [annotation-set-phase](#annotation-set-phase)
@@ -1638,13 +1644,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Middleware chain.** The chain every call passes through: validation, policy, audit, provenance, cache and telemetry. The reference map homes the prototype's build store and provenance in it.
 
 - Layer and container: core, `containers.md:middleware`
-- Phase and status: P2, planned, deferred
+- Phase and status: P2, built, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [contract-validation](#contract-validation), [gate-policy](#gate-policy)
 - ADRs: ADR-0017
+- Evidence: `packages/benchhand-core/src/benchhand_core/middleware/chain.py`, `packages/benchhand-core/tests/middleware/test_chain.py`, `packages/benchhand-core/tests/middleware/test_chain_failures.py`
 - Source: plan: `docs/design-plan.md#1-layered-architecture`
 - Prototype: `skills/cad-record/scripts/store.py`, `skills/cad-model/scripts/cadmodel/store.py`, `skills/cad-model/scripts/cadmodel/provenance.py`
 
@@ -1748,13 +1755,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Setup and the managed FreeCAD install.** `benchhand setup [--yes]` replaces the prototype's setup: it plans and, with --yes, installs the prerequisites, including the managed FreeCAD download from the supported list.
 
 - Layer and container: cli, `containers.md:cli`
-- Phase and status: P3, planned, baseline
+- Phase and status: P3, built, baseline
 - Owner: `packages/benchhand`
 - Contracts: –
 - MCP tools: –
 - CLI: `benchhand setup`
 - Depends on: [freecad-runtime](#freecad-runtime)
 - ADRs: ADR-0001, ADR-0002, ADR-0005
+- Evidence: `packages/benchhand/src/benchhand/cli/setup.py#setup`, `packages/benchhand-core/src/benchhand_core/env/setup.py`, `packages/benchhand/tests/test_cli_setup.py`, `packages/benchhand-core/tests/env/test_setup_plan.py`
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-flow/scripts/setup.py`
 
@@ -1794,13 +1802,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Interaction layer, chat baseline.** Read the client's capabilities and pick a channel per interaction from an ordered chain whose last entry always works. Phase 3 builds the baseline every workflow must complete on: the agent asks at a gate in chat and records the reply with channel chat; previews are loopback URLs and paths in the text result; long work returns a job handle.
 
 - Layer and container: interaction, `containers.md:interaction`
-- Phase and status: P3, planned, baseline
+- Phase and status: P3, partial, baseline
 - Owner: `packages/benchhand`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [mcp-server](#mcp-server), [decision-records](#decision-records), [job-service](#job-service)
 - ADRs: ADR-0008, ADR-0009, ADR-0018
+- Evidence: `packages/benchhand/src/benchhand/server/session.py#ClientProfile`, `packages/benchhand-core/tests/project/test_decision_approve.py`
+- Note: Part of the baseline is on main. The server reads the client's advertised capabilities (ClientProfile), long work returns a job handle, and a design decision's approval records channel chat (project/test_decision_approve.py). The gate-chat baseline is not on main, because the old gate engine that could serialize it is not bound to the active flow, which advances without a gate approval. No module picks a channel per interaction from an ordered chain, and no preview tool puts a loopback URL in the text result yet.
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### gate-packet
@@ -1822,14 +1832,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Provider runtime and conformance kit.** The package a provider is built on: framing, initialize negotiation, hook dispatch, cancellation, progress, artifacts, and the conformance kit that every built-in provider passes in CI, generated from the contract's valid and invalid examples.
 
 - Layer and container: providers, `containers.md:providerRuntime`
-- Phase and status: P4, planned, baseline
+- Phase and status: P4, built, baseline
 - Owner: `packages/benchhand-provider`
 - Contracts: `provider/protocol.schema.json`, `provider/manifest.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [provider-protocol-contract](#provider-protocol-contract), [contract-validation](#contract-validation)
 - ADRs: ADR-0006, ADR-0013
-- Note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md#built-ahead-waiting-for-their-gate); not on main.
+- Evidence: `packages/benchhand-provider/src/benchhand_provider/provider.py`, `packages/benchhand-provider/src/benchhand_provider/framing.py`, `packages/benchhand-provider/src/benchhand_provider/conformance/kit.py`, `packages/benchhand-provider/tests/test_conformance.py`
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-model/scripts/cadmodel/runner.py`
 
@@ -1838,13 +1848,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Provider host.** The core side of the provider protocol: start each provider in its own environment, negotiate, own the per-hook deadlines and the cancel grace period, verify artifacts, and kill the whole process group so no provider outlives the server. A missing provider or hook gives UNKNOWN coverage, never PASS.
 
 - Layer and container: core, `containers.md:providerHost`
-- Phase and status: P4, planned, deferred
+- Phase and status: P4, built, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `provider/protocol.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [provider-runtime](#provider-runtime), [job-service](#job-service)
 - ADRs: ADR-0004, ADR-0006, ADR-0013
+- Evidence: `packages/benchhand-core/src/benchhand_core/providers/host.py`, `packages/benchhand-core/src/benchhand_core/providers/deadlines.py`, `packages/benchhand-core/src/benchhand_core/providers/process.py`, `packages/benchhand-core/src/benchhand_core/providers/residency.py`, `packages/benchhand-core/tests/providers/test_deadlines.py`
 - Note: The owner decided on 2026-11-28 that a long provider call becomes a job of the job service whose work is one request on a connection the host keeps open, not a command that starts its own provider (specs/010-provider-runtime/spec.md). The request runs through spec 004's JobWork seam, the lead's decision 004-Q2 (specs/004-jobs/plan.md).
 - Source: plan: `docs/design-plan.md#1-layered-architecture`
 - Open questions: [artifact-placement](#artifact-placement)
@@ -1854,13 +1865,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Provider environments.** Build each provider's uv environment from its manifest, keyed by dependency set, so CadQuery (OCP 7.9) and build123d (OCP 8.0) never share a process; long-lived providers stay resident with warm imports, which replaces the prototype's warm-up and its per-script launcher.
 
 - Layer and container: providers, `containers.md:providerRuntime`
-- Phase and status: P4, planned, baseline
+- Phase and status: P4, built, baseline
 - Owner: `packages/benchhand-provider`
 - Contracts: `provider/manifest.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [provider-runtime](#provider-runtime)
 - ADRs: ADR-0002, ADR-0013
+- Evidence: `packages/benchhand-core/src/benchhand_core/providers/environments/builder.py`, `packages/benchhand-core/src/benchhand_core/providers/environments/key.py`, `packages/benchhand-core/src/benchhand_core/env/warm.py`, `packages/benchhand-core/tests/providers/test_environment_key.py`, `packages/benchhand-core/tests/env/test_warm.py`
 - Source: plan: `docs/design-plan.md#6-provider-protocol-d13`
 - Prototype: `skills/cad-flow/scripts/run.py`, `skills/cad-flow/scripts/clean_envs.py`, `skills/cad-model/scripts/cadmodel/scriptenv.py`
 
@@ -1883,14 +1895,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **FreeCAD provider and supported versions.** Find FreeCAD (FREECADCMD, which never falls back, then the managed directory, PATH, the macOS bundle and an AppImage, taking the first supported one), install a supported version with consent from freecad-versions.toml into the user data folder, refuse a version that isn't on the list with a fix, and run each hook call as its own freecadcmd job. A compatibility suite qualifies each new FreeCAD release in CI.
 
 - Layer and container: providers, `containers.md:freecadProvider`
-- Phase and status: P4, planned, baseline
+- Phase and status: P4, built, baseline
 - Owner: `packages/benchhand-core`, `providers/freecad`
 - Contracts: `provider/manifest.schema.json`, `env/freecad-versions.schema.json`, `env/freecad-install.schema.json`, `env/freecad-probe.schema.json`
 - MCP tools: –
 - CLI: `benchhand freecad probe`
 - Depends on: [provider-runtime](#provider-runtime)
 - ADRs: ADR-0005, ADR-0006
-- Note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md#built-ahead-waiting-for-their-gate); not on main.
+- Evidence: `packages/benchhand-core/src/benchhand_core/freecad/locator.py`, `packages/benchhand-core/src/benchhand_core/freecad/install.py`, `packages/benchhand-core/src/benchhand_core/freecad/versions.py`, `providers/freecad/src/benchhand_cad_app_freecad/job_main.py`, `.github/workflows/freecad-qualification.yml`, `packages/benchhand-core/tests/freecad/test_freecad_locator.py`, `packages/benchhand-core/tests/freecad/test_freecad_install.py`
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-drawings/scripts/freecad_runtime.py`, `skills/cad-analysis/scripts/freecad_lookup.py`
 
@@ -2133,14 +2145,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Documentation set.** Beside the STEP AP242 deliverable, from the same version: part drawings with surface finish, weld symbols and notes; keynoted section details; assembly drawings grouped by make, buy and existing with one sheet per assembly step; labelled views; a structured .FCStd; and the build guide. Each output has a text baseline (ADR-0018).
 
 - Layer and container: providers, `containers.md:freecadProvider`
-- Phase and status: P4, planned, baseline
-- Owner: `providers/freecad`, `providers/render-chromium`, `packages/benchhand-core`
+- Phase and status: P4, partial, baseline
+- Owner: `providers/freecad`, `packages/benchhand-core`
 - Contracts: `provider/protocol.schema.json#/$defs/CadAppDocumentExportParams`, `provider/protocol.schema.json#/$defs/CadAppDocumentExportResult`, `provider/protocol.schema.json#/$defs/CadAppDocumentExportInput`, `provider/protocol.schema.json#/$defs/CadAppDocumentExportOutput`
 - MCP tools: –
 - CLI: –
 - Depends on: [annotation-set](#annotation-set), [drawings](#drawings), [render-output](#render-output), [existing-equipment](#existing-equipment)
 - ADRs: ADR-0007, ADR-0018
-- Note: The structured .FCStd is the cad-app hook cad-app/document-export, one hook entry in the provider protocol (owner decision O26, 2026-12-22; docs/contract/provider-protocol.md#4-hooks). Its id has a hyphen where the design plan's document.export has a dot, because a HookId has no dot.
+- Evidence: `packages/benchhand-core/src/benchhand_core/freecad/document_tree.py`, `providers/freecad/tests/test_document_export.py`, `packages/benchhand-core/tests/freecad/test_freecad_document_tree.py`
+- Note: The structured .FCStd export, the cad-app/document-export hook, is on main with its tests. The part and assembly drawings, the keynoted section details, the labelled views and the build guide have no tool in the registry yet.
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-record/scripts/build_guide.py`, `skills/cad-record/scripts/generated_docs.py`, `skills/cad-record/assets/docs-templates/`
 - Open questions: [annotation-set-phase](#annotation-set-phase)
@@ -2286,13 +2299,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Harness install.** `benchhand install --harness X` writes, per host, the MCP registration with its timeouts, the bootstrap skill, the agent profiles generated from the neutral agents/*.md (keeping the tier and model rendering and the CHEAP_ELIGIBLE allowlist), and host extras such as the Pi package's gate dialog.
 
 - Layer and container: harness-integration, `layers.md:harnessDir`
-- Phase and status: P6, planned, baseline
-- Owner: `harness`, `packages/benchhand`
+- Phase and status: P6, partial, baseline
+- Owner: `packages/benchhand`
 - Contracts: –
 - MCP tools: –
 - CLI: `benchhand install`
 - Depends on: [mcp-server](#mcp-server), [guide-service](#guide-service)
 - ADRs: ADR-0002, ADR-0009, ADR-0011
+- Evidence: `packages/benchhand-core/src/benchhand_core/harness/install.py`, `packages/benchhand-core/src/benchhand_core/harness/hosts.py`, `packages/benchhand/src/benchhand/cli/install.py`, `packages/benchhand/tests/test_cli_install.py`, `packages/benchhand-core/tests/harness/test_hosts.py`
+- Note: benchhand install registers the MCP server with Claude Code and Claude Desktop, merging into the host's own configuration (harness.install). The bootstrap skill, the generated agent profiles and the Codex and Pi hosts are not built.
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `harness/generate.py`, `harness/install.py`, `harness/claude/agents/`, `harness/codex/agents/`, `harness/kiro/agents/`, `harness/opencode/agents/`, `harness/opencode/commands/cad-flow.md`, `agents/cad-analyst.md`, `agents/cad-clerk.md`, `agents/cad-concept-designer.md`, `agents/cad-dfm-reviewer.md`, `agents/cad-mech-reviewer.md`, `agents/cad-part-designer.md`, `agents/cad-sourcing-researcher.md`
 
@@ -2330,13 +2345,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Packaging and distribution.** Publish benchhand and the benchhand-celcheck platform wheels on PyPI, the OCI image on GHCR, the Claude Code plugin and marketplace, the Claude Desktop .mcpb, the Codex plugin and the Pi package, with the repo name read from release.toml.
 
 - Layer and container: distribution, `layers.md:containerDir`
-- Phase and status: P7, planned, baseline
-- Owner: `packages/benchhand`, `container`, `harness`
+- Phase and status: P7, partial, baseline
+- Owner: `packages/benchhand`
 - Contracts: –
 - MCP tools: –
 - CLI: `benchhand mcp --container`, `benchhand install --container`, `benchhand doctor --clean`
 - Depends on: [harness-install](#harness-install), [container-launcher](#container-launcher), [cel-rule-pipeline](#cel-rule-pipeline)
 - ADRs: ADR-0002, ADR-0009, ADR-0015, ADR-0020
+- Evidence: `.github/workflows/release.yml`, `release.toml`, `tools/release/release-gate.toml`
+- Note: The PyPI release, by trusted publishing from release.yml, with its release gate, is on main. No workflow publishes the OCI image to GHCR, the Claude Desktop .mcpb, the Claude Code plugin or the Codex and Pi packages yet.
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### golden-parity
@@ -2374,14 +2391,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Sheet-metal unfold.** Unfold a sheet-metal part with flatmat, pinned exactly, through cad-app/unfold into a DXF and a bend table with the flat size and area, and a flat STEP when the request asks for one, with K-factors per thickness from the supplier capability profile, and compare them with the manufacturing build. A part flatmat refuses is a fail, and a flat it warns about isn't a pass. FreeCAD SheetMetal is the oracle for the golden fixtures. A trial behind process.sheet_forming.*.
 
 - Layer and container: providers, `containers.md:sheetProvider`
-- Phase and status: P4, planned, baseline
-- Owner: `providers/sheet-flatmat`, `providers/checks-process`
+- Phase and status: P4, partial, baseline
+- Owner: `providers/sheet-flatmat`
 - Contracts: `provider/protocol.schema.json#/$defs/CadAppUnfoldParams`, `provider/protocol.schema.json#/$defs/CadAppUnfoldResult`, `provider/protocol.schema.json#/$defs/CadAppUnfoldInput`, `provider/protocol.schema.json#/$defs/CadAppUnfoldOutput`
 - MCP tools: –
 - CLI: –
 - Depends on: [freecad-runtime](#freecad-runtime), [supplier-calibration](#supplier-calibration), [process-checks](#process-checks)
 - ADRs: ADR-0006, ADR-0013
-- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The sheet-flatmat provider runs it, in a uv project of its own so OCP stays out of the root workspace (bhn-1uncx). The host can't start a uv provider yet, and the golden fixtures against SheetMetal and the flat STEP aren't built.
+- Evidence: `providers/sheet-flatmat/src/benchhand_sheet_flatmat/provider.py`, `packages/benchhand-core/src/benchhand_core/providers/unfold.py`, `providers/sheet-flatmat/tests/test_check.py`
+- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The sheet-flatmat provider runs it, in a uv project of its own so OCP stays out of the root workspace (bhn-1uncx), and the host builds it from its shipped lock and unfolds sheet_bracket (test_sheet_flatmat_host.py). The golden fixtures against SheetMetal aren't built, and a flat STEP is still refused (providers/sheet-flatmat/tests/test_unfold.py).
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 
 ### freecad-environment-pins
@@ -2405,13 +2423,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Bought-part fidelity levels.** The F3 levels of a bought part. F3-envelope records its dimension source (datasheet, measurement or customer) and gives a gate warning, never a block. F3-as-bought needs a supplier STEP or a generated STEP the maker verified. At release, the BOM and the release notes list every envelope-only part.
 
 - Layer and container: contracts, `containers.md:record`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, partial, baseline
 - Owner: `contracts`, `packages/benchhand-core`
 - Contracts: `record/part.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [record-validate](#record-validate), [rule-lists](#rule-lists)
 - ADRs: ADR-0017
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/fidelity.py#check`, `packages/benchhand-core/tests/record/test_fidelity.py`
+- Note: The F3-envelope and F3-as-bought basis of a bought part, and the findings of its check, are on main (record/fidelity.py). The release BOM and release notes that list every envelope-only part are not built, as no release tool is registered. The F3 decision table is a standalone check of a legacy record, not a wired gate or validation warning, and validation gives none of its findings (record/test_fidelity.py).
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 - Contracts not yet published: the F3 levels and the dimension source (record part)
 
@@ -2420,13 +2440,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Supplier data as calibration.** A supplier's published specification counts as calibration, as source.kind: supplier. It can turn UNKNOWN into pass or fail, and the record shows that the figure is supplier data.
 
 - Layer and container: contracts, `containers.md:record`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, built, baseline
 - Owner: `contracts`, `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [evidence-assessment](#evidence-assessment), [machine-profile](#machine-profile)
 - ADRs: ADR-0017
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/calibration.py#select`, `packages/benchhand-core/tests/record/test_calibration_select.py`
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 - Contracts not yet published: the supplier calibration source kind (record)
 
@@ -2435,13 +2456,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Product identity fields.** The product's title, manufacturer or author, contact and licensor, read by the manual, the datasheet and the build guide.
 
 - Layer and container: contracts, `containers.md:record`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, built, baseline
 - Owner: `contracts`
 - Contracts: `record/product.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017
+- Evidence: `contracts/record/product.tsp`, `packages/benchhand-contracts/src/benchhand_contracts/models/record/product_schema.py`
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 - Contracts not yet published: the identity fields (record product)
 
@@ -2450,13 +2472,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **The manifest hash of an approval.** An optional manifest_sha256 on a decision, beside its ADR-0019 approval scope, naming the sealed manifest the approval saw.
 
 - Layer and container: contracts, `containers.md:record`
-- Phase and status: P2, planned, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `contracts`
 - Contracts: `record/decision.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [decision-records](#decision-records), [scoped-reapproval](#scoped-reapproval)
 - ADRs: ADR-0019
+- Note: Historical. The field belongs to the legacy gate-decision contract (contracts/record/decision.tsp). The current design decision binds its approval to the decision's content digest, not to a sealed manifest (contracts/project/decision.tsp).
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 - Contracts not yet published: manifest_sha256 beside the approval scope (record decision)
 

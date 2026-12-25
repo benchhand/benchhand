@@ -45,8 +45,12 @@ capabilities:
     layer: core
     container: containers.md:middleware
     phase: 2
-    status: planned
-    scope: deferred
+    status: built
+    scope: baseline
+    evidence:
+      - packages/benchhand-core/src/benchhand_core/middleware/chain.py
+      - packages/benchhand-core/tests/middleware/test_chain.py
+      - packages/benchhand-core/tests/middleware/test_chain_failures.py
     source:
       kind: plan
       ref: docs/design-plan.md#1-layered-architecture
@@ -182,8 +186,13 @@ capabilities:
     layer: cli
     container: containers.md:cli
     phase: 3
-    status: planned
+    status: built
     scope: baseline
+    evidence:
+      - packages/benchhand/src/benchhand/cli/setup.py#setup
+      - packages/benchhand-core/src/benchhand_core/env/setup.py
+      - packages/benchhand/tests/test_cli_setup.py
+      - packages/benchhand-core/tests/env/test_setup_plan.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
@@ -209,8 +218,19 @@ capabilities:
     layer: interaction
     container: containers.md:interaction
     phase: 3
-    status: planned
+    status: partial
     scope: baseline
+    evidence:
+      - packages/benchhand/src/benchhand/server/session.py#ClientProfile
+      - packages/benchhand-core/tests/project/test_decision_approve.py
+    note: Part of the baseline is on main. The server reads the client's
+      advertised capabilities (ClientProfile), long work returns a job
+      handle, and a design decision's approval records channel chat
+      (project/test_decision_approve.py). The gate-chat baseline is not on
+      main, because the old gate engine that could serialize it is not bound to the
+      active flow, which advances without a gate approval. No module picks
+      a channel per interaction from an ordered chain, and no preview tool
+      puts a loopback URL in the text result yet.
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
