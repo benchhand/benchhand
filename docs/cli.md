@@ -18,7 +18,7 @@ Every command takes `--limit NAME=VALUE` (see [Limits](#limits)). Each command t
 | `doctor [--allow-unsupported]` | Checks this machine, and gives the fix for each prerequisite that isn't met. Installs, downloads and starts nothing. | `read` (`env.doctor`) | 3 | Built. `doctor --warm` is Phase 4. |
 | `setup [--yes]` | Plans the steps that install what is missing, and runs them with consent. | `admin` (`env.setup`) | 3 | Not built. |
 | `rules compile` | Compiles each rule list under a folder into its bundle (spec 002). | `admin` (`rules.compile`) | 3 | The tool is built; the command isn't. |
-| `debug call TOOL [JSON]` | Calls a tool through the same chain as an MCP call, with surface `debug`. | none, a runner | 3 | Built for tools that finish in one call; the wait for a job is not. |
+| `debug call TOOL [JSON]` | Calls a tool through the same chain as an MCP call, with surface `debug`. | none, a runner | 3 | Built, a job tool's wait included. |
 | `config list`, `config get`, `config set` | Shows and writes the [limits](#limits) in `benchhand.toml`. | `admin` | 3 | Built. |
 | `version` | Prints the installed benchhand version. | none | 3 | Built. |
 | `<provider> <name>` | Each `[cli]` entry of a provider manifest, mounted under the provider's name. A provider named like a core command isn't mounted. | by the entry | 4 | Not built. |
@@ -61,7 +61,7 @@ An `admin` tool runs only from its command. The registry leaves it out of the `m
 - A call with no JSON argument sends `{}`. Standard input is read up to one byte past the chain's argument bound, so the chain refuses an oversized input with its own finding.
 - The output is the envelope with `--json`. Without it, the text output shows the findings, then the payload as indented JSON.
 - The exit code is the envelope's, by the table below.
-- A tool that runs as a job answers `pending`. Waiting for its final result is not built yet (bead `bhn-mol-rk7c.2`). Until then the command prints the `pending` envelope on stderr, leaves stdout empty and exits 1, so the start of a job never passes for its result.
+- A tool that runs as a job answers `pending`. The command prints that envelope on stderr and waits for the job to end, then prints the job's final result, the envelope the chain's finaliser stamped and audited, on stdout and exits by it. A job that ended `interrupted`, or a wait that you interrupt with Ctrl-C, prints the `refused` result `jobs.not_finalised`, whose next action is the call that started the job; an interrupted wait stops the job as the command ends. A run with no job service prints the `pending` envelope on stderr, leaves stdout empty and exits 1, so the start of a job never passes for its result. The run's job service is the project's, in a project on the v8 layout.
 
 ## Exit codes
 

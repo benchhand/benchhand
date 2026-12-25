@@ -128,6 +128,7 @@ pythonpath = [
   "tools/pytest_env",
   "tools/kernel_env",
   "tools/ci",
+  "packages/benchhand/tests/api",  # test_cli_debug_call.py builds its job world from test_server_build.py
 ]
 # Keep the tmp_path folders of failed tests only. pytest-timeout fails any test after 120 s. The fuzz, wheel and bench
 # recipes switch it off with `--timeout=0`: they run long by design. The few default-run tests that record over 90 s in
@@ -193,6 +194,7 @@ exclude = [
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
 # tools/release, tools/chain_run, tools/storage_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins, tools/kernel_env and tools/ci are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
+  "packages/benchhand/tests/api",
   "tools/gen",
   "tools/equiv",
   "tools/map",
