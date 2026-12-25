@@ -243,7 +243,7 @@ ROWS: dict[Words, tuple[Row, ...]] = {
         ),
     ),
     # The tool it calls is the doctor's, with the doctor's verdict `unknown`, exit 1.
-    ("debug", "call"): (Row(("env.doctor",), "env.doctor", code=1, writes=(RECORD,)),),
+    ("debug", "call"): (Row(("env.doctor",), "env.doctor", code=1, audit="project", writes=(RECORD,)),),
     ("recovered", "list"): (Row(tool="recovered.list"),),
     ("recovered", "clear"): (Row(("--all",), "recovered.clear"),),
     # No `--project`, so no sealed version to read: `flow.migration.no_project`, exit 1, and the audit entry is the user's.
