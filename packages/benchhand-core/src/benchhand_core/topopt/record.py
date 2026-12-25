@@ -69,7 +69,7 @@ def build_record(
         "units": {"length": "mm", "force": "N", "stress": "MPa"},
         "library": {"name": "scikit-topt", "version": output.library_version},
         "mesh": _mesh(mesh, request.size_mm),
-        "material": request.material.model_dump(mode="json", by_alias=True),
+        "material": source.material.model_dump(mode="json", by_alias=True),
         "cases": list(plan.cases),
         "keep": [{"group": identifier, "feature": features[identifier]} for identifier in plan.keep],
         "volumeFraction": request.volume_fraction,

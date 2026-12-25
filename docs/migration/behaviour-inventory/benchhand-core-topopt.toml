@@ -7,3 +7,15 @@ path = "packages/benchhand-core/tests/topopt/test_run.py"
 disposition = "port"
 bead = "M5.7a"
 reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: the core's topology run over a built part through the real provider host with fixture solver providers (design-v8.7 §6 Topology optimisation, M3.21)"
+
+[[module]]
+path = "packages/benchhand-core/tests/topopt/test_tool.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: the MCP analysis.topopt job over a saved version with fixture solver providers (design-v8.7 §6 Topology optimisation, M3.22)"
+
+[[module]]
+path = "packages/benchhand-core/tests/topopt/test_remodel.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: a remodel guided by a kept topology field built through M3.17's static analysis (design-v8.7 §6, M3.22)"

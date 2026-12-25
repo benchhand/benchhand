@@ -52,6 +52,7 @@ extend-exclude = [
   # script (M3.13) and the sheet-bracket's (M3.23) import it too.
   "tests/fixtures/lamp-*/parts/*/model.py",
   "tests/fixtures/fea-*/parts/*/model.py",
+  "tests/fixtures/topopt-*/parts/*/model.py",
   "tests/fixtures/sheet-*/parts/*/model.py",
   # Spec Kit v1.4.5, written by `specify init`; refreshed by `specify`, not edited here.
   ".specify",
@@ -183,6 +184,7 @@ exclude = [
   "tests/fixtures/*-sweep*/parts/*/model.py",
   "tests/fixtures/hinge-hold/parts/*/model.py",
   "tests/fixtures/fea-*/parts/*/model.py",
+  "tests/fixtures/topopt-*/parts/*/model.py",
   # bracket-sheet's scripts (M4.11) import build123d and cadquery.
   "tests/fixtures/bracket-sheet/parts/*/model.py",
   "tests/fixtures/sheet-*/parts/*/model.py",

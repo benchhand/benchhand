@@ -76,6 +76,10 @@ its body reads a part file, a stamp or a lock, and no damage reaches it."""
 
 # The tools whose F6 result no damage changes, with that result.
 UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
+    # analysis.topopt runs on a built v8 project, and the seeded project is the prototype's layout (C-33), so the run
+    # stops at the inspection before it reads a part file, a stamp or a lock, or starts a job, whatever is damaged.
+    # Its own cases run on a built v8 project in packages/benchhand-core/tests/topopt/test_tool.py.
+    "analysis.topopt": ExpectedOutcome("error", ("project.old_layout",)),
     # record.read's seed reads design/product.yaml, so no damage reaches it.
     "record.read": ExpectedOutcome("ok", ()),
     # record.edit's seed names a v8 file, and the seeded project is the prototype's layout, which no open records
@@ -364,6 +368,7 @@ def assert_clean(cell: FuzzCell, round_dir: Path) -> None:
 
 def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> None:
     assert FAMILIES == [
+        "analysis",
         "config",
         "contracts",
         "env",
@@ -393,7 +398,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "stale_lock",
         "half_written_temporary",
     ]
-    assert len(MATRIX_CASES) == 120
+    assert len(MATRIX_CASES) == 126
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
@@ -403,6 +408,7 @@ def test_only_the_built_non_admin_families_run_on_debug_today(
     # env.doctor and provider.cli are built and offered on debug since F01 dropped their stub skips (53790235b);
     # provider.cli_admin is admin, refused at dispatch on debug.
     assert f06_context.families.runnable == {
+        "analysis": ("analysis.topopt",),
         "env": ("env.doctor",),
         "evidence": ("evidence.assess", "evidence.digest"),
         "flow": ("flow.advance", "flow.guide", "flow.loop_back"),

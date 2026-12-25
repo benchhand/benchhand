@@ -32,7 +32,9 @@ binary chunk runs past its end. It lists ``integer-parameters``, as a
 kernel provider built for protocol schema 2.9.0 does, except with the second argument ``outdated``, which lists
 none, as an older provider (bead bhn-ni4ib.43). With ``deaf``, its ``parts`` stage writes ``deaf.json`` in the
 request's ``outDir``, naming its pid and process group, and then ignores the protocol's cancel and never answers, so
-only the host's kill at the end of the cancel grace ends it (PR #1227 review r1)."""
+only the host's kill at the end of the cancel grace ends it (PR #1227 review r1). With ``topopt``, each part's
+features document holds that part alone, with the planes ``fixed_end``, ``load_strip`` and ``top_pad`` a topology
+run names, as ``topopt.test_run.features_of`` writes it (PR #1269 review r1)."""
 
 from __future__ import annotations
 
@@ -216,6 +218,15 @@ def export(params: HookParamsBase, ctx: Context) -> HookResultBase:
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=result)
 
 
+def topopt_features(pn: str) -> bytes:
+    """A features document holding the part ``pn`` alone, with the three planes a topology run names."""
+    patch = {"point_mm": [0.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0], "support_type": "plane"}
+    feature = {"kind": "plane_face", "source": "drawing_features", "locator": {"patches": [patch]}}
+    names = ("fixed_end", "load_strip", "top_pad")
+    document = {"format": "benchhand.features/1", "parts": {pn: {"features": dict.fromkeys(names, feature)}}}
+    return json.dumps(document).encode()
+
+
 def step_text(pn: str) -> bytes:
     """The STEP file the build writes for ``pn``: fixed text, which ``api.kernel_support`` doesn't need to rebuild."""
     return f"ISO-10303-21;\nSTEP of {pn}\nEND-ISO-10303-21;\n".encode()
@@ -275,7 +286,8 @@ def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
             rows.append({"pn": pn, "status": "fail", "error": error, "warnings": []})
             continue
         step = b"" if WRONG == "empty-step" else step_text(pn)
-        files = {"step": step, "glb": b"glTF of " + pn.encode(), "features": b'{"parts":{}}'}
+        features = topopt_features(pn) if WRONG == "topopt" else b'{"parts":{}}'
+        files = {"step": step, "glb": b"glTF of " + pn.encode(), "features": features}
         for role, media in _ROLES:
             name = Path(outputs[role]).relative_to(ctx.out_dir).as_posix()
             if role == "step" and WRONG == "step-elsewhere":

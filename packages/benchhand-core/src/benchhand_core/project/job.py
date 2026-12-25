@@ -92,6 +92,7 @@ __all__ = [
     "open_job",
     "open_job_folder",
     "publish_in_job",
+    "saved_commit",
     "write_receipt",
 ]
 
@@ -433,6 +434,17 @@ def _version_unknown(version: str, why: str) -> Finding:
         subject=version,
         action="Name a version a named save of this project wrote.",
     )
+
+
+def saved_commit(opened: Opened, version: str) -> str | Finding:
+    """The commit of the project ``opened``'s saved version ``version``, by its name or its tag's, as
+    :func:`open_job` resolves it; ``build.version_unknown`` for a version this project didn't save, and the handle's
+    own finding when it can't be read."""
+    site = handle_site(opened)
+    if isinstance(site, Finding):
+        return site
+    tag = _version_tag(site.store.repo, opened, version)
+    return tag if isinstance(tag, Finding) else str(tag[0])
 
 
 def _version_tag(repo: pygit2.Repository, opened: Opened, version: str) -> tuple[pygit2.Oid, str] | Finding:

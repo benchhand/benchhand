@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/analysis.topopt.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/analysis/topopt.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "analysis.topopt arguments, provisional",
+  "description": "Provisional: the arguments of analysis.topopt, a topology run on the made part part of the build build_job of the saved version version. The load cases and the material come from that version",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "build_job",
+    "part",
+    "size_mm",
+    "volume_fraction",
+    "filter_radius_mm"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version whose build gives the design space, such as 0.1.0",
+      "$ref": "#/$defs/store.manifest.ManifestSemver"
+    },
+    "build_job": {
+      "description": "The job id of a model.build of version, whose job directory holds the part's STEP and features",
+      "$ref": "#/$defs/jobs.job.JobId"
+    },
+    "part": {
+      "description": "The made part whose solid is the design space",
+      "$ref": "#/$defs/project.shared.ProjectPartNumber"
+    },
+    "cases": {
+      "description": "The saved part's load cases to optimise for, by id, 1 to 16, each once; absent runs every case",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/project.part.LoadCaseId"
+      }
+    },
+    "keep": {
+      "description": "The features left solid at density 1, each once",
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/project.part.LoadCaseFeature"
+      }
+    },
+    "size_mm": {
+      "description": "The mesh's element size in mm",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "volume_fraction": {
+      "description": "The share of the design space's volume the field may keep",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "filter_radius_mm": {
+      "description": "The density filter's radius in mm",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "max_iterations": {
+      "description": "The iteration limit",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 200
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0",
+      "build_job": "01JDQ4ZK8E3W5V6X7Y8Z9A0B1C",
+      "part": "BLOCK-0001",
+      "size_mm": 5,
+      "volume_fraction": 0.4,
+      "filter_radius_mm": 7.5
+    },
+    {
+      "version": "0.2.0",
+      "build_job": "01JDQ4ZK8E3W5V6X7Y8Z9A0B1C",
+      "part": "BLOCK-0001",
+      "cases": [
+        "tip"
+      ],
+      "keep": [
+        "top_pad"
+      ],
+      "size_mm": 5,
+      "volume_fraction": 0.4,
+      "filter_radius_mm": 7.5,
+      "max_iterations": 100
+    }
+  ],
+  "$defs": {
+    "jobs.job.JobId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "project.part.LoadCaseFeature": {
+      "description": "A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "project.part.LoadCaseId": {
+      "description": "A load case id, which with the part number names its checks, as BEAM-0001/tip. Lower case, digits, _ and -, starting with a letter",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "project.shared.ProjectPartNumber": {
+      "description": "A part number, such as LMP-0001",
+      "type": "string",
+      "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
+    },
+    "store.manifest.ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+    }
+  }
+}

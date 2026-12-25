@@ -2,6 +2,34 @@
   "tools": [
     {
       "descriptor": {
+        "name": "analysis.topopt",
+        "title": "Suggest a shape by topology optimisation",
+        "description": "Runs topology optimisation on a made part of a build of a saved version, such as 0.1.0, as a job: the part's STEP and features from the build's job directory, held to its receipt, its load cases and material from the saved version, a mesh from solver-calculix and a density field from topopt-scikit. jobs.status follows the job, and jobs.result gives the field's path in .benchhand/cache/topopt/<run>/, the record beside it and the next action. The field is a suggestion, never a solid or a check: model the part from it by hand in its model.py, save a version and build it with model.build, whose fea.strength and fea.stiffness judge it. Nothing in the record, the version, the build or its checks.json changes, and deleting .benchhand/cache/ loses only the field. A requirement verified_by topopt fails the references check.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "job",
+        "phase": 4,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/analysis/topopt.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/analysis/topopt.schema.json#/$defs/AnalysisTopoptPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "analysis.topopt.input.schema.json",
+      "output_schema": "analysis.topopt.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "config.get",
         "title": "Show a limit",
         "description": "Reports one registered limit with its value, default, minimum, ceiling, unit and source. Refuses a name that no entry has. Writes nothing.",

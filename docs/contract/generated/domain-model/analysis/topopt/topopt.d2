@@ -1,0 +1,43 @@
+...@../../classes
+direction: right
+
+"analysis_topopt": {
+  class: document
+  label: "topopt  «document»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "build_job": "JobId" { constraint: "req" }
+  "part": "ProjectPartNumber" { constraint: "req" }
+  "cases": "LoadCaseId[1..16]"
+  "keep": "LoadCaseFeature[0..64]"
+  "size_mm": "number" { constraint: "req" }
+  "volume_fraction": "number" { constraint: "req" }
+  "filter_radius_mm": "number" { constraint: "req" }
+  "max_iterations": "integer"
+}
+"analysis_topopt__AnalysisTopoptPayload": {
+  class: owned
+  label: "AnalysisTopoptPayload  «type»"
+  shape: sql_table
+  "build_job": "JobId" { constraint: "req" }
+  "version": "ManifestSemver" { constraint: "req" }
+  "version_commit": "CommitId" { constraint: "req" }
+  "part": "ProjectPartNumber" { constraint: "req" }
+  "field": "ProjectPath" { constraint: "req" }
+  "record_path": "ProjectPath" { constraint: "req" }
+  "record": "topopt" { constraint: "req" }
+  "next_action": "EnvelopeNextAction" { constraint: "req" }
+}
+"stub__envelope_envelope__EnvelopeNextAction": {
+  class: stub
+  label: "EnvelopeNextAction\n(envelope/envelope)"
+  link: "../../envelope/envelope/envelope.svg"
+}
+"stub__solver_topopt": {
+  class: stub
+  label: "topopt\n(solver/topopt)"
+  link: "../../solver/topopt/topopt.svg"
+}
+
+"analysis_topopt__AnalysisTopoptPayload"."record" -> "stub__solver_topopt": "record [1]" { class: association }
+"analysis_topopt__AnalysisTopoptPayload"."next_action" -> "stub__envelope_envelope__EnvelopeNextAction": "next_action [1]" { class: association }

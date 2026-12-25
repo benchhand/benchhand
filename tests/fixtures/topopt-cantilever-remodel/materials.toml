@@ -1,0 +1,9 @@
+# The cantilever's PETG (M3.21): 2000 MPa and 0.35, with a strength so that fea.strength has a safety factor.
+[petg]
+name = "PETG"
+density_g_cm3 = 1.27
+
+[petg.mechanical]
+e_mpa = 2000
+nu = 0.35
+strength_mpa = 40

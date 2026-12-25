@@ -39,8 +39,6 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_contracts.models.project.part_schema import LoadCase
-from benchhand_contracts.models.provider.protocol_schema import SolverElasticMaterial
 from benchhand_core.env.solvers import pinned_installs
 from benchhand_core.freecad.host import Host
 from benchhand_core.middleware.step import ToolReport
@@ -51,7 +49,6 @@ BUNDLE_ONLY = "BENCHHAND_TEST_GMSH_FROM_FREECAD"
 RECORD_SCHEMA = "https://benchhand.dev/contracts/solver/topopt.schema.json"
 UV = shutil.which("uv")
 PART = "BLOCK-0001"
-TIP = {"id": "tip", "fixed": ["fixed_end"], "forces": [{"feature": "load_strip", "n": [0, -100, 0]}]}
 TIP_TOML = '\n[[load_case]]\nid = "tip"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_strip", n = [0, -100, 0] }]\n'
 """The saved part's ``tip`` case, which the run is asked for."""
 MAX_WAIT_S = 1800
@@ -145,8 +142,7 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, tuple[TopoptOutc
         source = hand_built(host.project_root, PART, files, TIP_TOML)
         request = TopoptRequest(
             source=source,
-            material=SolverElasticMaterial.model_validate({"eMpa": 2000, "nu": 0.35}),
-            cases=[LoadCase.model_validate(TIP)],
+            cases=["tip"],
             keep=["top_pad"],
             size_mm=5.0,
             volume_fraction=0.4,
