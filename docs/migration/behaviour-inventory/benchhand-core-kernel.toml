@@ -30,3 +30,9 @@ path = "packages/benchhand-core/tests/kernel/test_build_process.py"
 disposition = "port"
 bead = "M3.7"
 reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: the FDM process plugin's checks in model.build, bound to the version's machine snapshot and materials (design-v8.7 M3.7e)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_built_version.py"
+disposition = "port"
+bead = "M3.7"
+reason = "the model.* tools read a saved version from its build's job directory and the version commit's tree, not the working tree (C-27); the module reaches flow.migration_surface through middleware/test_build.py"

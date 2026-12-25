@@ -49,7 +49,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_contracts.models.provider.protocol_schema import Check as ExportCheck
 
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.kernel.common import error_envelope, geometry_of, no_project, resolved, selector_of
+from benchhand_core.kernel.common import (
+    VersionReader,
+    error_envelope,
+    geometry_of,
+    no_project,
+    resolved,
+    selector_of,
+)
 from benchhand_core.kernel.estimate import hash_seconds, job_required, pass_seconds, step_bytes
 from benchhand_core.kernel.link import KernelLink, KernelReply, request_root
 from benchhand_core.kernel.replies import answer_export, finding_of
@@ -362,9 +369,9 @@ def _preflight(arguments: ExportInput, out_dir: Path) -> Preflight:
 
 
 def _planned(
-    call: CallState, arguments: ExportInput, out_dir: Path
+    call: CallState, arguments: ExportInput, out_dir: Path, versions: VersionReader
 ) -> tuple[ResolvedVersion, Request] | Envelope:
-    version = resolved(call, selector_of(arguments.version), _preflight(arguments, out_dir))
+    version = versions(call, selector_of(arguments.version), _preflight(arguments, out_dir))
     if isinstance(version, Envelope):
         return version
     try:
@@ -377,8 +384,8 @@ def _planned(
     return version, request
 
 
-def export_body(link: KernelLink) -> ToolBody:
-    """The body of ``model.export`` over ``link``."""
+def export_body(link: KernelLink, versions: VersionReader = resolved) -> ToolBody:
+    """The body of ``model.export`` over ``link``, reading its version through ``versions``."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -388,7 +395,7 @@ def export_body(link: KernelLink) -> ToolBody:
         if root is None:
             return no_project()
         with request_root(ProjectLayout(root)) as out_dir:
-            planned = _planned(call, arguments, out_dir)
+            planned = _planned(call, arguments, out_dir, versions)
             if isinstance(planned, Envelope):
                 return planned
             version, request = planned

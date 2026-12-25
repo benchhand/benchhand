@@ -44,6 +44,7 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.quantity_schema import Quantity
+from benchhand_contracts.models.provider.protocol_schema import ExportTree
 from benchhand_contracts.models.record.manufacturing_materials_schema import ManufacturingMaterials
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
@@ -69,6 +70,7 @@ __all__ = [
     "Placements",
     "Preflight",
     "ResolvedVersion",
+    "SceneTree",
     "VersionRefused",
     "resolve",
 ]
@@ -130,6 +132,14 @@ class Placements:
 
 
 @dataclass(frozen=True)
+class SceneTree:
+    """What a v8 version's occurrences are placed from: the scene tree of its saved assembly, which holds every
+    occurrence (design-v8.7 §2), as the build assembled it from the version commit's source."""
+
+    tree: ExportTree
+
+
+@dataclass(frozen=True)
 class ResolvedVersion:
     """A version as one call reads it. ``key`` names the label, or the job id of a staged build, and ``exports`` its
     folder under ``.benchhand/exports/``. ``placements`` is what its occurrences are placed from, or the finding that
@@ -139,7 +149,7 @@ class ResolvedVersion:
     exports: Path
     geometry: Mapping[str, PartFiles]
     declarations: Mapping[str, Declaration]
-    placements: Placements | Finding
+    placements: Placements | SceneTree | Finding
     reads: Mapping[str, str] = field(default_factory=dict)
     findings: tuple[Finding, ...] = ()
     hashed_bytes: int = 0

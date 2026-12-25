@@ -4,7 +4,7 @@
   "title": "model.export arguments, provisional",
   "description": "Provisional: the arguments of model.export (spec 016, FR-030 to FR-033, FR-065). The root carries the ModelExportTool descriptor, and the payload is ExportPayload. version names a sealed version or a staged build, which the host resolves once per call; parts limits the export to those parts; formats names stl, 3mf or both",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -58,10 +58,13 @@
   ],
   "$defs": {
     "VersionSelector": {
-      "description": "The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label",
+      "description": "The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label",
       "oneOf": [
         {
           "$ref": "../record/common.schema.json#/$defs/version"
+        },
+        {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
         },
         {
           "$ref": "#/$defs/StagedBuildRef"

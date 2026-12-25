@@ -2,7 +2,7 @@
 // Source: contracts/model/export.tsp
 
 /**
- * The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+ * The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
  */
 export type VersionSelector = string | StagedBuildRef;
 

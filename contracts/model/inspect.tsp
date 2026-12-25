@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `model/inspect.schema.json` moves from 0.2.0 to 0.3.0 (design-v8.7 §14 M3.1, C-27; bead `bhn-ni4ib.35`). Each `version` takes `model/export`'s `VersionSelector`, which gains a saved version's name such as `0.1.0`. On a v8 project the five tools read the version from the job directory of its build, as `model.export` does, and an interference places the occurrences of the assembly's scene tree (design-v8.7 §2). The five descriptors are `v8_layout`, so the server that binds a v8 project lists them. Migration note: none for a caller of the old layout.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `model/inspect.schema.json` (version `0.2.0`) is provisional. Its root, `InspectPayload`, is a `oneOf` of the five inspect tools' payloads, told apart by `operation`: `MeasurePayload`, `SectionPayload`, `MassPropsPayload`, `InterferencePayload` and `InspectPartsPayload` (spec 016, FR-034 to FR-038). Each tool's input is a `$defs` entry that carries its descriptor and names its own member as its payload: `MeasureInput` for `model.measure` and `MassPropsInput` for `model.mass_props`, both `sync`, and `SectionInput`, `InterferenceInput` and `InspectInput` for `model.section`, `model.interference` and `model.inspect`, each `sync-or-job`. All five are read tools behind the flag `kernel-tools`. Each takes a `model/export` `VersionSelector`. `InspectInput` takes `version` with optional `parts`, or a project-relative `step` with its `select` (FR-035): a `oneOf` on `version` and `step`, and a `dependentRequired` that makes `step` and `select` need each other and `parts` need `version`, so `{step}` alone is refused. `InspectPartsPayload` holds `parts`, each with `valid`, `solids`, `strict_boolean` as a report, `faces`, `bounds_mm` and, for a part whose declared process has no process checks, `process_checks`, `not_applicable` with the process and the reason (FR-038), or `step`, the answer to the query's select. No payload holds a verdict. Spec 016 owns it. Migration note: none, because no message of this shape existed before.\n
@@ -42,6 +48,7 @@ const ModelMeasureTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 4,
   flag: "kernel-tools",
+  v8_layout: true,
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
@@ -54,6 +61,7 @@ const ModelSectionTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
+  v8_layout: true,
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
@@ -66,6 +74,7 @@ const ModelMassPropsTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync",
   phase: 4,
   flag: "kernel-tools",
+  v8_layout: true,
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
@@ -78,6 +87,7 @@ const ModelInterferenceTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
+  v8_layout: true,
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
@@ -90,13 +100,14 @@ const ModelInspectTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
+  v8_layout: true,
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-038). The root is InspectPayload, the payload any of the five tools gives, one member per tool; each tool's input is a $defs entry that carries its descriptor and names its own member as its payload. Each version is a Models.Export VersionSelector, which the host resolves once per call (FR-065) */
 @summary("Inspect tools' arguments and payloads, provisional")
 @id("https://benchhand.dev/contracts/model/inspect.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @oneOf
 union InspectPayload {

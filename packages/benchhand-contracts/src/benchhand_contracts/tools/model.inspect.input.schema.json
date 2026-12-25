@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/model.inspect.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InspectInput",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "description": "The arguments of model.inspect: a version and the parts to inspect (absent inspects every part), or a STEP file in the project with its select (FR-035). Exactly one of version and step: step needs select, select needs step, and parts needs version",
   "type": "object",
@@ -113,10 +113,13 @@
       }
     },
     "model.export.VersionSelector": {
-      "description": "The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label",
+      "description": "The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label",
       "oneOf": [
         {
           "$ref": "#/$defs/record.common.version"
+        },
+        {
+          "$ref": "#/$defs/store.manifest.ManifestSemver"
         },
         {
           "$ref": "#/$defs/model.export.StagedBuildRef"
@@ -267,6 +270,11 @@
       "description": "A built version label",
       "type": "string",
       "pattern": "^v[1-9][0-9]*$"
+    },
+    "store.manifest.ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
     }
   }
 }

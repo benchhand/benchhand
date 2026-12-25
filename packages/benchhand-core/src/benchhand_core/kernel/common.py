@@ -11,7 +11,9 @@ reads, and gives the reply's values or its findings."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
+from typing import Protocol
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -20,7 +22,14 @@ from benchhand_contracts.models.provider.protocol_schema import KernelFileRef, P
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.kernel.versions import PartFiles, Preflight, ResolvedVersion, VersionRefused, resolve
+from benchhand_core.kernel.versions import (
+    VERSION_UNKNOWN,
+    PartFiles,
+    Preflight,
+    ResolvedVersion,
+    VersionRefused,
+    resolve,
+)
 from benchhand_core.middleware import CallState, Envelope
 from benchhand_core.providers import ProviderUse
 from benchhand_core.record import documents
@@ -29,7 +38,7 @@ from benchhand_core.record.finding import error
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.tools.version_reads import report_reads, storage_choice
 
-__all__ = ["error_envelope", "geometry_of", "no_project", "resolved", "selector_of"]
+__all__ = ["VersionReader", "error_envelope", "geometry_of", "no_project", "resolved", "selector_of"]
 
 _NO_PROJECT = "the call names no project, so there is no version to read"
 
@@ -64,14 +73,33 @@ def geometry_of(files: Sequence[PartFiles]) -> list[PartGeometry]:
     ]
 
 
+class VersionReader(Protocol):
+    """How a tool reads the version a call names: the version resolved once, or the ``error`` envelope that ends
+    the call. :func:`resolved` reads the old layout's sealed versions and staged builds; ``kernel.built_version``
+    reads a v8 project's saved versions from their build's job directory."""
+
+    def __call__(
+        self, call: CallState, selector: str | Mapping[str, str], preflight: Preflight | None = None
+    ) -> ResolvedVersion | Envelope: ...
+
+
+_SEALED_LABEL = re.compile(r"v[1-9][0-9]*")
+
+
 def resolved(
     call: CallState, selector: str | Mapping[str, str], preflight: Preflight | None = None
 ) -> ResolvedVersion | Envelope:
     """The version ``selector`` names, resolved once, with the files its read took in reported to the call. A
-    refusal, ``preflight``'s among them, is the ``error`` envelope of its findings."""
+    refusal, ``preflight``'s among them, is the ``error`` envelope of its findings. A name that isn't a sealed
+    version's label, such as a v8 project's ``0.1.0``, names no version of the old layout."""
     root = call.context.project_root
     if root is None:
         return no_project()
+    if isinstance(selector, str) and not _SEALED_LABEL.fullmatch(selector):
+        message = f"{selector} is no sealed version of this project, so there is nothing to read"
+        return error_envelope(
+            [error(VERSION_UNKNOWN, documents.PRODUCT.path, message, subject=selector[:64])]
+        )
     try:
         found = resolve(root, selector, storage_choice(call, ProjectLayout(root)), preflight)
     except RecordError as failure:

@@ -96,9 +96,18 @@ class ExportInput(ContractModel):
         title="model.export arguments, provisional",
         populate_by_name=True,
     )
-    version: StagedBuildRef | Annotated[str, StringConstraints(pattern=r"^v[1-9][0-9]*$")]
+    version: (
+        StagedBuildRef
+        | Annotated[str, StringConstraints(pattern=r"^v[1-9][0-9]*$")]
+        | Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+            ),
+        ]
+    )
     """
-    The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+    The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
     """
     parts: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]] | None,

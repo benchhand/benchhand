@@ -32,7 +32,7 @@ Bead bhn-ni4ib.1. Design-v8.7 §2 (Parameters, Input bindings, Manufactured stat
 
 ## Known gaps
 
-- **The `model.*` tools on version trees (C-27) are not done.** `model.export`, `inspect`, `interference`, `mass_props` and `measure` still resolve parts through `storage.layout`. A v8 version has no built geometry until M3.7 and M4.3, so each tool would have to build its parts in a job directory first. That needs a per-kernel link (`HostLink` picks one provider) and v8 declarations and placements. The wheel acceptance on a saved `lamp-fdm` is open too, so M5.7f can't delete `storage/` yet.
+- **The `model.*` tools on version trees (C-27) are not done here; M3.1b does them (`m3-1b-model-tools-on-version-trees.md`).** `model.export`, `inspect`, `interference`, `mass_props` and `measure` still resolve parts through `storage.layout`. A v8 version has no built geometry until M3.7 and M4.3, so each tool would have to build its parts in a job directory first. That needs a per-kernel link (`HostLink` picks one provider) and v8 declarations and placements. The wheel acceptance on a saved `lamp-fdm` is open too, so M5.7f can't delete `storage/` yet.
 - **No sweep of job directories.** `owner.json` is written, and nothing reads it yet (design-v8.7 §9).
 - **No build job.** Nothing calls `open_job` and `part_stages` outside the tests. `model.build` and its journal are M3.7.
 - **One solid per part.** `expectedSolids` is 1, because v8's `part.toml` declares no components.
