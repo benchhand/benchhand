@@ -39,9 +39,11 @@ from benchhand_core.middleware import (
     StageCheckUnavailable,
     Surface,
     findings,
+    logs_zone,
 )
 from benchhand_core.middleware import audit as audit_module
 from benchhand_core.middleware.audit import AUDIT_PATH, AuditStep
+from benchhand_core.middleware.logs_zone import PROJECT_LOGS
 from benchhand_core.middleware.registry import ToolSchemas
 from benchhand_core.middleware.step import CallFacts
 from benchhand_core.middleware.telemetry import TelemetryRecord
@@ -559,7 +561,7 @@ def test_files_older_than_the_retention_setting_are_removed_at_chain_start(proje
     assert aged_later.exists()  # pruned once, when the chain started
 
 
-@pytest.mark.parametrize("linked", [".benchhand/logs", ".benchhand/logs/audit"])
+@pytest.mark.parametrize("linked", [".benchhand", ".benchhand/logs", ".benchhand/logs/audit"])
 def test_a_linked_logs_or_audit_folder_gets_no_line_and_its_target_keeps_every_file(
     project: Path, tmp_path: Path, linked: str
 ) -> None:
@@ -584,15 +586,99 @@ def test_a_linked_logs_or_audit_folder_gets_no_line_and_its_target_keeps_every_f
     assert sentinel.read_text() == "{}\n"
 
 
-def test_prune_of_a_folder_that_is_a_link_removes_nothing(tmp_path: Path) -> None:
+def test_a_logs_folder_swapped_for_a_link_after_the_walk_leaves_the_link_target_as_it_is(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The logs folder is moved and a link to an archive put in its place after the zone is walked and before the
+    prune: the prune and the append go through the held audit folder, so the archive's file past retention keeps
+    its bytes and the line lands in the moved folder."""
     archive = tmp_path / "archive"
-    archive.mkdir()
-    sentinel = _aged(archive, "2020-01-01.jsonl", days=90)
-    (tmp_path / "audit").symlink_to(archive, target_is_directory=True)
+    (archive / "audit").mkdir(parents=True)
+    sentinel = _aged(archive / "audit", "2020-01-01.jsonl", days=90)
+    logs = project / PROJECT_LOGS
+    (logs / "audit").mkdir(parents=True)
+    moved = project / ".benchhand" / "moved"
+    held_prune = audit_module.prune
 
-    with pytest.raises(OSError):
-        audit_module.prune(tmp_path / "audit", retention_days=1)
-    assert sentinel.exists()
+    def swap_then_prune(*args: Any, **kwargs: Any) -> None:
+        logs.rename(moved)
+        logs.symlink_to(archive, target_is_directory=True)
+        held_prune(*args, **kwargs)
+
+    monkeypatch.setattr(audit_module, "prune", swap_then_prune)
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(retention_days=2)))
+
+    result = chain.call("example.read", encoded({}), context(project))
+
+    assert (result.status.value, result.findings) == ("ok", [])
+    assert sorted(path.name for path in (archive / "audit").iterdir()) == ["2020-01-01.jsonl"]
+    assert sentinel.read_text() == "{}\n"
+    assert [entry["tool"] for entry in entries_in(moved / "audit")] == ["example.read"]
+
+
+def test_a_project_root_swapped_for_a_link_before_the_zone_opens_leaves_the_link_target_as_it_is(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the call is bound to the project, and before its logs zone is opened, the project root is moved and a
+    link to another project put in its place: the root is refused as a link, so the other project's audit file past
+    retention keeps its bytes, it gains no log, and the call keeps its status with the warning."""
+    fixture = tmp_path / "fixture"
+    (fixture / AUDIT_PATH).mkdir(parents=True)
+    sentinel = _aged(fixture / AUDIT_PATH, "2020-01-01.jsonl", days=90)
+    before = sorted(path.relative_to(fixture) for path in fixture.rglob("*"))
+    held_walk = logs_zone._walk
+    swapped: list[Path] = []
+
+    def swap_then_walk(*args: Any, **kwargs: Any) -> int:
+        if not swapped:
+            project.rename(tmp_path / "moved")
+            project.symlink_to(fixture, target_is_directory=True)
+            swapped.append(project)
+        return held_walk(*args, **kwargs)
+
+    monkeypatch.setattr(logs_zone, "_walk", swap_then_walk)
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(retention_days=2)))
+
+    result = chain.call("example.read", encoded({}), context(project))
+
+    assert swapped and result.status.value == "ok"
+    assert sentinel.read_text() == "{}\n"
+    assert sorted(path.relative_to(fixture) for path in fixture.rglob("*")) == before
+    assert [warning.code for warning in result.findings] == [findings.AUDIT_NOT_WRITTEN]
+
+
+@pytest.mark.parametrize("aged", [False, True], ids=["fresh", "aged-as-the-scanned-file"])
+def test_an_expired_file_replaced_after_the_prune_scan_keeps_its_replacement(
+    project: Path, monkeypatch: pytest.MonkeyPatch, aged: bool
+) -> None:
+    """An expired audit file is replaced by another file with other bytes after the prune's scan and before its
+    removal, as an editor or a restore would: the prune checks the name again and leaves the replacement, whether
+    it is fresh or as old as the file the scan saw."""
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    expired = _aged(folder, "2020-01-01.jsonl", days=90)
+    held_scan = audit_module._audit_files_at
+    replaced: list[Path] = []
+
+    def scan_then_replace(descriptor: int) -> Any:
+        found = held_scan(descriptor)
+        if not replaced:
+            staged = folder / "staged"
+            staged.write_text("replacement\n")
+            if aged:
+                then = expired.stat().st_mtime
+                os.utime(staged, (then, then))
+            staged.replace(expired)
+            replaced.append(expired)
+        return found
+
+    monkeypatch.setattr(audit_module, "_audit_files_at", scan_then_replace)
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(retention_days=2)))
+
+    result = chain.call("example.read", encoded({}), context(project))
+
+    assert replaced and (result.status.value, result.findings) == ("ok", [])
+    assert expired.read_text() == "replacement\n"
 
 
 def test_a_project_call_and_a_call_with_the_project_as_state_directory_each_prune_their_own_folder(

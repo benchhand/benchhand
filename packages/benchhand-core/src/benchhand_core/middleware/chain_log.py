@@ -14,7 +14,7 @@ import os
 import stat
 from datetime import UTC, datetime
 
-from benchhand_core.middleware.logs_zone import PROJECT_LOGS, make_dirs
+from benchhand_core.middleware.logs_zone import PROJECT_LOGS, open_zone
 from benchhand_core.middleware.step import CallState
 
 CHAIN_LOG = PROJECT_LOGS / "chain.log"
@@ -44,11 +44,12 @@ def write(call: CallState, code: str, where: str, error: Exception) -> None:
 def _append(call: CallState, text: str) -> None:
     """Append ``text`` to the chain log of the call's logs zone. ``O_NONBLOCK`` makes a FIFO in the log's place
     open at once rather than wait for a reader, and ``fstat`` then shows it isn't a regular file, so nothing is
-    written, as for an unwritable log."""
+    written, as for an unwritable log. The log is opened in the zone's folder through its held descriptor."""
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-    log = os.open(make_dirs(call.context, refused=call.refused_folder) / CHAIN_LOG.name, flags, 0o666)
-    try:
-        if stat.S_ISREG(os.fstat(log).st_mode):
-            os.write(log, text.encode("utf-8"))
-    finally:
-        os.close(log)
+    with open_zone(call.context, refused=call.refused_folder) as zone:
+        log = os.open(CHAIN_LOG.name, flags, 0o666, dir_fd=zone.descriptor)
+        try:
+            if stat.S_ISREG(os.fstat(log).st_mode):
+                os.write(log, text.encode("utf-8"))
+        finally:
+            os.close(log)
