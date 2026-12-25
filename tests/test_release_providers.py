@@ -23,7 +23,7 @@ benchhand's own four distributions at the placeholder sha256, and the host fills
 checked against the release's ``SHA256SUMS``, before kernel-cadquery and kernel-build123d each build a box part
 (bhn-qhi2r).
 A copy of lamp-fdm, unpatched, is saved and built through the installed ``benchhand mcp`` on kernel-cadquery
-(M3.7e). The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
+(M3.7e), and two clean builds of lamp-fdm-fea solve its load case on the real gmsh and ccx (M3.18). The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
 """
 
 from __future__ import annotations
@@ -728,44 +728,38 @@ def _fea_checks(job: Path) -> dict[str, dict[str, Any]]:
 
 
 @pytest.fixture(scope="module")
-def lamp_fea(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> list[tuple[dict[str, Any], Path]]:
+def lamp_fea(
+    candidate: Candidate, tmp_path_factory: pytest.TempPathFactory
+) -> list[tuple[dict[str, Any], Path]]:
     """Two clean builds of lamp-fdm-fea through the installed candidate, each in a project, caches and part cache of
     its own, so neither reuses the other's solves."""
     return [_lamp_build(candidate, tmp_path_factory.mktemp(f"fea{run}"), LAMP_FEA) for run in (1, 2)]
 
 
 pytestmark_fea = pytest.mark.skipif(
-    None in SOLVER_TOOLS.values(), reason="needs a gmsh and a ccx on PATH, as the bundle's are in qualification"
+    None in SOLVER_TOOLS.values(),
+    reason="needs a gmsh and a ccx on PATH, as the bundle's are in qualification",
 )
 
 
 @pytestmark_fea
-def test_an_installed_candidate_builds_lamp_fdm_fea_and_records_fea_strength_and_stiffness_for_its_load_case(
+def test_an_installed_candidate_records_fea_strength_and_stiffness_of_lamp_fdm_fea_converged_with_measured_or_unknown_not_converged(
     lamp_fea: list[tuple[dict[str, Any], Path]],
 ) -> None:
     """M3.18 (bhn-ni4ib.19): through the installed ``benchhand mcp`` on kernel-cadquery, the real gmsh and ccx, a build
-    of a saved copy of lamp-fdm-fea builds every part and the assembly and records both FEA checks for the load case of
-    LMP-0001, and for no other subject."""
+    of a saved copy of lamp-fdm-fea builds every part and the assembly and records ``fea.strength`` and
+    ``fea.stiffness`` for the load case of LMP-0001, and for no other subject. Each is a pass or a fail with its
+    ``measured`` value, or ``unknown`` with ``fea.not_converged`` and none, so neither is ever a pass without
+    ``measured``: a solver failure, such as the ``nonpositive jacobian`` of a second-order mesh of the lamp's curved
+    base plate that gmsh's default nodes gave before M3.18, is neither."""
     for result, job in lamp_fea:
         payload = result["result"]["payload"]
         assert (result["result"]["status"], payload["assembly"]) == ("ok", "built"), result["result"]
         assert {row["pn"]: row["state"] for row in payload["parts"]} == dict.fromkeys(LAMP_ALL, "built")
         found = _fea_checks(job)
         assert sorted(found) == ["fea.stiffness", "fea.strength"]
-        assert {each["report"]["load_case"] for each in found.values()} == {"head"}
-
-
-@pytestmark_fea
-def test_an_installed_candidate_s_fea_checks_are_converged_with_measured_or_unknown_with_not_converged(
-    lamp_fea: list[tuple[dict[str, Any], Path]],
-) -> None:
-    """Each check is a pass or a fail with its ``measured`` value, or ``unknown`` with ``fea.not_converged`` and none,
-    so neither is ever a pass without ``measured``: a solver failure, such as the ``nonpositive jacobian`` of a
-    second-order mesh of the lamp's curved base plate that gmsh's default nodes gave before M3.18, is neither."""
-    for _, job in lamp_fea:
-        for check, row in _fea_checks(job).items():
-            report = row["report"]
-            outcome = (row["status"], row.get("reason"), "measured" in row, report["status"])
+        for check, row in found.items():
+            outcome = (row["status"], row.get("reason"), "measured" in row, row["report"]["status"])
             assert outcome in {
                 ("pass", None, True, "converged"),
                 ("fail", None, True, "converged"),

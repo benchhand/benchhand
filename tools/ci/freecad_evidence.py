@@ -180,8 +180,7 @@ REQUIRED_CASES = (
     *(
         (LAMP_FEA_CASES, case)
         for case in (
-            "test_an_installed_candidate_builds_lamp_fdm_fea_and_records_fea_strength_and_stiffness_for_its_load_case",
-            "test_an_installed_candidate_s_fea_checks_are_converged_with_measured_or_unknown_with_not_converged",
+            "test_an_installed_candidate_records_fea_strength_and_stiffness_of_lamp_fdm_fea_converged_with_measured_or_unknown_not_converged",
             "test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers",
         )
     ),

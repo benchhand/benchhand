@@ -388,7 +388,9 @@ def files_of(lamp: str) -> dict[str, bytes]:
     }
 
 
-def test_lamp_fdm_fea_differs_from_lamp_fdm_in_the_petg_data_the_requirements_and_the_base_plate_s_part_file_alone() -> None:
+def test_lamp_fdm_fea_differs_from_lamp_fdm_in_the_petg_data_the_requirements_and_the_base_plate_s_part_file_alone() -> (
+    None
+):
     fdm, fea = files_of("lamp-fdm"), files_of(FEA)
 
     assert sorted(fdm) == sorted(fea)
@@ -432,17 +434,16 @@ def test_each_feature_the_load_case_names_is_one_the_base_plate_s_script_names()
 def test_lamp_fdm_and_the_other_lamps_have_no_load_case() -> None:
     """So nothing of M4.5 or M4.6 changes for them: no ``fea.strength`` or ``fea.stiffness`` pair is expected."""
     found = {
-        (lamp, pn): "load_case" in fixture_part(lamp, pn)
-        for lamp in LAMPS
-        for pn in PARTS
-        if lamp != FEA
+        (lamp, pn): "load_case" in fixture_part(lamp, pn) for lamp in LAMPS for pn in PARTS if lamp != FEA
     }
 
     assert not any(found.values())
     assert [pn for pn in PARTS if "load_case" in fixture_part(FEA, pn)] == ["LMP-0001"]
 
 
-def test_req_102_is_bound_to_the_load_case_s_strength_at_a_safety_factor_of_2_and_req_004_stays_unbound() -> None:
+def test_req_102_is_bound_to_the_load_case_s_strength_at_a_safety_factor_of_2_and_req_004_stays_unbound() -> (
+    None
+):
     requirements = document(load.load_requirements(FIXTURES / FEA))
 
     assert {
@@ -464,7 +465,9 @@ def test_the_requirements_of_lamp_fdm_fea_have_no_binding_issue() -> None:
     assert requirements is not None
     assert all(part is not None for part in parts.values())
 
-    assert requirement_issues(requirements, {pn: part for pn, part in parts.items() if part is not None}) == []
+    assert (
+        requirement_issues(requirements, {pn: part for pn, part in parts.items() if part is not None}) == []
+    )
 
 
 def test_no_build_result_measures_a_requirement_yet_so_req_004_and_req_102_both_read_unknown() -> None:
