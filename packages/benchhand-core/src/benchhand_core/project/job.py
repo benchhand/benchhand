@@ -156,6 +156,9 @@ class Job:
     """The sha256 of each source file of the version, by project-relative path, as its manifest lists them: what a
     build checks a staged file it reads again against, so an edit of the job's source after it was materialised is
     never read as the version's."""
+    project_path: str = "."
+    """The project folder's path in its repository that the version's manifest recorded at save, ``.`` for the
+    root: the build names the project's document after its last segment (C-45), never after the folder it runs in."""
 
 
 class _Refused(Exception):
@@ -263,6 +266,7 @@ def _stage(
         opened.project_id,
         dict(manifest.parts),
         dict(manifest.source),
+        manifest.project,
     )
 
 

@@ -20,8 +20,8 @@ It saves it at the staged file the hook named, which the hook publishes as ``out
 that FreeCAD can't read, one that holds no solid, or an object whose Label FreeCAD would change because another
 object has it, makes the result ``unknown`` and nothing is saved. FreeCAD's solver never runs: each link is at its
 nominal pose. The groups, the joints and the construction frames are the document builder's later beads
-(M4.19, M4.20). The result's ``output`` names the saved file; the second job, ``document_readback_job.py``, reads it
-back.
+(M4.19, M4.20). The result's ``output`` names the saved file and the sha256 of the bytes saved there, read once
+after the save; the second job, ``document_readback_job.py``, reads back only a file of those bytes.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from benchhand_cad_app_freecad.hooks.document import (
     COMMENT,
     CREATED_BY,
     DENSITY_UNIT,
+    DOCUMENT_MAX_BYTES,
     DOCUMENT_NAME,
     MATERIAL_DENSITY_PROPERTY,
     MATERIAL_NAME_PROPERTY,
@@ -46,6 +47,7 @@ from benchhand_cad_app_freecad.hooks.document import (
     META_VERSION,
     STATUS,
     part_label,
+    saved_sha256,
     solid_labels,
     staged_path,
     subassembly_label,
@@ -69,8 +71,14 @@ def export(spec: JobSpec) -> HookResultBase:
         document.saveAs(str(target))
     finally:
         FreeCAD.closeDocument(document.Name)
+    if (digest := saved_sha256(target)) is None:
+        return unknown(
+            f"the saved document at {target} isn't a regular file of at most {DOCUMENT_MAX_BYTES} bytes"
+        )
     return HookResultBase(
-        coverage=Coverage(status=Status.pass_), artifacts=[], output={"document": str(target)}
+        coverage=Coverage(status=Status.pass_),
+        artifacts=[],
+        output={"document": str(target), "sha256": digest},
     )
 
 

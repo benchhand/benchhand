@@ -110,9 +110,10 @@ def platform_refusal() -> ProviderFailure | None:
 def outcome_of(result: dict[str, Any], request: HookRequest) -> HookOutcome:
     """The outcome of a validated result: its coverage, and its artifacts verified. An artifact that fails the
     host's checks fails the whole call (FR-014); a `pass` that isn't verified isn't one. A hook whose bodies the
-    host checks (`unfold.py`, `density.py`) has its output checked too, and a `kernel` reply whose advertised
-    sizes pass FR-069's caps is refused before any of it is copied (`kernel_reply.py`), and so is a `solver/mesh` or
-    `solver/density` reply past its roles' caps (`solver_reply.py`). `request` is the one sent:
+    host checks (`unfold.py`, `density.py`) has its output checked too, and a `kernel` or
+    `cad-app/document-export` reply whose advertised sizes pass FR-069's caps is refused before any of it is copied
+    (`kernel_reply.py`), and so is a `solver/mesh` or `solver/density` reply past its roles' caps
+    (`solver_reply.py`). `request` is the one sent:
     its params are the snapshot `send_hook` took, so a change the caller makes after the call changes nothing that
     is verified."""
     out_dir = request.params.get("outDir")
@@ -253,6 +254,14 @@ class PendingCall:
 
     def done(self) -> bool:
         return self._outcome is not None or (self._future is not None and self._future.done())
+
+    @property
+    def dispatched(self) -> bool:
+        """Whether the request was handed to a connection to send: False for a call that was complete before
+        that, with nothing sent, as when no provider declares the hook, the lease holds none or was released, or
+        the host refused the body. A dispatched call may still end before its first byte goes out, as a cancel
+        that takes it out of the queue does."""
+        return self._future is not None
 
 
 def call_hook(

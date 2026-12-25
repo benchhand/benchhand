@@ -271,10 +271,16 @@ def part_output_paths(pn: str, *, manufacture: bool = False) -> tuple[str, ...]:
 
 def _parsed_record(part: BuiltPart) -> PartBuildRecord:
     """The part's record, once its bytes are strict JSON that the published ``record/part-build`` schema accepts,
-    read with no coercion. The schema refuses what the model would coerce or drop: a boolean where a number goes,
-    such as in a solid's box or pose, and an explicit null where a field may only be absent."""
-    raw = part.artifacts[PART_BUILD].data
-    refused = KernelStagingError(KERNEL_RECORD_REFUSED, f"the record of {part.pn} breaks its contract")
+    read with no coercion (:func:`parsed_part_record`)."""
+    return parsed_part_record(part.pn, part.artifacts[PART_BUILD].data)
+
+
+def parsed_part_record(pn: str, raw: bytes) -> PartBuildRecord:
+    """The record of part ``pn``, once its bytes ``raw`` are strict JSON that the published ``record/part-build``
+    schema accepts, read with no coercion. The schema refuses what the model would coerce or drop: a boolean where a
+    number goes, such as in a solid's box or pose, and an explicit null where a field may only be absent. Raises
+    ``KernelStagingError`` with ``kernel.record_refused`` for any other bytes."""
+    refused = KernelStagingError(KERNEL_RECORD_REFUSED, f"the record of {pn} breaks its contract")
     try:
         value = parse_arguments(raw, _RECORD_BOUNDS)
     except ArgumentsRefused as error:

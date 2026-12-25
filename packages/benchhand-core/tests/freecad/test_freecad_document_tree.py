@@ -25,6 +25,7 @@ from benchhand_core.freecad.document_tree import (
     bound_boxes_agree,
     expected_document_tree,
     measured_solids,
+    tree_differences,
 )
 from benchhand_core.kernel.scene import Built, build_scene
 
@@ -605,3 +606,132 @@ def test_a_record_whose_readback_failed_gives_no_measured_solids(failed: str) ->
 
     with pytest.raises(DocumentTreeError, match="read-back"):
         measured_solids({"LMP-0001": record})
+
+
+def readback(tree: CadAppDocumentExportOutput, change: Any) -> CadAppDocumentExportOutput:
+    """``tree`` as a readback reports it, its wire form changed by ``change``."""
+    wire = tree.model_dump(mode="json", by_alias=True, exclude_none=True)
+    for each in wire["objects"]:
+        each.setdefault("parent", None)
+    change(wire)
+    return CadAppDocumentExportOutput.model_validate(wire)
+
+
+def objects(wire: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {each["label"]: each for each in wire["objects"]}
+
+
+def test_a_readback_equal_to_the_expected_tree_within_its_tolerances_has_no_difference() -> None:
+    tree = expected_document_tree(scene(), TWO, bounds=EVERY_BOX)
+
+    def nudged(wire: dict[str, Any]) -> None:
+        objects(wire)["arm"]["properties"]["Placement"][3] += 9e-10
+        objects(wire)["LMP-0001 solid 1"]["properties"]["BoundBox"][5] += 1.9e-7
+
+    assert tree_differences(tree, readback(tree, lambda _wire: None)) == []
+    assert tree_differences(tree, readback(tree, nudged)) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "differing"),
+    [
+        (lambda wire: objects(wire)["arm"]["properties"]["Placement"].__setitem__(3, 160 + 2e-9), ["arm"]),
+        (
+            lambda wire: objects(wire)["LMP-0004 solid"]["properties"]["BoundBox"].__setitem__(0, 2e-7),
+            ["LMP-0004 solid"],
+        ),
+        (lambda wire: objects(wire)["LMP-0001 solid 1"]["properties"].pop("Material"), ["LMP-0001 solid 1"]),
+        (lambda wire: objects(wire)["LMP-0004 solid"]["properties"].pop("BoundBox"), ["LMP-0004 solid"]),
+        (lambda wire: objects(wire)["head"].__setitem__("parent", "Assembly"), ["head"]),
+        (lambda wire: wire["objects"].remove(objects(wire)["cap"]), ["cap"]),
+        (lambda wire: wire["meta"].__setitem__("status", "APPROVED"), ["meta"]),
+        (lambda wire: wire.__setitem__("label", "lamp"), ["label"]),
+        (lambda wire: wire["objects"].append(dict(objects(wire)["cap"])), ["objects"]),
+    ],
+    ids=["placement", "box", "material", "no-box", "parent", "lost", "meta", "label", "twice"],
+)
+def test_a_readback_that_differs_names_what_differs(change: Any, differing: list[str]) -> None:
+    tree = expected_document_tree(scene(), TWO, bounds=EVERY_BOX)
+
+    assert tree_differences(tree, readback(tree, change)) == differing
+
+
+def turned(radians: float, axis: tuple[float, float, float] = (1.0, 1.0, 1.0)) -> list[float]:
+    """The placement of a rotation by ``radians`` about ``axis``, at the origin (Rodrigues)."""
+    length = math.hypot(*axis)
+    x, y, z = (each / length for each in axis)
+    cos, sin = math.cos(radians), math.sin(radians)
+    more = 1 - cos
+    return [
+        cos + x * x * more, x * y * more - z * sin, x * z * more + y * sin, 0.0,
+        y * x * more + z * sin, cos + y * y * more, y * z * more - x * sin, 0.0,
+        z * x * more - y * sin, z * y * more + x * sin, cos + z * z * more, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]  # fmt: skip
+
+
+def placed(label: str, placement: list[float]) -> Any:
+    return lambda wire: objects(wire)[label]["properties"].__setitem__("Placement", placement)
+
+
+@pytest.mark.parametrize(
+    ("change", "differing"),
+    [
+        (placed("base", turned(1.4e-9)), ["base"]),
+        (placed("base", turned(0.9e-9)), []),
+        (
+            placed(
+                "base", [*IDENTITY[:3], 7e-10, *IDENTITY[4:7], 7e-10, *IDENTITY[8:11], 7e-10, *IDENTITY[12:]]
+            ),
+            ["base"],
+        ),
+        (
+            placed(
+                "base", [*IDENTITY[:3], 5e-10, *IDENTITY[4:7], 5e-10, *IDENTITY[8:11], 5e-10, *IDENTITY[12:]]
+            ),
+            [],
+        ),
+        (
+            placed(
+                "base", [1 + 5e-10, *IDENTITY[1:5], 1 + 5e-10, *IDENTITY[6:10], 1 + 5e-10, *IDENTITY[11:]]
+            ),
+            ["base"],
+        ),
+        (placed("base", [-1.0, *IDENTITY[1:5], -1.0, *IDENTITY[6:]]), ["base"]),
+    ],
+    ids=["1.4e-9-rad", "0.9e-9-rad", "1.2e-9-mm", "0.9e-9-mm", "scaled", "turned-half"],
+)
+def test_a_placement_is_compared_as_a_pose_by_its_rotation_angle_and_its_origin_distance(
+    change: Any, differing: list[str]
+) -> None:
+    """PR #1211 review r1 (P1): M4.18 bounds a link's placement at 1e-9 rad and 1e-9 mm. A rotation of 1.4e-9 rad
+    about [1, 1, 1], or an origin 1.2e-9 mm away along the diagonal, moves no matrix entry by as much as 1e-9 and is
+    still past the bound; a matrix that scales is no pose."""
+    tree = expected_document_tree(scene(), TWO, bounds=EVERY_BOX)
+    assert max(abs(a - b) for a, b in zip(turned(1.4e-9), IDENTITY, strict=True)) < 1e-9
+
+    assert tree_differences(tree, readback(tree, change)) == differing
+
+
+class Untouched(dict[str, Any]):
+    """Bounds that note every read."""
+
+    reads: list[str]
+
+    def __init__(self, given: dict[str, Any]) -> None:
+        super().__init__(given)
+        self.reads = []
+
+    def __getitem__(self, key: str) -> Any:
+        self.reads.append(key)
+        return super().__getitem__(key)
+
+
+def test_a_tree_past_the_read_back_bound_is_refused_before_any_object_is_made() -> None:
+    """PR #1211 review r1 (P2): the count of objects is checked before the tree is made, so 120,000 solids, past the
+    100,000 objects a read-back tree holds, read no box of a part."""
+    bounds = Untouched({"LMP-0001": [BOX] * 60_000, "LMP-0004": [BOX] * 60_000})
+
+    with pytest.raises(DocumentTreeError, match="past the 100000"):
+        expected_document_tree(scene(), {"LMP-0001": 60_000, "LMP-0004": 60_000}, bounds=bounds)
+    assert bounds.reads == []

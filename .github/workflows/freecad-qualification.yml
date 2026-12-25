@@ -20,6 +20,9 @@ name: freecad-qualification
 # - stamps and builds a candidate from a copy of this checkout, installs its host wheels outside the checkout with
 #   fresh caches, and runs the same export through the installed host, whose FreeCAD build takes the stamped pins
 #   from the downloaded wheel folder that BENCHHAND_WHEELHOUSE names (tests/test_release_freecad.py; bead bhn-rz58t);
+# - builds lamp-fdm through that installed host's own model.build, on the real kernel-cadquery and this FreeCAD, and
+#   reads the published cad/lamp-fdm.FCStd back with a freecadcmd of its own (tests/test_acceptance_document.py; M4.18,
+#   bead bhn-hdcaj.18): the one run of the document builder's acceptance, which skips, and so fails here, without it;
 # - runs the gmsh and CalculiX that the bundle ships beside `freecadcmd` (providers/freecad/tests/test_solver_tools_freecad.py
 #   and the last case of tests/test_solver_calculix_host.py): each starts with nothing but PATH, reports the version the
 #   solver provider accepts, and the provider finds both in the managed install through the real host (bead bhn-u9dh5);
@@ -93,6 +96,7 @@ jobs:
           providers/freecad/tests/test_base_cases_freecad.py
           providers/freecad/tests/test_document_export_freecad.py
           tests/test_release_freecad.py
+          tests/test_acceptance_document.py
           providers/freecad/tests/test_solver_tools_freecad.py
           tests/test_solver_calculix_host.py
       # The solver provider's own uv project, outside the root workspace: solver/mesh on the fea-beam with the gmsh the

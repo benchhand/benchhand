@@ -1,0 +1,603 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A whole build's FreeCAD document (design-v8.7 §22, O26, C-45; M4.18, bead bhn-hdcaj.18).
+
+The lamp is saved in the folder ``lamp-fdm`` of its repository, so its manifest records the project path
+``lamp-fdm``. The kernel is ``test_build_job``'s stand-in, whose build records measure one solid per part and name the
+part's STEP by its canonical entry, ``parts/<pn>.step``, with the STEP's sha256. The ``freecad`` provider is an
+in-process stand-in for ``cad-app/document-export``: it writes a document at ``outDir/cad/<project>.FCStd`` and answers
+with the tree of the scene it was sent and those measures, the document's sha256 as the bytes its readback read, or
+with that tree changed or a reply wrong in one named way. The run of the real hook under FreeCAD is
+``tests/test_acceptance_document.py``; the build through ``model.build``, the job service and a provider host is
+``tests/api/test_build_tools.py``."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+import pygit2
+import pytest
+from benchhand_contracts import violations
+from benchhand_contracts.models.provider.protocol_schema import (
+    CadAppDocumentExportInput,
+    KernelBuildAssembleInput,
+    KernelBuildPartsInput,
+    KernelName,
+)
+from benchhand_core.freecad.document_tree import expected_document_tree
+from benchhand_core.kernel import build_job
+from benchhand_core.kernel.assemble_stage import KernelAssembly
+from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.ulid import new_ulid
+from benchhand_core.providers import ProviderFailure, calls
+from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.calls import HookOutcome
+from benchhand_core.providers.connection import HookRequest
+from benchhand_core.providers.diagnostics import host_failure
+from project.save_support import World, saved, world
+
+from kernel.test_build_job import LAMP_PARTS, FakeKernel, step_of
+
+RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
+ROLE = "cad/lamp-fdm.FCStd"
+BOX = [0.0, 0.0, 0.0, 10.0, 10.0, 15.0]
+STALE_BOX = [0.0, 0.0, 0.0, 20.0, 20.0, 30.0]
+IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+DOCUMENT = b"PK\x03\x04 the FCStd of lamp-fdm\n"
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def record_of(pn: str, step: str | None = None, box: list[float] = BOX) -> bytes:
+    """A build record of one solid, measured at ``box`` and the identity, as a kernel of protocol 2.11.0 writes, that
+    names the STEP of sha256 ``step`` (by default the part's own, ``step_of(pn)``) at its canonical entry; ``"none"``
+    lists no STEP."""
+    outputs = [{"path": f"parts/{pn}.glb", "sha256": "0" * 64}]
+    if step != "none":
+        entry = {
+            "path": f"parts/{pn}.step",
+            "sha256": step or sha256(step_of(pn)),
+            "step_data_sha256": "1" * 64,
+        }
+        outputs.insert(0, entry)
+    record = {
+        "pn": pn,
+        "kernel": {"name": "cadquery", "version": "2.5.2"},
+        "outputs": outputs,
+        "metrics": {
+            "volume_mm3": 1500.0,
+            "solids": 1,
+            "faces": 6,
+            "bounds_mm": {"min": box[:3], "max": box[3:]},
+            "per_solid": [{"bounds_mm": box, "pose": IDENTITY}],
+        },
+        "readback": {"valid": True, "solids_match": True, "agreement": "agree"},
+        "glb": {"faces": 6, "edges_node": 1},
+        "warnings": [],
+    }
+    return json.dumps(record).encode()
+
+
+@dataclass
+class MeasuringKernel(FakeKernel):
+    """``FakeKernel`` whose build record of each part is a valid one that measures its one solid and names its STEP,
+    but the records ``records`` replaces, by part number. ``edit`` runs on the staged source just before the
+    ``assemble`` reply returns: an edit made after the build read its record."""
+
+    records: dict[str, bytes] = field(default_factory=dict)
+    edit: Callable[[Path], None] | None = None
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        reply = super().build_parts(kernel, out_dir, stage)
+        artifacts = []
+        for each in reply.artifacts:
+            if each.role == "part-build":
+                pn = each.name.split("/")[1]
+                data = self.records.get(pn) or record_of(pn)
+                each = replace(each, data=data, size=len(data), sha256=sha256(data))
+            artifacts.append(each)
+        return replace(reply, artifacts=tuple(artifacts))
+
+    def build_assemble(
+        self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
+    ) -> KernelAssembly:
+        reply = super().build_assemble(kernel, out_dir, stage)
+        if self.edit is not None:
+            self.edit(out_dir.parent / "source")
+        return reply
+
+
+def readback_of(scene: CadAppDocumentExportInput, box: list[float] = BOX) -> dict[str, Any]:
+    """The tree a faithful document of ``scene`` reads back as, an echo of the scene it was sent: its parts' one
+    solid each at ``box``."""
+    pns = [part.pn for part in scene.parts]
+    tree = expected_document_tree(scene, dict.fromkeys(pns, 1), None, {pn: [box] for pn in pns})
+    output = tree.model_dump(mode="json", by_alias=True, exclude_none=True)
+    for each in output["objects"]:
+        each.setdefault("parent", None)  # null at the root, as the readback reports it
+    return output
+
+
+@dataclass
+class FakeFreeCAD:
+    """Answers ``cad-app/document-export`` with ``DOCUMENT`` at ``outDir/cad/<project>.FCStd``, the read-back tree of
+    the scene it was sent, changed by ``change``, and ``DOCUMENT``'s sha256 as the bytes its readback read;
+    ``answer`` replaces the whole answer."""
+
+    change: Callable[[dict[str, Any]], None] | None = None
+    answer: Callable[[Path], HookOutcome | ProviderFailure] | None = None
+    box: list[float] = field(default_factory=lambda: list(BOX))
+    asked: list[tuple[Path, CadAppDocumentExportInput]] = field(default_factory=list)
+
+    def export_document(
+        self, out_dir: Path, scene: CadAppDocumentExportInput
+    ) -> HookOutcome | ProviderFailure:
+        self.asked.append((out_dir, scene))
+        if self.answer is not None:
+            return self.answer(out_dir)
+        name = f"cad/{scene.project}.FCStd"
+        (out_dir / "cad").mkdir()
+        (out_dir / name).write_bytes(DOCUMENT)
+        output = readback_of(scene, self.box) | {"sha256": sha256(DOCUMENT)}
+        if self.change is not None:
+            self.change(output)
+        copy = VerifiedArtifact(
+            name, "application/zip", "document", len(DOCUMENT), sha256(DOCUMENT), DOCUMENT
+        )
+        return HookOutcome("pass", result={"output": output}, artifacts=(copy,))
+
+
+@pytest.fixture(scope="module")
+def lamp(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str, pygit2.Oid]:
+    found = world(tmp_path_factory.mktemp("lamp"), subfolder="lamp-fdm", lamp=True)
+    version = saved(found.save("the lamp"))
+    return found, version.version, version.version_commit
+
+
+def built(
+    project: World | Opened, version: str, freecad: FakeFreeCAD, kernel: MeasuringKernel | None = None
+) -> BuildDone:
+    opened = project if isinstance(project, Opened) else project.open()
+    done = build_version(
+        opened, kernel or MeasuringKernel(), BuildCall(version, new_ulid(), document=freecad)
+    )
+    assert isinstance(done, BuildDone), done
+    return done
+
+
+def missing(done: BuildDone) -> list[str]:
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    return next(each for each in checks if each["check"] == "outputs_present")["report"]["missing"]
+
+
+def receipt_roles(done: BuildDone) -> dict[str, str]:
+    receipt = json.loads((done.job.folder / "receipt.json").read_bytes())
+    assert violations(RECEIPT, receipt) == []
+    return {row["role"]: row["producer"] for row in receipt["outputs"]}
+
+
+def codes(done: BuildDone) -> list[str]:
+    """The build's codes, but ``kernel.reuse_unkeyed``: these builds are given no environment keys."""
+    found = (*done.errors, *done.findings)
+    return [finding.code for finding in found if finding.code != "kernel.reuse_unkeyed"]
+
+
+def head_link(output: dict[str, Any]) -> dict[str, Any]:
+    return next(each for each in output["objects"] if each["label"] == "head")
+
+
+def assert_failed_with_no_document(done: BuildDone, code: str) -> None:
+    """A dispatched export that isn't credited: the build fails with ``code`` and no receipt, and its parts and
+    assembly keep their results."""
+    assert done.failed
+    assert code in [finding.code for finding in done.errors]
+    assert not (done.job.folder / ROLE).exists()
+    assert not (done.job.folder / "receipt.json").exists()
+    assert ROLE in missing(done)
+    assert {row["state"] for row in done.rows} == {"built"}
+    assert done.assembly == "built"
+
+
+def test_a_whole_build_sends_the_versions_scene_and_publishes_the_document_whose_tree_is_expected(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    project, version, commit = lamp
+    freecad = FakeFreeCAD()
+
+    done = built(project, version, freecad)
+
+    ((out_dir, scene),) = freecad.asked
+    assert out_dir == done.job.folder / "document"
+    assert (scene.project, scene.version.name, scene.version.commit) == ("lamp-fdm", version, str(commit))
+    steps = {part.pn: part.step for part in scene.parts}
+    assert sorted(steps) == LAMP_PARTS
+    assert steps["LMP-0001"] == str(done.job.folder / "step" / "LMP-0001.step")
+    assert steps["LMP-0003"] == str(
+        done.job.folder / "kernel" / "cadquery" / "parts" / "LMP-0003" / "part.step"
+    )
+    assert (done.job.folder / ROLE).read_bytes() == DOCUMENT
+    receipt = json.loads((done.job.folder / "receipt.json").read_bytes())
+    (row,) = [row for row in receipt["outputs"] if row["role"] == ROLE]
+    assert (row["sha256"], row["size"], row["producer"]) == (sha256(DOCUMENT), len(DOCUMENT), "freecad")
+    assert ROLE not in missing(done)
+    assert not done.failed
+    assert codes(done) == ["output.missing"]
+
+
+@pytest.mark.parametrize(
+    ("edit", "saved_value"),
+    [
+        (
+            lambda source: (source / "assembly.toml").write_text(
+                (source / "assembly.toml")
+                .read_text()
+                .replace(
+                    'pn = "LMP-0004"\nparent = "arm_sub"',
+                    'pn = "LMP-0004"\nparent = "arm_sub"\nat = [5, 0, 0]',
+                )
+            ),
+            lambda scene: next(each.at for each in scene.occurrences if each.id == "head") == [0.0, 0.0, 0.0],
+        ),
+        (
+            lambda source: (source / "parts" / "LMP-0001" / "part.toml").write_text(
+                (source / "parts" / "LMP-0001" / "part.toml")
+                .read_text()
+                .replace('title = "Base plate and pivot boss"', 'title = "Edited since"')
+            ),
+            lambda scene: scene.parts[0].title == "Base plate and pivot boss",
+        ),
+        (
+            lambda source: (source / "materials.toml").write_text(
+                (source / "materials.toml").read_text().replace("1.27", "2.5")
+            ),
+            lambda scene: (
+                scene.parts[0].material is not None and scene.parts[0].material.density_g_cm3 == 1.27
+            ),
+        ),
+    ],
+    ids=["placement", "title", "material"],
+)
+def test_an_edit_of_the_staged_source_after_the_record_was_read_changes_neither_the_scene_nor_its_tree(
+    lamp: tuple[World, str, pygit2.Oid],
+    edit: Callable[[Path], None],
+    saved_value: Callable[[CadAppDocumentExportInput], bool],
+) -> None:
+    """PR #1211 review r1 (P1): the document's input and its expected tree come from the one record the build read
+    before any part ran. The staged source is edited after the assembly stage was sent, and the stand-in echoes the
+    scene it got: the document holds the saved values, and is credited against the same tree."""
+    project, version, _ = lamp
+    freecad = FakeFreeCAD()
+
+    done = built(project, version, freecad, MeasuringKernel(edit=edit))
+
+    ((_, scene),) = freecad.asked
+    assert saved_value(scene)
+    assert not done.failed, done.errors
+    assert (done.job.folder / ROLE).read_bytes() == DOCUMENT
+
+
+@pytest.mark.parametrize("step", ["stale", "none"], ids=["stale-step", "no-step"])
+def test_a_record_that_doesnt_name_this_builds_step_sends_no_document_request(
+    lamp: tuple[World, str, pygit2.Oid], step: str
+) -> None:
+    """PR #1211 review r1 (P1): a schema-valid record of LMP-0001 from a differently sized STEP, or one that lists no
+    STEP at all, measures no file of this build, so the stand-in, which would answer with the stale solid's box, is
+    never asked, and the role is missing with no CAD row in the receipt."""
+    project, version, _ = lamp
+    stale = record_of(
+        "LMP-0001", sha256(b"ISO-10303-21; a larger LMP-0001\n") if step == "stale" else "none", STALE_BOX
+    )
+    freecad = FakeFreeCAD(box=STALE_BOX)
+
+    done = built(project, version, freecad, MeasuringKernel(records={"LMP-0001": stale}))
+
+    assert freecad.asked == []
+    (refused,) = [finding for finding in done.findings if finding.code == "build.document_refused"]
+    assert "LMP-0001" in refused.message
+    assert not any(role.startswith("cad/") for role in receipt_roles(done))
+    assert ROLE in missing(done)
+
+
+def test_a_document_whose_bytes_arent_the_ones_its_tree_was_read_from_fails_the_build(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1211 review r1 (P1): the read-back tree names the sha256 of the bytes it was read from, and the artifact
+    the host copied is another file: no document is credited and the build gets no receipt."""
+    project, version, _ = lamp
+
+    def replaced(output: dict[str, Any]) -> None:
+        output["sha256"] = sha256(b"PK\x03\x04 the document the readback read, replaced before its publish\n")
+
+    done = built(project, version, FakeFreeCAD(change=replaced))
+
+    assert_failed_with_no_document(done, "build.document_failed")
+    (failed,) = [finding for finding in done.errors if finding.code == "build.document_failed"]
+    assert "isn't the file its read-back tree was read from" in failed.message
+
+
+def rotated(radians: float) -> list[float]:
+    """The placement of a rotation by ``radians`` about [1, 1, 1], at the origin (Rodrigues)."""
+    x = y = z = 1 / math.sqrt(3)
+    cos, sin = math.cos(radians), math.sin(radians)
+    more = 1 - cos
+    return [
+        cos + x * x * more, x * y * more - z * sin, x * z * more + y * sin, 0.0,
+        y * x * more + z * sin, cos + y * y * more, y * z * more - x * sin, 0.0,
+        z * x * more - y * sin, z * y * more + x * sin, cos + z * z * more, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]  # fmt: skip
+
+
+def test_a_rotation_past_1e_9_rad_is_a_mismatch_though_no_matrix_entry_moves_1e_9(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1211 review r1 (P1): 1.4e-9 rad about [1, 1, 1] moves no entry of the identity by as much as 1e-9, and
+    it is past M4.18's 1e-9 rad."""
+    project, version, _ = lamp
+    turned = rotated(1.4e-9)
+    assert max(abs(a - b) for a, b in zip(turned, IDENTITY, strict=True)) < 1e-9
+
+    done = built(
+        project,
+        version,
+        FakeFreeCAD(change=lambda output: head_link(output)["properties"].update(Placement=turned)),
+    )
+
+    assert_failed_with_no_document(done, "build.document_mismatch")
+    (mismatch,) = [finding for finding in done.errors if finding.code == "build.document_mismatch"]
+    assert (mismatch.severity.value, mismatch.path) == ("error", ROLE)
+    assert "head differ" in mismatch.message
+
+
+def test_a_rotation_within_1e_9_rad_is_the_expected_one(lamp: tuple[World, str, pygit2.Oid]) -> None:
+    project, version, _ = lamp
+
+    done = built(
+        project,
+        version,
+        FakeFreeCAD(change=lambda output: head_link(output)["properties"].update(Placement=rotated(0.9e-9))),
+    )
+
+    assert not done.failed, done.errors
+    assert (done.job.folder / ROLE).read_bytes() == DOCUMENT
+
+
+def test_a_document_whose_tree_differs_from_the_expected_one_fails_the_build_with_no_receipt(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    project, version, _ = lamp
+
+    def shifted(output: dict[str, Any]) -> None:
+        head_link(output)["properties"]["Placement"][3] += 1e-6
+
+    done = built(project, version, FakeFreeCAD(change=shifted))
+
+    assert_failed_with_no_document(done, "build.document_mismatch")
+
+
+def test_a_read_back_tree_within_the_tolerances_is_the_expected_one(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    project, version, _ = lamp
+
+    def nudged(output: dict[str, Any]) -> None:
+        for each in output["objects"]:
+            if each["label"] == "head":
+                each["properties"]["Placement"][3] += 5e-10
+            if each["label"] == "LMP-0001 solid":
+                each["properties"]["BoundBox"][0] += 1e-7
+
+    done = built(project, version, FakeFreeCAD(change=nudged))
+
+    assert (done.job.folder / ROLE).read_bytes() == DOCUMENT
+    assert ROLE not in missing(done)
+
+
+def _wrong_role(out_dir: Path) -> HookOutcome:
+    (out_dir / "other.FCStd").write_bytes(DOCUMENT)
+    copy = VerifiedArtifact(
+        "other.FCStd", "application/zip", "document", len(DOCUMENT), sha256(DOCUMENT), DOCUMENT
+    )
+    output = {"label": "lamp-fdm", "objects": [], "sha256": sha256(DOCUMENT)}
+    return HookOutcome("pass", result={"output": output}, artifacts=(copy,))
+
+
+def test_a_request_the_host_couldnt_send_leaves_the_role_missing_and_the_receipt_due(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """No ``freecad`` provider to lease: nothing was dispatched, so the build is whole and its document missing."""
+    project, version, _ = lamp
+    unsent = FakeFreeCAD(answer=lambda _out: host_failure("unselected", "no freecad provider is installed"))
+
+    done = built(project, version, unsent)
+
+    (failed,) = [finding for finding in done.findings if finding.code == "build.document_failed"]
+    assert failed.severity.value == "warning"
+    assert "wasn't sent" in failed.message
+    assert not done.failed
+    assert not (done.job.folder / ROLE).exists()
+    assert ROLE in missing(done)
+    assert ROLE not in receipt_roles(done)
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        (lambda _out: HookOutcome("unknown", "FreeCAD 1.1.4 isn't installed"), "has the coverage unknown"),
+        (
+            lambda _out: HookOutcome("pass", result={"output": {"objects": []}}),
+            "no output its contract accepts",
+        ),
+        (_wrong_role, "isn't a document with bytes at cad/lamp-fdm.FCStd"),
+    ],
+    ids=["unknown", "output-invalid", "wrong-role"],
+)
+def test_a_reply_to_a_sent_request_that_isnt_a_credited_document_fails_the_build(
+    lamp: tuple[World, str, pygit2.Oid], answer: Callable[[Path], HookOutcome | ProviderFailure], why: str
+) -> None:
+    """Design §22, Refusal: an export refused after dispatch leaves its planned role empty, so the build fails."""
+    project, version, _ = lamp
+
+    done = built(project, version, FakeFreeCAD(answer=answer))
+
+    assert_failed_with_no_document(done, "build.document_failed")
+    (failed,) = [finding for finding in done.errors if finding.code == "build.document_failed"]
+    assert why in failed.message
+
+
+def test_the_same_version_in_a_checkout_of_another_folder_name_plans_the_same_document_and_label(
+    lamp: tuple[World, str, pygit2.Oid], tmp_path: Path
+) -> None:
+    """C-45: the name is the manifest's saved project path, never the folder the build runs in."""
+    project, version, _ = lamp
+    elsewhere = tmp_path / "another-checkout"
+    pygit2.clone_repository(str(project.root), str(elsewhere))
+    shutil.move(elsewhere / "lamp-fdm", elsewhere / "renamed")
+    moved = open_project(elsewhere / "renamed", adopt_repository=True)
+    assert isinstance(moved, Opened), moved
+    freecad = FakeFreeCAD()
+
+    done = built(moved, version, freecad)
+
+    assert [scene.project for _, scene in freecad.asked] == ["lamp-fdm"]
+    assert (done.job.folder / ROLE).read_bytes() == DOCUMENT
+
+
+def test_a_project_saved_at_the_root_of_its_repository_plans_no_document_and_says_so(tmp_path: Path) -> None:
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    freecad = FakeFreeCAD()
+
+    done = built(project, version, freecad)
+
+    assert freecad.asked == []
+    assert codes(done) == ["build.document_refused", "output.missing"]
+    assert not done.failed
+    assert not any(role.startswith("cad/") for role in missing(done))
+
+
+def test_a_part_whose_material_isnt_in_materials_toml_sends_no_request_and_keeps_the_receipt(
+    tmp_path: Path,
+) -> None:
+    """A process plugin's built-in material: the record has no name and density for it, so the scene isn't sent
+    (before dispatch), the role is missing and the build keeps its receipt."""
+    project = world(tmp_path, subfolder="lamp-fdm", lamp=True)
+    part = project.folder / "parts" / "LMP-0001" / "part.toml"
+    part.write_text(part.read_text().replace('material = "petg"', 'material = "pla"'))
+    version = saved(project.save("a built-in material")).version
+    freecad = FakeFreeCAD()
+
+    done = built(project, version, freecad)
+
+    assert freecad.asked == []
+    (refused,) = [finding for finding in done.findings if finding.code == "build.document_refused"]
+    assert "pla" in refused.message
+    assert not done.failed
+    assert ROLE in missing(done)
+    assert ROLE not in receipt_roles(done)
+
+
+def test_a_build_of_some_parts_sends_no_document(lamp: tuple[World, str, pygit2.Oid]) -> None:
+    project, version, _ = lamp
+    freecad = FakeFreeCAD()
+
+    done = build_version(
+        project.open(), MeasuringKernel(), BuildCall(version, new_ulid(), ["LMP-0001"], document=freecad)
+    )
+
+    assert isinstance(done, BuildDone)
+    assert freecad.asked == []
+    assert ROLE not in missing(done)
+
+
+def test_a_part_whose_record_measures_no_solid_gives_no_document_request(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """A kernel before protocol 2.11.0 writes no ``per_solid``: no tree checks the geometry, so nothing is sent."""
+    project, version, _ = lamp
+    freecad = FakeFreeCAD()
+
+    done = build_version(project.open(), FakeKernel(), BuildCall(version, new_ulid(), document=freecad))
+
+    assert isinstance(done, BuildDone)
+    assert freecad.asked == []
+    (refused,) = [finding for finding in done.findings if finding.code == "build.document_refused"]
+    assert "breaks its contract" in refused.message
+    assert ROLE in missing(done)
+
+
+def test_a_document_changed_after_it_was_published_fails_the_build_and_stays_as_it_is(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The FCStd is measured against the very bytes the build published: one another writer replaced before the
+    measurement gets no credit and no receipt, and the build leaves that file as it found it, never unlinked."""
+    project, version, _ = lamp
+    other = b"PK\x03\x04 another writer's save\n"
+    measured = build_job._measured  # noqa: SLF001 - the one measurement, just after the FCStd is published
+
+    def replacing(job: Any, plan: Any) -> Any:
+        target = job.folder / ROLE
+        if target.exists():
+            target.unlink()
+            target.write_bytes(other)
+        return measured(job, plan)
+
+    monkeypatch.setattr(build_job, "_measured", replacing)
+
+    done = built(project, version, FakeFreeCAD())
+
+    assert done.failed
+    (changed,) = [finding for finding in done.errors if finding.code == "build.output_changed"]
+    assert changed.path == ROLE
+    assert not (done.job.folder / "receipt.json").exists()
+    assert (done.job.folder / ROLE).read_bytes() == other
+    assert ROLE in missing(done)
+
+
+def test_a_document_reply_past_1_gib_is_refused_before_the_host_copies_a_byte(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1211 review r1 (P2): the host caps a ``cad-app/document-export`` reply at the bound of its one document,
+    1 GiB in all, whatever the provider declares, before it copies any of it; 1 GiB exactly passes to the copy."""
+    copied: list[int] = []
+    real = calls.verify_artifacts
+
+    def counting(root: str, found: list[dict[str, Any]]) -> tuple[VerifiedArtifact, ...]:
+        copied.append(1)
+        return real(root, found)
+
+    monkeypatch.setattr(calls, "verify_artifacts", counting)
+    out_dir = str(tmp_path)
+    document = {
+        "path": f"{out_dir}/cad/lamp-fdm.FCStd",
+        "mediaType": "application/zip",
+        "role": "document",
+        "bytes": (1 << 30) + 1,
+        "sha256": "0" * 64,
+    }
+    halves = [
+        {**document, "bytes": 1 << 29},
+        {**document, "path": f"{out_dir}/other", "bytes": (1 << 29) + 1},
+    ]
+    unsized = {key: value for key, value in document.items() if key != "bytes"}
+    request = HookRequest("cad-app", "document-export", {"outDir": out_dir})
+
+    for entries in ([document], halves, [unsized]):
+        outcome = calls.outcome_of({"coverage": {"status": "pass"}, "artifacts": entries}, request)
+        assert outcome.failure is not None
+        assert (outcome.failure.code, outcome.coverage) == ("freecad.document_too_large", "unknown")
+    assert copied == []
+    calls.outcome_of({"coverage": {"status": "pass"}, "artifacts": [{**document, "bytes": 1 << 30}]}, request)
+    assert copied == [1]
