@@ -68,6 +68,18 @@
                 "message": "j-001/high swept 90 deg from nominal with no unintended overlap"
               }
             }
+          ],
+          "mounts": [
+            {
+              "joint": "j-007",
+              "result": {
+                "milestone": "build",
+                "check": "mount",
+                "subject": "j-007",
+                "status": "pass",
+                "message": "j-007: the mount point lies on LMP-0001 (0 mm) and LMP-0008 (0 mm), within 0.01 mm."
+              }
+            }
           ]
         }
       ],
@@ -137,6 +149,18 @@
                     "unit": "deg"
                   },
                   "message": "j-001/high swept 90 deg from nominal with no unintended overlap"
+                }
+              }
+            ],
+            "mounts": [
+              {
+                "joint": "j-007",
+                "result": {
+                  "milestone": "build",
+                  "check": "mount",
+                  "subject": "j-007",
+                  "status": "pass",
+                  "message": "j-007: the mount point lies on LMP-0001 (0 mm) and LMP-0008 (0 mm), within 0.01 mm."
                 }
               }
             ]
@@ -211,6 +235,18 @@
                 }
               }
             ],
+            "mounts": [
+              {
+                "joint": "j-007",
+                "result": {
+                  "milestone": "build",
+                  "check": "mount",
+                  "subject": "j-007",
+                  "status": "pass",
+                  "message": "j-007: the mount point lies on LMP-0001 (0 mm) and LMP-0008 (0 mm), within 0.01 mm."
+                }
+              }
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -280,6 +316,18 @@
                     "unit": "deg"
                   },
                   "message": "j-001/high swept 90 deg from nominal with no unintended overlap"
+                }
+              }
+            ],
+            "mounts": [
+              {
+                "joint": "j-007",
+                "result": {
+                  "milestone": "build",
+                  "check": "mount",
+                  "subject": "j-007",
+                  "status": "pass",
+                  "message": "j-007: the mount point lies on LMP-0001 (0 mm) and LMP-0008 (0 mm), within 0.01 mm."
                 }
               }
             ]

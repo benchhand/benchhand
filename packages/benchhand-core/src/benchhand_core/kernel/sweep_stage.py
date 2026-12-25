@@ -28,6 +28,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelJointSweepOutput,
     KernelName,
 )
+from pydantic import BaseModel
 
 from benchhand_core.kernel.build_stage import REPLY_INVALID
 from benchhand_core.kernel.link import KernelReply
@@ -38,7 +39,15 @@ from benchhand_core.providers.deadlines import DEADLINE_KEY
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT
 from benchhand_core.record.finding import error
 
-__all__ = ["SWEEP_HOOK", "SWEEP_KERNEL", "SWEEP_OUT", "KernelSweep", "SweepKernel", "sweep_of"]
+__all__ = [
+    "SWEEP_HOOK",
+    "SWEEP_KERNEL",
+    "SWEEP_OUT",
+    "KernelSweep",
+    "SweepKernel",
+    "inspection_of",
+    "sweep_of",
+]
 
 SWEEP_KERNEL = KernelName.build123d
 """The kernel whose provider sweeps: the only environment with python-fcl and pin."""
@@ -71,19 +80,30 @@ class SweepKernel(Protocol):
 
 def sweep_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSweep:
     """The sweep's result from the hook's ``outcome`` on the provider ``name``."""
+    output, finding, deadline = inspection_of(name, outcome, _OPERATION, KernelJointSweepOutput)
+    return KernelSweep(name, output, finding, deadline)
+
+
+def inspection_of[T: BaseModel](
+    name: str, outcome: HookOutcome | ProviderFailure, operation: str, model: type[T]
+) -> tuple[T | None, Finding | None, float | None]:
+    """A ``kernel/inspect`` ``operation``'s accounted reply as :func:`sweep_of` reads one: its validated ``model``
+    output, or the finding of a failed call, a refusal, a reply that answers another operation or breaks its
+    contract, or of a coverage that isn't ``pass``. The third is the seconds of the deadline the call passed, when
+    that is why there is no output."""
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
     deadline = _deadline(hooked.failure)
     raw: Any = (hooked.result or {}).get("output") if hooked.failure is None else None
     if raw is not None and violations(_INSPECT_OUTPUT, raw):
-        return _invalid(name)
-    answer = answer_inspect(KernelReply(hooked, name), _OPERATION, _OPERATION)
-    if isinstance(answer.output, KernelJointSweepOutput):
+        return None, _invalid(name, operation), None
+    answer = answer_inspect(KernelReply(hooked, name), operation, operation)
+    if isinstance(answer.output, model):
         if hooked.coverage != "pass":
-            return KernelSweep(name, finding=answer.findings[0])
-        return KernelSweep(name, answer.output)
+            return None, answer.findings[0], None
+        return answer.output, None, None
     if answer.output is None and answer.findings:
-        return KernelSweep(name, finding=answer.findings[0], deadline_s=deadline)
-    return _invalid(name)
+        return None, answer.findings[0], deadline
+    return None, _invalid(name, operation), None
 
 
 def _deadline(failure: ProviderFailure | None) -> float | None:
@@ -94,6 +114,6 @@ def _deadline(failure: ProviderFailure | None) -> float | None:
     return float(seconds) if isinstance(seconds, int | float) and not isinstance(seconds, bool) else None
 
 
-def _invalid(name: str) -> KernelSweep:
-    message = f"the kernel/inspect reply of {name} has no joint_sweep output its contract accepts"
-    return KernelSweep(name, finding=error(REPLY_INVALID, name, message, subject=_OPERATION))
+def _invalid(name: str, operation: str) -> Finding:
+    message = f"the kernel/inspect reply of {name} has no {operation} output its contract accepts"
+    return error(REPLY_INVALID, name, message, subject=operation)

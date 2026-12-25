@@ -19,12 +19,14 @@ silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the
 ``drawing.sheet`` for one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every
 build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
 joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
-joints still expects each one. ``motion.hold`` is expanded per held joint of each motion case, on ``<case>/<joint>``
-(design-v8.8 M6.9a). A list may still add one the record doesn't make applicable, and then it stands on
-:data:`PROJECT`; so does a listed ``joint_sweep`` of a record with no joint. With no result the pair is ``unknown``
-with ``check.not_built``, or with ``check.excluded`` when its list leaves it out. A subject the record names twice,
-such as two load cases of one part with one id, is ambiguous: it gives one pair per check with the gap ``ambiguous``,
-which takes no result and is ``fail`` with ``check.subject_ambiguous``, so one case's result can't credit the other.
+joints still expects each one. ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
+joint without one has no pair (design-v8.7 §2, O28). ``motion.hold`` is expanded per held joint of each motion case,
+on ``<case>/<joint>`` (design-v8.8 M6.9a). A list may still add one the record doesn't make applicable, and then it
+stands on :data:`PROJECT`; so does a listed ``joint_sweep`` or ``mount`` of a record with no joint, or no mount. With
+no result the pair is ``unknown`` with ``check.not_built``, or with ``check.excluded`` when its list leaves it
+out. A subject the record names twice, such as two load cases of one part with one id, is ambiguous: it gives one
+pair per check with the gap ``ambiguous``, which takes no result and is ``fail`` with ``check.subject_ambiguous``, so
+one case's result can't credit the other.
 A made part whose process has no registered plugin gives one pair named
 after the process, such as ``fdm`` on the part, which an entry of that process's family, such as ``fdm.*``, names;
 with no result it is ``unknown`` with ``process.unsupported`` (§2).
@@ -58,6 +60,7 @@ __all__ = [
     "ExpectedPair",
     "Gap",
     "ExpectedSet",
+    "declares_mount",
     "expected_set",
     "hold_subject",
     "load_case_subject",
@@ -231,6 +234,18 @@ def _sweep_subjects(record: Record) -> list[str]:
     return found
 
 
+def declares_mount(joint: ProjectJoint) -> bool:
+    """Whether ``joint`` declares a mount: a fixed joint whose ``mount`` names a point. A mount on another joint type
+    or without a point is the ``schema`` save check's finding, and gets no ``mount`` result (design-v8.7 §2, O28)."""
+    return joint.type is ProjectJointType.fixed and joint.mount is not None and joint.mount.point is not None
+
+
+def _mount_subjects(record: Record) -> list[str]:
+    """``mount`` subjects: the id of each fixed joint that declares a mount, in the record's joint order. A joint
+    without one gets no pair, so it has no result either."""
+    return [joint_id for joint_id, joint in _joints(record).items() if declares_mount(joint)]
+
+
 def _sweep_inapplicable(record: Record, subject: str) -> str | None:
     """A fixed joint has no travel to sweep. A joint id holds no slash, so it can't be the subject of a side."""
     joint = _joints(record).get(subject)
@@ -278,7 +293,7 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("features_present"),
     Deferred("no_interference", applies=_placed_solids),
     Deferred("joint_sweep", subjects=_sweep_subjects, inapplicable=_sweep_inapplicable),
-    Deferred("mount"),
+    Deferred("mount", subjects=_mount_subjects),
     Deferred("drawing.sheet", applies=_made_part_with("drawing")),
     Deferred("drawing.limit_source"),
     Deferred("fea.strength", subjects=_load_case_subjects),

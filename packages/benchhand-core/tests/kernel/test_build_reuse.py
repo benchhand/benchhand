@@ -461,6 +461,31 @@ def test_a_changed_joint_range_is_a_patch_swept_again_over_the_new_range_with_ev
     assert _credit(project, done) is None
 
 
+def test_a_changed_mount_is_a_patch_measured_again_with_every_part_reused(tmp_path: Path) -> None:
+    project = _lamp(tmp_path)
+    seat = 'child = "base-bushing"\n'
+    _edit(project.folder / "assembly.toml", seat, seat + "mount = { point = [3.935, 0.0, 21.5] }\n")
+    _edit(project.folder / "flow.toml", '  "joint_sweep",\n', '  "joint_sweep",\n  "mount",\n')
+    first, first_kernel = _build(project, _save(project, "0.1.0"))
+    _edit(project.folder / "assembly.toml", "point = [3.935, 0.0, 21.5]", "point = [3.935, 0.1, 21.5]")
+
+    patch = saved(project.save("a mount moved 0.1 mm"))
+    done, kernel = _build(project, patch.version)
+
+    assert patch.suggestion is not None
+    assert (patch.version, patch.suggestion.bump.value if patch.suggestion.bump else None) == (
+        "0.1.1",
+        "patch",
+    )
+    assert kernel.parts == []
+    assert set(_states(done).values()) == {"reused"}
+    ((_, _, before),), ((_, _, after),) = first_kernel.mounts, kernel.mounts
+    assert (before.mounts[0].joint, before.mounts[0].point) == ("j-007", [3.935, 0.0, 21.5])
+    assert (after.mounts[0].joint, after.mounts[0].point) == ("j-007", [3.935, 0.1, 21.5])
+    assert {each.pn: each.source.value for each in after.geometry} == dict.fromkeys(LAMP_PARTS, "reused")
+    assert _credit(project, done) is None
+
+
 def test_a_reused_output_misses_after_a_consumed_input_changes(tmp_path: Path) -> None:
     project = _lamp(tmp_path)
     first, _ = _build(project, _save(project, "0.1.0"))

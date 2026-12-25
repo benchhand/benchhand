@@ -140,6 +140,10 @@ export interface BuildReport {
    * The motion sweep of each joint the build expects, one entry per side of a revolute or prismatic joint and one per fixed joint, in the record's joint order: the matched result of joint_sweep on it (design-v8.7 §§2, 6). It is empty when the record has no joint to sweep
    */
   sweeps: ReportSweep[];
+  /**
+   * The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount
+   */
+  mounts: ReportMount[];
 }
 /**
  * The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity)
@@ -625,4 +629,14 @@ export interface CheckResult2 {
   report?: {
     [k: string]: unknown;
   };
+}
+/**
+ * The matched mount result of a fixed joint, or of the project when a flow list names mount and no joint declares one. The result's message is the report line: whether the mount point lies on both parts, within the tolerance, and what it misses otherwise; it measures no quantity
+ */
+export interface ReportMount {
+  /**
+   * The joint's id; absent for the project's one pair
+   */
+  joint?: string;
+  result: CheckResult2;
 }

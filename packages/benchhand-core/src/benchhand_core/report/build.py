@@ -18,7 +18,8 @@ listed, and its solve reads "not assessed". Each case has its own pair on ``<PN>
 result is read for it. Each matched ``joint_sweep`` result is listed as the report's sweep of its joint side, or of its
 fixed joint, in the order the build matched them, which is the record's joint order; a result whose subject is no
 joint of the record refuses the report. Only when the record has no joint is the result on ``project`` the placeholder
-of the listed check; a fixed joint named ``project`` keeps its joint. Any part the roll-up names without a revision, a
+of the listed check; a fixed joint named ``project`` keeps its joint. Each matched ``mount`` result is listed as the
+report's mount of its fixed joint, with its message as the report line (M4.22). Any part the roll-up names without a revision, a
 load-case id a part holds twice, an expected FEA pair with no matched result, a solver report of no expected case or
 two of one, or any file that doesn't load, refuses the report."""
 
@@ -39,6 +40,7 @@ from benchhand_contracts.models.report.report_schema import (
     ReportBomRow,
     ReportFurnishedPart,
     ReportIdentity,
+    ReportMount,
     ReportSourcing,
     ReportSupply,
     ReportSweep,
@@ -64,6 +66,7 @@ SAFETY = "safety not assessed"
 STRENGTH = "fea.strength"
 STIFFNESS = "fea.stiffness"
 JOINT_SWEEP = "joint_sweep"
+MOUNT = "mount"
 
 
 class ReportRefusedError(ValueError):
@@ -125,6 +128,7 @@ def build_report(
             ],
             "analyses": _analyses(parts, outcome.checks, outcome.analyses),
             "sweeps": _sweeps(pinned.assembly, outcome.checks),
+            "mounts": _mounts(pinned.assembly, outcome.checks),
         }
     )
 
@@ -185,6 +189,24 @@ def _sweeps(assembly: Loaded[AssemblyFile], checks: Iterable[CheckResult]) -> li
         return []
     joints = _joint_ids(assembly)
     return [_sweep(each, joints) for each in swept]
+
+
+def _mounts(assembly: Loaded[AssemblyFile], checks: Iterable[CheckResult]) -> list[ReportMount]:
+    """The matched ``mount`` results, each of a joint of the record; the project's one pair stands for a listed check
+    of a record that declares no mount."""
+    mounted = [each for each in checks if each.check == MOUNT]
+    if not mounted:
+        return []
+    joints = _joint_ids(assembly)
+    found = []
+    for result in mounted:
+        if result.subject in joints:
+            found.append(ReportMount(joint=result.subject, result=result))
+        elif result.subject == PROJECT:
+            found.append(ReportMount(result=result))
+        else:
+            raise ReportRefusedError(f"{result.subject} is no joint, so its mount can't be reported")
+    return found
 
 
 def _joint_ids(loaded: Loaded[AssemblyFile]) -> set[str]:

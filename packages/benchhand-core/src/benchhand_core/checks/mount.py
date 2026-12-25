@@ -31,9 +31,10 @@ from benchhand_contracts.models.process.check_result_schema import (
     CheckResultMilestone,
     CheckResultStatus,
 )
-from benchhand_contracts.models.project.assembly_schema import ProjectJoint, ProjectJointType
+from benchhand_contracts.models.project.assembly_schema import ProjectJoint
 from benchhand_contracts.models.provider.protocol_schema import KernelMountMeasure, KernelMountSide
 
+from benchhand_core.checks.expected import declares_mount
 from benchhand_core.kernel.scene import Instance
 
 __all__ = [
@@ -45,6 +46,7 @@ __all__ = [
     "mount_input",
     "mount_results",
     "mounts_of",
+    "not_measured",
 ]
 
 CHECK: Final = "mount"
@@ -74,7 +76,7 @@ def mounts_of(joints: Mapping[str, ProjectJoint] | None) -> list[Mount]:
     for ident in sorted(joints or {}):
         joint = (joints or {})[ident]
         point = joint.mount.point if joint.mount is not None else None
-        if joint.type is ProjectJointType.fixed and point is not None:
+        if declares_mount(joint) and point is not None:
             found.append(Mount(ident, joint.parent, joint.child, (point[0], point[1], point[2])))
     return found
 
@@ -102,6 +104,18 @@ def mount_input(
             for each in asked
         ],
     }
+
+
+def not_measured(
+    mounts: Sequence[Mount], why: str, report: dict[str, Any] | None = None
+) -> list[CheckResult]:
+    """An ``unknown`` result with ``mount.unmeasured`` for each of ``mounts``, when the build couldn't send the
+    request or its kernel gave no usable reply: ``why`` says which, and ``report`` adds what the call gave."""
+    found = []
+    for mount in mounts:
+        result = _unmeasured(mount, why)
+        found.append(result.model_copy(update={"report": {**(result.report or {}), **(report or {})}}))
+    return found
 
 
 def _distance(distance: float) -> str:

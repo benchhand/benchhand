@@ -9,7 +9,8 @@
 // customer-furnished equipment with its authored ranges [Q3 (c)], each expected load case with its solve and the
 // matched result of each FEA check, each value with its model label [C-31], and the statement that safety is not
 // assessed [O28].
-// The sweep section (M3.12) holds the matched result of joint_sweep on each side of each joint. Later beads add the
+// The sweep section (M3.12) holds the matched result of joint_sweep on each side of each joint. The mount section
+// (M4.22) holds the matched result of mount on each fixed joint that declares one. Later beads add the
 // requirement results and the assembly steps (M4.10).
 
 import "@typespec/json-schema";
@@ -26,6 +27,13 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.3.0",
+      note: """
+        `report/report.schema.json` (version `0.3.0`) is provisional. It adds the required `mounts`: one `ReportMount` per matched `mount` result (M4.22, design-v8.7 §2 Assembly operations, O28), in the record's joint order, one for each fixed joint that declares a `mount`. Each holds its `joint` and the `process/check-result`, whose `message` is the report line and whose `report` holds the point, the tolerance and both distances. It is empty when no joint declares a mount.\n
+        Migration note: none, because nothing reads a stored report back: each build writes its own.
+        """,
+    },
     #{
       version: "0.2.0",
       note: """
@@ -54,7 +62,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("https://benchhand.dev/contracts/report/report.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -78,6 +86,9 @@ model BuildReport {
 
   /** The motion sweep of each joint the build expects, one entry per side of a revolute or prismatic joint and one per fixed joint, in the record's joint order: the matched result of joint_sweep on it (design-v8.7 §§2, 6). It is empty when the record has no joint to sweep */
   sweeps: ReportSweep[];
+
+  /** The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount */
+  mounts: ReportMount[];
 }
 
 /** The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity) */
@@ -190,6 +201,15 @@ model ReportSweep {
   result: Process.CheckResult.CheckResult;
 }
 
+/** The matched mount result of a fixed joint, or of the project when a flow list names mount and no joint declares one. The result's message is the report line: whether the mount point lies on both parts, within the tolerance, and what it misses otherwise; it measures no quantity */
+model ReportMount {
+  /** The joint's id; absent for the project's one pair */
+  @pattern("^[a-z][a-z0-9_-]*$")
+  joint?: string;
+
+  result: Process.CheckResult.CheckResult;
+}
+
 /** The side of a joint's nominal that a sweep covers */
 union ReportSweepSide {
   "low",
@@ -254,6 +274,18 @@ union ReportSweepSide {
           status: "pass",
           measured: #{ quantity: "travel", value: 90, unit: "deg" },
           message: "j-001/high swept 90 deg from nominal with no unintended overlap",
+        },
+      }
+    ],
+    mounts: #[
+      #{
+        joint: "j-007",
+        result: #{
+          milestone: "build",
+          check: "mount",
+          subject: "j-007",
+          status: "pass",
+          message: "j-007: the mount point lies on LMP-0001 (0 mm) and LMP-0008 (0 mm), within 0.01 mm.",
         },
       }
     ],

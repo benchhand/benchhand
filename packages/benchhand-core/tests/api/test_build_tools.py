@@ -331,6 +331,35 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     assert reported == swept  # the report holds the sweep's results, as checks.json does
 
 
+def test_a_mount_the_lamp_declares_is_measured_through_the_real_provider_host(tmp_path: Path) -> None:
+    """Over 1 s: it starts a provider process. PR tier because it is the one run of ``HostKernel.mount``: the request
+    the build makes reaches ``kernel/inspect`` through the host, and the reply's rows are judged (M4.22)."""
+    project: World = world(tmp_path, lamp=True)
+    seat = 'child = "base-bushing"\n'
+    point = "mount = { point = [3.935, 0.0, 21.5] }\n"
+    for name, old, new in (
+        ("assembly.toml", seat, seat + point),
+        ("flow.toml", '  "joint_sweep",\n', '  "joint_sweep",\n  "mount",\n'),
+    ):
+        path = project.folder / name
+        path.write_text(path.read_text().replace(old, new, 1))
+    server = make_server(tmp_path, project, saved(project.save("a mounted bushing")).version)
+    try:
+        job_id = server.build({"version": server.version})
+        assert server.finished(job_id)["payload"]["status"] == "succeeded"
+        job = server.job_dir(job_id)
+    finally:
+        server.close()
+
+    checks = json.loads((job / "checks.json").read_bytes())["checks"]
+    (result,) = (each for each in checks if each["check"] == "mount")
+    assert (result["subject"], result["status"], result.get("reason")) == ("j-007", "pass", None)
+    assert result["report"]["world_mm"] == [3.935, 0.0, 21.5]
+    report = json.loads((job / "report" / "report.json").read_bytes())
+    assert violations("https://benchhand.dev/contracts/report/report.schema.json", report) == []
+    assert [each["result"] for each in report["mounts"]] == [result]
+
+
 def _swept_checks(server: Server) -> dict[str, tuple[str, str | None, Any, str, Any]]:
     """Build the server's version and give each ``joint_sweep`` result its ``checks.json`` holds, by subject: its
     status, reason, measured travel, message and report."""

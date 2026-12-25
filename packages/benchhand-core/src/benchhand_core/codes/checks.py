@@ -64,7 +64,7 @@ CODES: Mapping[str, str] = {
     "motion.not_run": "a motion case wasn't sent to a dynamics provider, or its provider gave no usable reply, so each held joint's motion.hold is unknown",
     "motion.reply_inconsistent": "a dynamics provider's reply contradicts the motion case it was sent, such as another case, a held joint left out or added, or a unit that isn't the joint's, so nothing is credited and each held joint's motion.hold is unknown",
     "mount.off_contact": "a fixed joint's mount point lies more than 0.01 mm from the boundary of its parent's solid or its child's, by the kernel's exact distance, so the mount check fails and names each part it misses",
-    "mount.unmeasured": "a fixed joint's mount point has no usable measurement, because the kernel's reply has none for the joint, names another occurrence or part, or holds a distance that isn't a finite number, so the mount check is unknown",
+    "mount.unmeasured": "a fixed joint's mount point has no usable measurement, because the build couldn't ask the kernel, or its reply has none for the joint, names another occurrence or part, or holds a distance that isn't a finite number, so the mount check is unknown",
     "orientation.unexact": "a part's rotation isn't a whole number of quarter turns about a coordinate axis, so its extent is only an upper bound and a part that exceeds the build volume by it is unknown, or its rotation can't be applied at all",
     "output.missing": "a planned output of a build has no bytes in the build tree",
     "output.unplanned": "a process plugin returned an output for a role it didn't plan for that part, so the build doesn't write it and outputs_present fails",
