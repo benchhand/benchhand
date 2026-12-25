@@ -45,7 +45,20 @@ from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.versions import read_manifest, saved_versions, tree_prefix
 from benchhand_core.record.finding import error
 
-__all__ = ["CommittedVersion", "committed_assembly", "committed_version", "load_committed", "read_blob"]
+__all__ = [
+    "DECLARATION_UNREAD",
+    "CommittedVersion",
+    "committed_assembly",
+    "committed_version",
+    "load_committed",
+    "read_blob",
+]
+
+DECLARATION_UNREAD = "kernel.declaration_unread"
+"""The code of the finding for a file of a version's tree that can't be read as the file it stands for, such as a git
+symlink at its name, and of a ``part.toml`` that doesn't read."""
+FILE_MODES = frozenset({pygit2.GIT_FILEMODE_BLOB, pygit2.GIT_FILEMODE_BLOB_EXECUTABLE})
+"""The tree-entry modes of a regular file, ``100644`` and ``100755``: a symlink is a blob too, of mode ``120000``."""
 
 
 @dataclass(frozen=True)
@@ -94,6 +107,9 @@ def read_blob(tree: pygit2.Tree, relative: str, *, cap: int = TOML_CAP_BYTES) ->
     if not isinstance(entry, pygit2.Blob):
         message = f"{relative} isn't a file in the version's tree: a folder or a submodule has its name"
         return Refused(error("record.path_refused", relative, message))
+    if entry.filemode not in FILE_MODES:
+        message = f"{relative} isn't a regular file in the version's tree: git holds a link at its name"
+        return Refused(error(DECLARATION_UNREAD, relative, message))
     if entry.size > cap:
         return Refused(too_large_finding(relative, cap), entry.size)
     data = entry.data

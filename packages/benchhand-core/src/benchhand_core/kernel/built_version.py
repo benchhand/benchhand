@@ -57,6 +57,7 @@ from benchhand_core.kernel.versions import (
 )
 from benchhand_core.middleware import CallState, Envelope, JobServicePort, JobServiceUnavailable
 from benchhand_core.project.committed import (
+    DECLARATION_UNREAD,
     CommittedVersion,
     committed_assembly,
     committed_version,
@@ -72,7 +73,6 @@ __all__ = ["ASSEMBLY_MODEL", "built_reader"]
 
 ASSEMBLY_MODEL = "assembly"
 """The model name of the scene tree an interference reads its leaves from: the exported model of the build."""
-DECLARATION_UNREAD = "kernel.declaration_unread"
 _BUILD_FIRST = "Build the version with model.build, then call again."
 _EXPORTS = ".benchhand/exports"
 
@@ -151,12 +151,21 @@ def _saved(
         missing = [pn for pn in needed if pn not in rows]
         found = _not_covered(selector, job_id, missing) if missing else _credited(jobs, root, job_id)
         if isinstance(found, BuiltVersion):
+            found = _covering(found, selector, needed)
+        if isinstance(found, BuiltVersion):
             return found
         refused = refused or found
     if refused is not None:
         return refused
     message = f"{selector} has no build whose job directory still holds it, so it has no built geometry"
     return error(GEOMETRY_MISSING, selector, message, subject=selector, action=_BUILD_FIRST)
+
+
+def _covering(found: BuiltVersion, selector: str, needed: Sequence[str]) -> BuiltVersion | Finding:
+    """``found`` once the receipt it was credited from has a row for each part in ``needed``: the listing of
+    receipts that chose it may be of a receipt since replaced, so coverage is checked on the verified one."""
+    missing = [pn for pn in needed if pn not in found.parts]
+    return _not_covered(selector, found.job_id, missing) if missing else found
 
 
 def _needed(version: CommittedVersion, parts: Sequence[str] | None) -> list[str]:

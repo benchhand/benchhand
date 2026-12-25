@@ -78,3 +78,21 @@ def test_a_blob_is_refused_as_a_working_file_would_be(tmp_path: Path) -> None:
         "missing.toml": "record.missing",
     }
     assert isinstance(found["large.toml"], Refused) and found["large.toml"].size == 11
+
+
+def test_a_git_link_at_a_file_s_name_is_refused_as_declaration_unread_and_an_executable_file_is_read(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "real.toml").write_text('name = "x"\n')
+    (tmp_path / "link.toml").symlink_to("real.toml")
+    (tmp_path / "run.toml").write_text('name = "y"\n')
+    (tmp_path / "run.toml").chmod(0o755)
+    tree = tree_of(tmp_path)
+
+    link = read_blob(tree, "link.toml")
+
+    assert isinstance(link, Refused)
+    assert link.finding.code == "kernel.declaration_unread"
+    assert link.finding.path == "link.toml"
+    assert read_blob(tree, "real.toml") == b'name = "x"\n'
+    assert read_blob(tree, "run.toml") == b'name = "y"\n'
