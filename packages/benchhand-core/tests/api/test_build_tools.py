@@ -312,6 +312,12 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     checks = json.loads((job / "checks.json").read_bytes())["checks"]
     present = next(each for each in checks if each["check"] == "outputs_present")
     assert present["report"]["missing"] == ["env/lock.txt"]
+    fdm = {
+        (each["check"], each["subject"]): each["status"]
+        for each in checks
+        if each["check"].startswith("fdm.")
+    }
+    assert {pn: fdm[("fdm.fits_build_volume", pn)] for pn in MADE} == dict.fromkeys(MADE, "pass")  # measured
     report = json.loads((job / "report" / "report.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/report/report.schema.json", report) == []
     assert report["version"] == server.version

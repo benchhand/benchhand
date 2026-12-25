@@ -149,7 +149,14 @@ def _part_values(asked: dict[str, Any]) -> list[dict[str, Any]]:
         if asked["operation"] == "inspect":
             box = {"min": MEASURED_BOX[:3], "max": MEASURED_BOX[3:]}
             strict = {"status": "pass", "failures": []}
-            row = {"pn": pn, "valid": True, "solids": 1, "strict_boolean": strict, "faces": 6, "bounds_mm": box}
+            row = {
+                "pn": pn,
+                "valid": True,
+                "solids": 1,
+                "strict_boolean": strict,
+                "faces": 6,
+                "bounds_mm": box,
+            }
         elif asked["operation"] == "wall_thickness":
             row = {"pn": pn, "status": "sampled", "sampled_min_mm": WALL_MM, "at": [0.0, 0.0, 0.0]}
             row |= {"samples": 120, "coverage": 1.0}
