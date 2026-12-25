@@ -5456,6 +5456,27 @@ export interface SolverSolveOutput {
    * The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)
    */
   nodesOutsideZone: number;
+  /**
+   * The band just outside the zone round each held and loaded group, one per group, the held groups first, each in the request's order. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. The core reads them to tell whether a stress rises into a zone, where the part may carry a greater stress than any node it reads (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit
+   *
+   * @minItems 1
+   * @maxItems 128
+   */
+  bands?: [SolverZoneBand, ...SolverZoneBand[]];
+}
+/**
+ * The nodes outside the zone that lie within twice `excludeMm` of one group's faces, and the largest von Mises stress among them. The band is never smaller than the true one: a curved second-order face's flat triangles each widen it by their bound on how far they lie from its surface
+ */
+export interface SolverZoneBand {
+  group: SolverGroupId;
+  /**
+   * The nodes outside the zone within twice `excludeMm` of the group's faces
+   */
+  nodes: number;
+  /**
+   * The largest von Mises stress in MPa at those nodes, from ccx's stresses at the nodes. Present only when `nodes` isn't 0
+   */
+  maxVonMisesMpa?: number;
 }
 /**
  * What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record,

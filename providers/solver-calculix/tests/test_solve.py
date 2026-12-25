@@ -79,8 +79,24 @@ def test_a_solve_reads_back_the_largest_displacement_the_stress_outside_the_zone
         "maxVonMisesMpa": 4.0,
         "peakClearanceMm": 50.0,
         "nodesOutsideZone": 1,
+        "bands": [{"group": 1, "nodes": 0}, {"group": 2, "nodes": 0}],
     }
     assert solves(log) == [["-i", "job"]]
+
+
+def test_each_held_and_loaded_group_s_band_holds_the_nodes_outside_the_zone_within_twice_its_distance(
+    setup: tuple[Kit, Path, Path],
+) -> None:
+    """Node 7 lies 50 mm from either end: outside a 30 mm zone and within 60 mm of both groups' faces, so each band
+    holds it with its 4 MPa, the held group's first."""
+    kit, work, path = setup
+    ccx_stand_in(path)
+    output = call_solve(kit, work, excludeMm=30)["result"]["output"]
+    assert (output["nodesOutsideZone"], output["maxVonMisesMpa"]) == (1, 4.0)
+    assert output["bands"] == [
+        {"group": 1, "nodes": 1, "maxVonMisesMpa": 4.0},
+        {"group": 2, "nodes": 1, "maxVonMisesMpa": 4.0},
+    ]
 
 
 def _cloads(text: str) -> dict[tuple[int, int], float]:
@@ -679,6 +695,17 @@ def test_a_zone_far_smaller_than_its_triangles_is_built_from_the_triangles_alone
     assert not zone.holds((30.0, 30.0, 0.0011))
     assert zone.holds((0.0009, 50.0, 50.0))
     assert not zone.holds((50.0, 50.0, 0.5))
+
+
+def test_an_outer_zone_widens_each_triangle_by_its_bound_where_a_zone_narrows_it() -> None:
+    """A band is never smaller than the true one: a triangle whose bound is 0.5 mm holds a point 5.4 mm off it in a
+    5 mm outer zone, and not in a 5 mm zone, and a point 5.6 mm off it in neither."""
+    triangle = ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0))
+    outer, inner = Zone([(triangle, 0.5)], 5.0, outer=True), Zone([(triangle, 0.5)], 5.0)
+    assert outer.holds((2.0, 2.0, 5.4))
+    assert not inner.holds((2.0, 2.0, 5.4))
+    assert inner.holds((2.0, 2.0, 4.4))
+    assert not outer.holds((2.0, 2.0, 5.6))
 
 
 def test_a_peak_s_clearance_is_its_distance_to_the_nearest_triangle_less_that_triangle_s_bound() -> None:

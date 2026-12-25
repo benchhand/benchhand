@@ -30,7 +30,8 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsOutput,
     KernelName,
 )
-from benchhand_core.checks.fea import LABEL
+from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
+from benchhand_core.checks.fea import LABEL, results
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.kernel.fea_stage import solved_sha256
@@ -97,9 +98,11 @@ def solved(  # noqa: PLR0913 - one level's values, each keyword-only
     code: str | None = None,
     applied: Sequence[float] = (0, 0, -10),
     ccx: str = "2.23",
+    bands: Sequence[tuple[int, int, float | None]] | None = ((1, 400, 2.0), (2, 300, 1.0)),
 ) -> dict[str, Any]:
     """A ``SolverSolveOutput`` of one level of the one force ``applied`` on group 2, solved by the ccx ``ccx``: its
-    loads kept, unless ``code`` says they weren't."""
+    loads kept, unless ``code`` says they weren't. Beside a stress, ``bands`` gives each band's group, nodes and
+    stress, by default well below the peak round both the held group 1 and the loaded group 2."""
     force = list(applied)
     output: dict[str, Any] = {
         "ccxVersion": ccx,
@@ -115,7 +118,14 @@ def solved(  # noqa: PLR0913 - one level's values, each keyword-only
         output["maxVonMisesMpa"] = stress
         if clearance is not None:
             output["peakClearanceMm"] = clearance
+        if bands is not None:
+            output["bands"] = [_band(*each) for each in bands]
     return output
+
+
+def _band(group: int, nodes: int, stress: float | None) -> dict[str, Any]:
+    band: dict[str, Any] = {"group": group, "nodes": nodes}
+    return band if stress is None else {**band, "maxVonMisesMpa": stress}
 
 
 def identity(input: Mapping[str, Any]) -> str:
@@ -333,6 +343,7 @@ def test_a_stress_that_grows_at_every_level_is_not_converged_with_the_values_per
         (FakeSolver(missing=True), "fea.solver_missing"),
         (FakeSolver(failure=PROVIDER_TIMEOUT), "fea.timeout"),
         (FakeSolver([{**solved(2.0, None), "peakClearanceMm": 40.0}]), "fea.solver_failed"),
+        (FakeSolver([{**solved(2.0, None, outside=0), "bands": [_band(1, 400, 2.0)]}]), "fea.solver_failed"),
         (FakeSolver([{**solved(2.0), "solvedSha256": "0" * 64}]), "fea.solver_failed"),
         (FakeSolver([solved(2.0)], unbound=frozenset({1})), "fea.solver_failed"),
     ],
@@ -346,6 +357,7 @@ def test_a_stress_that_grows_at_every_level_is_not_converged_with_the_values_per
         "no-provider",
         "host-deadline",
         "clearance-without-stress",
+        "bands-without-stress",
         "another-request-s-identity",
         "no-identity",
     ],
@@ -429,6 +441,101 @@ def test_a_peak_just_beyond_one_coarse_element_from_the_zone_s_edge_is_strength_
     levels = [solved(1.98, 5.62, clearance=edge + 0.01), solved(2.0, 5.68, clearance=edge + 0.01)]
     strength = built(project, version, FakeSolver(levels))["fea.strength"]
     assert (strength.status.value, strength.reason) == ("pass", None)
+    assert (strength.report or {})["eligibility"]["bands"] == [
+        {"feature": "fixed_end", "nodes": 400, "max_von_mises_mpa": 2.0},
+        {"feature": "load_end", "nodes": 300, "max_von_mises_mpa": 1.0},
+    ]
+
+
+@pytest.mark.parametrize(
+    "bands",
+    [
+        ((1, 400, 4.0001), (2, 300, 1.0)),
+        ((1, 400, 2.0), (2, 300, 5.0)),
+        ((1, 0, None), (2, 300, 1.0)),
+        ((1, 400, None), (2, 300, 1.0)),
+        None,
+        ((1, 400, 2.0),),
+        ((1, 400, 2.0), (3, 300, 1.0)),
+        ((1, 400, 2.0), (1, 400, 2.0)),
+    ],
+    ids=[
+        "held-band-above-80-percent",
+        "loaded-band-at-the-peak",
+        "band-with-no-node",
+        "band-with-no-stress",
+        "no-bands",
+        "a-zone-without-a-band",
+        "a-band-of-another-group",
+        "one-group-twice",
+    ],
+)
+def test_a_stress_that_may_rise_into_a_zone_gives_strength_ineligible_and_keeps_the_stiffness(
+    tmp_path: Path, bands: tuple[tuple[int, int, float | None], ...] | None
+) -> None:
+    """The whole part's safety factor needs every zone shown not to govern: each held and loaded feature's band must
+    hold a node, with a stress at most 80 % of the peak, 4 MPa of 5 MPa here."""
+    project, version = beam(tmp_path)
+    levels = [solved(1.98, 4.95), solved(2.0, 5.0, bands=bands)]
+    found = built(project, version, FakeSolver(levels))
+    strength, stiffness = found["fea.strength"], found["fea.stiffness"]
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_ineligible",
+        None,
+    )
+    report = strength.report or {}
+    assert report["eligibility"]["reason"] == "zone_may_govern"
+    assert "safety_factor" not in report
+    assert stiffness.measured is not None
+    assert (stiffness.status.value, stiffness.measured.value) == ("pass", 2.0)
+
+
+def test_bands_at_exactly_80_percent_of_the_peak_are_strength_evidence(tmp_path: Path) -> None:
+    project, version = beam(tmp_path)
+    levels = [solved(1.98, 4.95), solved(2.0, 5.0, bands=((1, 400, 4.0), (2, 300, 4.0)))]
+    strength = built(project, version, FakeSolver(levels))["fea.strength"]
+    assert strength.measured is not None
+    assert (strength.status.value, strength.measured.value) == ("pass", pytest.approx(8.0))
+    assert "fixed_end 4 MPa, load_end 4 MPa, against 80% of the peak, 4 MPa" in strength.message
+
+
+def test_a_report_that_claims_eligibility_without_its_bands_gets_no_strength_credit() -> None:
+    """A part cache entry written before the bands were read holds an eligible report with a safety factor and no
+    bands: judged again, it gives no credit."""
+    report = AnalysisReport.model_validate(
+        {
+            "part": "BEAM-0001",
+            "load_case": "tip",
+            "label": LABEL,
+            "status": "converged",
+            "levels": [
+                {
+                    "level": n,
+                    "size_mm": 5.0 / n,
+                    "nodes": 20000,
+                    "max_displacement_mm": 2.0,
+                    "max_von_mises_mpa": 5.0,
+                    "nodes_outside_zone": 12000,
+                }
+                for n in (1, 2)
+            ],
+            "zone": {"exclude_mm": 5.0, "features": ["fixed_end", "load_end"]},
+            "loads": [{"feature": "load_end", "applied_n": [0, 0, -10], "resultant_n": [0, 0, -10]}],
+            "reaction_n": [0, 0, 10],
+            "eligibility": {"eligible": True, "kept_fraction": 0.6},
+            "displacement_mm": 2.0,
+            "safety_factor": 8.0,
+        }
+    )
+    strength, stiffness = results(report, 40.0)
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_ineligible",
+        None,
+    )
+    assert "(zone_may_govern)" in strength.message
+    assert stiffness.status.value == "pass"
 
 
 def test_a_build_without_a_solver_leaves_both_checks_not_built(tmp_path: Path) -> None:

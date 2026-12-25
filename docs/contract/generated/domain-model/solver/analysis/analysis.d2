@@ -62,6 +62,15 @@ direction: right
     "eligible": "boolean" { constraint: "req" }
     "reason": "StrengthIneligibleReason = region_empty|region_small|peak_a…"
     "kept_fraction": "number" { constraint: "req" }
+    "bands": "AnalysisZoneBand[1..128]"
+  }
+  "solver_analysis__AnalysisZoneBand": {
+    class: owned
+    label: "AnalysisZoneBand  «type»"
+    shape: sql_table
+    "feature": "LoadCaseFeature" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "max_von_mises_mpa": "number"
   }
 }
 
@@ -69,4 +78,5 @@ direction: right
 "aggregate__solver_analysis"."solver_analysis"."convergence" -> "aggregate__solver_analysis"."solver_analysis__AnalysisChange": "convergence [0..1]" { class: composition }
 "aggregate__solver_analysis"."solver_analysis"."zone" -> "aggregate__solver_analysis"."solver_analysis__AnalysisZone": "zone [1]" { class: composition }
 "aggregate__solver_analysis"."solver_analysis"."loads" -> "aggregate__solver_analysis"."solver_analysis__AnalysisLoadCheck": "loads [0..64]" { class: composition }
+"aggregate__solver_analysis"."solver_analysis__StrengthEligibility"."bands" -> "aggregate__solver_analysis"."solver_analysis__AnalysisZoneBand": "bands [0..128]" { class: composition }
 "aggregate__solver_analysis"."solver_analysis"."eligibility" -> "aggregate__solver_analysis"."solver_analysis__StrengthEligibility": "eligibility [0..1]" { class: composition }

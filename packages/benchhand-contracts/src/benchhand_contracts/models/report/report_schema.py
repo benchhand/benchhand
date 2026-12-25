@@ -8,8 +8,8 @@ from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
 from enum import Enum
 from ..project import part_schema
-from ..solver import analysis_schema
 from ..process import check_result_schema
+from ..solver import analysis_schema
 
 
 class ReportIdentity(ContractModel):
@@ -123,37 +123,6 @@ class ReportFurnishedPart(ContractModel):
     ranges: list[part_schema.PartFurnishedRange]
 
 
-class ReportAnalysisCase(ContractModel):
-    """
-    One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads "not assessed"
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    part: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
-    """
-    A part number, such as LMP-0001
-    """
-    load_case: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
-    """
-    A load case id, which with the part number names its checks, as BEAM-0001/tip. Lower case, digits, _ and -, starting with a letter
-    """
-    solve: analysis_schema.AnalysisReport | None = None
-    """
-    The solver's report of the case, which carries its model's label (C-31); absent when none exists
-    """
-    strength: check_result_schema.CheckResult
-    """
-    The matched result of fea.strength on the case (design-v8.7 §2 Matching)
-    """
-    stiffness: check_result_schema.CheckResult
-    """
-    The matched result of fea.stiffness on the case
-    """
-
-
 class ReportSweep(ContractModel):
     """
     The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here
@@ -188,6 +157,37 @@ class ReportMount(ContractModel):
     The joint's id; absent for the project's one pair
     """
     result: check_result_schema.CheckResult
+
+
+class ReportAnalysisCase(ContractModel):
+    """
+    One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads "not assessed"
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    part: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+    load_case: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A load case id, which with the part number names its checks, as BEAM-0001/tip. Lower case, digits, _ and -, starting with a letter
+    """
+    solve: analysis_schema.AnalysisReport | None = None
+    """
+    The solver's report of the case, which carries its model's label (C-31); absent when none exists
+    """
+    strength: check_result_schema.CheckResult
+    """
+    The matched result of fea.strength on the case (design-v8.7 §2 Matching)
+    """
+    stiffness: check_result_schema.CheckResult
+    """
+    The matched result of fea.stiffness on the case
+    """
 
 
 class BuildReport(ContractModel):

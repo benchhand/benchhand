@@ -102,6 +102,22 @@ ANALYSIS = [
         "test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_its_stiffness",
     ),
     ("test_build_fea_ccx", "test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed"),
+    (
+        "test_build_fea_ccx",
+        "test_the_beam_built_in_at_both_ends_converges_to_the_analytic_mid_span_deflection",
+    ),
+    (
+        "test_build_fea_ccx",
+        "test_the_beam_built_in_at_both_ends_gets_no_whole_part_strength_credit_since_its_built_in_ends_may_govern",
+    ),
+    (
+        "test_build_fea_ccx",
+        "test_every_zone_of_the_necked_beam_is_shown_not_to_govern_by_its_band_s_stress_below_80_percent_of_the_peak",
+    ),
+    (
+        "test_build_fea_ccx",
+        "test_the_strength_of_the_necked_beam_is_measured_and_meets_its_requirement_with_its_safety_factor_credited",
+    ),
     *(
         ("test_release_providers", name)
         for name in (

@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `solver/analysis.schema.json` 0.2.0 gives `StrengthEligibility` the optional `bands` and the reason `zone_may_govern` (design-v8.7 §6 Strength eligibility, C-06; beads `bhn-vagwp` and `bhn-mvteh`). Each `AnalysisZoneBand` is the band just outside the zone round one held or loaded feature on the finest level: the nodes outside the zone within twice `exclude_mm` of the feature's faces and the largest von Mises stress among them. A stress is strength evidence only when every feature's band holds a node and its stress is at most 80 % of the peak; otherwise a zone may carry a greater stress than any node read, and the reason is `zone_may_govern`. A new optional field and a new reason are additive. Migration note: a report that 0.1.0 accepted still validates; one with a safety factor and no bands is no longer credited, so a part cached with it solves again.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `solver/analysis.schema.json` (version `0.1.0`) is provisional and new. Its root, `AnalysisReport`, is the report of one load case of one part (design-v8.7 §6 Static analysis; M3.13, bead `bhn-ni4ib.14`): `part`, `load_case`, the fixed `label` ("homogeneous solid model; infill and orientation not modelled"), `status` (`converged`, `not_converged` or `failed`), `levels` (at most five, each with its mesh size, node count, largest displacement and largest von Mises stress outside the zone), `zone` (`exclude_mm` and the features it surrounds), and optional `convergence`, `loads` (the authored force and the resultant over the nodes, per force), `reaction_n`, `eligibility`, `displacement_mm` and `safety_factor`. The schema holds the joins: a `converged` report has at least two levels and a displacement and no `code`, and any other report has a `code` and neither value, so only a converged solve sets a measured value. A `safety_factor` needs an `eligibility` that is eligible, and an ineligible one names its `reason` (`region_empty`, `region_small` or `peak_at_zone_edge`). Migration note: none, because the contract is new.
@@ -33,7 +39,7 @@ namespace Solver.Analysis;
 /** Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed */
 @summary("AnalysisReport")
 @id("https://benchhand.dev/contracts/solver/analysis.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -199,19 +205,37 @@ model AnalysisLoadCheck {
 model StrengthEligibility {
   eligible: boolean;
 
-  /** region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge */
+  /** region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak */
   reason?: StrengthIneligibleReason;
 
   /** The share of the nodes outside the zone, from 0 to 1 */
   @minValue(0)
   @maxValue(1)
   kept_fraction: float64;
+
+  /** The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them */
+  @minItems(1)
+  @maxItems(128)
+  bands?: AnalysisZoneBand[];
 }
 
 union StrengthIneligibleReason {
   "region_empty",
   "region_small",
   "peak_at_zone_edge",
+  "zone_may_govern",
+}
+
+/** The nodes outside the zone within twice `exclude_mm` of one feature's faces, and the largest von Mises stress among them: what shows whether a stress rises into that feature's zone */
+model AnalysisZoneBand {
+  feature: Project.Part.LoadCaseFeature;
+
+  @minValue(0)
+  nodes: integer;
+
+  /** The largest von Mises stress in MPa at those nodes. Absent when the band holds no node */
+  @minValue(0)
+  max_von_mises_mpa?: float64;
 }
 
 @@example(
@@ -249,7 +273,14 @@ union StrengthIneligibleReason {
       }
     ],
     reaction_n: #[0, 0, 10],
-    eligibility: #{ eligible: true, kept_fraction: 0.42 },
+    eligibility: #{
+      eligible: true,
+      kept_fraction: 0.42,
+      bands: #[
+        #{ feature: "fixed_end", nodes: 310, max_von_mises_mpa: 2.4 },
+        #{ feature: "load_end", nodes: 260, max_von_mises_mpa: 0.5 }
+      ],
+    },
     displacement_mm: 1.36,
     safety_factor: 6.5,
   }
@@ -305,4 +336,21 @@ union StrengthIneligibleReason {
 @@example(
   StrengthEligibility,
   #{ eligible: false, reason: "region_small", kept_fraction: 0.04 }
+);
+@@example(
+  StrengthEligibility,
+  #{
+    eligible: false,
+    reason: "zone_may_govern",
+    kept_fraction: 0.78,
+    bands: #[
+      #{ feature: "fixed_left", nodes: 410, max_von_mises_mpa: 7.2 },
+      #{ feature: "load_strip", nodes: 190, max_von_mises_mpa: 6.9 }
+    ],
+  }
+);
+
+@@example(
+  AnalysisZoneBand,
+  #{ feature: "fixed_end", nodes: 310, max_von_mises_mpa: 2.4 }
 );

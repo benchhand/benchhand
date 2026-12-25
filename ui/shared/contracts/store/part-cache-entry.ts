@@ -197,13 +197,20 @@ export type ProjectVec31 = [number, number, number];
 export type StrengthEligibility = {
   eligible: boolean;
   /**
-   * region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge
+   * region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak
    */
-  reason?: "region_empty" | "region_small" | "peak_at_zone_edge";
+  reason?: "region_empty" | "region_small" | "peak_at_zone_edge" | "zone_may_govern";
   /**
    * The share of the nodes outside the zone, from 0 to 1
    */
   kept_fraction: number;
+  /**
+   * The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them
+   *
+   * @minItems 1
+   * @maxItems 128
+   */
+  bands?: [AnalysisZoneBand, ...AnalysisZoneBand[]];
 };
 
 /**
@@ -530,4 +537,21 @@ export interface AnalysisLoadCheck {
   feature: string;
   applied_n: ProjectVec3;
   resultant_n: ProjectVec3;
+}
+/**
+ * The nodes outside the zone within twice `exclude_mm` of one feature's faces, and the largest von Mises stress among them: what shows whether a stress rises into that feature's zone
+ *
+ * This interface was referenced by `undefined`'s JSON-Schema
+ * via the `definition` "AnalysisZoneBand".
+ */
+export interface AnalysisZoneBand {
+  /**
+   * A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's
+   */
+  feature: string;
+  nodes: number;
+  /**
+   * The largest von Mises stress in MPa at those nodes. Absent when the band holds no node
+   */
+  max_von_mises_mpa?: number;
 }
