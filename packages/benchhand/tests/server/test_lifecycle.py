@@ -690,14 +690,16 @@ def test_an_initialize_whose_reply_waits_behind_a_held_write_doesnt_keep_the_end
     fresh: Served,
 ) -> None:
     """Bead bhn-7uz9n: a fresh client pings, and the ping's reply holds, as when nobody reads stdout. It then sends
-    ``initialize``, which the SDK answers in its read loop, and ``notifications/initialized``, and closes its input.
-    The initialize reply is handed off, never waited for in the read loop, so the reader reads the end of input and
-    shutdown starts while the ping's reply still holds; once released, both replies reach the client in order."""
+    ``initialize``, which the SDK answers in its read loop, ``notifications/initialized`` and a cancel of no request,
+    and closes its input. The initialize reply is handed off, never waited for in the read loop, so the reader reads
+    the end of input and shutdown starts while the ping's reply still holds; once released, both replies reach the
+    client."""
     fresh.stdout.hold.set()
     fresh.send({"jsonrpc": "2.0", "id": 1, "method": "ping"})
     assert fresh.stdout.holding.wait(WAIT_S), "the ping's reply was never written"
     fresh.send(_initialize(2))
     fresh.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    fresh.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 99}})
 
     fresh.stdin.close()
     wait_until(
@@ -705,7 +707,7 @@ def test_an_initialize_whose_reply_waits_behind_a_held_write_doesnt_keep_the_end
     )
     unanswered_at_the_start = fresh.stdout.lines.empty()
     fresh.stdout.release.set()
-    replies = [fresh.reply(), fresh.reply()]
+    replies = sorted((fresh.reply() for _ in range(2)), key=lambda reply: reply["id"])
     fresh.thread.join(WAIT_S)
 
     assert unanswered_at_the_start
