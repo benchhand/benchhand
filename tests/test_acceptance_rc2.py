@@ -30,7 +30,13 @@ CORE_TESTS = ROOT / "packages" / "benchhand-core" / "tests"
 STORAGE_RUN = ROOT / "tools" / "storage_run"
 LAMP_ARM_HW = ROOT / "reference" / "examples" / "lamp-arm" / "hw"
 
-pytestmark = [pytest.mark.wheel, pytest.mark.rc2, pytest.mark.skipif(UV is None, reason="needs uv")]
+# One xdist group, so `-n 4 --dist loadgroup` builds the module's venv once, on one worker (`task test-wheel`).
+pytestmark = [
+    pytest.mark.wheel,
+    pytest.mark.rc2,
+    pytest.mark.xdist_group("rc2"),
+    pytest.mark.skipif(UV is None, reason="needs uv"),
+]
 
 # Converts the prototype's lamp-arm hw/ to design/ with the installed wheels' migrate (sealed history stays out).
 CONVERT = """

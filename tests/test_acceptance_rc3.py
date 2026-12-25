@@ -32,7 +32,13 @@ LAMP_ARM_HW = ROOT / "reference" / "examples" / "lamp-arm" / "hw"
 REPORT_SECONDS = 120.0
 """How long the test waits for the job service process to report its two jobs."""
 
-pytestmark = [pytest.mark.wheel, pytest.mark.rc3, pytest.mark.skipif(UV is None, reason="needs uv")]
+# One xdist group, so `-n 4 --dist loadgroup` builds the module's venv once, on one worker (`task test-wheel`).
+pytestmark = [
+    pytest.mark.wheel,
+    pytest.mark.rc3,
+    pytest.mark.xdist_group("rc3"),
+    pytest.mark.skipif(UV is None, reason="needs uv"),
+]
 
 # A chain of the six real steps around one synthetic tool, from the installed wheels' public names. The tool takes
 # jobs.start's input contract (a `kind` and an `arguments` object) and returns an object payload.

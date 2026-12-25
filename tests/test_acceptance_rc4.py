@@ -44,7 +44,13 @@ PRODUCT = "design/product.yaml"
 SEALED = ".benchhand/sealed/versions/v1"
 CHECK_BUNDLE = ".benchhand/sealed/checks/v1/rc4-check"
 
-pytestmark = [pytest.mark.wheel, pytest.mark.rc4, pytest.mark.skipif(UV is None, reason="needs uv")]
+# One xdist group, so `-n 4 --dist loadgroup` builds the module's venv once, on one worker (`task test-wheel`).
+pytestmark = [
+    pytest.mark.wheel,
+    pytest.mark.rc4,
+    pytest.mark.xdist_group("rc4"),
+    pytest.mark.skipif(UV is None, reason="needs uv"),
+]
 
 # Converts the prototype's lamp-arm hw/ to design/ with the installed wheels' migrate (sealed history stays out).
 CONVERT = """

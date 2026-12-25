@@ -30,7 +30,13 @@ from _rc_wheels import ROOT, UV, install_wheels, ok, run
 
 LAMP_ARM_HW = ROOT / "reference" / "examples" / "lamp-arm" / "hw"
 
-pytestmark = [pytest.mark.wheel, pytest.mark.rc1, pytest.mark.skipif(UV is None, reason="needs uv")]
+# One xdist group, so `-n 4 --dist loadgroup` builds the module's venv once, on one worker (`task test-wheel`).
+pytestmark = [
+    pytest.mark.wheel,
+    pytest.mark.rc1,
+    pytest.mark.xdist_group("rc1"),
+    pytest.mark.skipif(UV is None, reason="needs uv"),
+]
 
 # Runs in the fresh venv on a copy of the prototype's lamp-arm record under hw/ (spec 003 FR-002): the dry run
 # succeeds and writes nothing, apply refuses with migrate.deprecated and writes nothing, validate() with the flag
