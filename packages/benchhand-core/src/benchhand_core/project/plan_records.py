@@ -10,7 +10,8 @@ bhn-gp6tx.2).
 - **Slot and check records**, ``store/slot`` and ``store/slot-check``, are the one-path write's
   (:mod:`~benchhand_core.project.slots`), shared, so ``benchhand recovered list`` reads both.
 - **The result**, ``store/result``: the blob that ``<P>/results/<wt>/<op_id>`` names, created only, where ``<wt>``
-  is the worktree's name, ``main`` for the main worktree (design-v8.7 §3).
+  is the worktree's id (``<wtid>``), as for drafts, so no folder name can make two worktrees share a bucket
+  (design-v8.7 §3; ADR-0032).
 
 Every reader goes through the format dispatch rule first [C-40]: a record that declares a format this benchhand
 doesn't read gives ``store.format_unknown`` before anything else of it is read, and nothing changes. A record that
@@ -58,7 +59,6 @@ __all__ = [
 
 PLAN_TOO_LARGE = "write.plan_too_large"
 INTENT_FILE = "intent.json"
-MAIN_WORKTREE = "main"
 
 _INTENT = "benchhand.intent/1"
 _RESULT = "benchhand.result/1"
@@ -197,14 +197,9 @@ def read_intent(site: PlanSite) -> tuple[pygit2.Oid, IntentRecord] | Finding | N
 # The result
 
 
-def worktree_name(store: Store) -> str:
-    """``<wt>``: ``main`` for the main worktree, else the name git keeps the linked worktree under."""
-    return MAIN_WORKTREE if store.git_dir == store.common_dir else store.git_dir.name
-
-
 def result_ref(site: PlanSite, op_id: str) -> str:
-    """``<P>/results/<wt>/<op_id>``."""
-    return f"{REF_ROOT}{site.project_id}/results/{worktree_name(site.store)}/{op_id}"
+    """``<P>/results/<wt>/<op_id>``, with ``<wt>`` the worktree's id."""
+    return f"{REF_ROOT}{site.project_id}/results/{site.state.worktree_id}/{op_id}"
 
 
 def read_result(site: PlanSite, op_id: str) -> ResultRecord | Finding | None:

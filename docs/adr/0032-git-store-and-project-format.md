@@ -8,7 +8,7 @@ At `917f18f70`, a project keeps its authored record in `design/` and its own sto
 
 Most projects already live in a git repo. Git already gives immutable commits, refs that are updated by compare and swap, and push and fetch. The v8 design makes that repo the store and the record a folder of plain TOML and Markdown. The layouts, refs and recovery rules below were reviewed from v4 to v8.3. Experiments against pygit2 1.21.1, libgit2 1.9.8 and git 2.50.1 in scratch repos covered selected behaviours: the `HEAD.lock` and `index.lock` exclusion, branch updates by compare and swap, the per-worktree refs under `gc`, `prune` and `maintenance`, and the index write. The design marks other behaviours untested, and the Consequences list the assumptions the milestones test. The experiments of v8 and v8.1 ran on Linux only, so their macOS behaviour stays unmeasured until CI runs on macOS (M1.7, M2.1).
 
-Prefixes used below: `<P>` = `refs/benchhand/<project-id>`, `<W>` = `<P>/wt/<wtid>` with `<wtid>` the worktree id (decision 20), and `<pfx>` = `[git] tag_prefix`, default `v`.
+Prefixes used below: `<P>` = `refs/benchhand/<project-id>`, `<W>` = `<P>/wt/<wtid>` with `<wtid>` the worktree id (decision 20), `<wt>` = `<wtid>` in `<P>/drafts/<wt>/` and `<P>/results/<wt>/` (never the worktree's folder name, which two worktrees can share), and `<pfx>` = `[git] tag_prefix`, default `v`.
 
 ## Decision
 
