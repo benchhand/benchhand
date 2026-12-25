@@ -902,35 +902,51 @@ def _run_stage(kernel: PartsKernel, name: KernelName, stage: KernelBuildPartsInp
         _ask_stage(kernel, name, (out_dir, asked), built, documents)
 
 
+@dataclass(frozen=True)
+class _Staged:
+    """A part sent to its kernel with a key document read from the staged source: its request, that document and
+    whether the part is keyed by it. Its source is checked against it again once its kernel built it, keyed or
+    not; only a keyed part's build is stored under it and names it in the receipt."""
+
+    request: KernelPartRequest
+    document: PartKeyDocument
+    keyed: bool
+
+
 def _reused(
     name: KernelName, out_dir: Path, stage: KernelBuildPartsInput, built: _Rows
-) -> dict[str, tuple[KernelPartRequest, PartKeyDocument]]:
+) -> dict[str, _Staged]:
     """Reuse each part of ``stage`` whose key's part-cache entry verifies, its files published where its request
     names them, and give the request and key document of each other part with a key, which its build is stored
     under. A keyed part whose inline header the provider's environment doesn't satisfy is refused, hit or miss; one
-    whose staged ``part.toml`` selects another model than its request sends is built with no key, as pinned."""
-    documents: dict[str, tuple[KernelPartRequest, PartKeyDocument]] = {}
+    whose staged ``part.toml`` selects another model than its request sends is built with no key, as pinned. One
+    whose key doesn't hold the pinned inputs (:func:`_unpinned_key`) is built with no key, neither looked up nor
+    stored, but its key document is kept, so its staged source is still checked again once it is built."""
+    documents: dict[str, _Staged] = {}
     if built.reuse is None:
         return documents
     for request in stage.parts:
         document = built.reuse.document(built.job.source, request)
-        if isinstance(document, PartKeyDocument):
-            document = _pinned_key(document, built)
         if isinstance(document, Finding):
             built.findings.append(document)
         if not isinstance(document, PartKeyDocument):
+            continue
+        unpinned = _unpinned_key(document, built)
+        if unpinned is not None:
+            built.findings.append(unpinned)
+            documents[request.pn] = _Staged(request, document, keyed=False)
             continue
         _cross(f"staged({request.pn})")
         refused = header_refusal(request, built.reuse.environments.get(name))
         if refused is not None:
             built.fail(request.pn, refused.code, refused.message)
         elif not _reuse_one((name, out_dir), request, document, built):
-            documents[request.pn] = (request, document)
+            documents[request.pn] = _Staged(request, document, keyed=True)
     return documents
 
 
-def _pinned_key(document: PartKeyDocument, built: _Rows) -> PartKeyDocument | Finding:
-    """``document``, when the inputs it keys are the pinned record's, which the kernel builds the part from, its
+def _unpinned_key(document: PartKeyDocument, built: _Rows) -> Finding | None:
+    """None when the inputs ``document`` keys are the pinned record's, which the kernel builds the part from, its
     process plugin exports its print files from and its solves are made from: the record's part, its hints among
     them, its material entry and, for a part a plugin serves, the machine the build read before any part ran
     (:func:`~benchhand_core.kernel.reuse.process_unpinned`), and its load cases
@@ -943,10 +959,9 @@ def _pinned_key(document: PartKeyDocument, built: _Rows) -> PartKeyDocument | Fi
     entry = None if model is None or model.material is None else materials.get(model.material)
     plugin = None if built.reuse is None else built.reuse.plugins.get(document.pn)
     machine = None if plugin is None else built.machines.get(plugin.id)
-    unpinned = analysis_unpinned(document, model, entry) or process_unpinned(
+    return analysis_unpinned(document, model, entry) or process_unpinned(
         document, model, materials, (plugin, machine)
     )
-    return document if unpinned is None else unpinned
 
 
 def _reuse_one(
@@ -1025,27 +1040,27 @@ def _dumped(document: PartKeyDocument) -> dict[str, Any]:
     return document.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-def _record_built(
-    pn: str,
-    outcome: StageOutcome,
-    document: tuple[KernelPartRequest, PartKeyDocument] | None,
-    built: _Rows,
-) -> None:
+def _record_built(pn: str, outcome: StageOutcome, staged: _Staged | None, built: _Rows) -> None:
     """The receipt row of ``pn``, built by its kernel, and its store in the part cache when it has a key and its
     staged inputs still give that key: one changed while the kernel built it is stored under none and fails with
-    ``build.source_changed``, since its kernel may have built other source than the version's."""
+    ``build.source_changed``, since its kernel may have built other source than the version's. A part built with
+    no key because its key doesn't hold the pinned inputs is checked again the same way, so a model edited while
+    its kernel built it is never the version's build; it is stored under no key and its row names none."""
     files = outcome.files.get(pn, {})
     record = files.get(RECORD_ROLE)
     row: dict[str, Any] = {"pn": pn, "source": "built"}
     if record is not None:
         row["measurements_sha256"] = record.sha256
         built.records[pn] = record.data
-    if document is not None and built.reuse is not None:
-        request, keyed = document
-        changed = source_changed(built.reuse, built.job.source, request, keyed)
+    if staged is not None and built.reuse is not None:
+        keyed = staged.document
+        changed = source_changed(built.reuse, built.job.source, staged.request, keyed)
         if changed is not None:
             built.findings.append(changed)
             built.fail(pn, SOURCE_CHANGED, f"{changed.message}, and it isn't the version's build")
+            return
+        if not staged.keyed:
+            built.parts[pn] = row
             return
         row["key"] = part_key(keyed)
         row["key_document"] = _dumped(keyed)
@@ -1077,7 +1092,7 @@ def _ask_stage(
     name: KernelName,
     asked: tuple[Path, KernelBuildPartsInput],
     built: _Rows,
-    documents: Mapping[str, tuple[KernelPartRequest, PartKeyDocument]],
+    documents: Mapping[str, _Staged],
 ) -> None:
     out_dir, stage = asked
     pns = [each.pn for each in stage.parts]

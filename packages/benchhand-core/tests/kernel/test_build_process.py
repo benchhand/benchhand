@@ -33,6 +33,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildAssembleInput,
     KernelBuildPartsInput,
     KernelName,
+    KernelPartRequest,
 )
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_core.kernel import build_job
@@ -733,14 +734,9 @@ TURNED = {"axis": [1.0, 0.0, 0.0], "deg": 180.0}
 """LMP-0004's orientation in the second version of :func:`test_an_orientation_edited_after_the_record_was_pinned_never_poisons_the_cache`."""
 
 
-def test_an_orientation_edited_after_the_record_was_pinned_never_poisons_the_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Versions A and B differ only in LMP-0004's orientation, as modelled against turned 180° about x. A build of
-    A whose staged part.toml is edited to B's just after the build pinned A's record exports A's orientation, so it
-    keys LMP-0004 with nothing: the key it read is B's. A later clean build of B, on the same cache, builds
-    LMP-0004 and lists both its freshly exported, turned print files; it never reuses A's files under B's key."""
-    project = world(tmp_path, lamp=True)
+def _turned_after_pinning(project: World, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    """Versions A and B of ``project``, which differ only in LMP-0004's orientation, as modelled against turned
+    180° about x, with the next build's staged part.toml edited to B's just after it pinned its record, once."""
     first = saved(project.save("as modelled")).version
     path, old, new = EDITS[0]
     (project.folder / path).write_text((project.folder / path).read_text().replace(old, new))
@@ -756,6 +752,18 @@ def test_an_orientation_edited_after_the_record_was_pinned_never_poisons_the_cac
         return found
 
     monkeypatch.setattr(build_job, "_bound_record", edited)
+    return first, second
+
+
+def test_an_orientation_edited_after_the_record_was_pinned_never_poisons_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Versions A and B differ only in LMP-0004's orientation, as modelled against turned 180° about x. A build of
+    A whose staged part.toml is edited to B's just after the build pinned A's record exports A's orientation, so it
+    keys LMP-0004 with nothing: the key it read is B's. A later clean build of B, on the same cache, builds
+    LMP-0004 and lists both its freshly exported, turned print files; it never reuses A's files under B's key."""
+    project = world(tmp_path, lamp=True)
+    first, second = _turned_after_pinning(project, monkeypatch)
     racy = _run(project, first, ProcessFake(oriented=True), keys=Accessor())
     assert isinstance(racy, BuildDone), racy
     assert ("kernel.reuse_unkeyed", "LMP-0004") in {(each.code, each.subject) for each in racy.findings}
@@ -776,6 +784,39 @@ def test_an_orientation_edited_after_the_record_was_pinned_never_poisons_the_cac
         sha256 = hashlib.sha256(data).hexdigest()
         assert (listed[role]["producer"], listed[role]["sha256"]) == (PROVIDER, sha256)
     assert _credit(project, done) is None
+
+
+def _edit_model(part: KernelPartRequest) -> None:
+    """Append a line to LMP-0004's staged model.py just before the kernel reads it; other parts are untouched."""
+    if part.pn != "LMP-0004":
+        return
+    model = Path(part.model)
+    model.chmod(0o644)
+    model.write_text(model.read_text() + "\nCHANGED = True\n")
+
+
+def test_a_model_edited_while_a_part_with_an_unpinned_key_builds_is_never_credited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1297 review round 2 (P0): the build of A whose staged part.toml is turned to B's just after it pinned A's
+    record keys LMP-0004 with nothing. Its staged model.py is then edited just before the kernel reads it, so the
+    kernel builds the edit. The part's source is still checked again after its build, as a keyed part's is:
+    LMP-0004 fails with ``build.source_changed``, the build has no receipt, and it is never credited as A's."""
+    project = world(tmp_path, lamp=True)
+    first, _ = _turned_after_pinning(project, monkeypatch)
+
+    racy = _run(project, first, ProcessFake(oriented=True, before=_edit_model), keys=Accessor())
+
+    assert isinstance(racy, BuildDone), racy
+    assert ("kernel.reuse_unkeyed", "LMP-0004") in {(each.code, each.subject) for each in racy.findings}
+    assert [each.subject for each in racy.findings if each.code == "cache.source_changed"] == ["LMP-0004"]
+    rows = {row["pn"]: row for row in racy.rows}
+    assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
+        "failed",
+        "build.source_changed",
+    )
+    assert not (racy.job.folder / "receipt.json").exists()
+    assert _credit(project, racy) is not None
 
 
 def _other_plugin_version(receipt: dict[str, Any]) -> None:
