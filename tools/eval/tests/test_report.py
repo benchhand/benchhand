@@ -106,11 +106,6 @@ def test_a_freecad_or_kernel_the_runner_lacks_blocks_its_cases(tmp_path: Path) -
     assert report.verdict.state == "incomplete"
 
 
-def fail_budget(round_: Round) -> None:
-    assert round_.budget is not None
-    round_.budget["F1[record.read]"]["unspent"] = 5
-
-
 @pytest.mark.parametrize(
     ("condition", "state", "change"),
     [
