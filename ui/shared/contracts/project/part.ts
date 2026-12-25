@@ -6,6 +6,60 @@
  */
 export type PartSupply = "make" | "buy" | "existing";
 /**
+ * The mass: a single value, not an interval, above 0. One that isn't sends no motion case
+ */
+export type Quantity = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
  * unresolved: nothing is ordered yet. to_drawing: the part is ordered against its own [drawing] table
  */
 export type PartSourcingStatus = "unresolved" | "to_drawing";
@@ -164,6 +218,7 @@ export interface PartFile {
    * The density in g/cm3; omitted, the material's
    */
   density_g_cm3?: number;
+  mass?: PartDeclaredMass;
   /**
    * The manufacturer of a bought part, who owns its mpn
    */
@@ -203,6 +258,16 @@ export interface PartFile {
    * @maxItems 64
    */
   load_case?: LoadCase[];
+}
+/**
+ * The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density, and names it with its source in the verdict. The part still needs a density, its own or its material's: the kernel's inertia at it is scaled to the declared mass (design-v8.8 M6.9c)
+ */
+export interface PartDeclaredMass {
+  value: Quantity;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  source: string;
 }
 /**
  * Why a bought part has no supplier, mpn or eligible designation yet, or that it is ordered against its own drawing (design-v8.7 §2, C-10)
@@ -705,4 +770,14 @@ export interface PartManufacture1 {
 export interface PartFurnished1 {
   description?: string;
   ranges?: PartFurnishedRange[];
+}
+/**
+ * A part's declared mass and where it comes from, such as a scale or a slicer's estimate for the print settings. Both are required, and a blank source is none. The object is closed
+ */
+export interface PartDeclaredMass1 {
+  value: Quantity;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  source: string;
 }

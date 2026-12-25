@@ -18,6 +18,7 @@ direction: right
     "model": "PartFilePath"
     "step": "PartFilePath"
     "density_g_cm3": "number"
+    "mass": "PartDeclaredMass"
     "manufacturer": "string"
     "mpn": "string"
     "supplier": "string"
@@ -30,6 +31,13 @@ direction: right
     "inputs": "PartInputName by key"
     "hints": "PartHints"
     "load_case": "LoadCase[0..64]"
+  }
+  "project_part__PartDeclaredMass": {
+    class: owned
+    label: "PartDeclaredMass  «type»"
+    shape: sql_table
+    "value": "quantity" { constraint: "req" }
+    "source": "nonblank_text" { constraint: "req" }
   }
   "project_part__PartSourcing": {
     class: owned
@@ -99,6 +107,11 @@ direction: right
     "n": "ProjectVec3" { constraint: "req" }
   }
 }
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../../common/quantity/quantity.svg"
+}
 "stub__process_fdm__FdmHints": {
   class: stub
   label: "FdmHints\n(process/fdm)"
@@ -115,6 +128,8 @@ direction: right
   link: "../drawing/projectpartdrawing.svg"
 }
 
+"aggregate__project_part"."project_part__PartDeclaredMass"."value" -> "stub__common_quantity__quantity": "value [1]" { class: association }
+"aggregate__project_part"."project_part"."mass" -> "aggregate__project_part"."project_part__PartDeclaredMass": "mass [0..1]" { class: composition }
 "aggregate__project_part"."project_part"."sourcing" -> "aggregate__project_part"."project_part__PartSourcing": "sourcing [0..1]" { class: composition }
 "aggregate__project_part"."project_part__PartFurnished"."ranges" -> "aggregate__project_part"."project_part__PartFurnishedRange": "ranges [0..*]" { class: composition }
 "aggregate__project_part"."project_part"."furnished" -> "aggregate__project_part"."project_part__PartFurnished": "furnished [0..1]" { class: composition }
