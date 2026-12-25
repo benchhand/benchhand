@@ -24,8 +24,8 @@ along its approach without meeting the parts in place (design-v8.8 §14 M6.7).
 - **Result of a reach.** The base's world placement, the envelope's world bounds at the engaged pose, the samples it
   took and its intervals: each run of certified travel ``clear``, each uncertified one ``unbounded`` with its
   obstacles, adjacent ones of a status joined, and last the colliding pose. ``fail`` with ``reach.collision`` names the
-  obstacle, ``pass`` needs every interval certified up to ``reach_mm``, and otherwise it is ``unknown`` with
-  ``reach.clearance_unbounded``.
+  obstacle, ``pass`` needs the whole travel certified, one clear interval from 0 to ``reach_mm``, and otherwise it
+  is ``unknown`` with ``reach.clearance_unbounded``.
 - **Coverage.** ``pass`` only when every reach was answered, ``pass`` or ``fail``. A reach left ``unknown``, by the
   budget or by an unbounded interval, makes the coverage ``unknown`` with a reason that counts them (``coverage``), so
   a request whose reaches were never assessed never reads as a pass.
@@ -35,7 +35,8 @@ along its approach without meeting the parts in place (design-v8.8 §14 M6.7).
 
 A request the kernel can't answer is refused before any file is read, never answered in part: an occurrence or reach
 id named twice, a reach that names an occurrence the request doesn't hold, a base outside its unit, an approach of
-length 0, the placement of any occurrence that isn't a rotation and a translation, or an envelope that holds no solid.
+length 0, the placement of any occurrence that isn't a rotation and a translation or whose last row isn't exactly
+0 0 0 1, or an envelope that holds no solid.
 A sourced envelope is read and verified once for each path and sha256, however many reaches share it. Both kernels
 serve it: the collision model only orders the obstacles, and without python-fcl they keep the request's order."""
 
@@ -165,8 +166,9 @@ def _scene(request: KernelToolReachInput, shape_of: Callable[[str], Any]) -> swe
 
 def _admit(request: KernelToolReachInput) -> dict[str, Sequence[float]]:
     """The request's placements by occurrence, once every reach id and occurrence is named once, every reach names
-    only occurrences the request holds, and every placement is a rotation and a translation: checked before any file
-    is read, whichever occurrence a reach moves, excludes or rotates its approach by."""
+    only occurrences the request holds, and every placement is a rotation and a translation with a last row of
+    exactly 0 0 0 1: checked before any file is read, whichever occurrence a reach moves, excludes or rotates its
+    approach by."""
     ids = [each.id for each in request.reaches]
     if len(set(ids)) != len(ids):
         raise ReachError("the reaches name a reach id twice")
@@ -178,6 +180,8 @@ def _admit(request: KernelToolReachInput) -> dict[str, Sequence[float]]:
     for reach in request.reaches:
         _check(reach, placed)
     for name, matrix in placed.items():
+        if list(matrix[12:]) != [0.0, 0.0, 0.0, 1.0]:
+            raise ReachError(f"the placement of {name} has a last row other than exactly 0 0 0 1")
         try:
             placement.rigid(matrix, name)
         except placement.PlacementError as failure:
@@ -269,9 +273,14 @@ def _subject(record: dict[str, Any], found: Tally, exhausted: bool, travel: floa
         }
     if exhausted:
         return {**record, "status": "unknown", "reason": BUDGET_EXCEEDED}
-    if found.gaps or found.certified != travel:
+    if found.gaps or found.certified != travel or not _whole(record["intervals"], travel):
         return {**record, "status": "unknown", "reason": UNBOUNDED}
     return {**record, "status": "pass", "measured": travel}
+
+
+def _whole(intervals: Sequence[Mapping[str, Any]], travel: float) -> bool:
+    """Whether the walk's intervals are the one clear interval from 0 to ``travel`` that a pass carries."""
+    return [(each["from"], each["to"], each["status"]) for each in intervals] == [(0.0, travel, "clear")]
 
 
 @dataclass

@@ -117,7 +117,7 @@ Relationships in diagram 5:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | KernelReachPass | composition via `envelope_mm` | KernelReachPass.envelope_mm | 1 |
-| KernelReachPass | composition via `intervals` | KernelReachClearInterval | 1..256 |
+| KernelReachPass | composition via `intervals` | KernelReachClearInterval | 1 |
 | KernelReachSubject | inheritance (the source is the parent) | KernelReachPass | — |
 | KernelReachFail | composition via `envelope_mm` | KernelReachFail.envelope_mm | 1 |
 | KernelReachFail | composition via `intervals` | KernelReachInterval | 0..256 |
@@ -1007,7 +1007,7 @@ In diagram 5.
 
 In diagram 5.
 
-One reach: `pass` when every interval from the engaged pose to `reach_mm` is certified clear, `fail` with `reach.collision` at a pose where the envelope overlaps an obstacle, `unknown` with `reach.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `unknown` with `reach.budget_exceeded` when the request's budget ran out before the reach was answered. The schema can't hold a pass's intervals against the request, so the host checks that they run from 0 to the reach's `reach_mm` without a gap
+One reach: `pass` when every interval from the engaged pose to `reach_mm` is certified clear, `fail` with `reach.collision` at a pose where the envelope overlaps an obstacle, `unknown` with `reach.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `unknown` with `reach.budget_exceeded` when the request's budget ran out before the reach was answered. The schema can't hold a pass's one interval against the request, so the host checks that it ends at the reach's `reach_mm`, as `measured` does
 
 No fields of its own.
 
@@ -1015,7 +1015,7 @@ No fields of its own.
 
 In diagram 5.
 
-A reach whose every interval is certified clear: a sample at the engaged pose and one at the end at least, and intervals that are all clear
+A reach whose whole travel is certified clear: a sample at the engaged pose and one at the end at least, and one clear interval from 0
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1023,7 +1023,7 @@ A reach whose every interval is certified clear: a sample at the engaged pose an
 | `base_placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
 | `envelope_mm` | `object` | yes | Axis-aligned bounds, in mm |
 | `samples` | `integer` | yes | The poses whose overlap the kernel took, the halved ones included: the engaged pose and the end at least |
-| `intervals` | `KernelReachClearInterval[1..256]` | yes | The travel from the engaged pose to `reach_mm`, nearest first, at most 256 entries, adjacent ones joined: each certified clear |
+| `intervals` | `KernelReachClearInterval[1]` | yes | The travel from the engaged pose to `reach_mm`, joined into one interval: certified clear from 0 to a travel above 0 |
 | `status` | `const pass` | yes |  |
 | `measured` | `number` | yes | The travel certified clear: the whole of `reach_mm` |
 
@@ -1040,11 +1040,11 @@ In diagram 5.
 
 In diagram 5.
 
-A stretch of a passing reach's travel, certified clear of every obstacle: it names none
+The one stretch of a passing reach's travel, from the engaged pose at 0 to a travel above 0, certified clear of every obstacle: it names none
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `from` | `number` | yes |  |
+| `from` | `const 0` | yes |  |
 | `to` | `number` | yes |  |
 | `status` | `const clear` | yes |  |
 | `obstacles` | `KernelInstancePath[0]` | yes |  |

@@ -4314,7 +4314,7 @@ Example:
 
 ### `KernelReachSubject`
 
-One reach: `pass` when every interval from the engaged pose to `reach_mm` is certified clear, `fail` with `reach.collision` at a pose where the envelope overlaps an obstacle, `unknown` with `reach.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `unknown` with `reach.budget_exceeded` when the request's budget ran out before the reach was answered. The schema can't hold a pass's intervals against the request, so the host checks that they run from 0 to the reach's `reach_mm` without a gap
+One reach: `pass` when every interval from the engaged pose to `reach_mm` is certified clear, `fail` with `reach.collision` at a pose where the envelope overlaps an obstacle, `unknown` with `reach.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `unknown` with `reach.budget_exceeded` when the request's budget ran out before the reach was answered. The schema can't hold a pass's one interval against the request, so the host checks that it ends at the reach's `reach_mm`, as `measured` does
 
 Type: [`KernelReachPass`](#kernelreachpass) or [`KernelReachFail`](#kernelreachfail) or [`KernelReachUnbounded`](#kernelreachunbounded) or [`KernelReachBudget`](#kernelreachbudget)
 
@@ -4512,14 +4512,14 @@ Type: one of `"clear"`, `"unbounded"`, `"collision"`
 
 ### `KernelReachClearInterval`
 
-A stretch of a passing reach's travel, certified clear of every obstacle: it names none
+The one stretch of a passing reach's travel, from the engaged pose at 0 to a travel above 0, certified clear of every obstacle: it names none
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `from` | number | yes | `minimum: 0` |
-| `to` | number | yes | `minimum: 0` |
+| `from` | `0` | yes |  |
+| `to` | number | yes | `exclusiveMinimum: 0` |
 | `status` | `"clear"` | yes |  |
 | `obstacles` | array of [`KernelInstancePath`](#kernelinstancepath) | yes | `maxItems: 0` |
 
@@ -4538,7 +4538,7 @@ Example:
 
 ### `KernelReachPass`
 
-A reach whose every interval is certified clear: a sample at the engaged pose and one at the end at least, and intervals that are all clear
+A reach whose whole travel is certified clear: a sample at the engaged pose and one at the end at least, and one clear interval from 0
 
 Type: object
 
@@ -4550,7 +4550,7 @@ Type: object
 | `envelope_mm.min` | array of number | yes | `minItems: 3`, `maxItems: 3` |
 | `envelope_mm.max` | array of number | yes | `minItems: 3`, `maxItems: 3` |
 | `samples` | integer | yes | The poses whose overlap the kernel took, the halved ones included: the engaged pose and the end at least `minimum: 2` |
-| `intervals` | array of [`KernelReachClearInterval`](#kernelreachclearinterval) | yes | The travel from the engaged pose to `reach_mm`, nearest first, at most 256 entries, adjacent ones joined: each certified clear `minItems: 1`, `maxItems: 256` |
+| `intervals` | array of [`KernelReachClearInterval`](#kernelreachclearinterval) | yes | The travel from the engaged pose to `reach_mm`, joined into one interval: certified clear from 0 to a travel above 0 `minItems: 1`, `maxItems: 1` |
 | `status` | `"pass"` | yes |  |
 | `measured` | number | yes | The travel certified clear: the whole of `reach_mm` `exclusiveMinimum: 0` |
 

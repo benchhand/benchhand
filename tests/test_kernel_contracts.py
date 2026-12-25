@@ -1955,12 +1955,25 @@ def _reach_pass_mutations() -> dict[str, dict[str, Any]]:
         "a clear interval with an omitted obstacle": changed(
             lambda _, subject: subject["intervals"][0].update(obstacles_omitted=1)
         ),
+        "a clear interval of zero travel": changed(lambda _, subject: subject["intervals"][0].update(to=0.0)),
+        "a clear interval that starts past 0": changed(
+            lambda _, subject: subject["intervals"][0].update(**{"from": 10.0})
+        ),
+        "two clear intervals": changed(
+            lambda _, subject: subject.update(
+                intervals=[
+                    {"from": 0.0, "to": 25.0, "status": "clear", "obstacles": []},
+                    {"from": 25.0, "to": 50.0, "status": "clear", "obstacles": []},
+                ]
+            )
+        ),
     }
 
 
 def test_a_tool_reach_pass_without_its_evidence_is_refused() -> None:
-    """A pass needs a reach, two samples at least, positive travel and intervals that are all clear of every
-    obstacle: each mutation of the example that lacks one is refused, and the example itself is accepted."""
+    """A pass needs a reach, two samples at least, positive travel and exactly one interval, clear of every obstacle
+    from 0 to a travel above 0: each mutation of the example that lacks one is refused, and the example itself is
+    accepted."""
     cases = _reach_pass_mutations()
     assert {name: bool(violations(_def("KernelInspectOutput"), each)) for name, each in cases.items()} == {
         name: name != "the example" for name in cases

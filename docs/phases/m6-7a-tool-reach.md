@@ -15,7 +15,7 @@ Bead bhn-bn3w.9.20 (design-v8.8 §14, M6.7). It closes bhn-3g4c and bhn-n02r8 in
   - A `KernelReach` names the operated `base`, the `unit` that moves with it, the occurrences `in_place` at the step's state, the `receiving` occurrence whose frame `approach` is in, `reach_mm` and the `envelope`. The envelope is a part number of the geometry (`envelope_part`) or a sourced STEP file with its sha256 (`envelope`).
   - `KernelToolReachOutput` has one subject per reach in the request's order, the obstacle sets built, the samples taken and the budget in force.
   - A subject holds the base's world placement, the envelope's world bounds at the engaged pose, its samples and its intervals, each `clear`, `unbounded` or `collision`. It is `pass`, `fail` with `reach.collision`, or `unknown` with `reach.clearance_unbounded` or `reach.budget_exceeded`.
-  - The schema holds a pass to its evidence: at least one reach, two samples at least, positive `measured` travel, and one interval at least, each `clear` and naming no obstacle. It can't hold the intervals against the request, so the host checks that a pass's intervals run from 0 to its `reach_mm`.
+  - The schema holds a pass to its evidence: at least one reach, two samples at least, positive `measured` travel, and exactly one interval, `clear` from 0 to a travel above 0 and naming no obstacle. It can't hold that interval against the request, so the host checks that it ends at the reach's `reach_mm`.
   - The hook's coverage is `pass` only when every subject is `pass` or `fail`. A subject left `unknown` makes it `unknown`, with a reason that counts them.
   - The intervals of a request list at most 1 MiB of obstacle paths. An interval past that counts the rest in `obstacles_omitted`. A subject lists no more intervals than its samples, besides its collision, so the budget bounds them too.
 - **The frame** (`contracts/project/assembly.tsp`, 0.3.1): the descriptions of a `tool_access` entry now state the frames. `approach` is in the receiving part's frame, the step's `into`. `reach` is how far the envelope backs out. `envelope` and `envelope_part` are in the operated part's frame at the engaged pose: the step's `part`, or a unit's base, the part its bench step names. Only descriptions change.
@@ -27,7 +27,7 @@ Bead bhn-bn3w.9.20 (design-v8.8 §14, M6.7). It closes bhn-3g4c and bhn-n02r8 in
   - The walk is `sweep.Side`'s, M3.11's exact clearance bound and halving, on a prismatic motion of 1 mm per mm. Each sample is charged to the budget.
   - `sweep.py` gains two small seams: `Run.fcl`, so the reaches share one collision model, and `Side.walk(found)`, so a walk the budget stops keeps what it found.
   - Both kernels serve it: python-fcl only orders the obstacles.
-- **Refusals** (`kernel.query_invalid`, never an answer in part): a reach id or occurrence named twice, an occurrence the request doesn't hold, a base outside its unit, an approach of length 0, a placement that isn't rigid, an envelope with no solid, and an envelope part with no geometry. Every occurrence's placement is checked before any file is read, including a unit member that is never placed.
+- **Refusals** (`kernel.query_invalid`, never an answer in part): a reach id or occurrence named twice, an occurrence the request doesn't hold, a base outside its unit, an approach of length 0, a placement that isn't rigid or whose last row isn't exactly 0 0 0 1, an envelope with no solid, and an envelope part with no geometry. Every occurrence's placement is checked before any file is read, including a unit member that is never placed.
 
 ## Departures and known gaps
 
@@ -39,7 +39,7 @@ Bead bhn-bn3w.9.20 (design-v8.8 §14, M6.7). It closes bhn-3g4c and bhn-n02r8 in
 
 ## Verification
 
-`task kernel-test -- build123d|cadquery providers/kernel/tests/kernel/test_tool_reach.py`: 23 passed in each kernel, through the real provider. The first 15 are 15 failures or errors on origin/main. Of the 8 added in the review's fix round, 7 fail on that round's first head (a891cc81), and the case of a second path with the same sha256 and the sliver case guard behaviour it already had. `test_joint_sweep.py` and `test_inspect.py` still pass with the `sweep.py` seams.
+`task kernel-test -- build123d|cadquery providers/kernel/tests/kernel/test_tool_reach.py`: 24 passed in each kernel, through the real provider. The first 15 are 15 failures or errors on origin/main. The first fix round added 8 kernel cases: 6 fail on that round's first head (a891cc81), and the case of a second path with the same sha256 and the sliver case guard behaviour it already had. That round also strengthened the bench-unit case, which fails there too. The second fix round added 1 kernel case, the receiving placement whose last row isn't exactly 0 0 0 1, which fails on its first head (1b3d490d). The contract regressions are separate: `tests/test_kernel_contracts.py` has 12 mutations of the 50 mm pass for the Python and Ajv validators, and the 3 that the second round added (a clear interval of zero travel, one that starts past 0, and two clear intervals) are accepted on 1b3d490d. `test_joint_sweep.py` and `test_inspect.py` still pass with the `sweep.py` seams.
 
 | Case | Result |
 |---|---|
@@ -55,4 +55,5 @@ Bead bhn-bn3w.9.20 (design-v8.8 §14, M6.7). It closes bhn-3g4c and bhn-n02r8 in
 | approach 0 0 -1e-12 | the same pass as 0 0 -1 |
 | six reaches, one sourced envelope | the file read once |
 | the cap's placement sheared | `kernel.query_invalid` naming `cap` |
+| the cap receiving, its last row 0 0 5e-7 1 | `kernel.query_invalid` naming `cap`, no `values`; with the exact row, `pass` |
 | a 0.001 mm envelope past a 0.001 mm obstacle between samples | `unknown`, `reach.clearance_unbounded` |

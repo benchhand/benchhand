@@ -769,7 +769,7 @@ model KernelToolReachOutput {
   };
 }
 
-/** One reach: `pass` when every interval from the engaged pose to `reach_mm` is certified clear, `fail` with `reach.collision` at a pose where the envelope overlaps an obstacle, `unknown` with `reach.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `unknown` with `reach.budget_exceeded` when the request's budget ran out before the reach was answered. The schema can't hold a pass's intervals against the request, so the host checks that they run from 0 to the reach's `reach_mm` without a gap */
+/** One reach: `pass` when every interval from the engaged pose to `reach_mm` is certified clear, `fail` with `reach.collision` at a pose where the envelope overlaps an obstacle, `unknown` with `reach.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `unknown` with `reach.budget_exceeded` when the request's budget ran out before the reach was answered. The schema can't hold a pass's one interval against the request, so the host checks that it ends at the reach's `reach_mm`, as `measured` does */
 @oneOf
 union KernelReachSubject {
   KernelReachPass,
@@ -830,12 +830,11 @@ union KernelReachIntervalStatus {
   "collision",
 }
 
-/** A stretch of a passing reach's travel, certified clear of every obstacle: it names none */
+/** The one stretch of a passing reach's travel, from the engaged pose at 0 to a travel above 0, certified clear of every obstacle: it names none */
 model KernelReachClearInterval {
-  @minValue(0)
-  from: float64;
+  from: 0;
 
-  @minValue(0)
+  @minValueExclusive(0)
   to: float64;
 
   status: "clear";
@@ -844,7 +843,7 @@ model KernelReachClearInterval {
   obstacles: KernelInstancePath[];
 }
 
-/** A reach whose every interval is certified clear: a sample at the engaged pose and one at the end at least, and intervals that are all clear */
+/** A reach whose whole travel is certified clear: a sample at the engaged pose and one at the end at least, and one clear interval from 0 */
 model KernelReachPass {
   ...KernelReachRun;
 
@@ -852,9 +851,9 @@ model KernelReachPass {
   @minValue(2)
   samples: integer;
 
-  /** The travel from the engaged pose to `reach_mm`, nearest first, at most 256 entries, adjacent ones joined: each certified clear */
+  /** The travel from the engaged pose to `reach_mm`, joined into one interval: certified clear from 0 to a travel above 0 */
   @minItems(1)
-  @maxItems(256)
+  @maxItems(1)
   intervals: KernelReachClearInterval[];
 
   status: "pass";

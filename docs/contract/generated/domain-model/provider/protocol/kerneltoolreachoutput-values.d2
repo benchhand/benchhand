@@ -26,7 +26,7 @@ direction: right
     "base_placement": "number[16]" { constraint: "req" }
     "envelope_mm": "object" { constraint: "req" }
     "samples": "integer" { constraint: "req" }
-    "intervals": "KernelReachClearInterval[1..256]" { constraint: "req" }
+    "intervals": "KernelReachClearInterval[1]" { constraint: "req" }
     "status": "const pass" { constraint: "req" }
     "measured": "number" { constraint: "req" }
   }
@@ -41,7 +41,7 @@ direction: right
     class: owned
     label: "KernelReachClearInterval  «type»"
     shape: sql_table
-    "from": "number" { constraint: "req" }
+    "from": "const 0" { constraint: "req" }
     "to": "number" { constraint: "req" }
     "status": "const clear" { constraint: "req" }
     "obstacles": "KernelInstancePath[0]" { constraint: "req" }
@@ -125,7 +125,7 @@ direction: right
 "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachUnbounded" -> "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachSubject": { class: inheritance }
 "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachBudget" -> "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachSubject": { class: inheritance }
 "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachPass"."envelope_mm" -> "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachPass__envelope_mm": "envelope_mm [1]" { class: composition }
-"aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachPass"."intervals" -> "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachClearInterval": "intervals [1..256]" { class: composition }
+"aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachPass"."intervals" -> "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachClearInterval": "intervals [1]" { class: composition }
 "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachFail"."envelope_mm" -> "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachFail__envelope_mm": "envelope_mm [1]" { class: composition }
 "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachFail"."intervals" -> "stub__provider_protocol__KernelReachInterval": "intervals [0..256]" { class: composition }
 "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachFail"."collision" -> "aggregate__provider_protocol__KernelToolReachOutput__values"."provider_protocol__KernelReachFail__collision": "collision [1]" { class: composition }

@@ -1591,15 +1591,15 @@ class KernelReachIntervalStatus(Enum):
 
 class KernelReachClearInterval(ContractModel):
     """
-    A stretch of a passing reach's travel, certified clear of every obstacle: it names none
+    The one stretch of a passing reach's travel, from the engaged pose at 0 to a travel above 0, certified clear of every obstacle: it names none
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    from_: Annotated[float, Field(alias="from", ge=0.0)]
-    to: Annotated[float, Field(ge=0.0)]
+    from_: Annotated[Literal[0], Field(alias="from")]
+    to: Annotated[float, Field(gt=0.0)]
     status: Literal["clear"]
     obstacles: Annotated[
         list[
@@ -1616,7 +1616,7 @@ class KernelReachClearInterval(ContractModel):
 
 class KernelReachPass(ContractModel):
     """
-    A reach whose every interval is certified clear: a sample at the engaged pose and one at the end at least, and intervals that are all clear
+    A reach whose whole travel is certified clear: a sample at the engaged pose and one at the end at least, and one clear interval from 0
     """
 
     model_config = ConfigDict(
@@ -1639,9 +1639,9 @@ class KernelReachPass(ContractModel):
     """
     The poses whose overlap the kernel took, the halved ones included: the engaged pose and the end at least
     """
-    intervals: Annotated[list[KernelReachClearInterval], Field(max_length=256, min_length=1)]
+    intervals: Annotated[list[KernelReachClearInterval], Field(max_length=1, min_length=1)]
     """
-    The travel from the engaged pose to `reach_mm`, nearest first, at most 256 entries, adjacent ones joined: each certified clear
+    The travel from the engaged pose to `reach_mm`, joined into one interval: certified clear from 0 to a travel above 0
     """
     status: Literal["pass"]
     measured: Annotated[float, Field(gt=0.0)]

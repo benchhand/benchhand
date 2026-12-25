@@ -21,6 +21,7 @@ the unit's base, and its envelope reaches into the cap, which moves with the bod
 
 from __future__ import annotations
 
+import copy
 import math
 from pathlib import Path
 from typing import Any
@@ -375,6 +376,30 @@ def test_a_non_rigid_placement_of_a_unit_member_is_refused(tmp_path: Path) -> No
         "message": "the placement of cap isn't a rotation: it scales or shears",
     }
     assert "values" not in output
+
+
+def test_a_receiving_placement_whose_last_row_is_not_exactly_0_0_0_1_is_refused(tmp_path: Path) -> None:
+    """The cap, a unit member and so never placed as an obstacle, is the receiving frame: a last row of
+    0 0 5e-7 1 is within the rotation's tolerance but isn't a rigid placement, so the request is refused before any
+    file is read and never passes. With the exact row the same request passes."""
+    world = World(tmp_path)
+    request = bench_unit(world, ["body", "cap"])
+    request["reaches"][0]["receiving"] = "cap"
+    projective = list(UNIT_AT)
+    projective[14] = 5e-7
+    refused = copy.deepcopy(request)
+    refused["occurrences"][2]["placement"] = projective
+
+    result = world.inspect(refused).result
+    [passed] = world.values(request)["reaches"]
+
+    assert result["output"]["invalid"] == {
+        "code": "kernel.query_invalid",
+        "message": "the placement of cap has a last row other than exactly 0 0 0 1",
+    }
+    assert "values" not in result["output"]
+    assert result["coverage"]["status"] != "pass"
+    assert (passed["status"], passed["measured"]) == ("pass", 20.0)
 
 
 def test_a_sliver_of_an_envelope_that_would_cross_a_sliver_between_samples_is_never_a_pass(
