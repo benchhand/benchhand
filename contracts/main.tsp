@@ -41,6 +41,7 @@
 //
 // The imports below are generated: everything from the first import line down is rewritten.
 
+import "./analysis/main.tsp";
 import "./cel/main.tsp";
 import "./common/main.tsp";
 import "./config/main.tsp";

@@ -36,7 +36,7 @@ from benchhand_contracts.models.solver.topopt_schema import TopoptRecord
 
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.providers import ProviderFailure, ProviderHost
+from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderUse
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome, PendingCall
 from benchhand_core.providers.findings import failure_finding
@@ -84,12 +84,15 @@ class TopoptOutcome:
 
 class _Hooks:
     """The hooks of the solver providers, each as one lease and one request, over the job's ``report``, waited for
-    until the reply, or until ``cancelled`` is true, which cancels the request."""
+    until the reply, or until ``cancelled`` is true, which cancels the request. The host holds the uses of every hook
+    the run called under the report's call, the mesh provider's beside the density provider's, so the stamp names
+    both."""
 
     def __init__(self, host: ProviderHost, report: ToolReport, cancelled: Callable[[], bool]) -> None:
         self._host = host
         self._report = report
         self._cancelled = cancelled
+        self._uses: dict[str, ProviderUse] = {}
 
     def call(self, provider: str, hook: str, out_dir: Path, body: Mapping[str, Any]) -> HookOutcome:
         """``solver/<hook>`` on ``provider`` writing below ``out_dir``. Raises :class:`Stopped` when the call failed."""
@@ -108,7 +111,8 @@ class _Hooks:
             }
             pending = lease.call(f"solver/{hook}", params)
             outcome = self._wait(pending)
-        self._host.record_uses(self._report.context.call_id, pending.uses)
+        self._uses.update((use.name, use) for use in pending.uses)
+        self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
         for use in pending.uses:
             self._report.provider(use.name)
         if outcome.failure is not None:

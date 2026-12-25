@@ -160,7 +160,9 @@ class Run:
         return run_topopt(self.host, call_report(self.host), self.request(**fields), self.work)
 
 
-def _host(root: Path, mode: str, project: Path) -> ProviderHost:
+def solver_host(root: Path, mode: str, project: Path) -> ProviderHost:
+    """A provider host over the project folder ``project`` with the two fixture solver providers in ``mode``, set up
+    in ``root``, where they log their calls to ``providers.log``."""
     user = root / "user"
     log = root / "providers.log"
     for name, hook in (("solver-calculix", "mesh"), ("topopt-scikit", "density")):
@@ -194,7 +196,7 @@ def make(tmp_path: Path, built: Built) -> Iterator[Any]:
     def start(mode: str = "ok", name: str = "run") -> Run:
         root = tmp_path / name
         root.mkdir()
-        host = _host(root, mode, built.world.folder)
+        host = solver_host(root, mode, built.world.folder)
         hosts.append(host)
         return Run(host, root, built)
 
@@ -391,7 +393,7 @@ def test_a_build_whose_step_changed_after_its_receipt_stops_before_solver_mesh(
     (done.job.folder / "step" / f"{PART}.step").write_bytes(b"ISO-10303-21; another solid\n")
     root = tmp_path / "host"
     root.mkdir()
-    host = _host(root, "ok", found.folder)
+    host = solver_host(root, "ok", found.folder)
     try:
         run = Run(host, root, built)
         outcome = run.run(source=BuildSource(done.job_id, str(version.version_commit), PART))

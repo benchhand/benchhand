@@ -20,6 +20,7 @@ from typing import Final
 
 from benchhand_core.middleware.build import BodyFactory
 from benchhand_core.tools.wiring import (
+    analysis,
     config,
     contracts,
     env,
@@ -44,6 +45,7 @@ from benchhand_core.tools.wiring import (
 from benchhand_core.tools.wiring.shared import built_factory
 
 _AREAS: Final = (
+    analysis,
     config,
     contracts,
     env,

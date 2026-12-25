@@ -104,6 +104,10 @@ Use it only to record the user's own answer to a proposed decision: who answered
 
 Use it to build a saved version: pass the `version`. The build runs as a job, so follow it with `jobs.status` until it ends, then read its checks with `jobs.result`.
 
+## analysis.topopt
+
+Use it to get a shape suggestion for a made part that has load cases: pass the `version`, the `build_job` of its build and the `part`. The run's load cases and material come from that saved version. It runs as a job, so follow it with `jobs.status`, then read the field's path, its record and the next action with `jobs.result`. The field is a suggestion, never a check: model the part by hand from it in its `model.py`, keeping the held and loaded features, save a version and build it with `model.build`, whose `fea.strength` and `fea.stiffness` judge the part. Never cite the field as evidence, and never put `topopt` in a requirement's `verified_by`.
+
 ## env.doctor
 
 Use it before the first build, and when a tool fails for a reason that looks like the environment. It reports what is missing.

@@ -98,6 +98,9 @@ STUB_BEADS = {
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
 BUILT_SEED_RESULTS = {
+    # The seeded project is the prototype's layout (C-33), so the topology run stops at the inspection, before it
+    # starts a job. Its own cases run on a built v8 project in packages/benchhand-core/tests/topopt/test_tool.py.
+    "analysis.topopt": ("error", ["project.old_layout"]),
     "env.doctor": ("ok", []),
     # The debug entry runs no job service, so each jobs tool says so; their own cases are tests/api/test_build_tools.py
     # and test_jobs_tools_restart.py.

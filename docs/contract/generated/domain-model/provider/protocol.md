@@ -397,6 +397,7 @@ Relationships in diagram 21:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
 | KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
 | KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
@@ -404,7 +405,6 @@ Relationships in diagram 21:
 | SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..128 |
 | SolverMeshOutput | composition via `quality` | SolverMeshQuality | 0..1 |
 | SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
-| SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
 | SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
 | DynamicsHoldInput | composition via `joints` | DynamicsJoint | 1..5000 |
 | DynamicsHoldInput | composition via `payloads` | DynamicsPayload | 0..64 |
@@ -2207,6 +2207,17 @@ In diagram 21.
 | `mass_g` | `number` | no | Absent when the part has no density |
 | `centre_mm` | `number[3]` | yes |  |
 
+### `SolverMeshQuality`
+
+In diagram 21.
+
+The shape quality of a mesh's volume elements, by the mean ratio of each element's four corner nodes: 12 (3 V)^(2/3) over the sum of the squares of its six edges. It is 1 for a regular tetrahedron and falls toward 0 as the element flattens.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `worst` | `number` | yes | The lowest mean ratio of any volume element |
+| `mean` | `number` | yes | The mean of the elements' mean ratios |
+
 ### `SolverMeshOutput`
 
 In diagram 21.
@@ -2234,36 +2245,6 @@ How many nodes and volume elements one group holds
 | `nodes` | `integer` | yes |  |
 | `elements` | `integer` | yes |  |
 
-### `SolverMeshQuality`
-
-In diagram 21.
-
-The shape quality of a mesh's volume elements, by the mean ratio of each element's four corner nodes: 12 (3 V)^(2/3) over the sum of the squares of its six edges. It is 1 for a regular tetrahedron and falls toward 0 as the element flattens.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `worst` | `number` | yes | The lowest mean ratio of any volume element |
-| `mean` | `number` | yes | The mean of the elements' mean ratios |
-
-### `SolverDensityInput`
-
-In diagram 21.
-
-What a `solver/density` request carries in `input`: the core's own verified copy of a mesh and its group map, the material, one or more load cases in terms of the map's groups, and the run's targets. The provider returns a density field and never a solid or a check result. The host checks `input` against this definition before it sends the request, and refuses a `field` that isn't a plain path beneath the request's `outDir`.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `mesh` | `AbsPath` | yes | The core's copy of the mesh |
-| `meshSha256` | `Sha256` | yes | The digest of that copy, which the group map's `meshSha256` must equal |
-| `groupMap` | `AbsPath` | yes | The core's copy of the group map |
-| `material` | `SolverElasticMaterial` | yes |  |
-| `cases` | `SolverDensityCase[1..16]` | yes | The load cases to optimise for. More than the provider supports is `topopt.cases_unsupported` |
-| `keep` | `SolverGroupId[0..64]` | yes | The groups whose elements stay solid at density 1 |
-| `volumeFraction` | `number` | yes | The share of the design space's volume the field may keep, above 0 and up to 1 |
-| `filterRadiusMm` | `number` | yes | The density filter's radius in mm |
-| `maxIterations` | `integer` | yes | The iteration limit, at most 200 |
-| `field` | `AbsPath` | yes | Where the provider writes the density field, a VTU file with one value per element, under `outDir`. Its artifact role is `density-field` |
-
 ### `SolverDensityCase`
 
 In diagram 21.
@@ -2286,6 +2267,25 @@ A total force on one group of nodes, spread evenly over them
 |---|---|---|---|
 | `group` | `SolverGroupId` | yes |  |
 | `forceN` | `SolverVec3` | yes |  |
+
+### `SolverDensityInput`
+
+In diagram 21.
+
+What a `solver/density` request carries in `input`: the core's own verified copy of a mesh and its group map, the material, one or more load cases in terms of the map's groups, and the run's targets. The provider returns a density field and never a solid or a check result. The host checks `input` against this definition before it sends the request, and refuses a `field` that isn't a plain path beneath the request's `outDir`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `mesh` | `AbsPath` | yes | The core's copy of the mesh |
+| `meshSha256` | `Sha256` | yes | The digest of that copy, which the group map's `meshSha256` must equal |
+| `groupMap` | `AbsPath` | yes | The core's copy of the group map |
+| `material` | `SolverElasticMaterial` | yes |  |
+| `cases` | `SolverDensityCase[1..16]` | yes | The load cases to optimise for. More than the provider supports is `topopt.cases_unsupported` |
+| `keep` | `SolverGroupId[0..64]` | yes | The groups whose elements stay solid at density 1 |
+| `volumeFraction` | `number` | yes | The share of the design space's volume the field may keep, above 0 and up to 1 |
+| `filterRadiusMm` | `number` | yes | The density filter's radius in mm |
+| `maxIterations` | `integer` | yes | The iteration limit, at most 200 |
+| `field` | `AbsPath` | yes | Where the provider writes the density field, a VTU file with one value per element, under `outDir`. Its artifact role is `density-field` |
 
 ### `DynamicsHoldInput`
 
