@@ -154,7 +154,7 @@ timeout = 120
 # through a gate tool) run only on their own: `pytest -m gate_run`. So do the M1 and M2 gates' owner scenarios, which
 # need the owner's private record: `pytest -m m1_gate` and `-m m2_gate`, from the full release gate. The verapdf
 # checks need a downloaded veraPDF and run only in the release-candidate workflow: `task verapdf`.
-addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not verapdf'"
+addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not verapdf'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`, or `task test-wheel`, which runs it with `-n 4 --dist loadgroup`",
   "hold_cost: the M2.8 measurement (design-v8.7 §14): 20 saves of lamp-fdm from installed wheels, each HEAD.lock hold logged, its median and maximum printed; also marked `wheel`; the macos workflow runs `pytest -s -m hold_cost`",
@@ -166,6 +166,7 @@ markers = [
   "rc6: the acceptance of release candidate 6 (docs/release/candidates.md); the release gate runs `pytest -m rc6`",
   "m2_gate: the M2 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m2_gate`",
   "m1_gate: the M1 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m1_gate`",
+  "doctor_sandbox: the packaged CLI's doctor in a sandbox that writes nothing and has no network (spec 009, R13); the release gate runs `pytest -m doctor_sandbox -n 0 -rA`. Linux needs unshare with unprivileged user namespaces and strace 5.15+, else it exits 77, which the gate reports incomplete",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
   "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `task test-fuzz-matrix` leaves it out",
