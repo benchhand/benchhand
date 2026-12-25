@@ -39,8 +39,15 @@ on the wire.
 - **Protocol errors.** A line whose envelope isn't JSON gets ``-32700``; then a ``tools/call`` whose ``name`` isn't
   a string gets ``-32602``; JSON that isn't a JSON-RPC message gets ``-32600`` (FR-057). The reader hands each such
   refusal to a writer of its own and reads on, never waiting for its write, so a stdout nobody reads can't keep it
-  from reading end of input and starting shutdown. At most ``PENDING_REFUSALS`` wait to be written; past that the
-  reader drops the refusal rather than stop reading or hold more, and says so once on stderr.
+  from reading end of input and starting shutdown.
+- **The initialize reply.** The SDK answers ``initialize`` in its read loop, which takes no message from the reader
+  until that reply is sent, so its reply goes to the same writer, handed off unwaited, never to the write side's
+  queue behind a write that holds (bead bhn-7uz9n). It ends its request once that writer takes it to write.
+- **The bound.** At most ``PENDING_REFUSALS`` refusals wait to be written, and apart from them at most
+  ``PENDING_HANDSHAKES`` initialize replies, so a backlog of refusals never takes the slot of the reply a client
+  waits for to finish its handshake (PR #1254 review r1, P1). Past its bound a reply is dropped rather than waited for
+  or held, and the first drop of the connection says so on stderr, from a thread of its own that nothing waits for,
+  so a stderr nobody reads can't keep the reader from end of input either.
 
 FR-016's re-serialised bytes apply only where a transport keeps none: none over stdio."""
 
@@ -49,14 +56,15 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from types import TracebackType
 from typing import BinaryIO, TextIO
 
 import anyio
 import anyio.to_thread
-from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from mcp.server.stdio import _claim_fd, _open_stdin_diversion, _open_stdout_diversion, _UnownedTextWrapper
 from mcp.shared._context_streams import create_context_streams
 from mcp.shared._stream_protocols import ReadStream, WriteStream
@@ -80,11 +88,15 @@ from pydantic import ValidationError
 REQUEST_PREFIX_BYTES = 64 * 1024
 """How much of an over-bound line the reader keeps, to find its ``id`` (FR-038)."""
 TOOLS_CALL = "tools/call"
+INITIALIZE = "initialize"
+"""The one request the SDK answers in its read loop (``inline_methods``)."""
 CANCELLED = "notifications/cancelled"
 REQUEST_TOO_LARGE = "server.request_too_large"
 """The ``data.code`` of the refusal of a request over the bound (FR-038)."""
 PENDING_REFUSALS = 16
-"""How many protocol-error refusals wait at most to be written, the reader reading on meanwhile."""
+"""How many protocol-error refusals wait at most to be written, the reading going on meanwhile."""
+PENDING_HANDSHAKES = 1
+"""How many initialize replies wait at most to be written, in slots of their own that no refusal takes."""
 PLACEHOLDER = b"{}"
 """What the SDK sees as a ``tools/call``'s ``arguments``, and the slice of a call that sent none (FR-015)."""
 
@@ -104,10 +116,12 @@ class KeptRequest:
     It reaches the call handler as the SDK's ``request_context``. The bytes are handed over once, or freed when the
     request ends. Used on the event loop's thread only."""
 
-    __slots__ = ("_arguments", "_hook", "_settled", "request_id")
+    __slots__ = ("_arguments", "_hook", "_settled", "inline", "request_id")
 
-    def __init__(self, request_id: RequestId, arguments: bytes | None) -> None:
+    def __init__(self, request_id: RequestId, arguments: bytes | None, *, inline: bool = False) -> None:
         self.request_id = request_id
+        self.inline = inline
+        """Whether the SDK answers the request in its read loop: an ``initialize``."""
         self._arguments = arguments
         self._hook: Callable[[], None] | None = None
         self._settled = False
@@ -159,6 +173,11 @@ class InFlightRequests:
             return False
         self._requests[key] = request
         return True
+
+    def inline(self, request_id: RequestId) -> bool:
+        """Whether ``request_id`` is in flight as a request the SDK answers in its read loop."""
+        request = self._requests.get(coerce_request_id(request_id))
+        return request is not None and request.inline
 
     def end(self, request: KeptRequest) -> None:
         """``request`` ended unanswered: settle it, and free its id unless a later request holds that id."""
@@ -476,22 +495,131 @@ class _Wire:
             await self._stdout.flush()
 
 
+class _Handoff:
+    """The replies the read loops never wait for, protocol-error refusals and initialize replies: each waits here for
+    a writer of its own, at most ``PENDING_REFUSALS`` refusals and ``PENDING_HANDSHAKES`` initialize replies, or is
+    dropped, the first drop of the connection saying so on stderr."""
+
+    def __init__(self, in_flight: InFlightRequests, diagnostics: TextIO) -> None:
+        self._send, self._receive = anyio.create_memory_object_stream[tuple[SessionMessage, bool]](
+            PENDING_REFUSALS + PENDING_HANDSHAKES
+        )
+        self._waiting = {False: 0, True: 0}
+        """How many replies wait, refusals under False and initialize replies under True."""
+        self._in_flight = in_flight
+        self._diagnostics = diagnostics
+        self._dropped = False
+
+    def hand(self, item: SessionMessage, *, answers: bool, what: str) -> None:
+        """Hand ``item`` to the writer without waiting. When it ``answers`` an admitted request, an initialize, it
+        waits in a slot of its own, and that request ends once the writer takes it, or now, unanswered, when it is
+        dropped."""
+        if self._waiting[answers] < (PENDING_HANDSHAKES if answers else PENDING_REFUSALS):
+            try:
+                self._send.send_nowait((item, answers))
+            except (anyio.WouldBlock, anyio.ClosedResourceError, anyio.BrokenResourceError):
+                pass
+            else:
+                self._waiting[answers] += 1
+                return
+        if answers:
+            self._answered(item)
+        if not self._dropped:
+            self._dropped = True
+            _say(self._diagnostics, f"benchhand: dropped {what}: stdout isn't being read")
+
+    def _answered(self, item: SessionMessage) -> None:
+        request = self._in_flight.answered(_response_id(item))
+        if request is not None:
+            request.settle()
+
+    def close(self) -> None:
+        """No more replies: the writer writes those waiting, then ends."""
+        self._send.close()
+
+    async def write(self, wire: _Wire) -> None:
+        """Write each reply handed over. A refusal answers no request the server admitted, so it ends none; an
+        initialize reply ends its request before it is written and settles it once it is on the wire."""
+        async with self._receive:
+            async for item, answers in self._receive:
+                self._waiting[answers] -= 1
+                answered = self._in_flight.answered(_response_id(item)) if answers else None
+                try:
+                    await wire.send(item)
+                finally:
+                    if answered is not None:
+                        answered.settle()
+
+
+def _say(diagnostics: TextIO, line: str) -> None:
+    """Write ``line`` to ``diagnostics`` from a thread of its own, never joined or awaited, so a full stderr holds
+    only that thread. A daemon: it never holds the process's exit."""
+
+    def write() -> None:
+        with suppress(OSError, ValueError):  # a stderr closed or gone loses only the line
+            print(line, file=diagnostics, flush=True)
+
+    threading.Thread(target=write, name="benchhand-diagnostic", daemon=True).start()
+
+
+def _response_id(item: SessionMessage) -> RequestId:
+    message = item.message
+    assert isinstance(message, JSONRPCResponse | JSONRPCError) and message.id is not None
+    return message.id
+
+
+class _Outgoing:
+    """The write stream the SDK sends on: an initialize reply goes to the ``_Handoff``, unwaited, since the SDK's read
+    loop waits for its send; every other message to the write side's queue."""
+
+    def __init__(
+        self, queue: WriteStream[SessionMessage], handoff: _Handoff, in_flight: InFlightRequests
+    ) -> None:
+        self._queue = queue
+        self._handoff = handoff
+        self._in_flight = in_flight
+
+    async def send(self, item: SessionMessage, /) -> None:
+        message = item.message
+        if (
+            isinstance(message, JSONRPCResponse | JSONRPCError)
+            and message.id is not None
+            and self._in_flight.inline(message.id)
+        ):
+            self._handoff.hand(item, answers=True, what="an initialize reply")
+        else:
+            await self._queue.send(item)
+
+    async def aclose(self) -> None:
+        await self._queue.aclose()
+
+    async def __aenter__(self) -> _Outgoing:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
+
 class _Reader:
     """Reads ``source`` one bounded line at a time and hands each message to ``incoming``, and each refusal of a line
-    to ``refusals``, without waiting for its write."""
+    to ``handoff``, without waiting for its write."""
 
     def __init__(
         self,
         source: BinaryIO,
         max_request_bytes: int,
-        refusals: MemoryObjectSendStream[SessionMessage],
+        handoff: _Handoff,
         in_flight: InFlightRequests,
         diagnostics: TextIO,
     ) -> None:
         self._source = source
         self._bound = max_request_bytes
-        self._refusals = refusals
-        self._dropped = False
+        self._handoff = handoff
         self._in_flight = in_flight
         self._diagnostics = diagnostics
 
@@ -520,7 +648,7 @@ class _Reader:
         return True
 
     async def run(self, incoming: WriteStream[SessionMessage | Exception]) -> None:
-        async with incoming, self._refusals:
+        async with incoming:
             while (
                 read := await anyio.to_thread.run_sync(self._read_line, abandon_on_cancel=True)
             ) is not None:
@@ -532,24 +660,10 @@ class _Reader:
                 if isinstance(message, SessionMessage):
                     await incoming.send(message)
                 elif message is not None:
-                    self._refuse(message)
+                    self._handoff.hand(SessionMessage(message), answers=False, what="a protocol-error reply")
                 del message
                 if ended:
                     return
-
-    def _refuse(self, refusal: JSONRPCError) -> None:
-        """Hand ``refusal`` to its writer, or drop it when ``PENDING_REFUSALS`` wait already: the first drop of the
-        connection writes one stderr line."""
-        try:
-            self._refusals.send_nowait(SessionMessage(refusal))
-        except anyio.WouldBlock:
-            if not self._dropped:
-                self._dropped = True
-                print(
-                    f"benchhand: dropped a protocol-error reply: {PENDING_REFUSALS} wait for stdout to be read",
-                    file=self._diagnostics,
-                    flush=True,
-                )
 
     def _over_bound(self, prefix: bytes) -> JSONRPCError | None:
         """The refusal of an over-bound line, when its prefix shows its id."""
@@ -596,7 +710,7 @@ class _Reader:
             return _error(message.id, INVALID_REQUEST, "Invalid request")  # the scan and the parser disagree
         if message.params is not None and arguments is not None:
             message.params["arguments"] = {}
-        request = KeptRequest(message.id, arguments)
+        request = KeptRequest(message.id, arguments, inline=message.method == INITIALIZE)
         if not self._in_flight.admit(request):
             return _error(message.id, INVALID_REQUEST, "Invalid request: the id is already in flight")
         metadata = ServerMessageMetadata(
@@ -627,13 +741,6 @@ async def _relay(outgoing: ReadStream[SessionMessage], wire: _Wire, in_flight: I
                     answered.settle()
 
 
-async def _write_refusals(refusals: MemoryObjectReceiveStream[SessionMessage], wire: _Wire) -> None:
-    """Write each refusal the reader handed over. A refusal answers no request the server admitted, so it ends none."""
-    async with refusals:
-        async for item in refusals:
-            await wire.send(item)
-
-
 @asynccontextmanager
 async def bounded_stdio_server(
     max_request_bytes: int,
@@ -660,10 +767,11 @@ async def bounded_stdio_server(
             releases += [release] if release is not None else []
             stdout = anyio.wrap_file(_UnownedTextWrapper(buffer, encoding="utf-8"))
         incoming_writer, incoming = create_context_streams[SessionMessage | Exception](0)
-        outgoing, outgoing_reader = create_context_streams[SessionMessage](0)
-        refusals, refusals_reader = anyio.create_memory_object_stream[SessionMessage](PENDING_REFUSALS)
+        queue, outgoing_reader = create_context_streams[SessionMessage](0)
+        handoff = _Handoff(requests, diagnostics or sys.stderr)
+        outgoing = _Outgoing(queue, handoff, requests)
         wire = _Wire(stdout)
-        reader = _Reader(stdin, max_request_bytes, refusals, requests, diagnostics or sys.stderr)
+        reader = _Reader(stdin, max_request_bytes, handoff, requests, diagnostics or sys.stderr)
         async with anyio.create_task_group() as group:
             reading = anyio.CancelScope()
 
@@ -675,12 +783,13 @@ async def bounded_stdio_server(
 
             group.start_soon(read)
             group.start_soon(_relay, outgoing_reader, wire, requests)
-            group.start_soon(_write_refusals, refusals_reader, wire)
+            group.start_soon(handoff.write, wire)
             try:
                 yield incoming, outgoing
             finally:
                 reading.cancel()
                 await outgoing.aclose()
+                handoff.close()
     finally:
         requests.end_all()
         for release in reversed(releases):

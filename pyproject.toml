@@ -319,6 +319,8 @@ ignore_names = [
   "exc_type",                      # the arguments of __exit__
   "exc",
   "tb",
+  "exc_val",                       # the arguments of __aexit__ as the MCP SDK's WriteStream protocol names them (server/stdio.py)
+  "exc_tb",
   "__getattr__",                   # the module hook (PEP 562) that loads storage.setup on first use (storage/__init__.py)
   "missing_ok",                    # a test's stand-in for Path.unlink keeps its signature
   "form_class",                    # a pydantic field a test assigns
