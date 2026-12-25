@@ -19,10 +19,13 @@
 │ mcp        Serve the benchhand tools over MCP on stdin and stdout.           │
 │ install    Register benchhand with an agent host.                            │
 │ replay     Finish an interrupted write plan, by --resume or --abort.         │
+│ diff       Compare two versions                                              │
+│ versions   List the saved versions                                           │
 │ config     Read and write the limits in benchhand.toml.                      │
 │ rules      Compile rule lists.                                               │
 │ debug      Call a tool through the chain, as an MCP client would.            │
 │ recovered  List and clear the files and goals write plans kept.              │
 │ parts      Read-only parts commands.                                         │
+│ machine    Read-only machine commands.                                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 

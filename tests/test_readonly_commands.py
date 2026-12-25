@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-from benchhand.cli.readonly import READ_ONLY_COMMANDS
+from benchhand.cli.readonly import READ_ONLY_COMMANDS, RETIRED_ON_V8, V8_READ_ONLY_COMMANDS
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.cli import CATALOGUE_FILE, REPO_ROOT
@@ -45,17 +45,36 @@ def test_the_table_lists_each_command_of_fr_049() -> None:
     assert {" ".join(words) for words in READ_ONLY_COMMANDS} == FR_049
 
 
-def test_the_table_matches_the_catalogues_read_only_adapters() -> None:
+V8_KEPT = {"diff", "versions", "machine list", "machine show"}
+"""The read-only commands design-v8.7 §13 keeps on a v8 project, written out (``verify`` arrives with M4.7)."""
+
+
+def test_the_tables_match_the_catalogues_read_only_adapters() -> None:
+    """Each adapter of the catalogue is a command of one table or both, and names the tool of each, in the order
+    FR-049's table, then the v8 table: ``diff`` names model.diff and version.diff."""
     adapters = _adapters()
-    assert set(adapters) == FR_049
-    for words, tool in READ_ONLY_COMMANDS.items():
+    assert set(adapters) == FR_049 | V8_KEPT
+    for words in {*READ_ONLY_COMMANDS, *V8_READ_ONLY_COMMANDS}:
         adapter = adapters[" ".join(words)]
         assert adapter["access"] == "read", words
-        if tool is None:
+        tools = [tool for tool in (READ_ONLY_COMMANDS.get(words), V8_READ_ONLY_COMMANDS.get(words)) if tool]
+        if not tools:
             # unavailable until its writer exists: the catalogue must not yet name a tool for it
             assert "mcp" not in adapter, words
         else:
-            assert adapter["mcp"] == [tool], words
+            assert adapter["mcp"] == tools, words
+
+
+def test_the_v8_table_keeps_what_design_v8_7_keeps_and_retires_the_rest_of_fr_049() -> None:
+    assert {" ".join(words) for words in V8_READ_ONLY_COMMANDS} == V8_KEPT
+    assert {" ".join(words) for words in RETIRED_ON_V8} == FR_049 - V8_KEPT
+
+
+def test_every_v8_tool_is_a_read_tool_the_v8_registry_serves() -> None:
+    registry = json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())
+    descriptors = {entry["descriptor"]["name"]: entry["descriptor"] for entry in registry["tools"]}
+    for tool in V8_READ_ONLY_COMMANDS.values():
+        assert (descriptors[tool]["access"], descriptors[tool].get("v8_layout")) == ("read", True), tool
 
 
 def test_the_only_unavailable_command_is_docset_preview() -> None:

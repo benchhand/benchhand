@@ -273,6 +273,13 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     # No `--project`, so no sealed version to read: `flow.migration.no_project`, exit 1, and the audit entry is the user's.
     ("parts", "list"): (Row(tool="version.parts", code=1),),
     ("parts", "show"): (Row(tool="version.parts", code=1),),
+    # The read-only commands a v8 project keeps: each runs its MCP tool on the project it binds and writes nothing
+    # but the project's audit entry.
+    ("versions",): (Row(tool="version.list", audit="project"),),
+    ("diff",): (Row(("--from", "@working", "--to", "@working"), "version.diff", audit="project"),),
+    ("machine", "list"): (Row(tool="machine.list", audit="project"),),
+    # The world's project has no machine in use, so `machine.show` refuses with `machine.missing`, exit 1.
+    ("machine", "show"): (Row(tool="machine.show", code=1, audit="project"),),
 }
 """Each command's rows by its words. The first row is the one the audit matrix runs; the write allowlist runs every
 row. A command of the mounted app with no row fails its cases."""
@@ -715,6 +722,10 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("debug", "call"): DOCTOR,
     ("recovered", "list"): RECOVERED,
     ("recovered", "clear"): RECOVERED,
+    ("versions",): JsonResult("ok", (), ("previous", "versions")),
+    ("diff",): JsonResult("ok", (), ("bump", "changes", "from", "machines", "reasons", "to")),
+    ("machine", "list"): JsonResult("ok", (), ("in_use", "library", "project", "uncalibrated")),
+    ("machine", "show"): JsonResult("refused", ("machine.missing",), ()),
 }
 """Each command's first row's ``--json`` result, by its words (bhn-axlq1). A command with no entry fails the
 collection of ``TestEachCommandResult``."""

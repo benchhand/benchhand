@@ -1037,6 +1037,18 @@ cli:
       ref: packages/benchhand/src/benchhand/cli/app.py#app
     note: 'Removed (owner 2026-12-21, bhn-g4zs0): the command and the
       record-migration flag are gone, and the code is kept unexposed.'
+  - name: versions
+    capability: version-snapshots
+    status: planned
+    phase: 3
+    mcp:
+      - version.list
+    access: read
+    role: read-only-adapter
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS
+    note: On a v8 project only; outside a project it refuses with cli.project_required (bead bhn-i04ke).
   - name: parts list
     capability: version-snapshots
     status: proposed

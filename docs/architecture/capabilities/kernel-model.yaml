@@ -442,10 +442,11 @@ cli:
       - read-only-cli
   - name: diff
     capability: model-diff
-    status: proposed
+    status: planned
     phase: 3
     mcp:
       - model.diff
+      - version.diff
     access: read
     role: read-only-adapter
     source:

@@ -23,7 +23,8 @@ part is created with ``O_CREAT | O_EXCL``, so a name something else already hold
 The line goes out in one ``os.write`` on the file opened ``O_APPEND``. A lock not taken, a name taken, a line too
 large or a day with too many parts, a write that fails or writes part of the line adds the warning
 ``chain.audit.not_written`` and keeps the call's status and payload (FR-034), as does a call that refused to open
-a folder holding the user state folder, whose entry would land inside that folder. Its message is fixed text and the
+a folder holding the user state folder, whose entry would land inside that folder, and a call whose logs or
+audit folder is a link, which gets no line and no pruning there (``logs_zone.RedirectedError``). Its message is fixed text and the
 errno name, never a path or the OS's text.
 
 The chain's first append in each audit folder, and each rotation, first removes the folder's files last changed
@@ -49,7 +50,13 @@ from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.middleware.limits import ENTRIES
-from benchhand_core.middleware.logs_zone import AUDIT_LOGS, PROJECT_LOGS, InsideRefusedError, make_dirs
+from benchhand_core.middleware.logs_zone import (
+    AUDIT_LOGS,
+    PROJECT_LOGS,
+    InsideRefusedError,
+    RedirectedError,
+    make_dirs,
+)
 from benchhand_core.middleware.step import CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Severity
 
@@ -66,6 +73,7 @@ ROTATE_BYTES_CEILING = ENTRIES["audit.rotate_bytes"].ceiling
 
 _AUDIT_FILE = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?:\.(?P<part>[1-9][0-9]*))?\.jsonl\Z")
 _SECONDS_PER_DAY = 86_400
+_FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 MAX_PARTS_PER_DAY = 1000
 """The most files one UTC day may hold. It bounds the audit folder whatever ``rotate_bytes`` says."""
@@ -76,6 +84,7 @@ _TOO_LARGE = "the entry is larger than the audit rotation size"
 _TOO_MANY_PARTS = "the day already holds the most audit files"
 _NAME_TAKEN = "the name of the next audit file is already taken"
 _INSIDE_REFUSED = "the user state folder lies inside the folder this call refused to open"
+_REDIRECTED = "a folder of the logs zone is a link, so nothing is written or removed through it"
 
 
 def audit_defaults() -> AuditSettings:
@@ -116,6 +125,8 @@ class AuditStep:
             call.add_finding(_not_written(failed.why))
         except InsideRefusedError:
             call.add_finding(_not_written(_INSIDE_REFUSED))
+        except RedirectedError:
+            call.add_finding(_not_written(_REDIRECTED))
         except OSError as failed:
             call.add_finding(
                 _not_written(f"the audit folder or file refused the write ({_errno_name(failed)})")
@@ -162,9 +173,18 @@ class _AuditFile:
 
 def _audit_files(folder: Path) -> list[_AuditFile]:
     """The regular files in ``folder`` named by a UTC day and part, oldest first by day and then part as numbers.
-    A file that goes meanwhile is left out; raises ``OSError`` when the folder can't be read."""
+    A file that goes meanwhile is left out; raises ``OSError`` when the folder can't be read or is a link."""
+    descriptor = os.open(folder, _FOLDER_FLAGS)
+    try:
+        return _audit_files_at(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _audit_files_at(descriptor: int) -> list[_AuditFile]:
+    """The audit files of the folder open at ``descriptor``, as ``_audit_files`` has them."""
     found: list[_AuditFile] = []
-    with os.scandir(folder) as entries:
+    with os.scandir(descriptor) as entries:
         for entry in entries:
             matched = _AUDIT_FILE.match(entry.name)
             try:
@@ -180,18 +200,22 @@ def _audit_files(folder: Path) -> list[_AuditFile]:
 
 def prune(folder: Path, retention_days: int) -> None:
     """Remove each audit file in ``folder`` last changed more than ``retention_days`` ago. Only regular files
-    named by a UTC day are removed. Raises the first ``OSError`` from reading the folder or removing a file,
-    after trying the other files."""
+    named by a UTC day, directly in the folder itself, are removed: a ``folder`` that is a link removes nothing.
+    Raises the first ``OSError`` from opening or reading the folder or removing a file, after trying the others."""
     cutoff = time.time() - retention_days * _SECONDS_PER_DAY
     failure: OSError | None = None
-    for file in _audit_files(folder):
-        if file.changed < cutoff:
-            try:
-                (folder / file.name).unlink()
-            except FileNotFoundError:
-                continue
-            except OSError as failed:
-                failure = failure or failed
+    descriptor = os.open(folder, _FOLDER_FLAGS)
+    try:
+        for file in _audit_files_at(descriptor):
+            if file.changed < cutoff:
+                try:
+                    os.unlink(file.name, dir_fd=descriptor)
+                except FileNotFoundError:
+                    continue
+                except OSError as failed:
+                    failure = failure or failed
+    finally:
+        os.close(descriptor)
     if failure is not None:
         raise failure
 

@@ -520,6 +520,30 @@ tools:
       ref: lane8-agentcad.md section 6, item 7
 
 cli:
+  - name: machine list
+    capability: machine-profile
+    status: planned
+    phase: 3
+    mcp:
+      - machine.list
+    access: read
+    role: read-only-adapter
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS
+    note: On a v8 project only; outside a project it refuses with cli.project_required (bead bhn-i04ke).
+  - name: machine show
+    capability: machine-profile
+    status: planned
+    phase: 3
+    mcp:
+      - machine.show
+    access: read
+    role: read-only-adapter
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS
+    note: On a v8 project only; outside a project it refuses with cli.project_required (bead bhn-i04ke).
   - name: standards search
     capability: standards-parts-data
     status: proposed
