@@ -18,20 +18,25 @@ STEP, which the turn doesn't change:
 - **Bands.** A tolerance never proves a face clear. A normal whose height lies within the float error of the
   threshold's sine, either side, or a downward face whose top lies above the bed by no more than that error, is
   ``ambiguous``, unclassified. Only a face exactly on the bed lies on it.
+- **The print files' precision.** The 3MF places each corner within ``EXPORT_MM`` of the B-rep: six decimals, and
+  the agreement its export check allows with the STL. That can turn a plane's normal by the angle whose sine is
+  twice that over the plane's width, and a cylinder's or cone's by as much over its mean generator, so a face
+  that such a turn could carry across the threshold, either way, is ``ambiguous`` too.
 - **The print files' turn.** The export applies the orientation's matrix at six decimals (``rotation.rounded``).
   When that matrix is a rotation, as each quarter turn's is, the map turns the part by it, so it decides the part
   the print files place. When it isn't, the map turns the part by the exact rotation, and reads each normal, and
   projects each face, through the linear map from that rotation to the print files' placement, which is exact for a
   plane and a projection. What the rounding can still move it bands: a vertical cylinder's or cone's normal height
   by ``ROUNDED_NORMAL``, as its axis leans, and a height by its share of the part's reach, so no face lies on the bed.
-- **Landings.** From each overhang's sample points that need support, a ray along -z, started just off the face in
-  air, meets the first face of the part below it. It lands there when it meets the face inside it and enters the
-  material, the face's outward normal pointing up. A ray that meets a face on its boundary, or from inside, makes
-  that face ``boundary``. A ray that meets no face lands on the bed.
+- **Landings.** From each overhang's sample points that need support, a ray along the print files' -z, started
+  just off the face in air, meets the first face of the part below it. It lands there when it meets the face inside
+  it and enters the material, the face's outward normal pointing against the ray. A ray that meets a face on its
+  boundary, or from inside, makes that face ``boundary``. A ray that meets no face lands on the bed.
 - **Protected faces** are decided exactly: a protected face that no overhang lists and no ray lands on, and that
-  can take a vertical ray at all, is ``shadowed`` when the exact projection along -z of an overhang or an undecided
-  face covers any of it, as material between may stop the supports and the rays can't tell. One under no such
-  projection receives none.
+  can take a vertical ray at all, is ``shadowed`` when the exact projection along the print files' -z of an
+  overhang or an undecided face covers any of it, as material between may stop the supports and the rays can't
+  tell. One under no such projection receives none. A face takes no vertical ray only when every normal of it,
+  bounded over the whole face and not at a sample, points down by more than the print files' precision can turn it.
 
 A part with more than ``SUPPORT_FACES_MAX`` faces, no valid closed solid, or a face outside its valid closed solids,
 which the map would neither decide nor cast onto, is unmapped. Each orientation's map is made once per direction
@@ -45,7 +50,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from benchhand_kernel import measure, rotation, skins
+from benchhand_kernel import measure, mesh, rotation, skins
 
 __all__ = ["SUPPORT_FACES_MAX", "Map", "PartMap", "part_map"]
 
@@ -69,6 +74,10 @@ RAY_LIFT_MM = 1e-4
 """How far off an overhang, along its outward normal, a landing ray starts, so it doesn't meet the face it leaves."""
 WITNESS_MM = 1e-5
 """How far a feature's witness point may be from the face it names, as ``draw_sheet`` reads it."""
+EXPORT_MM = 1e-6 + mesh.TOLERANCE_MM
+"""How far the print files may place a point of a face from where the B-rep has it: the 3MF writes each corner at
+six decimals, which moves it by under 1e-6 mm, and the export check takes a 3MF whose corners sit within
+``mesh.TOLERANCE_MM`` of the STL's."""
 NORMAL_COSINE = 1 - 1e-6
 """How near the face's outward normal at a witness point must be to the witness's normal."""
 CURVED, BOUNDARY, SHADOWED, AMBIGUOUS = "curved", "boundary", "shadowed", "ambiguous"
@@ -139,7 +148,8 @@ class _Face:
     samples: tuple[tuple[Vector, Vector], ...] = ()
     """The points a landing ray starts from, each with the face's outward normal there."""
     vertical_only: bool = False
-    """Whether no vertical ray can enter the face: each of its normals is level or points down."""
+    """Whether no vertical ray can enter the face: each of its normals points down by more than the print files can
+    turn it, bounded over the whole face."""
 
 
 def _normal(face: Any, u: float, v: float) -> Vector | None:
@@ -158,6 +168,10 @@ def _along_z(direction: Any) -> bool:
     return abs(direction.X()) <= LATERAL_TOLERANCE and abs(direction.Y()) <= LATERAL_TOLERANCE
 
 
+def _dot(one: Sequence[float], other: Sequence[float]) -> float:
+    return math.fsum(a * b for a, b in zip(one, other, strict=True))
+
+
 def _height(normal: Vector, bands: _Bands) -> float:
     """The height of ``normal`` as the print files place it."""
     if bands.placed is None:
@@ -166,20 +180,59 @@ def _height(normal: Vector, bands: _Bands) -> float:
     return seen[2] / math.hypot(*seen)
 
 
-def _slope(normal: Vector, bands: _Bands, slack: float = 0.0) -> str:
-    """Whether ``normal`` points down past the threshold, ``overhang``, short of it, ``clear``, or within the band of
-    it either side, ``ambiguous``: a tolerance never proves a face clear."""
+def _tilt(face: Any, spread: float) -> float:
+    """How far the print files may turn the normal of ``face``, moving each of its points by ``EXPORT_MM``: a face
+    whose normal turns by ``t`` has two points ``width * sin(t)`` apart across the turned plane, so ``sin(t)`` is at
+    most ``2 * EXPORT_MM`` over its width, and a half turn when that is 1 or more. The width is bounded from below by
+    its area over the extent it is read across, ``spread`` times its box's diagonal: once for a plane, whose area
+    is at most its width times its diameter, and pi times for a cylinder or cone, whose mean generator is its area
+    over a circle's length."""
+    bounds = measure.geometry_bounds_of(face)
+    diagonal = math.dist(bounds[:3], bounds[3:])
+    width = _area(face) / (spread * diagonal) if diagonal > 0.0 else 0.0
+    sine = 2 * EXPORT_MM / width if width > 0.0 else math.inf
+    return math.asin(sine) if sine < 1.0 else math.pi
+
+
+def _slope(normal: Vector, bands: _Bands, tilt: float, slack: float = 0.0) -> str:
+    """Whether ``normal``, turned by up to ``tilt`` either way, points down past the threshold, ``overhang``, short
+    of it, ``clear``, or may lie on either side or within the band of it, ``ambiguous``: a tolerance never proves a
+    face clear."""
     down, band = -_height(normal, bands), ANGLE_TOLERANCE + slack
-    if down > bands.sine + band:
+    off = math.acos(max(-1.0, min(1.0, down)))
+    if math.cos(min(math.pi, off + tilt)) > bands.sine + band:
         return OVERHANG
-    if down < bands.sine - band:
+    if math.cos(max(0.0, off - tilt)) < bands.sine - band:
         return CLEAR
     return AMBIGUOUS
 
 
-def _level(normal: Vector, bands: _Bands) -> bool:
-    """Whether no vertical ray can enter a face with ``normal``: it is level or points down."""
-    return _height(normal, bands) <= 0.0
+def _level(normal: Vector, bands: _Bands, tilt: float) -> bool:
+    """Whether no vertical ray can enter a face with the one ``normal``, turned by up to ``tilt``: it points down by
+    more than that."""
+    return tilt < math.pi / 2 and _height(normal, bands) + math.sin(tilt) <= 0.0
+
+
+def _stretch(found: rotation.Matrix) -> float:
+    """A bound on how far ``found`` lengthens a vector: the square root of its largest column and row sums."""
+    rows = max(math.fsum(abs(each) for each in row) for row in found)
+    columns = max(math.fsum(abs(row[j]) for row in found) for j in range(3))
+    return math.sqrt(rows * columns)
+
+
+def _round_level(normal: Vector, axis: Vector, bands: _Bands, tilt: float) -> bool:
+    """Whether no vertical ray can enter a cylinder or cone about ``axis`` whose outward normal at one point is
+    ``normal``, turned by up to ``tilt``. Every normal of it makes one angle with the axis, so the highest any
+    reaches in the print files is bounded over the whole face: along the axis by that angle, and across it by the
+    part of the print files' up that lies across it."""
+    if tilt >= math.pi / 2:
+        return False
+    placed = bands.placed or rotation.IDENTITY
+    up = placed[2]
+    along, cosine = _dot(up, axis), _dot(normal, axis)
+    across = math.hypot(*(u - along * a for u, a in zip(up, axis, strict=True)))
+    top = cosine * along + math.sqrt(max(0.0, 1.0 - cosine * cosine)) * across
+    return top + math.sin(tilt) * _stretch(placed) <= 0.0
 
 
 def _planar(index: int, face: Any, surface: Any, bands: _Bands, bed: float) -> _Face:
@@ -188,29 +241,31 @@ def _planar(index: int, face: Any, surface: Any, bands: _Bands, bed: float) -> _
     normal = _normal(face, surface.FirstUParameter(), surface.FirstVParameter())
     if normal is None:
         return _Face(index, face, CURVED)
-    slope = _slope(normal, bands)
+    tilt = _tilt(face, 1.0)
+    slope = _slope(normal, bands, tilt)
     if slope == CLEAR:
-        return _Face(index, face, CLEAR, vertical_only=_level(normal, bands))
+        return _Face(index, face, CLEAR, vertical_only=_level(normal, bands, tilt))
     flat = abs(normal[0]) <= LATERAL_TOLERANCE and abs(normal[1]) <= LATERAL_TOLERANCE
     gap = measure.geometry_bounds_of(face)[5] - bed
     if flat and gap <= 0.0 and bands.placed is None:
         return _Face(index, face, CLEAR, vertical_only=True)
     if gap <= bands.bed_mm or slope == AMBIGUOUS:
-        return _Face(index, face, AMBIGUOUS, vertical_only=_level(normal, bands))
+        return _Face(index, face, AMBIGUOUS, vertical_only=_level(normal, bands, tilt))
     return _Face(index, face, OVERHANG, tuple(measure.face_samples(face)), vertical_only=True)
 
 
-def _axial(index: int, face: Any, bands: _Bands) -> _Face:
-    """A cylinder or cone about a vertical axis: one normal height all round, read at a sample, with the band
-    widened by how far its axis may lean."""
+def _axial(index: int, face: Any, axis: Any, bands: _Bands) -> _Face:
+    """A cylinder or cone about a vertical ``axis``: one normal height all round, read at a sample, with the band
+    widened by how far its axis may lean, and whether a vertical ray can enter it bounded over the whole face."""
     samples = measure.face_samples(face)
     if not samples:
         return _Face(index, face, CURVED)
-    normal = samples[0][1]
-    slope = _slope(normal, bands, bands.axial)
+    normal, tilt = samples[0][1], _tilt(face, math.pi)
+    slope = _slope(normal, bands, tilt, bands.axial)
     if slope == OVERHANG:
         return _Face(index, face, OVERHANG, tuple(samples), vertical_only=True)
-    return _Face(index, face, slope, vertical_only=_level(normal, bands))
+    level = _round_level(normal, (axis.X(), axis.Y(), axis.Z()), bands, tilt)
+    return _Face(index, face, slope, vertical_only=level)
 
 
 def _decide(index: int, face: Any, bands: _Bands, bed: float) -> _Face:
@@ -222,44 +277,46 @@ def _decide(index: int, face: Any, bands: _Bands, bed: float) -> _Face:
     kind = surface.GetType()
     if kind == GeomAbs_Plane:
         return _planar(index, face, surface, bands, bed)
-    if kind == GeomAbs_Cylinder and _along_z(surface.Cylinder().Axis().Direction()):
-        return _axial(index, face, bands)
-    if kind == GeomAbs_Cone and _along_z(surface.Cone().Axis().Direction()):
-        return _axial(index, face, bands)
+    if kind == GeomAbs_Cylinder and _along_z(axis := surface.Cylinder().Axis().Direction()):
+        return _axial(index, face, axis, bands)
+    if kind == GeomAbs_Cone and _along_z(axis := surface.Cone().Axis().Direction()):
+        return _axial(index, face, axis, bands)
     over = tuple(
         (point, normal)
         for point, normal in measure.face_samples(face)
-        if _slope(normal, bands) == OVERHANG and point[2] > bed + bands.bed_mm
+        if _slope(normal, bands, 0.0) == OVERHANG and point[2] > bed + bands.bed_mm
     )
     return _Face(index, face, OVERHANG, over) if over else _Face(index, face, CURVED)
 
 
 class _Caster:
-    """The landing rays of one turned part, against all its closed solids."""
+    """The landing rays of one turned part, against all its closed solids, cast along ``down``, the print files' -z."""
 
-    def __init__(self, solids: Any, index: measure.FaceIndex) -> None:
+    def __init__(self, solids: Any, index: measure.FaceIndex, down: Vector) -> None:
         from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector  # noqa: PLC0415
 
         self._caster = IntCurvesFace_ShapeIntersector()
         self._caster.Load(solids, 1e-6)
         self._index = index
+        self._down = down
 
     def land(self, point: Vector, normal: Vector) -> tuple[int, bool] | None:
         """The face the ray down from ``point`` first meets, and whether it lands there: met inside the face,
-        entering the material. None when it meets no face."""
+        entering the material, its outward normal against the ray. None when it meets no face."""
         from OCP.gp import gp_Dir, gp_Lin, gp_Pnt  # noqa: PLC0415
         from OCP.TopAbs import TopAbs_IN  # noqa: PLC0415
 
         start = gp_Pnt(*(c + n * RAY_LIFT_MM for c, n in zip(point, normal, strict=True)))
         caster = self._caster
-        caster.PerformNearest(gp_Lin(start, gp_Dir(0.0, 0.0, -1.0)), 0.0, 1e100)
+        caster.PerformNearest(gp_Lin(start, gp_Dir(*self._down)), 0.0, 1e100)
         if caster.NbPnt() < 1:
             return None
         found = self._index.of(caster.Face(1))
         if found is None:
             return None
         met = _normal(caster.Face(1), caster.UParameter(1), caster.VParameter(1))
-        return found, caster.State(1) == TopAbs_IN and met is not None and met[2] > LATERAL_TOLERANCE
+        entering = met is not None and -_dot(met, self._down) > LATERAL_TOLERANCE
+        return found, caster.State(1) == TopAbs_IN and entering
 
 
 def _shadowed(source: Any, target: Any, bed: float, down: Vector) -> bool:
@@ -390,7 +447,7 @@ def _map(shape: Any, turn: rotation.Matrix, bands: _Bands, protected: set[int]) 
             result.overhangs[each.index] = _area(each.face)
         elif each.verdict in (CURVED, AMBIGUOUS):
             result.unclassified[each.index] = each.verdict
-    _land(result, list(faces.values()), _Caster(solids, index))
+    _land(result, list(faces.values()), _Caster(solids, index, bands.down))
     _protected(result, list(faces.values()), protected, bed, bands.down)
     return result
 
