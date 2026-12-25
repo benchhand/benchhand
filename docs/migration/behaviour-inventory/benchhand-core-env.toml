@@ -12,3 +12,9 @@ reason = "DoctorService fold, source isolation and timing are kept (env/ keep, �
 path = "packages/benchhand-core/tests/env/test_setup_storage.py"
 disposition = "retire"
 reason = "managed files and main-line setup steps through storage.setup; replaced by project init (M1.6) and §1"
+
+[[module]]
+path = "packages/benchhand-core/tests/env/test_setup_provenance.py"
+disposition = "port"
+bead = "M5.7d"
+reason = "env.setup's provenance stamp names the managed-file bytes its plan compared (bhn-5cxao); kept with env/ (§13) and ported with the doctor and setup cases"
