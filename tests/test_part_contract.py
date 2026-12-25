@@ -13,17 +13,16 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 
-PART_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/part.validate.js"
+PART_VALIDATOR = VALIDATORS / "record/part.validate.js"
 
 PURCHASE_ID = "https://benchhand.dev/contracts/record/part.schema.json#/$defs/purchase"
 UNKNOWN = {"status": "unknown", "reason": "not recorded in this fixture"}
@@ -298,7 +297,7 @@ def test_an_unknown_purchased_class_is_refused() -> None:
     assert [violation.pointer for violation in found] == ["/purchased_class"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_part_validator_agrees_on_the_existing_and_purchased_class_rules() -> None:
     instances = [
         _existing_part(),
@@ -547,7 +546,7 @@ def test_the_published_examples_name_a_supplier_step_by_sha256_and_url_alone() -
     assert [violations(PART_ID, part) for part in parts] == [[] for _ in parts]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_part_validator_agrees_on_the_bought_geometry_rules() -> None:
     instances = [
         _bought(step=SUPPLIER_STEP),
@@ -674,7 +673,7 @@ def test_the_published_examples_hold_a_part_with_three_parameter_specs() -> None
     assert counts == [3]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_part_validator_agrees_on_the_parameter_rules() -> None:
     instances = [
         _with_parameters(grip_diameter=GRIP, grip_ribs=RIBS, rib_pitch_angle=PITCH),
@@ -898,7 +897,7 @@ def test_a_part_with_none_of_the_print_setting_fields_validates_as_on_main() -> 
     assert violations(PART_ID, _part("make")) == []
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_part_validator_agrees_on_the_print_setting_rules() -> None:
     instances = [
         _fdm_part(),

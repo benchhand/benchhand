@@ -10,22 +10,18 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.change_impact_schema import (
     ChangeImpact,
 )
 
 CHANGE_IMPACT_ID = "https://benchhand.dev/contracts/record/change-impact.schema.json"
-CHANGE_IMPACT_VALIDATOR = (
-    Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/change-impact.validate.js"
-)
+CHANGE_IMPACT_VALIDATOR = VALIDATORS / "record/change-impact.validate.js"
 
 
 def _schema() -> dict[str, Any]:
@@ -93,7 +89,7 @@ def test_a_status_outside_the_three_is_refused() -> None:
     assert _pointers({**_impact(), "status": "partial"}) == {"/status"}
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     instances = [_impact(), {**_impact(), "max_entries": 1000}, {**_impact(), "removals": ["design"]}]
     assert ajv_verdicts(CHANGE_IMPACT_VALIDATOR, instances) == [True, False, False]

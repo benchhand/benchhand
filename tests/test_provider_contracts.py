@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import benchhand_contracts
 import pytest
-from ajv_support import ajv_calls, ajv_verdicts
+from ajv_support import VALIDATORS, ajv_calls, ajv_verdicts, needs_ajv
 from benchhand_contracts import ContractRefusal, ProviderManifest, violations
 from benchhand_contracts.models.provider.cli_schema import (
     ProviderCliAdminInput,
@@ -37,7 +36,6 @@ CONTRACTS = "https://benchhand.dev/contracts/"
 SETTINGS = f"{CONTRACTS}provider/settings.schema.json"
 PROTOCOL = f"{CONTRACTS}provider/protocol.schema.json"
 PACKAGE = Path(benchhand_contracts.__file__).parent
-VALIDATORS = Path(__file__).resolve().parents[1] / "ui/shared/contracts"
 DIGEST = "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
 MANIFEST = "providers/kernel-local/benchhand-provider.toml"
 FLAGS_FILE = Path(__file__).resolve().parents[1] / "packages/benchhand/src/benchhand/flags.yaml"
@@ -261,7 +259,7 @@ def test_the_settings_schema_refuses_a_selection_that_names_a_provider_twice() -
     }
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     valid = [*_examples(), *ACCEPTED.values()]
     instances = [*valid, *(case.instance for case in REFUSED.values()), DUPLICATE_SELECT]
@@ -429,7 +427,7 @@ def test_the_initialize_result_model_admits_a_null_code_digest() -> None:
     InitializeResult.model_validate(NULL_CODE_DIGEST)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_protocol_validators_agree_with_the_schema() -> None:
     cases = [
         *((schema_id, instance, True) for schema_id, instance in PROTOCOL_ACCEPTED.values()),
@@ -645,7 +643,7 @@ def test_the_manifest_schema_and_wrapper_refuse(
         ProviderManifest.model_validate(instance)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_manifest_validator_agrees_with_the_schema() -> None:
     accepted = [*_manifest_schema()["examples"], *MANIFEST_ACCEPTED.values()]
     instances = [*accepted, *(instance for instance, _, _ in MANIFEST_REFUSED.values())]
@@ -694,7 +692,7 @@ def test_a_name_with_a_final_newline_is_refused_in_the_whole_manifest_as_in_its_
     ]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validators_refuse_a_name_with_a_final_newline() -> None:
     calls = [
         *(
@@ -793,7 +791,7 @@ def test_a_cli_input_without_args_runs_the_entry_with_no_words(input_: str) -> N
     assert CLI_MODELS[input_].model_validate(instance).args == []
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_cli_validators_agree_with_the_schema() -> None:
     accepted = {"provider": "solver-calculix", "command": "probe"}
     refused = [

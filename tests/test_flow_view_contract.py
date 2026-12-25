@@ -11,14 +11,13 @@ Every field is a $ref to its owning contract (ADR-0017), and the root is one var
 from __future__ import annotations
 
 import json
-import shutil
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow.view_schema import (
     IterationsAndCoverageView,
@@ -34,8 +33,7 @@ from benchhand_core.record.migrate.sealed import upgrade_packet
 VIEW_ID = "https://benchhand.dev/contracts/flow/view.schema.json"
 FLOW_ID = "https://benchhand.dev/contracts/flow/flow.schema.json"
 HYBRID_FLOW = Path(__file__).parent / "fixtures/flow/prototype-412b5d9/hybrid-flow.yaml"
-VIEW_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/flow/view.validate.js"
-needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+VIEW_VALIDATOR = VALIDATORS / "flow/view.validate.js"
 
 VARIANTS = {
     "obligations": ("ObligationsView", ObligationsView),
@@ -347,7 +345,7 @@ def test_the_packets_are_the_readers_validated_packets_upgraded_in_memory() -> N
     assert violations(VIEW_ID, _view("packets", {"packets": [upgrade_packet(prototype)]})) == []
 
 
-@needs_node
+@needs_ajv
 def test_the_ajv_validator_accepts_each_variant_and_refuses_another_views_data() -> None:
     accepted = [_view(view) for view in VARIANTS]
     refused = [

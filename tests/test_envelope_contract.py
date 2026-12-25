@@ -8,23 +8,20 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import AJV_READY, IN_CI, ajv_verdicts
+from ajv_support import VALIDATORS as AJV_VALIDATORS
 from benchhand_contracts import ContractRefusal, Envelope, violations
 from benchhand_contracts.models.envelope import envelope_schema
 
 ENVELOPE_ID = "https://benchhand.dev/contracts/envelope/envelope.schema.json"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "envelope" / "envelope.validate.js"
-AJV_READY = (
-    shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
-)
+AJV_VALIDATOR = AJV_VALIDATORS / "envelope" / "envelope.validate.js"
 
 
 def _example(status: str) -> dict[str, Any]:
@@ -139,7 +136,7 @@ def _pydantic_accepts(instances: list[dict[str, Any]]) -> list[bool]:
 
 
 def _ajv_accepts(instances: list[dict[str, Any]]) -> list[bool]:
-    if not AJV_READY:
+    if not (AJV_READY or IN_CI):
         pytest.skip("needs node and `pnpm install` in ui/")
     return ajv_verdicts(AJV_VALIDATOR, instances)
 

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Command line: ``python -m contracts_gen {generate,check,breaking,bump,lint-allowed,fixture-scopes}``
+"""Command line: ``python -m contracts_gen {generate,check,validators,breaking,bump,lint-allowed,fixture-scopes}``
 (`task contracts`)."""
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from .history import HistoryError
 from .lint import unexpected
 from .normalise import NormaliseError
 from .sources import CONTRACTS_DIR, REPO_ROOT
+from .validators import ensure_validators
 
 
 def _generate(_args: argparse.Namespace) -> int:
@@ -35,6 +36,12 @@ def _check(_args: argparse.Namespace) -> int:
         print("\n".join(f"  {line}" for line in lines), file=sys.stderr)
         return 1
     print("contracts: generated files are up to date")
+    return 0
+
+
+def _validators(_args: argparse.Namespace) -> int:
+    folder = ensure_validators()
+    print(f"contracts: the Ajv validators are current in {folder.relative_to(REPO_ROOT).as_posix()}/")
     return 0
 
 
@@ -105,6 +112,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("check", help="fail when the generated files differ from a fresh run").set_defaults(
         run=_check
     )
+    commands.add_parser(
+        "validators",
+        help="generate the Ajv validators the tests run into ui/shared/.validators/, unless they are current",
+    ).set_defaults(run=_validators)
     breaking = commands.add_parser(
         "breaking", help="fail on a breaking change without a major x-version bump (a minor one on 0.x)"
     )

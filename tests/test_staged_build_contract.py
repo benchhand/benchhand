@@ -11,13 +11,11 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.staged_build_schema import (
     StagedBuildManifest,
@@ -25,9 +23,7 @@ from benchhand_contracts.models.record.staged_build_schema import (
 from pydantic import ValidationError
 
 STAGED_BUILD_ID = "https://benchhand.dev/contracts/record/staged-build.schema.json"
-STAGED_BUILD_VALIDATOR = (
-    Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/staged-build.validate.js"
-)
+STAGED_BUILD_VALIDATOR = VALIDATORS / "record/staged-build.validate.js"
 REQUIRED = ["job_id", "completed_at", "inputs", "outputs", "binaries", "parts"]
 
 
@@ -116,7 +112,7 @@ def test_the_description_keeps_the_build_digest_apart_from_the_version_digest() 
     assert "different value" in description
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     instances = [_build(), _without("completed_at"), {**_build(), "binaries": ["build/assembly.step"]}]
     assert ajv_verdicts(STAGED_BUILD_VALIDATOR, instances) == [True, False, False]

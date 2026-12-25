@@ -61,7 +61,7 @@ reason = "ADR index text; not touched by v8"
 [[module]]
 path = "tests/test_ajv_support.py"
 disposition = "keep"
-reason = "Ajv helper for the contract tests"
+reason = "Ajv helper for the contract tests, and the validators it generates where the tests run (bhn-g6jkg)"
 
 [[module]]
 path = "tests/test_analysis_record.py"
