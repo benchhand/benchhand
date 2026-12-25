@@ -11,6 +11,7 @@ after its first path is finished by ``--resume`` or ``--abort``, as a decision's
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -26,6 +27,7 @@ import pygit2
 import pytest
 from benchhand_contracts.models.store.intent_schema import IntentFormat
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.project import plan_created
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay, replay_directions
 from benchhand_core.project.plan_records import INTENT_FILE, read_intent
@@ -34,7 +36,7 @@ from benchhand_core.project.ulid import new_ulid
 from git_support import plain_git
 
 from .decision_support import Inputs, Project, codes, open_project, server
-from .plan_support import copy, editor_save, intent_exists, site_at, slot_bytes
+from .plan_support import Child, copy, editor_save, intent_exists, site_at, slot_bytes
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
@@ -440,6 +442,25 @@ def test_an_abort_keeps_a_round_an_editor_saved_with_the_plan_s_target_bytes(pro
     assert _intent_format(project.folder) == "benchhand.intent/2"
 
 
+def test_the_guide_names_the_abort_s_refusal_not_a_stored_resume_when_an_editor_saved_the_plan_s_bytes(
+    project: Project,
+) -> None:
+    """As above, no abort is offered and no result is stored: the guide gives resume with the abort's refusal, and
+    never says the plan stored its resume (PR #1268 review r1, P2)."""
+    _killed_at(project.folder, _sketched_update(project, CONCEPTS), "intent.created")
+    editor_save(project.folder / ROUND_1, _planned_bytes(project.folder, ROUND_1))
+    _reopened(project)
+
+    guided = project.call("flow.guide", {})
+
+    actions = guided["next_actions"]
+    assert [(a["tool"], a["arguments"], a["needs_user"]) for a in actions] == [
+        ("write.replay", {"direction": "resume"}, False)
+    ]
+    assert [(each["code"], each.get("path")) for each in guided["findings"]] == [("write.conflict", ROUND_1)]
+    assert "stored its resume" not in actions[0]["reason"], actions
+
+
 def test_an_abort_keeps_a_sketch_an_editor_replaced_with_the_same_bytes_as_it_classified_it(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -562,12 +583,48 @@ def test_a_resume_of_a_round_already_in_place_finishes_though_an_editor_added_th
     before = {path: (project.folder / path).read_bytes() for path in (ROUND_1, ROUND_2)}
 
     directions = replay_directions(site_at(project.folder))
+    aborted = replay(site_at(project.folder), ABORT)
+    kept = {path: (project.folder / path).read_bytes() for path in before}
     resumed = replay(site_at(project.folder), RESUME)
 
-    assert directions is not None and RESUME in directions.possible, directions
+    # The abort would remove round 1, which the editor's round 2 follows: it is never offered, and refuses with
+    # both rounds as they were (PR #1268 review r1, P1).
+    assert directions is not None and directions.possible == (RESUME,), directions
+    assert isinstance(aborted, Replayed) and not aborted.finished, aborted
+    assert [(each.code, each.path) for each in aborted.findings] == [("exploration.round_closed", ROUND_1)]
+    assert kept == before
     assert isinstance(resumed, Replayed) and resumed.finished, resumed
     assert resumed.findings == ()
     assert {path: (project.folder / path).read_bytes() for path in before} == before
+    assert not intent_exists(project.folder)
+
+
+_ROUND_2_NAMES_THE_SKETCH = _ROUND_2_BY_HAND + 'sketch = "sketches/knob.png"\n'
+
+
+def test_a_resume_after_an_editor_added_a_round_that_names_the_update_s_sketch_keeps_the_sketch(
+    project: Project,
+) -> None:
+    """As in the round-closed resume above, but the editor's round 2 names ``sketches/knob.png``, which the
+    interrupted update already installed. The abort would remove that sketch, so it is refused and not offered;
+    the resume is, as on main, and finishes with the sketch and round 2 kept (PR #1268 review r1, P1)."""
+    _killed_at(project.folder, _sketched_update(project, _CLOSED), f"installed({_SKETCH})")
+    (project.folder / ROUND_2).write_text(_ROUND_2_NAMES_THE_SKETCH, encoding="utf-8")
+    sketch = (project.folder / _SKETCH).read_bytes()
+
+    directions = replay_directions(site_at(project.folder))
+    aborted = replay(site_at(project.folder), ABORT)
+    kept = (project.folder / _SKETCH).read_bytes()
+    resumed = replay(site_at(project.folder), RESUME)
+
+    assert directions is not None and directions.possible == (RESUME,), directions
+    assert isinstance(aborted, Replayed) and not aborted.finished, aborted
+    assert [(each.code, each.path) for each in aborted.findings] == [("write.conflict", _SKETCH)]
+    assert kept == sketch
+    assert isinstance(resumed, Replayed) and resumed.finished, resumed
+    assert resumed.findings == ()
+    assert (project.folder / _SKETCH).read_bytes() == sketch
+    assert (project.folder / ROUND_2).read_text(encoding="utf-8") == _ROUND_2_NAMES_THE_SKETCH
     assert not intent_exists(project.folder)
 
 
@@ -587,3 +644,141 @@ def test_a_resume_of_an_intent_main_wrote_ignores_a_round_an_editor_added_as_mai
     title = tomllib.loads((project.folder / ROUND_1).read_text(encoding="utf-8"))["title"]
     assert title == "First, drawn"
     assert (project.folder / ROUND_2).read_text(encoding="utf-8") == _ROUND_2_BY_HAND
+
+
+# --- PR #1268 review r1 -------------------------------------------------------------------------------------------
+
+
+def test_an_abort_of_a_sketch_repair_whose_round_keeps_its_bytes_removes_only_the_sketch(
+    project: Project,
+) -> None:
+    """The update ran, then its ``knob.png`` was removed; the same update again, with a fresh ``op_id``, gives round
+    1 its own bytes back and imports the sketch anew. Killed once the sketch is installed, the abort removes only
+    that sketch: round 1 is already at the abort's goal, so it needs no witness, keeps its file and the intent
+    clears (PR #1268 review r1, P1)."""
+    arguments = _sketched_update(project, CONCEPTS)
+    done = project.call(WRITE, arguments)
+    assert done["status"] == "ok", done
+    (project.folder / _SKETCH).unlink()
+    held = (project.folder / ROUND_1).read_bytes()
+    again = {**arguments, "op_id": new_ulid(), "sha256": hashlib.sha256(held).hexdigest()}
+    _killed_at(project.folder, again, f"installed({_SKETCH})")
+    before = _identity(project.folder / ROUND_1)
+
+    assert _planned_bytes(project.folder, ROUND_1) == held
+    aborted = replay(site_at(project.folder), ABORT)
+
+    assert isinstance(aborted, Replayed) and aborted.finished, aborted
+    assert aborted.findings == ()
+    assert not (project.folder / _SKETCH).exists()
+    assert ((project.folder / ROUND_1).read_bytes(), _identity(project.folder / ROUND_1)) == (held, before)
+    assert not intent_exists(project.folder)
+
+
+def _sketched_add(project: Project) -> dict[str, Any]:
+    created = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Harness anchor"})
+    assert created["status"] == "ok", created
+    (project.folder / "render.png").write_bytes(PNG)
+    return {
+        "op_id": new_ulid(),
+        "action": "add_round",
+        "exploration": "EX-001",
+        "round": {"title": "First", "concepts": CONCEPTS},
+        "sketches": [{"concept": "knob", "from": "render.png"}],
+    }
+
+
+def test_an_abort_killed_once_it_displaced_an_editor_s_same_byte_sketch_puts_it_back_on_the_next_abort(
+    project: Project,
+) -> None:
+    """The add is killed once its sketch is installed. As an abort classifies the sketch, an editor replaces it with
+    a new file of the same bytes; the abort moves that file into its slot and is killed before it checks it. The
+    next abort settles the slot: its file is not the one the plan published, so it goes back to the sketch's path,
+    the editor's inode, as ``write.conflict``, and the intent stays (PR #1268 review r1, P1)."""
+    _killed_at(project.folder, _sketched_add(project), f"installed({_SKETCH})")
+    classified, displaced = f"classified({_SKETCH})", f"displaced({_SKETCH})"
+    child = Child(project.folder, lambda site: replay(site, ABORT), [classified, displaced])
+    child.wait_for(classified)
+    editor_save(project.folder / _SKETCH, PNG)
+    editor = _identity(project.folder / _SKETCH)
+    child.release(classified)
+    child.wait_for(displaced)
+    child.kill()
+    assert not (project.folder / _SKETCH).exists()
+
+    again = replay(site_at(project.folder), ABORT)
+
+    assert isinstance(again, Replayed) and not again.finished, again
+    assert [(each.code, each.path) for each in again.findings] == [("write.conflict", _SKETCH)]
+    assert ((project.folder / _SKETCH).read_bytes(), _identity(project.folder / _SKETCH)) == (PNG, editor)
+    assert slot_bytes(project.folder) == []
+    assert not (project.folder / ROUND_1).exists()
+    assert intent_exists(project.folder)
+
+
+def test_an_abort_that_meets_an_editor_s_save_of_the_fated_round_as_it_classifies_it_keeps_the_merge_target(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 2 merges round 1's ``source`` into its ``target``; the add is killed once its fates are written. As the
+    abort classifies round 1, an editor saves it with the same bytes, a new file. The abort puts it back as
+    ``write.conflict`` before it removes round 2, so the merge still finds its target (PR #1268 review r1, P1)."""
+    from benchhand_core.project import plan as plans
+
+    arguments = _fated_add(project, {"id": "target", "label": "Target", "status": "open"})
+    _killed_at(project.folder, arguments, f"installed({ROUND_1})")
+    before = {path: (project.folder / path).read_bytes() for path in (ROUND_1, ROUND_2)}
+    saved: list[tuple[int, int, int]] = []
+    real = plans.pause
+
+    def editor_at(point: str) -> None:
+        if point == f"classified({ROUND_1})" and not saved:
+            editor_save(project.folder / ROUND_1, before[ROUND_1])
+            saved.append(_identity(project.folder / ROUND_1))
+        real(point)
+
+    monkeypatch.setattr(plans, "pause", editor_at)
+
+    abort = replay(site_at(project.folder), ABORT)
+
+    assert isinstance(abort, Replayed) and not abort.finished, abort
+    assert [(each.code, each.path) for each in abort.findings] == [("write.conflict", ROUND_1)]
+    assert [_identity(project.folder / ROUND_1)] == saved
+    assert {path: (project.folder / path).read_bytes() for path in before} == before
+    targets = [concept["id"] for concept in tomllib.loads(before[ROUND_2].decode())["concepts"]]
+    assert targets == ["target"]
+
+
+class _NoLinks:
+    """The ``os`` module as :mod:`~benchhand_core.project.plan_created` sees it on a file system that refuses hard
+    links and has the no-replace rename."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(os, name)
+
+    @staticmethod
+    def link(*_arguments: Any, **_keywords: Any) -> None:
+        raise OSError(errno.EOPNOTSUPP, "hard links are not supported here")
+
+
+def test_an_abort_of_an_update_whose_witness_links_were_refused_restores_the_round(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file system refuses every witness's link. The update is killed once its round 1 is rewritten; the user
+    removes the imported sketch, which an abort keeps for want of a witness, as on main. The abort then restores
+    round 1 and clears the intent, as on main: the plan marked the refused link before it published the round
+    (PR #1268 review r1, P1)."""
+    arguments = _sketched_update(project, CONCEPTS)
+    held = (project.folder / ROUND_1).read_bytes()
+    monkeypatch.setattr(plan_created, "os", _NoLinks())
+    _killed_at(project.folder, arguments, f"installed({ROUND_1})")
+    assert (project.folder / ROUND_1).read_bytes() != held
+    (project.folder / _SKETCH).unlink()
+
+    directions = replay_directions(site_at(project.folder))
+    aborted = replay(site_at(project.folder), ABORT)
+
+    assert directions is not None and ABORT in directions.possible, directions
+    assert isinstance(aborted, Replayed) and aborted.finished, aborted
+    assert aborted.findings == ()
+    assert (project.folder / ROUND_1).read_bytes() == held
+    assert not intent_exists(project.folder)

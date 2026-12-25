@@ -27,8 +27,9 @@ writing nothing (:func:`~benchhand_core.project.open.inspect_project`):
 - An open project with an interrupted write plan (``write.interrupted``): every benchhand write waits for it, so this
   advice takes the place of the advisory engine's, and the next action is ``write.replay`` in a direction the replay
   core's read-only check (:func:`~benchhand_core.project.plan.replay_directions`) says may run: ``resume``, the
-  default guidance, else ``abort``, with the resume's refusal among the findings. An abort that a stored abort reply
-  fixed finishes what the user chose, so it needs no user; one taken because resume is refused, as after ``git
+  default guidance, else ``abort``, with the resume's refusal among the findings; a resume that is the only
+  direction because the abort was refused before any result is given with the abort's refusal. An abort that a
+  stored abort reply fixed finishes what the user chose, so it needs no user; one taken because resume is refused, as after ``git
   switch`` or while another file holds a retitled decision's id, goes back on the write, so it needs the user. With
   neither direction possible, the guide names no action and gives both refusals. A named save and a one-path
   decision write are settled by the next open, so neither is a replay.
@@ -77,6 +78,10 @@ _REPLAY_REASON = (
 _RESUME_ONLY_REASON = (
     "a write plan of this project was interrupted after it stored its resume, and no benchhand write runs until it "
     "is finished; only resume finishes it"
+)
+_ABORT_REFUSED_REASON = (
+    "a write plan of this project was interrupted, and no benchhand write runs until it is finished; abort is "
+    "refused, as the findings say, so resume finishes it"
 )
 _RECORDED_REASON = (
     "a write plan of this project was interrupted after it stored its abort, and no benchhand write runs until it is "
@@ -198,13 +203,19 @@ def _renderable(tool: str) -> bool:
 def _replay_guidance(directions: Directions) -> tuple[list[EnvelopeNextAction], list[Finding]]:
     """The ``write.replay`` call of an interrupted plan, in the first direction that may run, and the resume's
     refusal, with the abort's too when neither may run. A reason names a direction only when it may run, and the
-    core's refusals name abort only when no stored resume rules it out."""
+    core's refusals name abort only when no stored resume rules it out. Only a stored resume reply reads as one;
+    an abort refused before any result, as for a file of the plan's bytes an editor saved, is given with its
+    refusal."""
     possible = directions.possible
     refused = directions.refused
     findings = list(refused.values()) if RESUME in refused else []
     if RESUME in possible:
-        reason = _REPLAY_REASON if ABORT in possible else _RESUME_ONLY_REASON
-        return [_replay(RESUME, reason, needs_user=False)], findings
+        if ABORT in possible:
+            return [_replay(RESUME, _REPLAY_REASON, needs_user=False)], findings
+        if refused[ABORT].code == RESULT_RECORDED:
+            return [_replay(RESUME, _RESUME_ONLY_REASON, needs_user=False)], findings
+        # Refused before any result, such as by a file of the plan's bytes it never published (PR #1268 review r1).
+        return [_replay(RESUME, _ABORT_REFUSED_REASON, needs_user=False)], [refused[ABORT]]
     if ABORT in possible:
         recorded = refused[RESUME].code == RESULT_RECORDED
         reason = _RECORDED_REASON if recorded else _ABORT_REASON
