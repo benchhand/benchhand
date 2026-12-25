@@ -19,3 +19,7 @@ export declare const validateFdmOrientation: ValidateFunction;
 export declare const validateFdmHints: ValidateFunction;
 export declare const validateFdmFeatureId: ValidateFunction;
 export declare const validateFdmSupports: ValidateFunction;
+export declare const validateFdmInfillPct: ValidateFunction;
+export declare const validateFdmInfillOutcome: ValidateFunction;
+export declare const validateFdmInfillCase: ValidateFunction;
+export declare const validateFdmInfillSuggestion: ValidateFunction;

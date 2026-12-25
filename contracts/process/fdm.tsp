@@ -19,6 +19,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `process/fdm.schema.json` 0.4.0 adds `FdmInfillSuggestion`, with `FdmInfillCase` and `FdmInfillPct`, the shape of an FDM part's `infill_suggestion` row in `print/hints.json` and of its entry in the report (M6.5c, bead `bhn-bn3w.9.17`). It holds the fixed `label` "suggestion; unvalidated scaling", the `outcome` (`suggested`, or "no infill meets the limit"), the `infill_pct` (the lowest of 15, 25, 40, 60 and 100 that meets every case's limit, absent when none does), a one-line `message` and the `cases`: the load case, the requirement whose limit judged it, the converged solid safety factor, the limit's minimum and the lowest infill that meets it. It is a suggestion for the person who slices: it is never a check result, never `measured`, and no requirement is verified by it. The change is additive: no existing definition changes.
+        Migration note: none, because the definitions are new.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `process/fdm.schema.json` 0.3.0 gives `FdmCalibration` the optional `min_skin_layers`, an integer from 1 to 1000 (M6.5a, bead `bhn-bn3w.9.15`): the fewest layers a horizontal skin needs: `fdm.min_feature` fails a top or bottom skin of fewer, with basis `calibrated`, and without it one of fewer than 3, with basis `generic`. A skin of enough layers adds nothing to the check's wall rule. Each field of a calibration is optional, so the change is additive.
@@ -44,7 +51,7 @@ namespace Process.Fdm;
 /** Provisional: the FDM process plugin's machine, material sub-table and part hints (design-v8.3 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions */
 @summary("FdmProcess")
 @id("https://benchhand.dev/contracts/process/fdm.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 union FdmProcess {
   unknown,
@@ -255,6 +262,60 @@ union FdmSupports {
   "none",
   "auto",
   "tree",
+}
+
+/** The infill a suggestion offers, in percent: the lowest of 15, 25, 40, 60 and 100 that meets a limit */
+union FdmInfillPct {
+  15,
+  25,
+  40,
+  60,
+  100,
+}
+
+/** The outcome of an infill suggestion: an infill that meets every limit, or none does */
+union FdmInfillOutcome {
+  "suggested",
+  "no infill meets the limit",
+}
+
+/** One converged load case of an FDM part, judged by its requirement's limit. The solid safety factor is fea.strength's measured value on the homogeneous solid model; the scaled factor of an infill is that value times (infill / 100) to the power 1.5, a Gibson-Ashby scaling that is not validated for FDM (M6.5c) */
+model FdmInfillCase {
+  /** The load case's id on the part */
+  @minLength(1)
+  load_case: string;
+
+  /** The requirement whose limit judges the case: the one that verifies fea.strength on it with the largest minimum */
+  @pattern("^REQ-[0-9]{3}$")
+  requirement: string;
+
+  /** The converged safety factor of the solid, from fea.strength's measured value */
+  solid_safety_factor: float64;
+
+  /** The minimum the requirement's limit asks of the safety factor */
+  limit_min: float64;
+
+  /** The lowest infill whose scaled safety factor meets limit_min; absent when none does */
+  infill_pct?: FdmInfillPct;
+}
+
+/** An FDM part's infill suggestion, from the converged load cases that a requirement's limit judges: the lowest infill that meets every case's limit, or none. It is labelled a suggestion with unvalidated scaling. It is never a check result, never measured and never credit: no check reads it and no requirement is verified by it (design-v8.8 M6.5c) */
+model FdmInfillSuggestion {
+  /** What the figure is: a suggestion, from a scaling that is not validated */
+  label: "suggestion; unvalidated scaling";
+
+  outcome: FdmInfillOutcome;
+
+  /** The lowest infill that meets every case's limit; absent exactly when no infill meets the limit */
+  infill_pct?: FdmInfillPct;
+
+  /** The suggestion as a sentence, with its label */
+  @minLength(1)
+  message: string;
+
+  /** The cases the suggestion rests on, by load case id */
+  @minItems(1)
+  cases: FdmInfillCase[];
 }
 
 @@example(

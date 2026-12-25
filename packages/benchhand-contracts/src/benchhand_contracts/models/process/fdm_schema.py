@@ -359,6 +359,86 @@ class FdmSupports(Enum):
     tree = "tree"
 
 
+class FdmInfillPct(Enum):
+    """
+    The infill a suggestion offers, in percent: the lowest of 15, 25, 40, 60 and 100 that meets a limit
+    """
+
+    int_15 = 15
+    int_25 = 25
+    int_40 = 40
+    int_60 = 60
+    int_100 = 100
+
+
+class FdmInfillOutcome(Enum):
+    """
+    The outcome of an infill suggestion: an infill that meets every limit, or none does
+    """
+
+    suggested = "suggested"
+    no_infill_meets_the_limit = "no infill meets the limit"
+
+
+class FdmInfillCase(ContractModel):
+    """
+    One converged load case of an FDM part, judged by its requirement's limit. The solid safety factor is fea.strength's measured value on the homogeneous solid model; the scaled factor of an infill is that value times (infill / 100) to the power 1.5, a Gibson-Ashby scaling that is not validated for FDM (M6.5c)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    load_case: Annotated[str, Field(min_length=1)]
+    """
+    The load case's id on the part
+    """
+    requirement: Annotated[str, Field(pattern="^REQ-[0-9]{3}$")]
+    """
+    The requirement whose limit judges the case: the one that verifies fea.strength on it with the largest minimum
+    """
+    solid_safety_factor: float
+    """
+    The converged safety factor of the solid, from fea.strength's measured value
+    """
+    limit_min: float
+    """
+    The minimum the requirement's limit asks of the safety factor
+    """
+    infill_pct: FdmInfillPct | None = None
+    """
+    The lowest infill whose scaled safety factor meets limit_min; absent when none does
+    """
+
+
+class FdmInfillSuggestion(ContractModel):
+    """
+    An FDM part's infill suggestion, from the converged load cases that a requirement's limit judges: the lowest infill that meets every case's limit, or none. It is labelled a suggestion with unvalidated scaling. It is never a check result, never measured and never credit: no check reads it and no requirement is verified by it (design-v8.8 M6.5c)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    label: Literal["suggestion; unvalidated scaling"]
+    """
+    What the figure is: a suggestion, from a scaling that is not validated
+    """
+    outcome: FdmInfillOutcome
+    infill_pct: FdmInfillPct | None = None
+    """
+    The lowest infill that meets every case's limit; absent exactly when no infill meets the limit
+    """
+    message: Annotated[str, Field(min_length=1)]
+    """
+    The suggestion as a sentence, with its label
+    """
+    cases: Annotated[list[FdmInfillCase], Field(min_length=1)]
+    """
+    The cases the suggestion rests on, by load case id
+    """
+
+
 class FdmHints(ContractModel):
     """
     A part's [hints.fdm] table in part.toml: how it should be printed. Every field is optional, and a part without the table has no hints (design-v8.3 §6; M3.6)

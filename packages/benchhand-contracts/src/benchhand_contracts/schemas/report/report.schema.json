@@ -4,7 +4,7 @@
   "title": "BuildReport",
   "description": "Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads \"not assessed\". The object is closed (design-v8.7 §10)",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,7 +16,8 @@
     "furnished",
     "analyses",
     "sweeps",
-    "mounts"
+    "mounts",
+    "infill"
   ],
   "properties": {
     "format": {
@@ -66,6 +67,13 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/ReportMount"
+      }
+    },
+    "infill": {
+      "description": "The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReportInfill"
       }
     }
   },
@@ -135,6 +143,7 @@
           }
         }
       ],
+      "infill": [],
       "mounts": [
         {
           "joint": "j-007",
@@ -150,6 +159,23 @@
     }
   ],
   "$defs": {
+    "ReportInfill": {
+      "description": "The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "suggestion"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "suggestion": {
+          "$ref": "../process/fdm.schema.json#/$defs/FdmInfillSuggestion"
+        }
+      }
+    },
     "ReportIdentity": {
       "description": "The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity)",
       "type": "object",

@@ -17,6 +17,7 @@ direction: right
     "analyses": "ReportAnalysisCase[]" { constraint: "req" }
     "sweeps": "ReportSweep[]" { constraint: "req" }
     "mounts": "ReportMount[]" { constraint: "req" }
+    "infill": "ReportInfill[]" { constraint: "req" }
   }
   "report_report__ReportIdentity": {
     class: owned
@@ -77,11 +78,23 @@ direction: right
     "joint": "string"
     "result": "check-result" { constraint: "req" }
   }
+  "report_report__ReportInfill": {
+    class: owned
+    label: "ReportInfill  «type»"
+    shape: sql_table
+    "part": "ProjectPartNumber" { constraint: "req" }
+    "suggestion": "FdmInfillSuggestion" { constraint: "req" }
+  }
 }
 "stub__process_check_result": {
   class: stub
   label: "check-result\n(process/check-result)"
   link: "../../process/check-result/check-result.svg"
+}
+"stub__process_fdm__FdmInfillSuggestion": {
+  class: stub
+  label: "FdmInfillSuggestion\n(process/fdm)"
+  link: "../../process/fdm/fdminfillsuggestion.svg"
 }
 "stub__project_part__PartFurnishedRange": {
   class: stub
@@ -105,3 +118,5 @@ direction: right
 "aggregate__report_report"."report_report"."sweeps" -> "aggregate__report_report"."report_report__ReportSweep": "sweeps [0..*]" { class: composition }
 "aggregate__report_report"."report_report__ReportMount"."result" -> "stub__process_check_result": "result [1]" { class: association }
 "aggregate__report_report"."report_report"."mounts" -> "aggregate__report_report"."report_report__ReportMount": "mounts [0..*]" { class: composition }
+"aggregate__report_report"."report_report__ReportInfill"."suggestion" -> "stub__process_fdm__FdmInfillSuggestion": "suggestion [1]" { class: association }
+"aggregate__report_report"."report_report"."infill" -> "aggregate__report_report"."report_report__ReportInfill": "infill [0..*]" { class: composition }

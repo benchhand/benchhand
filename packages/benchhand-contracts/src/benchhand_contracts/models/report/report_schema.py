@@ -8,8 +8,8 @@ from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
 from enum import Enum
 from ..project import part_schema
+from ..process import check_result_schema, fdm_schema
 from ..solver import analysis_schema
-from ..process import check_result_schema
 
 
 class ReportIdentity(ContractModel):
@@ -54,6 +54,22 @@ class ReportSweepSide(Enum):
 
     low = "low"
     high = "high"
+
+
+class ReportInfill(ContractModel):
+    """
+    The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    part: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+    suggestion: fdm_schema.FdmInfillSuggestion
 
 
 class ReportBomRow(ContractModel):
@@ -234,4 +250,8 @@ class BuildReport(ContractModel):
     mounts: list[ReportMount]
     """
     The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount
+    """
+    infill: list[ReportInfill]
+    """
+    The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one
     """

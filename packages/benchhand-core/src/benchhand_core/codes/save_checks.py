@@ -64,5 +64,6 @@ CODES: Mapping[str, str] = {
     "requirement.check_unknown": "a requirement's verified_by names a check with no declared quantity",
     "requirement.field_not_check": "a requirement's verified_by names topopt, a topology field, which is a suggestion to model from and never a check",
     "requirement.no_limit": "a requirement measures a scalar quantity and states no limit to judge it by",
+    "requirement.suggestion_not_check": "a requirement's verified_by names the infill suggestion, which is a hint for the person who slices and never a check",
     "requirement.unit_mismatch": "a requirement's limit is in a unit of another dimension than its quantity",
 }

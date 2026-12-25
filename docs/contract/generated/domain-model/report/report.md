@@ -26,8 +26,10 @@ Relationships in diagram 1:
 | report | composition via `sweeps` | ReportSweep | 0..* |
 | ReportMount | association via `result` | check-result (process/check-result) | 1 |
 | report | composition via `mounts` | ReportMount | 0..* |
+| ReportInfill | association via `suggestion` | FdmInfillSuggestion (process/fdm) | 1 |
+| report | composition via `infill` | ReportInfill | 0..* |
 
-Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`project/part`](../project/part.md), [`solver/analysis`](../solver/analysis.md).
+Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`process/fdm`](../process/fdm.md), [`project/part`](../project/part.md), [`solver/analysis`](../solver/analysis.md).
 
 ## Types
 
@@ -44,6 +46,7 @@ Types of other contracts, drawn as stubs: [`process/check-result`](../process/ch
 | `analyses` | `ReportAnalysisCase[]` | yes | Each load case the build expects, one per made part and load case, by part and load case: the solve and the matched result of each FEA check (design-v8.7 §§2, 6) |
 | `sweeps` | `ReportSweep[]` | yes | The motion sweep of each joint the build expects, one entry per side of a revolute or prismatic joint and one per fixed joint, in the record's joint order: the matched result of joint_sweep on it (design-v8.7 §§2, 6). It is empty when the record has no joint to sweep |
 | `mounts` | `ReportMount[]` | yes | The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount |
+| `infill` | `ReportInfill[]` | yes | The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one |
 
 ### `ReportIdentity`
 
@@ -115,6 +118,15 @@ The matched mount result of a fixed joint, or of the project when a flow list na
 |---|---|---|---|
 | `joint` | `string` | no | The joint's id; absent for the project's one pair |
 | `result` | `check-result` | yes |  |
+
+### `ReportInfill`
+
+The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `part` | `ProjectPartNumber` | yes |  |
+| `suggestion` | `FdmInfillSuggestion` | yes |  |
 
 ## Enums
 

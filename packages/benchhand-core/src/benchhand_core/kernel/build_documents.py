@@ -33,6 +33,7 @@ from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
 
 from benchhand_core.checks.outputs import DOCUMENT_ROLES, OUTPUT_MAX_BYTES
 from benchhand_core.kernel.scene import Built
@@ -65,12 +66,13 @@ _MESSAGE_MAX = 4000
 class DocumentInputs:
     """What a build's documents are rendered from: the assembly's ``scene`` the ``assemble`` stage was sent, the
     verified bytes ``glb`` of its product GLB, the build's matched ``checks`` and the record ``source`` the build
-    read before any part ran."""
+    read before any part ran, and the ``infill`` suggestions of its FDM parts, by part number."""
 
     scene: Built
     glb: bytes
     checks: Sequence[CheckResult]
     source: ReportSource
+    infill: Mapping[str, FdmInfillSuggestion] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -132,7 +134,10 @@ def _report(job: Job, inputs: DocumentInputs, limit: int) -> dict[str, bytes] | 
     sets it, and every file before any is published."""
     try:
         report = build_report(
-            inputs.source, BuildOutcome(inputs.scene, inputs.checks), job.revisions, job.version
+            inputs.source,
+            BuildOutcome(inputs.scene, inputs.checks, infill=inputs.infill),
+            job.revisions,
+            job.version,
         )
         rendered = render_report(report, limit=limit)
     except ReportRefusedError as refused:
