@@ -21,7 +21,7 @@ A ``freecadcmd`` of its own, which imports nothing of benchhand's, then opens th
 tree as JSON: the document's Label and ``Meta``, and each object's Label, type, container, placement, link, volume
 and material, with the volume of each part's STEP. Each sentence of the bead's acceptance has its test below.
 
-It needs FreeCAD 1.1.4's ``freecadcmd`` (``FREECADCMD``, a path or a name on ``PATH``, or ``freecadcmd`` on ``PATH``)
+It needs the ``freecadcmd`` of the FreeCAD that ``FREECAD_VERSION`` names (``FREECADCMD``, a path or a name on ``PATH``, or ``freecadcmd`` on ``PATH``)
 and skips without it, as the other real-FreeCAD tests do. ``freecad-qualification.yml`` installs FreeCAD and runs it,
 on a dispatch and on a release-candidate tag, and its evidence record needs each case below passed
 (``tools/ci/freecad_evidence.py``, ``REQUIRED_CASES``): a skip or a deselected case fails the leg. That is a
@@ -46,11 +46,12 @@ from typing import Any
 import pytest
 from _rc_mcp import Served
 from _rc_wheels import UV, copy_sources, install_host, ok_in, outside_env, stamp_and_build
+from freecad_real import real_freecadcmd, wanted_version
 
 ROOT = Path(__file__).resolve().parents[1]
 LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
 VERSION = "0.3.0rc1"
-FREECAD_VERSION = "FreeCAD 1.1.4"
+FREECAD_VERSION = wanted_version()
 PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
 H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
 """The lamp's printer, as ``machine.new`` takes it (``benchhand.toml`` ``[machines] fdm = "h2d"``)."""
@@ -167,27 +168,15 @@ with open({out!r}, "w") as handle:
 """What a ``freecadcmd`` of its own reads of the document: nothing of benchhand's is imported."""
 
 
-def real_freecadcmd() -> Path | None:
-    """The FreeCAD 1.1.4 ``freecadcmd`` that ``FREECADCMD`` names, as a path or a name on ``PATH``, or the one on
-    ``PATH``, made absolute; None when there is none of that version."""
-    found = shutil.which(os.environ.get("FREECADCMD") or "freecadcmd")
-    if found is None:
-        return None
-    try:
-        printed = subprocess.run(
-            [found, "--version"], capture_output=True, text=True, timeout=60, check=False
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return Path(found).absolute() if printed.startswith(FREECAD_VERSION) else None
-
-
-FREECADCMD = real_freecadcmd()
+_FOUND = real_freecadcmd(FREECAD_VERSION)
+FREECADCMD = _FOUND.absolute() if _FOUND else None
 # One xdist group: the module's `lamp` fixture builds the lamp once, on one worker (`task test-wheel`).
 pytestmark = [
     pytest.mark.wheel,
     pytest.mark.xdist_group("acceptance-document"),
-    pytest.mark.skipif(FREECADCMD is None, reason="needs FreeCAD 1.1.4's freecadcmd"),
+    pytest.mark.skipif(
+        FREECADCMD is None, reason=f"needs the freecadcmd of FreeCAD {FREECAD_VERSION or 'FREECAD_VERSION'}"
+    ),
     pytest.mark.skipif(UV is None, reason="needs uv"),
 ]
 

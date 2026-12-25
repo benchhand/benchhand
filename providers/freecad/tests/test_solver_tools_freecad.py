@@ -2,18 +2,18 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The gmsh and CalculiX that FreeCAD 1.1.4 ships, on a real FreeCAD (design-v8.7 §6 Install, OA-19; bead bhn-u9dh5).
+"""The gmsh and CalculiX that FreeCAD ships, on a real FreeCAD of the version ``FREECAD_VERSION`` names
+(design-v8.7 §6 Install, OA-19; bead bhn-u9dh5).
 
 FEA takes gmsh and CalculiX from the pinned FreeCAD install, since upstream's own Linux programs need system libraries
 that a stock host lacks. These cases check, on each platform that ``freecad-qualification.yml`` installs, that the
 bundle holds both beside ``freecadcmd``, that each starts on a host with nothing but ``PATH`` and reports a version the
-solver provider accepts, and that ``benchhand setup`` finds both in the managed install. A host without FreeCAD 1.1.4
+solver provider accepts, and that ``benchhand setup`` finds both in the managed install. A host without that FreeCAD
 skips them, as CI's pull request runners do. They are marked ``wheel``, as the other real-FreeCAD tests are.
 """
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -22,34 +22,27 @@ import pytest
 from benchhand_core.env.setup import SetupPlanner
 from benchhand_core.env.solvers import SOLVER_STEP, TOOLS, SolverSource, pinned_installs, reported_version
 from benchhand_core.freecad.host import Host
+from freecad_real import real_freecadcmd, wanted_version
 from repo_support import CHECKOUT
 
-VERSION = "1.1.4"
+VERSION = wanted_version()
 SHIPPED = {"gmsh": "4.15.0", "ccx": "2.23"}
-"""The version of each tool in FreeCAD 1.1.4's bundle, on every platform it ships for."""
+"""The version of each tool in the bundle of the FreeCAD under test (1.1.4's, until the matrix has another row), on every platform it ships for."""
 BEAM = CHECKOUT / "tests" / "fixtures" / "fea-beam"
 BARE = {"PATH": "/usr/bin:/bin"}
 """An environment that holds nothing a bundle could borrow: no ``LD_LIBRARY_PATH``, and no tool on ``PATH``."""
 
 
 def real_bin() -> Path | None:
-    """The folder of the FreeCAD 1.1.4 ``freecadcmd`` of this host, or None."""
-    named = os.environ.get("FREECADCMD") or shutil.which("freecadcmd")
-    if not named:
-        return None
-    try:
-        printed = subprocess.run(
-            [named, "--version"], capture_output=True, text=True, timeout=60, check=False
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return Path(named).resolve().parent if printed.startswith(f"FreeCAD {VERSION}") else None
+    """The folder of the ``freecadcmd`` of FreeCAD ``VERSION`` on this host, or None."""
+    found = real_freecadcmd(VERSION)
+    return found.resolve().parent if found else None
 
 
 BIN = real_bin()
 pytestmark = [
     pytest.mark.wheel,
-    pytest.mark.skipif(BIN is None, reason=f"needs FreeCAD {VERSION}'s freecadcmd"),
+    pytest.mark.skipif(BIN is None, reason=f"needs the freecadcmd of FreeCAD {VERSION or 'FREECAD_VERSION'}"),
 ]
 
 

@@ -376,6 +376,11 @@ disposition = "keep"
 reason = "FreeCAD qualification evidence record (spec 015 FR-049); kept"
 
 [[module]]
+path = "tests/test_freecad_real.py"
+disposition = "keep"
+reason = "the required real FreeCAD tests read their version from the matrix or the installed pin (spec 015 FR-049); kept"
+
+[[module]]
 path = "tests/test_freecad_job_contract.py"
 disposition = "keep"
 reason = "FreeCAD job contract; parked, kept"
