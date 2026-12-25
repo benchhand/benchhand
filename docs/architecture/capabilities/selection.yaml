@@ -189,7 +189,10 @@ capabilities:
     note: The F3-envelope and F3-as-bought basis of a bought part, and the
       findings of its check, are on main (record/fidelity.py). The
       release BOM and release notes that list every envelope-only part
-      are not built, as no release tool is registered.
+      are not built, as no release tool is registered. The F3 decision
+      table is a standalone check of a legacy record, not a wired gate
+      or validation warning, and validation gives none of its findings
+      (record/test_fidelity.py).
     source:
       kind: plan
       ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27

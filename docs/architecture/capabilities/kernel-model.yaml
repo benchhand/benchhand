@@ -207,9 +207,10 @@ capabilities:
     note: The engine moved from the SheetMetal addon to flatmat on
       2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The
       sheet-flatmat provider runs it, in a uv project of its own so OCP stays
-      out of the root workspace (bhn-1uncx). The host can't start a uv
-      provider yet, and the golden fixtures against SheetMetal and the flat
-      STEP aren't built.
+      out of the root workspace (bhn-1uncx), and the host builds it from its
+      shipped lock and unfolds sheet_bracket (test_sheet_flatmat_host.py).
+      The golden fixtures against SheetMetal aren't built, and a flat STEP
+      is still refused (providers/sheet-flatmat/tests/test_unfold.py).
     source:
       kind: plan
       ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27

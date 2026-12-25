@@ -14,14 +14,14 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
 | P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
-| P2 | 30 | 15 | 5 | 9 | 1 | 0 | 28 | 2 |
+| P2 | 30 | 7 | 7 | 9 | 1 | 6 | 22 | 8 |
 | P3 | 11 | 1 | 2 | 7 | 1 | 0 | 9 | 2 |
 | P4 | 32 | 4 | 2 | 18 | 8 | 0 | 24 | 8 |
 | P5 | 10 | 0 | 0 | 7 | 2 | 1 | 7 | 3 |
 | P6 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
-| **all** | **100** | 26 | 14 | 47 | 12 | 1 | 80 | 20 |
+| **all** | **100** | 18 | 16 | 47 | 12 | 7 | 74 | 26 |
 
 MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built, 11 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
@@ -54,29 +54,29 @@ MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built,
 | [cel-rule-pipeline](#cel-rule-pipeline) | CEL rule pipeline | core | `containers.md:celTypes` | built | baseline | `packages/benchhand-core`, `tools/celcheck`, `tools/gen` | 0 | 1 |
 | [rule-lists](#rule-lists) | Rule lists | core | `layers.md:flowDir` | partial | baseline | `packages/benchhand-core` | 0 | 0 |
 | [gate-policy](#gate-policy) | Gate policy | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 2 |
-| [decision-records](#decision-records) | Gate decisions and decision records | core | `containers.md:flowEngine` | built | baseline | `packages/benchhand-core` | 2 | 0 |
-| [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | built | baseline | `packages/benchhand-core` | 0 | 0 |
+| [decision-records](#decision-records) | Gate decisions and decision records | core | `containers.md:flowEngine` | dropped | deferred | `packages/benchhand-core` | 2 | 0 |
+| [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
 | [result-envelope](#result-envelope) | Result envelope and next actions | mcp-surface | `containers.md:surface` | partial | baseline | `packages/benchhand-core`, `contracts` | 0 | 0 |
 | [guide-service](#guide-service) | Guidance from the server | core | `containers.md:guide` | planned | baseline | `packages/benchhand-core`, `flow` | 1 | 0 |
 | [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 8 | 2 |
-| [state-database](#state-database) | The project state database | core | `containers.md:runStore` | built | baseline | `packages/benchhand-core` | 0 | 0 |
-| [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | built | baseline | `packages/benchhand-core` | 0 | 0 |
-| [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | built | baseline | `packages/benchhand-core` | 0 | 0 |
-| [job-journal](#job-journal) | In-memory jobs with a journal in the state database | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 0 | 0 |
-| [run-leases](#run-leases) | Run leases | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 0 | 0 |
+| [state-database](#state-database) | The project state database | core | `containers.md:runStore` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
+| [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
+| [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
+| [job-journal](#job-journal) | In-memory jobs with a journal in .benchhand/jobs.sqlite | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 0 | 0 |
+| [run-leases](#run-leases) | Run leases | core | `containers.md:jobService` | partial | baseline | `packages/benchhand-core` | 0 | 0 |
 | [project-profile](#project-profile) | Project-start profile | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 3 | 0 |
 | [selection-assessment](#selection-assessment) | Use case and candidate selection | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [change-impact](#change-impact) | Change impact | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [existing-equipment](#existing-equipment) | Existing equipment and occurrence roles | core | `containers.md:record` | built | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | Assembly steps and joint evidence | core | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 1 | 0 |
-| [annotation-set](#annotation-set) | Annotation set | contracts | `containers.md:record` | built | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
+| [annotation-set](#annotation-set) | Annotation set | contracts | `containers.md:record` | partial | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [middleware-chain](#middleware-chain) | Middleware chain | core | `containers.md:middleware` | built | baseline | `packages/benchhand-core` | 0 | 0 |
 | [design-recheck](#design-recheck) | Design recheck record | core | `containers.md:domain` | planned | deferred | `packages/benchhand-core` | 3 | 0 |
 | [freecad-environment-pins](#freecad-environment-pins) | FreeCAD addon pins and Python lock | contracts | `containers.md:freecadProvider` | built | baseline | `contracts` | 0 | 0 |
 | [purchased-part-fidelity](#purchased-part-fidelity) | Bought-part fidelity levels | contracts | `containers.md:record` | partial | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [supplier-calibration](#supplier-calibration) | Supplier data as calibration | contracts | `containers.md:record` | built | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [product-identity](#product-identity) | Product identity fields | contracts | `containers.md:record` | built | baseline | `contracts` | 0 | 0 |
-| [decision-manifest-hash](#decision-manifest-hash) | The manifest hash of an approval | contracts | `containers.md:record` | built | baseline | `contracts` | 0 | 0 |
+| [decision-manifest-hash](#decision-manifest-hash) | The manifest hash of an approval | contracts | `containers.md:record` | dropped | deferred | `contracts` | 0 | 0 |
 | [product-scene-structure](#product-scene-structure) | Product and scene exports by occurrence role | core | `containers.md:record` | proposed | deferred | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [units-model](#units-model) | Units model, quantities and dimensions | core | `containers.md:record` | partial | baseline | `packages/benchhand-contracts`, `packages/benchhand-core` | 0 | 0 |
 | [design-parameters](#design-parameters) | Design-parameter specs | core | `containers.md:record` | partial | baseline | `packages/benchhand-contracts`, `packages/benchhand-core` | 0 | 0 |
@@ -196,29 +196,29 @@ flowchart LR
     cel_rule_pipeline["CEL rule pipeline<br/>P2, built"]:::built
     rule_lists["Rule lists<br/>P2, partial"]:::partial
     gate_policy["Gate policy<br/>P2, planned"]:::planned
-    decision_records["Gate decisions and decision records<br/>P2, built"]:::built
-    scoped_reapproval["Scoped approvals and changed-since-approval<br/>P2, built"]:::built
+    decision_records["Gate decisions and decision records<br/>P2, dropped"]:::dropped
+    scoped_reapproval["Scoped approvals and changed-since-approval<br/>P2, dropped"]:::dropped
     result_envelope["Result envelope and next actions<br/>P2, partial"]:::partial
     guide_service["Guidance from the server<br/>P2, planned"]:::planned
     version_snapshots["Version snapshots, seal and verify<br/>P2, planned"]:::planned
-    state_database["The project state database<br/>P2, built"]:::built
-    managed_ignores["Managed .benchhand/.gitignore and .gitattributes<br/>P2, built"]:::built
-    object_store["Content-addressed object store<br/>P2, built"]:::built
-    job_journal["In-memory jobs with a journal in the state database<br/>P2, built"]:::built
-    run_leases["Run leases<br/>P2, built"]:::built
+    state_database["The project state database<br/>P2, dropped"]:::dropped
+    managed_ignores["Managed .benchhand/.gitignore and .gitattributes<br/>P2, dropped"]:::dropped
+    object_store["Content-addressed object store<br/>P2, dropped"]:::dropped
+    job_journal["In-memory jobs with a journal in .benchhand/jobs.sqlite<br/>P2, built"]:::built
+    run_leases["Run leases<br/>P2, partial"]:::partial
     project_profile["Project-start profile<br/>P2, planned"]:::planned
     selection_assessment["Use case and candidate selection<br/>P2, planned"]:::planned
     change_impact["Change impact<br/>P2, planned"]:::planned
     existing_equipment["Existing equipment and occurrence roles<br/>P2, built"]:::built
     assembly_steps_and_coupons["Assembly steps and joint evidence<br/>P2, planned"]:::planned
-    annotation_set["Annotation set<br/>P2, built"]:::built
+    annotation_set["Annotation set<br/>P2, partial"]:::partial
     middleware_chain["Middleware chain<br/>P2, built"]:::built
     design_recheck["Design recheck record<br/>P2, planned"]:::planned
     freecad_environment_pins["FreeCAD addon pins and Python lock<br/>P2, built"]:::built
     purchased_part_fidelity["Bought-part fidelity levels<br/>P2, partial"]:::partial
     supplier_calibration["Supplier data as calibration<br/>P2, built"]:::built
     product_identity["Product identity fields<br/>P2, built"]:::built
-    decision_manifest_hash["The manifest hash of an approval<br/>P2, built"]:::built
+    decision_manifest_hash["The manifest hash of an approval<br/>P2, dropped"]:::dropped
     product_scene_structure["Product and scene exports by occurrence role<br/>P2, proposed"]:::proposed
     units_model["Units model, quantities and dimensions<br/>P2, partial"]:::partial
     design_parameters["Design-parameter specs<br/>P2, partial"]:::partial
@@ -312,21 +312,19 @@ flowchart LR
   gate_policy -.-> decision_records
   gate_policy -.-> rule_lists
   decision_records -.-> flow_engine
-  decision_records --> record_store
-  scoped_reapproval --> decision_records
-  scoped_reapproval --> evidence_assessment
+  decision_records -.-> record_store
+  scoped_reapproval -.-> decision_records
+  scoped_reapproval -.-> evidence_assessment
   result_envelope --> contracts_pipeline
   result_envelope -.-> flow_engine
   guide_service -.-> flow_engine
   version_snapshots -.-> record_store
   version_snapshots -.-> object_store
   version_snapshots -.-> managed_ignores
-  state_database --> record_store
-  managed_ignores --> record_store
-  object_store --> state_database
+  state_database -.-> record_store
+  managed_ignores -.-> record_store
+  object_store -.-> state_database
   job_journal --> job_service
-  job_journal --> state_database
-  run_leases --> state_database
   run_leases --> job_service
   project_profile -.-> record_store
   project_profile -.-> flow_engine
@@ -354,7 +352,7 @@ flowchart LR
   record_ops -.-> mcp_server
   machine_profile -.-> record_store
   interaction_chat_fallbacks -.-> mcp_server
-  interaction_chat_fallbacks --> decision_records
+  interaction_chat_fallbacks -.-> decision_records
   interaction_chat_fallbacks --> job_service
   gate_packet -.-> decision_records
   gate_packet -.-> scoped_reapproval
@@ -450,8 +448,8 @@ flowchart LR
   supplier_calibration --> evidence_assessment
   supplier_calibration -.-> machine_profile
   product_identity --> record_store
-  decision_manifest_hash --> decision_records
-  decision_manifest_hash --> scoped_reapproval
+  decision_manifest_hash -.-> decision_records
+  decision_manifest_hash -.-> scoped_reapproval
   hazards_risk_assessment -.->|proposed| product_docs
   hazards_risk_assessment -.->|no phase| release_packaging
   bounded_results -.-> result_envelope
@@ -788,8 +786,8 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 #### Capabilities with no MCP tool (17)
 
-- [scoped-reapproval](#scoped-reapproval) (P2, built)
-- [annotation-set](#annotation-set) (P2, built)
+- [scoped-reapproval](#scoped-reapproval) (P2, dropped)
+- [annotation-set](#annotation-set) (P2, partial)
 - [generators](#generators) (P4, planned)
 - [documentation-set](#documentation-set) (P4, partial)
 - [part-source-provider](#part-source-provider) (P4, planned)
@@ -798,7 +796,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [purchased-part-fidelity](#purchased-part-fidelity) (P2, partial)
 - [supplier-calibration](#supplier-calibration) (P2, built)
 - [product-identity](#product-identity) (P2, built)
-- [decision-manifest-hash](#decision-manifest-hash) (P2, built)
+- [decision-manifest-hash](#decision-manifest-hash) (P2, dropped)
 - [hazards-risk-assessment](#hazards-risk-assessment) (no phase, planned)
 - [viewer-ocp](#viewer-ocp) (P5, dropped)
 - [product-scene-structure](#product-scene-structure) (P2, proposed)
@@ -1393,15 +1391,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Gate decisions and decision records.** Record who approved what, through which channel (app, chat or auto), with the user's words quoted; an empty or declined answer leaves the gate open. The engine writes design/decisions/ itself, including the VOIDs it records after a failing full check.
 
 - Layer and container: core, `containers.md:flowEngine`
-- Phase and status: P2, built, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: `flow/flow.schema.json#/$defs/TransitionRequest`, `record/decision.schema.json`
 - MCP tools: `flow.record_decision`, `flow.record_provisional`
 - CLI: –
 - Depends on: [flow-engine](#flow-engine), [record-store](#record-store)
 - ADRs: ADR-0003, ADR-0018, ADR-0019
-- Evidence: `packages/benchhand-core/src/benchhand_core/flow/decision_writer.py#FlowDecisionWriter`, `packages/benchhand-core/src/benchhand_core/flow/decision_request.py`, `packages/benchhand-core/tests/flow/test_decision_writer.py`, `packages/benchhand-core/tests/flow/test_transition_void.py`
-- Note: The engine supplies the citation of the interval-acceptance decision from the record, and TransitionRequest has no field for it; the owner decided this on 2026-11-27 (docs/phases/phase-0-1.md#decided, docs/contract/flow.md#gate-decisions).
+- Note: Historical. The gate engine that wrote these records (FlowDecisionWriter, the VOIDs after a failing full check) is still in the tree but no tool binds it. The active flow binds flow.advance and flow.loop_back, not flow.transition, and the owner removed gate decisions from it (docs/adr/0019-scoped-reapproval.md). The current design decisions are a distinct behaviour, specified in contracts/project/decision.tsp, and this row does not credit them.
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-record/scripts/decision_records.py`
 
@@ -1410,15 +1407,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Scoped approvals and changed-since-approval.** A human-gate approval records the items it covers with their fingerprints. A later change marks only the changed items changed_since_approval; the stage stays where it is, and the next human gate confirms each item with a diff. A CEL selector in flow.yaml picks the affected items.
 
 - Layer and container: core, `containers.md:flowEngine`
-- Phase and status: P2, built, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: `flow/flow.schema.json#/$defs/ApprovalScope`, `flow/flow.schema.json#/$defs/ApprovedItemState`
 - MCP tools: –
 - CLI: –
 - Depends on: [decision-records](#decision-records), [evidence-assessment](#evidence-assessment)
 - ADRs: ADR-0019
-- Evidence: `packages/benchhand-core/src/benchhand_core/flow/approval_scope.py#item_scope`, `packages/benchhand-core/src/benchhand_core/flow/item_states.py#item_states`, `packages/benchhand-core/src/benchhand_core/flow/freeze_check.py`, `packages/benchhand-core/tests/flow/test_approval_scope.py`, `packages/benchhand-core/tests/flow/test_item_states.py`, `packages/benchhand-core/tests/flow/test_migrated_confirmation.py`
-- Note: A migrated decision has no approval scope and needs confirmation at the next human gate; it does not cover the whole stage (docs/phases/phase-0-1.md, docs/adr/0019-scoped-reapproval.md#amendment-2026-11-27). The owner decided on 2026-11-28 how the confirmation is recorded, and that freeze and release are refused until then (docs/specs/decisions-approvals.md REQ-17 and REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
+- Note: Historical. ADR-0019 retires item-scoped reapproval, changed_since_approval and the confirmation of migrated decisions (docs/adr/0019-scoped-reapproval.md). The fingerprint and diff code is still in the tree, but the active flow advances without a renewed item approval, so no next-human-gate workflow is on main.
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### result-envelope
@@ -1474,15 +1470,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **The project state database.** One SQLite file in WAL mode, .benchhand/state.sqlite, for the state that is derivable or disposable: the tables facts, jobs, search, renders, objects_index, preview and work_units. Nothing in it is the only copy of anything that matters, so deleting it costs time, never correctness. BENCHHAND_STATE_DIR moves it out of the project.
 
 - Layer and container: core, `containers.md:runStore`
-- Phase and status: P2, built, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0023
-- Evidence: `packages/benchhand-core/src/benchhand_core/storage/state.py#connect`, `packages/benchhand-core/src/benchhand_core/storage/state_tables.py`, `packages/benchhand-core/tests/storage/test_state.py`
-- Note: Phase 2 builds the file with the jobs and objects_index tables. The earlier design's leases table is superseded by one project lock (docs/adr/0023-storage-layout.md#amendment-2026-12-06). Each later table lands with the capability that fills it, facts with fact-cache, renders with render-output, search with docs-index and standards-parts-data, preview with preview-host and work_units with scratch-workspaces (docs/adr/0023-storage-layout.md).
+- Note: Historical. ADR-0032 supersedes this layout (docs/adr/0032-git-store-and-project-format.md). The jobs journal moved to .benchhand/jobs.sqlite, which job-journal credits, and the wide state.sqlite is not the baseline. The earlier design's leases table was already superseded by one project lock (docs/adr/0023-storage-layout.md#amendment-2026-12-06).
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 
 ### managed-ignores
@@ -1490,15 +1485,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Managed .benchhand/.gitignore and .gitattributes.** Write and keep the two managed files under .benchhand/: ignore everything by default, track the sealed text (json, yaml, csv, md), treat the sealed binaries as the project's storage choice says (ignored, git LFS or plain git), and mark the sealed folders linguist-generated -diff. Nothing in design/ is ignored, and the user's top-level .gitignore stays as the user wrote it.
 
 - Layer and container: core, `containers.md:versions`
-- Phase and status: P2, built, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0023
-- Evidence: `packages/benchhand-core/src/benchhand_core/storage/ignores.py#render_gitignore`, `packages/benchhand-core/src/benchhand_core/storage/ignores.py#render_gitattributes`, `packages/benchhand-core/tests/storage/test_ignores.py`
-- Note: It replaces the prototype's hw/.gitignore storage block and settles the managed-block part of IR-012.
+- Note: Historical. The two rendered files under .benchhand/ are retired behaviour, and setup writes no project files. The first named save appends .benchhand/*, !.benchhand/version/ and exports/ to the project's own .gitignore and never rewrites a rule (docs/adr/0032-git-store-and-project-format.md, decision 5).
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 - Prototype: `skills/cad-record/scripts/layout.py`
 
@@ -1507,21 +1501,20 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Content-addressed object store.** Keep the binary outputs (STEP, STL, 3MF, GLB, PNG, PDF, SVG, FCStd) once each under .benchhand/objects/sha256/, hard-linked into the sealed bundles, with the objects_index table of the state database for garbage collection.
 
 - Layer and container: core, `containers.md:versions`
-- Phase and status: P2, built, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
 - Depends on: [state-database](#state-database)
 - ADRs: ADR-0023
-- Evidence: `packages/benchhand-core/src/benchhand_core/storage/objects.py#FilesystemObjectStore`, `packages/benchhand-core/src/benchhand_core/storage/collection.py`, `packages/benchhand-core/tests/storage/test_objects.py`
-- Note: The store is per project; no store is shared across projects (docs/adr/0023-storage-layout.md). Which component puts a provider's verified artifacts into it stays open under artifact-placement.
+- Note: Historical. ADR-0032 removes .benchhand/objects/ and the sealed bundles from the version path (docs/adr/0032-git-store-and-project-format.md); a saved version is a Git commit, not a hard-linked bundle. The filesystem store code is still in the tree and is not credited. Which component puts a provider's verified artifacts into the store stays open under artifact-placement.
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 - Open questions: [artifact-placement](#artifact-placement)
 
 ### job-journal
 
-**In-memory jobs with a journal in the state database.** Keep job state in memory while the server runs, and journal each job's start, finish and failure, its arguments, their digest and its idempotency key in the jobs table. The same key with the same inputs replays; different inputs are a conflict. After a restart jobs.status answers interrupted with the exact re-run call, long jobs resume from their checkpoints in facts, and a start judges and removes leftover staging folders by the rule in docs/contract/jobs.md, section "Staging cleanup and garbage collection".
+**In-memory jobs with a journal in .benchhand/jobs.sqlite.** Keep job state in memory while the server runs, and journal each job's start, finish and failure, its arguments, their digest and its idempotency key in the jobs table of .benchhand/jobs.sqlite. The same key with the same inputs replays; different inputs are a conflict. After a restart jobs.status answers interrupted with the exact re-run call.
 
 - Layer and container: core, `containers.md:jobService`
 - Phase and status: P2, built, baseline
@@ -1529,25 +1522,26 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Contracts: `jobs/job.schema.json`
 - MCP tools: –
 - CLI: –
-- Depends on: [job-service](#job-service), [state-database](#state-database)
+- Depends on: [job-service](#job-service)
 - ADRs: ADR-0004, ADR-0018, ADR-0023
 - Evidence: `packages/benchhand-core/src/benchhand_core/jobs/journal.py`, `packages/benchhand-core/src/benchhand_core/jobs/database.py`, `packages/benchhand-core/tests/test_job_journal.py`, `packages/benchhand-core/tests/test_job_database.py`
-- Note: It replaces the per-job JSON files under .benchhand/runs/ on main (bead bhn-5qa), and its contract change updates contracts/jobs/. Job logs stay files under .benchhand/logs/.
+- Note: The journal is durable, but the checkpoint store is process-local (jobs/checkpoints.py), so a restarted job recomputes its units; restart-resumable work is not built. It replaces the per-job JSON files under .benchhand/runs/ on main (bead bhn-5qa), and its contract change updates contracts/jobs/. Job logs stay files under .benchhand/logs/.
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 
 ### run-leases
 
-**Run leases.** The run guard that keeps two processes off the same version or build, in place of lock and PID files. The earlier design held it as a leases table with a heartbeat. One project lock, an exclusive flock on .benchhand/lock, and a 24-hour GC grace replace that table.
+**Run leases.** One project lock, an exclusive flock on <git-common-dir>/benchhand/<project-id>.lock shared by every worktree of the project, in place of lock and PID files. The job service takes it for the two file-moving steps, moving a damaged journal aside and removing a stale tmp/job-<ulid>/ folder. Journal writes never take it; SQLite's own write lock serialises them.
 
 - Layer and container: core, `containers.md:jobService`
-- Phase and status: P2, built, baseline
+- Phase and status: P2, partial, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
 - CLI: –
-- Depends on: [state-database](#state-database), [job-service](#job-service)
+- Depends on: [job-service](#job-service)
 - ADRs: ADR-0023
-- Evidence: `packages/benchhand-core/src/benchhand_core/storage/lock.py#ProjectLock`, `packages/benchhand-core/src/benchhand_core/storage/collection.py#MIN_AGE_SECONDS`, `packages/benchhand-core/tests/storage/test_project_lock.py`
+- Evidence: `packages/benchhand-core/src/benchhand_core/storage/lock.py#hold_store_lock`, `packages/benchhand-core/src/benchhand_core/project/job_service.py#project_job_service`, `packages/benchhand-core/tests/test_job_project_lock.py`
+- Note: The lock and the job service's use of it are on main. A guard that keeps two processes off the same version or build is not built from them, and the earlier .benchhand/lock and its 24-hour object GC grace belong to the retired store (docs/adr/0032-git-store-and-project-format.md).
 - Source: adr: `docs/adr/0023-storage-layout.md#amendment-2026-12-06`
 - Prototype: `skills/cad-flow/scripts/process_lifecycle.py`
 
@@ -1632,7 +1626,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Annotation set.** One annotation set per part and assembly, derived from the record and editable by the user: groups (subassemblies and sourcing), callout targets, one material per body, surface finish, notes and weld callouts, and the numbered assembly order. The drawings, renders, viewer and .FCStd export all read it.
 
 - Layer and container: contracts, `containers.md:record`
-- Phase and status: P2, built, baseline
+- Phase and status: P2, partial, baseline
 - Owner: `contracts`, `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
@@ -1640,6 +1634,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017
 - Evidence: `contracts/record/annotations.tsp`, `packages/benchhand-core/src/benchhand_core/record/rules/annotation_index.py`, `packages/benchhand-core/src/benchhand_core/record/rules/annotations.py`, `packages/benchhand-core/tests/record/test_annotations.py`, `packages/benchhand-core/tests/record/test_annotation_edits.py`
+- Note: The contract and the validators of authored edits are on main. The validator takes an already derived set. Deriving the set from the record, and the drawings, renders, viewer and .FCStd export that read it, are not built; spec 005 assigns them to Phase 4 (specs/005-record-model-extensions/spec.md).
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Contracts not yet published: contracts/record/annotations
 - Open questions: [annotation-set-phase](#annotation-set-phase)
@@ -1814,8 +1809,8 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [mcp-server](#mcp-server), [decision-records](#decision-records), [job-service](#job-service)
 - ADRs: ADR-0008, ADR-0009, ADR-0018
-- Evidence: `packages/benchhand-core/src/benchhand_core/flow/decision_request.py`, `packages/benchhand/src/benchhand/server/session.py#ClientProfile`, `packages/benchhand-core/tests/flow/test_decision_request.py`
-- Note: The baseline channel is on main. A gate decision records its approval through channel chat (flow/decision_request.py), the server reads the client's advertised capabilities (ClientProfile), and long work returns a job handle. No module picks a channel per interaction from an ordered chain, and no preview tool puts a loopback URL in the text result yet.
+- Evidence: `packages/benchhand/src/benchhand/server/session.py#ClientProfile`, `packages/benchhand-core/tests/project/test_decision_approve.py`
+- Note: Part of the baseline is on main. The server reads the client's advertised capabilities (ClientProfile), long work returns a job handle, and a design decision's approval records channel chat (project/test_decision_approve.py). The gate-chat baseline is not on main, because the old gate engine that could serialize it is not bound to the active flow, which advances without a gate approval. No module picks a channel per interaction from an ordered chain, and no preview tool puts a loopback URL in the text result yet.
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### gate-packet
@@ -2404,7 +2399,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [freecad-runtime](#freecad-runtime), [supplier-calibration](#supplier-calibration), [process-checks](#process-checks)
 - ADRs: ADR-0006, ADR-0013
 - Evidence: `providers/sheet-flatmat/src/benchhand_sheet_flatmat/provider.py`, `packages/benchhand-core/src/benchhand_core/providers/unfold.py`, `providers/sheet-flatmat/tests/test_check.py`
-- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The sheet-flatmat provider runs it, in a uv project of its own so OCP stays out of the root workspace (bhn-1uncx). The host can't start a uv provider yet, and the golden fixtures against SheetMetal and the flat STEP aren't built.
+- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The sheet-flatmat provider runs it, in a uv project of its own so OCP stays out of the root workspace (bhn-1uncx), and the host builds it from its shipped lock and unfolds sheet_bracket (test_sheet_flatmat_host.py). The golden fixtures against SheetMetal aren't built, and a flat STEP is still refused (providers/sheet-flatmat/tests/test_unfold.py).
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 
 ### freecad-environment-pins
@@ -2436,7 +2431,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [record-validate](#record-validate), [rule-lists](#rule-lists)
 - ADRs: ADR-0017
 - Evidence: `packages/benchhand-core/src/benchhand_core/record/fidelity.py#check`, `packages/benchhand-core/tests/record/test_fidelity.py`
-- Note: The F3-envelope and F3-as-bought basis of a bought part, and the findings of its check, are on main (record/fidelity.py). The release BOM and release notes that list every envelope-only part are not built, as no release tool is registered.
+- Note: The F3-envelope and F3-as-bought basis of a bought part, and the findings of its check, are on main (record/fidelity.py). The release BOM and release notes that list every envelope-only part are not built, as no release tool is registered. The F3 decision table is a standalone check of a legacy record, not a wired gate or validation warning, and validation gives none of its findings (record/test_fidelity.py).
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 - Contracts not yet published: the F3 levels and the dimension source (record part)
 
@@ -2477,14 +2472,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **The manifest hash of an approval.** An optional manifest_sha256 on a decision, beside its ADR-0019 approval scope, naming the sealed manifest the approval saw.
 
 - Layer and container: contracts, `containers.md:record`
-- Phase and status: P2, built, baseline
+- Phase and status: P2, dropped, deferred
 - Owner: `contracts`
 - Contracts: `record/decision.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [decision-records](#decision-records), [scoped-reapproval](#scoped-reapproval)
 - ADRs: ADR-0019
-- Evidence: `contracts/record/decision.tsp`, `packages/benchhand-contracts/src/benchhand_contracts/examples/record/decision.examples.json`
+- Note: Historical. The field belongs to the legacy gate-decision contract (contracts/record/decision.tsp). The current design decision binds its approval to the decision's content digest, not to a sealed manifest (contracts/project/decision.tsp).
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 - Contracts not yet published: manifest_sha256 beside the approval scope (record decision)
 

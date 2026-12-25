@@ -163,13 +163,8 @@ capabilities:
     layer: core
     container: containers.md:flowEngine
     phase: 2
-    status: built
-    scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/flow/decision_writer.py#FlowDecisionWriter
-      - packages/benchhand-core/src/benchhand_core/flow/decision_request.py
-      - packages/benchhand-core/tests/flow/test_decision_writer.py
-      - packages/benchhand-core/tests/flow/test_transition_void.py
+    status: dropped
+    scope: deferred
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
@@ -187,10 +182,13 @@ capabilities:
       - 3
       - 18
       - 19
-    note: The engine supplies the citation of the interval-acceptance
-      decision from the record, and TransitionRequest has no field
-      for it; the owner decided this on 2026-11-27
-      (docs/phases/phase-0-1.md#decided, docs/contract/flow.md#gate-decisions).
+    note: Historical. The gate engine that wrote these records
+      (FlowDecisionWriter, the VOIDs after a failing full check) is still
+      in the tree but no tool binds it. The active flow binds
+      flow.advance and flow.loop_back, not flow.transition, and the owner
+      removed gate decisions from it (docs/adr/0019-scoped-reapproval.md).
+      The current design decisions are a distinct behaviour, specified in
+      contracts/project/decision.tsp, and this row does not credit them.
   - id: scoped-reapproval
     title: Scoped approvals and changed-since-approval
     purpose: A human-gate approval records the items it covers with
@@ -201,15 +199,8 @@ capabilities:
     layer: core
     container: containers.md:flowEngine
     phase: 2
-    status: built
-    scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/flow/approval_scope.py#item_scope
-      - packages/benchhand-core/src/benchhand_core/flow/item_states.py#item_states
-      - packages/benchhand-core/src/benchhand_core/flow/freeze_check.py
-      - packages/benchhand-core/tests/flow/test_approval_scope.py
-      - packages/benchhand-core/tests/flow/test_item_states.py
-      - packages/benchhand-core/tests/flow/test_migrated_confirmation.py
+    status: dropped
+    scope: deferred
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
@@ -223,13 +214,11 @@ capabilities:
       - evidence-assessment
     adrs:
       - 19
-    note: A migrated decision has no approval scope and needs confirmation at
-      the next human gate; it does not cover the whole stage
-      (docs/phases/phase-0-1.md,
-      docs/adr/0019-scoped-reapproval.md#amendment-2026-11-27). The owner decided on
-      2026-11-28 how the confirmation is recorded, and that freeze and
-      release are refused until then (docs/specs/decisions-approvals.md REQ-17 and
-      REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
+    note: Historical. ADR-0019 retires item-scoped reapproval,
+      changed_since_approval and the confirmation of migrated decisions
+      (docs/adr/0019-scoped-reapproval.md). The fingerprint and diff code
+      is still in the tree, but the active flow advances without a renewed
+      item approval, so no next-human-gate workflow is on main.
   - id: version-snapshots
     title: Version snapshots, seal and verify
     purpose: Capture the version a build is made from, seal it under
@@ -275,22 +264,17 @@ capabilities:
     layer: core
     container: containers.md:runStore
     phase: 2
-    status: built
-    scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/storage/state.py#connect
-      - packages/benchhand-core/src/benchhand_core/storage/state_tables.py
-      - packages/benchhand-core/tests/storage/test_state.py
+    status: dropped
+    scope: deferred
     source:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#decision
-    note: Phase 2 builds the file with the jobs and objects_index tables.
-      The earlier design's leases table is superseded by one project lock
-      (docs/adr/0023-storage-layout.md#amendment-2026-12-06). Each later
-      table lands with the capability that fills it, facts with
-      fact-cache, renders with render-output, search with docs-index and
-      standards-parts-data, preview with preview-host and work_units with
-      scratch-workspaces (docs/adr/0023-storage-layout.md).
+    note: Historical. ADR-0032 supersedes this layout
+      (docs/adr/0032-git-store-and-project-format.md). The jobs journal
+      moved to .benchhand/jobs.sqlite, which job-journal credits, and
+      the wide state.sqlite is not the baseline. The earlier design's
+      leases table was already superseded by one project lock
+      (docs/adr/0023-storage-layout.md#amendment-2026-12-06).
     owner:
       - packages/benchhand-core
     depends_on:
@@ -310,17 +294,16 @@ capabilities:
     layer: core
     container: containers.md:versions
     phase: 2
-    status: built
-    scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/storage/ignores.py#render_gitignore
-      - packages/benchhand-core/src/benchhand_core/storage/ignores.py#render_gitattributes
-      - packages/benchhand-core/tests/storage/test_ignores.py
+    status: dropped
+    scope: deferred
     source:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#decision
-    note: It replaces the prototype's hw/.gitignore storage block and
-      settles the managed-block part of IR-012.
+    note: Historical. The two rendered files under .benchhand/ are
+      retired behaviour, and setup writes no project files. The first
+      named save appends .benchhand/*, !.benchhand/version/ and exports/
+      to the project's own .gitignore and never rewrites a rule
+      (docs/adr/0032-git-store-and-project-format.md, decision 5).
     owner:
       - packages/benchhand-core
     prototype:
@@ -340,18 +323,17 @@ capabilities:
     layer: core
     container: containers.md:versions
     phase: 2
-    status: built
-    scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/storage/objects.py#FilesystemObjectStore
-      - packages/benchhand-core/src/benchhand_core/storage/collection.py
-      - packages/benchhand-core/tests/storage/test_objects.py
+    status: dropped
+    scope: deferred
     source:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#decision
-    note: The store is per project; no store is shared across projects
-      (docs/adr/0023-storage-layout.md). Which component puts a
-      provider's verified artifacts into it stays open under
+    note: Historical. ADR-0032 removes .benchhand/objects/ and the
+      sealed bundles from the version path
+      (docs/adr/0032-git-store-and-project-format.md); a saved version is
+      a Git commit, not a hard-linked bundle. The filesystem store code is
+      still in the tree and is not credited. Which component puts a
+      provider's verified artifacts into the store stays open under
       artifact-placement.
     owner:
       - packages/benchhand-core
@@ -372,7 +354,7 @@ capabilities:
     layer: contracts
     container: containers.md:record
     phase: 2
-    status: built
+    status: partial
     scope: baseline
     evidence:
       - contracts/record/annotations.tsp
@@ -386,6 +368,11 @@ capabilities:
     owner:
       - contracts
       - packages/benchhand-core
+    note: The contract and the validators of authored edits are on main.
+      The validator takes an already derived set. Deriving the set from the
+      record, and the drawings, renders, viewer and .FCStd export that read
+      it, are not built; spec 005 assigns them to Phase 4
+      (specs/005-record-model-extensions/spec.md).
     contracts_planned:
       - contracts/record/annotations
     depends_on:
@@ -473,11 +460,8 @@ capabilities:
     layer: contracts
     container: containers.md:record
     phase: 2
-    status: built
-    scope: baseline
-    evidence:
-      - contracts/record/decision.tsp
-      - packages/benchhand-contracts/src/benchhand_contracts/examples/record/decision.examples.json
+    status: dropped
+    scope: deferred
     source:
       kind: plan
       ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
@@ -485,6 +469,10 @@ capabilities:
       - contracts
     contracts:
       - record/decision.schema.json
+    note: Historical. The field belongs to the legacy gate-decision
+      contract (contracts/record/decision.tsp). The current design
+      decision binds its approval to the decision's content digest, not to
+      a sealed manifest (contracts/project/decision.tsp).
     contracts_planned:
       - manifest_sha256 beside the approval scope (record decision)
     depends_on:
