@@ -568,17 +568,42 @@ def test_hinge_hold_passes_all_three_checks_with_its_drift_requirement_bound_to_
     }
 
 
-def test_a_friction_figure_without_its_source_is_schema_fail_at_the_figure(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("figure", "pointer"),
+    [
+        ("friction_nm = { value = 0.2 }", "/motion_case/0/joint/j-001/friction_nm"),
+        ('friction_nm = { value = 0.2, source = " " }', "/motion_case/0/joint/j-001/friction_nm/source"),
+    ],
+    ids=["omitted", "blank"],
+)
+def test_a_friction_figure_without_its_source_is_schema_fail_at_the_figure(
+    tmp_path: Path, figure: str, pointer: str
+) -> None:
     root = hinge_hold(tmp_path)
-    edit(root, "assembly.toml", FRICTION, "friction_nm = { value = 0.2 }")
+    edit(root, "assembly.toml", FRICTION, figure)
 
     result = save_checks(root)["schema"]
 
     assert (result.status.value, result.reason) == ("fail", "record.schema")
     assert result.report is not None
     assert [(each["path"], each["pointer"]) for each in result.report["findings"]] == [
-        ("assembly.toml", "/motion_case/0/joint/j-001/friction_nm")
+        ("assembly.toml", pointer)
     ]
+
+
+@pytest.mark.parametrize(("length", "status"), [(64, "pass"), (65, "fail")])
+def test_a_motion_case_id_is_at_most_the_64_characters_the_dynamics_request_carries(
+    tmp_path: Path, length: int, status: str
+) -> None:
+    root = hinge_hold(tmp_path)
+    edit(root, "assembly.toml", 'id = "hold-open"', f'id = "{"h" * length}"')
+
+    result = save_checks(root)["schema"]
+
+    assert result.status.value == status
+    if status == "fail":
+        assert result.report is not None
+        assert [each["pointer"] for each in result.report["findings"]] == ["/motion_case/0/id"]
 
 
 def test_a_drift_bound_to_no_interference_is_a_check_mismatch(tmp_path: Path) -> None:

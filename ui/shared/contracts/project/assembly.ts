@@ -441,7 +441,7 @@ export type ProjectRetainingSteps = [string, ...string[]];
  */
 export type ProjectVec36 = [number, number, number];
 /**
- * A motion case's id: lower case, digits, _ and -, starting with a letter
+ * A motion case's id: lower case, digits, _ and -, starting with a letter, at most 64 characters, as the dynamics/hold request carries it
  */
 export type ProjectMotionCaseId = string;
 /**
@@ -717,7 +717,7 @@ export interface ProjectMotionCase {
  */
 export interface ProjectMotionPayload {
   /**
-   * The instance path of the occurrence that carries it
+   * The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent
    */
   occurrence: string;
   /**
@@ -742,6 +742,9 @@ export interface ProjectMotionJoint {
  */
 export interface ProjectSourcedFigure {
   value: number;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
   source: string;
 }
 /**
@@ -749,6 +752,9 @@ export interface ProjectSourcedFigure {
  */
 export interface ProjectSourcedFigure1 {
   value: number;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
   source: string;
 }
 /**
@@ -805,9 +811,12 @@ export interface ProjectCure1 {
     | FactNotApplicable;
 }
 /**
- * A figure and where it comes from, such as a bench measurement or a datasheet. Both are required. The object is closed
+ * A figure and where it comes from, such as a bench measurement or a datasheet. Both are required, and a blank source is none. The object is closed
  */
 export interface ProjectSourcedFigure2 {
   value: number;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
   source: string;
 }

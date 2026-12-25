@@ -24,7 +24,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.4.0",
       note: """
-        `project/assembly.schema.json` 0.4.0 adds the motion cases, `[[motion_case]]`, an array of `ProjectMotionCase` tables (design-v8.8 M6.9a; O29 (c); bead `bhn-bn3w.9.24`). A case has an `id`, the `held` joints, `gravity_m_s2`, `duration_s`, the `payload` masses, each `mass_g` at a point `at` on an occurrence, and per joint a `ProjectMotionJoint`: its `start` pose and its `friction_nm` and `damping`, each a `ProjectSourcedFigure` whose `value` and `source` are both required. The `motion.hold` check measures each held joint's drift over the case. The new property is optional, so the change is additive. Migration note: none.
+        `project/assembly.schema.json` 0.4.0 adds the motion cases, `[[motion_case]]`, an array of `ProjectMotionCase` tables (design-v8.8 M6.9a; O29 (c); bead `bhn-bn3w.9.24`). A case has an `id` of at most 64 characters, the cap `dynamics/hold` carries it under, the `held` joints, `gravity_m_s2`, `duration_s`, the `payload` masses, each `mass_g` at a point `at` on an occurrence, and per joint a `ProjectMotionJoint`: its `start` pose and its `friction_nm` and `damping`, each a `ProjectSourcedFigure` whose `value` and `source` are both required, and whose `source` holds a character that isn't whitespace (`record/common`'s `nonblank_text`). The `motion.hold` check measures each held joint's drift over the case. The new property is optional, so the change is additive. Migration note: none.
         """,
     },
     #{
@@ -491,7 +491,8 @@ model ProjectCure {
 @uniqueItems
 model ProjectRetainingSteps is Project.Shared.ProjectEntityId[];
 
-/** A motion case's id: lower case, digits, _ and -, starting with a letter */
+/** A motion case's id: lower case, digits, _ and -, starting with a letter, at most 64 characters, as the dynamics/hold request carries it */
+@maxLength(64)
 @pattern("^[a-z][a-z0-9_-]*$")
 scalar ProjectMotionCaseId extends string;
 
@@ -524,7 +525,7 @@ model ProjectMotionCase {
 
 /** A point mass on an occurrence. The object is closed */
 model ProjectMotionPayload {
-  /** The instance path of the occurrence that carries it */
+  /** The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent */
   @minLength(1)
   occurrence: string;
 
@@ -548,13 +549,12 @@ model ProjectMotionJoint {
   damping?: ProjectSourcedFigure;
 }
 
-/** A figure and where it comes from, such as a bench measurement or a datasheet. Both are required. The object is closed */
+/** A figure and where it comes from, such as a bench measurement or a datasheet. Both are required, and a blank source is none. The object is closed */
 model ProjectSourcedFigure {
   @minValue(0)
   value: float64;
 
-  @minLength(1)
-  source: string;
+  source: Records.Common.nonblank_text;
 }
 
 @@example(

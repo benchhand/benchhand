@@ -39,7 +39,9 @@ model DynamicsHoldInput {
   payloads: DynamicsPayload[];
 }
 
-/** One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint always has `friction_nm` */
+/** One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint has `friction_nm`: the schema refuses one without it */
+@extension("if", #{ properties: #{ held: #{ `const`: true } } })
+@extension("then", #{ required: #["friction_nm"] })
 model DynamicsJoint {
   ...KernelSweepJoint;
   start: float64;

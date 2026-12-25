@@ -82,19 +82,6 @@ class Units(Enum):
     m = "m"
 
 
-class ProjectSourcedFigure(ContractModel):
-    """
-    A figure and where it comes from, such as a bench measurement or a datasheet. Both are required. The object is closed
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    value: Annotated[float, Field(ge=0.0)]
-    source: Annotated[str, Field(min_length=1)]
-
-
 class ProjectSubassembly(ContractModel):
     """
     A subassembly
@@ -276,7 +263,7 @@ class ProjectMotionPayload(ContractModel):
     )
     occurrence: Annotated[str, Field(min_length=1)]
     """
-    The instance path of the occurrence that carries it
+    The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent
     """
     mass_g: Annotated[float, Field(gt=0.0)]
     """
@@ -288,26 +275,25 @@ class ProjectMotionPayload(ContractModel):
     """
 
 
-class ProjectMotionJoint(ContractModel):
+class ProjectSourcedFigure(ContractModel):
     """
-    One joint's figures in a motion case. The object is closed
+    A figure and where it comes from, such as a bench measurement or a datasheet. Both are required, and a blank source is none. The object is closed
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    start: float | None = None
+    value: Annotated[float, Field(ge=0.0)]
+    source: Annotated[
+        str,
+        Field(
+            min_length=1,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ]
     """
-    The pose the joint starts at: degrees for a revolute joint, project units for a prismatic one. Omitted, its nominal
-    """
-    friction_nm: ProjectSourcedFigure | None = None
-    """
-    The joint's friction: a torque in N m for a revolute joint, a force in N for a prismatic one
-    """
-    damping: ProjectSourcedFigure | None = None
-    """
-    The joint's viscous damping: N m s/rad for a revolute joint, N s/m for a prismatic one. Omitted, none, which only lets a held joint drift further
+    Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \\s differently
     """
 
 
@@ -439,43 +425,26 @@ class ProjectCure(ContractModel):
     ] = None
 
 
-class ProjectMotionCase(ContractModel):
+class ProjectMotionJoint(ContractModel):
     """
-    One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
+    One joint's figures in a motion case. The object is closed
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    start: float | None = None
     """
-    A motion case's id: lower case, digits, _ and -, starting with a letter
+    The pose the joint starts at: degrees for a revolute joint, project units for a prismatic one. Omitted, its nominal
     """
-    held: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]],
-        Field(max_length=64, min_length=1),
-    ]
+    friction_nm: ProjectSourcedFigure | None = None
     """
-    The joints whose drift the case measures, each a revolute or prismatic joint of the assembly
+    The joint's friction: a torque in N m for a revolute joint, a force in N for a prismatic one
     """
-    gravity_m_s2: Annotated[list[float], Field(max_length=3, min_length=3)]
+    damping: ProjectSourcedFigure | None = None
     """
-    Gravity [x, y, z] in m/s^2, in the frame of the top assembly
-    """
-    duration_s: Annotated[float, Field(gt=0.0, le=3600.0)]
-    """
-    How long the case runs, in seconds
-    """
-    payload: Annotated[list[ProjectMotionPayload] | None, Field(max_length=64)] = None
-    """
-    The masses the case adds to the scene, such as a load the head carries
-    """
-    joint: (
-        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectMotionJoint] | None
-    ) = None
-    """
-    The case's figures for each joint, by joint id
+    The joint's viscous damping: N m s/rad for a revolute joint, N s/m for a prismatic one. Omitted, none, which only lets a held joint drift further
     """
 
 
@@ -609,6 +578,46 @@ class ProjectOperation(ContractModel):
     cure: ProjectCure | None = None
     """
     hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time
+    """
+
+
+class ProjectMotionCase(ContractModel):
+    """
+    One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A motion case's id: lower case, digits, _ and -, starting with a letter, at most 64 characters, as the dynamics/hold request carries it
+    """
+    held: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]],
+        Field(max_length=64, min_length=1),
+    ]
+    """
+    The joints whose drift the case measures, each a revolute or prismatic joint of the assembly
+    """
+    gravity_m_s2: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Gravity [x, y, z] in m/s^2, in the frame of the top assembly
+    """
+    duration_s: Annotated[float, Field(gt=0.0, le=3600.0)]
+    """
+    How long the case runs, in seconds
+    """
+    payload: Annotated[list[ProjectMotionPayload] | None, Field(max_length=64)] = None
+    """
+    The masses the case adds to the scene, such as a load the head carries
+    """
+    joint: (
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectMotionJoint] | None
+    ) = None
+    """
+    The case's figures for each joint, by joint id
     """
 
 

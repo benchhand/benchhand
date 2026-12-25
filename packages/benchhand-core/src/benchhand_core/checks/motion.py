@@ -16,19 +16,23 @@ degrees for a revolute joint and mm for a prismatic one. Each held joint is one 
   limit, or one gives a limit whose unit can't bound the joint's drift;
 - a held joint with no ``friction_nm`` has no figure to hold it: every held joint of its case is ``unknown`` with
   ``motion.friction_missing``, and the case is never sent, since a frictionless joint moves the others too;
-- a case that names a joint the record doesn't hold, holds a fixed joint, or starts a joint outside its range is
-  ``unknown`` with ``motion.case_invalid``, and is never sent either;
+- a case that names a joint the record doesn't hold, holds a fixed joint, starts a joint outside its range (the
+  case's ``start`` where it gives one, the joint's ``nominal`` where it doesn't, the same start the request sends), or
+  puts a payload on an instance path no part of the built scene has, is ``unknown`` with ``motion.case_invalid``, and
+  is never sent either;
 - a case the provider didn't answer with a usable output is ``unknown`` with ``motion.not_run``, and a reply that
-  contradicts the request (another case, a joint left out or added, a unit that isn't the joint's) is ``unknown``
-  with ``motion.reply_inconsistent``. Nothing is credited from either.
+  contradicts the request (another case, a joint left out or added, a unit that isn't the joint's, a drift that is no
+  finite number) is ``unknown`` with ``motion.reply_inconsistent``. Nothing is credited from either.
 
 A drift is simulated motion and never clearance evidence: no collision check reads this module. :func:`hold_input`
 builds the request and :func:`hold_of` reads the hook's reply; the build's dispatch of a case is M6.9b's."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any, Final
 
 from benchhand_contracts import violations
@@ -43,6 +47,7 @@ from benchhand_contracts.models.project.assembly_schema import (
     ProjectJoint,
     ProjectJointType,
     ProjectMotionCase,
+    ProjectMotionJoint,
 )
 from benchhand_contracts.models.project.requirements_schema import (
     ProjectRequirementLimit1,
@@ -50,10 +55,11 @@ from benchhand_contracts.models.project.requirements_schema import (
     RequirementsFile,
 )
 from benchhand_contracts.models.provider.protocol_schema import DynamicsDrift, DynamicsHoldOutput
-from benchhand_contracts.quantity import unit_entry
+from benchhand_contracts.quantity import UnitEntry, unit_entry
 
 from benchhand_core.checks.expected import hold_subject
 from benchhand_core.checks.mass import LIMIT_MISSING
+from benchhand_core.kernel.scene import Instance
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
 
@@ -106,11 +112,14 @@ class Blocked:
     message: str
 
 
-def unsendable(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> Blocked | None:
-    """What keeps ``case`` from being sent, judged against the record's ``joints``, else None:
+def unsendable(
+    case: ProjectMotionCase, joints: Mapping[str, ProjectJoint], instances: Sequence[Instance]
+) -> Blocked | None:
+    """What keeps ``case`` from being sent, judged against the record's ``joints`` and the built scene's
+    ``instances``, else None:
     ``motion.case_invalid`` before ``motion.friction_missing``, since a joint that isn't there has no friction to
     miss."""
-    invalid = list(_joint_problems(case, joints))
+    invalid = [*_joint_problems(case, joints), *_payload_problems(case, instances)]
     if invalid:
         return Blocked(CASE_INVALID, f"motion case {case.id} can't be run: {'; '.join(invalid)}")
     figures = case.joint or {}
@@ -126,21 +135,42 @@ def unsendable(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> B
 
 
 def _joint_problems(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> Iterable[str]:
+    figures = case.joint or {}
     for held in case.held:
         joint = joints.get(held)
         if joint is None:
             yield f"it holds {held}, which is no joint of the assembly"
         elif joint.type is ProjectJointType.fixed:
             yield f"it holds {held}, a fixed joint, which has no pose to drift from"
-    for name, figures in (case.joint or {}).items():
-        joint = joints.get(name)
-        if joint is None:
-            if name not in case.held:
-                yield f"it gives figures for {name}, which is no joint of the assembly"
-            continue
-        start = figures.start
-        if start is not None and not min(joint.range) <= start <= max(joint.range):
-            yield f"it starts {name} at {start:g}, outside its range {joint.range}"
+    for name in figures:
+        if name not in joints and name not in case.held:
+            yield f"it gives figures for {name}, which is no joint of the assembly"
+    yield from _start_problems(figures, joints)
+
+
+def _start_problems(
+    figures: Mapping[str, ProjectMotionJoint], joints: Mapping[str, ProjectJoint]
+) -> Iterable[str]:
+    """Each joint the request would start outside its range, by the start :func:`_start` gives it."""
+    for name, joint in joints.items():
+        own = figures.get(name)
+        start = _start(own, joint)
+        if not min(joint.range) <= start <= max(joint.range):
+            how = "at" if own is not None and own.start is not None else "at its nominal"
+            yield f"it starts {name} {how} {start:g}, outside its range {joint.range}"
+
+
+def _payload_problems(case: ProjectMotionCase, instances: Sequence[Instance]) -> Iterable[str]:
+    """A payload on an instance path that no part of the built scene has: the load would act on nothing."""
+    paths = {each.path for each in instances}
+    for missing in dict.fromkeys(p.occurrence for p in case.payload or [] if p.occurrence not in paths):
+        yield f"it puts a payload on {missing}, which is no part occurrence of the scene"
+
+
+def _start(own: ProjectMotionJoint | None, joint: ProjectJoint) -> float:
+    """The pose the case starts ``joint`` at: the case's own ``start`` where it gives one, else the joint's
+    nominal. :func:`unsendable` judges this start, and :func:`hold_input` sends it."""
+    return own.start if own is not None and own.start is not None else joint.nominal
 
 
 def hold_input(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> dict[str, Any]:
@@ -156,7 +186,7 @@ def hold_input(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> d
             **joint.model_dump(
                 mode="json", include={"type", "parent", "child", "axis", "origin", "nominal", "range"}
             ),
-            "start": own.start if own is not None and own.start is not None else joint.nominal,
+            "start": _start(own, joint),
             "held": name in case.held,
         }
         if own is not None and own.friction_nm is not None:
@@ -194,12 +224,13 @@ def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:
 def hold_results(
     case: ProjectMotionCase,
     joints: Mapping[str, ProjectJoint],
+    instances: Sequence[Instance],
     requirements: RequirementsFile | None,
     hold: DynamicsHold | None,
 ) -> list[CheckResult]:
-    """One ``motion.hold`` result for each held joint of ``case``, from ``hold``, the reply of the call that ran it,
-    None when none was made."""
-    blocked = unsendable(case, joints)
+    """One ``motion.hold`` result for each held joint of ``case``, over the record's ``joints`` and the built scene's
+    ``instances``, from ``hold``, the reply of the call that ran it, None when none was made."""
+    blocked = unsendable(case, joints, instances)
     if blocked is not None:
         return _unknown_all(case, blocked.code, blocked.message)
     if hold is None or hold.output is None:
@@ -232,6 +263,8 @@ def _contradiction(
     if sorted(named) != sorted(case.held):
         return f"it gives drift for {', '.join(named)}, and the case holds {', '.join(case.held)}"
     for drift in output.drift:
+        if not math.isfinite(drift.value):
+            return f"it gives {drift.joint}'s drift as {drift.value}, which is no finite number"
         unit = _UNITS[joints[drift.joint].type]
         if drift.unit.value != unit.value:
             return (
@@ -274,16 +307,24 @@ def _judged(case: str, drift: DynamicsDrift, limits: Sequence[tuple[str, Limit |
 
 def _within(drift: DynamicsDrift, limit: Limit | None) -> bool | None:
     """Whether ``drift`` lies within ``limit``, compared in the canonical unit of its dimension; None when there is
-    no limit, or its unit has another dimension than the drift's."""
+    no limit, its unit has another dimension than the drift's, or a bound is no finite number. The conversion is
+    exact, so no factor rounds a nonzero bound to zero or moves a value across it."""
     if limit is None:
         return None
     have, bound = unit_entry(drift.unit.value), unit_entry(limit.unit.value)
     if have is None or bound is None or bound.dimension != have.dimension:
         return None
-    value = drift.value * have.factor + have.offset
-    low = limit.min * bound.factor + bound.offset if limit.min is not None else None
-    high = limit.max * bound.factor + bound.offset if limit.max is not None else None
+    edges = (limit.min, limit.max)
+    if any(edge is not None and not math.isfinite(edge) for edge in edges):
+        return None
+    value = _canonical(drift.value, have)
+    low, high = (_canonical(edge, bound) if edge is not None else None for edge in edges)
     return (low is None or value >= low) and (high is None or value <= high)
+
+
+def _canonical(value: float, entry: UnitEntry) -> Fraction:
+    """``value`` in its dimension's canonical unit, as an exact fraction of the floats it is made of."""
+    return Fraction(value) * Fraction(entry.factor) + Fraction(entry.offset)
 
 
 def _result(

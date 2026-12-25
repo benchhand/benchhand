@@ -10,18 +10,18 @@ Bead bhn-bn3w.9.24. Design-v8.8 M6.9 (Motion dynamics), O29 (c). It adds the rec
 
 ## What landed
 
-- **The record** (`project/assembly` 0.4.0). `[[motion_case]]` holds an `id`, the `held` joints, `gravity_m_s2`, `duration_s`, the `payload` masses (`mass_g` at `at` on an occurrence) and, per joint, its `start` pose and its `friction_nm` and `damping`. Each figure is a `{ value, source }` table, and both keys are required. A case lives in one assembly file: two files that both define `motion_case` are a `save.invalid` collision, as for any name that isn't a keyed table.
-- **The hook** (`provider/protocol` 2.13.0). The hook kind `dynamics` and the method `dynamics/hold`, in `contracts/provider/protocol/dynamics/`. `DynamicsHoldInput` carries every joint of the scene, gravity, `duration_s` and the payloads. Each joint is a `DynamicsJoint`: a `KernelSweepJoint` with its `start`, `held`, `friction_nm` and `damping`. `DynamicsHoldOutput` gives one `DynamicsDrift` for each held joint, in `deg` or `mm`.
+- **The record** (`project/assembly` 0.4.0). `[[motion_case]]` holds an `id`, the `held` joints, `gravity_m_s2`, `duration_s`, the `payload` masses (`mass_g` at `at` on an occurrence) and, per joint, its `start` pose and its `friction_nm` and `damping`. Each figure is a `{ value, source }` table: both keys are required, and a blank `source` is refused. A case id has at most 64 characters, the cap of the wire's `case`. A case lives in one assembly file: two files that both define `motion_case` are a `save.invalid` collision, as for any name that isn't a keyed table.
+- **The hook** (`provider/protocol` 2.13.0). The hook kind `dynamics` and the method `dynamics/hold`, in `contracts/provider/protocol/dynamics/`. `DynamicsHoldInput` carries every joint of the scene, gravity, `duration_s` and the payloads. Each joint is a `DynamicsJoint`: a `KernelSweepJoint` with its `start`, `held`, `friction_nm` and `damping`. The schema refuses a held joint without `friction_nm`. `DynamicsHoldOutput` gives one `DynamicsDrift` for each held joint, in `deg` or `mm`.
 - **The check** (`checks/motion.py`). `motion.hold` establishes `drift` in the check registry, with the dimensions `plane_angle` and `length`. A held joint's limit takes that joint's dimension, so a limit in mm on a revolute joint is `requirement.unit_mismatch`. The expected set has one pair per held joint, on `<case>/<joint>`.
 - **The judging.** `hold_input` builds the request, and `hold_of` reads the reply against its schema. `hold_results` judges each drift against the limit of every `drift` requirement bound to it:
   - `pass` within each limit;
   - `fail` outside any;
   - `unknown` with `limit.missing` when none gives a usable limit.
 
-  `measured` always holds the drift.
+  `measured` always holds the drift. The comparison converts both sides exactly, so a unit factor can't round a nonzero bound to zero.
 - **New codes:**
   - `motion.friction_missing`: a held joint has no `friction_nm`, and the case isn't sent;
-  - `motion.case_invalid`: an unknown or fixed held joint, or a start outside the range;
+  - `motion.case_invalid`: an unknown or fixed held joint, a start outside the range, or a payload on an instance path the built scene has no part at. The start judged is the one the request sends: the case's `start`, else the joint's `nominal`;
   - `motion.not_run`: no call, or no usable output;
   - `motion.reply_inconsistent`: another case, a joint left out or added, or the wrong unit.
 - **The fixture** `tests/fixtures/hinge-hold`: hinge-sweep-clear with the case `hold-open`, which holds `j-001` at 90 deg for 1 s with a 50 g load, and REQ-001 at most 1 deg.
@@ -40,6 +40,17 @@ Bead bhn-bn3w.9.24. Design-v8.8 M6.9 (Motion dynamics), O29 (c). It adds the rec
 | `drift` bound to `no_interference` is `requirement.check_mismatch` | `test_save_checks.py::test_a_drift_bound_to_no_interference_is_a_check_mismatch` | fails |
 | No `motion.*` result in a collision check's inputs | the import contract, `task import-lint` | broken when `checks/sweep.py` imports `checks.motion` (checked by hand, then reverted) |
 
+Review round 1 added these, each failing on 15a9f656 with the old code's verdict:
+
+| Finding | Test | On 15a9f656 |
+|---|---|---|
+| A payload on a missing occurrence | `checks/test_motion.py::test_hold_with_an_unknown_payload_occurrence_cannot_pass` | `pass`, 0.5 deg |
+| An out-of-range `nominal` with no `start` | `::test_hold_rejects_an_out_of_range_nominal_when_start_is_omitted` | `pass`, 0.5 deg |
+| A blank friction `source` | `test_save_checks.py::test_a_friction_figure_without_its_source_is_schema_fail_at_the_figure[blank]` | schema `pass` |
+| A `5e-324 um` minimum against 0 mm | `::test_zero_prismatic_drift_fails_a_positive_micrometre_minimum` | `pass` |
+| A 65-character case id | `::test_a_motion_case_id_is_at_most_the_64_characters_the_dynamics_request_carries[65-fail]` | schema `pass` |
+| A held joint without friction on the wire | `::test_a_held_joint_with_no_friction_is_unknown_with_friction_missing_and_is_never_sent` | the request validates |
+
 The fail-on-old runs copied the new tests, the fixture and the stub into a scratch worktree of origin/main.
 
 ## Departures from the design text
@@ -52,4 +63,4 @@ The fail-on-old runs copied the new tests, the fixture and the stub into a scrat
 
 - **Dispatch is M6.9b's.** No build sends `dynamics/hold` yet, so a motion case's pairs read `check.not_built` in a build. The hook is not in the long-deadline class.
 - **Joint names.** `motion.case_invalid` judges the joints a case names when the check runs. The `references` save check doesn't name them yet.
-- **Payload occurrence.** A payload's `occurrence` isn't checked against the scene's instance paths. The provider gets it as written.
+- **Payload occurrence.** `hold_results` resolves a payload's `occurrence` against the instances of the built scene it is given. M6.9b's dispatch must pass the build's own scene.

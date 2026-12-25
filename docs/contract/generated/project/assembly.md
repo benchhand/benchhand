@@ -942,11 +942,11 @@ Example:
 
 ### `ProjectMotionCaseId`
 
-A motion case's id: lower case, digits, _ and -, starting with a letter
+A motion case's id: lower case, digits, _ and -, starting with a letter, at most 64 characters, as the dynamics/hold request carries it
 
 Type: string
 
-Constraints: `pattern: "^[a-z][a-z0-9_-]*$"`
+Constraints: `maxLength: 64`, `pattern: "^[a-z][a-z0-9_-]*$"`
 
 ### `ProjectMotionCase`
 
@@ -973,7 +973,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `occurrence` | string | yes | The instance path of the occurrence that carries it `minLength: 1` |
+| `occurrence` | string | yes | The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent `minLength: 1` |
 | `mass_g` | number | yes | The mass in grams `exclusiveMinimum: 0` |
 | `at` | [`ProjectVec3`](shared.md#projectvec3) | yes | Where it sits, in the occurrence's frame, in project units |
 
@@ -995,13 +995,13 @@ No other properties are allowed.
 
 ### `ProjectSourcedFigure`
 
-A figure and where it comes from, such as a bench measurement or a datasheet. Both are required. The object is closed
+A figure and where it comes from, such as a bench measurement or a datasheet. Both are required, and a blank source is none. The object is closed
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `value` | number | yes | `minimum: 0` |
-| `source` | string | yes | `minLength: 1` |
+| `source` | [`nonblank_text`](../record/common.md#nonblank_text) | yes |  |
 
 No other properties are allowed.

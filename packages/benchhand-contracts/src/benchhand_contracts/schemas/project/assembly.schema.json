@@ -1156,8 +1156,9 @@
       ]
     },
     "ProjectMotionCaseId": {
-      "description": "A motion case's id: lower case, digits, _ and -, starting with a letter",
+      "description": "A motion case's id: lower case, digits, _ and -, starting with a letter, at most 64 characters, as the dynamics/hold request carries it",
       "type": "string",
+      "maxLength": 64,
       "pattern": "^[a-z][a-z0-9_-]*$"
     },
     "ProjectMotionCase": {
@@ -1225,7 +1226,7 @@
       ],
       "properties": {
         "occurrence": {
-          "description": "The instance path of the occurrence that carries it",
+          "description": "The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent",
           "type": "string",
           "minLength": 1
         },
@@ -1260,7 +1261,7 @@
       }
     },
     "ProjectSourcedFigure": {
-      "description": "A figure and where it comes from, such as a bench measurement or a datasheet. Both are required. The object is closed",
+      "description": "A figure and where it comes from, such as a bench measurement or a datasheet. Both are required, and a blank source is none. The object is closed",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1273,8 +1274,7 @@
           "minimum": 0
         },
         "source": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "../record/common.schema.json#/$defs/nonblank_text"
         }
       }
     }

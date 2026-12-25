@@ -21,13 +21,19 @@ from api.host_support import call_report
 from api.test_provider_discovery import listed, write_manifest
 from benchhand_contracts import violations
 from benchhand_contracts.models.process.check_result_schema import CheckResult
-from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectMotionCase
+from benchhand_contracts.models.project.assembly_schema import (
+    AssemblyFile,
+    ProjectJoint,
+    ProjectJointType,
+    ProjectMotionCase,
+)
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.provider.protocol_schema import DynamicsHoldOutput
 from benchhand_core.checks.expected import CheckRegistry, Record, expected_set
 from benchhand_core.checks.matching import match
-from benchhand_core.checks.motion import DynamicsHold, hold_input, hold_of, hold_results
+from benchhand_core.checks.motion import DynamicsHold, hold_input, hold_of, hold_results, unsendable
 from benchhand_core.config.load import ConfigPaths, load_config
+from benchhand_core.kernel.scene import Built, Instance, load_scene
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.load import load_requirements
 from benchhand_core.providers import InputRoots, ProviderHost
@@ -39,6 +45,9 @@ HOLD = FIXTURES / "hinge-hold"
 STUB = Path(__file__).resolve().parents[1] / "fixtures" / "fake_dynamics_provider.py"
 INPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldInput"
 SUBJECT = "hold-open/j-001"
+_SCENE = load_scene(HOLD, "hinge-hold")
+assert isinstance(_SCENE, Built), _SCENE
+INSTANCES: tuple[Instance, ...] = _SCENE.instances
 
 
 def assembly() -> AssemblyFile:
@@ -96,9 +105,12 @@ def stub(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ProviderHost]:
     host.close()
 
 
-def held(host: ProviderHost, asked: ProjectMotionCase) -> DynamicsHold:
-    """``dynamics/hold`` on the stub for ``asked``, the request checked against its contract as the host sends it."""
-    body = hold_input(asked, assembly().joint or {})
+def held(
+    host: ProviderHost, asked: ProjectMotionCase, joints: dict[str, ProjectJoint] | None = None
+) -> DynamicsHold:
+    """``dynamics/hold`` on the stub for ``asked`` over ``joints``, the record's when None, the request checked
+    against its contract as the host sends it."""
+    body = hold_input(asked, joints if joints is not None else assembly().joint or {})
     assert violations(INPUT, body) == []
     report = call_report(host)
     lease = host.lease("dynamics-stub", report=report, inputs=host.open_inputs(report, ["dynamics-stub"]))
@@ -113,8 +125,22 @@ def held(host: ProviderHost, asked: ProjectMotionCase) -> DynamicsHold:
     return hold_of("dynamics-stub", outcome)
 
 
-def results(asked: ProjectMotionCase, hold: DynamicsHold | None) -> dict[str, CheckResult]:
-    return {each.subject: each for each in hold_results(asked, assembly().joint or {}, requirements(), hold)}
+def results(
+    asked: ProjectMotionCase,
+    hold: DynamicsHold | None,
+    joints: dict[str, ProjectJoint] | None = None,
+    wanted: RequirementsFile | None = None,
+) -> dict[str, CheckResult]:
+    """The results of ``asked`` over ``joints`` and the scene's instances, judged by ``wanted``; the record's joints
+    and requirements when None."""
+    found = hold_results(
+        asked,
+        joints if joints is not None else assembly().joint or {},
+        INSTANCES,
+        wanted if wanted is not None else requirements(),
+        hold,
+    )
+    return {each.subject: each for each in found}
 
 
 def verdict(result: CheckResult) -> tuple[str, str | None, float | None, str | None]:
@@ -153,19 +179,81 @@ def test_the_stub_s_drift_of_two_degrees_past_a_limit_of_one_degree_fails_measur
 
 
 def test_a_held_joint_with_no_friction_is_unknown_with_friction_missing_and_is_never_sent() -> None:
+    """The dispatch guard refuses the case, the wire contract refuses its request, and a pass-looking reply still
+    credits nothing."""
     bare = case(joint={"j-001": {"start": 90}})
+    joints = assembly().joint or {}
 
-    found = results(bare, None)
+    blocked = unsendable(bare, joints, INSTANCES)
+    refused = violations(INPUT, hold_input(bare, joints))
+    found = results(bare, DynamicsHold("dynamics-stub", hold_of_output(0.5)))
 
+    assert blocked is not None and blocked.code == "motion.friction_missing"
+    assert [each.pointer for each in refused] == ["/joints/0"]
     assert {subject: verdict(each) for subject, each in found.items()} == {
         SUBJECT: ("unknown", "motion.friction_missing", None, None)
     }
 
 
+def test_hold_with_an_unknown_payload_occurrence_cannot_pass(stub: ProviderHost) -> None:
+    """The stub drifts 0.5 deg whatever the payloads, and the request validates: only the scene shows the load
+    acts on nothing."""
+    loose = case(payload=[{"occurrence": "missing", "mass_g": 50, "at": [0, 20, 0]}])
+
+    found = results(loose, held(stub, loose))
+
+    assert {subject: verdict(each) for subject, each in found.items()} == {
+        SUBJECT: ("unknown", "motion.case_invalid", None, None)
+    }
+    assert "payload on missing" in found[SUBJECT].message
+
+
+def test_hold_rejects_an_out_of_range_nominal_when_start_is_omitted(stub: ProviderHost) -> None:
+    """Without ``start`` the request sends ``nominal``, so the guard judges that same start."""
+    joints = {
+        name: joint.model_copy(update={"nominal": 120.0}) if name == "j-001" else joint
+        for name, joint in (assembly().joint or {}).items()
+    }
+    unstarted = case(joint={"j-001": {"friction_nm": {"value": 0.2, "source": "torque gauge"}}})
+
+    found = results(unstarted, held(stub, unstarted, joints), joints)
+
+    assert {subject: verdict(each) for subject, each in found.items()} == {
+        SUBJECT: ("unknown", "motion.case_invalid", None, None)
+    }
+    assert "j-001 at its nominal 120" in found[SUBJECT].message
+
+
+def test_zero_prismatic_drift_fails_a_positive_micrometre_minimum() -> None:
+    """``5e-324 um`` is the least positive float; scaled to mm by a float factor it rounds to zero."""
+    joints = {
+        name: joint.model_copy(update={"type": ProjectJointType.prismatic})
+        for name, joint in (assembly().joint or {}).items()
+    }
+    wanted = RequirementsFile.model_validate(
+        {
+            "REQ-001": {
+                "text": "The slide moves at least a hair.",
+                "priority": "must",
+                "quantity": "drift",
+                "limit": {"min": 5e-324, "unit": "um"},
+                "verified_by": [{"check": "motion.hold", "subject": SUBJECT}],
+            }
+        }
+    )
+    zero = DynamicsHoldOutput.model_validate(
+        {"case": "hold-open", "drift": [{"joint": "j-001", "unit": "mm", "value": 0}]}
+    )
+
+    found = results(case(), DynamicsHold("dynamics-stub", zero), joints, wanted)
+
+    assert {subject: verdict(each) for subject, each in found.items()} == {SUBJECT: ("fail", None, 0.0, "mm")}
+
+
 def test_a_drift_no_requirement_limits_is_unknown_with_its_measurement_kept() -> None:
     hold = DynamicsHold("dynamics-stub", hold_of_output(0.5))
 
-    found = hold_results(case(), assembly().joint or {}, None, hold)
+    found = hold_results(case(), assembly().joint or {}, INSTANCES, None, hold)
 
     assert [verdict(each) for each in found] == [("unknown", "limit.missing", 0.5, "deg")]
 
@@ -197,8 +285,14 @@ OK = {"case": "hold-open", "drift": [{"joint": "j-001", "unit": "deg", "value": 
         ),
         (HookOutcome("unknown", "motion.timeout: past its bound", result={"output": OK}), "motion.not_run"),
         (HookOutcome("pass", result={}), "motion.not_run"),
+        (
+            HookOutcome(
+                "pass", result={"output": {**OK, "drift": [{**OK["drift"][0], "value": float("nan")}]}}
+            ),
+            "motion.not_run",
+        ),
     ],
-    ids=["other-case", "in-mm", "other-joint", "json-true", "coverage-unknown", "no-output"],
+    ids=["other-case", "in-mm", "other-joint", "json-true", "coverage-unknown", "no-output", "nan"],
 )
 def test_a_reply_that_contradicts_the_case_or_has_no_usable_output_credits_nothing(
     outcome: HookOutcome, code: str
@@ -223,7 +317,7 @@ def test_a_reply_that_contradicts_the_case_or_has_no_usable_output_credits_nothi
 def test_a_case_the_record_can_t_run_is_unknown_with_case_invalid(
     changes: dict[str, Any], problem: str
 ) -> None:
-    found = hold_results(case(**changes), assembly().joint or {}, requirements(), None)
+    found = hold_results(case(**changes), assembly().joint or {}, INSTANCES, requirements(), None)
 
     assert [(each.status.value, each.reason) for each in found] == [("unknown", "motion.case_invalid")]
     assert problem in found[0].message

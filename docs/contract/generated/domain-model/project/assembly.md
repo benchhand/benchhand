@@ -160,7 +160,7 @@ A point mass on an occurrence. The object is closed
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `occurrence` | `string` | yes | The instance path of the occurrence that carries it |
+| `occurrence` | `string` | yes | The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent |
 | `mass_g` | `number` | yes | The mass in grams |
 | `at` | `ProjectVec3` | yes | Where it sits, in the occurrence's frame, in project units |
 
@@ -180,12 +180,12 @@ One joint's figures in a motion case. The object is closed
 
 In diagram 1.
 
-A figure and where it comes from, such as a bench measurement or a datasheet. Both are required. The object is closed
+A figure and where it comes from, such as a bench measurement or a datasheet. Both are required, and a blank source is none. The object is closed
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `value` | `number` | yes |  |
-| `source` | `string` | yes |  |
+| `source` | `nonblank_text` | yes |  |
 
 ### `ProjectOperation`
 
