@@ -96,6 +96,11 @@ def _inspected(asked: dict[str, Any], coverage: str, extents: Mapping[str, float
                 "faces": 6,
                 "bounds_mm": {"min": BOUNDS["min"], "max": [x, *BOUNDS["max"][1:]]},
             }
+        elif asked["operation"] == "support_map":
+            clean = {"overhangs": [], "landings": [], "unclassified": [], "support_area_mm2": 0.0}
+            maps = [{"orientation": each, **clean} for each in asked["orientations"]]
+            features = [{"id": each, "faces": [7]} for each in asked["protect"]]
+            row = {"pn": pn, "status": "mapped", "features": features, "maps": maps}
         elif asked["operation"] == "wall_thickness":
             row = {"pn": pn, "status": "sampled", "sampled_min_mm": WALL_MM, "at": [0.0, 0.0, 0.0]}
             row |= {"samples": 120, "coverage": 1.0}
@@ -238,12 +243,17 @@ EDITS = (
         "orientation = { axis = [1, 0, 0], deg = 180 }",
     ),
     (
+        "parts/LMP-0004/part.toml",
+        "orientation = { axis = [1, 0, 0], deg = 180 }",
+        'orientation = { axis = [1, 0, 0], deg = 180 }\nprotect = ["seat_bore"]',
+    ),
+    (
         "materials.toml",
         'nozzle_c = [230, 250]\nbed_c = [70, 90]\nenclosure = "none"',
         'nozzle_c = [360, 380]\nbed_c = [70, 90]\nenclosure = "required"',
     ),
 )
-"""The edited lamp's two edits: LMP-0004 hinted turned 180° about x, and the project's petg needing an enclosure and
+"""The edited lamp's edits: LMP-0004 hinted turned 180° about x and protecting ``seat_bore``, and the project's petg needing an enclosure and
 a nozzle of 360 to 380 °C, past h2d's 350 °C, where the built-in petg needs neither."""
 
 
@@ -296,6 +306,28 @@ def test_each_made_fdm_part_gets_the_plugin_s_checks_from_its_measured_geometry(
         "sha256": hashlib.sha256(step.read_bytes()).hexdigest(),
     }
     assert {name for name, _, _, hook in kernel.requests if hook == "kernel/inspect"} == {PROVIDER}
+
+
+def test_a_part_that_protects_a_face_is_mapped_over_its_own_verified_features_document(
+    edited: tuple[BuildDone, ProcessFake],
+) -> None:
+    """The plugin asks for LMP-0004's support map once the machine is resolved, in its hinted orientation first,
+    past the generic 45 degrees, and the build sends it the features document its kernel wrote, with the sha256 it
+    verified; LMP-0001, which protects nothing, is never mapped."""
+    done, kernel = edited
+    mapped = [
+        (name, asked) for name, _, asked, _ in kernel.requests if asked.get("operation") == "support_map"
+    ]
+    ((name, asked),) = mapped
+    assert asked["parts"] == ["LMP-0004"]
+    assert (asked["protect"], asked["overhang_max_deg"]) == (["seat_bore"], 45.0)
+    assert asked["orientations"][0] == {"axis": [1.0, 0.0, 0.0], "deg": 180.0}
+    features = Path(asked["features"]["path"])
+    assert features == done.job.folder / f"kernel/{name.removeprefix('kernel-')}/parts/LMP-0004/features.json"
+    assert asked["features"]["sha256"] == hashlib.sha256(features.read_bytes()).hexdigest()
+    found = _fdm(done)
+    assert found[("fdm.protect_supports", "LMP-0004")] == ("pass", None)
+    assert found[("fdm.protect_supports", "LMP-0001")] == ("not_applicable", "protect.none")
 
 
 def test_each_made_fdm_part_s_print_readback_passes_from_one_export_of_both_files_with_its_evidence(

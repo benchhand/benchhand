@@ -29,7 +29,8 @@ from benchhand_contracts.models.provider.protocol_schema import KernelInspectInp
 from benchhand_core.checks.expected import ExpectedSet, Parts, Record, expected_set
 from benchhand_core.checks.mass import mass_target
 from benchhand_core.checks.matching import match
-from benchhand_core.process.fdm import FdmPlugin, hints_document
+from benchhand_core.process.fdm import FdmPlugin, hints_document, supports
+from benchhand_core.process.fdm.inputs import Inputs
 from benchhand_core.process.fdm.judge import Limit, mm, standing
 from benchhand_core.process.fdm.orientation import oriented_extent
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
@@ -726,3 +727,132 @@ def test_a_protect_list_and_a_note_appear_in_hints_json_as_instructions_and_only
     assert with_hints == without
     assert (protected.status.value, protected.reason) == ("unknown", "measurement.missing")
     assert (bare_result.status.value, bare_result.reason) == ("not_applicable", "protect.none")
+
+
+# --- fdm.protect_supports over the maps a kernel can reply (M6.5b, bead bhn-bn3w.9.16) --------------------------------
+# The real provider's maps are judged in providers/kernel/tests/kernel/test_support_map.py; these cases hold the rules
+# the check keeps whatever the reply says.
+
+FLIPPED = {"axis": [1, 0, 0], "deg": 180}
+SEAT = 7
+
+
+def _map(orientation: Any, *, over: bool = False, area: float = 0.0, **extra: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "orientation": orientation,
+        "overhangs": [{"face": SEAT, "area_mm2": 28.3}] if over else [],
+        "landings": [],
+        "unclassified": [],
+        "support_area_mm2": area,
+    }
+    return {**found, **extra}
+
+
+def _row(maps: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    return {
+        "pn": PN,
+        "status": "mapped",
+        "features": [{"id": "seat_bore", "faces": [SEAT]}],
+        "maps": maps,
+        **extra,
+    }
+
+
+def _inputs(file: PartFile, row: Any, using: FdmMachine | None = None, size: float = 20.0) -> Inputs:
+    found: dict[str, Any] = {"bounds": {"bounds_mm": {"min": [0, 0, 0], "max": [size, 20, 10]}}}
+    if row is not None:
+        found[supports.SUPPORTS] = row
+    return Inputs(Part(PN, file), None, using or machine(), found)
+
+
+def _asked(file: PartFile) -> list[Any]:
+    return supports.orientations(_inputs(file, None))
+
+
+def _clean_everywhere_but(file: PartFile, failing: set[int]) -> dict[str, Any]:
+    """A row of the map the part's request asks: the orientations at ``failing`` positions put the seat under
+    support, each other one leaves it clean with a support area that falls with its position."""
+    asked = _asked(file)
+    return _row([_map(each, over=n in failing, area=float(len(asked) - n)) for n, each in enumerate(asked)])
+
+
+def test_a_part_with_no_protect_is_not_applicable_and_is_never_mapped(tmp_path: Path) -> None:
+    plain = part_file(orientation=FLIPPED)
+    assert PLUGIN.inapplicable(Part(PN, plain), None) == {"fdm.protect_supports": "protect.none"}
+    assert PLUGIN.measurements_after(Part(PN, plain), None, None, machine(), {}) == []
+    found = one(tmp_path, plain, {})["fdm.protect_supports"]
+    assert (found.status.value, found.reason) == ("not_applicable", "protect.none")
+
+
+def test_the_request_asks_the_hinted_orientation_first_past_the_calibrated_overhang() -> None:
+    told = part_file(orientation=FLIPPED, protect=["seat_bore"])
+    calibrated = machine(calibrated={"overhang_max_deg": 50})
+    (asked,) = PLUGIN.measurements_after(Part(PN, told), None, None, calibrated, {})
+    assert (asked.key, asked.operation, asked.provider) == ("supports", "support_map", None)
+    assert asked.arguments["protect"] == ["seat_bore"]
+    assert asked.arguments["overhang_max_deg"] == 50
+    assert asked.arguments["orientations"][0] == FLIPPED
+    assert len(asked.arguments["orientations"]) == 10, "the hint, then as modelled and the eight other turns"
+    assert FLIPPED not in asked.arguments["orientations"][1:]
+    row = _clean_everywhere_but(told, set())
+    found = supports.protect_supports(_inputs(told, row, calibrated))
+    assert (found.status.value, found.basis.value if found.basis else None) == ("pass", "calibrated")
+
+
+def test_a_reply_whose_maps_are_not_the_orientations_asked_is_unknown() -> None:
+    told = part_file(orientation=FLIPPED, protect=["seat_bore"])
+    asked = _asked(told)
+    swapped = _row([_map(each) for each in [asked[1], asked[0], *asked[2:]]])
+    short = _row([_map(each) for each in asked[:-1]])
+    for row in (swapped, short):
+        found = supports.protect_supports(_inputs(told, row))
+        assert (found.status.value, found.reason) == ("unknown", "measurement.missing")
+
+
+def test_an_unmapped_part_is_unknown_with_support_unclassified() -> None:
+    told = part_file(protect=["seat_bore"])
+    row = {"pn": PN, "status": "unmapped", "reason": "the part holds no valid closed solid", "features": []}
+    found = supports.protect_supports(_inputs(told, row))
+    assert (found.status.value, found.reason) == ("unknown", "support.unclassified")
+
+
+def test_a_feature_the_kernel_couldnt_resolve_is_unknown_with_support_feature_unknown() -> None:
+    told = part_file(protect=["seat_bore"])
+    row = _clean_everywhere_but(told, set())
+    row["features"] = [{"id": "seat_bore", "unresolved": "patch 0 lies on 0 faces of the part's STEP"}]
+    found = supports.protect_supports(_inputs(told, row))
+    assert (found.status.value, found.reason) == ("unknown", "support.feature_unknown")
+
+
+def test_the_next_action_keeps_only_clean_turns_that_fit_least_support_area_first() -> None:
+    told = part_file(orientation=FLIPPED, protect=["seat_bore"])
+    asked = _asked(told)
+    row = _clean_everywhere_but(told, {0, 2})
+    narrow = FdmMachine.model_validate({**MACHINE_FIELDS, "build_volume_mm": [30, 30, 25]})
+    found = supports.protect_supports(_inputs(told, row, narrow, size=28.0))
+    assert found.status.value == "fail"
+    assert found.report is not None
+    listed = [each["orientation"] for each in found.report["next_action"]["orientations"]]
+    # The part is 28 x 20 x 10 on a 30 x 30 x 25 bed: a turn that stands its 28 mm side up doesn't fit.
+    fits = [each for n, each in enumerate(asked) if n not in {0, 2} and _stands_low(each)]
+    assert listed == list(reversed(fits)), "the clean turns that fit, least support area first"
+    assert listed and all(_stands_low(each) for each in listed)
+
+
+def _stands_low(orientation: Any) -> bool:
+    """Whether the turn keeps the part's 28 mm x side level, so it fits a 25 mm high bed."""
+    return orientation == "as-modelled" or orientation["axis"] != [0, 1, 0] or orientation["deg"] == 180
+
+
+def test_no_call_writes_orientation_and_the_print_files_stay_in_the_hinted_one(tmp_path: Path) -> None:
+    told = part_file(orientation=FLIPPED, protect=["seat_bore"])
+    before = told.model_dump(mode="json")
+    row = _clean_everywhere_but(told, {0})
+    measured = {supports.SUPPORTS: row, "bounds": {"bounds_mm": {"min": [0, 0, 0], "max": [20, 20, 10]}}}
+    found = one(tmp_path, told, measured)["fdm.protect_supports"]
+    assert found.status.value == "fail"
+    assert found.report is not None and found.report["next_action"]["orientations"]
+    assert told.model_dump(mode="json") == before
+    outputs = PLUGIN.outputs(Part(PN, told), None, machine(), measured)
+    assert [each.arguments["orientation"] for each in outputs] == [FLIPPED, FLIPPED]
+    assert PLUGIN.hints_row(Part(PN, told), None, machine())["orientation"] == FLIPPED
