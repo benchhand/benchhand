@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.1",
+      note: """
+        `project/assembly.schema.json` 0.4.1 documents the frames of a `tool_access` entry, as `kernel/inspect`'s `tool_reach` uses them (design-v8.8 §14 M6.7; bead `bhn-bn3w.9.20`). `approach` is in the receiving part's model frame, the step's `into`, and the tool travels along it to the engaged pose. `reach` is how far the envelope is backed out along `approach` from that pose. `envelope` and `envelope_part` are in the operated part's model frame at the engaged pose: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. Only that part's composed placement moves the envelope into the assembly frame, and the rest of the unit moves with it. Only descriptions change, so a file that 0.3.0 accepted is still accepted. Migration note: none.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `project/assembly.schema.json` 0.4.0 adds the motion cases, `[[motion_case]]`, an array of `ProjectMotionCase` tables (design-v8.8 M6.9a; O29 (c); bead `bhn-bn3w.9.24`). A case has an `id` of at most 64 characters, the cap `dynamics/hold` carries it under, the `held` joints, `gravity_m_s2`, a `duration`, the `payload` masses, each a `mass` at a point `at` on an occurrence, and per joint a `ProjectMotionJoint`: its `start` pose and its `friction_nm` and `damping`, each a `ProjectSourcedFigure` whose `value` and `source` are both required, and whose `source` holds a character that isn't whitespace (`record/common`'s `nonblank_text`). The `duration` and each `mass` are single-value quantities (spec 005, FR-049, FR-058), `common/quantity` quantities of dimension `time` and `mass`, never an interval: a case's `allOf` keeps the duration above 0 and at most 3600 s, in `s`, `min` or `h`, and a payload's keeps the mass above 0. The `motion.hold` check measures each held joint's drift over the case. The new property is optional, so the change is additive. Migration note: none.
@@ -52,7 +58,7 @@ namespace Project.Assembly;
 /** Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2) */
 @summary("AssemblyFile")
 @id("https://benchhand.dev/contracts/project/assembly.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.4.1")
 @extension("x-status", "provisional")
 model AssemblyFile {
   /** The subassemblies, by id */
@@ -434,16 +440,17 @@ model ProjectToolAccess {
 
   capability?: Records.Common.profile_id;
 
-  /** The direction the tool approaches along, in the receiving part's model frame */
+  /** The direction the tool travels along to the engaged pose, in the receiving part's model frame: the step's `into` */
   approach?: Project.Shared.ProjectVec3;
 
+  /** How far the tool travels along `approach` to the engaged pose: the envelope is backed out along it by this far, against the parts in place at the step's state */
   @extension("x-dimension", "length")
   reach?: Records.Common.quantity_fact;
 
-  /** The tool's envelope geometry file, in the operated part's model frame at the engaged pose */
+  /** The tool's envelope geometry file, in the operated part's model frame at the engaged pose. The operated part is the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. Only that part's composed placement moves the envelope into the assembly frame, and the rest of the unit moves with it */
   envelope?: Records.Common.text_fact;
 
-  /** The part number of a project part whose built geometry is the tool's envelope, in place of envelope */
+  /** The part number of a project part whose built geometry is the tool's envelope, in place of envelope, in the same frame: the operated part's model frame at the engaged pose */
   envelope_part?: Project.Shared.ProjectPartNumber;
 }
 

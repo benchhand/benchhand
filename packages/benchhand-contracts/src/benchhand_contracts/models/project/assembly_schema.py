@@ -357,22 +357,25 @@ class ProjectToolAccess(ContractModel):
     """
     approach: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
     """
-    The direction the tool approaches along, in the receiving part's model frame
+    The direction the tool travels along to the engaged pose, in the receiving part's model frame: the step's `into`
     """
     reach: Annotated[
         common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
         Field(discriminator="status"),
     ] = None
+    """
+    How far the tool travels along `approach` to the engaged pose: the envelope is backed out along it by this far, against the parts in place at the step's state
+    """
     envelope: Annotated[
         common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
         Field(discriminator="status"),
     ] = None
     """
-    The tool's envelope geometry file, in the operated part's model frame at the engaged pose
+    The tool's envelope geometry file, in the operated part's model frame at the engaged pose. The operated part is the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. Only that part's composed placement moves the envelope into the assembly frame, and the rest of the unit moves with it
     """
     envelope_part: Annotated[str | None, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")] = None
     """
-    The part number of a project part whose built geometry is the tool's envelope, in place of envelope
+    The part number of a project part whose built geometry is the tool's envelope, in place of envelope, in the same frame: the operated part's model frame at the engaged pose
     """
 
 

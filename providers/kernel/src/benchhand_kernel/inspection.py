@@ -25,7 +25,8 @@ strict Boolean argument check is a report in the values, never a gate.
   path relative to ``outDir``, so it can't land outside it (FR-055). Without the feature the provider writes nothing:
   the result keeps the section's measurements, and its coverage is ``unknown`` with the reason.
 - **Coverage.** ``pass`` for an answered request, with a reason where a part's strict Boolean check didn't apply;
-  ``unknown`` for a section whose drawing wasn't written; ``fail`` for a refused one, with the finding's message. None
+  ``unknown`` for a section whose drawing wasn't written, a wall sample that is indeterminate and a tool reach left
+  ``unknown``; ``fail`` for a refused one, with the finding's message. None
   judges the record.
 
 The provider writes only the section drawing the host named under ``outDir``, and a scratch folder it removes before it
@@ -64,13 +65,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelStepFace,
     KernelStepFaces,
     KernelStepQueryInput,
+    KernelToolReachInput,
     KernelWallThicknessInput,
     PartGeometry,
     Status,
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import collision, measure, mount, step, sweep
+from benchhand_kernel import collision, measure, mount, reach, step, sweep
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -417,6 +419,23 @@ def op_joint_sweep(request: KernelJointSweepInput, work: Path) -> Outcome:
         raise Refusal(QUERY_INVALID, str(failure)) from None
 
 
+def op_tool_reach(request: KernelToolReachInput, work: Path) -> Outcome:
+    """Each tool's envelope backed out along its approach from the engaged pose, against the occurrences in place at
+    its step's state (``benchhand_kernel.reach``). A sourced envelope is read from its verified bytes. The coverage is
+    ``unknown`` when a reach is, so a request whose reaches the budget stopped never reads as a pass."""
+    parts = Parts(request.geometry, work)
+
+    def sourced(ref: KernelFileRef) -> Any:
+        return measure.compound(load_step(ref, work, f"the envelope {Path(ref.path).name}"))
+
+    try:
+        values = reach.tool_reach(request, parts.shape, sourced)
+    except sweep.SweepError as failure:
+        raise Refusal(QUERY_INVALID, str(failure)) from None
+    why = reach.coverage(values)
+    return Outcome(values) if why is None else Outcome(values, reason=why, status=Status.unknown)
+
+
 def op_mount_distance(request: KernelMountDistanceInput, work: Path) -> Outcome:
     """Each mount's exact distance to the faces of its parent and of its child (``benchhand_kernel.mount``)."""
     parts = Parts(request.geometry, work)
@@ -489,6 +508,7 @@ OPERATIONS: dict[type, Callable[[Any, Path], Outcome]] = {
     KernelInspectPartsInput: op_inspect,
     KernelWallThicknessInput: op_wall_thickness,
     KernelJointSweepInput: op_joint_sweep,
+    KernelToolReachInput: op_tool_reach,
     KernelMountDistanceInput: op_mount_distance,
     KernelStepQueryInput: op_step_query,
 }

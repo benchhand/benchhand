@@ -105,7 +105,8 @@ class SweepError(ValueError):
     """A request the sweep can't be answered for: it is refused as a malformed query."""
 
 
-def _bounded(values: Sequence[float], what: str) -> None:
+def bounded(values: Sequence[float], what: str) -> None:
+    """Refuse ``values`` when a number is beyond ``MAX_MAGNITUDE`` in magnitude, naming ``what`` holds it."""
     if not all(abs(each) <= MAX_MAGNITUDE for each in values):
         raise SweepError(
             f"{what} holds a number beyond {MAX_MAGNITUDE:g} in magnitude, the most a sweep admits"
@@ -117,11 +118,11 @@ def _admit(request: Any) -> None:
     wire: the contract bounds none of these numbers, so a request past it reaches here and reads ``unknown`` on the
     host, never ``pass``."""
     for each in request.occurrences:
-        _bounded(each.placement, f"the placement of {each.occurrence}")
+        bounded(each.placement, f"the placement of {each.occurrence}")
     for each in request.joints:
         for name in ("axis", "origin", "range"):
-            _bounded(getattr(each, name), f"the {name} of joint {each.joint}")
-        _bounded((each.nominal,), f"the nominal of joint {each.joint}")
+            bounded(getattr(each, name), f"the {name} of joint {each.joint}")
+        bounded((each.nominal,), f"the nominal of joint {each.joint}")
 
 
 @dataclass(frozen=True)
@@ -481,13 +482,14 @@ class Outcome:
 @dataclass(frozen=True)
 class Run:
     """What both sides of a joint share: the scene, the kinematic model, the joint, the occurrences that move with
-    it and their pairs."""
+    it and their pairs, and the collision model that orders the pairs, made for the side when None."""
 
     scene: Scene
     model: Any
     joint: Joint
     moving: frozenset[str]
     pairs: Sequence[Pair]
+    fcl: collision.CollisionModel | None = None
 
 
 class Side:
@@ -506,7 +508,7 @@ class Side:
         self._poses: dict[float, Pose] = {}
         self._apart: dict[tuple[float, str, str, int, int], float] = {}
         self._motions: dict[tuple[float, float, str], Motion] = {}
-        self._fcl = collision.CollisionModel(self.scene.shape_of)
+        self._fcl = run.fcl or collision.CollisionModel(self.scene.shape_of)
 
     def value(self, travel: float) -> float:
         """The joint value ``travel`` from nominal on this side."""
@@ -625,9 +627,10 @@ class Side:
             return earlier or hit
         return self.certify(middle, end, open_, found)
 
-    def walk(self) -> Outcome:
-        """The sweep from nominal to the end: each first-step interval searched, then the sample at its end."""
-        found = Outcome()
+    def walk(self, found: Outcome | None = None) -> Outcome:
+        """The sweep from nominal to the end: each first-step interval searched, then the sample at its end. What it
+        finds goes to ``found``, a new ``Outcome`` when None, so a caller keeps what was found before a stop."""
+        found = Outcome() if found is None else found
         stops = self.stops()
         found.hit = self.sample(stops[0], self.pairs, found)
         for start, end in itertools.pairwise(stops):
