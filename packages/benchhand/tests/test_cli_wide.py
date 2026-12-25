@@ -14,9 +14,13 @@ row fails its cases, and names the command.
   log can't be written. Help, a usage error and an edge failure before dispatch make no call and leave no entry.
 - ``test_write_allowlist``: each command run on a snapshot of the whole scratch world and the home folder writes only
   what FR-002 allows it, and exits with the code its row gives.
-- ``test_fix_inventory``: the (finding, fix) pairs each scenario makes a command emit are a snapshot, so a fix that
-  is missing, new, changed or swapped between findings fails until the snapshot is approved, and none names mise
-  (FR-010, FR-012, SC-001), and each command a fix says to run is one the mounted app accepts. ``test_help`` checks
+- ``test_fix_inventory``: each scenario's command emits a fix, every finding code it emits is declared in the
+  catalogue of codes, none of its fixes names mise (FR-010, FR-012, SC-001), and each command a fix says to run is one
+  the mounted app accepts. No list of fixes is kept here. ``test_doctor_fixes_follow_the_registry`` judges a doctor
+  scenario's report by the check sources and the providers the same call registered, and by a run on a healthy host:
+  each check once, a fix only on a check that isn't ``pass`` and on each that warns, fails or is unknown, the checks
+  that newly fire the ones the scenario's condition creates, and each fix naming its own subject. A new check or
+  provider needs no edit; a check that goes missing, or one that carries another's fix, fails. ``test_help`` checks
   each command's declared help.
 - ``test_flag_definitions``: one typed definition per flag (FR-016), and no setting has an option or an environment
   variable of its own (FR-061): a variable such as ``BENCHHAND_MAX_ARGUMENTS_BYTES`` leaves the effective value of a
@@ -36,6 +40,7 @@ import shutil
 import stat
 import tempfile
 import typing
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -50,19 +55,23 @@ from benchhand import flags
 from benchhand.cli import edge as edge_module
 from benchhand.cli import main
 from benchhand.cli.edge import Host
+from benchhand.cli.output import EDGE_FAILED
 from benchhand.server import serve as serve_module
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.env.setup_schema import SetupStep
+from benchhand_core import codes as finding_codes
 from benchhand_core.cel import compile as celcompile
 from benchhand_core.config.limits import REGISTRY
 from benchhand_core.env import setup_tool as env_tools
+from benchhand_core.env import tools as doctor_tools
+from benchhand_core.env.checks import CheckSource, ConfigCheck, OwnerMissingCheck, provider_id_segments
+from benchhand_core.env.providers import ENVIRONMENT_STEP_PREFIX, ProviderEnvironmentCheck
 from benchhand_core.env.setup import SetupContext, StepDone, StepOutcome
 from benchhand_core.env.steps import StorageSource
 from benchhand_core.middleware import Chain
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.project.open import Opened, open_project
-from inline_snapshot import snapshot
 from pydantic import BaseModel
 from typer._click.core import Command
 from typer._click.exceptions import UsageError
@@ -863,13 +872,15 @@ class Scenario(NamedTuple):
     bare_path: bool = False
     """The host has no tool on ``PATH``: no uv, git or FreeCAD."""
     broken_uv: bool = False
-    """The only tool on ``PATH`` is a ``uv`` that exits 1 and says nothing."""
+    """The only tool on ``PATH`` is a ``uv`` (``BROKEN_PROGRAM``) that exits 1 and says nothing."""
     no_registry: bool = False
     user_config: str | None = None
     """The text of the user's ``benchhand.toml``."""
     outside_project: bool = False
 
 
+BROKEN_PROGRAM = "uv"
+"""The program a ``broken_uv`` scenario puts on ``PATH`` in place of the host's."""
 SCENARIOS = {
     "doctor, no tools on PATH": Scenario(("doctor",), bare_path=True),
     "doctor, a uv that fails": Scenario(("doctor",), broken_uv=True),
@@ -883,193 +894,15 @@ SCENARIOS = {
     "config list, a user file that doesn't parse": Scenario(("config", "list"), user_config="[providers\n"),
     "rules compile outside a project": Scenario(("rules", "compile"), outside_project=True),
 }
-FIXES = snapshot(
-    {
-        "doctor, no tools on PATH": [
-            ("chromium", "Upgrade benchhand to a version with the render provider."),
-            ("freecad", "Run benchhand setup to download a supported FreeCAD."),
-            (
-                "git",
-                "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again.",
-            ),
-            (
-                "host",
-                "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
-            ),
-            (
-                "provider.environment.dynamics_mujoco",
-                "Run benchhand setup to build the environment of dynamics-mujoco, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.kernel_build123d",
-                "Run benchhand setup to build the environment of kernel-build123d, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.kernel_cadquery",
-                "Run benchhand setup to build the environment of kernel-cadquery, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.sheet_flatmat",
-                "Run benchhand setup to build the environment of sheet-flatmat, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.solver_calculix",
-                "Run benchhand setup to build the environment of solver-calculix, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.topopt_scikit",
-                "Run benchhand setup to build the environment of topopt-scikit, then run benchhand doctor again.",
-            ),
-            (
-                "uv",
-                "Install uv with its official installer or your system's package manager, then run benchhand setup.",
-            ),
-            ("viewer.threejs", "Upgrade benchhand to a version with the viewer."),
-        ],
-        "doctor, a uv that fails": [
-            ("chromium", "Upgrade benchhand to a version with the render provider."),
-            ("freecad", "Run benchhand setup to download a supported FreeCAD."),
-            (
-                "git",
-                "Install git, which signing a release and `benchhand gc` use, then run benchhand doctor again.",
-            ),
-            (
-                "host",
-                "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
-            ),
-            (
-                "provider.environment.dynamics_mujoco",
-                "Run benchhand setup to build the environment of dynamics-mujoco, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.kernel_build123d",
-                "Run benchhand setup to build the environment of kernel-build123d, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.kernel_cadquery",
-                "Run benchhand setup to build the environment of kernel-cadquery, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.sheet_flatmat",
-                "Run benchhand setup to build the environment of sheet-flatmat, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.solver_calculix",
-                "Run benchhand setup to build the environment of solver-calculix, then run benchhand doctor again.",
-            ),
-            (
-                "provider.environment.topopt_scikit",
-                "Run benchhand setup to build the environment of topopt-scikit, then run benchhand doctor again.",
-            ),
-            ("uv", "Reinstall uv, then run benchhand doctor again."),
-            ("viewer.threejs", "Upgrade benchhand to a version with the viewer."),
-        ],
-        "setup, no consent, no tools on PATH": [
-            (
-                "next_action env.setup",
-                "Ask the user to review the plan, then run `benchhand setup --yes` to agree to it and apply it.",
-            ),
-            (
-                "setup.consent_missing",
-                "Run benchhand setup --yes, or answer yes at its prompt.",
-            ),
-        ],
-        "rules compile, no compile tool": [
-            (
-                "infra.celcheck.missing",
-                "Install the benchhand-celcheck distribution, or select a development build with an absolute path in BENCHHAND_CELCHECK. Don't work around this check.",
-            )
-        ],
-        "config get, an unknown limit": [
-            (
-                "settings.limit_unknown",
-                "run `benchhand config list` to see each limit's name and range",
-            )
-        ],
-        "config set, a value out of range": [
-            (
-                "settings.limit_out_of_range",
-                "run `benchhand config list` to see each limit's name and range",
-            )
-        ],
-        "config list, a folder that is no project": [
-            (
-                "settings.no_project",
-                "run this in a project folder, or name one with --project DIR",
-            )
-        ],
-        "doctor, an unreadable registry": [
-            (
-                "infra.edge_failed",
-                "run `benchhand doctor` for each file and setting, or fix what the message names",
-            )
-        ],
-        "doctor, a user file that doesn't parse": [
-            ("chromium", "Upgrade benchhand to a version with the render provider."),
-            ("config", "Correct the file the message names, then run benchhand doctor again."),
-            ("freecad", "Run benchhand setup to download a supported FreeCAD."),
-            (
-                "host",
-                "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
-            ),
-            (
-                "provider.manifest.dynamics_mujoco",
-                "add dynamics-mujoco to providers.select in the project's benchhand.toml",
-            ),
-            (
-                "provider.manifest.freecad",
-                "add freecad to providers.select in the project's benchhand.toml",
-            ),
-            (
-                "provider.manifest.kernel_build123d",
-                "add kernel-build123d to providers.select in the project's benchhand.toml",
-            ),
-            (
-                "provider.manifest.kernel_cadquery",
-                "add kernel-cadquery to providers.select in the project's benchhand.toml",
-            ),
-            (
-                "provider.manifest.sheet_flatmat",
-                "add sheet-flatmat to providers.select in the project's benchhand.toml",
-            ),
-            (
-                "provider.manifest.solver_calculix",
-                "add solver-calculix to providers.select in the project's benchhand.toml",
-            ),
-            (
-                "provider.manifest.topopt_scikit",
-                "add topopt-scikit to providers.select in the project's benchhand.toml",
-            ),
-            ("viewer.threejs", "Upgrade benchhand to a version with the viewer."),
-        ],
-        "config list, a user file that doesn't parse": [
-            (
-                "infra.edge_failed",
-                "run `benchhand doctor` for each file and setting, or fix what the message names",
-            )
-        ],
-        "rules compile outside a project": [
-            (
-                "cli.project_required",
-                "run this in a project folder, or name one with --project DIR",
-            ),
-            (
-                "next_action rules.compile",
-                "Run the command again in a project folder, or name one with --project DIR.",
-            ),
-        ],
-    }
-)
-"""The (finding or check, fix) pairs each scenario's envelope holds, sorted. A fix missing, new, changed, or moved to
-another finding changes the pairs, so the snapshot fails until its change is approved."""
 
 
 def _controlled_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, with_host_tools: bool = True
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, with_host_tools: bool = True, folder: str = "bare"
 ) -> Path:
-    """Make the ``PATH`` a folder of the test's own: the host's ``uv`` and ``git`` linked into it, unless
-    ``with_host_tools`` is false, and nothing else, so no FreeCAD on the host's ``PATH`` is found. Returns the folder."""
-    tools = tmp_path / "bare"
+    """Make the ``PATH`` a folder of the test's own, ``folder`` under ``tmp_path``: the host's ``uv`` and ``git``
+    linked into it, unless ``with_host_tools`` is false, and nothing else, so no FreeCAD on the host's ``PATH`` is
+    found. Returns the folder."""
+    tools = tmp_path / folder
     tools.mkdir()
     host_path = os.environ["PATH"]
     monkeypatch.setenv("PATH", str(tools))
@@ -1080,21 +913,26 @@ def _controlled_path(
     return tools
 
 
-def _prepare(scenario: Scenario, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make the host of a scenario: the tools on its ``PATH``, its settings and its folder. A scenario that doesn't
-    empty the ``PATH`` gets the host's ``uv`` and ``git`` on it and nothing else, and a home and a data folder of its
-    own, so no FreeCAD of the machine the test runs on (one on ``PATH``, one in ``~/.local/bin``, one the user
-    installed) changes the fixes."""
+def _prepare(
+    scenario: Scenario, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, folder: str = "bare"
+) -> None:
+    """Make the host of a scenario: the tools on its ``PATH`` (a folder of ``tmp_path`` named ``folder``), its
+    settings and its folder. A scenario that doesn't empty the ``PATH`` gets the host's ``uv`` and ``git`` on it and
+    nothing else, and a home and a data folder of its own, so no FreeCAD of the machine the test runs on (one on
+    ``PATH``, one in ``~/.local/bin``, one the user installed) changes the fixes."""
     tools = _controlled_path(
-        tmp_path, monkeypatch, with_host_tools=not (scenario.bare_path or scenario.broken_uv)
+        tmp_path,
+        monkeypatch,
+        with_host_tools=not (scenario.bare_path or scenario.broken_uv),
+        folder=folder,
     )
     monkeypatch.setenv("HOME", str(world.root / "home"))
     monkeypatch.setenv("XDG_DATA_HOME", str(world.root / "data"))
     monkeypatch.delenv("FREECADCMD", raising=False)
     if scenario.broken_uv:
-        uv = tools / "uv"
-        uv.write_text("#!/bin/sh\nexit 1\n")
-        uv.chmod(uv.stat().st_mode | stat.S_IXUSR)
+        broken = tools / BROKEN_PROGRAM
+        broken.write_text("#!/bin/sh\nexit 1\n")
+        broken.chmod(broken.stat().st_mode | stat.S_IXUSR)
     if scenario.user_config is not None:
         world.config.mkdir(parents=True)
         (world.config / "benchhand.toml").write_text(scenario.user_config)
@@ -1104,25 +942,98 @@ def _prepare(scenario: Scenario, world: World, tmp_path: Path, monkeypatch: pyte
         monkeypatch.chdir(outside)
 
 
-def _fixes_of(  # noqa: PLR0913  (the fixtures of one run)
+class Run(NamedTuple):
+    """One run of a scenario's command: its envelope, the ``PATH`` of the host it ran on, and, when the command is
+    the doctor, the registry that call read: the check sources the doctor ran and the provider names it found."""
+
+    envelope: dict[str, Any]
+    path: str
+    sources: tuple[CheckSource, ...]
+    provider_names: tuple[str, ...]
+
+    @property
+    def checks(self) -> list[dict[str, Any]]:
+        """The checks of the doctor's report, or none when the envelope holds no report."""
+        payload = self.envelope.get("payload")
+        checks = payload.get("checks") if isinstance(payload, dict) else None
+        return checks if isinstance(checks, list) else []
+
+
+def _run_recording_doctor(argv: Sequence[str], capsys: pytest.CaptureFixture[str]) -> Run:
+    """``argv`` with ``--json``, run as the console script runs it. The check sources and the provider names the
+    doctor reads (``env_doctor_body``) are recorded as it builds them, so the registry the test judges a report by is
+    the one that call used."""
+    sources: tuple[CheckSource, ...] = ()
+    names: tuple[str, ...] = ()
+    build_sources = doctor_tools.phase3_sources
+    find_names = doctor_tools.provider_names
+
+    def record_sources(**inputs: Any) -> tuple[CheckSource, ...]:
+        nonlocal sources
+        sources = build_sources(**inputs)
+        return sources
+
+    def record_names(inspection: Any) -> tuple[str, ...]:
+        nonlocal names
+        names = find_names(inspection)
+        return names
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(doctor_tools, "phase3_sources", record_sources)
+        patch.setattr(doctor_tools, "provider_names", record_names)
+        result = run_main([*argv, "--json"], capsys)
+    return Run(result.envelope(), os.environ["PATH"], sources, names)
+
+
+class Observed(NamedTuple):
+    """A scenario's run and, for a scenario that asked for one, the same command on a healthy host."""
+
+    run: Run
+    baseline: Run | None
+
+
+def _observe(  # noqa: PLR0913  (the fixtures of one run)
     name: str,
+    *,
+    with_baseline: bool,
     make_world: Callable[..., World],
     request: pytest.FixtureRequest,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-) -> list[Pair]:
-    """The sorted (finding, fix) pairs the envelope of scenario ``name`` holds, on a host that ``_prepare`` made."""
+) -> Observed:
+    """Scenario ``name``'s command on a host that ``_prepare`` made. With ``with_baseline``, its command first runs
+    in the same world on a healthy host, with the host's ``uv`` and ``git`` on its ``PATH`` and no setting of the
+    scenario, so what the scenario changes is the difference of the two runs."""
     scenario = SCENARIOS[name]
     monkeypatch.setattr(celcompile, "_installed", lambda: None)
     monkeypatch.delenv(celcompile.ENVIRONMENT_VARIABLE, raising=False)
     world = make_world()
+    baseline = None
+    if with_baseline:
+        _prepare(Scenario(scenario.argv), world, tmp_path, monkeypatch, folder="healthy")
+        baseline = _run_recording_doctor(scenario.argv, capsys)
     _prepare(scenario, world, tmp_path, monkeypatch)
     if scenario.no_registry:
         request.getfixturevalue("no_registry")
+    return Observed(_run_recording_doctor(scenario.argv, capsys), baseline)
 
-    envelope = run_main([*scenario.argv, "--json"], capsys).envelope()
-    return sorted(_fixes_in(envelope))
+
+EDGE_CODES = frozenset({edge_module.PROJECT_REQUIRED, EDGE_FAILED})
+"""The codes the CLI's edge raises itself, which the catalogue of ``benchhand_core`` doesn't hold: it declares them as
+constants of ``benchhand.cli``."""
+
+
+def _undeclared_codes(envelope: Mapping[str, Any]) -> list[str]:
+    """The finding codes of an envelope that the catalogue of codes (``benchhand_core.codes``) and the edge
+    (``EDGE_CODES``) don't declare: the code of each finding, and the ``code`` fact of each doctor check."""
+    emitted = [finding["code"] for finding in envelope.get("findings", [])]
+    payload = envelope.get("payload")
+    checks = payload.get("checks", []) if isinstance(payload, dict) else []
+    emitted += [
+        fact["value"] for check in checks for fact in check.get("facts", []) if fact["name"] == "code"
+    ]
+    return sorted(set(emitted) - finding_codes.CODES.keys() - EDGE_CODES)
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -1134,14 +1045,169 @@ def test_fix_inventory(  # noqa: PLR0913  (the fixtures of one run)
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """The (finding, fix) pairs the scenario makes a command emit are the approved ones, none names mise, and each
-    command a fix tells the user to run is one the app accepts."""
-    pairs = _fixes_of(name, make_world, request, capsys, monkeypatch, tmp_path)
+    """Each scenario's command emits a fix, every finding code it emits is one the catalogue declares, no fix names
+    mise, and each command a fix tells the user to run is one the app accepts. The fixes themselves aren't listed
+    here: a fix's check or finding is judged against the registry in ``test_doctor_fixes_follow_the_registry``."""
+    run = _observe(
+        name,
+        with_baseline=False,
+        make_world=make_world,
+        request=request,
+        capsys=capsys,
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+    ).run
+    pairs = sorted(_fixes_in(run.envelope))
 
     assert pairs, "the scenario emits no fix, so it checks nothing"
     assert [pair for pair in pairs if _mentions_mise(pair[1])] == []
     assert [pair for pair in pairs if _unrunnable(pair[1])] == []
-    assert pairs == FIXES[name]
+    assert _undeclared_codes(run.envelope) == []
+
+
+FIRING = frozenset({"warn", "fail", "unknown"})
+"""The statuses of a check that says something is wrong and so carries a fix."""
+DOCTOR_SCENARIOS = [
+    name for name, scenario in SCENARIOS.items() if scenario.argv == ("doctor",) and not scenario.no_registry
+]
+"""The scenarios whose doctor makes a report: the one with an unreadable registry stops before the doctor runs."""
+
+
+def _firing(checks: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """The checks that say something is wrong, by id."""
+    return {check["id"]: check for check in checks if check["status"] in FIRING}
+
+
+def _names(fix: str, subject: str) -> bool:
+    """Whether ``fix`` names ``subject`` as a word, in any case: ``git`` is in "Install git," and not in "gitignore",
+    and ``kernel`` is not in ``kernel-cadquery``."""
+    return re.search(rf"(?<![\w-]){re.escape(subject)}(?![\w-])", fix, re.IGNORECASE) is not None
+
+
+def _created_by(scenario: Scenario, run: Run, baseline: Run) -> set[str]:
+    """The ids of the checks whose condition the scenario creates, read from the registry the doctor ran: the checks
+    that probe a program the healthy host has on its ``PATH`` and this host lacks or has broken, and the
+    configuration check when the scenario writes a user file."""
+    probed = {source.probe.program for source in run.sources if source.probe is not None}
+    lost = {
+        program
+        for program in probed
+        if shutil.which(program, path=baseline.path) and not shutil.which(program, path=run.path)
+    }
+    if scenario.broken_uv:
+        lost.add(BROKEN_PROGRAM)
+    created = {
+        source.id for source in run.sources if source.probe is not None and source.probe.program in lost
+    }
+    if scenario.user_config is not None:
+        created |= {source.id for source in run.sources if isinstance(source, ConfigCheck)}
+    return created
+
+
+def _doctor_problems(scenario: Scenario, run: Run, baseline: Run) -> list[str]:  # noqa: C901, PLR0912
+    """What is wrong with the doctor's report of ``run``, judged by the registry it ran and by the healthy ``baseline``
+    run, with no list of checks or of fixes of its own. The rules hold for any check a registry holds:
+
+    - each registered check, and each provider's environment check, is in the report once;
+    - a check that passes has no fix, and one that warns, fails or is unknown has one;
+    - the checks that fire and didn't on the healthy host are those the scenario's condition creates, and a missing
+      program's check is ``fail`` when it is required and ``warn`` when it isn't, never the doctor's ``unknown`` for a
+      source that returned nothing;
+    - a fix names its subject: an owner-missing check's is the one it declares (``OwnerMissingCheck.fix``), a
+      program's names the program or the check's title, a provider environment's names the provider;
+    - a finding about a check (the doctor's one finding per check) says the check's fix, and there is one for each
+      check that fired."""
+    problems: list[str] = []
+    ids = [check["id"] for check in run.checks]
+    problems += [
+        f"{each} is in the report {count} times" for each, count in Counter(ids).items() if count != 1
+    ]
+    registered = {source.id: source for source in run.sources}
+    problems += [
+        f"the registered check {each} is not in the report" for each in registered if each not in ids
+    ]
+    segments = provider_id_segments(run.provider_names)
+    environment_of = {f"{ENVIRONMENT_STEP_PREFIX}{segments[name]}": name for name in run.provider_names}
+    problems += [
+        f"the provider {name} has no environment check"
+        for each, name in environment_of.items()
+        if not isinstance(registered.get(each), ProviderEnvironmentCheck)
+    ]
+
+    for check in run.checks:
+        fix = check.get("fix")
+        if check["status"] == "pass" and fix:
+            problems.append(f"{check['id']} passes and has the fix {fix!r}")
+        if check["status"] in FIRING and not fix:
+            problems.append(f"{check['id']} is {check['status']} and has no fix")
+
+    fired = _firing(run.checks)
+    expected = _created_by(scenario, run, baseline)
+    created = fired.keys() - _firing(baseline.checks).keys()
+    problems += [f"{each} fires, and nothing in the scenario makes it" for each in sorted(created - expected)]
+    problems += [f"{each} doesn't fire, and the scenario makes it" for each in sorted(expected - created)]
+    for each in sorted(expected & created):
+        source = registered[each]
+        if source.probe is not None and fired[each]["status"] != ("fail" if source.required else "warn"):
+            problems.append(f"{each} lacks its program and is {fired[each]['status']}")
+
+    for each, check in fired.items():
+        source, fix = registered.get(each), check.get("fix") or ""
+        if isinstance(source, OwnerMissingCheck):
+            if fix != source.fix:
+                problems.append(f"{each} says {fix!r}, and its source declares {source.fix!r}")
+        elif source is not None and source.probe is not None:
+            subjects = tuple(dict.fromkeys((source.probe.program, check["title"])))
+            if not any(_names(fix, subject) for subject in subjects):
+                problems.append(f"the fix of {each} names neither {' nor '.join(subjects)}: {fix!r}")
+        elif each in environment_of and not _names(fix, environment_of[each]):
+            problems.append(f"the fix of {each} doesn't name {environment_of[each]}: {fix!r}")
+
+    about = [finding for finding in run.envelope.get("findings", []) if finding.get("subject") in ids]
+    subjects = [finding["subject"] for finding in about]
+    problems += [
+        f"{each} is the subject of {count} findings" for each, count in Counter(subjects).items() if count > 1
+    ]
+    problems += [
+        f"the finding {finding['code']} says {finding.get('action')!r}, and its check {finding['subject']} says "
+        f"{check.get('fix')!r}"
+        for finding in about
+        for check in run.checks
+        if check["id"] == finding["subject"] and finding.get("action") != check.get("fix")
+    ]
+    if about:
+        problems += [f"{each} fired and has no finding" for each in sorted(fired.keys() - set(subjects))]
+        problems += [f"{each} has a finding and didn't fire" for each in sorted(set(subjects) - fired.keys())]
+    return problems
+
+
+@pytest.mark.parametrize("name", DOCTOR_SCENARIOS)
+def test_doctor_fixes_follow_the_registry(  # noqa: PLR0913  (the fixtures of one run)
+    name: str,
+    make_world: Callable[..., World],
+    request: pytest.FixtureRequest,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """FR-010, FR-012: the checks the doctor reports in a scenario, and the fix of each, agree with the check sources
+    and the providers the same call registered (``_doctor_problems``), not with a list kept here: a check or a
+    provider that lands, or a fix reworded, needs no edit, and a check that goes missing or carries another check's
+    fix fails. It reads both shapes of the report: the checks of the payload, and where the doctor makes a finding of
+    each check that isn't ``pass`` or ``skip``, those findings."""
+    observed = _observe(
+        name,
+        with_baseline=True,
+        make_world=make_world,
+        request=request,
+        capsys=capsys,
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+    )
+    assert observed.baseline is not None
+    assert observed.run.checks, "the doctor made no report"
+
+    assert _doctor_problems(SCENARIOS[name], observed.run, observed.baseline) == []
 
 
 # --- test_flag_definitions ------------------------------------------------------------------------------------------
