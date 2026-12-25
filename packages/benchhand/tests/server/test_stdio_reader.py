@@ -31,6 +31,7 @@ from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_ser
 from benchhand_contracts.models.config.benchhand_schema import ServerSettings
 from mcp.server.lowlevel import Server
 from mcp.shared.message import ServerMessageMetadata, SessionMessage
+from wait_support import wait_until
 
 BOUND = ServerSettings().max_request_bytes
 """``server.max_request_bytes``' default, 2 MiB."""
@@ -38,6 +39,8 @@ PREFIX = 64 * 1024
 WAIT_S = 30.0
 OK = {"content": [{"type": "text", "text": "ok"}], "isError": False}
 TOO_LARGE_LINE = f"benchhand: refused a request over server.max_request_bytes ({BOUND} bytes)\n"
+PENDING_STDERR = 16
+"""How many stderr lines a connection holds at most, ``stdio.PENDING_DIAGNOSTICS``."""
 INITIALIZE = {
     "jsonrpc": "2.0",
     "id": 0,
@@ -84,6 +87,12 @@ def refused(
     if data is not None:
         error["data"] = data
     return {"jsonrpc": "2.0", "id": request_id, "error": error}
+
+
+def said(diagnostics: io.StringIO) -> str:
+    """The transport's stderr once its writer, a thread of its own, wrote a whole line."""
+    wait_until(lambda: diagnostics.getvalue().endswith("\n"), WAIT_S, what="a whole stderr line")
+    return diagnostics.getvalue()
 
 
 class Wire:
@@ -193,7 +202,7 @@ def test_request_bound_accepts_its_limit_and_refuses_one_byte_more(wire: Wire) -
         ("pad", BOUND - len(call(1, "pad", b""))),
         ("next", 2),
     ]
-    assert wire.diagnostics.getvalue() == TOO_LARGE_LINE
+    assert said(wire.diagnostics) == TOO_LARGE_LINE
 
 
 def test_an_over_bound_request_whose_id_is_in_its_first_64_kib_gets_request_too_large(wire: Wire) -> None:
@@ -212,7 +221,7 @@ def test_an_over_bound_request_whose_id_is_in_its_first_64_kib_gets_request_too_
     assert wire.reply() == refused(
         "late-but-in", -32600, "Request too large", {"code": "server.request_too_large"}
     )
-    assert wire.diagnostics.getvalue() == TOO_LARGE_LINE
+    assert said(wire.diagnostics) == TOO_LARGE_LINE
     assert wire.calls == []
 
 
@@ -228,7 +237,7 @@ def test_an_over_bound_line_with_its_id_past_the_first_64_kib_gets_no_reply_and_
 
     assert wire.reply() == answered(42)  # the first reply is the next request's
     assert wire.calls == [Call("after", {}, b'{"n":1}')]
-    assert wire.diagnostics.getvalue() == TOO_LARGE_LINE
+    assert said(wire.diagnostics) == TOO_LARGE_LINE
 
 
 def test_an_over_bound_request_whose_id_token_is_whole_in_the_prefix_but_its_separator_isnt_is_refused(
@@ -273,7 +282,7 @@ def test_end_of_input_while_an_over_bound_line_is_discarded_ends_serving(wire: W
     wire.send_unterminated(b"x" * (BOUND + PREFIX))
 
     assert wire.end_input()
-    assert wire.diagnostics.getvalue() == TOO_LARGE_LINE
+    assert said(wire.diagnostics) == TOO_LARGE_LINE
     assert wire.calls == []
 
 
@@ -298,15 +307,15 @@ class Recording(io.BytesIO):
         return chunk
 
 
-async def transport(source: BinaryIO) -> tuple[list[bytes], list[dict[str, Any]], str]:
+async def transport(source: BinaryIO) -> tuple[list[bytes], list[dict[str, Any]], io.StringIO]:
     """The bytes taken from each request the transport hands the SDK until the end of ``source``, while the
-    connection lasts, then its replies and its stderr."""
+    connection lasts, then its replies and its stderr, which its writer may still write to."""
     out = io.BytesIO()
     diagnostics = io.StringIO()
     sink = anyio.wrap_file(io.TextIOWrapper(out, encoding="utf-8", write_through=True))
     async with bounded_stdio_server(BOUND, stdin=source, stdout=sink, diagnostics=diagnostics) as (read, _):
         slices = [kept(message).take_arguments() async for message in read]
-    return slices, [json.loads(line) for line in out.getvalue().splitlines()], diagnostics.getvalue()
+    return slices, [json.loads(line) for line in out.getvalue().splitlines()], diagnostics
 
 
 def kept(message: SessionMessage | Exception) -> KeptRequest:
@@ -329,7 +338,47 @@ def test_an_over_bound_line_is_discarded_without_being_kept_and_reading_resumes_
     assert all(size is not None and 0 < size <= BOUND for size in source.asked)
     assert slices == [b"[2]"]
     assert replies == []
-    assert diagnostics == TOO_LARGE_LINE
+    assert said(diagnostics) == TOO_LARGE_LINE
+
+
+class HeldStderr:
+    """A stderr nobody reads: each write waits for ``release``, at most ``WAIT_S``; ``passed`` is set once a write
+    is through. What was written is in ``text``."""
+
+    def __init__(self) -> None:
+        self.release, self.passed = threading.Event(), threading.Event()
+        self.text = io.StringIO()
+
+    def write(self, text: str) -> int:
+        self.release.wait(WAIT_S)
+        self.passed.set()
+        return self.text.write(text)
+
+    def flush(self) -> None:
+        pass
+
+
+def test_stderr_lines_past_their_bound_are_dropped_and_counted_and_the_input_reads_to_its_end() -> None:
+    """Bead bhn-4yq0z: the stderr line of each of ``PENDING_STDERR`` plus two over-bound lines waits for a stderr
+    nobody reads; the reader reads to the end of input with no write through. Once released, stderr gets the first
+    ``PENDING_STDERR`` lines, the one that held among them, then one line counting the two dropped."""
+    stderr = HeldStderr()
+    source = io.BytesIO(b'{"jsonrpc":"2.0","method":"x"}\n' * (PENDING_STDERR + 2))
+
+    async def read_all() -> list[SessionMessage | Exception]:
+        sink = anyio.wrap_file(io.StringIO())
+        async with bounded_stdio_server(8, stdin=source, stdout=sink, diagnostics=stderr) as (read, _):  # type: ignore[arg-type]
+            return [message async for message in read]
+
+    messages = anyio.run(read_all)
+    ended_with_no_write_through = not stderr.passed.is_set()
+    stderr.release.set()
+    wait_until(lambda: "dropped" in stderr.text.getvalue(), WAIT_S, what="the count of the drops")
+
+    assert (messages, ended_with_no_write_through) == ([], True)
+    assert stderr.text.getvalue().splitlines() == [
+        "benchhand: refused a request over server.max_request_bytes (8 bytes)"
+    ] * PENDING_STDERR + ["benchhand: dropped 2 stderr lines: stderr isn't being read"]
 
 
 class Held:

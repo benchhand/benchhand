@@ -46,8 +46,11 @@ on the wire.
 - **The bound.** At most ``PENDING_REFUSALS`` refusals wait to be written, and apart from them at most
   ``PENDING_HANDSHAKES`` initialize replies, so a backlog of refusals never takes the slot of the reply a client
   waits for to finish its handshake (PR #1254 review r1, P1). Past its bound a reply is dropped rather than waited for
-  or held, and the first drop of the connection says so on stderr, from a thread of its own that nothing waits for,
-  so a stderr nobody reads can't keep the reader from end of input either.
+  or held, and the first drop of the connection says so on stderr.
+- **Stderr.** Each stderr line goes to a writer of its own, one daemon thread at a time that nothing waits for, so
+  a stderr nobody reads can't keep the reader from end of input either (bead bhn-4yq0z). It holds at most
+  ``PENDING_DIAGNOSTICS`` lines; past that bound a line is dropped and counted, and once the lines it holds are
+  written, one more line says how many were dropped.
 
 FR-016's re-serialised bytes apply only where a transport keeps none: none over stdio."""
 
@@ -57,6 +60,7 @@ import json
 import re
 import sys
 import threading
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -97,6 +101,8 @@ PENDING_REFUSALS = 16
 """How many protocol-error refusals wait at most to be written, the reading going on meanwhile."""
 PENDING_HANDSHAKES = 1
 """How many initialize replies wait at most to be written, in slots of their own that no refusal takes."""
+PENDING_DIAGNOSTICS = 16
+"""How many stderr lines a connection holds at most, the one being written among them."""
 PLACEHOLDER = b"{}"
 """What the SDK sees as a ``tools/call``'s ``arguments``, and the slice of a call that sent none (FR-015)."""
 
@@ -500,14 +506,14 @@ class _Handoff:
     a writer of its own, at most ``PENDING_REFUSALS`` refusals and ``PENDING_HANDSHAKES`` initialize replies, or is
     dropped, the first drop of the connection saying so on stderr."""
 
-    def __init__(self, in_flight: InFlightRequests, diagnostics: TextIO) -> None:
+    def __init__(self, in_flight: InFlightRequests, stderr: _Stderr) -> None:
         self._send, self._receive = anyio.create_memory_object_stream[tuple[SessionMessage, bool]](
             PENDING_REFUSALS + PENDING_HANDSHAKES
         )
         self._waiting = {False: 0, True: 0}
         """How many replies wait, refusals under False and initialize replies under True."""
         self._in_flight = in_flight
-        self._diagnostics = diagnostics
+        self._stderr = stderr
         self._dropped = False
 
     def hand(self, item: SessionMessage, *, answers: bool, what: str) -> None:
@@ -526,7 +532,7 @@ class _Handoff:
             self._answered(item)
         if not self._dropped:
             self._dropped = True
-            _say(self._diagnostics, f"benchhand: dropped {what}: stdout isn't being read")
+            self._stderr.say(f"benchhand: dropped {what}: stdout isn't being read")
 
     def _answered(self, item: SessionMessage) -> None:
         request = self._in_flight.answered(_response_id(item))
@@ -551,15 +557,45 @@ class _Handoff:
                         answered.settle()
 
 
-def _say(diagnostics: TextIO, line: str) -> None:
-    """Write ``line`` to ``diagnostics`` from a thread of its own, never joined or awaited, so a full stderr holds
-    only that thread. A daemon: it never holds the process's exit."""
+class _Stderr:
+    """A connection's stderr lines, written in order to ``diagnostics`` by one daemon thread at a time that nothing
+    waits for, so a full stderr holds only that thread. It holds at most ``PENDING_DIAGNOSTICS`` lines, the one being
+    written among them; past that bound a line is dropped and counted, and once the lines it holds are written, one
+    more says how many were dropped."""
 
-    def write() -> None:
-        with suppress(OSError, ValueError):  # a stderr closed or gone loses only the line
-            print(line, file=diagnostics, flush=True)
+    def __init__(self, diagnostics: TextIO) -> None:
+        self._diagnostics = diagnostics
+        self._lock = threading.Lock()
+        self._held: deque[str] = deque()
+        """The lines not yet written, the first being written; while any is held, a writer runs."""
+        self._dropped = 0
 
-    threading.Thread(target=write, name="benchhand-diagnostic", daemon=True).start()
+    def say(self, line: str) -> None:
+        """Hand ``line`` to the writer without waiting, or drop it when the writer holds its bound."""
+        with self._lock:
+            if len(self._held) >= PENDING_DIAGNOSTICS:
+                self._dropped += 1
+                return
+            self._held.append(line)
+            if len(self._held) > 1:
+                return  # the writer that runs writes it
+        threading.Thread(target=self._write, args=(line,), name="benchhand-diagnostic", daemon=True).start()
+
+    def _write(self, line: str | None) -> None:
+        while line is not None:
+            with suppress(OSError, ValueError):  # a stderr closed or gone loses only the line
+                print(line, file=self._diagnostics, flush=True)
+            line = self._written()
+
+    def _written(self) -> str | None:
+        """Let go of the line just written: the next to write, the count of the drops once none is held, or None,
+        the writer then ending."""
+        with self._lock:
+            self._held.popleft()
+            if not self._held and self._dropped:
+                self._held.append(f"benchhand: dropped {self._dropped} stderr lines: stderr isn't being read")
+                self._dropped = 0
+            return self._held[0] if self._held else None
 
 
 def _response_id(item: SessionMessage) -> RequestId:
@@ -615,13 +651,13 @@ class _Reader:
         max_request_bytes: int,
         handoff: _Handoff,
         in_flight: InFlightRequests,
-        diagnostics: TextIO,
+        stderr: _Stderr,
     ) -> None:
         self._source = source
         self._bound = max_request_bytes
         self._handoff = handoff
         self._in_flight = in_flight
-        self._diagnostics = diagnostics
+        self._stderr = stderr
 
     def _read_line(self) -> bytes | _OverBound | None:
         """The next line without its newline, holding at most the bound; ``_OverBound`` for a longer one, discarded
@@ -667,11 +703,7 @@ class _Reader:
 
     def _over_bound(self, prefix: bytes) -> JSONRPCError | None:
         """The refusal of an over-bound line, when its prefix shows its id."""
-        print(
-            f"benchhand: refused a request over server.max_request_bytes ({self._bound} bytes)",
-            file=self._diagnostics,
-            flush=True,
-        )
+        self._stderr.say(f"benchhand: refused a request over server.max_request_bytes ({self._bound} bytes)")
         request_id = prefix_id(prefix)
         if request_id is None:
             return None
@@ -768,10 +800,11 @@ async def bounded_stdio_server(
             stdout = anyio.wrap_file(_UnownedTextWrapper(buffer, encoding="utf-8"))
         incoming_writer, incoming = create_context_streams[SessionMessage | Exception](0)
         queue, outgoing_reader = create_context_streams[SessionMessage](0)
-        handoff = _Handoff(requests, diagnostics or sys.stderr)
+        stderr = _Stderr(diagnostics or sys.stderr)
+        handoff = _Handoff(requests, stderr)
         outgoing = _Outgoing(queue, handoff, requests)
         wire = _Wire(stdout)
-        reader = _Reader(stdin, max_request_bytes, handoff, requests, diagnostics or sys.stderr)
+        reader = _Reader(stdin, max_request_bytes, handoff, requests, stderr)
         async with anyio.create_task_group() as group:
             reading = anyio.CancelScope()
 

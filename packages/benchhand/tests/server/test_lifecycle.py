@@ -900,3 +900,34 @@ def test_a_drop_whose_stderr_line_holds_doesnt_keep_the_end_of_input_from_starti
     )
 
     assert (fresh.stdout.lines.empty(), fresh.diagnostics.text) == (True, [])
+
+
+def test_an_over_bound_line_whose_stderr_line_holds_doesnt_keep_the_end_of_input_from_starting_shutdown(
+    served: Served,
+) -> None:
+    """Bead bhn-4yq0z: stderr holds, as when nobody reads it, and the client sends a line over
+    ``server.max_request_bytes`` whose id the reader can't see, then closes its input. The stderr line that says so
+    holds, never on the reader's way, so the reader reads the end of input and shutdown starts while it holds; once
+    released, it reaches stderr."""
+    bound = served.edge.limits.values["server.max_request_bytes"].value
+    served.diagnostics.hold.set()
+    served.send_line(b'{"jsonrpc":"2.0","method":"x","params":"' + b"x" * bound + b'"}')
+    assert served.diagnostics.holding.wait(WAIT_S), "the refusal was never said on stderr"
+
+    served.stdin.close()
+    wait_until(
+        lambda: served.lifecycle.exit_deadline is not None, WAIT_S, what="the end of input to start shutdown"
+    )
+    held_at_the_start = served.diagnostics.text == []
+    served.diagnostics.release.set()
+    assert served.exit.called.wait(WAIT_S)
+    served.thread.join(WAIT_S)
+    wait_until(
+        lambda: "".join(served.diagnostics.text).endswith("\n"), WAIT_S, what="the stderr line once released"
+    )
+
+    assert held_at_the_start
+    assert "".join(served.diagnostics.text) == (
+        f"benchhand: refused a request over server.max_request_bytes ({bound} bytes)\n"
+    )
+    assert (served.thread.is_alive(), served.exit.statuses) == (False, [0])
