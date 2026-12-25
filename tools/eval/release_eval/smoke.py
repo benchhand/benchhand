@@ -33,9 +33,11 @@ SMOKE_SECONDS = 1800.0
 
 
 def smoke_argv(python: Path, junit: Path) -> list[str | Path]:
-    """The pytest run: serial and in file order, so the corpus replay runs before any generation."""
+    """The pytest run: serial and in file order, so the corpus replay runs before any generation, and with
+    ``--refuse-skips``, the release gate's own acceptance check, so a skipped case fails the smoke."""
     return [python, "-m", "pytest", "-p", "no:xdist", "-p", "no:randomly", "-p", "no:cacheprovider"] + [
         "--timeout=0",
+        "--refuse-skips",
         f"--junitxml={junit}",
         "-m",
         SMOKE_MARKER,
@@ -44,7 +46,7 @@ def smoke_argv(python: Path, junit: Path) -> list[str | Path]:
 
 def run_smoke(dist: Path, command: Command = run_command) -> int:
     """0 when the smoke selection passes on the wheels in ``dist``. A folder with no wheel is refused, and pytest
-    exiting 5 (no test selected) fails, so an empty selection never passes."""
+    exiting 5 (no test selected) fails, so an empty selection never passes; so does a selection with a skip."""
     wheels = sorted(wheel for wheel in dist.glob("*.whl") if not wheel.name.startswith(PROVIDER_ONLY))
     if not wheels:
         raise InstallRefusedError(f"{dist} holds no wheel to install")

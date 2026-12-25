@@ -7,8 +7,10 @@
 The round makes a scratch directory and checks out the harness there with ``git worktree add`` (the tag, unless a
 later harness commit is named, R4), installs the candidate's verified wheels beside it (``install.py``), writes the
 manifest and the prerequisite check's answer (FR-003, FR-004), and runs each step through the runner's lane: the
-fuzz targets at the ``round`` profile, and the agent suite. The inventory is gone (ADR-0031), so there is no
-regeneration or ``cited`` step.
+simple suite, the fuzz targets at the ``round`` profile, and the agent suite. Every step, the agent plan included,
+comes from that worktree, so the harness the manifest names is the one that ran. The inventory is gone (ADR-0031),
+so there is no regeneration or ``cited`` step, and the journeys run on demand, with an agent driving them: the round
+leaves their ``journey:<id>`` lines to that run, and the report needs one for each (FR-018).
 
 Every step runs in its own process group under the runner's bounds. A step still running at the round's 24-hour
 deadline is killed, and its group and everything it launched are reaped before the round goes on (FR-049, SC-009).
@@ -31,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from release_eval import findings as findings_module
-from release_eval.agent_tasks import load_tasks
+from release_eval.agent_tasks import TASKS_FOLDER, load_tasks
 from release_eval.install import (
     CHECKOUT,
     Command,
@@ -63,6 +65,7 @@ from release_eval.scope import (
 
 DEADLINE_SECONDS = 24 * 3600
 """One full round on one runner (SC-009)."""
+SIMPLE_MEMORY_CAP_BYTES = 8 << 30
 FUZZ_MEMORY_CAP_BYTES = 16 << 30
 AGENTS_MEMORY_CAP_BYTES = 32 << 30
 """The summed memory of each step's process tree: starting values the dry run freezes (FR-050)."""
@@ -139,44 +142,57 @@ def earlier_rounds(root: Path, round_id: str) -> list[Path]:
     return [path for _, path in sorted(found)]
 
 
+def _suite_environment(worktree: Path, round_dir: Path, digest: str, suite: str) -> dict[str, str]:
+    return child_environment() | {
+        "BENCHHAND_EVAL_INSTALLED": "1",
+        "PYTHONPATH": str(worktree / "tools" / "eval"),
+        SUITE_DIR_VARIABLE: str(round_dir / suite),
+        SUITE_VARIABLE: suite,
+        DIGEST_VARIABLE: digest,
+    }
+
+
+def _pytest_argv(installation: Installation, *selection: str) -> list[str | Path]:
+    """pytest on the candidate's interpreter, serial and in file order, with the round's plugin."""
+    argv: list[str | Path] = [installation.python, "-m", "pytest", "-p", "no:xdist", "-p", "no:randomly"]
+    return [*argv, "-p", "no:cacheprovider", "-p", "release_eval.round_plugin", "--timeout=0", *selection]
+
+
+def simple_step(installation: Installation, worktree: Path, round_dir: Path, digest: str) -> Step:
+    """The simple suite, the ``eval_smoke`` cases but the corpus replay, from the harness worktree on the
+    candidate's interpreter (FR-015, FR-016). The replay runs in the fuzz step."""
+    environment = _suite_environment(worktree, round_dir, digest, "simple")
+    argv = _pytest_argv(installation, "-m", "eval_smoke and not fuzz")
+    return Step(
+        "simple",
+        argv,
+        Placement(worktree.parent, worktree, environment),
+        ChildLimits(SIMPLE_MEMORY_CAP_BYTES),
+    )
+
+
 def fuzz_step(
     installation: Installation, worktree: Path, round_dir: Path, digest: str, open_dir: Path | None
 ) -> Step:
     """The fuzz targets at the ``round`` profile, from the harness worktree on the candidate's interpreter: serial,
     in file order, the corpus replay and the open findings' reproducers first (FR-030)."""
-    environment = child_environment() | {
-        "BENCHHAND_EVAL_INSTALLED": "1",
+    environment = _suite_environment(worktree, round_dir, digest, "fuzz") | {
         "HYPOTHESIS_PROFILE": "round",
         "BENCHHAND_EVAL_ROUND_DIR": str(round_dir),
-        "PYTHONPATH": str(worktree / "tools" / "eval"),
-        SUITE_DIR_VARIABLE: str(round_dir / "fuzz"),
-        SUITE_VARIABLE: "fuzz",
-        DIGEST_VARIABLE: digest,
     }
     if open_dir is not None:
         environment["BENCHHAND_EVAL_OPEN_REPRODUCERS"] = str(open_dir)
-    argv = [
-        installation.python,
-        "-m",
-        "pytest",
-        "-p",
-        "no:xdist",
-        "-p",
-        "no:randomly",
-        "-p",
-        "no:cacheprovider",
-    ]
-    argv += ["-p", "release_eval.round_plugin", "--timeout=0", "-m", "fuzz", "tests/fuzz"]
+    argv = _pytest_argv(installation, "-m", "fuzz", "tests/fuzz")
     return Step(
         "fuzz", argv, Placement(worktree.parent, worktree, environment), ChildLimits(FUZZ_MEMORY_CAP_BYTES)
     )
 
 
-def agents_step(installation: Installation, manifest: Path, scratch: Path) -> Step:
-    """The agent suite on the round's manifest (plan, step 6.4). The host credentials in this process's environment
-    reach the suite, which passes each host only its own (FR-047)."""
+def agents_step(installation: Installation, manifest: Path, scratch: Path, worktree: Path) -> Step:
+    """The agent suite of the harness worktree on the round's manifest (plan, step 6.4; R4). The host credentials
+    in this process's environment reach the suite, which passes each host only its own (FR-047)."""
     environment = dict(os.environ) | {
-        "PYTHONPATH": os.pathsep.join(str(CHECKOUT / folder) for folder in ("tools/eval", "tools/release"))
+        "PYTHONPATH": os.pathsep.join(str(worktree / folder) for folder in ("tools/eval", "tools/release"))
     }
     argv = [sys.executable, "-m", "release_eval", "agents", manifest, "--benchhand", installation.benchhand]
     return Step(
@@ -184,12 +200,13 @@ def agents_step(installation: Installation, manifest: Path, scratch: Path) -> St
     )
 
 
-def write_plan(round_dir: Path) -> None:
-    """The agent tasks the round means to run, one ``plan.jsonl`` line each: a task the suite never starts is
+def write_plan(round_dir: Path, worktree: Path) -> None:
+    """The agent tasks of the harness worktree, one ``plan.jsonl`` line each: a task the suite never starts is
     ``unrun`` in the report (FR-050)."""
     folder = round_dir / "agent-plan"
     folder.mkdir(parents=True, exist_ok=True)
-    lines = [json.dumps({"case": task.id, "kind": "agent"}) for task in load_tasks()]
+    tasks = load_tasks(worktree / TASKS_FOLDER.relative_to(CHECKOUT))
+    lines = [json.dumps({"case": task.id, "kind": "agent"}) for task in tasks]
     (folder / "plan.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -230,8 +247,9 @@ def run_round(
         round_dir = path.parent
         earlier = _prepare(round_dir, worktree, installation, root, command)
         steps = [
+            simple_step(installation, worktree, round_dir, digest),
             fuzz_step(installation, worktree, round_dir, digest, earlier),
-            agents_step(installation, path, scratch),
+            agents_step(installation, path, scratch, worktree),
         ]
         return run_steps(steps, round_dir, digest, deadline_seconds)
     finally:
@@ -241,17 +259,20 @@ def run_round(
 def _prepare(
     round_dir: Path, worktree: Path, installation: Installation, root: Path, command: Command
 ) -> Path | None:
-    """Write the prerequisite check's answer and the agent plan, and the open findings' reproducers for the fuzz step
-    to replay first. Gives the reproducer folder, or None when no earlier finding is open."""
+    """Write the prerequisite check's answer with the manifest's digest and the agent plan, and the open findings'
+    reproducers for the fuzz step to replay first. Gives the reproducer folder, or None when no earlier finding is
+    open. An earlier ``findings.json`` that can't be read stops the round: its open findings would go unreplayed."""
     round_id = round_dir.name
     scope = release_scope(worktree / "docs" / "phases" / f"{round_id}-eval-fuzz.md")
     facts = catalogue_facts(worktree / "docs" / "architecture" / "capabilities")
     answer = check_prerequisites(scope, facts, probe_installed(installation.python, worktree, command))
-    (round_dir / "prerequisites.json").write_text(
-        json.dumps(answer.document(scope), indent=2) + "\n", encoding="utf-8"
+    document = answer.document(scope, manifest_digest(round_dir / "manifest.json"))
+    (round_dir / "prerequisites.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    write_plan(round_dir, worktree)
+    earlier, unread = findings_module.read_earlier(
+        path / "findings.json" for path in earlier_rounds(root, round_id)
     )
-    write_plan(round_dir)
-    kept = [path / "findings.json" for path in earlier_rounds(root, round_id)]
-    earlier = [findings_module.load_json(path) for path in kept if path.is_file()]
+    if unread:
+        raise findings_module.FindingsError(f"earlier findings can't be read: {', '.join(unread)}")
     folder = round_dir / "open-reproducers"
     return folder if findings_module.open_reproducer_files(earlier, folder) else None

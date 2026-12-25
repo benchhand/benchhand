@@ -19,7 +19,6 @@ strategy built by construction, as ``write_exploration_arguments`` is."""
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import secrets
 import shutil
@@ -42,6 +41,7 @@ from release_eval.guard import installed_run_failure
 from release_eval.job_fuzz import HostPlace, flags_with_jobs_start
 from release_eval.oracles import volatile_fields
 from release_eval.paths import RULES_FOLDER
+from release_eval.results import bound_document
 from release_eval.runner import ChildLimits, Lane, Placement, build_celcheck, child_environment
 from release_eval.tree_states import git
 
@@ -74,14 +74,14 @@ def serial_run(request: pytest.FixtureRequest) -> None:
 @pytest.fixture(scope="session")
 def fuzz_budget() -> Iterator[BudgetCounter]:
     """The budget counter of this run: one independent cell per tool, path parameter or matrix cell. When the round
-    names its folder, the session's end writes each cell's line to ``budget.json`` there, which the round report
-    reads for FR-043 item 5."""
+    names its folder, the session's end writes each cell's line to ``budget.json`` there, with the manifest's digest,
+    which the round report reads for FR-043 item 5."""
     counter = BudgetCounter()
     yield counter
     folder = named_round_dir(os.environ)
     if folder is not None:
         (folder / "budget.json").write_text(
-            json.dumps(counter.report(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            bound_document(os.environ, {"cells": counter.report()}), encoding="utf-8"
         )
 
 

@@ -9,8 +9,9 @@ digest in the environment. It then writes ``plan.jsonl`` with every collected ca
 a ``start`` line when a case begins and a result line when it ends, each result with the manifest's digest. The
 lines reach the file as the cases run, so a step killed at the deadline leaves what it observed: a case with a start
 and no result was started with its checks unobserved (``incomplete``), and a planned case with no line was never
-started (``unrun``). A skipped case is ``unrun``: a skip is never a pass. With no suite folder named the plugin
-does nothing."""
+started (``unrun``). A case's result line is written once its teardown has reported: a failure in any phase is
+``fail``, a skip in any phase, the teardown's included, is ``unrun`` (a skip is never a pass), and ``pass`` needs a
+passed call. With no suite folder named the plugin does nothing."""
 
 from __future__ import annotations
 
@@ -21,12 +22,14 @@ from typing import Any
 
 import pytest
 
-from release_eval.results import result_line
+from release_eval.results import DIGEST_VARIABLE, result_line
 
 SUITE_DIR_VARIABLE = "BENCHHAND_EVAL_SUITE_DIR"
 SUITE_VARIABLE = "BENCHHAND_EVAL_SUITE"
-DIGEST_VARIABLE = "BENCHHAND_EVAL_MANIFEST_DIGEST"
 _STATUS = {"passed": "pass", "failed": "fail", "skipped": "unrun"}
+_RANK = {"pass": 0, "unrun": 1, "fail": 2}
+_CASES: dict[str, str] = {}
+"""Each running case's status so far, the worst of its phases."""
 
 
 def _folder() -> Path | None:
@@ -59,7 +62,11 @@ def pytest_runtest_logstart(nodeid: str, location: object) -> None:
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    """The call's outcome, or a setup that didn't pass, or a teardown that failed: the last line of a case wins."""
-    ended = report.when == "call" or (report.when == "setup" and not report.passed)
-    if ended or (report.when == "teardown" and report.failed):
-        _append("results.jsonl", _line(report.nodeid, status=_STATUS[report.outcome]))
+    """Fold each phase's outcome into the case's, and write the case's result once its teardown reported. A passed
+    setup or teardown adds nothing, so a case passes only on a passed call."""
+    status = _STATUS[report.outcome]
+    if report.when == "call" or status != "pass":
+        before = _CASES.get(report.nodeid)
+        _CASES[report.nodeid] = status if before is None or _RANK[status] > _RANK[before] else before
+    if report.when == "teardown":
+        _append("results.jsonl", _line(report.nodeid, status=_CASES.pop(report.nodeid, "unrun")))

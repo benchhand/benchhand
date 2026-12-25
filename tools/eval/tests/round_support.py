@@ -17,11 +17,14 @@ from typing import Any
 from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import write_finding_draft
 from release_eval.install import RoundManifest, write_manifest
-from release_eval.results import manifest_digest, result_line
+from release_eval.report import REQUIRED_FUZZ_TARGETS, REQUIRED_JOURNEYS
+from release_eval.results import DIGEST_VARIABLE, bound_document, manifest_digest, result_line
 
 TAG = "rc/v0.3.0-rc.10"
 SCOPE = ("record-store", "job-service")
 CELL = {"unspent": 0, "incomplete": 0, "replay_incomplete": 0, "budget": 1000, "counted": 1000, "failed": 0}
+CELLS = {f"{target}/cell": CELL for target in REQUIRED_FUZZ_TARGETS}
+"""A spent cell of every fuzz target with a budget."""
 FOUND = {"freecad": "1.0.2", "kernels": {"cadquery": "2.8.0"}, "hosts": {"claude": "2.0"}}
 
 
@@ -45,11 +48,21 @@ class Round:
 
     root: Path
     number: int = 10
+    simple: dict[str, str] = field(default_factory=lambda: {"tests/test_cli_wide.py::test_a": "pass"})
     fuzz: dict[str, str] = field(default_factory=lambda: {"tests/fuzz/test_f01.py::test_a": "pass"})
     agents: dict[str, str] = field(default_factory=lambda: {"A01": "pass", "A02": "pass"})
-    steps: dict[str, str] = field(default_factory=lambda: {"fuzz": "complete", "agents": "complete"})
+    journeys: dict[str, str] = field(
+        default_factory=lambda: {f"journey:{name}": "pass" for name in REQUIRED_JOURNEYS}
+    )
+    steps: dict[str, str] = field(
+        default_factory=lambda: {"simple": "complete", "fuzz": "complete", "agents": "complete"}
+    )
     capabilities: dict[str, str] = field(default_factory=lambda: dict.fromkeys(SCOPE, "ok"))
-    budget: dict[str, Any] | None = field(default_factory=lambda: {"F1[record.read]": dict(CELL)})
+    scope: tuple[str, ...] | None = None
+    """The frozen scope, when it isn't the capabilities' own names."""
+    flags_planned: list[str] = field(default_factory=lambda: ["jobs-start"])
+    flags_seen: dict[str, str] = field(default_factory=lambda: {"jobs-start": "on"})
+    budget: dict[str, Any] | None = field(default_factory=lambda: dict(CELLS))
     found: dict[str, Any] = field(default_factory=lambda: dict(FOUND))
     failures: list[Failure] = field(default_factory=list)
 
@@ -75,24 +88,33 @@ class Round:
     def write(self) -> Round:
         path = write_manifest(self.root, self.manifest())
         digest = manifest_digest(path)
+        environ = {DIGEST_VARIABLE: digest}
         self.folder.joinpath("prerequisites.json").write_text(
-            json.dumps(
+            bound_document(
+                environ,
                 {
-                    "scope": list(self.capabilities),
+                    "scope": list(self.scope if self.scope is not None else self.capabilities),
                     "capabilities": {k: {"state": v, "reason": ""} for k, v in self.capabilities.items()},
-                    "flags_on": ["jobs-start"],
-                }
+                    "flags_planned": self.flags_planned,
+                },
             )
         )
         self.lines(
             "steps.jsonl", [{"step": step, "state": state} for step, state in self.steps.items()], digest
         )
-        self.lines("fuzz/results.jsonl", self._results(self.fuzz, "fuzz"), digest)
-        self.lines("agents/results.jsonl", self._results(self.agents, "agent"), digest)
-        for name, cases, kind in (("fuzz", self.fuzz, "fuzz"), ("agent-plan", self.agents, "agent")):
-            self.lines(f"{name}/plan.jsonl", [{"case": case, "kind": kind} for case in cases], None)
+        suites = (
+            ("simple", "simple", self.simple, "simple"),
+            ("fuzz", "fuzz", self.fuzz, "fuzz"),
+            ("agents", "agent-plan", self.agents, "agent"),
+            ("journeys", "journeys", self.journeys, "journey"),
+        )
+        for folder, plan, cases, kind in suites:
+            self.lines(f"{folder}/results.jsonl", self._results(cases, kind), digest)
+            self.lines(f"{plan}/plan.jsonl", [{"case": case, "kind": kind} for case in cases], None)
+        for flag, state in self.flags_seen.items():
+            self.folder.joinpath(f"f9-{flag}-flags.json").write_text(bound_document(environ, {flag: state}))
         if self.budget is not None:
-            self.folder.joinpath("budget.json").write_text(json.dumps(self.budget))
+            self.folder.joinpath("budget.json").write_text(bound_document(environ, {"cells": self.budget}))
         self.write_findings()
         return self
 

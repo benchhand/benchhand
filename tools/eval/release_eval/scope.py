@@ -11,8 +11,9 @@ T013 ruling). The check judges each scope capability on the installed candidate 
 - every evidence file the catalogue names for it exists: a file of a workspace package in the candidate's
   ``site-packages``, any other file in the tag's tree;
 - a tool that carries a flag needs that flag defined and enabled in the candidate's ``flags.yaml``. A flag that is
-  off by default is no failure: the round turns it on and reports it (R11). A flag the file lacks or disables can't
-  be turned on, so the capability ships disabled.
+  off by default is no failure: it is planned, for the round to turn on (R11), and the report counts it as on only
+  once a target observed it on. A flag the file lacks or disables can't be turned on, so the capability ships
+  disabled.
 
 A capability that the catalogue names no tool and no evidence for can't be observed on the candidate, so it fails
 the check as missing: the round never reads a capability as present that it didn't see (fail closed)."""
@@ -89,13 +90,20 @@ class Installed:
 
 @dataclass
 class Prerequisites:
-    """The check's answer: each scope capability's state and why, and each flag the round turns on."""
+    """The check's answer: each scope capability's state and why, and each flag the round plans to turn on."""
 
     capabilities: dict[str, dict[str, str]] = field(default_factory=dict)
-    flags_on: list[str] = field(default_factory=list)
+    flags_planned: list[str] = field(default_factory=list)
 
-    def document(self, scope: Sequence[str]) -> dict[str, Any]:
-        return {"scope": list(scope), "capabilities": self.capabilities, "flags_on": sorted(self.flags_on)}
+    def document(self, scope: Sequence[str], digest: str) -> dict[str, Any]:
+        """``prerequisites.json``: the frozen scope, a row per capability, the planned flags and the manifest's
+        digest, which the report checks."""
+        return {
+            "scope": list(scope),
+            "capabilities": self.capabilities,
+            "flags_planned": sorted(self.flags_planned),
+            "manifest": digest,
+        }
 
 
 def release_scope(document: Path) -> tuple[str, ...]:
@@ -137,12 +145,12 @@ def check_prerequisites(
     scope: Sequence[str], catalogue: Mapping[str, CapabilityFacts], installed: Installed
 ) -> Prerequisites:
     """Judge each capability of ``scope`` (FR-003). A capability that is missing or ships disabled fails; a flag
-    that is off as shipped but can be turned on is reported."""
+    that is off as shipped but can be turned on is planned."""
     result = Prerequisites()
     for capability in scope:
         state, reason, flags = _state(capability, catalogue.get(capability), installed)
         result.capabilities[capability] = {"state": state.value, "reason": reason}
-        result.flags_on.extend(flag for flag in flags if flag not in result.flags_on)
+        result.flags_planned.extend(flag for flag in flags if flag not in result.flags_planned)
     return result
 
 

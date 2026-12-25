@@ -13,6 +13,7 @@ import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 from task_support import TaskEnv, isolated_task_env
@@ -62,6 +63,55 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if is_heavy(item.nodeid, entries):
             item.add_marker(heavy)
+
+
+REFUSE_SKIPS = "--refuse-skips"
+"""An acceptance run's option (spec 017, the eval smoke): ``task eval-smoke`` and the release gate's
+``acceptance-eval-smoke`` both pass it, so a selection with a skip in it never passes either."""
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        REFUSE_SKIPS,
+        action="store_true",
+        default=False,
+        help="an acceptance run: fail the session when a selected test skips in any phase, or when none passes",
+    )
+
+
+class RefuseSkips:
+    """Fails a session that pytest would pass when a test skipped (an xfail too) or no test passed: a skip is
+    never an acceptance."""
+
+    def __init__(self) -> None:
+        self.skipped: list[str] = []
+        self.passed = 0
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        if report.skipped:
+            self.skipped.append(report.nodeid)
+        elif report.when == "call" and report.passed:
+            self.passed += 1
+
+    def problem(self) -> str | None:
+        if self.skipped:
+            return f"{len(self.skipped)} selected tests skipped, first {self.skipped[0]}"
+        return None if self.passed else "no selected test passed"
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
+        if exitstatus == 0 and self.problem() is not None:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+    def pytest_terminal_summary(self, terminalreporter: Any) -> None:
+        problem = self.problem()
+        if problem is not None:
+            terminalreporter.write_line(f"{REFUSE_SKIPS}: {problem}; a skip is never an acceptance", red=True)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if config.getoption("refuse_skips", default=False):
+        config.pluginmanager.register(RefuseSkips(), "benchhand-refuse-skips")
 
 
 @pytest.fixture(scope="session")

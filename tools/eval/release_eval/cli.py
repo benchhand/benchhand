@@ -58,12 +58,18 @@ def run_round_command(arguments: argparse.Namespace) -> int:
 
 
 def run_report_command(arguments: argparse.Namespace) -> int:
-    """The ``report`` command: 0 when the verdict is clean, else 1. Earlier rounds are the folders beside it."""
-    from release_eval.report import write_report
+    """The ``report`` command: 0 when the verdict is clean, 1 when it isn't, 2 when the round can't be reported.
+    Earlier rounds are the folders beside it."""
+    from release_eval.findings import FindingsError
+    from release_eval.report import ReportRefusedError, write_report
     from release_eval.round import earlier_rounds
 
     round_dir = arguments.round_dir.resolve()
-    report = write_report(round_dir, earlier_rounds(round_dir.parent, round_dir.name))
+    try:
+        report = write_report(round_dir, earlier_rounds(round_dir.parent, round_dir.name))
+    except (ReportRefusedError, FindingsError, FileNotFoundError) as error:
+        print(f"eval-report: {error}", file=sys.stderr)
+        return 2
     print(f"{report.manifest['round']}: {report.verdict.state}")
     return 0 if report.verdict.clean else 1
 

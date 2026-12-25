@@ -31,7 +31,7 @@ from test_f08_concurrent_edits import build_f08_run
 from test_f09_job_kills import build_f09_run
 from test_f10_job_load import build_f10_run
 
-pytestmark = [pytest.mark.fuzz, pytest.mark.eval_smoke]
+pytestmark = pytest.mark.fuzz
 
 
 def f05_replay(
@@ -46,6 +46,7 @@ def f05_replay(
     )
 
 
+@pytest.mark.eval_smoke
 def test_every_target_s_corpus_replays_before_any_generation(
     request: pytest.FixtureRequest,
     debug_worker: DebugWorker,

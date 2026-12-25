@@ -13,11 +13,16 @@ which ``finding.schema.json`` checks, and merges them with the findings of earli
   class;
 - every earlier finding still open is carried forward with its reproducers, whether or not this round's replay of
   them failed: a passing replay never discards retained evidence;
+- an earlier P0, P1 or P2 finding marked closed without its regression test is carried forward too, still closed:
+  the closing lacks the evidence FR-039 and FR-043 item 3 ask for, so it keeps blocking the verdict;
+- the triage fields of the round's own ``findings.json`` (``TRIAGE_FIELDS``) survive a rerun of the report: the
+  lead's bead ids, regression tests and final severities are never rebuilt from the drafts (plan, Filing findings);
 - a draft holds the input, or the seed and the case id, and no corpus path until its reviewed fix promotes one."""
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -28,6 +33,11 @@ SCHEMA = Path(__file__).resolve().parents[1] / "finding.schema.json"
 SPEC = "specs/017-release-eval-fuzz/spec.md"
 ORACLE_REFERENCE = {"file": SPEC, "id": "FR-034"}
 """Where the oracles are defined, which every draft cites until triage adds the spec it breaks."""
+NEEDS_REGRESSION_TEST = ("P0", "P1", "P2")
+"""The severities whose closing needs its regression test (FR-039, FR-043 items 2 and 3)."""
+TRIAGE_FIELDS = ("severity", "source_refs", "status", "bead", "regression_test", "corpus_path")
+"""What triage and the lead write into a round's ``findings.json``, kept when the report runs again."""
+_FUZZ_TARGET = re.compile(r"^f\d{2}_")
 
 
 class FindingsError(ValueError):
@@ -39,6 +49,85 @@ def load_json(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise FindingsError(f"{path} can't be read: {error}") from error
+
+
+def read_findings(path: Path) -> dict[str, Any]:
+    """A ``findings.json``, checked against ``finding.schema.json``. One that can't be read or doesn't validate
+    raises: an earlier round's summary may hold the only record of an open finding, and a round's own may hold the
+    only copy of its triage."""
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise FindingsError(f"{path} can't be read: {error}") from error
+    return parse_findings(data, path)
+
+
+def parse_findings(data: bytes, path: Path) -> dict[str, Any]:
+    """``read_findings`` of the bytes ``data`` read from ``path``."""
+    try:
+        document = json.loads(data)
+    except ValueError as error:
+        raise FindingsError(f"{path} can't be read: {error}") from error
+    errors = sorted(Draft202012Validator(load_json(SCHEMA)).iter_errors(document), key=str)
+    if errors:
+        raise FindingsError(f"{path} doesn't match {SCHEMA.name}: {errors[0].message}")
+    return document
+
+
+def read_earlier(paths: Iterable[Path]) -> tuple[list[dict[str, Any]], list[str]]:
+    """The earlier rounds' ``findings.json`` that exist, oldest first, and the paths of those that can't be read
+    or don't validate: a summary that isn't read never clears the findings it holds."""
+    documents, unread = [], []
+    for path in paths:
+        if not path.exists():
+            continue
+        try:
+            documents.append(read_findings(path))
+        except FindingsError:
+            unread.append(str(path))
+    return documents, unread
+
+
+def unresolved(finding: Mapping[str, Any]) -> bool:
+    """Open, or closed without the regression test its severity needs."""
+    return finding["status"] == "open" or (
+        finding["severity"] in NEEDS_REGRESSION_TEST and not finding.get("regression_test")
+    )
+
+
+def unreplayable(earlier: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The open earlier fuzz findings with a reproducer that holds a seed and no input: the corpus replay can't
+    run it, so the round's replay of the open findings is incomplete (FR-030, FR-043 item 5)."""
+    return [
+        digest
+        for digest, finding in sorted(latest_by_class(earlier).items())
+        if finding["status"] == "open"
+        and _FUZZ_TARGET.match(str(finding.get("target", "")))
+        and any("input" not in item for item in finding["reproducers"])
+    ]
+
+
+def _triaged(finding: Mapping[str, Any], before: Mapping[str, Any]) -> dict[str, Any]:
+    """``finding`` with the triage of ``before`` and every reproducer of both. A reproducer that arrived after the
+    triage reopens the finding at the higher of the two severities: triage judged less evidence than there is."""
+    triage = {key: before[key] for key in TRIAGE_FIELDS if key in before}
+    reproducers = _union(before["reproducers"], finding["reproducers"], _reproducer_key)
+    if len(reproducers) > len(before["reproducers"]):
+        triage |= {"status": "open", "severity": min(before["severity"], finding["severity"])}
+    return {**finding, **triage, "reproducers": reproducers}
+
+
+def keep_triage(
+    findings: Sequence[Mapping[str, Any]], previous: Mapping[str, Any] | None
+) -> list[dict[str, Any]]:
+    """``findings`` with the triage fields of the round's earlier ``findings.json``, ``previous``, by class; a
+    class that ``previous`` holds and the drafts no longer give stays as it was."""
+    edited = {finding["class"]: finding for finding in (previous or {}).get("findings", [])}
+    kept = []
+    for finding in findings:
+        before = edited.pop(finding["class"], None)
+        kept.append(dict(finding) if before is None else _triaged(finding, before))
+    return sorted([*kept, *edited.values()], key=lambda finding: finding["class"])
 
 
 def read_drafts(round_dir: Path) -> list[dict[str, Any]]:
@@ -126,13 +215,15 @@ def build_findings(
         by_class.setdefault(draft["class"], []).append(draft)
     prior = latest_by_class(earlier)
     findings = []
-    for digest in sorted({*by_class, *(key for key, found in prior.items() if found["status"] == "open")}):
+    for digest in sorted({*by_class, *(key for key, found in prior.items() if unresolved(found))}):
         found = _draft_finding(by_class[digest], tag, round_id) if digest in by_class else None
         before = prior.get(digest)
         if before is not None and before["status"] == "open":
             findings.append(_carry(before, found, round_id))
         elif found is not None:
             findings.append({**found, "reopened": before is not None})
+        elif before is not None:
+            findings.append({**before, "new_class": False})
     return findings
 
 

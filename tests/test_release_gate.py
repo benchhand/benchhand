@@ -201,6 +201,7 @@ EVAL_SMOKE = (
     "no:randomly",
     "-p",
     "no:cacheprovider",
+    "--refuse-skips",
 )
 
 
@@ -231,8 +232,9 @@ def test_the_eval_smoke_command_is_trusted_with_its_exact_argv() -> None:
         ],
         [*EVAL_SMOKE, "--co"],
         list(EVAL_SMOKE[:6]),
+        list(EVAL_SMOKE[:-1]),
     ],
-    ids=["another marker", "an extra option", "fewer options"],
+    ids=["another marker", "an extra option", "fewer options", "skips allowed"],
 )
 def test_a_changed_eval_smoke_argv_fails_and_never_runs(changed: list[str]) -> None:
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))

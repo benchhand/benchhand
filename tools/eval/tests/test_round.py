@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from release_eval.install import CHECKOUT, Installation
 from release_eval.report import build_report
 from release_eval.round import (
     Step,
@@ -23,6 +25,7 @@ from release_eval.round import (
     earlier_rounds,
     fuzz_step,
     run_steps,
+    simple_step,
     write_plan,
 )
 from release_eval.round_plugin import DIGEST_VARIABLE, SUITE_DIR_VARIABLE
@@ -102,7 +105,7 @@ def test_a_flag_that_is_off_as_shipped_but_can_be_turned_on_is_no_failure_and_is
         "record-store": {"state": "ok", "reason": ""},
         "job-service": {"state": "ok", "reason": ""},
     }
-    assert answer.flags_on == ["jobs-start"]
+    assert answer.flags_planned == ["jobs-start"]
 
 
 @pytest.mark.parametrize(
@@ -133,7 +136,7 @@ def test_a_capability_the_candidate_lacks_or_ships_disabled_fails_the_check(
 
     assert answer.capabilities[capability]["state"] == state
     assert answer.capabilities[capability]["reason"]
-    assert answer.flags_on == []
+    assert answer.flags_planned == []
 
 
 def step(name: str, script: str, folder: Path) -> Step:
@@ -226,8 +229,6 @@ def test_the_rounds_before_a_round_are_its_earlier_folders_oldest_first(tmp_path
 def test_the_fuzz_step_runs_the_round_profile_serially_from_the_worktree_on_the_candidates_interpreter(
     tmp_path: Path,
 ) -> None:
-    from release_eval.install import Installation
-
     python = tmp_path / "venv" / "bin" / "python"
     installation = Installation(tmp_path / "venv", tmp_path / "suite", Round(tmp_path).manifest())
     worktree = tmp_path / "scratch" / "harness"
@@ -249,11 +250,9 @@ def test_the_fuzz_step_runs_the_round_profile_serially_from_the_worktree_on_the_
 
 
 def test_the_agents_step_names_the_manifest_and_the_candidates_benchhand(tmp_path: Path) -> None:
-    from release_eval.install import Installation
-
     installation = Installation(tmp_path / "venv", tmp_path / "suite", Round(tmp_path).manifest())
 
-    built = agents_step(installation, tmp_path / "manifest.json", tmp_path)
+    built = agents_step(installation, tmp_path / "manifest.json", tmp_path, tmp_path / "harness")
 
     assert [str(part) for part in built.argv[1:]] == [
         "-m",
@@ -266,7 +265,7 @@ def test_the_agents_step_names_the_manifest_and_the_candidates_benchhand(tmp_pat
 
 
 def test_every_agent_task_is_planned_so_one_the_suite_never_starts_is_unrun(tmp_path: Path) -> None:
-    write_plan(tmp_path)
+    write_plan(tmp_path, CHECKOUT)
 
     planned = [json.loads(line) for line in (tmp_path / "agent-plan" / "plan.jsonl").read_text().splitlines()]
 
@@ -332,3 +331,67 @@ def test_the_catalogue_of_the_tree_gives_each_capability_its_tools_and_evidence(
         "jobs.strays",
     )
     assert "packages/benchhand-core/src/benchhand_core/jobs/service.py" in facts["job-service"].evidence
+
+
+def a_harness(root: Path, task_ids: Sequence[str]) -> Path:
+    """A harness worktree with its own agent tasks, ``task_ids``, each a copy of the checkout's A01 under another
+    id, and a stub agent suite: ``python -m release_eval`` writes the file it ran from and the tasks beside it."""
+    package = root / "tools" / "eval" / "release_eval"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "__main__.py").write_text(
+        "import json, pathlib, sys\n"
+        "tasks = pathlib.Path(__file__).parents[1] / 'agent' / 'tasks'\n"
+        "out = pathlib.Path(sys.argv[2]).parent / 'ran.json'\n"
+        "out.write_text(json.dumps({'file': __file__, 'tasks': sorted(p.stem for p in tasks.glob('A*.yaml'))}))\n"
+    )
+    tasks = root / "tools" / "eval" / "agent" / "tasks"
+    tasks.mkdir(parents=True)
+    original = (CHECKOUT / "tools" / "eval" / "agent" / "tasks" / "A01.yaml").read_text()
+    for task_id in task_ids:
+        (tasks / f"{task_id}.yaml").write_text(original.replace("\nid: A01\n", f"\nid: {task_id}\n"))
+    return root
+
+
+def test_the_agent_suite_runs_from_the_selected_harness_not_the_invoking_checkout(tmp_path: Path) -> None:
+    harness = a_harness(tmp_path / "harness", ["A90", "A91"])
+    installation = Installation(tmp_path / "venv", tmp_path / "suite", Round(tmp_path).manifest())
+    manifest = tmp_path / "round" / "manifest.json"
+    manifest.parent.mkdir()
+    built = agents_step(installation, manifest, tmp_path, harness)
+
+    subprocess.run(  # noqa: S603
+        [str(part) for part in built.argv], cwd=built.placement.cwd, env=built.placement.env, check=True
+    )
+    ran = json.loads((tmp_path / "round" / "ran.json").read_text())
+
+    assert Path(ran["file"]).is_relative_to(harness)
+    assert ran["tasks"] == ["A90", "A91"]
+
+
+def test_the_agent_plan_lists_the_tasks_of_the_selected_harness_alone(tmp_path: Path) -> None:
+    harness = a_harness(tmp_path / "harness", ["A90", "A91"])
+
+    write_plan(tmp_path / "round", harness)
+
+    planned = (tmp_path / "round" / "agent-plan" / "plan.jsonl").read_text().splitlines()
+    assert [json.loads(line)["case"] for line in planned] == ["A90", "A91"]
+
+
+def test_the_simple_step_runs_the_simple_suite_from_the_worktree_on_the_candidates_interpreter(
+    tmp_path: Path,
+) -> None:
+    installation = Installation(tmp_path / "venv", tmp_path / "suite", Round(tmp_path).manifest())
+    worktree = tmp_path / "scratch" / "harness"
+
+    built = simple_step(installation, worktree, tmp_path / "round", "d" * 64)
+
+    assert built.argv[:3] == [installation.python, "-m", "pytest"]
+    assert built.argv[-2:] == ["-m", "eval_smoke and not fuzz"]
+    environment = built.placement.env or {}
+    assert environment["BENCHHAND_EVAL_INSTALLED"] == "1"
+    assert (environment[SUITE_DIR_VARIABLE], environment[DIGEST_VARIABLE]) == (
+        str(tmp_path / "round" / "simple"),
+        "d" * 64,
+    )
+    assert built.placement.cwd == worktree

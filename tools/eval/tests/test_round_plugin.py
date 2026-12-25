@@ -38,6 +38,21 @@ def broken():
 
 def test_teardown_fails(broken):
     pass
+
+@pytest.fixture
+def skips_after():
+    yield
+    pytest.skip("the check after the call didn't run")
+
+def test_teardown_skips(skips_after):
+    pass
+
+@pytest.fixture
+def skips_before():
+    pytest.skip("no host")
+
+def test_setup_skips(skips_before):
+    pass
 """
 
 
@@ -89,7 +104,14 @@ def test_the_plan_lists_every_case_and_each_ends_with_its_status_under_the_manif
 
     assert [item["case"] for item in lines(results / "plan.jsonl")] == [
         f"test_suite.py::{name}"
-        for name in ("test_passes", "test_fails", "test_skipped", "test_teardown_fails")
+        for name in (
+            "test_passes",
+            "test_fails",
+            "test_skipped",
+            "test_teardown_fails",
+            "test_teardown_skips",
+            "test_setup_skips",
+        )
     ]
     ended: dict[str, str] = {}
     for line in lines(results / "results.jsonl"):
@@ -101,6 +123,8 @@ def test_the_plan_lists_every_case_and_each_ends_with_its_status_under_the_manif
         "test_suite.py::test_fails": "fail",
         "test_suite.py::test_skipped": "unrun",
         "test_suite.py::test_teardown_fails": "fail",
+        "test_suite.py::test_teardown_skips": "unrun",
+        "test_suite.py::test_setup_skips": "unrun",
     }
 
 
@@ -120,3 +144,9 @@ def test_without_a_suite_folder_the_plugin_writes_nothing(
     round_plugin.pytest_runtest_logstart("test_suite.py::test_passes", None)
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_each_case_ends_with_one_result_line_written_after_its_teardown(recorded: Path) -> None:
+    ended = [line["case"] for line in lines(recorded / "results.jsonl") if "status" in line]
+
+    assert len(ended) == len(set(ended)) == 6

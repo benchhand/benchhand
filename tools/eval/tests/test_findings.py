@@ -99,8 +99,29 @@ def test_a_class_that_matches_a_closed_finding_is_reopened_and_counts_as_a_new_c
     assert finding["bead"] is None
 
 
-def test_a_closed_finding_with_no_new_failure_is_not_carried_forward(tmp_path: Path) -> None:
+def test_a_closed_finding_with_its_regression_test_and_no_new_failure_is_not_carried_forward(
+    tmp_path: Path,
+) -> None:
     old = build_findings(drafts_of(tmp_path, a_failure()), "rc/v0.3.0-rc.9", "rc9")
+    closed = [{**old[0], "status": "closed", "regression_test": "tests/x.py::t"}]
+
+    assert build_findings([], TAG, "rc10", [findings_document("rc9", "rc/v0.3.0-rc.9", closed, False)]) == []
+
+
+@pytest.mark.parametrize("severity", ["P1", "P2"])
+def test_a_finding_closed_without_its_regression_test_is_carried_forward_still_closed(
+    tmp_path: Path, severity: str
+) -> None:
+    old = build_findings(drafts_of(tmp_path, a_failure(severity=severity)), "rc/v0.3.0-rc.9", "rc9")
+    closed = [{**old[0], "status": "closed"}]
+
+    (finding,) = build_findings([], TAG, "rc10", [findings_document("rc9", "rc/v0.3.0-rc.9", closed, False)])
+
+    assert (finding["status"], finding["regression_test"], finding["new_class"]) == ("closed", None, False)
+
+
+def test_a_closed_p3_needs_no_regression_test(tmp_path: Path) -> None:
+    old = build_findings(drafts_of(tmp_path, a_failure(severity="P3")), "rc/v0.3.0-rc.9", "rc9")
     closed = [{**old[0], "status": "closed"}]
 
     assert build_findings([], TAG, "rc10", [findings_document("rc9", "rc/v0.3.0-rc.9", closed, False)]) == []

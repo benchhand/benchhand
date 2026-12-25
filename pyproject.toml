@@ -332,6 +332,9 @@ ignore_names = [
   "pytest_configure",              # a pytest hook (tests/fuzz/conftest.py)
   "pytest_collection_finish",      # a pytest hook (tools/eval/release_eval/round_plugin.py)
   "pytest_runtest_logreport",      # a pytest hook (tools/eval/release_eval/round_plugin.py)
+  "pytest_addoption",              # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
+  "pytest_sessionfinish",          # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
+  "pytest_terminal_summary",       # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
   "pytest_collection_modifyitems", # a pytest hook (tools/pytest_env/benchhand_pytest_env.py, packages/benchhand-core/tests/conftest.py)
   "model_config",                  # read by pydantic
   "__getattr__",                   # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
