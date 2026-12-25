@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.provider.freecad_job_schema import JobResult
-from benchhand_contracts.models.provider.protocol_schema import HookParamsBase
+from benchhand_contracts.models.provider.protocol_schema import HookParamsBase, KernelJointSweepInput
 from benchhand_provider import Context
 from benchhand_provider.context import Request
 from pytest_codspeed import BenchmarkFixture
@@ -87,6 +87,63 @@ os.replace(temporary, spec["result_path"])
 part, exports STEP under the request's `outDir`, lists it as an artifact and writes the result with the standard
 library. The provider's runner does the rest."""
 
+IDENTITY = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+SWEEP_TRAVEL_MM = 200
+SWEEP_POSTS = 6
+SWEEP_CLEARANCE_MM = 0.2
+
+
+def _translated(x: float, y: float, z: float) -> list[float]:
+    placement = list(IDENTITY)
+    placement[3], placement[7], placement[11] = x, y, z
+    return placement
+
+
+def sweep_request() -> KernelJointSweepInput:
+    """A 10 mm slider on a prismatic joint that travels 200 mm along X under six posts, each 0.2 mm above it: six close
+    pairs over 200 steps of 1 mm, none of which touches, so the sweep certifies the whole travel."""
+    posts = [
+        {
+            "occurrence": f"post-{index}",
+            "pn": "SWP-0003",
+            "placement": _translated(
+                30 + (SWEEP_TRAVEL_MM - 40) / (SWEEP_POSTS - 1) * index, 0, 10 + SWEEP_CLEARANCE_MM
+            ),
+        }
+        for index in range(SWEEP_POSTS)
+    ]
+    geometry = [
+        {
+            "pn": pn,
+            "step": {"path": f"/unread/{pn}.step", "sha256": "0" * 64},
+            "glb": {"path": f"/unread/{pn}.glb", "sha256": "0" * 64},
+            "source": "built",
+        }
+        for pn in ("SWP-0001", "SWP-0002", "SWP-0003")
+    ]
+    joint = {
+        "joint": "j-001",
+        "type": "prismatic",
+        "parent": "base",
+        "child": "slider",
+        "axis": [1, 0, 0],
+        "origin": [0, 0, 0],
+        "nominal": 0,
+        "range": [0, SWEEP_TRAVEL_MM],
+    }
+    return KernelJointSweepInput.model_validate(
+        {
+            "operation": "joint_sweep",
+            "geometry": geometry,
+            "occurrences": [
+                {"occurrence": "base", "pn": "SWP-0001", "placement": _translated(0, -100, 0)},
+                {"occurrence": "slider", "pn": "SWP-0002", "placement": list(IDENTITY)},
+                *posts,
+            ],
+            "joints": [joint],
+        }
+    )
+
 
 def model_file(folder: Path, kernel: str) -> Path:
     path = folder / "model.py"
@@ -128,6 +185,32 @@ def test_build123d_builds_a_part_and_writes_step(
 
     benchmark(build_and_write)
     assert step.stat().st_size > 0
+
+
+# walltime-justified: native OCCT distances spread over its thread pool, which the simulation can't see
+def test_build123d_sweeps_a_slider_past_close_posts(bench_arch: str, benchmark: BenchmarkFixture) -> None:
+    """The sweep of a joint over a long travel with several close pairs, so a slower step bound or distance shows. It
+    measures and certifies nothing: the shapes are made here, outside the measured call, and the request reads no
+    file."""
+    build123d = pytest.importorskip("build123d")
+    pytest.importorskip("fcl")
+    pytest.importorskip("pinocchio")
+    from benchhand_kernel import sweep
+
+    shapes = {
+        pn: build123d.Box(*size).wrapped
+        for pn, size in (("SWP-0001", (10, 10, 10)), ("SWP-0002", (10, 10, 10)), ("SWP-0003", (4, 10, 10)))
+    }
+    request = sweep_request()
+
+    result = benchmark(lambda: sweep.joint_sweep(request, shapes.__getitem__))
+
+    assert [
+        (each["side"], each["status"], each["measured"], each["unit"]) for each in result["subjects"]
+    ] == [
+        ("low", "pass", 0.0, "mm"),
+        ("high", "pass", float(SWEEP_TRAVEL_MM), "mm"),
+    ]
 
 
 # walltime-justified: native kernel work over seconds, threaded, plus the STEP file write
