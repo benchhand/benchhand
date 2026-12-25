@@ -13,7 +13,9 @@ project folder, with no link followed and every read bounded:
 - its ``receipt.json``, a regular file the ``store/receipt`` schema accepts, that names this job, this project and
   the version commit the kept payload names;
 - its ``checks.json``, whose bytes hash to the receipt's ``checks_sha256`` and which names the same version commit;
-- each output the receipt lists, a regular file at its role that hashes to its ``sha256`` and ``size``;
+- each output the receipt lists, a regular file at its role that hashes to its ``sha256`` and ``size``; once all
+  are read, the receipt, its checks and each output are still the files read, so a receipt withdrawn or a checks
+  document replaced while the outputs were read gives no credit;
 - exactly one part row for each part the kept payload reports ``built`` or ``reused``, with that state as its
   ``source`` (design-v8.7 §9 Part cache, Binding; M3.9). A reused row names its own entry, ``part-cache/<key>``, and
   every file that entry gave is an output the receipt lists with the entry as its producer
@@ -76,7 +78,14 @@ from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
-from benchhand_core.checks.outputs import DOCUMENT_ROLES, PlannedOutput, changed_since, measure
+from benchhand_core.checks.outputs import (
+    DOCUMENT_ROLES,
+    Measured,
+    PlannedOutput,
+    changed_since,
+    identity,
+    measure,
+)
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_stage import STEP_ROLE
 from benchhand_core.kernel.part_plan import StagedFile
@@ -466,6 +475,12 @@ def _source_folder(folder: int) -> None:
 
 def _read(folder: int, name: str) -> bytes:
     """The bytes of the regular file ``name`` in ``folder``, read once with no link followed, within the bound."""
+    return _read_seen(folder, name)[0]
+
+
+def _read_seen(folder: int, name: str) -> tuple[bytes, Measured]:
+    """:func:`_read`, with the file as it was read, so the shared recheck (:func:`_check_outputs`) finds it
+    unchanged once the outputs are read too."""
     try:
         fd = os.open(name, _FILE, dir_fd=folder)
     except OSError as failure:
@@ -486,7 +501,14 @@ def _read(folder: int, name: str) -> bytes:
         os.close(fd)
     if left <= 0:
         raise _Missing(f"its {name} is over {DOCUMENT_MAX_BYTES} bytes")
-    return b"".join(chunks)
+    data = b"".join(chunks)
+    found: dict[str, object] = {
+        "role": name,
+        "subject": name,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size": len(data),
+    }
+    return data, Measured(PlannedOutput(name, name), found, identity(info))
 
 
 def _document(data: bytes, schema: str, name: str) -> dict[str, Any]:
@@ -506,7 +528,7 @@ def _check_folder(
     bytes read once, once its receipt, its checks and its outputs hold against the job's id, the project's and the
     reported version commit; a build ``assembled`` needs a row for each document too."""
     job_id, project_id, commit = expected
-    data = _read(folder, RECEIPT_FILE)
+    data, receipt_seen = _read_seen(folder, RECEIPT_FILE)
     receipt = _document(data, _RECEIPT, RECEIPT_FILE)
     named = (receipt["job_id"], receipt["project_id"], receipt["recipe"]["version_commit"])
     if named != expected:
@@ -514,14 +536,14 @@ def _check_folder(
             f"its receipt names the job {named[0]} of the project {named[1]} at {named[2]}, not the job "
             f"{job_id} of {project_id} at {commit}"
         )
-    checks = _read(folder, CHECKS_FILE)
+    checks, checks_seen = _read_seen(folder, CHECKS_FILE)
     if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
         raise _Missing(f"its {CHECKS_FILE} isn't the one its receipt names")
     document = _document(checks, _CHECKS, CHECKS_FILE)
     if document.get("version_commit") != commit:
         raise _Missing(f"its {CHECKS_FILE} names another version commit")
     _check_documents(receipt["outputs"], assembled=assembled)
-    _check_outputs(folder, receipt["outputs"])
+    _check_outputs(folder, receipt["outputs"], (receipt_seen, checks_seen))
     return receipt, document, hashlib.sha256(data).hexdigest()
 
 
@@ -765,9 +787,11 @@ def _check_documents(rows: list[dict[str, Any]], *, assembled: bool) -> None:
         raise _Missing(f"its receipt lists no {missing[0]}, which a build with an assembly holds")
 
 
-def _check_outputs(folder: int, rows: list[dict[str, Any]]) -> None:
-    """Each output the receipt lists is the file it names, and every one of them is still the file measured once
-    all are measured, so outputs that never stood together, as a concurrent restore can leave, get no credit."""
+def _check_outputs(folder: int, rows: list[dict[str, Any]], read: Sequence[Measured]) -> None:
+    """Each output the receipt lists is the file it names, and every one of them, the receipt and the checks
+    document ``read`` included, is still the file read once all are measured, so outputs that never stood together,
+    as a concurrent restore can leave, and a receipt or checks withdrawn or replaced while the outputs were read, as
+    a build's own rollback can do, get no credit."""
     plan = [PlannedOutput(row["role"], row["subject"]) for row in rows]
     measured = measure(plan, folder)
     for row, found in zip(rows, measured, strict=True):
@@ -777,11 +801,11 @@ def _check_outputs(folder: int, rows: list[dict[str, Any]]) -> None:
         ):
             raise _Missing(f"its output {row['role']} isn't the file its receipt names")
     try:
-        changed = changed_since(measured, folder)
+        changed = changed_since((*read, *measured), folder)
     except OSError:
         raise _Missing("its outputs can't be read again") from None
     if changed:
-        raise _Missing(f"its output {changed[0]} changed while its outputs were read")
+        raise _Missing(f"its {changed[0]} changed while its outputs were read")
 
 
 def _part_rows(rows: list[dict[str, Any]], pn: str) -> tuple[dict[str, Any], dict[str, Any]]:

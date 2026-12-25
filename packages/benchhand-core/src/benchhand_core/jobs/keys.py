@@ -11,7 +11,8 @@ same tool and the same inputs digest (`same_request`). A fresh run moves only th
 request key in its entry and answers its final status, and the new row takes the claim (FR-028, critique C1).
 
 A keyed start never runs from memory: with the journal unavailable, nothing could hold the key's claim, so the start
-is refused with `jobs.journal_unavailable` rather than risk a second run (FR-025, S6).
+is refused with `jobs.journal_unavailable` rather than risk a second run (FR-025, S6). So is an unkeyed ordered
+start, a `model.build` of a version: no reader would see its admission (M3.8, bhn-0yt90).
 """
 
 from __future__ import annotations
@@ -89,9 +90,11 @@ class KeyConflict(JobError):
 
 class JournalUnavailableRefusal(JobError):
     """A refusal: a keyed start while the job journal is unavailable, so nothing can hold the key's claim (FR-025,
-    security review S6). Nothing is started.
+    security review S6), or an unkeyed ordered start (`model.build` of a version), whose admission no reader of
+    another session could see (bhn-0yt90). Nothing is started. An unkeyed one has the first next action only,
+    the same start once the cause is fixed and a new session is open.
 
-    `next_actions` holds, in order: the same start with the same key, once the cause the journal at `database`
+    For a keyed start, `next_actions` holds, in order: the same start with the same key, once the cause the journal at `database`
     reports is fixed and a new session is open, since this session's journal stays off; `jobs.status` of
     `held_job_id`, a running job of this session started with the key, when there is one; and, as a separate
     choice, the start without the key, which can run the work twice."""
@@ -107,8 +110,23 @@ class JournalUnavailableRefusal(JobError):
         reason: JournalOffReason,
         held_job_id: str | None,
     ) -> None:
-        key = arguments[IDEMPOTENCY_KEY_FIELD]
+        key = arguments.get(IDEMPOTENCY_KEY_FIELD)
         self.reason = reason
+        if key is None:
+            super().__init__(
+                f"the job journal at {database} is unavailable ({reason}), so this {tool} start can't be admitted "
+                "where every session orders its builds; it is refused rather than run unseen"
+            )
+            self.next_actions: tuple[EnvelopeNextAction, ...] = (
+                EnvelopeNextAction(
+                    tool=tool,
+                    arguments=copy.deepcopy(dict(arguments)),
+                    reason=f"fix the cause the job journal at {database} reports ({reason}), open a new session, "
+                    "then make this start again",
+                    needs_user=True,
+                ),
+            )
+            return
         super().__init__(
             f"the job journal at {database} is unavailable ({reason}), so the idempotency key {key} can't be "
             "claimed; a keyed start is refused rather than run the work twice"
@@ -137,6 +155,4 @@ class JournalUnavailableRefusal(JobError):
             "it can run the work twice",
             needs_user=True,
         )
-        self.next_actions: tuple[EnvelopeNextAction, ...] = (
-            (keyed, keyless) if held_job_id is None else (keyed, status, keyless)
-        )
+        self.next_actions = (keyed, keyless) if held_job_id is None else (keyed, status, keyless)

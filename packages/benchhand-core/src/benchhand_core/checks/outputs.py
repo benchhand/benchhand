@@ -51,6 +51,7 @@ __all__ = [
     "PlannedOutput",
     "changed_since",
     "core_outputs",
+    "identity",
     "measure",
     "measured_outputs",
     "outputs_present",
@@ -164,7 +165,8 @@ def _open_role(root: int, role: str) -> int:
     return found
 
 
-def _identity(info: os.stat_result) -> tuple[int, int, int, int]:
+def identity(info: os.stat_result) -> tuple[int, int, int, int]:
+    """The identity :func:`changed_since` compares a file by: its device, inode, size and change time."""
     return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns
 
 
@@ -193,7 +195,7 @@ def _measure_at(root: int, output: PlannedOutput, limit: int) -> Measured:
         "sha256": digest,
         "size": size,
     }
-    return Measured(output, found, _identity(info))
+    return Measured(output, found, identity(info))
 
 
 def measure(
@@ -223,7 +225,7 @@ def changed_since(measured: Iterable[Measured], root: Path | int) -> list[str]:
                 changed.append(each.output.role)
                 continue
             try:
-                if _identity(os.fstat(found)) != each.identity:
+                if identity(os.fstat(found)) != each.identity:
                     changed.append(each.output.role)
             finally:
                 os.close(found)

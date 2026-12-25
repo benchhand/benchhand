@@ -9,7 +9,7 @@ the whole group when the command ends or the service process does. Each job of t
 every answer about it comes from there (spec 004 FR-001). Its journal row in the `jobs` table of
 `.benchhand/jobs.sqlite` (journal.py, database.py) is committed as `queued` before the worker is spawned, then written `running`
 and then final (FR-003 to FR-005, FR-050). A journal that is off or busy at a start leaves that job in memory only
-(FR-007). A write the journal can't take waits for the next call, and the answer keeps the real outcome (FR-008).
+(FR-007), but a `model.build` of a version is refused then, since every reader orders builds by its admission. A write the journal can't take waits for the next call, and the answer keeps the real outcome (FR-008).
 Rows and handles are the JobJournalEntry and JobHandle models generated from contracts/jobs/job.schema.json.
 
 A job's log and, by default, the output file its worker writes are under `.benchhand/logs/jobs/` (FR-006, research
@@ -130,6 +130,12 @@ newest admitted attempt is that version's build fact (M3.8, tools/build_facts.py
 
 def _launcher_of(spec: JobSpec | WorkSpec) -> WorkLauncher:
     return spec.launcher if isinstance(spec, WorkSpec) else CommandLauncher(spec.argv, spec.env)
+
+
+def _ordered(entry: JobJournalEntry) -> bool:
+    """Whether `entry` is an attempt whose order the journal keeps (`ORDERED_ATTEMPTS`): its kind's, with the
+    argument it is ordered by."""
+    return any(entry.kind == kind and name in entry.arguments for kind, name in ORDERED_ATTEMPTS)
 
 
 def _now() -> str:
@@ -400,8 +406,11 @@ class JobService:
         """Commit the `queued` row and read it back (FR-050 steps 1 and 2), then mark the job journaled. Returns the
         replayed handle of a keyed start, which commits nothing. A journal that is off leaves an unkeyed job in memory
         only (FR-007), and so does a busy one; a keyed start raises JournalUnavailableRefusal or JournalBusy, since
-        without its claim another start of the key could spawn too (FR-025). A commit or a reread that fails keeps
-        the start as unconfirmed and raises StartUndetermined."""
+        without its claim another start of the key could spawn too (FR-025). An ordered start (`_ordered`) raises
+        JournalBusy too: its admission is what every service's reader orders its attempts by, so one that no reader
+        sees would leave another service crediting an older attempt while it runs, so it raises
+        JournalUnavailableRefusal for an off journal too (M3.8, bhn-0yt90). A commit or a
+        reread that fails keeps the start as unconfirmed and raises StartUndetermined."""
         entry = job.entry
         try:
             gone = self._gone_holder(entry)
@@ -410,11 +419,11 @@ class JobService:
             if replayed is None:
                 self._journal.confirm_queued(entry.job_id, self._owner)
         except JournalUnavailable as off:
-            if entry.idempotency_key is not None:
+            if entry.idempotency_key is not None or _ordered(entry):
                 raise self._journal_unavailable(start, entry.idempotency_key, off.reason) from None
             return None
         except JournalBusy:
-            if entry.idempotency_key is not None:
+            if entry.idempotency_key is not None or _ordered(entry):
                 raise
             return None
         except StartUndetermined as undetermined:

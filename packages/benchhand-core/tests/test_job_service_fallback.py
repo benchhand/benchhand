@@ -25,11 +25,13 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntry, JobSettings, JobStatus
-from benchhand_core.jobs import JobService, JobSpec, UnknownJob
+from benchhand_core.jobs import JobService, JobSpec, JobStart, UnknownJob, WorkSpec
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.database import JobsDatabaseFile
+from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE
 from benchhand_core.jobs.journal import (
     JobJournal,
     JournalBusy,
@@ -37,8 +39,19 @@ from benchhand_core.jobs.journal import (
     JournalWrite,
     OutcomesUnwritten,
 )
+from benchhand_core.jobs.operations import JOURNAL_BUSY, Refused, start_job
+from benchhand_core.kernel.jobs import PARENT_KIND
 from conftest import Pids
-from job_support import STARTUP_SECONDS, folder_lock, journal_row, python, rows, unkeyed, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    STARTUP_SECONDS,
+    folder_lock,
+    journal_row,
+    python,
+    rows,
+    unkeyed,
+    wait_until,
+)
 
 SLEEP = JobSpec("kernel/build", python("import time; time.sleep(600)"))
 RESULT = b'{"ok": true}'
@@ -163,6 +176,78 @@ def test_a_database_locked_past_writer_wait_keeps_the_journal_on_and_writes_the_
         assert rows(project)[earlier.job_id]["status"] == "cancelled"  # written at this call
         later = service.start(unkeyed(SLEEP))
         assert rows(project)[later.job_id]["status"] == "running"  # the journal stayed on
+
+
+def _never_launched(launched: list[str]) -> Any:
+    """A launcher that records the job it would run and refuses to: no build work starts in this test."""
+
+    def launcher(launch: Any) -> Any:
+        launched.append(launch.job_id)
+        raise RuntimeError("a build this test never runs")
+
+    return launcher
+
+
+def test_a_busy_journal_refuses_an_unkeyed_model_build_so_no_build_runs_that_no_reader_sees(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hardening bhn-0yt90 (#1195 fix1 review P0 3): every service orders a version's builds by the admission its
+    committed start gives it (M3.8). An unkeyed `model.build` whose start the writer's lock blocks would run in
+    memory only, unseen, while another service still credits the older build, so it is refused with
+    `jobs.journal_busy` and nothing runs. Another unkeyed job still runs from memory (FR-007)."""
+    monkeypatch.setattr(
+        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
+    )
+    launched: list[str] = []
+    build = JobStart(
+        tool="model.build",
+        arguments={"version": "v1"},
+        spec=WorkSpec(kind=PARENT_KIND, launcher=_never_launched(launched)),
+        finaliser=EMPTY_RESULT,
+    )
+    with JobService(project, grace_seconds=0.2) as service:
+        with closing(sqlite3.connect(state_file(project))) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            outcome = start_job(service, build)
+            other = service.start(unkeyed(SLEEP))
+            writer.execute("COMMIT")
+        assert isinstance(outcome, Refused) and outcome.code == JOURNAL_BUSY, outcome
+        assert launched == []
+        assert [handle.job_id for handle in service.list_jobs()] == [other.job_id]
+        assert service.cancel(other.job_id).status is JobStatus.cancelled
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
+def test_an_off_journal_refuses_an_unkeyed_model_build_and_runs_another_unkeyed_job_from_memory(
+    project: Path,
+) -> None:
+    """Hardening bhn-0yt90 (#1377 r1 P0): a session whose journal is off can't give a build the admission every
+    reader orders builds by, and its build would run unseen while another session credits an older success. The
+    unkeyed `model.build` is refused with `jobs.journal_unavailable` before anything launches, with the one next
+    action that fixes it. Another unkeyed job still runs from memory (FR-007)."""
+    with JobService(project, grace_seconds=0.2):
+        pass
+    state_file(project).chmod(0o444)
+    launched: list[str] = []
+    build = JobStart(
+        tool="model.build",
+        arguments={"version": "v1"},
+        spec=WorkSpec(kind=PARENT_KIND, launcher=_never_launched(launched)),
+        finaliser=EMPTY_RESULT,
+    )
+    with JobService(project, grace_seconds=0.2) as service:
+        assert service.journal_off_reason is JournalOffReason.read_only
+        state_file(project).chmod(0o644)  # the cause clears, and the session's journal stays off
+        before = rows(project)
+        outcome = start_job(service, build)
+        other = service.start(unkeyed(SLEEP))
+        assert isinstance(outcome, Refused), outcome
+        assert (outcome.status, outcome.code) == (EnvelopeStatus.refused, JOURNAL_UNAVAILABLE)
+        assert [(each.tool, each.needs_user) for each in outcome.next_actions] == [("model.build", True)]
+        assert launched == []
+        assert [handle.job_id for handle in service.list_jobs()] == [other.job_id]
+        assert rows(project) == before
+        assert service.cancel(other.job_id).status is JobStatus.cancelled
 
 
 def test_a_reset_by_a_reconnect_after_a_busy_start_is_taken_once_and_not_in_the_start_report(

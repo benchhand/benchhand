@@ -112,14 +112,14 @@ def _kept_path(self: JobService, job_id: str) -> Path:
 
 
 def _journal_unavailable(
-    self: JobService, start: JobStart, key: str, reason: JournalOffReason
+    self: JobService, start: JobStart, key: str | None, reason: JournalOffReason
 ) -> JournalUnavailableRefusal:
     """The refusal of a keyed start while the journal is off (FR-025), with the status of this session's latest
-    running job started with the key, when it holds one."""
+    running job started with the key, when it holds one. An unkeyed ordered start (`key` None) holds none."""
     held = [
         job_id
         for job_id, job in self._jobs.items()
-        if job.entry.idempotency_key == key and job.entry.status is JobStatus.running
+        if key is not None and job.entry.idempotency_key == key and job.entry.status is JobStatus.running
     ]
     return JournalUnavailableRefusal(
         start.tool,
@@ -256,7 +256,9 @@ def start(self: JobService, start: JobStart) -> JobHandle:
     digest, raises KeyConflict (`jobs.key_conflict`), and a claim row that fails a read rule raises RecordError;
     neither leaves a row (keys.py). A keyed start whose journal is off raises JournalUnavailableRefusal
     (`jobs.journal_unavailable`, FR-025), and one whose journal is busy raises JournalBusy; neither spawns
-    anything. An unkeyed one runs from memory (FR-007). A start while `max_running_jobs` jobs run raises
+    anything. An unkeyed one runs from memory (FR-007), unless it is a `model.build` of a version: a busy
+    journal raises JournalBusy and an off one JournalUnavailableRefusal, since no reader could see its admission
+    (bhn-0yt90). A start while `max_running_jobs` jobs run raises
     TooManyRunning (`jobs.too_many_running`) before any row exists, and leaves the journal as it was, once the
     call would create a job. A keyed replay of a job that runs still answers its handle at the limit.
 
