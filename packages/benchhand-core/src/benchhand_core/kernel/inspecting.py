@@ -74,6 +74,7 @@ from benchhand_core.kernel.common import (
     error_envelope,
     geometry_of,
     no_project,
+    publish_export,
     resolved,
     selector_of,
 )
@@ -98,7 +99,6 @@ from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, To
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.evidence.obligations import PROCESS_CHECKS
 from benchhand_core.record.finding import Severity
-from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
@@ -396,21 +396,19 @@ def _finish(
     findings = [*(version.findings if version else ()), *answer.findings]
     if answer.output is None:
         return error_envelope(findings, reply.uses)
+    artifacts: list[Artifact] = []
+    relative: str | None = None
     try:
         saved = _drawing(plan, out_dir, reply)
+        if saved is not None and version is not None:
+            root = call.context.project_root
+            assert root is not None
+            relative = publish_export(root, version, SVG_NAME, saved.data).relative_to(root).as_posix()
+            artifacts.append(_artifact_of(version.exports, saved))
     except KernelStagingError as refused:
         return error_envelope(
             [finding_of(refused.code, Severity.error, tool, refused.message), *findings], reply.uses
         )
-    artifacts: list[Artifact] = []
-    relative: str | None = None
-    if saved is not None and version is not None:
-        root = call.context.project_root
-        assert root is not None
-        make_dirs(version.exports)
-        write_atomic(version.exports / SVG_NAME, saved.data)
-        relative = (version.exports / SVG_NAME).relative_to(root).as_posix()
-        artifacts.append(_artifact_of(version.exports, saved))
     payload = _payload(answer, plan, relative, version)
     return build(
         ResultParts(
@@ -453,6 +451,16 @@ def _preflight(tool: str, named: Any, out_dir: Path) -> Preflight:
     return decide
 
 
+def _named_parts(named: Any) -> list[str] | None:
+    """The parts a call names, which it needs geometry of, as its request builder selects them: a measure's parts,
+    or the ``parts`` of the others; None, every part of the version, when it names none."""
+    if isinstance(named, MeasureInput):
+        pns = [each.pn for each in (named.from_, named.to) if not isinstance(each, KernelPointRef)]
+        return pns or None
+    found = getattr(named, "parts", None)
+    return None if found is None else list(found)
+
+
 def _planned(
     call: CallState, tool: str, out_dir: Path, versions: VersionReader
 ) -> tuple[ResolvedVersion | None, Plan] | Envelope:
@@ -462,7 +470,8 @@ def _planned(
         if isinstance(arguments, InspectInput) and arguments.root.step is not None:
             return None, _step_plan(call, tool, arguments)
         named = arguments.root if isinstance(arguments, InspectInput) else arguments
-        version = versions(call, selector_of(named.version), _preflight(tool, named, out_dir))  # type: ignore[attr-defined]
+        selector = selector_of(named.version)  # type: ignore[attr-defined]
+        version = versions(call, selector, _preflight(tool, named, out_dir), _named_parts(named))
         if isinstance(version, Envelope):
             return version
         prepared = _BUILDERS[tool](named, version, out_dir)

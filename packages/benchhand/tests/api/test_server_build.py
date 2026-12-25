@@ -35,6 +35,14 @@ PROVIDER = "kernel-cadquery"
 H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
 WAIT_S = 60.0
 RUNNING = ("queued", "running")
+KERNEL_TOOLS = (
+    "model.export",
+    "model.inspect",
+    "model.interference",
+    "model.mass_props",
+    "model.measure",
+    "model.section",
+)
 
 
 def _kernel_tools_on(folder: Path) -> Path:
@@ -219,7 +227,9 @@ def test_a_saved_version_builds_through_the_server_s_own_job_service(
 ) -> None:
     """PR #1151 review r1 (P0): with nothing injected, model.build is pending, jobs.status follows it to
     succeeded, and jobs.result serves its payload, whose job id names the job directory that holds its receipt;
-    for a server started in the project, and for one started elsewhere whose session project.open binds.
+    for a server started in the project, and for one started elsewhere whose session project.open binds. The six
+    kernel tools are listed either way and model.measure reads the build on the host of the bound project (PR #1295
+    review r1, P2).
 
     Over 1 s: it starts a provider process. PR tier because it is the one run of model.build through the shipped
     server's own wiring."""
@@ -239,7 +249,13 @@ def test_a_saved_version_builds_through_the_server_s_own_job_service(
     job_id = started["job"]["jobId"]
     handle = _finished(server, job_id)
     result = _ok(server.call("jobs.result", {"job_id": job_id}))
+    measured = server.call(
+        "model.measure", {"version": version, "from": {"pn": "LMP-0001"}, "to": {"pn": "LMP-0004"}}
+    )
+    listed = {each["name"] for each in server.client.request("tools/list", {})["result"]["tools"]}
 
+    assert set(KERNEL_TOOLS) <= listed, sorted(listed)
+    assert _ok(measured)["distance_mm"] == 12.5
     assert handle["status"] == "succeeded", result
     kept = result["result"]
     assert (kept["status"], kept["payload"]["job_id"], kept["payload"]["version"]) == ("ok", job_id, version)

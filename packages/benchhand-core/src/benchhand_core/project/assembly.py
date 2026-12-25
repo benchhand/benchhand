@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -118,9 +118,16 @@ def load_assembly(root: Path) -> Loaded[AssemblyFile]:
     names = _split_names(root)
     if isinstance(names, Finding):
         return Loaded(ASSEMBLY_FILE, None, None, (names,))
+    return assembly_of(names, lambda relative, cap: read_bytes(root, relative, cap=cap))
+
+
+def assembly_of(names: list[str], read: Callable[[str, int], bytes | Refused]) -> Loaded[AssemblyFile]:
+    """The assembly of ``assembly.toml`` and the split files ``names``, each ``assembly/<sub>.toml``, whose bytes
+    ``read`` gives by path within the most bytes it is handed: :func:`load_assembly` of a folder, or a saved version's
+    files from its commit's tree (:mod:`~benchhand_core.project.committed`), judged and merged the same way."""
     sources: list[_Source] = []
     findings: list[Finding] = []
-    if _read_files(root, names, sources, findings):
+    if _read_files(read, names, sources, findings):
         return _unrepresentable(sources, (_too_large_folder(),))
     merged, repeats = _merge(sources)
     findings.extend(repeats)
@@ -159,12 +166,17 @@ def assembly_sources(root: Path, *, skip: str | None = None) -> dict[str, bytes]
     return found
 
 
-def _read_files(root: Path, names: list[str], sources: list[_Source], findings: list[Finding]) -> bool:
+def _read_files(
+    read: Callable[[str, int], bytes | Refused],
+    names: list[str],
+    sources: list[_Source],
+    findings: list[Finding],
+) -> bool:
     """Read and judge ``assembly.toml`` and each of ``names``, appending the documents read to ``sources`` and the
     findings to ``findings``. True when the folder's byte budget ran out, with nothing more read."""
     left = TOML_CAP_BYTES
     for relative in [ASSEMBLY_FILE, *names]:
-        data = read_bytes(root, relative, cap=min(TOML_CAP_BYTES, left))
+        data = read(relative, min(TOML_CAP_BYTES, left))
         if isinstance(data, Refused):
             if _past_the_budget(data, left):
                 return True
@@ -225,15 +237,8 @@ def _split_names(root: Path) -> list[str] | Finding:
         if not folder.exists():
             return []
         if not folder.is_dir():
-            return error(
-                "record.path_refused",
-                ASSEMBLY_DIR,
-                f"{ASSEMBLY_DIR} isn't a folder: another file has its name",
-            )
-        listed = _listed(folder, MAX_SPLIT_ENTRIES + 1)
-        if len(listed) > MAX_SPLIT_ENTRIES:
-            return _too_large_folder()
-        names = sorted(entry for entry in listed if _SPLIT_NAME.match(entry))
+            return assembly_dir_refused()
+        return split_files(_listed(folder, MAX_SPLIT_ENTRIES + 1))
     except PathOutsideRootError:
         return error(
             "record.path_refused",
@@ -246,7 +251,27 @@ def _split_names(root: Path) -> list[str] | Finding:
             ASSEMBLY_DIR,
             f"{ASSEMBLY_DIR} can't be listed: {refusal.strerror or 'refused'}",
         )
-    return [f"{ASSEMBLY_DIR}/{name}" for name in names]
+
+
+def split_files(entries: Iterable[str]) -> list[str] | Finding:
+    """The ``assembly/<sub>.toml`` files of the folder whose entries are ``entries``, by path, at most
+    ``MAX_SPLIT_ENTRIES`` of them taken, else ``record.too_large``. An entry whose name isn't a plain id followed by
+    ``.toml`` isn't one."""
+    listed = list(islice(entries, MAX_SPLIT_ENTRIES + 1))
+    if len(listed) > MAX_SPLIT_ENTRIES:
+        return _too_large_folder()
+    return [
+        f"{ASSEMBLY_DIR}/{name}" for name in sorted(entry for entry in listed if _SPLIT_NAME.match(entry))
+    ]
+
+
+def assembly_dir_refused() -> Finding:
+    """``record.path_refused`` for ``assembly``: a file, not a folder, has its name."""
+    return error(
+        "record.path_refused",
+        ASSEMBLY_DIR,
+        f"{ASSEMBLY_DIR} isn't a folder: another file has its name",
+    )
 
 
 def _merge(sources: list[_Source]) -> tuple[dict[str, Any], list[Finding]]:

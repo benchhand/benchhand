@@ -54,6 +54,7 @@ from benchhand_core.kernel.common import (
     error_envelope,
     geometry_of,
     no_project,
+    publish_export,
     resolved,
     selector_of,
 )
@@ -70,7 +71,6 @@ from benchhand_core.kernel.versions import GEOMETRY_MISSING, Preflight, Resolved
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import Severity
-from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = ["EXPORT_EMPTY", "EXPORT_MESH_FAILED", "export_body", "not_kept", "role_of"]
@@ -269,13 +269,6 @@ def not_kept(pn: str, fmt: str, check: ExportCheck | None, data: bytes) -> Findi
     return None if emptiness is None else _empty(pn, fmt, emptiness)
 
 
-def _publish(version: ResolvedVersion, pn: str, fmt: str, saved: VerifiedArtifact) -> Path:
-    make_dirs(version.exports)
-    target = version.exports / f"{pn}.{fmt}"
-    write_atomic(target, saved.data)
-    return target
-
-
 def _artifact(path: Path, fmt: str, saved: VerifiedArtifact) -> Artifact:
     return Artifact.model_validate(
         {
@@ -310,7 +303,7 @@ def _kept(
             if refused is not None:
                 failures.append(refused)
                 continue
-            target = _publish(version, pn, fmt, saved)
+            target = publish_export(root, version, f"{pn}.{fmt}", saved.data)
             files.append(
                 {
                     "pn": pn,
@@ -343,7 +336,12 @@ def _finish(
         return error_envelope(
             [finding_of(refused.code, Severity.error, TOOL, refused.message), *findings], reply.uses
         )
-    files, artifacts, failures = _kept(call, version, output, matched)
+    try:
+        files, artifacts, failures = _kept(call, version, output, matched)
+    except KernelStagingError as refused:  # the version's export folder is a link: nothing was written
+        return error_envelope(
+            [finding_of(refused.code, Severity.error, TOOL, refused.message), *findings], reply.uses
+        )
     payload = {"files": files, "checks": _checks_of(output)}
     return build(
         ResultParts(
@@ -371,7 +369,7 @@ def _preflight(arguments: ExportInput, out_dir: Path) -> Preflight:
 def _planned(
     call: CallState, arguments: ExportInput, out_dir: Path, versions: VersionReader
 ) -> tuple[ResolvedVersion, Request] | Envelope:
-    version = versions(call, selector_of(arguments.version), _preflight(arguments, out_dir))
+    version = versions(call, selector_of(arguments.version), _preflight(arguments, out_dir), arguments.parts)
     if isinstance(version, Envelope):
         return version
     try:

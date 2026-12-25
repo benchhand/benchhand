@@ -6,34 +6,47 @@
 (design-v8.7 §3 Build tree, §5 Build; C-27; M3.1b, bead bhn-ni4ib.35).
 
 A saved version, such as ``0.1.0``, or ``{staged: <job id>}``, the build job ``model.build`` returned, is resolved to
-the job directory that holds its build: the one whose receipt names the version's commit and whose files hold as a
-whole build (:func:`~benchhand_core.kernel.build_evidence.built_version`, the check ``jobs.result`` credits a build
-by). The geometry is the STEP each part's receipt row lists, with the sha256 the receipt gives, and the part's GLB
-as it is on disk, which the kernel's inspect and export operations don't read. Everything else a tool reads of the
-version comes from the version's own tree, the source the job directory materialised from that commit: the parts'
-process and material from their ``part.toml``, a density from ``materials.toml``, and the occurrences of an
-interference from the scene tree of its assembly. The working tree is read for nothing, so an edit after the save
-changes no answer, and nothing under ``design/``, ``.benchhand/sealed/`` or ``.benchhand/staging/`` is needed.
+the job directory that holds its build. A build is read only once ``jobs.result`` would credit it: its job is a
+``model/build`` job the run's job service reports ``succeeded``, with a kept result, and its job directory holds the
+whole build that result reports (:func:`~benchhand_core.kernel.build_evidence.built_version`). An interrupted job
+whose receipt was published before its end was journaled, a running one, a failed or a cancelled one, is never read.
+The geometry is the STEP each part's receipt row lists, with the sha256 the receipt gives, and the part's GLB as it is
+on disk, which the kernel's inspect and export operations don't read. The receipt a call reports as read has the
+sha256 of the bytes the credit check parsed.
 
-A saved version with no credited build, or whose newest build named by its commit doesn't hold, is
-``kernel.geometry_missing``, which says to build it with ``model.build``: no tool builds a part itself, which would
-run past a call's 30 s. A version this project didn't save is ``build.version_unknown``. The build a call reads is
-the newest of the latest :data:`~benchhand_core.kernel.build_evidence.SCAN_LIMIT` job directories; until attach
-(M4.3) a job directory is where a build lives. A part with no row in the receipt has no geometry, and so isn't
-exported or measured. The colour of a part is unknown: ``part.toml`` declares none. Nothing is written."""
+Everything else a tool reads of the version comes from the version commit's tree in git
+(:mod:`~benchhand_core.project.committed`), never from the job's staged ``source`` or the working tree: the parts'
+process and material from their ``part.toml``, a density from ``materials.toml``, and the occurrences of an
+interference from the scene tree of its assembly. An edit to either after the save changes no answer.
+
+A saved version reads the newest build, of the latest :data:`~benchhand_core.kernel.build_evidence.SCAN_LIMIT` job
+directories whose receipt names its commit, that is credited and has a receipt row for every part the call needs:
+those it names, or every part of the version whose ``part.toml`` there declares a model. A newer build of fewer
+parts is passed over, so a call never answers for a subset of what it asked. With none, the newest refusal is the
+answer: ``kernel.geometry_missing`` naming a part no build holds, which says to build the version with
+``model.build`` (no tool builds a part itself, which would run past a call's 30 s), or the credit check's own
+``build.evidence_missing``. ``{staged: <job id>}`` reads that build alone, whatever parts it built. A version this
+project didn't save is ``build.version_unknown``. The colour of a part is unknown: ``part.toml`` declares none.
+Nothing is written."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
+import pygit2
 from benchhand_contracts import Finding
+from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_contracts.models.project.materials_schema import MaterialsFile
 from benchhand_contracts.models.project.part_schema import PartFile
 
-from benchhand_core.kernel.build_evidence import BuiltVersion, built_version, newest_build
-from benchhand_core.kernel.common import error_envelope, no_project
-from benchhand_core.kernel.scene import Built, load_scene
+from benchhand_core.jobs import Delivered
+from benchhand_core.jobs.operations import job_result
+from benchhand_core.kernel.build_evidence import BuiltVersion, built_version, no_credit, receipts_of
+from benchhand_core.kernel.common import VersionReader, error_envelope, no_project
+from benchhand_core.kernel.jobs import PARENT_KIND
+from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.versions import (
     GEOMETRY_MISSING,
     Declaration,
@@ -42,54 +55,131 @@ from benchhand_core.kernel.versions import (
     ResolvedVersion,
     SceneTree,
 )
-from benchhand_core.middleware import CallState, Envelope
-from benchhand_core.project.job import saved_commit
-from benchhand_core.project.load import load_materials, load_part
+from benchhand_core.middleware import CallState, Envelope, JobServicePort, JobServiceUnavailable
+from benchhand_core.project.committed import (
+    CommittedVersion,
+    committed_assembly,
+    committed_version,
+    load_committed,
+)
+from benchhand_core.project.job import VERSION_UNKNOWN, saved_commit
+from benchhand_core.project.load import MATERIALS, MATERIALS_FILE, PART, part_file
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.record.finding import error, warning
 from benchhand_core.tools.version_reads import report_reads
 
-__all__ = ["ASSEMBLY_MODEL", "resolved_built"]
+__all__ = ["ASSEMBLY_MODEL", "built_reader"]
 
 ASSEMBLY_MODEL = "assembly"
 """The model name of the scene tree an interference reads its leaves from: the exported model of the build."""
+DECLARATION_UNREAD = "kernel.declaration_unread"
 _BUILD_FIRST = "Build the version with model.build, then call again."
 _EXPORTS = ".benchhand/exports"
 
 
-def resolved_built(
-    call: CallState, selector: str | Mapping[str, str], preflight: Preflight | None = None
-) -> ResolvedVersion | Envelope:
-    """The version ``selector`` names in the open v8 project of the call, read from its build's job directory, or
-    the ``error`` envelope that says why it can't be. ``preflight`` is for a version whose files are hashed after
-    it is described, and none is: the version's files are the receipt's, read when the provider reads them."""
-    root = call.context.project_root
-    if root is None:
-        return no_project()
-    opened = inspect_project(root)
-    if not isinstance(opened, Opened):
-        return error_envelope([opened.finding])
-    key = selector["staged"] if isinstance(selector, Mapping) else selector
-    found = _build_of(opened, root, selector)
-    if isinstance(found, Finding):
-        return error_envelope([found])
-    report_reads(
-        call.report, {f"{found.folder.relative_to(root).as_posix()}/{found.receipt[0]}": found.receipt[1]}
-    )
-    return _resolved(root, key, found)
+def built_reader(jobs: JobServicePort) -> VersionReader:
+    """The reader of a v8 project's versions over the run's job service ``jobs``, which says whether a build's job
+    succeeded: the version ``selector`` names, read from its build's job directory, or the ``error`` envelope that
+    says why it can't be. ``parts`` are the parts the call needs, every part of the version when None.
+    ``preflight`` is for a version whose files are hashed after it is described, and none is: the version's files
+    are the receipt's, read when the provider reads them."""
+
+    def read(
+        call: CallState,
+        selector: str | Mapping[str, str],
+        preflight: Preflight | None = None,
+        parts: Sequence[str] | None = None,
+    ) -> ResolvedVersion | Envelope:
+        root = call.context.project_root
+        if root is None:
+            return no_project()
+        opened = inspect_project(root)
+        if not isinstance(opened, Opened):
+            return error_envelope([opened.finding])
+        if isinstance(selector, Mapping):
+            key = selector["staged"]
+            found = _credited(jobs, root, key)
+        else:
+            key = selector
+            found = _saved(jobs, (opened, root), selector, parts)
+        if isinstance(found, Finding):
+            return error_envelope([found])
+        report_reads(
+            call.report, {f"{found.folder.relative_to(root).as_posix()}/{found.receipt[0]}": found.receipt[1]}
+        )
+        return _resolved(root, key, found)
+
+    return read
 
 
-def _build_of(opened: Opened, root: Path, selector: str | Mapping[str, str]) -> BuiltVersion | Finding:
-    if isinstance(selector, Mapping):
-        return built_version(root, selector["staged"])
+def _credited(jobs: JobServicePort, root: Path, job_id: str) -> BuiltVersion | Finding:
+    """The build ``job_id`` once its job succeeded and its job directory holds what its kept result reports."""
+    kept = _kept(jobs, job_id)
+    return kept if isinstance(kept, Finding) else built_version(root, job_id, kept)
+
+
+def _kept(jobs: JobServicePort, job_id: str) -> Mapping[str, Any] | Finding:
+    """The kept result of the ``model/build`` job ``job_id`` once the job service reports it ``succeeded``; else
+    ``build.evidence_missing`` saying why, such as a job interrupted before its end was journaled."""
+    try:
+        outcome = jobs.run(lambda service: job_result(service, job_id))
+    except JobServiceUnavailable:
+        return no_credit(job_id, "this run has no job service to say whether its job succeeded")
+    if not isinstance(outcome, Delivered):
+        return no_credit(job_id, f"its job has no result to read: {outcome.finding.message}")
+    handle = outcome.payload.job
+    if handle.kind != PARENT_KIND or handle.status is not JobStatus.succeeded:
+        return no_credit(job_id, f"its job is a {handle.kind} job that is {handle.status.value}")
+    return outcome.payload.result
+
+
+def _saved(
+    jobs: JobServicePort, project: tuple[Opened, Path], selector: str, parts: Sequence[str] | None
+) -> BuiltVersion | Finding:
+    """The newest credited build of the saved version ``selector`` with a receipt row for each part it needs."""
+    opened, root = project
     commit = saved_commit(opened, selector)
     if isinstance(commit, Finding):
         return commit
-    found = newest_build(root, commit)
-    if found is None:
-        message = f"{selector} has no build whose job directory still holds it, so it has no built geometry"
-        return error(GEOMETRY_MISSING, selector, message, subject=selector, action=_BUILD_FIRST)
+    version = committed_version(root, commit)
+    if version is None:
+        message = f"the version {selector} can't be read: git holds no manifest of this project at its commit"
+        return error(VERSION_UNKNOWN, selector, message, subject=selector)
+    needed = _needed(version, parts)
+    refused: Finding | None = None
+    for job_id, rows in receipts_of(root, commit):
+        missing = [pn for pn in needed if pn not in rows]
+        found = _not_covered(selector, job_id, missing) if missing else _credited(jobs, root, job_id)
+        if isinstance(found, BuiltVersion):
+            return found
+        refused = refused or found
+    if refused is not None:
+        return refused
+    message = f"{selector} has no build whose job directory still holds it, so it has no built geometry"
+    return error(GEOMETRY_MISSING, selector, message, subject=selector, action=_BUILD_FIRST)
+
+
+def _needed(version: CommittedVersion, parts: Sequence[str] | None) -> list[str]:
+    """The parts a call needs geometry of: each part of the version whose ``part.toml`` declares a model, or that
+    doesn't read, so no build could have left it out, of ``parts`` when the call names them."""
+    wanted: Collection[str] | None = None if parts is None else frozenset(parts)
+    found = []
+    for pn in sorted(version.manifest.parts):
+        if wanted is not None and pn not in wanted:
+            continue
+        loaded = load_committed(version.tree, part_file(pn), PART)
+        absent = loaded.model is None and [each.code for each in loaded.findings] == ["record.missing"]
+        if not absent and (loaded.model is None or loaded.model.model is not None):
+            found.append(pn)
     return found
+
+
+def _not_covered(selector: str, job_id: str, missing: Sequence[str]) -> Finding:
+    message = (
+        f"the newest build of {selector}, {job_id}, built no geometry for {', '.join(missing)}, which the call "
+        f"needs, and no build of {selector} that holds built all of them"
+    )[:4000]
+    return error(GEOMETRY_MISSING, selector, message, subject=missing[0], action=_BUILD_FIRST)
 
 
 def _resolved(root: Path, key: str, built: BuiltVersion) -> ResolvedVersion:
@@ -97,28 +187,30 @@ def _resolved(root: Path, key: str, built: BuiltVersion) -> ResolvedVersion:
         pn: PartFiles(pn, files.step, files.step_sha256, files.glb, files.glb_sha256)
         for pn, files in built.parts.items()
     }
-    declarations, findings = _declarations(built.source, geometry)
+    tree = built.version.tree
+    declarations, findings = _declarations(tree, geometry)
     return ResolvedVersion(
         key,
         root / _EXPORTS / key,
         geometry,
         declarations,
-        _placements(built.source),
+        _placements(tree),
         findings=findings,
         hashed_bytes=sum(files.glb_size for files in built.parts.values()),
     )
 
 
 def _declarations(
-    source: Path, geometry: Mapping[str, PartFiles]
+    tree: pygit2.Tree, geometry: Mapping[str, PartFiles]
 ) -> tuple[dict[str, Declaration], tuple[Finding, ...]]:
-    """What a tool reads of each part's record in the version's tree: its material and process, and the material's
-    density. A part whose ``part.toml`` doesn't read is left without a declaration and named in one warning."""
-    materials = load_materials(source).model
+    """What a tool reads of each part's record in the version commit's tree: its material and process, and the
+    material's density. A part whose ``part.toml`` doesn't read is left without a declaration and named in one
+    warning."""
+    materials = load_committed(tree, MATERIALS_FILE, MATERIALS).model
     found: dict[str, Declaration] = {}
     unread: list[str] = []
     for pn in geometry:
-        part = load_part(source, pn).model
+        part = load_committed(tree, part_file(pn), PART).model
         if part is None:
             unread.append(pn)
             continue
@@ -128,8 +220,8 @@ def _declarations(
     message = (
         f"the part.toml of {', '.join(unread)} in the version's tree doesn't read, so its material, process "
         "and mass are left out"
-    )
-    return found, (warning("kernel.declaration_unread", "part.toml", message),)
+    )[:4000]
+    return found, (warning(DECLARATION_UNREAD, "part.toml", message),)
 
 
 def _declaration(part: PartFile, materials: MaterialsFile | None) -> Declaration:
@@ -137,9 +229,12 @@ def _declaration(part: PartFile, materials: MaterialsFile | None) -> Declaration
     return Declaration(None, part.material, None if named is None else named.density_g_cm3, part.process)
 
 
-def _placements(source: Path) -> SceneTree | Finding:
-    """The scene tree of the version's assembly, or the finding that says why its occurrences can't be placed."""
-    built = load_scene(source, ASSEMBLY_MODEL)
+def _placements(tree: pygit2.Tree) -> SceneTree | Finding:
+    """The scene tree of the version commit's assembly, or the finding that says why its occurrences can't be
+    placed."""
+    built = scene_of(
+        committed_assembly(tree), lambda pn: load_committed(tree, part_file(pn), PART), ASSEMBLY_MODEL
+    )
     if isinstance(built, Built):
         return SceneTree(built.tree)
     return built.findings[0]
