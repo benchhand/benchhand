@@ -40,6 +40,7 @@ GIVEN = KeyInputs(
     planned=planned_outputs(ProcessRegistry.of(SheetPlugin()), {PN: part_of("sheet-bracket").file}),
     solver=None,
     sheet=FLATMAT,
+    exporter=None,
 )
 
 

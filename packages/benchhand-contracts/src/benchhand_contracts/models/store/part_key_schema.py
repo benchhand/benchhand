@@ -27,6 +27,25 @@ class PartKeyInput(ContractModel):
     """
 
 
+class PartKeyExporter(ContractModel):
+    """
+    The print exporter of a part: the provider that exports its print files and that provider's environment key, which covers its code. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    provider: Annotated[str, Field(pattern="^[a-z][a-z0-9-]{1,63}$")]
+    """
+    A provider's name, which its `cli` entries are mounted under
+    """
+    key: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+    """
+
+
 class PartKeyDocument(ContractModel):
     """
     Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed
@@ -95,6 +114,10 @@ class PartKeyDocument(ContractModel):
     sheet: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
     """
     The environment key of sheet-flatmat, for a sheet part
+    """
+    exporter: PartKeyExporter | None = None
+    """
+    The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files
     """
     processes: Annotated[
         dict[str, Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[^ \t\n\r]+$")]],

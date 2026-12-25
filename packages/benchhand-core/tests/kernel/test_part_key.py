@@ -43,6 +43,8 @@ PART_KEY = "https://benchhand.dev/contracts/store/part-key.schema.json"
 ENTRY = "https://benchhand.dev/contracts/store/part-cache-entry.schema.json"
 LAMP_PARTS = ("LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010")
 RUNTIME = Runtime("kernel-cadquery", "c" * 64)
+EXPORTER = Runtime("kernel-build123d", "b" * 64)
+"""The provider that exports an FDM part's print files, whatever kernel built it, with its key."""
 BENCHHAND = "0.9.0"
 FONT = "assets/fonts/base-engraving.ttf"
 SNAPSHOT = ".benchhand/version/machines/fdm.json"
@@ -87,6 +89,7 @@ GIVEN = KeyInputs(
     planned=LAMP_PLAN,
     solver=None,
     sheet=None,
+    exporter=EXPORTER,
 )
 """The key's inputs besides the staged source; the FDM plugin goes only to an FDM part."""
 
@@ -439,3 +442,41 @@ def test_a_sheet_part_has_no_key_without_the_sheet_providers(staged: Path, tmp_p
     assert found is not None
     assert found.sheet == "f" * 64
     assert _key(staged, given=dataclasses.replace(GIVEN, sheet="f" * 64)) == _key(staged)
+
+
+MALFORMED_EXPORTERS = {
+    "no key": {"provider": "kernel-build123d"},
+    "a key that isn't a sha256": {"provider": "kernel-build123d", "key": "B" * 64},
+    "a provider name that isn't one": {"provider": "Kernel Build123d", "key": "b" * 64},
+    "a field the object doesn't hold": {"provider": "kernel-build123d", "key": "b" * 64, "launch": "b" * 64},
+    "an explicit null": None,
+}
+
+
+def test_an_fdm_part_with_print_roles_keys_its_print_exporter_and_has_no_key_without_one(
+    staged: Path,
+) -> None:
+    """An FDM part whose plugin plans print roles holds the exporter's name and environment key, which the
+    published schema accepts and with which the key changes; with no exporter, or one whose key doesn't cover its
+    code, it has no key. A part with no print roles never keys one. The schema refuses each malformed exporter."""
+    request = _request(staged, "LMP-0001")
+    document = key_document(staged, request, GIVEN)
+    assert document is not None
+    dumped = document.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert dumped["exporter"] == {"provider": "kernel-build123d", "key": "b" * 64}
+    assert violations(PART_KEY, dumped) == []
+    other = dataclasses.replace(GIVEN, exporter=Runtime("kernel-build123d", "e" * 64))
+    assert _key(staged, given=other) != _key(staged)
+
+    assert key_document(staged, request, dataclasses.replace(GIVEN, exporter=None)) is None
+    uncovered = dataclasses.replace(GIVEN, exporter=Runtime("kernel-build123d", None))
+    assert key_document(staged, request, uncovered) is None
+    unprinted = key_document(staged, request, dataclasses.replace(GIVEN, plugin=None, planned=()))
+    assert unprinted is not None
+    assert unprinted.exporter is None
+
+    refused = {
+        name: violations(PART_KEY, {**dumped, "exporter": exporter})
+        for name, exporter in MALFORMED_EXPORTERS.items()
+    }
+    assert {name: found for name, found in refused.items() if not found} == {}

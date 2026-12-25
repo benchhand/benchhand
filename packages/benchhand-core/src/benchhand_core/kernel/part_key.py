@@ -39,6 +39,10 @@ document: every input a kernel result of the part consumes.
   ``solver``, the environment key of ``solver-calculix``, for a part with a ``[[load_case]]``, and ``sheet``, that
   of ``sheet-flatmat``, for a part of the ``sheet`` process. A part they serve that the caller gives no key of has
   no key; one they don't serve never keys them;
+- ``exporter``: the provider that exports the print files of a part of the ``fdm`` process whose plugin plans print
+  roles for it, whatever kernel built the part (``kernel-build123d``, M3.20), and that provider's environment key
+  (:func:`keys.runtime`), so a change to the exporter's environment changes the key of every entry that holds its
+  files. Such a part whose exporter has no key that covers its code has no key; another part never keys one;
 - ``processes``: the part's process plugin's ``{id: version}``; and ``benchhand_version``.
 
 The key's ``part.model`` names the model the staged ``part.toml`` selects when the key is read, and the kernel runs
@@ -60,11 +64,12 @@ from __future__ import annotations
 import math
 import os
 import stat
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
+from benchhand_contracts.models.project.materials_schema import ProjectMaterial
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import KernelPartRequest
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
@@ -85,10 +90,14 @@ __all__ = [
     "KERNEL_ROLES",
     "KEY_SCHEMA",
     "MANUFACTURE_ROLE",
+    "PRINT_PROCESS",
     "SHEET_PROCESS",
     "KeyInputs",
     "ModelUnselected",
+    "ProviderUnkeyed",
+    "consumed_part",
     "key_document",
+    "material_entry",
     "part_key",
     "selected_key_document",
     "staged_files",
@@ -111,6 +120,9 @@ FEATURES_ROLE: Final = "features"
 """The role of the part's features document, which the kernel writes, and lists, only when the request names it."""
 SHEET_PROCESS: Final = "sheet"
 """The process whose parts ``sheet-flatmat`` measures, so their key holds its environment key."""
+PRINT_PROCESS: Final = "fdm"
+"""The process whose print files the print kernel's provider exports, whatever kernel built the part, so the key
+of a part of it with print roles holds that provider's environment key."""
 CONSUMED_PART_FIELDS: Final = (
     "material",
     "process",
@@ -134,7 +146,8 @@ class KeyInputs:
     """What the key reads besides the staged source, each given, none by default: the kernel provider's
     ``runtime``, the ``benchhand_version``, the part's process ``plugin``, or None when none runs for it, the
     ``planned`` outputs of the build's plan (:class:`~benchhand_core.process.run.DispatchPlan`'s ``outputs``), and
-    the environment keys of the ``solver`` and the ``sheet`` provider, or None when the build has none. The key
+    the environment keys of the ``solver`` and the ``sheet`` provider, or None when the build has none, and the
+    runtime of the provider that exports a part's print files, the ``exporter``, or None when it isn't known. The key
     holds a provider's key only for a part it serves."""
 
     runtime: Runtime
@@ -143,6 +156,7 @@ class KeyInputs:
     planned: Sequence[PlannedOutput]
     solver: str | None
     sheet: str | None
+    exporter: Runtime | None
 
 
 @dataclass(frozen=True)
@@ -153,6 +167,15 @@ class ModelUnselected:
     pn: str
     selected: str | None
     sent: str
+
+
+@dataclass(frozen=True)
+class ProviderUnkeyed:
+    """The part has no key because a provider that serves it besides its kernel, its solver, its sheet provider or
+    its print exporter, has none. ``document`` is its key document without that provider's key: it keys nothing,
+    is never looked up or stored, and names the staged source the part's build is checked against again."""
+
+    document: PartKeyDocument
 
 
 def key_document(
@@ -166,10 +189,10 @@ def key_document(
 
 def selected_key_document(
     source: Path, request: KernelPartRequest, given: KeyInputs, *, digests: dict[Path, str] | None = None
-) -> PartKeyDocument | ModelUnselected | None:
+) -> PartKeyDocument | ModelUnselected | ProviderUnkeyed | None:
     """The key document of the part ``request`` builds, read from the job's staged ``source``; :class:`ModelUnselected`
-    when the staged ``part.toml`` it reads selects another model than the request's, and None when the part has no
-    key otherwise. ``digests``, when given, keeps the sha256 of each staged file hashed, by its path, so one pass
+    when the staged ``part.toml`` it reads selects another model than the request's, :class:`ProviderUnkeyed` when a
+    provider that serves it besides its kernel has no key, and None when the part has no key otherwise. ``digests``, when given, keeps the sha256 of each staged file hashed, by its path, so one pass
     over several parts of one source hashes a shared ``lib/`` file once. ``ValueError`` when ``given.plugin`` isn't
     the part's process, or when the roles ``given.planned`` gives the part's plugin aren't the ones that plugin
     plans for the part: the caller's bug."""
@@ -186,17 +209,14 @@ def selected_key_document(
     if plugin is not None and plugin.id != part.process:
         raise ValueError(f"{request.pn} is made by {part.process}, not by the plugin {plugin.id}")
     planned = _planned_roles(request.pn, part, plugin, given.planned)
-    solver = given.solver if part.load_case else None
-    sheet = given.sheet if part.process == SHEET_PROCESS else None
-    if (part.load_case and solver is None) or (part.process == SHEET_PROCESS and sheet is None):
-        return None
+    served, complete = _served(part, given, planned)
     try:
         value: dict[str, Any] = {
             "schema": KEY_SCHEMA,
             "pn": request.pn,
             "request": _request(request),
             "files": staged_files(source, request.pn, digests),
-            "part": _consumed(part),
+            "part": consumed_part(part),
             "inputs": _bound_inputs(source, request),
             "outputs": _roles(request, planned),
             "runtime_key": given.runtime.key,
@@ -204,14 +224,13 @@ def selected_key_document(
             "benchhand_version": given.benchhand_version,
             **_present("material", _material(source, part, plugin)),
             **_present("machine", _machine(source, part.process)),
-            **_present("solver", solver),
-            **_present("sheet", sheet),
+            **served,
         }
         document = PartKeyDocument.model_validate(value)
         part_key(document)
     except (_NoKey, ValidationError, OSError, ValueError):
         return None
-    return document
+    return document if complete else ProviderUnkeyed(document)
 
 
 def part_key(document: PartKeyDocument) -> str:
@@ -258,6 +277,27 @@ def _unselected(source: Path, request: KernelPartRequest, part: PartFile) -> Mod
 
 def _present(name: str, value: object) -> dict[str, object]:
     return {} if value is None else {name: value}
+
+
+def _served(part: PartFile, given: KeyInputs, planned: tuple[str, ...]) -> tuple[dict[str, object], bool]:
+    """The environment keys of the providers besides the kernel that serve ``part``: the solver's for a part with
+    load cases, the sheet provider's for a sheet part and, for an FDM part with the print roles ``planned``, its print
+    exporter's name and key; and whether each that serves it has a key. One that has none is left out, and the part
+    has no key (fail closed), though its document still names its staged source."""
+    solver = given.solver if part.load_case else None
+    sheet = given.sheet if part.process == SHEET_PROCESS else None
+    exported = part.process == PRINT_PROCESS and bool(planned)
+    exporter = given.exporter if exported else None
+    if exporter is not None and (not eligible(exporter) or exporter.key is None):
+        exporter = None
+    complete = not (
+        (part.load_case and solver is None)
+        or (part.process == SHEET_PROCESS and sheet is None)
+        or (exported and exporter is None)
+    )
+    printed = None if exporter is None else {"provider": exporter.provider, "key": exporter.key}
+    served = {**_present("solver", solver), **_present("sheet", sheet), **_present("exporter", printed)}
+    return served, complete
 
 
 def _request(request: KernelPartRequest) -> dict[str, Any]:
@@ -319,7 +359,8 @@ def _roles(request: KernelPartRequest, planned: tuple[str, ...]) -> list[str]:
     return sorted([*roles, *planned])
 
 
-def _consumed(part: PartFile) -> dict[str, Any]:
+def consumed_part(part: PartFile) -> dict[str, Any]:
+    """The ``part`` of a key document: the fields of ``part`` a kernel, a plugin or the solver reads."""
     dumped = part.model_dump(mode="json", by_alias=True, exclude_none=True)
     consumed = {name: dumped[name] for name in CONSUMED_PART_FIELDS if name in dumped}
     hints = (dumped.get("hints") or {}).get(part.process or "")
@@ -370,13 +411,25 @@ def _material(source: Path, part: PartFile, plugin: ProcessPlugin | None) -> dic
     """The part's material entry of the staged ``materials.toml``, or the plugin's built-in one, or None."""
     if part.material is None:
         return None
+    entries: Mapping[str, ProjectMaterial] = {}
     if (source / MATERIALS_FILE).is_file():
         loaded = load_materials(source)
         if loaded.model is None:
             raise _NoKey(MATERIALS_FILE)
-        entry = loaded.model.root.get(part.material)
-        if entry is not None:
-            return entry.model_dump(mode="json", by_alias=True, exclude_none=True)
+        entries = loaded.model.root
+    return material_entry(part, entries, plugin)
+
+
+def material_entry(
+    part: PartFile, materials: Mapping[str, ProjectMaterial], plugin: ProcessPlugin | None
+) -> dict[str, Any] | None:
+    """The ``material`` of a key document: the part's entry of ``materials``, ``materials.toml``'s, every
+    sub-table of it, or ``plugin``'s built-in material when it has no entry of that id, or None."""
+    if part.material is None:
+        return None
+    entry = materials.get(part.material)
+    if entry is not None:
+        return entry.model_dump(mode="json", by_alias=True, exclude_none=True)
     builtin = None if plugin is None else plugin.builtin_materials.get(part.material)
     return None if builtin is None else builtin.model_dump(mode="json", by_alias=True, exclude_none=True)
 

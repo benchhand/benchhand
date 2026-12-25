@@ -3853,12 +3853,21 @@ def test_freecad_provider_with_a_pinned_file_that_matches_its_sha256_sees_the_fi
         freecad=FoundFreeCAD(Path(sys.executable)),
         builder=builder,
     )
-    outcome = solved_by(host, tmp_path)
+    root = tmp_path / "project"
+    (root / "out").mkdir()
+    try:
+        params = {"projectRoot": str(root), "outDir": str(root / "out"), "input": {}}
+        pending = call_lease(host, "kindly").call("solver/solve", params)
+        outcome = pending.result(WAIT_SECONDS)
+    finally:
+        host.close()
     assert outcome.coverage == "pass", outcome.reason
     assert outcome.result is not None
     (folder,) = [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"]
     assert outcome.result["output"]["files"] == str(folder / "files")
     assert outcome.result["output"]["env_key"] == folder.name
+    # the call's use names the key of the environment the host launched it in, as reuse binds print files to it
+    assert [(use.name, use.environment_key) for use in pending.uses] == [("kindly", folder.name)]
     assert outcome.result["output"]["freecadcmd"] == sys.executable
     assert (folder / "files" / "ccx.bin").read_bytes() == UPSTREAM
     assert files_server.requests == ["/ccx.bin"]
