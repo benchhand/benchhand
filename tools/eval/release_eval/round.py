@@ -68,8 +68,10 @@ from release_eval.scope import (
     Prerequisites,
     catalogue_facts,
     check_prerequisites,
+    materialise_folder,
     probe_installed,
     scope_of,
+    tree_files,
 )
 
 DEADLINE_SECONDS = 24 * 3600
@@ -82,6 +84,7 @@ COMPLETE_EXIT_CODES = (0, 1)
 """pytest and the agent suite exit 1 when a case failed: the step still ran to its end."""
 ROUND_DOCUMENT = "docs/phases/{round}-eval-fuzz.md"
 ROUND_PLAN = "docs/phases/{round}-eval-fuzz.plan.json"
+CATALOGUE_FOLDER = "docs/architecture/capabilities"
 """The round's plan as the cut froze it: the simple cases, the fuzz cases and each cell's budget (plan, The round loop,
 step 1)."""
 PLAN_KEYS = ("simple", "fuzz", "cells")
@@ -284,7 +287,7 @@ def run_round(
         checked: list[Prerequisites] = []
 
         def planned_flags(scope: tuple[str, ...]) -> list[str]:
-            checked.append(check_candidate(scope, worktree, installation, command))
+            checked.append(check_candidate(scope, installation, scratch, command))
             return checked[0].flags_planned
 
         frozen = frozen_plan(
@@ -314,11 +317,18 @@ def run_round(
 
 
 def check_candidate(
-    scope: Sequence[str], worktree: Path, installation: Installation, command: Command
+    scope: Sequence[str], installation: Installation, scratch: Path, command: Command
 ) -> Prerequisites:
-    """The prerequisite check of ``scope`` on the installed candidate, against the catalogue of the tag's tree."""
-    facts = catalogue_facts(worktree / "docs" / "architecture" / "capabilities")
-    return check_prerequisites(scope, facts, probe_installed(installation.python, worktree, command))
+    """The prerequisite check of ``scope`` on the installed candidate, against the catalogue and the tree of the
+    tag's commit, read from git: the harness worktree may be a later revision and only runs the suites."""
+    commit = installation.manifest.commit
+    folder = materialise_folder(commit, CATALOGUE_FOLDER, scratch / "catalogue", CHECKOUT, command)
+    files = tree_files(commit, CHECKOUT, command)
+    return check_prerequisites(
+        scope,
+        catalogue_facts(folder),
+        probe_installed(installation.python, scratch, files.__contains__, command),
+    )
 
 
 def _prepare(round_dir: Path, worktree: Path, answer: Prerequisites, scope: Sequence[str]) -> Path | None:

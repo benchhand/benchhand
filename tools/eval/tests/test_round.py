@@ -297,15 +297,15 @@ def test_the_probe_of_the_candidate_gives_its_tools_flags_and_evidence_files(tmp
     site = tmp_path / "site-packages"
     (site / "benchhand_core" / "jobs").mkdir(parents=True)
     (site / "benchhand_core" / "jobs" / "service.py").write_text("")
-    (tmp_path / "tools" / "probe").mkdir(parents=True)
-    (tmp_path / "tools" / "probe" / "probe.py").write_text("")
     answer = {
         "tools": {"jobs.start": "jobs-start", "jobs.status": None},
         "flags": {"jobs-start": {"state": "ENABLED", "on": False}, "old": {"state": "DISABLED", "on": True}},
         "site": str(site),
     }
 
-    found = probe_installed(Path("python"), tmp_path, lambda argv, cwd: json.dumps(answer))
+    tree = {"tools/probe/probe.py"}
+
+    found = probe_installed(Path("python"), tmp_path, tree.__contains__, lambda argv, cwd: json.dumps(answer))
 
     assert found.tools == {"jobs.start": "jobs-start", "jobs.status": None}
     assert found.flags == {
@@ -320,7 +320,7 @@ def test_the_probe_of_the_candidate_gives_its_tools_flags_and_evidence_files(tmp
 @pytest.mark.parametrize("output", ["not json", json.dumps({"tools": {}})])
 def test_a_probe_that_gives_nothing_usable_stops_the_check(tmp_path: Path, output: str) -> None:
     with pytest.raises(ProbeError):
-        probe_installed(Path("python"), tmp_path, lambda argv, cwd: output)
+        probe_installed(Path("python"), tmp_path, lambda path: True, lambda argv, cwd: output)
 
 
 def test_the_catalogue_of_the_tree_gives_each_capability_its_tools_and_evidence() -> None:

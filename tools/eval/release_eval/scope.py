@@ -174,11 +174,32 @@ def catalogue_facts(folder: Path) -> dict[str, CapabilityFacts]:
     }
 
 
-def probe_installed(python: Path, worktree: Path, command: Command) -> Installed:
-    """Ask the candidate's interpreter for its tools, flags and ``site-packages``; evidence of a workspace package
-    is looked up there and any other evidence in the tag's tree ``worktree``."""
+def tree_files(commit: str, checkout: Path, command: Command) -> frozenset[str]:
+    """Every file of the tree of ``commit``, read from git, never from a worktree a round may have pointed at a
+    later revision."""
+    listing = command(["git", "ls-tree", "-r", "-z", "--name-only", commit], checkout)
+    return frozenset(path for path in listing.split("\0") if path)
+
+
+def materialise_folder(commit: str, folder: str, into: Path, checkout: Path, command: Command) -> Path:
+    """The files of ``folder`` as ``commit`` holds them, written under ``into``, which it gives. A folder the
+    commit lacks stops the round (``CommandFailedError``) rather than leaving an empty catalogue."""
+    listing = command(["git", "ls-tree", "-r", "-z", "--name-only", commit, "--", folder], checkout)
+    names = [name for name in listing.split("\0") if name]
+    if not names:
+        raise CommandFailedError(f"{commit} holds no file under {folder}")
+    for name in names:
+        target = into / Path(name).relative_to(folder)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(command(["git", "show", f"{commit}:{name}"], checkout), encoding="utf-8")
+    return into
+
+
+def probe_installed(python: Path, cwd: Path, in_tree: Callable[[str], bool], command: Command) -> Installed:
+    """Ask the candidate's interpreter, run in ``cwd``, for its tools, flags and ``site-packages``; evidence of a
+    workspace package is looked up there and any other evidence with ``in_tree``, the tag's tree."""
     try:
-        found = json.loads(command([python, "-c", PROBE], worktree))
+        found = json.loads(command([python, "-c", PROBE], cwd))
         site = Path(found["site"])
         flags = {
             key: FlagFact(value["state"] == "ENABLED", bool(value["on"]))
@@ -190,6 +211,6 @@ def probe_installed(python: Path, worktree: Path, command: Command) -> Installed
 
     def has_file(path: str) -> bool:
         source = _WORKSPACE_SOURCE.match(path)
-        return (site / source["module"] if source else worktree / path).is_file()
+        return (site / source["module"]).is_file() if source else in_tree(path)
 
     return Installed(tools, flags, has_file)

@@ -521,7 +521,8 @@ def _manifest(round_dir: Path) -> tuple[dict[str, Any], str]:
     )
     if errors:
         raise ReportRefusedError(
-            f"{round_dir / 'manifest.json'} doesn't match its schema: {errors[0].message}"
+            f"{round_dir / 'manifest.json'} doesn't match its schema: {errors[0].message}; a round written by an"
+            " older runner can't be reported: move its folder aside and run the round again"
         )
     return manifest, manifest_digest(round_dir / "manifest.json")
 
