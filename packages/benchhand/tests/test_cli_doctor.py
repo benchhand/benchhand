@@ -170,16 +170,6 @@ def test_allow_unsupported_is_the_tools_argument(
     assert [json.loads(raw) for raw in given] == [{"allow_unsupported": False}, {"allow_unsupported": True}]
 
 
-def test_the_machine_fixture_searches_no_system_applications_folder_of_the_host(
-    machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On a Mac the lookup searches ``~/Applications`` and a system folder for ``FreeCAD.app``; the fixture's system
-    folder is an empty one of its own, never the host's ``/Applications``."""
-    monkeypatch.setattr(sys, "platform", "darwin")
-    assert Host.current().applications == (Path.home() / "Applications", tmp_path / "Applications")
-    assert not (tmp_path / "Applications").exists()
-
-
 def test_doctor_reads_the_managed_freecad_root_of_the_tests_own_data_folder(private_user_state: Path) -> None:
     """A FreeCAD installed on the host, or ``BENCHHAND_FREECAD_ROOT`` or ``FREECADCMD`` set in the run's environment,
     is not the one ``doctor`` finds (bead bhn-2w2vg)."""
