@@ -23,11 +23,11 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def make_wheel(folder: Path, name: str, version: str) -> None:
-    """A wheel of a synthetic package whose module reports its version and whose console script `synth-tool` prints it, as `<name>-<version>-py3-none-any.whl`."""
+def make_wheel(folder: Path, name: str, version: str, *, body: str = "") -> None:
+    """A wheel of a synthetic package whose module reports its version and whose console script `synth-tool` prints it, as `<name>-<version>-py3-none-any.whl`. `body` is added to its module, so two wheels of one version can differ."""
     dist = f"{name}-{version}.dist-info"
     files = {
-        f"{name}/__init__.py": f"__version__ = '{version}'\n\n\ndef main():\n    print('{name} {version}')\n",
+        f"{name}/__init__.py": f"__version__ = '{version}'\n\n\ndef main():\n    print('{name} {version}')\n{body}",
         f"{dist}/entry_points.txt": f"[console_scripts]\nsynth-tool = {name}:main\n",
         f"{dist}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
         f"{dist}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",

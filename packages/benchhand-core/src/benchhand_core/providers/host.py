@@ -535,7 +535,9 @@ class ProviderHost:
         downloads and compiles nothing (FR-030). Raises ``ProviderFailure`` when ``name`` isn't runnable, when its
         kind builds no environment here, so that it has no key to give, when the host has no warmer, when it has no
         lock, whose key only its build in the pool resolves, or when the resolution fails: a caller that gets no
-        key treats nothing as unchanged."""
+        key treats nothing as unchanged. A settings or manifest file that changed since discovery read it raises the
+        refusal ``check_inputs`` gives, ``infra.provider.manifest_changed``, so no key stands for inputs the host no
+        longer holds and a build that would reuse under it sends its stage instead, which the same check refuses."""
         with self._lock:
             if self._closed:
                 raise closed_failure(name)
@@ -543,6 +545,8 @@ class ProviderHost:
         provider = next((each for each in discovery.providers if each.name == name), None)
         if provider is None:
             raise _not_runnable(discovery, name)
+        if (changed := self.check_inputs()) is not None:
+            raise changed
         resolved = None if self._warmer is None else self._warmer.resolve(provider)
         if resolved is None:
             raise host_failure(

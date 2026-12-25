@@ -39,6 +39,7 @@ from benchhand_core.providers.discovery import DiscoveredProvider, discover
 from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
+from benchhand_core.providers.startup_warm import warm_runnable
 from project.save_support import World, saved, world
 
 from api.test_provider_discovery import listed, write_manifest
@@ -76,10 +77,11 @@ def _wrapper(tmp_path: Path) -> Path:
     return script
 
 
-def _wheelhouse(root: Path) -> str:
-    """A release's wheelhouse with a ``benchhand-kernel`` wheel at ``RC`` and its ``SHA256SUMS``: the wheel's sha256."""
+def _wheelhouse(root: Path, body: str = "") -> str:
+    """A release's wheelhouse with a ``benchhand-kernel`` wheel at ``RC`` and its ``SHA256SUMS``: the wheel's sha256.
+    ``body`` goes into the wheel's module, so two wheelhouses can ship other code under one version."""
     root.mkdir()
-    make_wheel(root, "benchhand_kernel", RC)
+    make_wheel(root, "benchhand_kernel", RC, body=body)
     wheel = root / f"benchhand_kernel-{RC}-py3-none-any.whl"
     digest = sha(wheel.read_bytes())
     (root / "SHA256SUMS").write_text(f"{digest}  {wheel.name}\n", encoding="utf-8")
@@ -97,18 +99,20 @@ def _python() -> str:
     return f"=={sys.version_info.major}.{sys.version_info.minor}.*"
 
 
-def _host(
+def _host(  # noqa: PLR0913 - the fixture's folders, builder and patcher, then the warmer, mode and lock it varies
     tmp_path: Path,
     folder: Path,
     builder: EnvironmentBuilder,
     monkeypatch: pytest.MonkeyPatch,
     warmer: EnvironmentWarmer | None = None,
     *mode: str,
+    lock: str | None = None,
 ) -> ProviderHost:
     """The host of both kernel providers, each a ``uv`` provider whose lock pins ``synthpkg`` and, at the unpublished
     placeholder, ``benchhand-kernel``, at the manifest its installed distribution ships. ``mode`` is the fixture
-    kernel's, such as ``measured`` for whole build records, which the part cache stores."""
-    lock = _placeholder_lock(tmp_path)
+    kernel's, such as ``measured`` for whole build records, which the part cache stores. ``lock`` replaces that lock,
+    such as with one that pins the wheelhouse's ``benchhand-kernel`` wheel by its sha256."""
+    lock = _placeholder_lock(tmp_path) if lock is None else lock
     environment = (
         f'kind = "uv"\nrequires-python = "{_python()}"\ndependencies = ["synthpkg"]\n'
         f'[environment.lock]\npath = "{LOCK_PATH}"\nsha256 = "{sha(lock.encode())}"\n'
@@ -120,7 +124,7 @@ def _host(
         manifests[name] = write_manifest(
             tmp_path / "user" / name, name, hooks=HOOKS, command=command, environment=environment
         ).resolve()
-        (tmp_path / "user" / name / "locks").mkdir()
+        (tmp_path / "user" / name / "locks").mkdir(exist_ok=True)
         (tmp_path / "user" / name / LOCK_PATH).write_text(lock)
 
     def installed(entry: InstalledProvider) -> Path:
@@ -276,3 +280,98 @@ def test_a_part_built_under_a_placeholder_preflight_key_is_never_bound_to_it_nor
         lock = done.job.folder / "env" / "lock.txt"
         text = lock.read_text() if lock.exists() else ""
         assert not any(f"# environment-key: {key}\n" in text for key in placeholder.values())
+
+
+@pytest.mark.usefixtures("wheels")
+def test_after_the_start_warm_up_a_build_over_another_same_version_kernel_wheel_reuses_no_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds two environments with ``uv`` and runs two builds through the real host. PR-justified: PR
+    #1306 review (P0), design-v8.7 §9 Binding. The server's start warm-up (``warm_runnable``) gives a host with no
+    warmer one, so its preflight answers, from the lock as it ships: the placeholder pin of ``benchhand-kernel``
+    still in it. Two wheelhouses whose same-version kernel wheels differ then share that answer's key, and a part the
+    first built is credited to code the second never ran unless the placeholder answer keys nothing."""
+    uv = shutil.which("uv")
+    assert uv is not None, "the build tests need uv"
+    (tmp_path / "w").mkdir()
+    project: World = world(tmp_path / "w", lamp=True)
+    version = saved(project.save("the lamp")).version
+    builds: list[BuildDone] = []
+    for house in ("house-a", "house-b"):
+        _wheelhouse(tmp_path / house, body=f"WHEELHOUSE = {house!r}\n")
+        builder = EnvironmentBuilder(uv, tmp_path / "cache", wheelhouse=tmp_path / house)
+        host = _host(tmp_path, project.folder, builder, monkeypatch, None, "measured")
+        report = _report(tmp_path, project.folder)
+        try:
+            assert warm_runnable(host, report) is not None
+            assert host.wait_warm(120)
+            for name in KERNELS:  # the answer the build gets is the placeholder lock's
+                assert any(UNPUBLISHED_SHA256 in each.sha256 for each in host.preflight(name).distributions)
+            builds.append(_build(project, version, host, report, None))
+        finally:
+            host.close()
+            report.freeze()
+
+    first, second = builds
+    assert not first.failed, first.errors
+    assert not second.failed, second.errors
+    assert _receipt_parts(second)
+    assert all(each["source"] == "built" for each in _receipt_parts(second)), _receipt_parts(second)
+    unkeyed = {(each.code, each.subject) for each in second.findings}
+    assert {("kernel.reuse_unkeyed", name) for name in KERNELS} <= unkeyed, second.findings
+
+
+@pytest.mark.usefixtures("wheels")
+def test_after_the_start_warm_up_a_manifest_edited_in_place_refuses_a_cached_part_only_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds an environment with ``uv`` and runs three builds through two real hosts. PR-justified: PR
+    #1376 review (P0), spec 010 FR-066. The start warm-up (``warm_runnable``) gives a fresh host a warmer whose
+    preflight answers from the inputs read at the start. Once a provider manifest is edited in place, a build must
+    refuse with ``infra.provider.manifest_changed``, as a sent stage would; a part-only build whose parts all hit the
+    cache sends no stage, so unless the key is refused it credits the part as reused."""
+    uv = shutil.which("uv")
+    assert uv is not None, "the build tests need uv"
+    (tmp_path / "w").mkdir()
+    project: World = world(tmp_path / "w", lamp=True)
+    version = saved(project.save("the lamp")).version
+    digest = _wheelhouse(tmp_path / "house")
+    pinned = lock_for(tmp_path / "wheels", "1.0") + f"benchhand-kernel=={RC} --hash=sha256:{digest}\n"
+    builder = EnvironmentBuilder(uv, tmp_path / "cache", wheelhouse=tmp_path / "house")
+
+    def started() -> tuple[ProviderHost, ToolReport]:
+        """A fresh host, as a bound server's start makes it, once its start warm-up ended."""
+        host = _host(tmp_path, project.folder, builder, monkeypatch, None, "measured", lock=pinned)
+        report = _report(tmp_path, project.folder)
+        assert warm_runnable(host, report) is not None
+        assert host.wait_warm(120)
+        return host, report
+
+    host, report = started()
+    try:
+        seeded = _build(project, version, host, report, None)
+    finally:
+        host.close()
+        report.freeze()
+    assert not seeded.failed, seeded.errors
+
+    host, report = started()
+    try:
+        hit = _build(project, version, host, report, ("LMP-0001",))  # the cached part, before any edit
+        for name in KERNELS:
+            with (tmp_path / "user" / name / "benchhand-provider.toml").open(
+                "a", encoding="utf-8"
+            ) as manifest:
+                manifest.write("# edited in place\n")
+        edited = _build(project, version, host, report, ("LMP-0001",))
+    finally:
+        host.close()
+        report.freeze()
+
+    assert [each["source"] for each in _receipt_parts(hit)] == ["reused"], _receipt_parts(hit)
+    assert edited.failed
+    assert [row["state"] for row in edited.rows] == ["failed"], edited.rows
+    receipt = edited.job.folder / "receipt.json"
+    assert not receipt.exists() or all(each["source"] != "reused" for each in _receipt_parts(edited))
+    codes = {each.code for each in (*edited.errors, *edited.findings)}
+    assert "infra.provider.manifest_changed" in codes, codes
