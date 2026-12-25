@@ -41,15 +41,18 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_core.checks import outputs
 from benchhand_core.flow.advisory import read_facts
+from benchhand_core.jobs import JobService, JobSpec, JobStart, service_journal
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs import service_journal
 from benchhand_core.jobs.journal import JobJournal
 from benchhand_core.kernel import build_evidence, build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
+from benchhand_core.kernel.jobs import PARENT_KIND
 from benchhand_core.project.open import Opened, handle_site, open_project
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.lock import STORE_LOCK_FOLDER, STORE_LOCK_SUFFIX
+from benchhand_core.tools import build_facts
 from benchhand_core.tools.build_facts import build_reader
+from job_support import EMPTY_RESULT, python
 from kernel.test_build_job import FakeKernel
 from project.save_support import World, saved, world
 
@@ -512,6 +515,109 @@ def test_outputs_that_never_stood_together_give_no_credit(
         ["build.evidence_missing"],
     ), result
     assert guided == ("unknown", UNMET)
+
+
+def _swapped[T](
+    monkeypatch: pytest.MonkeyPatch, first: Path, document: Path, replacement: bytes | None
+) -> Callable[[Callable[[], T]], T]:
+    """Make the read of the receipt-listed output ``first`` replace ``document`` atomically with ``replacement``, or
+    remove it for None, once per call. Returns the runner of one call in that scene, which puts ``document`` back
+    as it was once the call returned."""
+    kept, staged = document.with_name(f"{document.name}-kept"), document.with_name(f"{document.name}-new")
+    armed: list[bool] = []
+    real = outputs._digest
+
+    def digest(fd: int, limit: int) -> tuple[str, int]:
+        if armed and os.fstat(fd).st_ino == first.stat().st_ino:
+            armed.clear()
+            if replacement is None:
+                document.unlink()
+            else:
+                staged.write_bytes(replacement)
+                os.replace(staged, document)
+        return real(fd, limit)
+
+    def run(call: Callable[[], T]) -> T:
+        os.link(document, kept)
+        armed.append(True)
+        try:
+            return call()
+        finally:
+            armed.clear()
+            os.replace(kept, document)
+
+    monkeypatch.setattr(outputs, "_digest", digest)
+    return run
+
+
+def _other_checks(folder: Path) -> bytes:
+    document = json.loads((folder / "checks.json").read_bytes())
+    _outputs_pass(document)
+    return json.dumps(document).encode()
+
+
+@pytest.mark.parametrize(
+    ("name", "replacement"),
+    [("receipt.json", None), ("checks.json", _other_checks)],
+    ids=["a receipt withdrawn", "a checks.json replaced"],
+)
+def test_a_receipt_or_checks_changed_while_the_outputs_are_read_give_no_credit(
+    server: Server, monkeypatch: pytest.MonkeyPatch, name: str, replacement: Callable[[Path], bytes] | None
+) -> None:
+    """Over 1 s: a build through a provider process; nightly. The receipt and the checks document are part of the
+    shared recheck with the outputs: one withdrawn, as a build's own rollback does, or replaced once it was read
+    and before the outputs are, gives no credit on jobs.result or a condition (bhn-0yt90, #1195 fix1 review P0 5)."""
+    _at(server, "parts", CREDITED)
+    job_id = _built(server)
+    assert _guided(server) == ("pass", [])
+    folder = server.job_dir(job_id)
+    first, _ = _two_outputs(server, job_id)
+    run = _swapped(monkeypatch, first, folder / name, None if replacement is None else replacement(folder))
+
+    result = run(lambda: server.call("jobs.result", {"job_id": job_id}))
+    guided = run(lambda: _guided(server))
+
+    assert (result["status"], [each["code"] for each in result.get("findings", [])]) == (
+        "error",
+        ["build.evidence_missing"],
+    ), result
+    assert guided == ("unknown", UNMET)
+    assert _guided(server) == ("pass", [])  # the files put back, the same build is credited again
+
+
+def test_a_build_another_service_admits_while_the_evidence_is_read_is_the_newest(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: a build through a provider process; nightly. Once the credited build's evidence holds, the attempt
+    is selected again: another service's build of the version, admitted meanwhile and still running, is the newest,
+    so the older build is no longer read (bhn-0yt90, #1195 fix1 review P0 6)."""
+    _at(server, "parts", CREDITED)
+    _built(server)
+    assert _guided(server) == ("pass", [])
+    other = JobService(server.folder, grace_seconds=0.2)
+    started: list[str] = []
+    real = build_facts.credited_checks
+
+    def credited(*args: Any) -> Any:
+        found = real(*args)
+        if not started:
+            start = JobStart(
+                tool="model.build",
+                arguments={"version": server.version},
+                spec=JobSpec(PARENT_KIND, python("import time; time.sleep(600)")),
+                finaliser=EMPTY_RESULT,
+            )
+            started.append(other.start(start).job_id)
+        return found
+
+    monkeypatch.setattr(build_facts, "credited_checks", credited)
+    try:
+        assert _guided(server) == ("unknown", UNMET)
+        assert len(started) == 1
+    finally:
+        for job_id in started:
+            other.cancel(job_id)
+        other.close()
 
 
 def test_a_kept_result_nested_past_the_decoder_s_limit_is_unknown_never_an_error(server: Server) -> None:

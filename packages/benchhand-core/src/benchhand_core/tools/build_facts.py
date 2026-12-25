@@ -26,7 +26,9 @@ an older attempt never stands in:
 - a newest attempt that failed, is queued or running, or was cancelled or interrupted;
 - a newest attempt another host ran, as a synced project or a changed host name shows one, which ``jobs.result``
   can't check either (spec 004 FR-016);
-- a kept result that is gone, can't be read or names another commit, and evidence that doesn't hold."""
+- a kept result that is gone, can't be read or names another commit, and evidence that doesn't hold;
+- a committed row that is no longer the one selected once its evidence held, as another service's start of the
+  version admitted meanwhile leaves."""
 
 from __future__ import annotations
 
@@ -63,6 +65,7 @@ _NOT_SUCCEEDED = "its newest model.build {job_id} is {status}"
 _UNKEPT = "its newest model.build {job_id} has no kept result to read ({why})"
 _ELSEWHERE_HOST = "its newest model.build {job_id} ran on another host, so it can't be checked from here"
 _OTHER_COMMIT = "its newest model.build {job_id} built another commit"
+_RESELECTED = "its model.build {job_id} is no longer its newest, as read once its evidence held"
 _CHECK_FIELDS = ("check", "subject", "status")
 
 
@@ -87,14 +90,12 @@ def open_jobs(jobs: JobServicePort) -> None:
 
 
 def _newest(service: JobService, folder: Path, version: str, commit: str) -> list[dict[str, Any]] | str:
-    """On the job thread: the checks of the newest attempt of ``version`` once credited, else why not."""
+    """On the job thread: the checks of the newest attempt of ``version`` once credited, else why not. Once its
+    evidence holds, the attempt is selected again, and a read is credit only when the same committed row is still
+    the one selected: an attempt admitted while the evidence was read is newer."""
     if Path(folder).resolve() != service.project_root:
         return _ELSEWHERE
-    try:
-        attempts = service.newest_attempts(PARENT_KIND, ("version", version), 1)
-    except JournalError as failed:
-        return _NO_JOURNAL.format(why=type(failed).__name__)
-    newest = _chosen(attempts)
+    newest = _selected(service, version)
     if isinstance(newest, str):
         return newest
     if newest.status is not JobStatus.succeeded:
@@ -111,7 +112,19 @@ def _newest(service: JobService, folder: Path, version: str, commit: str) -> lis
     found = credited_checks(folder, newest.job_id, kept)
     if isinstance(found, Finding):
         return found.message
+    again = _selected(service, version)
+    if again != newest:
+        return again if isinstance(again, str) else _RESELECTED.format(job_id=newest.job_id)
     return [{key: check.get(key) for key in _CHECK_FIELDS} for check in found]
+
+
+def _selected(service: JobService, version: str) -> JobJournalEntry | str:
+    """The committed row of the newest admitted attempt of ``version`` (:func:`_chosen`), else why not."""
+    try:
+        attempts = service.newest_attempts(PARENT_KIND, ("version", version), 1)
+    except JournalError as failed:
+        return _NO_JOURNAL.format(why=type(failed).__name__)
+    return _chosen(attempts)
 
 
 def _chosen(attempts: Attempts) -> JobJournalEntry | str:
