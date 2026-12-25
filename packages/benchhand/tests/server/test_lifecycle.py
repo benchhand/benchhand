@@ -77,6 +77,8 @@ class Clock:
         self.now = T
         self._reads = 0
         self._changed = threading.Condition()
+        self.idle: list[bool] = []
+        """What the shutdown of ``_clocked`` found each time it looked whether nothing it waits for is left, in order."""
 
     def __call__(self) -> float:
         with self._changed:
@@ -590,6 +592,11 @@ def _clocked(monkeypatch: pytest.MonkeyPatch, clock: Clock, cleanup: Cleanup) ->
             super().__init__(grace_s, [cleanup.gated(*step) for step in steps], **keywords, clock=clock)
             made.append(self)
 
+        def _idle(self) -> bool:
+            idle = super()._idle()
+            clock.idle.append(idle)
+            return idle
+
     monkeypatch.setattr(serve_module, "Lifecycle", Clocked)
     return made
 
@@ -690,6 +697,33 @@ def test_a_call_whose_reply_is_still_being_flushed_holds_the_shutdown_and_the_ex
 
     assert early == (False, 0)
     assert (reply["id"], reply["result"]["structuredContent"]["status"]) == (1, "ok")
+    assert served.exit.events == ["written", "flushed", "exit"]
+    assert served.exit.statuses == [0]
+
+
+def test_a_lone_tools_list_whose_reply_is_still_being_flushed_holds_the_shutdown_and_the_exit_follows_the_flush(
+    served: Served,
+) -> None:
+    """Bead bhn-zajv8, PR review r1 (P0): the shutdown waits for every request read, not only for calls. A
+    ``tools/list`` is answered and its flush holds; the client's input ends. The first look of the shutdown finds
+    that reply still due, and it neither cleans up nor exits until the flush ends; then the exit follows the reply."""
+    served.stdout.hold.set()
+    served.send({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+    assert served.stdout.holding.wait(WAIT_S), "the reply was never written"
+
+    served.stdin.close()
+    served.clock.looked()  # the second read comes from inside the grace's wait, after its first look
+    early = (served.exit.called.is_set(), served.cleanup.entered.qsize(), served.clock.idle[0])
+    served.stdout.release.set()
+    reply = served.reply()
+    assert served.exit.called.wait(WAIT_S)
+
+    assert early == (False, 0, False)
+    assert reply["id"] == 1
+    assert [tool["name"] for tool in reply["result"]["tools"]] == [
+        tool.name for tool in serve_module.listed_tools(served.edge)
+    ]
+    assert served.stdout.lines.empty()  # one reply, the one the flush held
     assert served.exit.events == ["written", "flushed", "exit"]
     assert served.exit.statuses == [0]
 

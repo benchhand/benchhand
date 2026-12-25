@@ -348,6 +348,42 @@ def test_end_of_input_ends_the_server_with_status_0(tmp_path: Path) -> None:
     assert client.end_input() == 0
 
 
+def test_every_request_written_before_end_of_input_is_answered_before_the_server_exits(
+    tmp_path: Path,
+) -> None:
+    """Bead bhn-zajv8: a scripted client that writes its requests and closes stdin at once gets every reply. The
+    server drains the requests it read, calls included, and flushes their replies before it exits on end of input,
+    where it had exited without them, or refused a call as shutting down."""
+    work = tmp_path / "work"
+    work.mkdir()
+    calls = 6
+    script = [
+        INITIALIZE,
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        *(
+            {"jsonrpc": "2.0", "id": 2 + number, "method": "tools/call", "params": {"name": "flow.guide"}}
+            for number in range(calls)
+        ),
+    ]
+    sink = io.StringIO()
+    stdin = io.BytesIO(b"".join(json.dumps(message).encode() + b"\n" for message in script))
+
+    status = serve(
+        build_edge(None, host(work, tmp_path), server=True), stdin=stdin, stdout=anyio.wrap_file(sink)
+    )
+
+    replies = [json.loads(line) for line in sink.getvalue().splitlines()]
+    by_id = {reply["id"]: reply for reply in replies}
+    assert status == 0
+    assert sorted(reply["id"] for reply in replies) == [0, 1, *range(2, 2 + calls)]  # each exactly once
+    assert by_id[0]["result"]["serverInfo"]["name"] == "benchhand"
+    assert by_id[1]["result"]["tools"]
+    for number in range(calls):
+        result = by_id[2 + number]["result"]
+        assert (result["structuredContent"]["status"], result["isError"]) == ("ok", False)
+
+
 def test_a_project_option_without_a_benchhand_toml_is_a_start_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -13,18 +13,20 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import queue
 import subprocess
 import sys
 import textwrap
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, BinaryIO
 
 import anyio
 import anyio.to_thread
+import benchhand.server.stdio as stdio_module
 import mcp_types as types
 import pytest
 from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server, prefix_id
@@ -324,8 +326,17 @@ async def transport(source: BinaryIO) -> tuple[list[bytes], list[dict[str, Any]]
     diagnostics = io.StringIO()
     sink = anyio.wrap_file(io.TextIOWrapper(out, encoding="utf-8", write_through=True))
     async with bounded_stdio_server(BOUND, stdin=source, stdout=sink, diagnostics=diagnostics) as (read, _):
-        slices = [kept(message).take_arguments() async for message in read]
+        slices = [taken(message) async for message in read]
     return slices, [json.loads(line) for line in out.getvalue().splitlines()], diagnostics
+
+
+def taken(message: SessionMessage | Exception) -> bytes:
+    """The request's arguments bytes. This consumer answers nothing, so it ends the request itself, as the end of
+    input waits for each request read to settle."""
+    request = kept(message)
+    arguments = request.take_arguments()
+    request.settle()
+    return arguments
 
 
 def kept(message: SessionMessage | Exception) -> KeptRequest:
@@ -349,6 +360,92 @@ def test_an_over_bound_line_is_discarded_without_being_kept_and_reading_resumes_
     assert slices == [b"[2]"]
     assert replies == []
     assert said(diagnostics) == TOO_LARGE_LINE
+
+
+class EndSignalled(io.BytesIO):
+    """Input whose read of its end sets ``ended``."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.ended = threading.Event()
+
+    def readline(self, size: int | None = -1, /) -> bytes:
+        line = super().readline(size)
+        if not line:
+            self.ended.set()
+        return line
+
+
+class ToldShutdown:
+    """The transport's ``shutdown``: records, when it is told of the end of input, whether the request it watches
+    still held its arguments then, that is, hadn't reached a handler; and each request settled."""
+
+    def __init__(self) -> None:
+        self.watched: KeptRequest | None = None
+        self.told: list[bool | None] = []
+        self.told_event = anyio.Event()
+        self.settled: list[str] = []
+
+    def end_of_input(self) -> None:
+        self.told.append(None if self.watched is None else self.watched.holds_arguments)
+        self.told_event.set()
+
+    def answering(self, method: str) -> Callable[[], None]:
+        return lambda: self.settled.append(method)
+
+
+def test_end_of_input_waits_for_each_request_read_to_reach_its_handler_and_settle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bead bhn-zajv8: the SDK cancels its handlers when the read stream ends, so the stream stays open past end of
+    input until the requests read are answered, and the end is told only once a call has reached its handler, so
+    shutdown never starts ahead of the call it would refuse. Each step waits on an event, never on time: the
+    dispatch wait has no bound here, and the stream's state is read once every task is blocked."""
+    monkeypatch.setattr(stdio_module, "DISPATCH_WAIT_S", math.inf)
+    shutdown = ToldShutdown()
+    source = EndSignalled(call(5, "a", b"[2]"))
+
+    async def run() -> tuple[list[bool | None], list[str]]:
+        received: list[str] = []
+        untold: list[bool | None] = []
+        open_while_unanswered: list[str] = []
+
+        async def receive_once(read: Any) -> None:
+            with pytest.raises(anyio.EndOfStream):
+                await read.receive()
+            received.append("end of stream")
+
+        sink = anyio.wrap_file(io.StringIO())
+        async with (
+            bounded_stdio_server(
+                BOUND, stdin=source, stdout=sink, diagnostics=io.StringIO(), shutdown=shutdown
+            ) as (
+                read,
+                _,
+            ),
+            anyio.create_task_group() as group,
+        ):
+            shutdown.watched = request = kept(await read.receive())
+            assert await anyio.to_thread.run_sync(source.ended.wait, WAIT_S), (
+                "input was never read to its end"
+            )
+            await anyio.wait_all_tasks_blocked()
+            untold += shutdown.told  # read to its end, but the call hasn't reached a handler
+            request.take_arguments()
+            await shutdown.told_event.wait()
+            group.start_soon(receive_once, read)
+            await anyio.wait_all_tasks_blocked()
+            open_while_unanswered += received  # told, the request not answered: the stream is still open
+            request.settle()
+        assert received == ["end of stream"]
+        return untold, open_while_unanswered
+
+    untold, open_while_unanswered = anyio.run(run)
+
+    assert untold == []  # read to its end, nothing told before the handler took the call
+    assert shutdown.told == [False]  # told once, the call taken
+    assert open_while_unanswered == []  # the stream stayed open until the call settled
+    assert shutdown.settled == ["tools/call"]  # and the shutdown saw it settle
 
 
 class HeldStderr:
