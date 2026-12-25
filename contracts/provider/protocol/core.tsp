@@ -22,6 +22,7 @@ union HookKind {
   "kernel",
   "cad-app",
   "solver",
+  "dynamics",
   "collision",
   "renderer",
   "viewer",

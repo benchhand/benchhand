@@ -23,3 +23,8 @@ export declare const validateProjectEdgeDistance: ValidateFunction;
 export declare const validateProjectInsertionPath: ValidateFunction;
 export declare const validateProjectCure: ValidateFunction;
 export declare const validateProjectRetainingSteps: ValidateFunction;
+export declare const validateProjectMotionCaseId: ValidateFunction;
+export declare const validateProjectMotionCase: ValidateFunction;
+export declare const validateProjectMotionPayload: ValidateFunction;
+export declare const validateProjectMotionJoint: ValidateFunction;
+export declare const validateProjectSourcedFigure: ValidateFunction;

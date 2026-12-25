@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 from . import shared_schema
+from ..common import quantity_schema
 from ..record import common_schema
 from ..record.common_schema import Criterion as Criterion_1
 
@@ -252,6 +253,54 @@ class ProjectRetainingSteps(
     """
 
 
+class ProjectMotionPayload(ContractModel):
+    """
+    A point mass on an occurrence. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    occurrence: Annotated[str, Field(min_length=1)]
+    """
+    The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent
+    """
+    mass: Annotated[
+        quantity_schema.Quantity | quantity_schema.Quantity4,
+        Field(examples=[{"value": 3, "units": "mm"}, {"lower": 20, "upper": 60, "units": "deg_C"}]),
+    ]
+    """
+    The mass: a single value, not an interval, above 0
+    """
+    at: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Where it sits, in the occurrence's frame, in project units
+    """
+
+
+class ProjectSourcedFigure(ContractModel):
+    """
+    A figure and where it comes from, such as a bench measurement or a datasheet. Both are required, and a blank source is none. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    value: Annotated[float, Field(ge=0.0)]
+    source: Annotated[
+        str,
+        Field(
+            min_length=1,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ]
+    """
+    Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \\s differently
+    """
+
+
 class ProjectJoint(ContractModel):
     """
     A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel
@@ -378,6 +427,29 @@ class ProjectCure(ContractModel):
         common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
         Field(discriminator="status"),
     ] = None
+
+
+class ProjectMotionJoint(ContractModel):
+    """
+    One joint's figures in a motion case. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    start: float | None = None
+    """
+    The pose the joint starts at: degrees for a revolute joint, project units for a prismatic one. Omitted, its nominal
+    """
+    friction_nm: ProjectSourcedFigure | None = None
+    """
+    The joint's friction: a torque in N m for a revolute joint, a force in N for a prismatic one
+    """
+    damping: ProjectSourcedFigure | None = None
+    """
+    The joint's viscous damping: N m s/rad for a revolute joint, N s/m for a prismatic one. Omitted, none, which only lets a held joint drift further
+    """
 
 
 class ProjectOperation(ContractModel):
@@ -513,6 +585,49 @@ class ProjectOperation(ContractModel):
     """
 
 
+class ProjectMotionCase(ContractModel):
+    """
+    One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for the duration, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A motion case's id: lower case, digits, _ and -, starting with a letter, at most 64 characters, as the dynamics/hold request carries it
+    """
+    held: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]],
+        Field(max_length=64, min_length=1),
+    ]
+    """
+    The joints whose drift the case measures, each a revolute or prismatic joint of the assembly
+    """
+    gravity_m_s2: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Gravity [x, y, z] in m/s^2, in the frame of the top assembly
+    """
+    duration: Annotated[
+        quantity_schema.Quantity | quantity_schema.Quantity4,
+        Field(examples=[{"value": 3, "units": "mm"}, {"lower": 20, "upper": 60, "units": "deg_C"}]),
+    ]
+    """
+    How long the case runs: a single value, not an interval, above 0 and at most 3600 s, an hour, in s, min or h
+    """
+    payload: Annotated[list[ProjectMotionPayload] | None, Field(max_length=64)] = None
+    """
+    The masses the case adds to the scene, such as a load the head carries
+    """
+    joint: (
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectMotionJoint] | None
+    ) = None
+    """
+    The case's figures for each joint, by joint id
+    """
+
+
 class AssemblyFile(ContractModel):
     """
     Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2)
@@ -550,4 +665,8 @@ class AssemblyFile(ContractModel):
     operation: list[ProjectOperation] | None = None
     """
     The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it
+    """
+    motion_case: Annotated[list[ProjectMotionCase] | None, Field(max_length=64)] = None
+    """
+    The motion cases, each a dynamics run whose held joints must keep their pose under gravity (design-v8.8 M6.9). They live in one assembly file: two files that both hold motion_case collide
     """

@@ -25,6 +25,7 @@ export type Method =
   | "solver/solve"
   | "solver/mesh"
   | "solver/density"
+  | "dynamics/hold"
   | "collision/check"
   | "collision/sweep"
   | "renderer/render"
@@ -40,7 +41,17 @@ export type Method =
   | "cli/run";
 export type ProtocolVersion = number;
 export type HookKind =
-  "kernel" | "cad-app" | "solver" | "collision" | "renderer" | "viewer" | "process-check" | "store" | "policy" | "cli";
+  | "kernel"
+  | "cad-app"
+  | "solver"
+  | "dynamics"
+  | "collision"
+  | "renderer"
+  | "viewer"
+  | "process-check"
+  | "store"
+  | "policy"
+  | "cli";
 export type HookId = string;
 export type FeatureName = string;
 /**
@@ -4755,6 +4766,104 @@ export interface SolverSolveOutput {
    */
   nodesOutsideZone: number;
 }
+/**
+ * What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record,
+ * as the host reads it from the version's snapshot. The scene starts with each joint at its `start`, and every
+ * joint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the provider measures how
+ * far each held joint drifts from its start. The provider reads no project file. The host sends a case only when
+ * every held joint has a friction figure, and it checks `input` against this definition before it sends it
+ */
+export interface DynamicsHoldInput {
+  /**
+   * A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+   */
+  case: string;
+  /**
+   * Every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent
+   *
+   * @minItems 1
+   * @maxItems 5000
+   */
+  joints: [DynamicsJoint, ...DynamicsJoint[]];
+  /**
+   * Gravity [x, y, z] in m/s^2, in the frame of the top assembly
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  gravity_m_s2: [number, number, number];
+  duration_s: number;
+  /**
+   * @maxItems 64
+   */
+  payloads: DynamicsPayload[];
+}
+/**
+ * One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint has `friction_nm`: the schema refuses one without it
+ */
+export interface DynamicsJoint {
+  joint: KernelSlug;
+  type: KernelSweepJointType;
+  parent: KernelInstancePath;
+  child: KernelInstancePath;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  axis: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  origin: [number, number, number];
+  nominal: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  range: [number, number];
+  start: number;
+  held: boolean;
+  /**
+   * A torque in N m for a revolute joint, a force in N for a prismatic one
+   */
+  friction_nm?: number;
+  /**
+   * N m s/rad for a revolute joint, N s/m for a prismatic one
+   */
+  damping?: number;
+}
+/**
+ * A point mass in grams, at `at` in the frame of the occurrence `occurrence`, in mm
+ */
+export interface DynamicsPayload {
+  occurrence: KernelInstancePath;
+  mass_g: number;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  at: [number, number, number];
+}
+/**
+ * What a `dynamics/hold` result carries in `output`: the case it ran and one drift for each held joint, in the request's joint order. A drift is a measurement and never a verdict: the host judges it against the requirement's limit
+ */
+export interface DynamicsHoldOutput {
+  case: KernelSlug;
+  /**
+   * @minItems 1
+   * @maxItems 64
+   */
+  drift: [DynamicsDrift, ...DynamicsDrift[]];
+}
+/**
+ * How far a held joint moved from its start over the case: the largest distance from `start` it reached, in degrees for a revolute joint and mm for a prismatic one
+ */
+export interface DynamicsDrift {
+  joint: KernelSlug;
+  unit: KernelSweepUnit;
+  value: number;
+}
 export interface CliRunInput {
   command: CliCommandName;
   /**
@@ -4789,6 +4898,8 @@ export type SolverMeshParams = HookParamsBase;
 export type SolverMeshResult = HookResultBase;
 export type SolverDensityParams = HookParamsBase;
 export type SolverDensityResult = HookResultBase;
+export type DynamicsHoldParams = HookParamsBase;
+export type DynamicsHoldResult = HookResultBase;
 export type CollisionCheckParams = HookParamsBase;
 export type CollisionCheckResult = HookResultBase;
 export type CollisionSweepParams = HookParamsBase;

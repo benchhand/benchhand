@@ -541,3 +541,140 @@ def test_a_travel_bound_to_no_interference_is_a_check_mismatch(tmp_path: Path) -
     result = save_checks(root)["references"]
     assert (result.status.value, result.reason) == ("fail", "requirement.check_mismatch")
     assert findings(result) == [("fail", "requirement.check_mismatch", "REQ-101")]
+
+
+# --- motion cases (design-v8.8 M6.9a; O29 (c)) -----------------------------------------------------------------
+
+
+HOLD = Path(__file__).resolve().parents[5] / "tests" / "fixtures" / "hinge-hold"
+FRICTION = 'friction_nm = { value = 0.2, source = "torque gauge on the printed hinge" }'
+
+
+def hinge_hold(tmp_path: Path) -> Path:
+    root = tmp_path / "hinge-hold"
+    shutil.copytree(HOLD, root)
+    return root
+
+
+def test_hinge_hold_passes_all_three_checks_with_its_drift_requirement_bound_to_motion_hold(
+    tmp_path: Path,
+) -> None:
+    results = save_checks(hinge_hold(tmp_path))
+
+    assert {name: (each.status.value, each.reason) for name, each in results.items()} == {
+        "schema": ("pass", None),
+        "references": ("pass", None),
+        "assembly_lint": ("pass", None),
+    }
+
+
+@pytest.mark.parametrize(
+    ("figure", "pointer"),
+    [
+        ("friction_nm = { value = 0.2 }", "/motion_case/0/joint/j-001/friction_nm"),
+        ('friction_nm = { value = 0.2, source = " " }', "/motion_case/0/joint/j-001/friction_nm/source"),
+    ],
+    ids=["omitted", "blank"],
+)
+def test_a_friction_figure_without_its_source_is_schema_fail_at_the_figure(
+    tmp_path: Path, figure: str, pointer: str
+) -> None:
+    root = hinge_hold(tmp_path)
+    edit(root, "assembly.toml", FRICTION, figure)
+
+    result = save_checks(root)["schema"]
+
+    assert (result.status.value, result.reason) == ("fail", "record.schema")
+    assert result.report is not None
+    assert [(each["path"], each["pointer"]) for each in result.report["findings"]] == [
+        ("assembly.toml", pointer)
+    ]
+
+
+DURATION = 'duration = { value = 1, units = "s" }'
+PAYLOAD_MASS = 'mass = { value = 50, units = "g" }'
+DURATION_VALUE = "/motion_case/0/duration/value"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "pointers"),
+    [
+        (DURATION, 'duration = { value = 60, units = "min" }', None),
+        (DURATION, 'duration = { value = 61, units = "min" }', {DURATION_VALUE}),
+        (DURATION, 'duration = { value = 3600.5, units = "s" }', {DURATION_VALUE}),
+        (DURATION, 'duration = { value = 0, units = "s" }', {DURATION_VALUE}),
+        (DURATION, 'duration = { lower = 1, upper = 2, units = "s" }', {"/motion_case/0/duration"}),
+        (
+            DURATION,
+            'duration = { value = 1, units = "mm" }',
+            {"/motion_case/0/duration", "/motion_case/0/duration/units"},
+        ),
+        (PAYLOAD_MASS, 'mass = { value = 0.05, units = "kg" }', None),
+        (PAYLOAD_MASS, 'mass = { value = 0, units = "g" }', {"/motion_case/0/payload/0/mass/value"}),
+        (PAYLOAD_MASS, 'mass = { value = 50, units = "N" }', {"/motion_case/0/payload/0/mass"}),
+        (PAYLOAD_MASS, 'mass = { lower = 40, upper = 60, units = "g" }', {"/motion_case/0/payload/0/mass"}),
+    ],
+    ids=[
+        "an-hour-in-min",
+        "past-an-hour",
+        "past-3600-s",
+        "zero-duration",
+        "duration-interval",
+        "duration-in-mm",
+        "mass-in-kg",
+        "zero-mass",
+        "mass-in-newtons",
+        "mass-interval",
+    ],
+)
+def test_a_motion_case_s_duration_and_payload_mass_are_single_bounded_quantities_of_their_dimension(
+    tmp_path: Path, old: str, new: str, pointers: set[str] | None
+) -> None:
+    """Spec 005, FR-053 and FR-058: the duration is a time above 0 and at most 3600 s in any of s, min and h, and
+    a mass is a mass above 0; neither is an interval, and a unit of another dimension is refused."""
+    root = hinge_hold(tmp_path)
+    edit(root, "assembly.toml", old, new)
+
+    result = save_checks(root)["schema"]
+
+    assert result.status.value == ("pass" if pointers is None else "fail")
+    if pointers is not None:
+        assert result.report is not None
+        assert {each["pointer"] for each in result.report["findings"]} == pointers
+
+
+@pytest.mark.parametrize(("length", "status"), [(64, "pass"), (65, "fail")])
+def test_a_motion_case_id_is_at_most_the_64_characters_the_dynamics_request_carries(
+    tmp_path: Path, length: int, status: str
+) -> None:
+    root = hinge_hold(tmp_path)
+    edit(root, "assembly.toml", 'id = "hold-open"', f'id = "{"h" * length}"')
+
+    result = save_checks(root)["schema"]
+
+    assert result.status.value == status
+    if status == "fail":
+        assert result.report is not None
+        assert [each["pointer"] for each in result.report["findings"]] == ["/motion_case/0/id"]
+
+
+def test_a_drift_bound_to_no_interference_is_a_check_mismatch(tmp_path: Path) -> None:
+    root = hinge_hold(tmp_path)
+    edit(
+        root,
+        REQUIREMENTS,
+        '{ check = "motion.hold", subject = "hold-open/j-001" }',
+        '{ check = "no_interference", subject = "fixed+moving" }',
+    )
+
+    result = save_checks(root)["references"]
+
+    assert (result.status.value, result.reason) == ("fail", "requirement.check_mismatch")
+    assert findings(result) == [("fail", "requirement.check_mismatch", "REQ-001")]
+
+
+def test_a_drift_limit_in_millimetres_on_a_held_revolute_joint_is_a_unit_mismatch(tmp_path: Path) -> None:
+    root = hinge_hold(tmp_path)
+    edit(root, REQUIREMENTS, 'unit = "deg"', 'unit = "mm"')
+
+    assert findings(save_checks(root)["references"]) == [("fail", "requirement.unit_mismatch", "REQ-001")]

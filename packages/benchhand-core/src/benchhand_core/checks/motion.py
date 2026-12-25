@@ -1,0 +1,379 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``motion.hold`` check: how far each held joint of a motion case drifts (design-v8.8 M6.9a; O29 (c); bead
+bhn-bn3w.9.24).
+
+A ``[[motion_case]]`` of ``assembly.toml`` holds some joints at a start pose under gravity and the payloads for its
+``duration``. A ``dynamics`` provider runs it (``dynamics/hold``) and returns one drift for each held joint, in
+degrees for a revolute joint and mm for a prismatic one. Each held joint is one subject, ``<case>/<joint>``
+(:func:`benchhand_core.checks.expected.hold_subject`), and :func:`hold_results` gives one :class:`CheckResult` for it:
+
+- with a drift, ``measured`` carries it as the quantity ``drift``, and the status judges it against the limit of
+  every requirement whose ``quantity`` is ``drift`` and whose ``verified_by`` names the subject: ``pass`` when it lies
+  within each, ``fail`` when it lies outside any, and ``unknown`` with ``limit.missing`` when no requirement gives a
+  limit, or one gives a limit whose unit can't bound the joint's drift;
+- a held joint with no ``friction_nm`` has no figure to hold it: every held joint of its case is ``unknown`` with
+  ``motion.friction_missing``, and the case is never sent, since a frictionless joint moves the others too;
+- a case that names a joint the record doesn't hold, holds a fixed joint, starts a joint outside its range (the
+  case's ``start`` where it gives one, the joint's ``nominal`` where it doesn't, the same start the request sends), or
+  puts a payload on an instance path no part of the built scene has, or has a duration or a payload mass that is no
+  single value of a time or a mass, is ``unknown`` with ``motion.case_invalid``, and is never sent either;
+- a case the provider didn't answer with a usable output is ``unknown`` with ``motion.not_run``, and a reply that
+  contradicts the request (another case, a joint left out or added, a unit that isn't the joint's, a drift that is no
+  finite number) is ``unknown`` with ``motion.reply_inconsistent``. Nothing is credited from either.
+
+A drift is simulated motion and never clearance evidence: no collision check reads this module. :func:`hold_input`
+builds the request, with the record's quantities in the wire's seconds and grams, and :func:`hold_of` reads the hook's
+reply; the build's dispatch of a case is M6.9b's."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Any, Final
+
+from benchhand_contracts import violations
+from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4, Units
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultMeasured,
+    CheckResultMilestone,
+    CheckResultStatus,
+)
+from benchhand_contracts.models.project.assembly_schema import (
+    ProjectJoint,
+    ProjectJointType,
+    ProjectMotionCase,
+    ProjectMotionJoint,
+    ProjectMotionPayload,
+)
+from benchhand_contracts.models.project.requirements_schema import (
+    ProjectRequirementLimit1,
+    ProjectRequirementLimit2,
+    RequirementsFile,
+)
+from benchhand_contracts.models.provider.protocol_schema import DynamicsDrift, DynamicsHoldOutput
+from benchhand_contracts.quantity import UnitEntry, unit_entry
+
+from benchhand_core.checks.expected import hold_subject
+from benchhand_core.checks.mass import LIMIT_MISSING
+from benchhand_core.kernel.scene import Instance
+from benchhand_core.providers import ProviderFailure
+from benchhand_core.providers.calls import HookOutcome, failed
+
+__all__ = [
+    "CASE_INVALID",
+    "CHECK",
+    "FRICTION_MISSING",
+    "HOLD_HOOK",
+    "NOT_RUN",
+    "QUANTITY",
+    "REPLY_INCONSISTENT",
+    "Blocked",
+    "DynamicsHold",
+    "hold_input",
+    "hold_of",
+    "hold_results",
+    "unsendable",
+]
+
+CHECK: Final = "motion.hold"
+QUANTITY: Final = "drift"
+HOLD_HOOK: Final = "dynamics/hold"
+FRICTION_MISSING: Final = "motion.friction_missing"
+CASE_INVALID: Final = "motion.case_invalid"
+NOT_RUN: Final = "motion.not_run"
+REPLY_INCONSISTENT: Final = "motion.reply_inconsistent"
+
+_UNITS: Final = {ProjectJointType.revolute: Units.deg, ProjectJointType.prismatic: Units.mm}
+_OUTPUT: Final = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldOutput"
+_MESSAGE_CAP: Final = 4000
+_SECONDS: Final = "s"
+_GRAMS: Final = "g"
+
+Limit = ProjectRequirementLimit1 | ProjectRequirementLimit2
+
+
+@dataclass(frozen=True)
+class DynamicsHold:
+    """What a ``dynamics/hold`` call came to: the ``provider`` asked, and the validated ``output``, or ``why`` the
+    call gave none."""
+
+    provider: str
+    output: DynamicsHoldOutput | None = None
+    why: str | None = None
+
+
+@dataclass(frozen=True)
+class Blocked:
+    """Why a motion case isn't sent: its ``code`` and ``message``."""
+
+    code: str
+    message: str
+
+
+def unsendable(
+    case: ProjectMotionCase, joints: Mapping[str, ProjectJoint], instances: Sequence[Instance]
+) -> Blocked | None:
+    """What keeps ``case`` from being sent, judged against the record's ``joints`` and the built scene's
+    ``instances``, else None:
+    ``motion.case_invalid`` before ``motion.friction_missing``, since a joint that isn't there has no friction to
+    miss."""
+    invalid = [*_joint_problems(case, joints), *_quantity_problems(case), *_payload_problems(case, instances)]
+    if invalid:
+        return Blocked(CASE_INVALID, f"motion case {case.id} can't be run: {'; '.join(invalid)}")
+    figures = case.joint or {}
+    bare = [
+        joint for joint in case.held if (figures.get(joint) is None or figures[joint].friction_nm is None)
+    ]
+    if bare:
+        message = (
+            f"motion case {case.id} declares no friction_nm for {', '.join(bare)}, so nothing holds the joint"
+        )
+        return Blocked(FRICTION_MISSING, message)
+    return None
+
+
+def _joint_problems(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> Iterable[str]:
+    figures = case.joint or {}
+    for held in case.held:
+        joint = joints.get(held)
+        if joint is None:
+            yield f"it holds {held}, which is no joint of the assembly"
+        elif joint.type is ProjectJointType.fixed:
+            yield f"it holds {held}, a fixed joint, which has no pose to drift from"
+    for name in figures:
+        if name not in joints and name not in case.held:
+            yield f"it gives figures for {name}, which is no joint of the assembly"
+    yield from _start_problems(figures, joints)
+
+
+def _start_problems(
+    figures: Mapping[str, ProjectMotionJoint], joints: Mapping[str, ProjectJoint]
+) -> Iterable[str]:
+    """Each joint the request would start outside its range, by the start :func:`_start` gives it."""
+    for name, joint in joints.items():
+        own = figures.get(name)
+        start = _start(own, joint)
+        if not min(joint.range) <= start <= max(joint.range):
+            how = "at" if own is not None and own.start is not None else "at its nominal"
+            yield f"it starts {name} {how} {start:g}, outside its range {joint.range}"
+
+
+def _payload_problems(case: ProjectMotionCase, instances: Sequence[Instance]) -> Iterable[str]:
+    """A payload on an instance path that no part of the built scene has: the load would act on nothing."""
+    paths = {each.path for each in instances}
+    for missing in dict.fromkeys(p.occurrence for p in case.payload or [] if p.occurrence not in paths):
+        yield f"it puts a payload on {missing}, which is no part occurrence of the scene"
+
+
+def _quantity_problems(case: ProjectMotionCase) -> Iterable[str]:
+    """A duration that is no single time, or a payload mass that is no single mass: the request can't carry it."""
+    if _in(case.duration, _SECONDS) is None:
+        yield f"its duration {_shown(case.duration)} is no single value of a time"
+    for payload in case.payload or []:
+        if _in(payload.mass, _GRAMS) is None:
+            yield f"its payload on {payload.occurrence} has the mass {_shown(payload.mass)}, no single value of a mass"
+
+
+def _in(figure: Quantity | Quantity4, unit: str) -> float | None:
+    """``figure``'s value in ``unit``, such as a duration in ``s``; None when it is an interval, its unit has another
+    dimension than ``unit``'s, or the value is no finite number."""
+    have, want = unit_entry(figure.units.value), unit_entry(unit)
+    if figure.value is None or have is None or want is None or have.dimension != want.dimension:
+        return None
+    value = figure.value * have.factor / want.factor
+    return value if math.isfinite(value) else None
+
+
+def _shown(figure: Quantity | Quantity4) -> str:
+    if figure.value is not None:
+        return f"{figure.value:g} {figure.units.value}"
+    return f"{figure.lower:g} to {figure.upper:g} {figure.units.value}"
+
+
+def _start(own: ProjectMotionJoint | None, joint: ProjectJoint) -> float:
+    """The pose the case starts ``joint`` at: the case's own ``start`` where it gives one, else the joint's
+    nominal. :func:`unsendable` judges this start, and :func:`hold_input` sends it."""
+    return own.start if own is not None and own.start is not None else joint.nominal
+
+
+def hold_input(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> dict[str, Any]:
+    """The ``dynamics/hold`` request, as JSON, for ``case`` over the record's ``joints``: every joint, a fixed one
+    too, at its start pose, the case's start where it gives one and the joint's nominal where it doesn't. Only a
+    case :func:`unsendable` passes is sent; the caller validates the request against the contract. The record's
+    duration goes as seconds and each payload's mass as grams, the wire's ``duration_s`` and ``mass_g``."""
+    figures = case.joint or {}
+    rows = []
+    for name, joint in joints.items():
+        own = figures.get(name)
+        row: dict[str, Any] = {
+            "joint": name,
+            **joint.model_dump(
+                mode="json", include={"type", "parent", "child", "axis", "origin", "nominal", "range"}
+            ),
+            "start": _start(own, joint),
+            "held": name in case.held,
+        }
+        if own is not None and own.friction_nm is not None:
+            row["friction_nm"] = own.friction_nm.value
+        if own is not None and own.damping is not None:
+            row["damping"] = own.damping.value
+        rows.append(row)
+    return {
+        "case": case.id,
+        "joints": rows,
+        "gravity_m_s2": list(case.gravity_m_s2),
+        "duration_s": _in(case.duration, _SECONDS),
+        "payloads": [_payload(payload) for payload in case.payload or []],
+    }
+
+
+def _payload(payload: ProjectMotionPayload) -> dict[str, Any]:
+    return {"occurrence": payload.occurrence, "mass_g": _in(payload.mass, _GRAMS), "at": list(payload.at)}
+
+
+def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:
+    """The hold's output from the hook's ``outcome`` on the provider ``name``: the raw output is judged by the
+    generated JSON Schema before the model reads it, and an output whose coverage isn't ``pass`` is no output."""
+    hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
+    if hooked.failure is not None:
+        return DynamicsHold(name, why=f"{name} failed: {hooked.failure.message}")
+    if hooked.coverage != "pass":
+        return DynamicsHold(name, why=f"{name} gave {hooked.coverage}: {hooked.reason or 'no reason'}")
+    raw = (hooked.result or {}).get("output")
+    found = violations(_OUTPUT, raw) if raw is not None else None
+    if raw is None or found:
+        where = f" at {found[0].pointer or '/'}" if found else ""
+        return DynamicsHold(
+            name, why=f"the {HOLD_HOOK} reply of {name} has no output its contract accepts{where}"
+        )
+    return DynamicsHold(name, DynamicsHoldOutput.model_validate(raw))
+
+
+def hold_results(
+    case: ProjectMotionCase,
+    joints: Mapping[str, ProjectJoint],
+    instances: Sequence[Instance],
+    requirements: RequirementsFile | None,
+    hold: DynamicsHold | None,
+) -> list[CheckResult]:
+    """One ``motion.hold`` result for each held joint of ``case``, over the record's ``joints`` and the built scene's
+    ``instances``, from ``hold``, the reply of the call that ran it, None when none was made."""
+    blocked = unsendable(case, joints, instances)
+    if blocked is not None:
+        return _unknown_all(case, blocked.code, blocked.message)
+    if hold is None or hold.output is None:
+        why = "no dynamics provider was asked" if hold is None else hold.why or "it gave no output"
+        return _unknown_all(case, NOT_RUN, f"motion case {case.id} wasn't run: {why}")
+    problem = _contradiction(case, joints, hold.output)
+    if problem is not None:
+        message = f"the {HOLD_HOOK} reply of {hold.provider} contradicts the request: {problem}, so nothing is credited"
+        return _unknown_all(case, REPLY_INCONSISTENT, message)
+    drifts = {drift.joint: drift for drift in hold.output.drift}
+    return [
+        _judged(case.id, drifts[held], _limits(requirements, hold_subject(case.id, held)))
+        for held in case.held
+    ]
+
+
+def _unknown_all(case: ProjectMotionCase, code: str, message: str) -> list[CheckResult]:
+    """``unknown`` with ``code`` for every held joint of ``case``."""
+    return [
+        _result(hold_subject(case.id, held), CheckResultStatus.unknown, code, message) for held in case.held
+    ]
+
+
+def _contradiction(
+    case: ProjectMotionCase, joints: Mapping[str, ProjectJoint], output: DynamicsHoldOutput
+) -> str | None:
+    if output.case != case.id:
+        return f"it answers the case {output.case}, not {case.id}"
+    named = [drift.joint for drift in output.drift]
+    if sorted(named) != sorted(case.held):
+        return f"it gives drift for {', '.join(named)}, and the case holds {', '.join(case.held)}"
+    for drift in output.drift:
+        if not math.isfinite(drift.value):
+            return f"it gives {drift.joint}'s drift as {drift.value}, which is no finite number"
+        unit = _UNITS[joints[drift.joint].type]
+        if drift.unit.value != unit.value:
+            return (
+                f"it gives {drift.joint}'s drift in {drift.unit.value}, and the joint's unit is {unit.value}"
+            )
+    return None
+
+
+def _limits(requirements: RequirementsFile | None, subject: str) -> list[tuple[str, Limit | None]]:
+    """Each requirement of ``drift`` that ``motion.hold`` on ``subject`` verifies, by id, with its limit, None for
+    one with no limit."""
+    found: list[tuple[str, Limit | None]] = []
+    for req_id, requirement in (requirements.root if requirements is not None else {}).items():
+        pairs = requirement.verified_by or []
+        if requirement.quantity == QUANTITY and any(p.check == CHECK and p.subject == subject for p in pairs):
+            found.append((req_id, requirement.limit))
+    return found
+
+
+def _judged(case: str, drift: DynamicsDrift, limits: Sequence[tuple[str, Limit | None]]) -> CheckResult:
+    shown = f"{drift.joint} drifts {drift.value:g} {drift.unit.value} over motion case {case}"
+    measured = CheckResultMeasured(quantity=QUANTITY, value=drift.value, unit=Units(drift.unit.value))
+    verdicts = [(req_id, _within(drift, limit)) for req_id, limit in limits]
+    beyond = [req_id for req_id, verdict in verdicts if verdict is False]
+    unjudged = [req_id for req_id, verdict in verdicts if verdict is None]
+    subject = hold_subject(case, drift.joint)
+    if beyond:
+        message = f"{shown}, outside the limit of {', '.join(beyond)}"
+        return _result(subject, CheckResultStatus.fail, None, message, measured)
+    if unjudged or not verdicts:
+        note = (
+            f"and {', '.join(unjudged)} gives no limit that can bound it"
+            if unjudged
+            else "and no requirement of drift gives a limit to judge it by"
+        )
+        return _result(subject, CheckResultStatus.unknown, LIMIT_MISSING, f"{shown}, {note}", measured)
+    message = f"{shown}, within the limit of {', '.join(req for req, _ in verdicts)}"
+    return _result(subject, CheckResultStatus.pass_, None, message, measured)
+
+
+def _within(drift: DynamicsDrift, limit: Limit | None) -> bool | None:
+    """Whether ``drift`` lies within ``limit``, compared in the canonical unit of its dimension; None when there is
+    no limit, its unit has another dimension than the drift's, or a bound is no finite number. The conversion is
+    exact, so no factor rounds a nonzero bound to zero or moves a value across it."""
+    if limit is None:
+        return None
+    have, bound = unit_entry(drift.unit.value), unit_entry(limit.unit.value)
+    if have is None or bound is None or bound.dimension != have.dimension:
+        return None
+    edges = (limit.min, limit.max)
+    if any(edge is not None and not math.isfinite(edge) for edge in edges):
+        return None
+    value = _canonical(drift.value, have)
+    low, high = (_canonical(edge, bound) if edge is not None else None for edge in edges)
+    return (low is None or value >= low) and (high is None or value <= high)
+
+
+def _canonical(value: float, entry: UnitEntry) -> Fraction:
+    """``value`` in its dimension's canonical unit, as an exact fraction of the floats it is made of."""
+    return Fraction(value) * Fraction(entry.factor) + Fraction(entry.offset)
+
+
+def _result(
+    subject: str,
+    status: CheckResultStatus,
+    code: str | None,
+    message: str,
+    measured: CheckResultMeasured | None = None,
+) -> CheckResult:
+    return CheckResult(
+        milestone=CheckResultMilestone.build,
+        check=CHECK,
+        subject=subject,
+        status=status,
+        reason=code,
+        message=message[:_MESSAGE_CAP],
+        measured=measured,
+    )
