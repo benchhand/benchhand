@@ -1,0 +1,6 @@
+[REQ-001]
+text = "The plate holds 400 N in tension with a safety factor of at least 2."
+priority = "must"
+quantity = "safety_factor"
+limit = { min = 2, unit = "dimensionless" }
+verified_by = [{ check = "fea.strength", subject = "KRS-0001/pull" }]

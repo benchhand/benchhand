@@ -361,3 +361,34 @@ def test_the_lamp_head_builds_with_every_feature_witnessed_on_one_face_of_its_wr
     assert features["rim_round"]["kind"] == "round"
     faces = resolved(out, "LMP-0004", features)
     assert {len(face) for patches in faces.values() for face in patches} == {1}
+
+
+@pytest.mark.skipif(SUITE != "cadquery", reason="the Kirsch plate is a CadQuery model")
+def test_the_kirsch_plate_s_features_are_the_solver_fixture_s_and_resolve_to_its_two_end_faces(
+    tmp_path: Path,
+) -> None:
+    """fea-kirsch's KRS-0001 at its part.toml's parameters (M3.18): the features file it writes is the one the solver
+    provider's fixture holds (``providers/solver-calculix/tests/fixtures/fea-kirsch``), and its held and its pulled end
+    each have a witness on one face of the written STEP, two faces apart."""
+    folder = FIXTURES / "fea-kirsch" / "parts" / "KRS-0001"
+    record = tomllib.loads((folder / "part.toml").read_text(encoding="utf-8"))
+    solver = FIXTURES.parents[1] / "providers" / "solver-calculix" / "tests" / "fixtures" / "fea-kirsch"
+
+    out, built = run(
+        tmp_path,
+        (folder / "model.py").read_text(encoding="utf-8"),
+        pn="KRS-0001",
+        parameters=record["parameters"],
+    )
+
+    assert built.parts[0]["status"] == "pass", built.parts[0]
+    written = json.loads((out / "parts/KRS-0001/features.json").read_text(encoding="utf-8"))
+    assert written == json.loads((solver / "features.json").read_text(encoding="utf-8"))
+    [case] = record["load_case"]
+    assert [*case["fixed"], *(force["feature"] for force in case["forces"])] == ["fixed_end", "load_end"]
+    faces = resolved(out, "KRS-0001", written["parts"]["KRS-0001"]["features"])
+    assert {name: [len(face) for face in patches] for name, patches in faces.items()} == {
+        "fixed_end": [1],
+        "load_end": [1],
+    }
+    assert faces["fixed_end"] != faces["load_end"]

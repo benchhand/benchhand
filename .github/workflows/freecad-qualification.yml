@@ -30,8 +30,13 @@ name: freecad-qualification
 #   in the provider's own uv project, with its own JUnit report; M3.15), and solver/solve with that ccx against the
 #   analytic cases (providers/solver-calculix/tests/test_solve_ccx.py, in the same report; M3.16);
 # - runs the core's build job with its static analysis on that provider, with the bundle's gmsh and ccx first on PATH:
-#   the fea-beam's and the fea-ear's convergence studies and a ccx that exits 1
+#   the fea-beam's, the fea-ear's and the fea-kirsch's convergence studies and a ccx that exits 1
 #   (packages/benchhand-core/tests/kernel/test_build_fea_ccx.py, with its own JUnit report; M3.17);
+# - builds lamp-fdm-fea, the lamp with a load case on its base plate, through an installed candidate's model.build on
+#   that bundle's gmsh and ccx, and checks that each FEA result is evidence of its outcome, `fea.not_converged` after
+#   five levels or converged with each measured value the report's, and that two clean builds give the same numbers
+#   (tests/test_release_providers.py with BENCHHAND_TEST_LAMP_FEA=1, which no other workflow sets, with its own JUnit
+#   report; M3.18);
 # - writes its evidence record (tools/ci/freecad_evidence.py) and uploads it as the artifact
 #   `freecad-evidence-<platform>`: the result, and the key of FR-049, the archive's sha256, the runtime digest, the
 #   lock's sha256 and the suite revision. The leg fails unless every step succeeded and no test failed or skipped.
@@ -116,6 +121,13 @@ jobs:
             BENCHHAND_TEST_SOLVER_PYTHON="$PWD/providers/solver-calculix/.venv/bin/python" \
             uv run pytest -p no:cacheprovider -rs --timeout=0 --junitxml=freecad-analysis-tests.xml \
             packages/benchhand-core/tests/kernel/test_build_fea_ccx.py
+          # Then lamp-fdm-fea through an installed candidate's own model.build, on the real kernel-cadquery and the
+          # solver provider the host builds from its stamped lock, with the same bundle tools first on PATH (M3.18).
+          # The two builds' static analyses take about 13 minutes, so only this workflow opts in to them: ci.yml's
+          # wheels job, which has no gmsh or ccx and a shorter limit, skips them.
+          PATH="$(dirname "$FREECADCMD"):$PATH" BENCHHAND_TEST_LAMP_FEA=1 \
+            uv run pytest -m wheel -p no:cacheprovider -rs --timeout=0 --junitxml=freecad-lamp-fea-tests.xml \
+            tests/test_release_providers.py -k lamp_fdm_fea
         env:
           BENCHHAND_TEST_GMSH_FROM_FREECAD: "1"
       # The topology run end to end (M3.21): the core meshes a built part's STEP with the bundle's gmsh through
@@ -134,7 +146,7 @@ jobs:
         run: >-
           uv run python tools/ci/freecad_evidence.py --version "$FREECAD_VERSION" --platform "$MATRIX_PLATFORM"
           --junit freecad-tests.xml --junit freecad-mesh-tests.xml --junit freecad-analysis-tests.xml
-          --junit freecad-topopt-tests.xml --step "install=$INSTALL_OUTCOME" --step "tests=$TESTS_OUTCOME"
+          --junit freecad-topopt-tests.xml --junit freecad-lamp-fea-tests.xml --step "install=$INSTALL_OUTCOME" --step "tests=$TESTS_OUTCOME"
           --step "mesh=$MESH_OUTCOME" --step "topopt=$TOPOPT_OUTCOME" --out "freecad-evidence-$MATRIX_PLATFORM.json"
         env:
           MATRIX_PLATFORM: ${{ matrix.platform }}
@@ -152,4 +164,5 @@ jobs:
             freecad-mesh-tests.xml
             freecad-analysis-tests.xml
             freecad-topopt-tests.xml
+            freecad-lamp-fea-tests.xml
           if-no-files-found: error

@@ -139,6 +139,18 @@ def test_the_mesh_and_its_group_map_are_returned_and_the_map_records_the_digest_
     assert 0 < output["quality"]["worst"] <= output["quality"]["mean"] <= 1
 
 
+@pytest.mark.parametrize(("order", "straight"), [(1, False), (2, True)])
+def test_only_a_second_order_volume_mesh_asks_gmsh_for_straight_sided_elements(
+    tmp_path: Path, folders: tuple[Path, Path, Path], order: int, straight: bool
+) -> None:
+    """A second-order mesh of a curved part holds inside-out elements when gmsh puts its mid-side nodes on the curved
+    surface, and ccx refuses their deck (M3.18): the real gmsh and ccx on the lamp's base plate are the wheel test's."""
+    log = gmsh_stand_in(folders[0])
+    call_mesh(kit_with(tmp_path, folders), order=order)
+    (volume,) = [run for run in runs(log) if "-3" in run]
+    assert ("Mesh.SecondOrderLinear" in volume, volume[volume.index("-order") + 1]) == (straight, str(order))
+
+
 def test_a_feature_the_features_file_lacks_is_fea_feature_unknown_with_no_output(
     tmp_path: Path, folders: tuple[Path, Path, Path]
 ) -> None:

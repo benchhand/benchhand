@@ -23,7 +23,8 @@ benchhand's own four distributions at the placeholder sha256, and the host fills
 checked against the release's ``SHA256SUMS``, before kernel-cadquery and kernel-build123d each build a box part
 (bhn-qhi2r).
 A copy of lamp-fdm, unpatched, is saved and built through the installed ``benchhand mcp`` on kernel-cadquery
-(M3.7e). The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
+(M3.7e), and, with ``BENCHHAND_TEST_LAMP_FEA=1``, two clean builds of lamp-fdm-fea solve its load case on the real
+gmsh and ccx (M3.18). The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ import stat
 import subprocess
 import sys
 import time
+import tomllib
 import zipfile
 from base64 import urlsafe_b64encode
 from dataclasses import dataclass
@@ -44,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _fea_evidence import fea_faults
 from _rc_mcp import Served
 from _rc_wheels import (
     UV,
@@ -641,13 +644,13 @@ def _model_tools_on(venv: Path) -> None:
         flags.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
 
 
-def _lamp_build(candidate: Candidate, tmp_path: Path) -> tuple[dict[str, Any], Path]:
-    """A copy of lamp-fdm initialised, given its printer, saved and built through the installed ``benchhand mcp``:
-    the ``jobs.result`` payload and the job folder. The server starts twice, since ``init`` writes the project id
+def _lamp_build(candidate: Candidate, tmp_path: Path, fixture: Path = LAMP) -> tuple[dict[str, Any], Path]:
+    """A copy of ``fixture``, lamp-fdm unless another is given, initialised, given its printer, saved and built
+    through the installed ``benchhand mcp``: the ``jobs.result`` payload and the job folder. The server starts twice, since ``init`` writes the project id
     into ``benchhand.toml``, which a server started before it would find changed."""
     project, env, _ = _user(candidate, tmp_path)
     shutil.rmtree(project)
-    shutil.copytree(LAMP, project)
+    shutil.copytree(fixture, project)
     with (project / "benchhand.toml").open("a", encoding="utf-8") as settings:
         settings.write(f'\n[providers.timeouts]\n"kernel-build123d:kernel/inspect" = {LAMP_SWEEP_S}\n')
     lamp = project.resolve()
@@ -726,3 +729,82 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     assert {pn: sorted(each["report"]["files"]) for pn, each in readback.items()} == dict.fromkeys(
         LAMP_MADE, ["3mf", "stl"]
     )
+
+
+LAMP_FEA = ROOT / "tests" / "fixtures" / "lamp-fdm-fea"
+LAMP_FEA_STRENGTH_MPA = float(
+    tomllib.loads((LAMP_FEA / "materials.toml").read_text(encoding="utf-8"))["petg"]["mechanical"][
+        "strength_mpa"
+    ]
+)
+"""The strength lamp-fdm-fea's PETG states, which a credited safety factor is judged against."""
+SOLVER_TOOLS = {name: shutil.which(name) for name in ("gmsh", "ccx")}
+"""The gmsh and ccx the installed solver provider finds on ``PATH``, as ``freecad-qualification.yml`` puts the bundle's
+first."""
+LAMP_FEA_OPT_IN = "BENCHHAND_TEST_LAMP_FEA"
+"""Set to 1 by ``freecad-qualification.yml`` alone: the two builds take about 13 minutes on one thread each, which the
+wheels job's time limit can't hold, so a ``-m wheel`` run without it skips them, even with a gmsh and a ccx on
+``PATH``. That workflow's evidence needs each case passed, so there a skip fails."""
+FEA_CASE = "LMP-0001/head"
+
+
+def _fea_checks(job: Path) -> dict[str, dict[str, Any]]:
+    """The build's ``fea.*`` results by check id, for the lamp's one load case."""
+    rows = json.loads((job / "checks.json").read_bytes())["checks"]
+    found = {each["check"]: each for each in rows if each["check"].startswith("fea.")}
+    assert {each["subject"] for each in found.values()} == {FEA_CASE}, found
+    return found
+
+
+@pytest.fixture(scope="module")
+def lamp_fea(
+    candidate: Candidate, tmp_path_factory: pytest.TempPathFactory
+) -> list[tuple[dict[str, Any], Path]]:
+    """Two clean builds of lamp-fdm-fea through the installed candidate, each in a project, caches and part cache of
+    its own, so neither reuses the other's solves."""
+    return [_lamp_build(candidate, tmp_path_factory.mktemp(f"fea{run}"), LAMP_FEA) for run in (1, 2)]
+
+
+pytestmark_fea = pytest.mark.skipif(
+    os.environ.get(LAMP_FEA_OPT_IN) != "1" or None in SOLVER_TOOLS.values(),
+    reason=f"needs {LAMP_FEA_OPT_IN}=1 and a gmsh and a ccx on PATH, as qualification gives the bundle's",
+)
+
+
+@pytestmark_fea
+def test_an_installed_candidate_records_fea_strength_and_stiffness_of_lamp_fdm_fea_converged_with_measured_or_unknown_not_converged(
+    lamp_fea: list[tuple[dict[str, Any], Path]],
+) -> None:
+    """M3.18 (bhn-ni4ib.19): through the installed ``benchhand mcp`` on kernel-cadquery, the real gmsh and ccx, a build
+    of a saved copy of lamp-fdm-fea builds every part and the assembly and records ``fea.strength`` and
+    ``fea.stiffness`` for the load case of LMP-0001, and for no other subject, and their outcome is evidence
+    (``_fea_evidence.fea_faults``): ``unknown`` with ``fea.not_converged`` after all five levels, or converged by
+    both changes between the last two levels recomputed under 3 %, with each measured value the report's in its
+    quantity and unit, and a strength withheld as ``fea.strength_ineligible`` only with no ``measured``. A solver
+    failure, such as the ``nonpositive jacobian`` of a second-order mesh of the lamp's curved base plate that gmsh's
+    default nodes gave before M3.18, is none of these."""
+    for result, job in lamp_fea:
+        payload = result["result"]["payload"]
+        assert (result["result"]["status"], payload["assembly"]) == ("ok", "built"), result["result"]
+        assert {row["pn"]: row["state"] for row in payload["parts"]} == dict.fromkeys(LAMP_ALL, "built")
+        found = _fea_checks(job)
+        assert fea_faults(found, LAMP_FEA_STRENGTH_MPA) == [], found
+
+
+@pytestmark_fea
+def test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers(
+    lamp_fea: list[tuple[dict[str, Any], Path]],
+) -> None:
+    """Each build has a project, caches and part cache of its own, so neither reuses the other's solves: every
+    level's size, node count and values, the convergence, and each result's outcome and measured value are those of
+    both, and both are evidence of that outcome, so two equal truncated or misreported studies don't pass."""
+    first, second = (_fea_checks(job) for _, job in lamp_fea)
+
+    assert [fea_faults(each, LAMP_FEA_STRENGTH_MPA) for each in (first, second)] == [[], []]
+    for check in ("fea.strength", "fea.stiffness"):
+        assert first[check]["report"] == second[check]["report"]
+        outcome = [
+            (each[check]["status"], each[check].get("reason"), each[check].get("measured"))
+            for each in (first, second)
+        ]
+        assert outcome[0] == outcome[1]
