@@ -22,16 +22,15 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-import pygit2
 import pytest
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay, replay_directions
-from benchhand_core.project.plan_records import read_intent
+from benchhand_core.project.slots import TMP_DIR
 from benchhand_core.project.ulid import new_ulid
 from git_support import plain_git
 
 from .decision_support import Inputs, Project, codes, open_project, server
-from .plan_support import copy, editor_save, intent_exists, site_at, slot_bytes
+from .plan_support import copy, intent_exists, site_at
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
@@ -259,170 +258,23 @@ def test_an_update_killed_after_its_sketch_whose_round_an_editor_moved_is_never_
     assert moved.read_bytes() == held
 
 
-# --- the hardening of bead bhn-5trm5 (PR #1243 delta review) ---------------------------------------------------
+# --- recovery as main has it, kept by bead bhn-5trm5 (PR #1264 delta review) -----------------------------------
 
-_CLOSED = [{"id": "knob", "label": "Knob rocker", "status": "dropped", "reason": "Too big"}]
-
-
-def _sketched_update(project: Project, concepts: list[dict[str, Any]]) -> dict[str, Any]:
-    """Round 1 of ``concepts`` written, and the arguments of an update of it that imports a sketch of ``knob``."""
-    created = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Harness anchor"})
-    assert created["status"] == "ok", created
-    first = {"title": "First", "concepts": concepts}
-    added = project.call(
-        WRITE, {"op_id": new_ulid(), "action": "add_round", "exploration": "EX-001", "round": first}
-    )
-    assert added["status"] == "ok", added
-    (project.folder / "render.png").write_bytes(PNG)
-    return {
-        "op_id": new_ulid(),
-        "action": "update_round",
-        "exploration": "EX-001",
-        "number": 1,
-        "sha256": hashlib.sha256((project.folder / ROUND_1).read_bytes()).hexdigest(),
-        "round": {"title": "First, drawn", "concepts": concepts},
-        "sketches": [{"concept": "knob", "from": "render.png"}],
-    }
-
-
-def _planned_bytes(folder: Path, path: str) -> bytes:
-    """The bytes the interrupted plan installs at ``path``, read from its intent."""
-    site = site_at(folder)
-    found = read_intent(site)
-    assert isinstance(found, tuple), found
-    target = next(entry.target for entry in found[1].plan if entry.path == path)
-    return site.store.repo[target].peel(pygit2.Blob).data
-
-
-def _identity(path: Path) -> tuple[int, int, int]:
-    info = path.stat()
-    return info.st_ino, info.st_dev, info.st_mode
-
-
-def test_an_abort_keeps_a_round_an_editor_saved_with_the_plan_s_target_bytes(project: Project) -> None:
-    """Killed at ``intent.created``, before any install; an editor saves the update's exact planned bytes over
-    round 1. The plan never published that file, so the abort keeps it, inode and mode, as ``write.conflict``,
-    and moves nothing into a slot."""
-    arguments = _sketched_update(project, CONCEPTS)
-    _killed_at(project.folder, arguments, "intent.created")
-    planned = _planned_bytes(project.folder, ROUND_1)
-    editor_save(project.folder / ROUND_1, planned)
-    (project.folder / ROUND_1).chmod(0o600)
-    before = _identity(project.folder / ROUND_1)
-
-    abort = replay(site_at(project.folder), ABORT)
-
-    assert isinstance(abort, Replayed) and not abort.finished, abort
-    assert [(each.code, each.path) for each in abort.findings] == [("write.conflict", ROUND_1)]
-    assert ((project.folder / ROUND_1).read_bytes(), _identity(project.folder / ROUND_1)) == (planned, before)
-    assert slot_bytes(project.folder) == []
-
-
-def test_an_abort_keeps_a_sketch_an_editor_replaced_with_the_same_bytes_as_it_classified_it(
-    project: Project, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Killed after the sketch is installed; as the abort classifies the sketch, an editor replaces it with a new
-    file of the same bytes. The abort checks the file it displaced against the one the plan published, so it puts
-    the editor's file back, as ``write.conflict``, and adds no round."""
-    from benchhand_core.project import plan as plans
-
-    created = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Harness anchor"})
-    assert created["status"] == "ok", created
-    (project.folder / "render.png").write_bytes(PNG)
-    sketch = f"{FOLDER}/sketches/knob.png"
-    arguments = {
-        "op_id": new_ulid(),
-        "action": "add_round",
-        "exploration": "EX-001",
-        "round": {"title": "First", "concepts": CONCEPTS},
-        "sketches": [{"concept": "knob", "from": "render.png"}],
-    }
-    _killed_at(project.folder, arguments, f"installed({sketch})")
-    replaced: list[tuple[int, int, int]] = []
-    real = plans.pause
-
-    def editor_at(point: str) -> None:
-        if point == f"classified({sketch})" and not replaced:
-            editor_save(project.folder / sketch, PNG)
-            replaced.append(_identity(project.folder / sketch))
-        real(point)
-
-    monkeypatch.setattr(plans, "pause", editor_at)
-
-    abort = replay(site_at(project.folder), ABORT)
-
-    assert isinstance(abort, Replayed) and not abort.finished, abort
-    assert [(each.code, each.path) for each in abort.findings] == [("write.conflict", sketch)]
-    assert ((project.folder / sketch).read_bytes(), [_identity(project.folder / sketch)]) == (PNG, replaced)
-    assert not (project.folder / ROUND_1).exists()
-
-
-_ROUND_2_BY_HAND = """round = 2
+ROUND_3 = f"{FOLDER}/round-03.toml"
+_ROUND_3_BY_HAND = """round = 3
 title = "An editor's round"
 date = "2026-12-24"
 
 [[concepts]]
-id = "knob"
-label = "Knob rocker"
+id = "lever"
+label = "Lever"
 status = "open"
 """
 
 
-def test_a_resume_after_an_editor_added_a_round_past_the_one_the_update_replaces_is_round_closed(
-    project: Project,
-) -> None:
-    """Round 1 leaves no concept open. Killed after the update's sketch is installed, an editor adds a valid round
-    2 by hand, so round 1 is history: the resume refuses before it moves anything, and both rounds keep their
-    bytes."""
-    arguments = _sketched_update(project, _CLOSED)
-    _killed_at(project.folder, arguments, f"installed({FOLDER}/sketches/knob.png)")
-    (project.folder / ROUND_2).write_text(_ROUND_2_BY_HAND, encoding="utf-8")
-    before = {path: (project.folder / path).read_bytes() for path in (ROUND_1, ROUND_2)}
-
-    resumed = replay(site_at(project.folder), RESUME)
-
-    assert isinstance(resumed, Replayed) and not resumed.finished, resumed
-    assert [(each.code, each.path) for each in resumed.findings] == [("exploration.round_closed", ROUND_1)]
-    assert {path: (project.folder / path).read_bytes() for path in before} == before
-    assert intent_exists(project.folder)
-
-
-def test_a_resume_of_a_round_already_in_place_finishes_though_an_editor_added_the_next_round(
-    project: Project,
-) -> None:
-    """The add of a closed round 1 is killed once round 1 is installed, before any result is stored; an editor adds
-    a valid round 2 by hand. The resume writes nothing, as round 1 is already in place, so it finishes and leaves
-    both rounds byte for byte, instead of refusing and leading to an abort that leaves round 2 with no round 1
-    (bead bhn-5trm5, review r1 P1)."""
-    created = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Harness anchor"})
-    assert created["status"] == "ok", created
-    arguments = {
-        "op_id": new_ulid(),
-        "action": "add_round",
-        "exploration": "EX-001",
-        "round": {"title": "First", "concepts": _CLOSED},
-    }
-    _killed_at(project.folder, arguments, f"installed({ROUND_1})")
-    (project.folder / ROUND_2).write_text(_ROUND_2_BY_HAND, encoding="utf-8")
-    before = {path: (project.folder / path).read_bytes() for path in (ROUND_1, ROUND_2)}
-
-    directions = replay_directions(site_at(project.folder))
-    resumed = replay(site_at(project.folder), RESUME)
-
-    assert directions is not None and RESUME in directions.possible, directions
-    assert isinstance(resumed, Replayed) and resumed.finished, resumed
-    assert resumed.findings == ()
-    assert {path: (project.folder / path).read_bytes() for path in before} == before
-    assert not intent_exists(project.folder)
-
-
-def test_an_abort_that_meets_an_editor_s_save_of_the_fated_round_changes_neither_round(
-    project: Project,
-) -> None:
-    """Round 2 merges round 1's ``source`` into its ``target``; the add is killed once its fates are written into
-    round 1, and an editor saves round 1 again with the same bytes, a new file. The abort can't undo those fates,
-    so it is ``write.conflict`` before it changes any path: round 2 stays, and the merge still finds its target
-    (bead bhn-5trm5, review r1 P1)."""
+def _fated_add(project: Project, target: dict[str, Any]) -> dict[str, Any]:
+    """Round 1 with an open ``source`` written, and the arguments of the add of round 2 that holds ``target`` and
+    merges round 1's ``source`` into it: its plan installs round 2, then round 1's fates."""
     created = project.call(WRITE, {"op_id": new_ulid(), "action": "create", "title": "Harness anchor"})
     assert created["status"] == "ok", created
     first = {"title": "One", "concepts": [{"id": "source", "label": "Source", "status": "open"}]}
@@ -430,25 +282,53 @@ def test_an_abort_that_meets_an_editor_s_save_of_the_fated_round_changes_neither
         WRITE, {"op_id": new_ulid(), "action": "add_round", "exploration": "EX-001", "round": first}
     )
     assert added["status"] == "ok", added
-    arguments = {
+    return {
         "op_id": new_ulid(),
         "action": "add_round",
         "exploration": "EX-001",
-        "round": {"title": "Two", "concepts": [{"id": "target", "label": "Target", "status": "open"}]},
+        "round": {"title": "Two", "concepts": [target]},
         "fates": [{"id": "source", "status": "merged", "into": "target", "reason": "One part"}],
     }
-    _killed_at(project.folder, arguments, f"installed({ROUND_1})")
-    editor_save(project.folder / ROUND_1, (project.folder / ROUND_1).read_bytes())
-    before = {path: (project.folder / path).read_bytes() for path in (ROUND_1, ROUND_2)}
-    identity = _identity(project.folder / ROUND_1)
 
-    abort = replay(site_at(project.folder), ABORT)
 
-    assert isinstance(abort, Replayed) and not abort.finished, abort
-    assert [(each.code, each.path) for each in abort.findings] == [("write.conflict", ROUND_1)]
+def test_an_add_killed_before_its_fates_resumes_though_an_editor_added_the_next_round(
+    project: Project,
+) -> None:
+    """Killed once round 2 is installed and before round 1's fates, an editor adds round 3 by hand. The resume is
+    offered and writes only round 1's fates, so the merge finds its target and rounds 2 and 3 keep their bytes:
+    no abort is needed, which would take round 2 away and leave round 3 after a gap (PR #1264 delta review, P1)."""
+    target = {"id": "target", "label": "Target", "status": "dropped", "reason": "Too big"}
+    _killed_at(project.folder, _fated_add(project, target), f"installed({ROUND_2})")
+    (project.folder / ROUND_3).write_text(_ROUND_3_BY_HAND, encoding="utf-8")
+    before = {path: (project.folder / path).read_bytes() for path in (ROUND_2, ROUND_3)}
+
+    directions = replay_directions(site_at(project.folder))
+    resumed = replay(site_at(project.folder), RESUME)
+
+    assert directions is not None and RESUME in directions.possible, directions
+    assert isinstance(resumed, Replayed) and resumed.finished, resumed
+    assert resumed.findings == ()
+    fate = tomllib.loads((project.folder / ROUND_1).read_text(encoding="utf-8"))["concepts"][0]
+    assert (fate["status"], fate["into"]) == ("merged", "target")
     assert {path: (project.folder / path).read_bytes() for path in before} == before
-    assert _identity(project.folder / ROUND_1) == identity
-    fate = tomllib.loads(before[ROUND_1].decode())["concepts"][0]
-    targets = [concept["id"] for concept in tomllib.loads(before[ROUND_2].decode())["concepts"]]
-    assert (fate["status"], fate["into"], targets) == ("merged", "target", ["target"])
-    assert [path for path, _ in slot_bytes(project.folder)] == [ROUND_1]  # only the resume's own displacement
+    assert not intent_exists(project.folder)
+
+
+def test_an_abort_of_an_intent_with_no_witness_of_its_rewritten_round_runs_the_add_back(
+    project: Project,
+) -> None:
+    """Killed once both rounds are installed, with no witness of the rewritten round 1, as main's plans keep none:
+    the abort puts round 1's bytes back, removes round 2 and clears the intent (PR #1264 delta review, P1)."""
+    arguments = _fated_add(project, {"id": "target", "label": "Target", "status": "open"})
+    held = (project.folder / ROUND_1).read_bytes()
+    _killed_at(project.folder, arguments, f"installed({ROUND_1})")
+    for each in (project.folder / TMP_DIR).glob(f"created-*/{ROUND_1}"):
+        each.unlink()  # the intent as main left it: only a created path has a witness
+
+    aborted = replay(site_at(project.folder), ABORT)
+
+    assert isinstance(aborted, Replayed) and aborted.finished, aborted
+    assert aborted.findings == ()
+    assert (project.folder / ROUND_1).read_bytes() == held
+    assert not (project.folder / ROUND_2).exists()
+    assert not intent_exists(project.folder)

@@ -4,10 +4,9 @@
 
 """The witness of each file a write plan created, so its abort removes only those (PR #1243 review r1, P1).
 
-A plan's install of a path its plan expects absent, and an exploration round's install of any path (bead
-bhn-5trm5), links the synced goal, before it is published, to a second name
+A plan's install of a path its plan expects absent links the synced goal, before it is published, to a second name
 ``.benchhand/tmp/created-<plan-ulid>/<path>``: the witness, benchhand's own name of the very file it publishes.
-An abort that finds the plan's bytes at such a path removes or displaces the file only when it is the witness's, the same
+An abort that finds the plan's bytes at such a path removes the file only when it is the witness's, the same
 file by device and inode: a file an editor made there with the same bytes, by a copy or a save, is another file,
 and stays. A kill between the witness and the publication leaves a witness of a file no path holds, which grants
 nothing. Witnesses only hold for the plan that runs: each is removed once no intent is there, and none survives

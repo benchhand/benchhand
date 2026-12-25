@@ -839,49 +839,6 @@ def test_a_scale_an_editor_lowers_as_the_round_plan_begins_is_judged_again_and_r
     assert not intent_exists(project.folder)
 
 
-def test_a_round_an_editor_adds_as_a_sketched_update_installs_its_sketch_makes_it_round_closed(
-    project: Project, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The update's plan installs the sketch first, then round 1; right after the sketch an editor adds round 2.
-    The round's own path is checked again before it is replaced, so the call is ``exploration.round_closed``, the
-    plan runs back, taking its sketch away, and both rounds keep their bytes."""
-    from benchhand_core.project import plan as plans
-
-    _created(project)
-    closed = {
-        "title": "Dropped",
-        "concepts": [{"id": "knob", "label": "Knob", "status": "dropped", "reason": "Big"}],
-    }
-    _ok(_round(project, closed))
-    source = _image(project, "render.png", PNG)
-    sketch = f"{FOLDER}/sketches/knob.png"
-    real = plans.pause
-
-    def editor_at(point: str) -> None:
-        if point == f"installed({sketch})":
-            (project.folder / ROUND_2).write_text(_ROUND_2_BY_HAND, encoding="utf-8")
-        real(point)
-
-    monkeypatch.setattr(plans, "pause", editor_at)
-    held = (project.folder / ROUND_1).read_bytes()
-
-    result = _write(
-        project,
-        action="update_round",
-        exploration="EX-001",
-        number=1,
-        sha256=_sha256(project, ROUND_1),
-        round={**closed, "title": "Dropped, drawn"},
-        sketches=[{"concept": "knob", "from": source}],
-    )
-
-    assert (result["status"], codes(result)) == ("refused", ["exploration.round_closed"])
-    assert (project.folder / ROUND_1).read_bytes() == held
-    assert (project.folder / ROUND_2).read_text(encoding="utf-8") == _ROUND_2_BY_HAND
-    assert not (project.folder / sketch).exists()
-    assert not intent_exists(project.folder)
-
-
 def test_a_sketch_name_too_long_to_stage_is_refused_before_anything_is_written(project: Project) -> None:
     """A concept id the contract takes can make a sketch name that, with its staged suffix, is past a file name's
     255 bytes: the call is ``exploration.sketch_name`` before any intent, and nothing is written."""
