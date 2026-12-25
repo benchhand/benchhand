@@ -38,7 +38,7 @@ from benchhand.cli import _mounted, main
 from benchhand.cli.app import CORE_COMMANDS
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge, Host, build_edge
-from benchhand.cli.readonly import READ_ONLY_COMMANDS
+from benchhand.cli.readonly import READ_ONLY_COMMANDS, V8_READ_ONLY_COMMANDS
 from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.cel import rules_compile
@@ -1046,7 +1046,7 @@ def test_mount_a_failures_stderr_tail_reaches_the_terminal_as_written_cut_at_the
 
 def test_mount_every_registered_and_read_only_command_name_is_reserved() -> None:
     registered = set(typer.main.get_group(cli_app).commands)
-    assert registered | {words[0] for words in READ_ONLY_COMMANDS} <= CORE_COMMANDS
+    assert registered | {words[0] for words in (*READ_ONLY_COMMANDS, *V8_READ_ONLY_COMMANDS)} <= CORE_COMMANDS
     assert {"doctor", "setup", "mcp", "serve", "install", "policy", "rules", "debug"} <= CORE_COMMANDS
 
 

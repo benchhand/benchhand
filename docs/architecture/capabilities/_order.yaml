@@ -142,6 +142,9 @@ cli:
 - docset show
 - docset unknowns
 - docset preview
+- versions
+- machine list
+- machine show
 prototype_commands:
 - fea_static.py
 - stop_reaction.py

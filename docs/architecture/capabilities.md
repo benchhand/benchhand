@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built, 11 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 41 (13 built, 15 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -58,7 +58,7 @@ MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built,
 | [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [result-envelope](#result-envelope) | Result envelope and next actions | mcp-surface | `containers.md:surface` | partial | baseline | `packages/benchhand-core`, `contracts` | 0 | 0 |
 | [guide-service](#guide-service) | Guidance from the server | core | `containers.md:guide` | planned | baseline | `packages/benchhand-core`, `flow` | 1 | 0 |
-| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 8 | 2 |
+| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 8 | 3 |
 | [state-database](#state-database) | The project state database | core | `containers.md:runStore` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
@@ -91,7 +91,7 @@ MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (13 built,
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 2 |
 | [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 0 | 1 |
 | [record-ops](#record-ops) | Typed record operations | mcp-surface | `containers.md:recordOps` | planned | baseline | `packages/benchhand`, `packages/benchhand-core` | 9 | 0 |
-| [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 6 | 0 |
+| [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 6 | 2 |
 | [interaction-chat-fallbacks](#interaction-chat-fallbacks) | Interaction layer, chat baseline | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand` | 0 | 0 |
 | [gate-packet](#gate-packet) | Gate packet | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [bounded-results](#bounded-results) | Bounded results with a retrieve handle | mcp-surface | `containers.md:surface` | planned | deferred | `packages/benchhand`, `contracts` | 1 | 0 |
@@ -690,7 +690,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand measure` | [model-inspect](#model-inspect) | proposed | P3 | `model.measure` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand parts list` | [version-snapshots](#version-snapshots) | proposed | P3 | `version.parts` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand parts show` | [version-snapshots](#version-snapshots) | proposed | P3 | `version.parts` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
-| `benchhand diff` | [model-diff](#model-diff) | proposed | P3 | `model.diff` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
+| `benchhand diff` | [model-diff](#model-diff) | planned | P3 | `model.diff`, `version.diff` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand view` | [viewer](#viewer) | proposed | P3 | `viewer.compare` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand docs` | [docs-index](#docs-index) | proposed | P3 | `docs.get` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand standards search` | [standards-parts-data](#standards-parts-data) | proposed | P3 | `standards.search` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
@@ -699,6 +699,9 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand docset show` | [product-docs](#product-docs) | proposed | P4 | `docset.show` | read | read-only-adapter | study: `lane8b-product-docs.md section 5.3` |
 | `benchhand docset unknowns` | [product-docs](#product-docs) | proposed | P4 | `docset.unknowns` | read | read-only-adapter | study: `lane8b-product-docs.md section 5.3` |
 | `benchhand docset preview` | [product-docs](#product-docs) | proposed | P4 | – | read | read-only-adapter | study: `lane8b-product-docs.md section 5.3` |
+| `benchhand versions` | [version-snapshots](#version-snapshots) | planned | P3 | `version.list` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
+| `benchhand machine list` | [machine-profile](#machine-profile) | planned | P3 | `machine.list` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
+| `benchhand machine show` | [machine-profile](#machine-profile) | planned | P3 | `machine.show` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
 
 ## Prototype commands
 
@@ -955,7 +958,7 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (80)
+### Proposals awaiting approval (79)
 
 #### Proposed capabilities (12)
 
@@ -1024,9 +1027,8 @@ None.
 - `work.deliver` ([scratch-workspaces](#scratch-workspaces), catalogue): Was work.check, for `scratch.py check`, which doesn't exist at the pin.
 - `work.init` ([scratch-workspaces](#scratch-workspaces), catalogue)
 
-#### Proposed CLI commands (13)
+#### Proposed CLI commands (12)
 
-- `benchhand diff` ([model-diff](#model-diff), study)
 - `benchhand docs` ([docs-index](#docs-index), study)
 - `benchhand docset list` ([product-docs](#product-docs), study)
 - `benchhand docset preview` ([product-docs](#product-docs), study): Compiles to a directory outside hw/ and touches no record.
@@ -1458,7 +1460,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand-core`
 - Contracts: `record/bundle-manifest.schema.json`
 - MCP tools: `version.parts`, `version.seal`, `version.verify`, `version.save`, `version.list`, `version.diff`, `version.restore`, `write.replay`
-- CLI: `benchhand parts list`, `benchhand parts show`
+- CLI: `benchhand parts list`, `benchhand parts show`, `benchhand versions`
 - Depends on: [record-store](#record-store), [object-store](#object-store), [managed-ignores](#managed-ignores)
 - ADRs: ADR-0017, ADR-0023
 - Note: ADR-0023 places the sealed bundles under .benchhand/sealed/, seals versions on the main line only and refuses a version-label collision at a merge (docs/adr/0023-storage-layout.md). The prototype's sealed history stays readable where it lies under hw/. The record service writes design/ and never hw/ (spec 003, FR-002).
@@ -1783,7 +1785,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand-core`
 - Contracts: `record/manufacturing-capabilities.schema.json`
 - MCP tools: `machine.new`, `machine.edit`, `machine.list`, `machine.show`, `record.check_machine_profile`, `record.set_machine_profile`
-- CLI: –
+- CLI: `benchhand machine list`, `benchhand machine show`
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017
 - Source: architecture: `docs/architecture/reference-map.yaml#skills/cad-record/scripts/machine_profile.py`

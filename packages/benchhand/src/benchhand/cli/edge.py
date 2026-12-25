@@ -115,6 +115,7 @@ from platformdirs import user_config_path
 from typer.core import TyperGroup
 
 from benchhand.cli.output import NO_PROVIDER, print_envelope
+from benchhand.cli.read_commands import RETIRED_ON_V8, V8_READ_ONLY_COMMANDS
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.server.caller import CallingClient, new_session_id
 from benchhand.server.jobs_port import BUILD_TOOL, ChainBuilds, ServerRuntime, SessionHosts, SessionJobs
@@ -155,6 +156,8 @@ V8_COMMANDS = frozenset(
         ("config", "get"),
         ("config", "set"),
         ("doctor",),
+        *V8_READ_ONLY_COMMANDS,
+        *RETIRED_ON_V8,
     }
 )
 """The commands that bind a project on the v8 layout as well as on the old one, each by its command path. A folder
@@ -165,8 +168,10 @@ run's session is then a v8 one (``OneShotSession.on_v8``). The folder's project 
 writes it, by the v8 opener's ``inspect_project`` (``cel.compile.publish_project_bundle``): on a v8 session every
 hard refusal of the opener, ``project.old_layout`` and ``git.enclosing_repo`` among them, refuses the write, and
 only a folder no open has recorded yet writes under the folder lock. ``doctor`` reads a v8 project's ``.mcp.json``
-registration (``harness.check``). Every other one-shot command resolves its project by ``design/`` alone
-(``resolve_project``), except those of ``SERVER_RULE_COMMANDS``."""
+registration (``harness.check``). The read-only commands 0.3.0 keeps there run the MCP tools of
+``read_commands.V8_READ_ONLY_COMMANDS``, and each FR-049 command it retires there, ``read_commands.RETIRED_ON_V8``,
+binds the project only to be refused before any tool runs. Every other one-shot command resolves its project by
+``design/`` alone (``resolve_project``), except those of ``SERVER_RULE_COMMANDS``."""
 SERVER_RULE_COMMANDS = frozenset({("install",)})
 """The commands that bind a project by the server's own rule alone (``resolve_server_project``): ``install``
 registers ``benchhand mcp --project DIR``, which starts only on a folder whose ``benchhand.toml`` is a regular file

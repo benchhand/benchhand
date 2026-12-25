@@ -28,6 +28,7 @@ from benchhand.cli import main
 from benchhand.cli.edge import Edge, Host
 from benchhand.cli.readonly import (
     READ_ONLY_COMMANDS,
+    RETIRED,
     Kind,
     Option,
     argument_texts,
@@ -58,6 +59,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.project.open import Opened, open_project
 from benchhand_core.tools import wiring
 
 CONTRACTS = "https://benchhand.dev/contracts/"
@@ -311,15 +313,19 @@ def test_a_tool_the_registry_names_but_has_no_body_for_gives_no_subcommand(
 ) -> None:
     """The shipped registry names version.parts, here given a placeholder body, as a tool no spec has built has:
     ``parts list`` is named by the registry file, yet the built registry doesn't hold it, so it isn't a command.
-    model.diff, model.inspect and model.measure aren't built, and their flag kernel-tools is off."""
+    model.diff, model.inspect and model.measure aren't built, and their flag kernel-tools is off. The file's rows also
+    hold the v8 commands, so a v8 project's command line parses before its layout is known."""
     placeholder: BodyFactory = lambda _inputs: PlaceholderBody("version.parts")  # noqa: E731
     monkeypatch.setattr(wiring, "BODIES", MappingProxyType({**wiring.BODIES, "version.parts": placeholder}))
     assert sorted(file_rows(REGISTRY_FOLDER)) == [
         ("diff",),
         ("inspect",),
+        ("machine", "list"),
+        ("machine", "show"),
         ("measure",),
         ("parts", "list"),
         ("parts", "show"),
+        ("versions",),
     ]
     code, out, err = _run(["parts", "list"], capsys)
     assert code == 2
@@ -720,3 +726,112 @@ def test_a_property_named_like_a_command_option_is_reached_through_input_and_not
     code, out, _ = _run(["inspect", "--json", "--json"], capsys)
     assert code == 0
     assert sent[-1] == (INSPECT, b"{}")
+
+
+# --- a project on the v8 layout (design-v8.7 §13, cli/; bead bhn-i04ke) -----------------------------------------
+
+
+@pytest.fixture
+def v8_project(tmp_path: Path, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A project that ``open_project`` made, marked by ``benchhand.toml``, the working directory of the run, with
+    the user's state under ``tmp_path``."""
+    del user_config_dir  # main() reads the scratch one
+    monkeypatch.setenv("BENCHHAND_STATE_DIR", str(tmp_path / "state"))
+    folder = tmp_path / "v8"
+    folder.mkdir()
+    assert isinstance(open_project(folder, init=True), Opened)
+    monkeypatch.chdir(folder)
+    return folder
+
+
+def _envelope(out: str) -> dict[str, Any]:
+    envelope = json.loads(out)
+    assert isinstance(envelope, dict)
+    return envelope
+
+
+@pytest.mark.parametrize(
+    ("words", "instead"),
+    [
+        (["inspect"], "model.inspect"),
+        (["measure"], "model.measure"),
+        (["parts", "list"], "flow.guide"),
+        (["parts", "show"], "flow.guide"),
+    ],
+)
+def test_on_a_v8_project_a_retired_command_is_refused_before_any_tool_runs(
+    v8_project: Path,
+    words: list[str],
+    instead: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del v8_project
+    called: list[str] = []
+    monkeypatch.setattr(Edge, "call", lambda _edge, tool, _raw, **_kw: called.append(tool))
+    code, out, _ = _run([*words, "--json"], capsys)
+    envelope = _envelope(out)
+    assert (code, envelope["status"], called) == (1, "refused", [])
+    assert [(finding["code"], finding["subject"]) for finding in envelope["findings"]] == [
+        (RETIRED, " ".join(words))
+    ]
+    assert [(action["tool"], action["needs_user"]) for action in envelope["next_actions"]] == [
+        (instead, True)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("words", "tool", "arguments"),
+    [
+        (["versions"], "version.list", {}),
+        (["machine", "list"], "machine.list", {}),
+        (
+            ["diff", "--from", "@working", "--to", "@working"],
+            "version.diff",
+            {"from": "@working", "to": "@working"},
+        ),
+    ],
+)
+def test_on_a_v8_project_a_kept_command_gives_the_mcp_tools_result(
+    v8_project: Path,
+    words: list[str],
+    tool: str,
+    arguments: dict[str, Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The command binds the project as ``benchhand mcp`` does and answers as ``debug call``, the MCP surface, does:
+    the same status, findings and payload."""
+    del v8_project
+    code, out, _ = _run([*words, "--json"], capsys)
+    command = _envelope(out)
+    debug_code, debug_out, _ = _run(["debug", "call", tool, json.dumps(arguments), "--json"], capsys)
+    served = _envelope(debug_out)
+    assert (code, command["status"]) == (debug_code, served["status"]) == (0, "ok")
+    assert command["provenance"]["tool"] == tool
+    assert (command["findings"], command["payload"]) == (served["findings"], served["payload"])
+
+
+def test_outside_a_project_a_v8_command_refuses_with_the_project_it_needs(
+    tmp_path: Path, user_config_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del user_config_dir
+    monkeypatch.setenv("BENCHHAND_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = _run(["versions", "--json"], capsys)
+    envelope = _envelope(out)
+    assert (code, envelope["status"]) == (1, "refused")
+    assert [finding["code"] for finding in envelope["findings"]] == ["cli.project_required"]
+    assert [action["tool"] for action in envelope["next_actions"]] == ["version.list"]
+
+
+def test_a_union_of_text_alone_is_quoted_and_one_with_another_type_is_raw_json() -> None:
+    """version.diff's side is a semver or ``@working``: every branch is text, so ``@working`` is typed as it is."""
+    root = {
+        "$defs": {
+            "Semver": {"type": "string", "pattern": "^[0-9.]+$"},
+            "Ref": {"anyOf": [{"$ref": "#/$defs/Semver"}, {"const": "@working"}]},
+        }
+    }
+    assert kind_of({"$ref": "#/$defs/Ref"}, root) == Kind(quoted=True, metavar="TEXT")
+    assert kind_of({"oneOf": [{"type": "string"}, {"const": 3}]}, root).quoted is False
+    assert kind_of({"anyOf": []}, root).quoted is False
