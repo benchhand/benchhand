@@ -428,13 +428,34 @@ def test_the_frozen_plan_is_the_tags_scope_and_plan_files(tmp_path: Path) -> Non
         "docs/phases/rc10-eval-fuzz.plan.json": json.dumps(PLAN),
     }
 
-    frozen = frozen_plan("a" * 40, "rc10", a_tag_tree(files, shown))  # type: ignore[arg-type]
+    scopes: list[tuple[str, ...]] = []
 
-    assert frozen == {"scope": ["record-store", "job-service", "mcp-server"], **PLAN}
+    def planned(scope: tuple[str, ...]) -> list[str]:
+        scopes.append(scope)
+        return ["jobs-start", "mcp-serve", "jobs-start"]
+
+    frozen = frozen_plan("a" * 40, "rc10", planned, a_tag_tree(files, shown))  # type: ignore[arg-type]
+
+    assert frozen == {
+        "scope": ["record-store", "job-service", "mcp-server"],
+        **PLAN,
+        "flags": ["jobs-start", "mcp-serve"],
+    }
+    assert scopes == [("record-store", "job-service", "mcp-server")]
     assert shown == [
         f"{'a' * 40}:docs/phases/rc10-eval-fuzz.md",
         f"{'a' * 40}:docs/phases/rc10-eval-fuzz.plan.json",
     ]
+
+
+def test_a_flag_that_is_no_flag_name_stops_the_round() -> None:
+    files = {
+        "docs/phases/rc10-eval-fuzz.md": DOCUMENT,
+        "docs/phases/rc10-eval-fuzz.plan.json": json.dumps(PLAN),
+    }
+
+    with pytest.raises(PlanError):
+        frozen_plan("a" * 40, "rc10", lambda scope: [""], a_tag_tree(files, []))  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -454,7 +475,7 @@ def test_a_tag_without_a_usable_frozen_plan_stops_the_round(plan: str | None, er
         files["docs/phases/rc10-eval-fuzz.plan.json"] = plan
 
     with pytest.raises(error):
-        frozen_plan("a" * 40, "rc10", a_tag_tree(files, []))  # type: ignore[arg-type]
+        frozen_plan("a" * 40, "rc10", lambda scope: [], a_tag_tree(files, []))  # type: ignore[arg-type]
 
 
 def test_a_standalone_agent_run_on_another_benchhand_is_refused_before_it_writes(tmp_path: Path) -> None:
