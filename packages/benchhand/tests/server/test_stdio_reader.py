@@ -324,8 +324,17 @@ async def transport(source: BinaryIO) -> tuple[list[bytes], list[dict[str, Any]]
     diagnostics = io.StringIO()
     sink = anyio.wrap_file(io.TextIOWrapper(out, encoding="utf-8", write_through=True))
     async with bounded_stdio_server(BOUND, stdin=source, stdout=sink, diagnostics=diagnostics) as (read, _):
-        slices = [kept(message).take_arguments() async for message in read]
+        slices = [taken(message) async for message in read]
     return slices, [json.loads(line) for line in out.getvalue().splitlines()], diagnostics
+
+
+def taken(message: SessionMessage | Exception) -> bytes:
+    """The request's arguments bytes. This consumer answers nothing, so it ends the request itself, as the end of
+    input waits for each request read to settle."""
+    request = kept(message)
+    arguments = request.take_arguments()
+    request.settle()
+    return arguments
 
 
 def kept(message: SessionMessage | Exception) -> KeptRequest:
@@ -349,6 +358,42 @@ def test_an_over_bound_line_is_discarded_without_being_kept_and_reading_resumes_
     assert slices == [b"[2]"]
     assert replies == []
     assert said(diagnostics) == TOO_LARGE_LINE
+
+
+def test_end_of_input_waits_for_each_request_read_to_reach_its_handler_and_settle() -> None:
+    """Bead bhn-zajv8: the SDK cancels its handlers when the read stream ends, so the stream stays open past end of
+    input until the requests read are answered, and the end is told only once a call has reached its handler, so
+    shutdown never starts ahead of the call it would refuse."""
+    told: list[bool] = []
+
+    async def run() -> tuple[list[bool], list[bool], list[bool]]:
+        sink = anyio.wrap_file(io.StringIO())
+        source = io.BytesIO(call(5, "a", b"[2]"))
+        async with bounded_stdio_server(
+            BOUND,
+            stdin=source,
+            stdout=sink,
+            diagnostics=io.StringIO(),
+            on_end_of_input=lambda: told.append(True),
+        ) as (read, _):
+            request = kept(await read.receive())
+            await anyio.sleep(0.2)
+            before_take = list(told)  # read to its end, but the call hasn't reached a handler
+            request.take_arguments()
+            await anyio.sleep(0.2)
+            after_take = list(told)  # told, the request not answered: the stream is still open
+            with anyio.move_on_after(0.2) as waited:
+                await read.receive()
+            still_open = [waited.cancelled_caught]
+            request.settle()
+            with pytest.raises(anyio.EndOfStream):
+                await read.receive()
+        return before_take, after_take, still_open
+
+    before_take, after_take, still_open = anyio.run(run)
+
+    assert (before_take, after_take, still_open) == ([], [True], [True])
+    assert told == [True]
 
 
 class HeldStderr:

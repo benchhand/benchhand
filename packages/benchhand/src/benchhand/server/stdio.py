@@ -30,6 +30,13 @@ on the wire.
 - **Settling.** A ``KeptRequest`` settles once: when its response was written and flushed, when it ended
   unanswered, or with the connection. ``KeptRequest.on_settled`` runs a hook then, which ``serve`` uses to count a
   call in flight until its answer is on the wire, so a shutdown never exits ahead of a reply it waits for (FR-006).
+- **End of input.** A client may write its requests and close stdin at once, so end of input leaves requests read
+  and not yet answered. The SDK cancels every running handler when its read stream ends, so the read stream stays
+  open until each request read has settled, and the replies are on the wire before the server stops. The end is told
+  to ``on_end_of_input`` once each ``tools/call`` read has reached its handler (or after ``DISPATCH_WAIT_S``), so a
+  call read before the end is admitted, not refused as arriving during shutdown (bead bhn-zajv8). The wait for the
+  replies has no bound of its own: the shutdown that ``on_end_of_input`` starts ends the process by its exit
+  deadline.
 - **Over the bound.** The reader holds at most the bound, keeps the first 64 KiB, discards to the end of the line
   unkept, writes one stderr line with no request content, and answers ``-32600`` with ``data.code``
   ``server.request_too_large`` only when that prefix shows a readable top-level ``id``, a whole string or number
@@ -97,6 +104,9 @@ INITIALIZE = "initialize"
 CANCELLED = "notifications/cancelled"
 REQUEST_TOO_LARGE = "server.request_too_large"
 """The ``data.code`` of the refusal of a request over the bound (FR-038)."""
+DISPATCH_WAIT_S = 5.0
+"""The longest the end of input waits for the ``tools/call`` requests read to reach their handlers, so a request the
+SDK never dispatches can't keep the end from starting shutdown."""
 PENDING_REFUSALS = 16
 """How many protocol-error refusals wait at most to be written, the reading going on meanwhile."""
 PENDING_HANDSHAKES = 1
@@ -122,7 +132,7 @@ class KeptRequest:
     It reaches the call handler as the SDK's ``request_context``. The bytes are handed over once, or freed when the
     request ends. Used on the event loop's thread only."""
 
-    __slots__ = ("_arguments", "_hook", "_settled", "inline", "request_id")
+    __slots__ = ("_arguments", "_hook", "_noted", "_settled", "inline", "request_id")
 
     def __init__(self, request_id: RequestId, arguments: bytes | None, *, inline: bool = False) -> None:
         self.request_id = request_id
@@ -130,6 +140,8 @@ class KeptRequest:
         """Whether the SDK answers the request in its read loop: an ``initialize``."""
         self._arguments = arguments
         self._hook: Callable[[], None] | None = None
+        self._noted: Callable[[bool], None] | None = None
+        """Told of each change in what the request holds, and whether it settled; set by ``InFlightRequests``."""
         self._settled = False
 
     def on_settled(self, hook: Callable[[], None]) -> None:
@@ -144,9 +156,12 @@ class KeptRequest:
         """The request is over: free its bytes and run its hook, once."""
         self.free()
         hook, self._hook = self._hook, None
+        first = not self._settled
         self._settled = True
         if hook is not None:
             hook()
+        if first and self._noted is not None:
+            self._noted(True)
 
     @property
     def holds_arguments(self) -> bool:
@@ -159,10 +174,14 @@ class KeptRequest:
         arguments, self._arguments = self._arguments, None
         if arguments is None:
             raise ArgumentsGone("the request holds no arguments bytes")
+        if self._noted is not None:
+            self._noted(False)
         return arguments
 
     def free(self) -> None:
         self._arguments = None
+        if self._noted is not None:
+            self._noted(False)
 
 
 class InFlightRequests:
@@ -171,6 +190,10 @@ class InFlightRequests:
 
     def __init__(self) -> None:
         self._requests: dict[RequestId, KeptRequest] = {}
+        self._unsettled = 0
+        """How many admitted requests haven't settled: those in ``_requests``, and those answered whose response is
+        still being written."""
+        self._wake: anyio.Event | None = None
 
     def admit(self, request: KeptRequest) -> bool:
         """Track ``request``, or answer False when a request with its id is still in flight."""
@@ -178,7 +201,29 @@ class InFlightRequests:
         if key in self._requests:
             return False
         self._requests[key] = request
+        self._unsettled += 1
+        request._noted = self._noted  # noqa: SLF001 - the request and its registry are one unit
         return True
+
+    def _noted(self, settled: bool) -> None:
+        if settled:
+            self._unsettled -= 1
+        if self._wake is not None:
+            self._wake.set()
+
+    def dispatched(self) -> bool:
+        """Whether every request tracked has reached its handler, or ended: none still holds its arguments bytes."""
+        return not any(request.holds_arguments for request in self._requests.values())
+
+    def drained(self) -> bool:
+        """Whether every request admitted has settled: its response is on the wire, or it ended unanswered."""
+        return self._unsettled == 0
+
+    async def until(self, done: Callable[[], bool]) -> None:
+        """Wait until ``done`` holds, looking again at each change in the requests."""
+        while not done():
+            self._wake = anyio.Event()
+            await self._wake.wait()
 
     def inline(self, request_id: RequestId) -> bool:
         """Whether ``request_id`` is in flight as a request the SDK answers in its read loop."""
@@ -684,22 +729,20 @@ class _Reader:
         return True
 
     async def run(self, incoming: WriteStream[SessionMessage | Exception]) -> None:
-        async with incoming:
-            while (
-                read := await anyio.to_thread.run_sync(self._read_line, abandon_on_cancel=True)
-            ) is not None:
-                ended = isinstance(read, _OverBound) and read.ended
-                message = (
-                    self._over_bound(read.prefix) if isinstance(read, _OverBound) else self._message_of(read)
-                )
-                del read  # nothing of the raw line, arguments and all, is held past its decoding
-                if isinstance(message, SessionMessage):
-                    await incoming.send(message)
-                elif message is not None:
-                    self._handoff.hand(SessionMessage(message), answers=False, what="a protocol-error reply")
-                del message
-                if ended:
-                    return
+        """Read to the end of input and hand each message over. ``incoming`` stays open: the caller closes it."""
+        while (read := await anyio.to_thread.run_sync(self._read_line, abandon_on_cancel=True)) is not None:
+            ended = isinstance(read, _OverBound) and read.ended
+            message = (
+                self._over_bound(read.prefix) if isinstance(read, _OverBound) else self._message_of(read)
+            )
+            del read  # nothing of the raw line, arguments and all, is held past its decoding
+            if isinstance(message, SessionMessage):
+                await incoming.send(message)
+            elif message is not None:
+                self._handoff.hand(SessionMessage(message), answers=False, what="a protocol-error reply")
+            del message
+            if ended:
+                return
 
     def _over_bound(self, prefix: bytes) -> JSONRPCError | None:
         """The refusal of an over-bound line, when its prefix shows its id."""
@@ -785,7 +828,8 @@ async def bounded_stdio_server(
     """Serve MCP over stdio, with requests read up to ``max_request_bytes`` each. Yields the read and write streams
     ``Server.run`` takes. With no ``stdin``, descriptor 0 is claimed as the SDK's transport claims it, and with no
     ``stdout`` descriptor 1. Diagnostics go to ``diagnostics``, stderr by default. The read stream ends at end of
-    input, which ``on_end_of_input`` is told of first."""
+    input, which ``on_end_of_input`` is told of once the requests read have reached their handlers, and which ends
+    the read stream only once each of them has settled."""
     if max_request_bytes < 1:
         raise ValueError(f"max_request_bytes must be at least 1, not {max_request_bytes}")
     releases: list[Callable[[], None]] = []
@@ -810,9 +854,16 @@ async def bounded_stdio_server(
 
             async def read() -> None:
                 with reading:
-                    await reader.run(incoming_writer)
-                    if on_end_of_input is not None:
-                        on_end_of_input()
+                    try:
+                        await reader.run(incoming_writer)
+                        with anyio.move_on_after(DISPATCH_WAIT_S):
+                            await requests.until(requests.dispatched)
+                        if on_end_of_input is not None:
+                            on_end_of_input()
+                        # The SDK cancels its handlers once the stream closes, so it closes after the last reply.
+                        await requests.until(requests.drained)
+                    finally:
+                        incoming_writer.close()
 
             group.start_soon(read)
             group.start_soon(_relay, outgoing_reader, wire, requests)
