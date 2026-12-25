@@ -86,7 +86,10 @@ class InputOutsideRoots(Exception):
 
 
 def open_contained(
-    reported: str | os.PathLike[str], context: CallContext, within: Path | None = None
+    reported: str | os.PathLike[str],
+    context: CallContext,
+    within: Path | None = None,
+    spelling: str | os.PathLike[str] | None = None,
 ) -> ContainedFile:
     """Open ``reported`` read-only inside an allowed root of ``context``, or raise ``InputOutsideRoots``. With
     ``within``, the path this resolves, the one it opens, must also lie inside that folder, such as the package
@@ -97,23 +100,28 @@ def open_contained(
     A relative path is taken from the project folder, never the working folder; with no project it is
     refused. The path, resolved once with links followed, is tried against each root in the order project,
     user-config, package, provider, and the first that holds it names it (``named_path``). A name that another
-    folder of the root holds an entry for too is ambiguous, and the file isn't opened."""
+    folder of the root holds an entry for too is ambiguous, and the file isn't opened.
+
+    ``spelling`` is how the caller first wrote the path when ``reported`` is the already checked path it opens, such
+    as the absolute one a reserved input resolved to (FR-065). A refusal's finding names that spelling, never the
+    path opened; the opened path is always ``reported``."""
     given = os.fspath(reported)
+    shown = given if spelling is None else os.fspath(spelling)
     _refuse_unreadable(given)
-    _refuse_moved(given, context)
+    _refuse_moved(shown, context)
     resolved = _resolve(given, context)
     if within is not None and (resolved is None or not resolved.is_relative_to(within)):
-        raise _refusal(given, _OUTSIDE_FOLDER)
+        raise _refusal(shown, _OUTSIDE_FOLDER)
     for name, top in _roots(context):
         if resolved is None or not resolved.is_relative_to(top):
             continue
         if not stat.S_ISREG(resolved.stat().st_mode):  # before any open, which a FIFO would block
-            raise _refusal(given, _NOT_REGULAR)
+            raise _refusal(shown, _NOT_REGULAR)
         relative = named_path(name, top, resolved)
         if name is not None and len(_holders(name, relative, context)) > 1:
-            raise _refusal(given, _AMBIGUOUS)
-        return ContainedFile(handle=_as_regular(_open_for_read(resolved), given), root=name, path=relative)
-    raise _refusal(given, _OUTSIDE, action=_OUTSIDE_ACTION)
+            raise _refusal(shown, _AMBIGUOUS)
+        return ContainedFile(handle=_as_regular(_open_for_read(resolved), shown), root=name, path=relative)
+    raise _refusal(shown, _OUTSIDE, action=_OUTSIDE_ACTION)
 
 
 def named_path(root: NamedRoot | None, folder: Path, real: Path) -> str:
