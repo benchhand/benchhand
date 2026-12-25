@@ -174,6 +174,22 @@ class ReportSweep(ContractModel):
     result: check_result_schema.CheckResult
 
 
+class ReportMount(ContractModel):
+    """
+    The matched mount result of a fixed joint, or of the project when a flow list names mount and no joint declares one. The result's message is the report line: whether the mount point lies on both parts, within the tolerance, and what it misses otherwise; it measures no quantity
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The joint's id; absent for the project's one pair
+    """
+    result: check_result_schema.CheckResult
+
+
 class BuildReport(ContractModel):
     """
     Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10)
@@ -214,4 +230,8 @@ class BuildReport(ContractModel):
     sweeps: list[ReportSweep]
     """
     The motion sweep of each joint the build expects, one entry per side of a revolute or prismatic joint and one per fixed joint, in the record's joint order: the matched result of joint_sweep on it (design-v8.7 §§2, 6). It is empty when the record has no joint to sweep
+    """
+    mounts: list[ReportMount]
+    """
+    The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount
     """

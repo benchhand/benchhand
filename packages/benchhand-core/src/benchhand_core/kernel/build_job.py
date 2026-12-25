@@ -161,6 +161,7 @@ from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelJointSweepInput,
+    KernelMountDistanceInput,
     KernelName,
     KernelPartRequest,
 )
@@ -169,6 +170,7 @@ from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import BaseModel, ValidationError
 
+from benchhand_core.checks import mount as mounting
 from benchhand_core.checks import sweep as sweeping
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
 from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
@@ -236,6 +238,7 @@ from benchhand_core.kernel.fea_stage import (
     tools_changed_results,
 )
 from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
+from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
@@ -1193,20 +1196,35 @@ def _cancelled_before(what: str) -> Finding:
 
 
 def _swept(
-    kernel: SweepKernel,
+    kernel: BuildKernel,
     built: _Rows,
     call: BuildCall,
     recorded: tuple[Record, Any, Mapping[str, ProjectInterface]],
 ) -> tuple[ExpectedSet, list[CheckResult]]:
-    """The build's expected set and the results of its joint sweep: none, with the set as it is, when no
-    ``joint_sweep`` side is to run; else the set of a build that ran the check and a result for each side."""
+    """The build's expected set and the results of its ``kernel/inspect`` checks, the joint sweep and the mount
+    distances: none, with the set as it is, for a check with nothing to run; else the set of a build that ran it and a
+    result for each of its subjects."""
     record, flow, interfaces = recorded
     expected = expected_set(built.checks, record, flow)
-    ran = expected.built(sweeping.CHECK)
-    if record.assembly is None or not any(pair.check == sweeping.CHECK for pair in ran.to_dispatch):
+    assembly = record.assembly
+    if assembly is None:
         return expected, []
-    joints = record.assembly.joint or {}
-    return ran, _sweep(kernel, built, call, (joints, interfaces))
+    joints = assembly.joint or {}
+    results: list[CheckResult] = []
+    ran = expected.built(sweeping.CHECK)
+    if _to_run(ran, sweeping.CHECK):
+        expected = ran
+        results.extend(_sweep(kernel, built, call, (joints, interfaces)))
+    ran = expected.built(mounting.CHECK)
+    if _to_run(ran, mounting.CHECK):
+        expected = ran
+        results.extend(_mounts(kernel, built, call, joints))
+    return expected, results
+
+
+def _to_run(ran: ExpectedSet, check: str) -> bool:
+    """Whether the set of a build that ran ``check`` has a pair of it to dispatch."""
+    return any(pair.check == check for pair in ran.to_dispatch)
 
 
 def _sweep(
@@ -1253,13 +1271,9 @@ def _past_deadline(
     return sweeping.not_run(joints, f"{advice}. {why}", report)
 
 
-def _sweep_request(
-    built: _Rows,
-    scene: Built,
-    joints: Mapping[str, ProjectJoint],
-    interfaces: Mapping[str, ProjectInterface],
-) -> KernelJointSweepInput | str:
-    """The sweep's request with the verified geometry of each part the scene places, or why there is none."""
+def _geometry(built: _Rows, scene: Built) -> list[dict[str, Any]] | str:
+    """The verified geometry of each part the scene places, as the ``kernel/inspect`` requests carry it, or why
+    there is none."""
     geometry = []
     for pn in sorted({each.pn for each in scene.instances}):
         files = built.geometry.get(pn)
@@ -1273,6 +1287,70 @@ def _sweep_request(
                 "source": files.source,
             }
         )
+    return geometry
+
+
+def _mounts(
+    kernel: MountKernel, built: _Rows, call: BuildCall, joints: Mapping[str, ProjectJoint]
+) -> list[CheckResult]:
+    """Send the one ``mount_distance`` request over the scene the assembly was built from, and judge each mount
+    the record declares (:func:`~benchhand_core.checks.mount.mount_results`); each is ``mount.unmeasured`` when
+    there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
+    reply. A joint that declares no mount is no mount here."""
+    declared = mounting.mounts_of(joints)
+    if not declared:
+        return []
+    request = _mount_request(built, call, declared)
+    if isinstance(request, str):
+        return mounting.not_measured(declared, request)
+    folder = make_new_job_folder(built.job, MOUNT_OUT)
+    if isinstance(folder, Finding):
+        return mounting.not_measured(declared, folder.message, {"code": folder.code})
+    reply = kernel.mount(assembling_kernel(built.kernels), built.job.folder / MOUNT_OUT, request)
+    if reply.output is None:
+        finding = reply.finding
+        if finding is None:
+            return mounting.not_measured(declared, f"{reply.provider} gave no mount distance")
+        why = f"{reply.provider} gave no mount distance: {finding.message}"
+        return mounting.not_measured(declared, why, {"code": finding.code})
+    instances = (
+        built.scene.instances if built.scene is not None else ()
+    )  # the request was made from the scene
+    return mounting.mount_results(declared, reply.output.values.mounts, instances)
+
+
+def _mount_request(
+    built: _Rows, call: BuildCall, declared: Sequence[mounting.Mount]
+) -> KernelMountDistanceInput | str:
+    """The mount distance's request over the scene the assembly was built from, or why there is none."""
+    if built.assembly != "built" or built.scene is None:
+        return "the build has no assembly built from every part, so it has no scene to measure"
+    if call.cancelled():
+        return "the build was cancelled before its mounts were measured"
+    geometry = _geometry(built, built.scene)
+    if isinstance(geometry, str):
+        return geometry
+    asked = mounting.mount_input(declared, built.scene.instances, geometry)
+    if asked is None:
+        return "no mount has both of its sides in the scene, so none is measured"
+    try:
+        return KernelMountDistanceInput.model_validate(asked)
+    except ValidationError as refusal:
+        first = refusal.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return f"its request breaks the kernel's contract at {where}: {first['msg']}"
+
+
+def _sweep_request(
+    built: _Rows,
+    scene: Built,
+    joints: Mapping[str, ProjectJoint],
+    interfaces: Mapping[str, ProjectInterface],
+) -> KernelJointSweepInput | str:
+    """The sweep's request with the verified geometry of each part the scene places, or why there is none."""
+    geometry = _geometry(built, scene)
+    if isinstance(geometry, str):
+        return geometry
     try:
         return KernelJointSweepInput.model_validate(
             sweeping.sweep_input(joints, scene.instances, interfaces, geometry)

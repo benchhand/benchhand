@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The mount distance of a build job: the ``kernel/inspect`` ``mount_distance`` request and its reply (design-v8.7 §2
+Assembly operations, §5 Build; §14 M4.22; bead bhn-hdcaj.22).
+
+The request goes to the provider of the kernel that assembled the scene (:func:`assembling_kernel`), as both kernels
+serve the operation: it needs OCCT only and reads each part as STEP, as the ``assemble`` stage does. A build of a
+project with no ``build123d`` environment so needs none for its mounts.
+
+:func:`mount_of` accounts for the reply as :func:`~benchhand_core.kernel.sweep_stage.sweep_of` does: a failed call, a
+refusal, a reply that answers another operation, breaks its contract or whose coverage isn't ``pass`` gives the finding
+that says why and no output. Nothing here writes into the job directory, and nothing here judges a mount: that is
+:func:`benchhand_core.checks.mount.mount_results`."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelMountDistanceInput,
+    KernelMountDistanceOutput,
+    KernelName,
+)
+
+from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, inspection_of
+from benchhand_core.providers import ProviderFailure
+from benchhand_core.providers.calls import HookOutcome
+
+__all__ = ["MOUNT_HOOK", "MOUNT_OUT", "KernelMount", "MountKernel", "mount_of"]
+
+MOUNT_HOOK = SWEEP_HOOK
+"""``kernel/inspect``, the hook every inspection goes through."""
+MOUNT_OUT = "mount"
+"""The mount distance's output folder in the job directory, fresh for its one request. The kernel writes no file."""
+_OPERATION = "mount_distance"
+
+
+@dataclass(frozen=True)
+class KernelMount:
+    """What the mount distance came to: the ``provider`` asked, the validated ``output``, or the ``finding`` of a call
+    that gave no usable output."""
+
+    provider: str
+    output: KernelMountDistanceOutput | None = None
+    finding: Finding | None = None
+
+
+class MountKernel(Protocol):
+    """The way a build job reaches the ``kernel/inspect`` hook for its mount distances."""
+
+    def mount(self, kernel: KernelName, out_dir: Path, request: KernelMountDistanceInput) -> KernelMount:
+        """One ``mount_distance`` request on the provider of ``kernel``, with ``out_dir`` as its ``outDir``."""
+        ...
+
+
+def mount_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelMount:
+    """The mount distance's result from the hook's ``outcome`` on the provider ``name``."""
+    output, finding, _deadline = inspection_of(name, outcome, _OPERATION, KernelMountDistanceOutput)
+    return KernelMount(name, output, finding)

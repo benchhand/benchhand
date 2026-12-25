@@ -1,0 +1,216 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A build job measures the mounts of the fixed joints of the scene its assembly was built from (design-v8.7 §2
+Assembly operations, §5 Build; §14 M4.22; O28; bead bhn-hdcaj.22).
+
+A saved copy of ``lamp-fdm``, whose fixed joint ``j-007`` mounts the bushing LMP-0008 into the base LMP-0001 at
+``SEAT`` and whose flow lists ``mount``, is built by the real ``build_version``. The kernel is the in-process stand-in
+of ``test_build_job``: its ``mount_distance`` reply puts both sides as far from the point as the point is from
+``SEAT``, or is the reply a test gives. The kernel's own measurement runs in the kernel suite
+(``providers/kernel/tests/kernel/test_mount_distance.py``), the judgement on literal replies in
+``checks/test_mount.py`` and a mount on a revolute joint in ``project/checks/test_save_checks.py``."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts import violations
+from benchhand_contracts.models.provider.protocol_schema import KernelMountDistanceInput
+from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
+from benchhand_core.kernel.mount_stage import KernelMount
+from benchhand_core.project.ulid import new_ulid
+from benchhand_core.record.finding import error
+from project.save_support import World, saved, world
+
+from kernel.test_build_job import LAMP_PARTS, FakeKernel, mount_reply
+
+PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelMountDistanceInput"
+SEAT = (3.935, 0.0, 21.5)
+J_007 = 'child = "base-bushing"\n'
+
+
+def _lamp(tmp_path: Path, point: tuple[float, float, float] = SEAT) -> World:
+    """A lamp whose ``j-007`` declares a mount at ``point`` and whose build list names ``mount``."""
+    found = world(tmp_path, lamp=True)
+    mount = f"mount = {{ point = [{point[0]}, {point[1]}, {point[2]}] }}\n"
+    _edit(found.folder / "assembly.toml", J_007, J_007 + mount)
+    _edit(found.folder / "flow.toml", '  "joint_sweep",\n', '  "joint_sweep",\n  "mount",\n')
+    return found
+
+
+def _edit(path: Path, old: str, new: str) -> None:
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new, 1))
+
+
+def _measuring(request: KernelMountDistanceInput) -> KernelMount:
+    """As far from both parts as the mount point is from ``SEAT``."""
+    (mount,) = request.mounts
+    far = math.dist(mount.point, SEAT)
+    return KernelMount("kernel-cadquery", mount_reply(request, parent=far, child=far))
+
+
+def _build(project: World, version: str, kernel: FakeKernel | None = None) -> tuple[BuildDone, FakeKernel]:
+    kernel = kernel or FakeKernel(measured=_measuring)
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), None))
+    assert isinstance(done, BuildDone), done
+    return done, kernel
+
+
+def _mounts(done: BuildDone) -> dict[str, dict[str, Any]]:
+    """The ``mount`` results ``checks.json`` holds, by subject."""
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    return {each["subject"]: each for each in checks if each["check"] == "mount"}
+
+
+def _outcome(result: dict[str, Any]) -> tuple[str, str | None]:
+    return result["status"], result.get("reason")
+
+
+@pytest.fixture(scope="module")
+def seated(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """A saved lamp whose ``j-007`` mounts at its seat and whose build list names ``mount``."""
+    project = _lamp(tmp_path_factory.mktemp("seated"))
+    return project, saved(project.save("a mounted bushing")).version
+
+
+@pytest.fixture(scope="module")
+def built(seated: tuple[World, str]) -> tuple[BuildDone, FakeKernel]:
+    return _build(*seated)
+
+
+def test_a_mount_on_the_bushing_s_seat_passes(built: tuple[BuildDone, FakeKernel]) -> None:
+    done, kernel = built
+
+    assert not done.failed, done.errors
+    ((_, out_dir, request),) = kernel.mounts
+    assert out_dir == done.job.folder / "mount"
+    asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert violations(PROTOCOL, asked) == []
+    assert [(each["joint"], each["parent"], each["child"], each["point"]) for each in asked["mounts"]] == [
+        ("j-007", "base", "base-bushing", [3.935, 0.0, 21.5])
+    ]
+    assert sorted(each["pn"] for each in asked["geometry"]) == LAMP_PARTS
+    ((_, _, assembled),) = kernel.assembles
+    assert (
+        asked["geometry"] == assembled.model_dump(mode="json", by_alias=True, exclude_none=True)["geometry"]
+    )
+    found = _mounts(done)
+    assert {subject: _outcome(each) for subject, each in found.items()} == {"j-007": ("pass", None)}
+    assert found["j-007"]["message"] == (
+        "j-007: the mount point lies on LMP-0001 (0 mm) and LMP-0008 (0 mm), within 0.01 mm."
+    )
+    assert (done.job.folder / "receipt.json").is_file()
+
+
+def test_the_report_holds_the_mount_line_of_the_joint(built: tuple[BuildDone, FakeKernel]) -> None:
+    done, _ = built
+
+    report = json.loads((done.job.folder / "report" / "report.json").read_bytes())
+
+    assert [
+        (each["joint"], each["result"]["status"], each["result"]["message"]) for each in report["mounts"]
+    ] == [
+        (
+            "j-007",
+            "pass",
+            "j-007: the mount point lies on LMP-0001 (0 mm) and LMP-0008 (0 mm), within 0.01 mm.",
+        )
+    ]
+
+
+def test_a_mount_moved_0_1_mm_off_the_seat_fails_naming_the_base(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    project = _lamp(tmp_path_factory.mktemp("off"), (SEAT[0], 0.1, SEAT[2]))
+    version = saved(project.save("a mount off its seat")).version
+
+    done, _ = _build(project, version)
+
+    assert not done.failed, done.errors
+    result = _mounts(done)["j-007"]
+    assert _outcome(result) == ("fail", "mount.off_contact")
+    assert result["report"]["missed"] == ["LMP-0001", "LMP-0008"]
+    assert "LMP-0001 by 0.1 mm" in result["message"]
+
+
+def test_only_a_joint_that_declares_a_mount_gets_a_mount_result(built: tuple[BuildDone, FakeKernel]) -> None:
+    done, kernel = built
+
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+
+    assert sorted(each["subject"] for each in checks if each["check"] == "mount") == ["j-007"]
+    assert [each.joint for each in kernel.mounts[0][2].mounts] == ["j-007"]
+
+
+def test_a_build_of_a_flow_that_leaves_mount_out_sends_no_mount_request(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    project = _lamp(tmp_path_factory.mktemp("left-out"))
+    _edit(project.folder / "flow.toml", '  "mount",\n', "")
+    version = saved(project.save("a mount the list leaves out")).version
+
+    done, kernel = _build(project, version)
+
+    assert kernel.mounts == []
+    assert _outcome(_mounts(done)["j-007"]) == ("unknown", "check.excluded")
+
+
+def test_a_mount_the_kernel_refuses_is_unmeasured_and_the_build_goes_on(seated: tuple[World, str]) -> None:
+    project, version = seated
+    refused = error(
+        "kernel.query_invalid", "kernel-cadquery", "no solid on the child", subject="mount_distance"
+    )
+    kernel = FakeKernel(measured=lambda _request: KernelMount("kernel-cadquery", finding=refused))
+
+    done, _ = _build(project, version, kernel)
+
+    assert not done.failed, done.errors
+    result = _mounts(done)["j-007"]
+    assert _outcome(result) == ("unknown", "mount.unmeasured")
+    assert result["report"]["code"] == "kernel.query_invalid"
+    assert "no solid on the child" in result["message"]
+    assert (done.job.folder / "receipt.json").is_file()
+
+
+def test_a_reply_for_another_joint_is_never_credited_to_the_mount(seated: tuple[World, str]) -> None:
+    project, version = seated
+
+    def other(request: KernelMountDistanceInput) -> KernelMount:
+        reply = mount_reply(request).model_dump(mode="json", by_alias=True)
+        reply["values"]["mounts"][0]["joint"] = "j-008"
+        return KernelMount("kernel-cadquery", type(mount_reply(request)).model_validate(reply))
+
+    done, _ = _build(project, version, FakeKernel(measured=other))
+
+    assert _outcome(_mounts(done)["j-007"]) == ("unknown", "mount.unmeasured")
+
+
+def test_a_build_of_some_parts_sends_no_mount_request_and_the_mount_is_unmeasured(
+    seated: tuple[World, str],
+) -> None:
+    project, version = seated
+    kernel = FakeKernel(measured=_measuring)
+
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), ["LMP-0008"]))
+
+    assert isinstance(done, BuildDone)
+    assert kernel.mounts == []
+    assert _outcome(_mounts(done)["j-007"]) == ("unknown", "mount.unmeasured")
+
+
+def test_two_builds_of_one_version_give_identical_mount_results(
+    seated: tuple[World, str], built: tuple[BuildDone, FakeKernel]
+) -> None:
+    first, _ = built
+
+    again, _ = _build(*seated)
+
+    assert _mounts(again) == _mounts(first)

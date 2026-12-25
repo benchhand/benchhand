@@ -34,11 +34,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsOutput,
     KernelJointSweepInput,
     KernelJointSweepOutput,
+    KernelMountDistanceInput,
+    KernelMountDistanceOutput,
     KernelName,
 )
 from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
+from benchhand_core.kernel.mount_stage import KernelMount
 from benchhand_core.kernel.sweep_stage import KernelSweep
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
@@ -178,6 +181,9 @@ class FakeKernel:
     sweeps: list[tuple[Path, KernelJointSweepInput]] = field(default_factory=list)
     swept: Callable[[KernelJointSweepInput], KernelSweep] | None = None
     """How a ``joint_sweep`` request is answered, when not by :func:`sweep_reply`."""
+    mounts: list[tuple[KernelName, Path, KernelMountDistanceInput]] = field(default_factory=list)
+    measured: Callable[[KernelMountDistanceInput], KernelMount] | None = None
+    """How a ``mount_distance`` request is answered, when not by :func:`mount_reply`."""
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -234,6 +240,42 @@ class FakeKernel:
         if self.swept is not None:
             return self.swept(request)
         return KernelSweep("kernel-build123d", sweep_reply(request))
+
+    def mount(self, kernel: KernelName, out_dir: Path, request: KernelMountDistanceInput) -> KernelMount:
+        self.mounts.append((kernel, out_dir, request))
+        if self.measured is not None:
+            return self.measured(request)
+        return KernelMount(f"kernel-{kernel.value}", mount_reply(request))
+
+
+def mount_reply(request: KernelMountDistanceInput, **distances: float) -> KernelMountDistanceOutput:
+    """A ``mount_distance`` reply with a row for each mount of ``request``: its point on both sides (distance 0),
+    each side's world point the parent's placement of the mount point, unless ``distances`` gives the distance of
+    ``parent`` or ``child``."""
+    placed = {each.occurrence: each.placement for each in request.occurrences}
+    rows = []
+    for mount in request.mounts:
+        matrix = placed[mount.parent]
+        world = [
+            sum(matrix[4 * row + column] * mount.point[column] for column in range(3)) + matrix[4 * row + 3]
+            for row in range(3)
+        ]
+        side = {"parent": mount.parent, "child": mount.child}
+        pns = {each.occurrence: each.pn for each in request.occurrences}
+        rows.append(
+            {
+                "joint": mount.joint,
+                "world_mm": world,
+                **{
+                    key: {"occurrence": path, "pn": pns[path], "distance_mm": distances.get(key, 0.0)}
+                    for key, path in side.items()
+                },
+            }
+        )
+    kernel_id = {"name": "build123d", "version": "0.13.0"}
+    return KernelMountDistanceOutput.model_validate(
+        {"operation": "mount_distance", "kernel": kernel_id, "values": {"mounts": rows}}
+    )
 
 
 def sweep_reply(request: KernelJointSweepInput) -> KernelJointSweepOutput:

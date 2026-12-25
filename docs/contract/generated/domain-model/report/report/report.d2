@@ -16,6 +16,7 @@ direction: right
     "furnished": "ReportFurnishedPart[]" { constraint: "req" }
     "analyses": "ReportAnalysisCase[]" { constraint: "req" }
     "sweeps": "ReportSweep[]" { constraint: "req" }
+    "mounts": "ReportMount[]" { constraint: "req" }
   }
   "report_report__ReportIdentity": {
     class: owned
@@ -69,6 +70,13 @@ direction: right
     "side": "ReportSweepSide = low|high"
     "result": "check-result" { constraint: "req" }
   }
+  "report_report__ReportMount": {
+    class: owned
+    label: "ReportMount  «type»"
+    shape: sql_table
+    "joint": "string"
+    "result": "check-result" { constraint: "req" }
+  }
 }
 "stub__process_check_result": {
   class: stub
@@ -95,3 +103,5 @@ direction: right
 "aggregate__report_report"."report_report"."analyses" -> "aggregate__report_report"."report_report__ReportAnalysisCase": "analyses [0..*]" { class: composition }
 "aggregate__report_report"."report_report__ReportSweep"."result" -> "stub__process_check_result": "result [1]" { class: association }
 "aggregate__report_report"."report_report"."sweeps" -> "aggregate__report_report"."report_report__ReportSweep": "sweeps [0..*]" { class: composition }
+"aggregate__report_report"."report_report__ReportMount"."result" -> "stub__process_check_result": "result [1]" { class: association }
+"aggregate__report_report"."report_report"."mounts" -> "aggregate__report_report"."report_report__ReportMount": "mounts [0..*]" { class: composition }

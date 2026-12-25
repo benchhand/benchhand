@@ -24,6 +24,8 @@ Relationships in diagram 1:
 | report | composition via `analyses` | ReportAnalysisCase | 0..* |
 | ReportSweep | association via `result` | check-result (process/check-result) | 1 |
 | report | composition via `sweeps` | ReportSweep | 0..* |
+| ReportMount | association via `result` | check-result (process/check-result) | 1 |
+| report | composition via `mounts` | ReportMount | 0..* |
 
 Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`project/part`](../project/part.md), [`solver/analysis`](../solver/analysis.md).
 
@@ -41,6 +43,7 @@ Types of other contracts, drawn as stubs: [`process/check-result`](../process/ch
 | `furnished` | `ReportFurnishedPart[]` | yes | Every existing part of the version, placed or not, by part number: customer-furnished, never supplied, and its ranges authored and never checked (design-v8.7 §2, Q3 (c)). The record caps neither the parts nor their ranges, so neither does the report |
 | `analyses` | `ReportAnalysisCase[]` | yes | Each load case the build expects, one per made part and load case, by part and load case: the solve and the matched result of each FEA check (design-v8.7 §§2, 6) |
 | `sweeps` | `ReportSweep[]` | yes | The motion sweep of each joint the build expects, one entry per side of a revolute or prismatic joint and one per fixed joint, in the record's joint order: the matched result of joint_sweep on it (design-v8.7 §§2, 6). It is empty when the record has no joint to sweep |
+| `mounts` | `ReportMount[]` | yes | The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount |
 
 ### `ReportIdentity`
 
@@ -102,6 +105,15 @@ The matched joint_sweep result of one side of a joint, or of a fixed joint, or o
 |---|---|---|---|
 | `joint` | `string` | no | The joint's id; absent for the project's one pair |
 | `side` | `ReportSweepSide = low\|high` | no | The side of nominal: low toward the range's minimum, high toward its maximum; absent for a fixed joint and for the project's one pair |
+| `result` | `check-result` | yes |  |
+
+### `ReportMount`
+
+The matched mount result of a fixed joint, or of the project when a flow list names mount and no joint declares one. The result's message is the report line: whether the mount point lies on both parts, within the tolerance, and what it misses otherwise; it measures no quantity
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `joint` | `string` | no | The joint's id; absent for the project's one pair |
 | `result` | `check-result` | yes |  |
 
 ## Enums

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from benchhand_contracts.models.project.assembly_schema import ProjectJointType
+from benchhand_contracts.models.project.assembly_schema import ProjectJointType, ProjectMount
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, names
 from benchhand_core.project.load import PART, judge
@@ -212,6 +212,49 @@ def test_an_assembly_with_only_fixed_joints_still_expects_each_one_declared_inap
         (("joint_sweep", "j-007"), None, "joint.fixed"),
         (("joint_sweep", "j-008"), None, "joint.fixed"),
         (("joint_sweep", "j-009"), None, "joint.fixed"),
+    ]
+
+
+def mounted_record(*joints: str) -> Record:
+    """The lamp's record with a ``mount`` on each of ``joints``, whatever their type."""
+    lamp = lamp_record()
+    assert lamp.assembly is not None
+    table = {
+        key: joint.model_copy(update={"mount": ProjectMount(point=[3.935, 0.0, 21.5])})
+        if key in joints
+        else joint
+        for key, joint in (lamp.assembly.joint or {}).items()
+    }
+    return Record(lamp.parts, lamp.assembly.model_copy(update={"joint": table}))
+
+
+def test_a_fixed_joint_that_declares_a_mount_expects_the_mount_check_on_its_id_and_no_other_joint_does() -> (
+    None
+):
+    expected = expected_set(fdm_registry(), mounted_record("j-007"), build_list("mount"))
+    assert [(pair.key, pair.gap, pair.excluded) for pair in expected.pairs if pair.check == "mount"] == [
+        (("mount", "j-007"), "not_built", False)
+    ]
+
+
+def test_a_mount_a_list_leaves_out_is_still_expected_and_marked_excluded() -> None:
+    expected = expected_set(fdm_registry(), mounted_record("j-007"), lamp_flow())
+    assert [(pair.key, pair.excluded) for pair in expected.pairs if pair.check == "mount"] == [
+        (("mount", "j-007"), True)
+    ]
+
+
+def test_a_mount_on_a_revolute_joint_is_the_save_check_s_and_gets_no_pair_of_its_own() -> None:
+    expected = expected_set(fdm_registry(), mounted_record("j-003"), build_list("mount"))
+    assert [pair.key for pair in expected.pairs if pair.check == "mount"] == [("mount", "project")]
+
+
+def test_a_record_with_no_mount_expects_none_unless_a_list_names_the_check() -> None:
+    bare = expected_set(fdm_registry(), lamp_record(), lamp_flow())
+    assert [pair.key for pair in bare.pairs if pair.check == "mount"] == []
+    listed = expected_set(fdm_registry(), lamp_record(), build_list("mount"))
+    assert [(pair.key, pair.gap) for pair in listed.pairs if pair.check == "mount"] == [
+        (("mount", "project"), "not_built")
     ]
 
 

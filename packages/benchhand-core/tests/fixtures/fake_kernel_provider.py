@@ -4,7 +4,8 @@
 
 """A kernel provider for the host's tests (spec 016): ``python fake_kernel_provider.py``. It serves ``kernel/inspect``
 and answers a ``measure`` with a distance of 12.5 mm, and a ``joint_sweep`` with a pass of each side of each moving
-joint at its authored travel and ``not_applicable`` for each fixed one, and a ``kernel/export`` with one mesh of one triangle per
+joint at its authored travel and ``not_applicable`` for each fixed one, and a ``mount_distance`` with each mount's
+point on both sides (distance 0), and a ``kernel/export`` with one mesh of one triangle per
 destination the request names: a binary STL whose header, or a complete 3MF package (content types, relationships
 and a model with its build item) whose model metadata, says ``<format> of <pn>``. Its bytes are fixed by that text:
 ``api.kernel_support.mesh_bytes`` builds the same files apart from it, so a test compares the published bytes. A
@@ -137,6 +138,25 @@ def _swept(asked: dict[str, Any]) -> list[dict[str, Any]]:
     return subjects
 
 
+def _mounted(asked: dict[str, Any]) -> list[dict[str, Any]]:
+    """A ``mount_distance`` reply's rows: each mount's point lies on both sides, at the parent's placement of it."""
+    placed = {each["occurrence"]: each for each in asked["occurrences"]}
+    rows = []
+    for mount in asked["mounts"]:
+        matrix = placed[mount["parent"]]["placement"]
+        world = [
+            sum(matrix[4 * row + column] * mount["point"][column] for column in range(3))
+            + matrix[4 * row + 3]
+            for row in range(3)
+        ]
+        sides = {
+            key: {"occurrence": mount[key], "pn": placed[mount[key]]["pn"], "distance_mm": 0.0}
+            for key in ("parent", "child")
+        }
+        rows.append({"joint": mount["joint"], "world_mm": world, **sides})
+    return rows
+
+
 _SWEEP_COVERAGE = {
     "sweep-coverage-unknown": Coverage(status=Status.unknown, reason="high endpoint not reached")
 }
@@ -189,6 +209,13 @@ def inspect(params: HookParamsBase, ctx: Context) -> HookResultBase:
         output = {"operation": "joint_sweep", "kernel": KERNEL, "values": {"subjects": subjects}}
         coverage = _SWEEP_COVERAGE.get(WRONG or "", Coverage(status=Status.pass_))
         return HookResultBase(coverage=coverage, artifacts=[], output=output)
+    if params.input["operation"] == "mount_distance":
+        output = {
+            "operation": "mount_distance",
+            "kernel": KERNEL,
+            "values": {"mounts": _mounted(params.input)},
+        }
+        return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
     assert params.input["operation"] == "measure"
     values = {"distance_mm": 12.5, "method": "exact"}
     output = {"operation": "measure", "kernel": KERNEL, "values": values}
