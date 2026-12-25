@@ -1,0 +1,6 @@
+[project]
+title = "Topology cantilever, remodelled"
+units = "mm"
+
+[build]
+kernel = "cadquery"

@@ -1384,6 +1384,7 @@ packages/benchhand-core/tests/storage/test_project_lock.py::test_a_wait_past_the
 packages/benchhand-core/tests/storage/seal/test_publish.py::test_a_version_manifest_over_the_reader_cap_is_refused_before_the_publish  # 1.1 s slowest case
 packages/benchhand-core/tests/test_codes.py::test_a_code_listed_as_unemitted_has_no_emission_site  # 10.7 s slowest case
 packages/benchhand-core/tests/test_codes.py::test_the_provider_host_emits_derived_codes_the_registry_holds  # 8.2 s slowest case
+packages/benchhand-core/tests/topopt/test_remodel.py::test_the_remodelled_part_gets_fea_strength_and_stiffness_from_its_solves_and_its_report_cites_no_field  # 1.9 s, a save and a build of topopt-cantilever-remodel with its report rendered (bhn-ni4ib.23); the field-is-never-a-check guards (requirement.field_not_check in test_save_checks.py, analysis.topopt in test_tool.py) stay on PRs
 packages/benchhand-core/tests/test_job_interrupted.py::test_a_killed_services_running_jobs_answer_interrupted_with_the_call_that_started_them  # 1.1 s slowest case
 packages/benchhand-core/tests/test_job_keys.py::test_a_keyed_start_judges_the_claim_holder_whose_service_died_after_this_one_opened  # 1.2 s slowest case
 packages/benchhand-core/tests/test_job_process.py::test_the_group_dies_when_its_parent_is_killed_outright  # 1.1 s slowest case

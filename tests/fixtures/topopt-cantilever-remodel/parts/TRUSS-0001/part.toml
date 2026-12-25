@@ -1,0 +1,15 @@
+title = "Cantilever truss"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+thickness = 10.0
+
+# The design space's case (M3.21's topopt-cantilever): held at the x = 0 end face, 100 N down on the x = 120 end
+# face, which is the 10 mm strip.
+[[load_case]]
+id = "tip"
+fixed = ["fixed_end"]
+forces = [{ feature = "load_strip", n = [0.0, -100.0, 0.0] }]
