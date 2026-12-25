@@ -1514,7 +1514,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### job-journal
 
-**In-memory jobs with a journal in .benchhand/jobs.sqlite.** Keep job state in memory while the server runs, and journal each job's start, finish and failure, its arguments, their digest and its idempotency key in the jobs table of .benchhand/jobs.sqlite. The same key with the same inputs replays; different inputs are a conflict. After a restart jobs.status answers interrupted with the exact re-run call.
+**In-memory jobs with a journal in .benchhand/jobs.sqlite.** Keep job state in memory while the server runs, and journal a job's start, finish and failure, its arguments, their digest and its idempotency key in the jobs table of .benchhand/jobs.sqlite when the journal is on and free; an unkeyed job runs in memory only otherwise. While a key has a claim, the same inputs join it and different inputs are a conflict; a matching retry after a failure, a cancellation or an interruption starts fresh. After a restart, jobs.status answers interrupted, with the exact re-run call, for a recorded unfinished job whose owner is gone.
 
 - Layer and container: core, `containers.md:jobService`
 - Phase and status: P2, built, baseline
