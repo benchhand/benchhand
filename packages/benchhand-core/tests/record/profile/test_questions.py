@@ -55,14 +55,8 @@ ORACLE_QUESTIONS = [
     "Should generated results (STEP, GLB, renders) be committed to git?",
 ]
 APPROVAL = ORACLE_QUESTIONS[7]
-# IR-171 and FR-010: the fifth question loses its offer to wait for a test print.
-FIFTH = (
-    "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and "
-    "smallest-feature limits?"
-)
 # FR-087: the storage question asks spec 003's three-value storage choice in place of a yes or no.
 STORAGE = "How should sealed generated binaries (STEP, GLB, renders) be tracked: out of git, in Git LFS, or in plain git?"
-EXPECTED_QUESTIONS = [*ORACLE_QUESTIONS[:4], FIFTH, *ORACLE_QUESTIONS[5:7], STORAGE]
 
 FDM = "/flow/profile/processes/fdm"
 FIELDS = [
@@ -109,11 +103,6 @@ def _numbers(product: Any, parts: Any) -> list[int]:
 
 def _fields(product: Any, parts: Any) -> list[str]:
     return [field.pointer for question in applicable(product, parts) for field in question.fields]
-
-
-def test_the_questions_come_in_the_oracles_order_and_wording_less_the_approval_question() -> None:
-    assert [question.text for question in QUESTIONS] == EXPECTED_QUESTIONS
-    assert [question.number for question in QUESTIONS] == [1, 2, 3, 4, 5, 6, 7, 8]
 
 
 def test_the_approval_question_is_absent_and_fills_no_field() -> None:

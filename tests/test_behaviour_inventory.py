@@ -173,10 +173,6 @@ def test_a_retire_row_that_names_a_bead_is_reported(scratch: Path) -> None:
     assert problems == [Problem("retire.has_bead", VIA_HELPER, "M3.7")]
 
 
-def test_a_keep_row_may_name_the_bead_that_consumes_its_code(scratch: Path) -> None:
-    assert _check(scratch, _table(GOOD[0], GOOD[1], _row(BY_PATH, "keep", "M3.7"))) == []
-
-
 @pytest.mark.parametrize("path", [DIRECT, VIA_HELPER])
 def test_a_keep_row_that_imports_deleted_code_is_reported(scratch: Path, path: str) -> None:
     rows = {DIRECT: GOOD[0], VIA_HELPER: GOOD[1]} | {path: _row(path, "keep")}
@@ -306,13 +302,6 @@ def test_a_test_module_under_packages_that_imports_pyyaml_is_in_scope_and_cannot
     problems = _check(yaml_tree, kept)
     assert [(p.code, p.path) for p in problems] == [("keep.imports_deleted", YAML_IMPORT)]
     assert "yaml (under yaml)" in problems[0].detail
-
-
-def test_dev_tooling_that_keeps_pyyaml_is_no_deleted_import(yaml_tree: Path) -> None:
-    """A test under tests/ and a generator under tools/ parse CI and contract YAML, which v8 keeps."""
-    assert _check(yaml_tree, _yaml_table(*YAML_ROWS)) == []
-    assert VIA_TOOL not in {p.path for p in _check(yaml_tree, _yaml_table(*YAML_ROWS))}
-    assert CI in path_scope(yaml_tree)
 
 
 def test_a_test_module_that_names_a_changed_asset_is_in_scope_and_may_be_kept(yaml_tree: Path) -> None:

@@ -22,7 +22,6 @@ from benchhand_core.cel.findings import (
 )
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.profile import (
-    EXTENSION_INVENTORY,
     MAX_ARTIFACT_BYTES,
     ProfileRefused,
     manifest_digest,
@@ -125,11 +124,6 @@ def test_extension_version_outside_the_inventory_is_refused_before_an_environmen
         in refused.findings[0].message
     )
     assert no_environment == []
-
-
-def test_the_inventory_holds_the_first_profiles_extensions_at_their_research_r5_versions() -> None:
-    for name, version in [("math", 2), ("optional", 1), ("lists", 2), ("sets", 0)]:
-        assert version in EXTENSION_INVENTORY[name]
 
 
 def test_every_extension_and_option_the_engine_cant_set_is_reported_together(

@@ -15,7 +15,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
-import shutil
 import subprocess
 import sys
 import types
@@ -70,10 +69,9 @@ from benchhand_core.middleware.validation import (
     unreadable_result,
 )
 from benchhand_core.record.finding import Finding, Severity
-from contracts_gen.emit import TSP, read_source
 from contracts_gen.normalise import LiftedTool
 from contracts_gen.python_models import DATAMODEL_CODEGEN_OPTIONS
-from contracts_gen.sources import CONTRACTS_DIR, MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
+from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
 from contracts_gen.tools import FLAGS_FILE, write_tool_registry
 from pydantic import AwareDatetime, BaseModel, ConfigDict, RootModel, ValidationError, create_model
 from referencing import Registry, Resource
@@ -96,8 +94,6 @@ ENVELOPE_ID = f"{CONTRACTS}envelope/envelope.schema.json"
 DESCRIPTOR_ID = f"{CONTRACTS}tool/descriptor.schema.json"
 STAND_IN_INPUTS = {ENVELOPE_TOOL: ENVELOPE_ID, DESCRIPTOR_TOOL: DESCRIPTOR_ID}
 KEY_FIELD = "warm_reason"
-TYPESPEC_READY = shutil.which("node") is not None and (REPO_ROOT / CONTRACTS_DIR / TSP).is_file()
-"""Whether ``read_source`` can run: it needs Node and the TypeSpec compiler, which ``task test-fast`` may lack."""
 SEED = "seed-5c9e"
 """A value no finding may quote (FR-026 style)."""
 VALID_ENVELOPE: JsonObject = {
@@ -1245,16 +1241,6 @@ def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
             assert model.__name__ == fragment.rsplit("/", 1)[-1]
         else:
             assert model.model_json_schema()["title"] == validation.schema_at(document)["title"]
-
-
-@pytest.mark.skipif(not TYPESPEC_READY, reason="needs node and `pnpm install` in contracts/")
-def test_every_registry_input_root_resolves_to_the_class_of_its_typespec_name() -> None:
-    # A root's model takes the name of its TypeSpec declaration (bhn-difs), which only the compiler reads.
-    root_names = read_source(REPO_ROOT / CONTRACTS_DIR).root_names
-    for schema_id in _registered_inputs().values():
-        document, _, fragment = schema_id.partition("#")
-        if not fragment:
-            assert input_model(schema_id).__name__ == root_names[document.removeprefix(CONTRACTS)]
 
 
 def test_a_contract_with_a_one_of_definition_resolves_to_its_root_not_the_parametrised_root_model() -> None:

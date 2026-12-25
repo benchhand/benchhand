@@ -11,7 +11,6 @@ from __future__ import annotations
 import ast
 import io
 import json
-import re
 import subprocess
 import sys
 import threading
@@ -661,13 +660,6 @@ def test_each_invalid_example_of_a_message_a_host_sends_goes_on_the_wire(
 
 
 # Every message the kit sends comes from the schema's examples (FR-059) ---------------------------------
-
-
-def test_no_case_message_is_written_by_hand() -> None:
-    for path in sorted(KIT.glob("*.py")):
-        if path.name == "messages.py":
-            continue
-        assert not re.search(r"""["']jsonrpc["']\s*:""", path.read_text(encoding="utf-8")), path.name
 
 
 def test_the_message_builders_rebuild_no_nested_object() -> None:

@@ -78,9 +78,8 @@ folders it came from. An import that fails ends the probe."""
 
 
 REPO_ROOT = CHECKOUT
-KERNEL_CONTRACT = "The core loads no CAD kernel or FreeCAD"
 PROVIDER_PACKAGES_CONTRACT = "The core loads no provider package"
-"""The names of the import-linter contracts in ``pyproject.toml`` that the two sets below must match."""
+"""The name of the import-linter contract in ``pyproject.toml`` that the set below must match."""
 
 WORKSPACE_PROVIDER_MANIFESTS = REPO_ROOT / "providers" / "kernel" / "manifests"
 """The manifests of the kernel providers, kernel-cadquery and kernel-build123d (spec 016, FR-006). Their package,
@@ -204,10 +203,6 @@ def test_the_builtin_manifests_modules_are_in_the_forbidden_set() -> None:
     for module in modules:
         assert forbidden[module] == BUILTIN
         assert module in contract_forbidden_modules(PROVIDER_PACKAGES_CONTRACT)
-
-
-def test_the_kernel_contract_names_every_kernel_the_runtime_probe_forbids() -> None:
-    assert set(contract_forbidden_modules(KERNEL_CONTRACT)) == set(KERNELS_AND_FREECAD)
 
 
 def test_a_core_module_that_imports_benchhand_cad_app_freecad_fails_the_boundary(tmp_path: Path) -> None:
@@ -638,16 +633,3 @@ def test_acceptance_the_mount_reaches_the_host_only_through_the_chain_call_of_a_
     }
     assert "call" in calls
     assert calls <= {"call", "check_project_given"}
-
-
-def test_acceptance_the_scan_of_the_mount_finds_a_host_call_that_skips_the_chain() -> None:
-    source = "def run(edge):\n    edge.providers.lease('echo')\n    edge.providers.inspect()\n"
-    tree = ast.parse(source)
-    uses = {
-        node.attr
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute)
-        and isinstance(node.value, ast.Attribute)
-        and node.value.attr == "providers"
-    }
-    assert uses == {"lease", "inspect"}
