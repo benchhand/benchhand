@@ -15,7 +15,7 @@ from pathlib import Path
 
 import freecad_evidence
 import pytest
-from benchhand_core.freecad.versions import downloads, shipped
+from benchhand_core.freecad.versions import downloads, read_versions, shipped
 
 ROOT = Path(__file__).resolve().parents[1]
 GIT = shutil.which("git")
@@ -435,3 +435,57 @@ def test_a_leg_that_gives_no_topology_step_or_cases_is_not_qualified(tmp_path: P
             f"the required case {TOPOPT_MODULE}::{TOPOPT[0][1]} failed",
         ],
     )
+
+
+def two_supported_entries(platform: str) -> str:
+    """A list that holds two supported versions, each with its own archive on ``platform``."""
+    kind = "dmg" if platform.startswith("macos") else "appimage"
+    return "".join(
+        f"""
+[[versions]]
+version = "{version}"
+status = "supported"
+release_url = "https://example.com/{version}"
+checksums_url = "https://example.com/{version}/"
+
+[[versions.platforms]]
+name = "{platform}"
+kind = "{kind}"
+url = "https://example.com/{version}/freecad.{kind}"
+sha256 = "{fill * 64}"
+"""
+        for version, fill in (("1.2.0", "a"), ("1.1.4", "b"))
+    )
+
+
+def test_two_supported_versions_on_one_platform_each_leave_a_passing_record_of_their_own(
+    tmp_path: Path,
+) -> None:
+    """FR-049: one record for each platform and qualification key, so a second supported version on a platform neither
+    overwrites the first one's record nor shares its key."""
+    platform = freecad_evidence.this_platform()
+    assert platform is not None
+    listed = read_versions(two_supported_entries(platform).encode())
+    assert listed.findings == ()
+    (tmp_path / "junit.xml").write_text(PASSED)
+    records = {}
+    for version in ("1.2.0", "1.1.4"):
+        args = freecad_evidence.parse(
+            ["--version", version, "--platform", platform, f"--junit={tmp_path / 'junit.xml'}"]
+            + [f"--step={step}" for step in GREEN]
+        )
+        records[version] = (args.out.name, freecad_evidence.record(args, versions=listed))
+    assert {version: name for version, (name, _) in records.items()} == {
+        "1.2.0": f"freecad-evidence-1.2.0-{platform}.json",
+        "1.1.4": f"freecad-evidence-1.1.4-{platform}.json",
+    }
+    assert {version: (found["result"], found["reasons"]) for version, (_, found) in records.items()} == {
+        "1.2.0": ("pass", []),
+        "1.1.4": ("pass", []),
+    }
+    keys = {version: found["key"] for version, (_, found) in records.items()}
+    assert {version: key["archiveSha256"] for version, key in keys.items()} == {  # type: ignore[index]
+        "1.2.0": "a" * 64,
+        "1.1.4": "b" * 64,
+    }
+    assert keys["1.2.0"] != keys["1.1.4"]
