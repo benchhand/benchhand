@@ -4,12 +4,11 @@
 
 """The stdio relay between a host and the server (spec 017 FR-021 to FR-023, FR-047), and each host's stream
 parser, offline: a scripted server stands in for ``benchhand mcp`` and recorded stream lines for each host. The
-relay in front of the candidate's ``benchhand mcp`` waits for spec 014 (bhn-3ca0)."""
+relay in front of the candidate's ``benchhand mcp`` runs against the shipped server."""
 
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -30,13 +29,18 @@ from release_eval.agent_relay import Relay, call_entry, main, trace_line
 from release_eval.agent_runner import RELEASE_EVAL_PARENT, waiting_gate
 from wait_support import poll, wait_until
 
-SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
+LAMP_FDM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "lamp-fdm"
 
 
-def _relay(tmp_path: Path, server: list[str], requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _relay(
+    tmp_path: Path, server: list[str], requests: list[dict[str, Any]], project: Path | None = None
+) -> list[dict[str, Any]]:
     paths = RunPaths(tmp_path / "run")
     paths.make()
-    paths.project.mkdir()
+    if project is None:
+        paths.project.mkdir()
+    else:
+        shutil.copytree(project, paths.project)
     env_file = paths.root / "server-env.json"
     env_file.write_text(json.dumps(server_environment(paths, harness_environ(tmp_path))), encoding="utf-8")
     argv = [sys.executable, "-m", "release_eval.agent_relay", "--log", str(paths.log), "--project"]
@@ -213,21 +217,27 @@ def test_codex_s_written_config_turns_off_its_shell_and_hooks(tmp_path: Path) ->
     assert (config.own_tools, config.mcp_servers, config.hooks) == ((), ("benchhand",), ())
 
 
-@pytest.mark.skipif(
-    not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
-)
 def test_the_relay_carries_a_call_to_the_candidate_s_stdio_server(tmp_path: Path) -> None:
     benchhand = shutil.which("benchhand")
     assert benchhand is not None
     project = tmp_path / "run" / "project"
-    initialize = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}
+    params = {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"},
+    }
+    initialize = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": params}
+    call = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "flow.guide", "arguments": {}},
+    }
 
-    log = _relay(
-        tmp_path, [benchhand, "mcp", "--project", str(project)], [initialize, _call(1, "list", "config.list")]
-    )
+    log = _relay(tmp_path, [benchhand, "mcp", "--project", str(project)], [initialize, call], LAMP_FDM)
 
     calls = [entry for entry in log if entry["kind"] == "call"]
-    assert calls[0]["status"] in ("ok", "refused", "error")
+    assert [(entry["tool"], entry["status"]) for entry in calls] == [("flow.guide", "ok")]
 
 
 def test_a_relay_killed_mid_call_leaves_the_call_s_start_in_the_log(tmp_path: Path) -> None:

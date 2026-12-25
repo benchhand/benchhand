@@ -7,9 +7,8 @@
 The write tools are those the published registry gives ``write`` access. Each built one, offered on surface
 ``debug``, runs the three scripted orderings of an editor's save, before its reads, between its reads and its
 write, and after its write, each with its expected result; then random delays within the call
-(``release_eval.concurrent_edits``); then two stdio sessions on one project, which wait for spec 014's server
-(bhn-3ca0). A tool still a stub names its bead, and a tool behind a release flag that is off by default names the
-flag (lead ruling on bhn-ma9cz). Any other write tool with no F8 seed fails.
+(``release_eval.concurrent_edits``); then two stdio sessions on one project. A tool still a stub names its bead,
+and a tool behind a release flag that is off by default names the flag (lead ruling on bhn-ma9cz). Any other write tool with no F8 seed fails.
 
 ``version.seal`` is the exception: the chain's policy step refuses it on every ordering until spec 001's stage check
 ships (bhn-ibwg), so its body never runs and none of F8's seal cases can observe a seal. One smoke test pins that
@@ -29,6 +28,7 @@ import os
 import subprocess
 import threading
 import time
+import tomllib
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -57,7 +57,7 @@ from release_eval.concurrent_edits import (
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, WorkerReply
 from release_eval.oracles import CallLimit, CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
 from release_eval.runner import ContainedRun, Lane
-from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, SPEC_014, STUB_BEADS, seed_arguments, stdio_caller
+from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, STUB_BEADS, seed_arguments, stdio_caller
 
 pytestmark = pytest.mark.fuzz
 
@@ -194,6 +194,15 @@ def sealed_or_record_changed(_value: Any, envelope: Mapping[str, Any] | None) ->
 OLD_LAYOUT = "project.old_layout"
 
 
+V8_PROJECT = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm"
+"""The project the two-session cell serves: ``benchhand mcp`` starts only on a folder that holds ``benchhand.toml``
+(spec 014, FR-026), which the prototype-layout seed of the scripted orderings doesn't."""
+NOT_ON_MCP = {
+    "recheck.stamp": "the server doesn't offer it on surface mcp (chain.dispatch.unknown_tool), so no session can race it",
+}
+"""The write tools whose two-session cell skips because the stdio server doesn't offer them."""
+
+
 def old_layout_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
     """``project.open`` on the stampable seed, which holds design/, the prototype's layout (C-33): it refuses before
     it reads git or writes anything, whatever the ordering."""
@@ -244,7 +253,19 @@ every ordering, before it reads git or writes anything, and the editor's save st
 no call reaches a first init, so the scripted orderings can't observe the design's concurrent-init rule: one id,
 with a winner and a reuser that reads the winner's id. The real-git overlapping-init tests cover it, two threads
 on one folder with and without a ``benchhand.toml`` (``packages/benchhand-core/tests/project/test_open.py``), and
-the two-session cell will once spec 014's stdio server lands (bhn-3ca0)."""
+the two-session cell, which runs the stdio server."""
+TWO_SESSION_SEEDS = {
+    "project.open": WriteToolSeed(
+        tool="project.open",
+        arguments={"init": True},
+        save_path="requirements.toml",
+        conflict_codes=frozenset(),
+        intended={},
+    ),
+}
+"""The two-session fixtures, which run on ``V8_PROJECT``, whose ``benchhand.toml`` has no project id: two sessions
+initialising the folder at once while the editor saves its ``requirements.toml``. ``intended`` is empty: the cell judges the editor's save and the oracles, not an
+ordering's result."""
 WRITTEN = {
     "recheck.stamp": [".benchhand/recheck.json"],
     "project.open": [],
@@ -679,20 +700,23 @@ def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzR
 
 
 @pytest.mark.fuzz_generation
-@pytest.mark.skipif(
-    not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
-)
 @pytest.mark.parametrize("tool", WRITE_TOOLS)
 def test_f08_two_sessions_on_one_project(
     tool: str,
     f08_offered: list[str],
-    stamp_copies: ProjectCopies,
+    tmp_path: Path,
     round_dir: Path,
     request: pytest.FixtureRequest,
 ) -> None:
-    seed = require_seed(tool, f08_offered)
+    require_seed(tool, f08_offered)
     if tool in SEAL_BLOCKED:
         pytest.skip(f"{tool}: {SEAL_BLOCKED[tool]}")
+    if tool in NOT_ON_MCP:
+        pytest.skip(f"{tool}: {NOT_ON_MCP[tool]}")
+    if tool not in TWO_SESSION_SEEDS:
+        pytest.fail(f"the write tool {tool} has no two-session seed, and no reason says it needs none")
+    seed = TWO_SESSION_SEEDS[tool]
+    stamp_copies = ProjectCopies.plant(tmp_path, V8_PROJECT)
     lane: Lane = request.getfixturevalue("lane")
     scratch_root: Path = request.getfixturevalue("scratch_root")
     first, second = stdio_caller(lane, scratch_root), stdio_caller(lane, scratch_root)
@@ -725,6 +749,36 @@ def test_f08_two_sessions_on_one_project(
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
     assert cell.budget.spent, cell.budget.report()
+
+
+def test_two_stdio_sessions_that_init_one_project_at_once_read_one_project_id(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    copies = ProjectCopies.plant(tmp_path, V8_PROJECT)
+    lane: Lane = request.getfixturevalue("lane")
+    scratch_root: Path = request.getfixturevalue("scratch_root")
+    sessions = [stdio_caller(lane, scratch_root), stdio_caller(lane, scratch_root)]
+    arguments = json.dumps(TWO_SESSION_SEEDS["project.open"].arguments)
+    envelopes: list[dict[str, Any] | None] = [None, None]
+
+    def call(index: int) -> None:
+        envelopes[index] = sessions[index].call_envelope(copies.work, "project.open", arguments, 60.0)[1]
+
+    threads = [threading.Thread(target=call, args=(index,)) for index in range(2)]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(120.0)
+    finally:
+        for session in sessions:
+            session.close()
+
+    assert [envelope["status"] if envelope else None for envelope in envelopes] == ["ok", "ok"]
+    ids = {envelope["payload"]["project_id"] for envelope in envelopes if envelope}
+    assert ids == {
+        tomllib.loads((copies.work / "benchhand.toml").read_text(encoding="utf-8"))["project"]["id"]
+    }
 
 
 def test_a_two_session_example_serialises_the_arguments_before_it_reads_the_delay(
