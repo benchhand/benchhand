@@ -446,17 +446,18 @@ def test_doctor_stamp_changes_with_a_manifests_version(
     assert before != after
 
 
-def test_a_second_doctor_call_after_a_manifest_changed_carries_no_stamp(
+def test_a_second_doctor_call_after_a_manifest_changed_stamps_the_bytes_discovery_read(
     tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FR-058: discovery runs once per session, so after a listed manifest's version changed, a second doctor call on
-    the same edge reads new bytes that discovery never validated. Its provider check reports the change, and the call
-    carries no stamp rather than credit the old manifest's digest."""
+    """FR-066: discovery runs once per session and an edited manifest takes effect after a restart. A second doctor
+    call on the same edge after a listed manifest's version changed judges and stamps the bytes discovery read, as
+    its first call did, and compares nothing again."""
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
     )
     monkeypatch.chdir(_project(tmp_path / "project"))
-    _manifests(tmp_path, user_config_dir, "1.2.3")
+    _installed, listed = _manifests(tmp_path, user_config_dir, "1.2.3")
+    first_digest = _sha(listed.read_bytes())
     edge = make_edge(["doctor"])
     assert edge.providers is not None
     try:
@@ -466,14 +467,15 @@ def test_a_second_doctor_call_after_a_manifest_changed_carries_no_stamp(
     finally:
         edge.providers.close()
 
-    assert first.provenance is not None
-    assert "listed/benchhand-provider.toml" in [item.path for item in first.provenance.inputs]
-    assert second.provenance is None
-    assert codes.PROVENANCE_NOT_STAMPED in [finding.code for finding in second.findings]
-    assert second.payload is not None
-    check = _checks(second.payload)["provider.manifest.listed"]
-    facts = {fact["name"]: fact["value"] for fact in check["facts"]}
-    assert (check["status"], facts["code"]) == ("fail", "infra.provider.manifest_changed")
+    entry = {"root": "user-config", "path": "listed/benchhand-provider.toml", "sha256": first_digest}
+    for each in (first, second):
+        assert each.provenance is not None
+        assert entry in [item.model_dump(mode="json", exclude_none=True) for item in each.provenance.inputs]
+        assert each.payload is not None
+        facts = {
+            fact["name"]: fact["value"] for fact in _checks(each.payload)["provider.manifest.listed"]["facts"]
+        }
+        assert facts["version"] == "1.2.3"
 
 
 def test_a_collision_message_names_no_losing_absolute_pin(

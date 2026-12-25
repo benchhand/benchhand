@@ -16,7 +16,6 @@ CODES: Mapping[str, str] = {
     "infra.provider.environment_failed": "the provider's environment can't be made ready, so it isn't started",
     "infra.provider.exited": "the provider's process ended, or its connection closed, before the call finished",
     "infra.provider.inputs_unopened": "the call didn't open the provider's settings and manifest files through the step interface, so the provider isn't started",
-    "infra.provider.manifest_changed": "a settings or manifest file differs from the one discovery validated, so the call is refused until a restart",
     "infra.provider.manifest_invalid": "a provider's manifest breaks the manifest schema, so the provider stays out of use",
     "infra.provider.out_dir_refused": "the folder that would hold a provider call's outDir lies outside the cache or inside the project, so no provider is started",
     "infra.provider.output_invalid": "a provider's output, such as an artifact it lists, fails the host's checks",

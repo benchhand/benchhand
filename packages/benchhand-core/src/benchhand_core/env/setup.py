@@ -534,7 +534,7 @@ def _resolved_root(root: Path) -> tuple[Path, str | None]:
 
 
 def _cause(error: BaseException) -> str:
-    """An errno name, such as EACCES, a provider host's finding code, such as ``infra.provider.manifest_changed``,
+    """An errno name, such as EACCES, a provider host's finding code, such as ``infra.provider.environment_failed``,
     or the exception's type name: never its text, which can hold a host path."""
     if isinstance(error, ProviderFailure):
         return error.code

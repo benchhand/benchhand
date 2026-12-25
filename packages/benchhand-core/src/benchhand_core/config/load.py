@@ -195,11 +195,6 @@ class LoadedConfig[ModelT: ContractModel]:
     such a file may set is unknown, so no consumer runs on the defaults in its place: only a file whose entry
     ``lstat`` proves missing gives them (spec 009, FR-061, FR-063; PR #184 review r5, P1; r6, F1). A value refused
     inside a file that gave a layer isn't here."""
-    looked: tuple[tuple[Path, bool], ...] = field(default=(), compare=False)
-    """Each configured ``benchhand.toml`` path the loader looked at, user file first, and whether an entry was there:
-    False only for one whose absence ``lstat`` proved. A consumer that must refuse settings changed since the load
-    compares it with the disk now (spec 010, analyze.md). It isn't part of the loaded settings, so equality skips
-    it."""
 
 
 @dataclass(frozen=True)
@@ -326,12 +321,10 @@ def load_config(
     findings: list[Finding] = []
     layers: list[ConfigLayer] = []
     reads: list[ConfigRead] = []
-    looked: list[tuple[Path, bool]] = []
     unusable: list[Finding] = []
     schema_id, select_at = _known_root(schema_id, model)
     for source in _sources(paths):
         raw, resolved, unread = _read_source(source)
-        looked.append((source.file, raw is not None or bool(unread)))
         findings.extend(unread)
         unusable.extend(unread)
         if raw is None or resolved is None:
@@ -359,7 +352,6 @@ def load_config(
         providers=handoff,
         reads=tuple(reads),
         unusable=tuple(unusable),
-        looked=tuple(looked),
     )
 
 

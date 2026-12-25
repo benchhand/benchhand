@@ -20,8 +20,8 @@ check ``unknown``. STUB(bhn-mfw8): the stamp lists the list once the ``package``
 read the manifests through the host's inspection, so the body reports each manifest the host read (``input_files``), under
 the root the host places it in (``provider`` for an installed one) with the digest of the bytes discovery
 validated: a change to a manifest changes the stamp. Once a settings or manifest file no longer holds the bytes
-discovery read, a later call of the same session, whose provider checks fail with ``infra.provider.manifest_changed``,
-carries no stamp. This opens no provider input for a lease and starts nothing.
+discovery read, as the session's snapshot, is what the stamp names: an edited file takes effect after a server restart,
+so no later call reads it again to compare it. This opens no provider input for a lease and starts nothing.
 
 The provider checks are those of the run's provider host, which the edge gives (``providers``), with the names of the
 CLI's core commands (``reserved``), which no provider is mounted under: a provider named like one shows
@@ -49,9 +49,7 @@ from benchhand_core.harness.check import HostsCheck
 from benchhand_core.harness.hosts import HostPlaces
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.middleware.build import RunInputs
-from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.inputs import InputFile
-from benchhand_core.providers.inspection import Inspection
 from benchhand_core.record.rules import run_limits
 
 from .checks import CheckSource, ConfigCheck, phase3_sources
@@ -63,7 +61,7 @@ __all__ = ["VERDICT_OF_STATUS", "DoctorProviders", "env_doctor_body"]
 
 
 class DoctorProviders(ProviderView, Protocol):
-    """What the doctor reads of the run's provider host: its inspection and input check, and the files it read."""
+    """What the doctor reads of the run's provider host: its inspection and the files it read."""
 
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """Each settings and manifest file the host read, with its root, path and the digest it validated."""
@@ -105,18 +103,11 @@ def _report_reads(call: CallState, root: Path, reads: dict[str, bytes]) -> None:
             call.report.unstampable = "a file the doctor read was removed after it was read"
 
 
-def _report_manifests(call: CallState, host: DoctorProviders | None, watched: _Watched | None) -> None:
+def _report_manifests(call: CallState, host: DoctorProviders | None) -> None:
     """Report each manifest ``host`` read, under its root with the digest discovery validated (FR-058). The
     settings files are the run's own report (``report_config``). A refused one is kept as the report's refusal; one
-    gone since its read leaves the call unstampable. So does a settings or manifest file that no longer holds the
-    bytes discovery read, whether a provider check of the call (``watched``) or the input check run here found it:
-    nothing is registered then, since discovery's digest is no longer that of the bytes the checks judged."""
+    gone since its read leaves the call unstampable."""
     if host is None:
-        return
-    if (watched is not None and watched.changed) or host.check_inputs() is not None:
-        call.report.unstampable = (
-            "a provider manifest or settings file changed since the host discovered the providers"
-        )
         return
     for file in host.input_files():
         if file.kind != "manifest":
@@ -127,22 +118,6 @@ def _report_manifests(call: CallState, host: DoctorProviders | None, watched: _W
             continue
         except FileNotFoundError:
             call.report.unstampable = "a provider manifest the doctor read was removed after it was read"
-
-
-class _Watched:
-    """``host`` as one call's provider checks read it, keeping whether its input check refused any of them."""
-
-    def __init__(self, host: ProviderView) -> None:
-        self._host = host
-        self.changed = False
-
-    def inspect(self) -> Inspection:
-        return self._host.inspect()
-
-    def check_inputs(self) -> ProviderFailure | None:
-        failure = self._host.check_inputs()
-        self.changed = self.changed or failure is not None
-        return failure
 
 
 def _providers(
@@ -165,8 +140,7 @@ def env_doctor_body(
         inputs.report_config(call)
         reads: dict[str, bytes] = {}
         places = Places(call.context.project_root, inputs.home)
-        watched = None if providers is None else _Watched(providers)
-        provider_sources, names = _providers(watched, reserved, places)
+        provider_sources, names = _providers(providers, reserved, places)
         freecad = FreeCADCheck(
             replace(Host.current(), environ=dict(inputs.environ)),
             allow_unsupported=arguments.allow_unsupported,
@@ -189,7 +163,7 @@ def env_doctor_body(
             report = service.run()
         if call.context.project_root is not None:
             _report_reads(call, call.context.project_root, reads)
-        _report_manifests(call, providers, watched)
+        _report_manifests(call, providers)
         return _envelope(report)
 
     return body

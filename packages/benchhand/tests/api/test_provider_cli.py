@@ -37,7 +37,7 @@ import typer
 from benchhand.cli import _mounted, main
 from benchhand.cli.app import CORE_COMMANDS
 from benchhand.cli.app import app as cli_app
-from benchhand.cli.edge import Edge, Host, build_edge
+from benchhand.cli.edge import Host, build_edge
 from benchhand.cli.readonly import READ_ONLY_COMMANDS
 from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
@@ -569,29 +569,6 @@ def test_body_opens_every_file_the_host_read_through_the_step_interface_and_neve
     assert stamped[("user-config", "probe-prov/benchhand-provider.toml")] == manifest_sha
 
 
-def test_body_a_manifest_changed_after_discovery_is_refused_before_negotiation_and_the_stamp_lists_the_files_read(
-    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    log = tmp_path / "requests.log"
-    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", config={"log": str(log)})})
-    host = where.host()
-    hosts.append(host)
-    host.discover()
-    manifest = where.providers["probe-prov"]
-    manifest.write_text(manifest.read_text().replace('version = "1.2.3"', 'version = "1.2.4"'))
-    attempts = spawns(monkeypatch)
-    result = run(where, host)
-    assert result.status is EnvelopeStatus.error
-    assert finding_codes(result)[0] == "infra.provider.manifest_changed"
-    assert attempts == []  # no process, so no initialize was sent and nothing was built
-    assert not log.exists()
-    assert reported(result) == [
-        ("user-config", "benchhand.toml"),
-        ("user-config", "probe-prov/benchhand-provider.toml"),
-    ]
-    assert stamped_providers(result) == []
-
-
 def test_body_the_lock_of_a_uv_provider_is_reported_as_a_tool_input_when_its_environment_is_missing(
     tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -608,53 +585,6 @@ def test_body_the_lock_of_a_uv_provider_is_reported_as_a_tool_input_when_its_env
     assert finding_codes(result)[0] == "infra.provider.environment_failed"
     assert attempts == []
     assert ("user-config", "probe-prov/locks/requirements.txt") in reported(result)
-
-
-def test_body_a_settings_link_switched_to_another_file_after_discovery_is_refused_before_any_start(
-    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
-    settings = where.user / "benchhand.toml"
-    (where.user / "full.toml").write_text(settings.read_text())
-    (where.user / "none.toml").write_text(
-        settings.read_text().replace("[providers]\n", "[providers]\nselect = []\n")
-    )
-    settings.unlink()
-    settings.symlink_to("full.toml")
-    host = where.host()
-    hosts.append(host)
-    assert [each.name for each in host.discover().providers] == ["probe-prov"]
-    settings.unlink()
-    settings.symlink_to("none.toml")  # the profile that selects no provider
-    attempts = spawns(monkeypatch)
-    result = run(where, host)
-    assert result.status is EnvelopeStatus.error
-    assert finding_codes(result) == ["infra.provider.manifest_changed"]
-    assert "a benchhand.toml" in result.findings[0].message
-    assert attempts == []
-
-
-def test_body_a_passed_over_candidate_whose_folder_cannot_be_searched_refuses_the_call_with_a_typed_finding(
-    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A built-in folder with no manifest is a candidate discovery passed over; once its folder can't be searched,
-    # the call can't show no manifest appeared there.
-    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
-    candidate = tmp_path / "builtin" / "empty"
-    candidate.mkdir()
-    host = where.host()
-    hosts.append(host)
-    host.discover()
-    attempts = spawns(monkeypatch)
-    candidate.chmod(0)
-    try:
-        result = run(where, host)
-    finally:
-        candidate.chmod(0o700)
-    assert result.status is EnvelopeStatus.error
-    assert finding_codes(result) == ["infra.provider.manifest_changed"]
-    assert "can't be checked" in result.findings[0].message
-    assert attempts == []
 
 
 # ------------------------------------------------------------------------------------------------ the out folder
@@ -1523,33 +1453,6 @@ def test_acceptance_a_mount_call_of_a_built_in_provider_stamps_its_manifest_unde
     assert [
         path for root, path in inputs if root == "provider"
     ] == []  # its site-packages is no provider's package
-
-
-def test_acceptance_a_refused_mount_call_stamps_the_files_read_before_the_refusal(
-    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
-    at(where)
-    manifest = where.providers["probe-prov"]
-    real = Edge.call
-
-    def after_discovery(self: Edge, tool: str, raw: bytes) -> Any:
-        """The mount has discovered the provider by now; change its manifest before the call runs."""
-        manifest.write_text(manifest.read_text().replace('version = "1.2.3"', 'version = "1.2.4"'))
-        return real(self, tool, raw)
-
-    monkeypatch.setattr(Edge, "call", after_discovery)
-    attempts = spawns(monkeypatch)
-    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
-    envelope = json.loads(out)
-    assert code == 2
-    assert envelope["findings"][0]["code"] == "infra.provider.manifest_changed"
-    assert attempts == []
-    assert sorted(mount_inputs(envelope)) == [
-        ("user-config", "benchhand.toml"),
-        ("user-config", "probe-prov/benchhand-provider.toml"),
-    ]
-    assert envelope["provenance"]["providers"] == []
 
 
 def test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider() -> None:

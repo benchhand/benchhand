@@ -7,15 +7,13 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
 
 - ``discover()`` runs discovery once for the session, from spec 009's loader output, and returns that result after.
 - ``inspect()`` reports every discovered provider and each unauthorized location, and starts nothing (SC-009).
-- ``lease(name, report=..., inputs=...)`` gives a lease on a runnable provider, for the bytes its call opened through
-  the step interface (``open_inputs``), which are bound to that call's report: the settings files and the provider's
-  manifest must be among them and match the discovery's, and the report must be the one that opened them, or the
-  lease holds no provider (fail closed). Each provider is one ``ManagedProvider`` for the
+- ``lease(name, report=..., inputs=...)`` gives a lease on a runnable provider, for the inputs its call reported
+  through the step interface (``open_inputs``), which are bound to that call's report: the settings files and the
+  provider's manifest must be among them, and the report must be the one that reported them, or the lease holds no
+  provider (fail closed). Each provider is one ``ManagedProvider`` for the
   session; the lease that starts its process, the first or one after a failed start or an idle shutdown, starts it
   from its own opened bytes. It never raises: a lease on a name that isn't runnable, on a kind the host can't
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
-- ``check_inputs()`` is the lease's input check for a caller with no step interface, the doctor and setup: it reads each settings
-  and manifest file again and refuses a change since discovery with ``infra.provider.manifest_changed``.
 - ``preflight(name)`` is the preflight accessor (FR-030): the environment key of a runnable provider and the
   distributions it resolves, from its manifest and lock, before the environment is built or the provider starts.
 - ``lease(name).call(method, params, reply_headroom=..., budget_cap=...)`` is the dispatch seam (FR-019): as the
@@ -52,8 +50,9 @@ host's close cancels a build under way.
 
 The files a call reads (FR-066, critique C4): ``input_files()`` lists every ``benchhand.toml`` and manifest discovery
 read, valid or not, each under its named root with the sha256 of the bytes read, and with providers named it adds the
-lock of each, which a start may read. ``open_inputs(report, ...)`` opens them through spec 011's step interface,
-once, and refuses a settings or manifest file that changed since discovery with ``infra.provider.manifest_changed``.
+lock of each, which a start may read. ``open_inputs(report, ...)`` reports them through spec 011's step interface,
+once: a settings or manifest file with the sha256 discovery read, which is the session's snapshot and is never read
+again, so an edited manifest or settings file takes effect after a restart (ADR-0026); a lock opened, for its bytes.
 """
 
 from __future__ import annotations
@@ -118,16 +117,12 @@ from benchhand_core.providers.inputs import (
     InputRoots,
     OpenedInputs,
     check_opened,
-    check_unchanged,
     lock_file,
     manifest_file,
     open_inputs,
     over_cap,
-    presence_changed,
     read_file,
     settings_file,
-    settings_target_changed,
-    target_changed,
 )
 from benchhand_core.providers.inspection import Inspection, inspect_discovery
 from benchhand_core.providers.process import Cancellation
@@ -292,11 +287,10 @@ class ProviderHost:
         self, name: str, *, report: ToolReport | None = None, inputs: OpenedInputs | None = None
     ) -> ProviderLease:
         """A lease on the runnable provider ``name``, starting its process when none is up. ``inputs`` are the bytes
-        the call opened for the provider's files (``open_inputs``), and ``report`` is that call's own report. The
-        lease needs both, and that the report is the one that opened the inputs: the settings files and the
-        provider's manifest must be among them and hash to the discovery's sha256, or it holds no provider, with
-        ``infra.provider.inputs_unopened`` (no inputs, or those of another call) or ``infra.provider.manifest_changed``,
-        and nothing is built or started.
+        the call reported for the provider's files (``open_inputs``), and ``report`` is that call's own report. The
+        lease needs both, and that the report is the one that reported the inputs: the settings files and the
+        provider's manifest must be among them, or it holds no provider, with ``infra.provider.inputs_unopened``
+        (no inputs, or those of another call), and nothing is built or started.
         When this lease starts the process, the start takes the lock of a ``uv`` provider from them. Never raises;
         after the close it runs no discovery."""
         with self._lock:
@@ -307,10 +301,8 @@ class ProviderHost:
         if provider is None:
             return ProviderLease(None, None, _not_runnable(discovery, name))
         checked = [*self._settings_files(), manifest_file(provider, self.input_roots)]
-        refusal = (
-            self._presence_refusal()
-            or check_opened(name, inputs, checked, report)
-            or _unstartable(provider, self._builder, uv_missing=self._uv_missing)
+        refusal = check_opened(name, inputs, checked, report) or _unstartable(
+            provider, self._builder, uv_missing=self._uv_missing
         )
         if refusal is not None:
             return ProviderLease(None, None, refusal)
@@ -338,26 +330,6 @@ class ProviderHost:
         roots = self.input_roots
         return [settings_file(read, roots) for read in self._loaded.reads]
 
-    def _presence_refusal(self) -> ProviderFailure | None:
-        """``infra.provider.manifest_changed`` when a settings path the loader looked at, or a manifest path
-        discovery looked at, has a file now where it had none, or none where it had one, or a settings or manifest
-        path it read leads to another file now; else None."""
-        settings = [(path, present, "a benchhand.toml", False) for path, present in self._loaded.looked]
-        looked = self.discover().looked
-        manifests = [
-            (each.path, each.present, f"the provider manifest {each.label}", each.by_file) for each in looked
-        ]
-        links = [
-            (each.lookup, each.path, f"the provider manifest {each.label}")
-            for each in looked
-            if each.lookup is not None
-        ]
-        return (
-            presence_changed([*settings, *manifests])
-            or settings_target_changed(self._loaded.reads)
-            or target_changed(links)
-        )
-
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """The files the host read, each under its project path or named root with the sha256 of the bytes it
         read (FR-066): every ``benchhand.toml`` the loader read and every manifest discovery read, runnable,
@@ -382,25 +354,13 @@ class ProviderHost:
         return _distinct_files(files, by_owner=True)
 
     def open_inputs(self, report: ToolReport, providers: Sequence[str] | None = None) -> OpenedInputs:
-        """Open ``input_files(providers)`` through ``report``, spec 011's step interface, which reports each as a tool
-        input with the digest of the bytes it opens, and keep the bytes: the start of a provider takes them and opens
-        no path again. Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file
-        that differs from the one discovery read, ``infra.provider.environment_failed`` for a lock outside its
-        provider's package, which isn't opened, or over the cap, and the opener's ``InputOutsideRoots`` for a file
-        outside every root. A settings or manifest path that had no file at discovery and has one now, or had one and
-        has none, is ``infra.provider.manifest_changed`` too, before anything is opened."""
-        refusal = self._presence_refusal()
-        if refusal is not None:
-            raise refusal
+        """Report ``input_files(providers)`` through ``report``, spec 011's step interface: each settings or manifest
+        file with the sha256 discovery read, the session's snapshot, and each lock opened with the digest of the bytes
+        it hands out. The host keeps the lock's bytes: the start of a provider takes them and opens no path again.
+        Raises ``ProviderFailure``: ``infra.provider.environment_failed`` for a lock outside its provider's package,
+        which isn't opened, or over the cap, and for a file that can't be read; the opener's ``InputOutsideRoots``
+        for a file outside every root."""
         return open_inputs(report, self._call_files(providers))
-
-    def check_inputs(self) -> ProviderFailure | None:
-        """The per-call input check for a caller with no step interface, such as the doctor or setup: None when
-        every settings and manifest file discovery read still holds the same bytes and every path it looked at is
-        as present as it was, else the refusal, ``infra.provider.manifest_changed``. Discovery runs once per
-        session, so after such a change its inspection no longer shows the settings, and a lease would refuse the
-        call: a caller reports nothing from it and builds nothing for it. Starts nothing and reloads nothing."""
-        return self._presence_refusal() or check_unchanged(self._call_files(None))
 
     def preflight(self, name: str) -> Preflight:
         """The environment key and the pinned distributions of the runnable provider ``name``, from its manifest and

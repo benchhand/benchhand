@@ -140,13 +140,10 @@ packages/benchhand-core/tests/cel/test_shipped_rule_lists.py::test_a_bundle_that
 packages/benchhand-core/tests/cel/test_shipped_rule_lists.py::test_editing_a_shipped_list_without_recompiling_fails_the_bundle_check  # 6.6 s slowest of 4 cases
 packages/benchhand-core/tests/config/test_config_write.py::test_a_result_over_the_read_cap_is_refused_and_the_file_stays  # 2.8 s slowest of 1 case
 packages/benchhand-core/tests/config/test_limit_owners.py::test_a_fresh_process_resolves_the_owners_limits_without_importing_them  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/env/test_doctor.py::test_doctor_an_edit_after_discovery_fails_each_provider_check_with_manifest_changed  # 1.5 s slowest of 3 cases
 packages/benchhand-core/tests/env/test_doctor.py::test_every_fix_is_present_names_no_mise_and_missing_uv_names_setup  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/env/test_doctor.py::test_probe_timeout  # 1.6 s slowest of 1 case
 packages/benchhand-core/tests/env/test_doctor.py::test_probe_timeout_after_the_output_ends  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/env/test_doctor.py::test_running_the_sources_imports_no_new_package  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/env/test_setup_plan.py::test_environment_step_an_edit_during_another_providers_warm_up_starts_no_build_of_its_own  # 1.7 s slowest of 1 case
-packages/benchhand-core/tests/env/test_setup_plan.py::test_environment_step_an_edit_during_the_warm_up_is_never_reported_done  # 1.4 s slowest of 1 case
 packages/benchhand-core/tests/env/test_setup_plan.py::test_environment_step_that_reuses_another_providers_warm_up_then_warms_its_own  # 2.4 s slowest of 1 case
 packages/benchhand-core/tests/envelope/test_bounded.py::test_cut_serialises_only_what_it_shows_however_many_findings_there_are  # 2.7 s slowest of 1 case
 packages/benchhand-core/tests/envelope/test_retrieve.py::test_parts_validate_under_bound  # 1.1 s slowest of 1 case

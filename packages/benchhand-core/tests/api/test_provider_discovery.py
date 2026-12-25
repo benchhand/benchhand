@@ -27,12 +27,12 @@ import time
 import urllib.request
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import benchhand_core.cel.rules_compile as rules_compile_module
 import benchhand_core.middleware.containment as containment_module
-import benchhand_core.providers.builtin as builtin_package
 import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.discovery as discovery_module
 import benchhand_core.providers.environments.builder as builder_module
@@ -820,7 +820,7 @@ def test_an_entry_point_manifest_is_resolved_once_and_that_target_is_read(
             type(self).calls += 1
             return inside.resolve() if type(self).calls == 1 else outside
 
-    monkeypatch.setattr(discovery_module, "_registered_manifest", lambda _point, _missed: Flipping(inside))
+    monkeypatch.setattr(discovery_module, "_registered_manifest", lambda _point: Flipping(inside))
     found = run(tmp_path, site)
     assert names(found) == ["gamma"]
     assert codes(found) == []
@@ -2456,12 +2456,6 @@ def test_input_files_lists_a_manifest_that_was_read_and_refused_as_invalid_toml(
     host.open_inputs(report, ["alpha"])
     report.freeze()
     assert entry in named(report.inputs)
-    broken.write_text("name = [1")  # an edit of the refused file after discovery is refused as any other
-    with pytest.raises(ProviderFailure) as refused:
-        host.open_inputs(report_of(tmp_path, site), ["alpha"])
-    assert refused.value.message.startswith(
-        "the provider manifest providers.manifests broken/benchhand-provider.toml changed since discovery read it"
-    )
 
 
 def test_input_files_entries_validate_against_the_provenance_input_shape(tmp_path: Path, site: Path) -> None:
@@ -2500,33 +2494,99 @@ def test_input_files_a_tool_body_that_reports_them_gets_stamp_digests_equal_to_t
     assert not [finding.code for finding in result.findings if finding.code.startswith("chain.provenance")]
 
 
-@pytest.mark.usefixtures("nothing_runs")
-def test_input_files_a_manifest_changed_on_disk_after_discovery_is_refused_and_the_provider_not_called(
-    tmp_path: Path, site: Path
-) -> None:
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_an_edited_manifest_takes_effect_only_after_a_restart(tmp_path: Path, site: Path) -> None:
     host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
-    changed = tmp_path / "user" / "beta" / "benchhand-provider.toml"
-    changed.write_text(changed.read_text().replace('version = "1.0.0"', 'version = "9.9.9"'))
-    with pytest.raises(ProviderFailure) as refused:  # the guard of nothing_runs fails the test on any start
-        host.open_inputs(report_of(tmp_path, site), ["beta"])
-    assert refused.value.code == "infra.provider.manifest_changed"
-    assert refused.value.message == (
-        "the manifest of beta changed since discovery read it, so the call is refused; "
-        "restart to pick up the change"
+    manifest = tmp_path / "user" / "beta" / "benchhand-provider.toml"
+    discovered = sha_of(manifest)
+    manifest.write_text(manifest.read_text().replace('version = "1.0.0"', 'version = "9.9.9"'))
+    report = report_of(tmp_path, site)
+    host.open_inputs(report, ["beta"])  # no refusal: the call uses the session's snapshot
+    report.freeze()
+    assert ("user-config", "beta/benchhand-provider.toml", discovered) in named(report.inputs)
+    assert {each.name: each.version for each in host.inspect().providers}["beta"] == "1.0.0"
+    host.close()
+    restarted = host_of(
+        tmp_path,
+        site,
+        settings_text(
+            ("beta/benchhand-provider.toml", "delta/benchhand-provider.toml"), select=("alpha", "beta")
+        ),
     )
+    after = report_of(tmp_path, site)
+    restarted.open_inputs(after, ["beta"])
+    after.freeze()
+    assert ("user-config", "beta/benchhand-provider.toml", sha_of(manifest)) in named(after.inputs)
+    assert sha_of(manifest) != discovered
+    assert {each.name: each.version for each in restarted.inspect().providers}["beta"] == "9.9.9"
+    restarted.close()
 
 
-@pytest.mark.usefixtures("nothing_runs")
-def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_a_manifest_deleted_after_discovery_refuses_a_call_before_any_lease_even_for_another_provider(
     tmp_path: Path, site: Path
 ) -> None:
+    """The one live-path exception to the session snapshot: a reported file must still open, so a removal fails
+    the call closed (``infra.provider.environment_failed``) rather than stamping a file that is gone."""
     host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
-    project = tmp_path / "project" / "benchhand.toml"
-    project.write_text(project.read_text() + "\n# edited\n")
+    (tmp_path / "user" / "delta" / "benchhand-provider.toml").unlink()  # delta isn't the provider called
+    report = report_of(tmp_path, site)
     with pytest.raises(ProviderFailure) as refused:
-        host.open_inputs(report_of(tmp_path, site), ["alpha"])
-    assert refused.value.code == "infra.provider.manifest_changed"
-    assert refused.value.message.startswith("a benchhand.toml changed since discovery read it")
+        host.open_inputs(report, ["alpha"])
+    assert (refused.value.code, refused.value.message) == (
+        "infra.provider.environment_failed",
+        "the manifest of delta can't be read (No such file or directory), so nothing is built",
+    )
+    assert {each.name for each in host.inspect().providers} >= {
+        "alpha",
+        "delta",
+    }  # the snapshot still lists it
+    host.close()
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_two_sources_of_one_manifest_file_saved_between_reads_never_stamp_other_bytes_than_they_register(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing and an entry point name one file. It is invalid at the first read and valid when saved before the
+    second: discovery keeps the one read, so the provider is refused, or started with the digest it registered."""
+    register(site, "gamma-dist", "gamma = gamma_pkg:main", "gamma_pkg", "not a manifest = [\n")
+    target = site / "gamma_pkg" / "benchhand-provider.toml"
+    (tmp_path / "user" / "link").symlink_to(target.parent, target_is_directory=True)
+    # these helpers run a discovery of their own, before the counted one
+    input_roots = roots_of(tmp_path, site)
+    report = report_of(tmp_path, site)
+    real_read = discovery_module.read_manifest
+    reads: list[Path] = []
+
+    def saved_after_the_first_read(path: Path) -> Any:
+        try:
+            return real_read(path)
+        finally:
+            reads.append(path)
+            if len(reads) == 1:
+                target.write_text(manifest_text("gamma"))  # the user saves a valid manifest
+
+    monkeypatch.setattr(discovery_module, "read_manifest", saved_after_the_first_read)
+    host = host_of(
+        tmp_path,
+        site,
+        settings_text(("link/benchhand-provider.toml",), select=("gamma",)),
+        input_roots=input_roots,
+    )
+    discovered = host.discover()
+    opened = host.open_inputs(report, ["gamma"])
+    lease = host.lease("gamma", report=report, inputs=opened)
+    report.freeze()
+    reported = {
+        digest for root, path, digest in named(report.inputs) if path == "gamma_pkg/benchhand-provider.toml"
+    }
+    registered = {each.sha256 for each in discovered.providers}
+    assert len(reads) == 1  # one read of the file, whatever the number of sources
+    assert registered <= reported  # a provider registered from bytes is stamped with those bytes
+    if lease.failure is None:
+        assert registered == reported  # started, so stamped with the digest it was registered from
+    host.close()
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")
@@ -2857,43 +2917,6 @@ def as_on_disk(host: ProviderHost, name: str) -> OpenedInputs:
 UV_PROGRAM = ("python", str(BUILT_PROVIDER), "synthpkg")
 
 
-@pytest.mark.parametrize("edit", ["manifest", "select"])
-def test_an_unlocked_uv_provider_whose_manifest_or_selection_changed_after_discovery_is_not_built_or_started(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch, edit: str
-) -> None:
-    manifest = write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
-    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
-    host = host_of(tmp_path, site, None, selecting("alpha"), builder=builder)
-    host.discover()
-    if edit == "manifest":
-        manifest.write_text(manifest.read_text().replace('version = "1.0.0"', 'version = "1.0.1"'))
-    else:
-        (tmp_path / "project" / "benchhand.toml").write_text(selecting("alpha", "beta"))
-    spawned = spawns(monkeypatch)
-    try:
-        with pytest.raises(ProviderFailure) as refused:
-            host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        bare = host.lease("alpha")  # no input opened: refused, fail closed
-        edited = as_on_disk(host, "alpha")
-        stale = host.lease("alpha", report=edited.report, inputs=edited)  # the edited bytes
-        outcome = stale.call("solver/solve", {}).result(WAIT_SECONDS)
-    finally:
-        host.close()
-    assert refused.value.code == "infra.provider.manifest_changed"
-    assert bare.failure is not None
-    assert (bare.failure.code, bare.failure.message) == (
-        "infra.provider.inputs_unopened",
-        "the call opened no settings or manifest file of alpha through the step interface, so it isn't started",
-    )
-    assert stale.failure is not None
-    assert stale.failure.code == "infra.provider.manifest_changed"
-    subject = "the manifest of alpha" if edit == "manifest" else "a benchhand.toml"
-    assert stale.failure.message.startswith(f"{subject} changed since discovery read it")
-    assert outcome.coverage == "unknown"
-    assert fake_uv.commands() == []  # nothing built
-    assert spawned == []  # nothing started
-
-
 def test_a_lease_over_the_snapshot_an_earlier_call_opened_is_refused_before_uv_or_a_spawn(
     tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2922,245 +2945,6 @@ def test_a_lease_over_the_snapshot_an_earlier_call_opened_is_refused_before_uv_o
     assert second.inputs == []  # the second call reported no input, and started nothing from the first's
 
 
-def test_a_settings_file_created_after_discovery_refuses_the_call_before_uv_or_a_spawn(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
-    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
-    host = host_of(tmp_path, site, selecting("alpha"), builder=builder)  # no project file at discovery
-    assert [each.name for each in host.discover().providers] == ["alpha"]
-    project = tmp_path / "project" / "benchhand.toml"
-    project.parent.mkdir(exist_ok=True)
-    project.write_text(selecting())  # the user now selects nothing
-    spawned = spawns(monkeypatch)
-    try:
-        with pytest.raises(ProviderFailure) as refused:
-            host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        on_disk = as_on_disk(host, "alpha")  # the files discovery read, as on disk
-        lease = host.lease("alpha", report=on_disk.report, inputs=on_disk)
-        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
-    finally:
-        host.close()
-    appeared = (
-        "infra.provider.manifest_changed",
-        "a benchhand.toml appeared since discovery looked for it, so the call is refused; "
-        "restart to pick up the change",
-    )
-    assert (refused.value.code, refused.value.message) == appeared
-    assert lease.failure is not None
-    assert (lease.failure.code, lease.failure.message) == appeared
-    assert outcome.coverage == "unknown"
-    assert fake_uv.commands() == []
-    assert spawned == []
-
-
-def refused_after_a_manifest_appears(  # noqa: PLR0913 - the host, its fixtures and the provider's name
-    host: ProviderHost,
-    tmp_path: Path,
-    site: Path,
-    fake_uv: FakeUv,
-    spawned: list[list[str]],
-    name: str = "omega",
-) -> None:
-    """The next call of ``name``, its files opened and then leased, is refused as ``manifest_changed`` with the
-    manifest that appeared named, and nothing is built or started."""
-    try:
-        with pytest.raises(ProviderFailure) as refused:
-            host.open_inputs(report_of(tmp_path, site), [name])
-        lease = host.lease(name, report=(on_disk := as_on_disk(host, name)).report, inputs=on_disk)
-        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
-    finally:
-        host.close()
-    assert refused.value.code == "infra.provider.manifest_changed"
-    assert refused.value.message.endswith(
-        " appeared since discovery looked for it, so the call is refused; restart to pick up the change"
-    )
-    assert lease.failure is not None
-    assert (lease.failure.code, lease.failure.message) == (refused.value.code, refused.value.message)
-    assert outcome.coverage == "unknown"
-    assert fake_uv.commands() == []  # nothing built
-    assert spawned == []  # nothing started
-
-
-def omega_host(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, user: str | None = None, name: str = "omega"
-) -> ProviderHost:
-    host = host_of(
-        tmp_path, site, user, None, builder=EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
-    )
-    assert [(each.name, each.source) for each in host.discover().providers] == [(name, Source.ENTRY_POINT)]
-    return host
-
-
-def test_a_user_listed_manifest_created_after_discovery_outranks_the_cached_entry_point_and_refuses_the_call(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    register(
-        site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", manifest_text("omega", environment=UV)
-    )
-    host = omega_host(
-        tmp_path, site, fake_uv, listed("omega/benchhand-provider.toml")
-    )  # listed, not there yet
-    write_manifest(tmp_path / "user" / "omega", "omega", environment=UV, command=UV_PROGRAM)
-    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
-
-
-def test_a_manifest_created_after_discovery_in_a_nearer_package_of_an_entry_point_refuses_the_call(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The manifest is the parent package's; the module's own folder is the nearer place a manifest would be found.
-    register(
-        site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega", environment=UV)
-    )
-    host = omega_host(tmp_path, site, fake_uv)
-    write_manifest(site / "omega_pkg" / "sub", "omega", environment=UV, command=UV_PROGRAM)
-    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
-
-
-def test_a_built_in_manifest_created_after_discovery_in_a_folder_that_had_none_refuses_the_call(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    register(
-        site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", manifest_text("omega", environment=UV)
-    )
-    (tmp_path / "builtin" / "omega").mkdir(parents=True)  # a folder with no manifest yet
-    host = omega_host(tmp_path, site, fake_uv)
-    write_manifest(tmp_path / "builtin" / "omega", "omega", environment=UV, command=UV_PROGRAM)
-    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
-
-
-@pytest.mark.parametrize("name", ["solver-calculix", "topopt-scikit"])
-def test_restoring_a_shipped_builtin_directory_refuses_the_cached_entry_point(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    # The built-in folder is there, but the shipped provider's own folder isn't: an entry point of the same name is
-    # found instead, and the restored folder's manifest outranks it.
-    register(site, "same-dist", f"{name} = same_pkg:main", "same_pkg", manifest_text(name, environment=UV))
-    (tmp_path / "builtin" / "idle").mkdir(parents=True)
-    host = omega_host(tmp_path, site, fake_uv, name=name)
-    write_manifest(tmp_path / "builtin" / name, name, environment=UV, command=UV_PROGRAM)
-    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch), name)
-
-
-def test_a_dangling_built_in_manifest_link_whose_target_is_created_after_discovery_refuses_the_call(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The link is there at discovery and after, so its entry alone shows no change: the manifest it now leads to
-    # is one discovery would have chosen.
-    register(
-        site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", manifest_text("omega", environment=UV)
-    )
-    folder = tmp_path / "builtin" / "omega"
-    folder.mkdir(parents=True)
-    (folder / "benchhand-provider.toml").symlink_to("real.toml")  # dangling: real.toml isn't there yet
-    host = omega_host(tmp_path, site, fake_uv)
-    (folder / "real.toml").write_text(manifest_text("omega", environment=UV, command=UV_PROGRAM))
-    refused_after_a_manifest_appears(host, tmp_path, site, fake_uv, spawns(monkeypatch))
-
-
-def test_the_shipped_built_in_names_are_the_folders_of_the_package_that_hold_a_manifest() -> None:
-    package = Path(builtin_package.__file__).parent
-    held = sorted(
-        folder.name for folder in package.iterdir() if (folder / "benchhand-provider.toml").is_file()
-    )
-    assert held == sorted(builtin_package.SHIPPED)
-
-
-def test_discovery_records_the_presence_of_every_manifest_path_it_probes(tmp_path: Path, site: Path) -> None:
-    register(site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega"))
-    (tmp_path / "builtin" / "idle").mkdir(parents=True)
-    found = run(tmp_path, site, listed("gone/benchhand-provider.toml"))
-    looked = sorted(((each.label, each.path, each.present) for each in found.looked), key=str)
-    assert looked == sorted(
-        [
-            ("built-in idle", tmp_path / "builtin" / "idle" / "benchhand-provider.toml", False),
-            *(
-                (f"built-in {name}", tmp_path / "builtin" / name / "benchhand-provider.toml", False)
-                for name in builtin_package.SHIPPED  # each shipped one, though its folder is missing
-            ),
-            (
-                "providers.manifests gone/benchhand-provider.toml",
-                tmp_path / "user" / "gone" / "benchhand-provider.toml",
-                False,
-            ),
-            (
-                "entry point omega of omega-dist",
-                site / "omega_pkg" / "sub" / "benchhand-provider.toml",
-                False,
-            ),
-            ("entry point omega of omega-dist", site / "omega_pkg" / "benchhand-provider.toml", True),
-        ],
-        key=str,
-    )
-
-
-def test_a_settings_path_whose_presence_the_system_wont_tell_refuses_the_call_before_uv_or_a_spawn(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
-    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
-    host = host_of(tmp_path, site, selecting("alpha"), builder=builder)  # no project file at discovery
-    assert [each.name for each in host.discover().providers] == ["alpha"]
-    project = tmp_path / "project" / "benchhand.toml"
-    real_lstat = os.lstat
-
-    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
-        if Path(path) == project:  # the folder now refuses to be searched
-            raise PermissionError(13, "Permission denied", str(path))
-        return real_lstat(path, *args, **kwargs)
-
-    monkeypatch.setattr(os, "lstat", lstat)
-    spawned = spawns(monkeypatch)
-    try:
-        with pytest.raises(ProviderFailure) as refused:
-            host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        on_disk = as_on_disk(host, "alpha")
-        lease = host.lease("alpha", report=on_disk.report, inputs=on_disk)
-        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
-    finally:
-        host.close()
-    unknown = (
-        "infra.provider.manifest_changed",
-        "a benchhand.toml can't be checked since discovery looked for it, so the call is refused; "
-        "restart to pick up the change",
-    )
-    assert (refused.value.code, refused.value.message) == unknown
-    assert lease.failure is not None
-    assert (lease.failure.code, lease.failure.message) == unknown
-    assert outcome.coverage == "unknown"
-    assert fake_uv.commands() == []
-    assert spawned == []
-
-
-def test_a_settings_file_removed_after_discovery_refuses_the_call_before_uv_or_a_spawn(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
-    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
-    host = host_of(tmp_path, site, None, selecting("alpha"), builder=builder)
-    report = report_of(tmp_path, site)
-    opened = host.open_inputs(report, ["alpha"])  # the call opens its files
-    (tmp_path / "project" / "benchhand.toml").unlink()  # then the file is gone
-    spawned = spawns(monkeypatch)
-    try:
-        with pytest.raises(ProviderFailure) as refused:
-            host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        lease = host.lease("alpha", report=report, inputs=opened)
-        outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
-    finally:
-        host.close()
-    assert refused.value.code == "infra.provider.manifest_changed"
-    assert lease.failure is not None
-    assert (lease.failure.code, lease.failure.message) == (
-        "infra.provider.manifest_changed",
-        "a benchhand.toml is gone since discovery looked for it, so the call is refused; "
-        "restart to pick up the change",
-    )
-    assert outcome.coverage == "unknown"
-    assert fake_uv.commands() == []
-    assert spawned == []
-
-
 def test_a_lease_over_inputs_that_miss_the_providers_manifest_is_refused(
     tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3182,6 +2966,27 @@ def test_a_lease_over_inputs_that_miss_the_providers_manifest_is_refused(
         "the manifest of alpha wasn't opened through the step interface for this call, so alpha isn't started",
     )
     assert fake_uv.commands() == []
+    assert spawned == []
+
+
+def test_a_lease_over_a_manifest_reported_with_other_bytes_than_it_was_registered_with_is_refused(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha")
+    host = host_of(tmp_path, site, selecting("alpha"))
+    files = tuple(
+        replace(file, sha256="0" * 64) if file.kind == "manifest" else file for file in host.input_files()
+    )
+    spawned = spawns(monkeypatch)
+    report = report_of(tmp_path, site)
+    inputs = OpenedInputs({}, files, report)  # the right path, the digest of other bytes
+    lease = host.lease("alpha", report=report, inputs=inputs)
+    host.close()
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.inputs_unopened",
+        "the manifest of alpha wasn't opened through the step interface for this call, so alpha isn't started",
+    )
     assert spawned == []
 
 
@@ -3301,50 +3106,6 @@ def test_a_cold_rebuild_after_an_idle_shutdown_reads_the_lock_its_own_call_opene
 # --- grp9 r2 P1: the input check refuses a manifest that appeared at a path an entry point's discovery probed ------
 
 
-def test_check_inputs_refuses_a_manifest_created_after_discovery_in_a_nearer_package_of_an_entry_point(
-    tmp_path: Path, site: Path
-) -> None:
-    # The manifest is the parent package's; the module's own folder is the nearer place a fresh discovery takes.
-    register(
-        site, "omega-dist", "omega = omega_pkg.sub:main", "omega_pkg", manifest_text("omega", environment=UV)
-    )
-    host = host_of(tmp_path, site)
-    assert [(each.name, each.source) for each in host.discover().providers] == [("omega", Source.ENTRY_POINT)]
-    assert host.check_inputs() is None
-    write_manifest(site / "omega_pkg" / "sub", "omega", environment=UV)
-    failure = host.check_inputs()
-    host.close()
-    assert failure is not None
-    assert failure.code == "infra.provider.manifest_changed"
-    assert failure.message == (
-        "the provider manifest entry point omega of omega-dist appeared since discovery looked for it, "
-        "so the call is refused; restart to pick up the change"
-    )
-
-
-def test_check_inputs_refuses_an_entry_point_manifest_link_switched_after_discovery(
-    tmp_path: Path, site: Path
-) -> None:
-    register(site, "omega-dist", "omega = omega_pkg:main", "omega_pkg", None)
-    package = site / "omega_pkg"
-    package.mkdir()
-    (package / "one.toml").write_text(manifest_text("omega"))
-    (package / "benchhand-provider.toml").symlink_to("one.toml")
-    host = host_of(tmp_path, site)
-    assert [(each.name, each.source) for each in host.discover().providers] == [("omega", Source.ENTRY_POINT)]
-    (package / "two.toml").write_text(manifest_text("omega", environment=UV))
-    (package / "staged").symlink_to("two.toml")
-    (package / "staged").replace(package / "benchhand-provider.toml")  # one.toml stays as discovery read it
-    failure = host.check_inputs()
-    host.close()
-    assert failure is not None
-    assert failure.code == "infra.provider.manifest_changed"
-    assert failure.message == (
-        "the provider manifest entry point omega of omega-dist leads to another file than the one discovery "
-        "read, so the call is refused; restart to pick up the change"
-    )
-
-
 # ----------------------------------------------- a shared lock, one resolution for containment and open, a moved link
 
 
@@ -3443,6 +3204,9 @@ class SwappingReport:
         self.swap()
         return self.report.open_input(path, **options)
 
+    def pre_read_input(self, *args: Any, **options: Any) -> None:
+        self.report.pre_read_input(*args, **options)
+
 
 def test_a_lock_folder_linked_out_of_the_package_between_the_check_and_the_open_is_refused_by_the_opener(
     tmp_path: Path, site: Path, wheels: Path, fake_uv: FakeUv
@@ -3496,36 +3260,3 @@ def test_a_nested_package_moved_and_linked_back_between_the_check_and_the_open_r
     assert str(refused.value) == "A reported input resolves outside the folder it must stay in."
     assert [row for row in named(report.inputs) if row[1].endswith(LOCK_PATH)] == []
     assert [finding.code for finding in report.refusals] == ["chain.provenance.input_outside_roots"]
-
-
-def test_a_settings_symlink_retargeted_after_discovery_is_refused_as_manifest_changed(
-    tmp_path: Path, site: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write_manifest(tmp_path / "builtin" / "alpha", "alpha", environment=UV, command=UV_PROGRAM)
-    project = tmp_path / "project"
-    project.mkdir(exist_ok=True)
-    (project / "first.toml").write_text(selecting("alpha"))
-    (project / "second.toml").write_text(selecting("alpha"))  # the same bytes: only the target differs
-    (project / "benchhand.toml").symlink_to("first.toml")
-    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
-    host = host_of(tmp_path, site, None, builder=builder)
-    opened = host.open_inputs(report_of(tmp_path, site), ["alpha"])  # the call opens its files
-    (project / "benchhand.toml").unlink()
-    (project / "benchhand.toml").symlink_to("second.toml")
-    spawned = spawns(monkeypatch)
-    try:
-        with pytest.raises(ProviderFailure) as refused:
-            host.open_inputs(report_of(tmp_path, site), ["alpha"])
-        lease = host.lease("alpha", inputs=opened)
-    finally:
-        host.close()
-    changed = (
-        "infra.provider.manifest_changed",
-        "a benchhand.toml leads to another file than the one discovery read, so the call is refused; "
-        "restart to pick up the change",
-    )
-    assert (refused.value.code, refused.value.message) == changed
-    assert lease.failure is not None
-    assert (lease.failure.code, lease.failure.message) == changed
-    assert fake_uv.commands() == []
-    assert spawned == []
