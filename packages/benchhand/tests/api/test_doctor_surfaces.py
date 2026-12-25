@@ -80,7 +80,9 @@ def test_env_doctor_registered_with_generated_annotations(tmp_path: Path) -> Non
     assert client.end_input() == 0
 
     registry = json.loads((BUNDLED / "registry.json").read_text(encoding="utf-8"))
-    descriptor = next(entry["descriptor"] for entry in registry["tools"] if entry["descriptor"]["name"] == "env.doctor")
+    descriptor = next(
+        entry["descriptor"] for entry in registry["tools"] if entry["descriptor"]["name"] == "env.doctor"
+    )
     listed = tools["env.doctor"]
     assert listed["annotations"] == {
         "readOnlyHint": True,

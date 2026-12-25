@@ -121,14 +121,27 @@ class Lane:
         return Result(started["status"], _normal(final, self._names(), jobs))
 
     def over_debug(
-        self, tool: str, arguments: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> Result:
         """``tool`` called through ``debug call --project``: the final envelope is stdout, a job's start is stderr."""
         made = host(self.debug_folder, self.debug_root)
         monkeypatch.setattr(Host, "current", classmethod(lambda _cls: made))
         limits = [word for name, value in self.limits.items() for word in ("--limit", f"{name}={value}")]
         capsys.readouterr()
-        argv = ["debug", "call", tool, json.dumps(arguments), "--json", "--project", str(self.debug_folder), *limits]
+        argv = [
+            "debug",
+            "call",
+            tool,
+            json.dumps(arguments),
+            "--json",
+            "--project",
+            str(self.debug_folder),
+            *limits,
+        ]
         with pytest.raises(SystemExit):
             main(argv)
         printed = capsys.readouterr()
@@ -246,13 +259,17 @@ def test_an_over_budget_argument_is_refused_with_the_same_finding_over_both_surf
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    too_big = Call(lambda _session: {"path": "x" * (OVER_BUDGET + 1)}, "error", (codes.VALIDATION_ARGUMENTS_TOO_LARGE,))
+    too_big = Call(
+        lambda _session: {"path": "x" * (OVER_BUDGET + 1)}, "error", (codes.VALIDATION_ARGUMENTS_TOO_LARGE,)
+    )
     case = prepare(too_big, {"chain.max_arguments_bytes": OVER_BUDGET})
     over_mcp = case.lane.over_mcp("record.read", case.arguments)
     over_debug = case.lane.over_debug("record.read", case.arguments, monkeypatch, capsys)
 
     assert over_mcp.final["status"] == "error"
-    assert [finding["code"] for finding in over_mcp.final["findings"]] == [codes.VALIDATION_ARGUMENTS_TOO_LARGE]
+    assert [finding["code"] for finding in over_mcp.final["findings"]] == [
+        codes.VALIDATION_ARGUMENTS_TOO_LARGE
+    ]
     assert over_mcp == over_debug
 
 
