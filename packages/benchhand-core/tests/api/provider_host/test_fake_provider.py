@@ -309,6 +309,8 @@ class Reaction:
     stderr: bytes = READY
     """What the provider wrote to standard error, which a failure of the host's shows as its tail."""
     options: Callable[[], dict[str, Any]] = dict
+    detail: dict[str, Any] | None = None
+    """What the failure carries besides its message: a hook's deadline gives the seconds it was given."""
 
 
 def frame_reaction(fault: str, at: str) -> Reaction:
@@ -347,6 +349,7 @@ REACTIONS = {
         "infra.provider.timeout",
         "the hook synthetic:kernel/build passed its deadline of 1 s",
         timer=1.0 + GRACE,
+        detail={"deadline_s": 1.0},
         # the deadline is the manifest's, and the shared scheduler runs it, as it runs the second provider's
         options=lambda: {"declared": manifest(timeouts={"kernel/build": 1})},
         stderr=READY + b"request 2 held\n",
@@ -379,6 +382,7 @@ def run_reaction(each: Fake, reaction: Reaction, clock: Clock) -> ProviderFailur
     failure = reaction.act(each)
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
     assert failure.message == reaction.message
+    assert failure.detail == reaction.detail
     assert (
         clock.now - started == reaction.timer
     )  # a fault that has no timer was reported with the clock frozen

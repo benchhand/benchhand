@@ -81,6 +81,21 @@ def _class_entry(method: str) -> LimitEntry:
     return LONG_HOOK_ENTRY if is_long_hook(method) else HOOK_ENTRY
 
 
+DEADLINE_KEY = "deadline_s"
+"""The ``detail`` of a ``provider-timeout`` that is a hook's deadline: the seconds it was given."""
+
+
+def deadline_advice(provider: str, method: str, seconds: float) -> str:
+    """What to do when ``method``, ``<kind>/<id>``, on ``provider`` passed its deadline of ``seconds``: the
+    ``benchhand.toml`` key that sets it, as :meth:`DeadlinePolicy.hook_seconds` reads it first, and the most it may
+    be."""
+    key = f"{provider}:{method}"
+    return (
+        f"the hook {key} passed its deadline of {seconds:g} s; to allow longer, set "
+        f'[providers.timeouts] "{key}" = <seconds> in benchhand.toml, at most {_class_entry(method).ceiling}'
+    )
+
+
 class SettingsRefused(ProviderFailure):
     """A deadline setting that can't be applied: the call is refused, with nothing sent. ``findings`` are the
     loader's or the resolver's own, which name the file and the key and never quote a value."""

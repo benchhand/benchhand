@@ -34,6 +34,8 @@ from benchhand_core.kernel.link import KernelReply
 from benchhand_core.kernel.replies import answer_inspect
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
+from benchhand_core.providers.deadlines import DEADLINE_KEY
+from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT
 from benchhand_core.record.finding import error
 
 __all__ = ["SWEEP_HOOK", "SWEEP_KERNEL", "SWEEP_OUT", "KernelSweep", "SweepKernel", "sweep_of"]
@@ -50,11 +52,13 @@ _INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json
 @dataclass(frozen=True)
 class KernelSweep:
     """What the sweep came to: the ``provider`` asked, the validated ``output``, or the ``finding`` of a call that gave
-    no usable output."""
+    no usable output, with the ``deadline_s`` it passed when that is why."""
 
     provider: str
     output: KernelJointSweepOutput | None = None
     finding: Finding | None = None
+    deadline_s: float | None = None
+    """The seconds of the hook's deadline when the call gave no output because it passed it, else None."""
 
 
 class SweepKernel(Protocol):
@@ -68,6 +72,7 @@ class SweepKernel(Protocol):
 def sweep_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSweep:
     """The sweep's result from the hook's ``outcome`` on the provider ``name``."""
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
+    deadline = _deadline(hooked.failure)
     raw: Any = (hooked.result or {}).get("output") if hooked.failure is None else None
     if raw is not None and violations(_INSPECT_OUTPUT, raw):
         return _invalid(name)
@@ -77,8 +82,16 @@ def sweep_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSweep:
             return KernelSweep(name, finding=answer.findings[0])
         return KernelSweep(name, answer.output)
     if answer.output is None and answer.findings:
-        return KernelSweep(name, finding=answer.findings[0])
+        return KernelSweep(name, finding=answer.findings[0], deadline_s=deadline)
     return _invalid(name)
+
+
+def _deadline(failure: ProviderFailure | None) -> float | None:
+    """The seconds of the deadline ``failure`` is the passing of, else None."""
+    if failure is None or failure.diagnostic != PROVIDER_TIMEOUT:
+        return None
+    seconds = (failure.detail or {}).get(DEADLINE_KEY)
+    return float(seconds) if isinstance(seconds, int | float) and not isinstance(seconds, bool) else None
 
 
 def _invalid(name: str) -> KernelSweep:
