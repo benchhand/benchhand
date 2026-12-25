@@ -168,7 +168,7 @@ def test_the_stub_s_drift_of_half_a_degree_within_a_limit_of_one_degree_passes_m
 def test_the_stub_s_drift_of_two_degrees_past_a_limit_of_one_degree_fails_measured(
     stub: ProviderHost,
 ) -> None:
-    longer = case(duration_s=4)
+    longer = case(duration={"value": 4, "units": "s"})
 
     found = results(longer, held(stub, longer))
 
@@ -198,7 +198,7 @@ def test_a_held_joint_with_no_friction_is_unknown_with_friction_missing_and_is_n
 def test_hold_with_an_unknown_payload_occurrence_cannot_pass(stub: ProviderHost) -> None:
     """The stub drifts 0.5 deg whatever the payloads, and the request validates: only the scene shows the load
     acts on nothing."""
-    loose = case(payload=[{"occurrence": "missing", "mass_g": 50, "at": [0, 20, 0]}])
+    loose = case(payload=[{"occurrence": "missing", "mass": {"value": 50, "units": "g"}, "at": [0, 20, 0]}])
 
     found = results(loose, held(stub, loose))
 
@@ -206,6 +206,25 @@ def test_hold_with_an_unknown_payload_occurrence_cannot_pass(stub: ProviderHost)
         SUBJECT: ("unknown", "motion.case_invalid", None, None)
     }
     assert "payload on missing" in found[SUBJECT].message
+
+
+def test_the_request_carries_the_case_s_duration_in_seconds_and_each_payload_s_mass_in_grams(
+    stub: ProviderHost,
+) -> None:
+    """The record states a duration and a mass in any unit of their dimension; the wire carries s and g. Two minutes
+    at the stub's 0.5 deg/s drift 60 deg."""
+    longer = case(
+        duration={"value": 2, "units": "min"},
+        payload=[{"occurrence": "moving", "mass": {"value": 0.05, "units": "kg"}, "at": [0, 20, 0]}],
+    )
+
+    body = hold_input(longer, assembly().joint or {})
+    found = results(longer, held(stub, longer))
+
+    assert (body["duration_s"], [each["mass_g"] for each in body["payloads"]]) == (120, [50])
+    assert {subject: verdict(each) for subject, each in found.items()} == {
+        SUBJECT: ("fail", None, 60.0, "deg")
+    }
 
 
 def test_hold_rejects_an_out_of_range_nominal_when_start_is_omitted(stub: ProviderHost) -> None:
@@ -312,7 +331,14 @@ def test_a_reply_that_contradicts_the_case_or_has_no_usable_output_credits_nothi
             {"joint": {"j-001": {"start": 120, "friction_nm": {"value": 0.2, "source": "gauge"}}}},
             "outside its range",
         ),
+        ({"duration": {"value": 2, "units": "mm"}}, "its duration 2 mm is no single value of a time"),
+        ({"duration": {"lower": 1, "upper": 2, "units": "s"}}, "its duration 1 to 2 s is no single value"),
+        (
+            {"payload": [{"occurrence": "moving", "mass": {"value": 50, "units": "N"}, "at": [0, 20, 0]}]},
+            "has the mass 50 N, no single value of a mass",
+        ),
     ],
+    ids=["unknown-joint", "start-out-of-range", "duration-in-mm", "duration-interval", "mass-in-newtons"],
 )
 def test_a_case_the_record_can_t_run_is_unknown_with_case_invalid(
     changes: dict[str, Any], problem: str

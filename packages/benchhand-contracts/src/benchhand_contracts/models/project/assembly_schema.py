@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 from . import shared_schema
+from ..common import quantity_schema
 from ..record import common_schema
 from ..record.common_schema import Criterion as Criterion_1
 
@@ -265,9 +266,12 @@ class ProjectMotionPayload(ContractModel):
     """
     The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent
     """
-    mass_g: Annotated[float, Field(gt=0.0)]
+    mass: Annotated[
+        quantity_schema.Quantity | quantity_schema.Quantity4,
+        Field(examples=[{"value": 3, "units": "mm"}, {"lower": 20, "upper": 60, "units": "deg_C"}]),
+    ]
     """
-    The mass in grams
+    The mass: a single value, not an interval, above 0
     """
     at: Annotated[list[float], Field(max_length=3, min_length=3)]
     """
@@ -583,7 +587,7 @@ class ProjectOperation(ContractModel):
 
 class ProjectMotionCase(ContractModel):
     """
-    One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
+    One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for the duration, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
     """
 
     model_config = ConfigDict(
@@ -605,9 +609,12 @@ class ProjectMotionCase(ContractModel):
     """
     Gravity [x, y, z] in m/s^2, in the frame of the top assembly
     """
-    duration_s: Annotated[float, Field(gt=0.0, le=3600.0)]
+    duration: Annotated[
+        quantity_schema.Quantity | quantity_schema.Quantity4,
+        Field(examples=[{"value": 3, "units": "mm"}, {"lower": 20, "upper": 60, "units": "deg_C"}]),
+    ]
     """
-    How long the case runs, in seconds
+    How long the case runs: a single value, not an interval, above 0 and at most 3600 s, an hour, in s, min or h
     """
     payload: Annotated[list[ProjectMotionPayload] | None, Field(max_length=64)] = None
     """

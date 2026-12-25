@@ -24,7 +24,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.4.0",
       note: """
-        `project/assembly.schema.json` 0.4.0 adds the motion cases, `[[motion_case]]`, an array of `ProjectMotionCase` tables (design-v8.8 M6.9a; O29 (c); bead `bhn-bn3w.9.24`). A case has an `id` of at most 64 characters, the cap `dynamics/hold` carries it under, the `held` joints, `gravity_m_s2`, `duration_s`, the `payload` masses, each `mass_g` at a point `at` on an occurrence, and per joint a `ProjectMotionJoint`: its `start` pose and its `friction_nm` and `damping`, each a `ProjectSourcedFigure` whose `value` and `source` are both required, and whose `source` holds a character that isn't whitespace (`record/common`'s `nonblank_text`). The `motion.hold` check measures each held joint's drift over the case. The new property is optional, so the change is additive. Migration note: none.
+        `project/assembly.schema.json` 0.4.0 adds the motion cases, `[[motion_case]]`, an array of `ProjectMotionCase` tables (design-v8.8 M6.9a; O29 (c); bead `bhn-bn3w.9.24`). A case has an `id` of at most 64 characters, the cap `dynamics/hold` carries it under, the `held` joints, `gravity_m_s2`, a `duration`, the `payload` masses, each a `mass` at a point `at` on an occurrence, and per joint a `ProjectMotionJoint`: its `start` pose and its `friction_nm` and `damping`, each a `ProjectSourcedFigure` whose `value` and `source` are both required, and whose `source` holds a character that isn't whitespace (`record/common`'s `nonblank_text`). The `duration` and each `mass` are single-value quantities (spec 005, FR-049, FR-058), `common/quantity` quantities of dimension `time` and `mass`, never an interval: a case's `allOf` keeps the duration above 0 and at most 3600 s, in `s`, `min` or `h`, and a payload's keeps the mass above 0. The `motion.hold` check measures each held joint's drift over the case. The new property is optional, so the change is additive. Migration note: none.
         """,
     },
     #{
@@ -496,7 +496,60 @@ model ProjectRetainingSteps is Project.Shared.ProjectEntityId[];
 @pattern("^[a-z][a-z0-9_-]*$")
 scalar ProjectMotionCaseId extends string;
 
-/** One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed */
+/** One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for the duration, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ required: #["duration"] },
+      then: #{
+        properties: #{
+          duration: #{
+            required: #["value"],
+            properties: #{
+              value: #{ exclusiveMinimum: 0 },
+              units: #{ `enum`: #["s", "min", "h"] },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{
+        properties: #{
+          duration: #{ properties: #{ units: #{ `const`: "s" } } },
+        },
+      },
+      then: #{
+        properties: #{
+          duration: #{ properties: #{ value: #{ maximum: 3600 } } },
+        },
+      },
+    },
+    #{
+      `if`: #{
+        properties: #{
+          duration: #{ properties: #{ units: #{ `const`: "min" } } },
+        },
+      },
+      then: #{
+        properties: #{
+          duration: #{ properties: #{ value: #{ maximum: 60 } } },
+        },
+      },
+    },
+    #{
+      `if`: #{
+        properties: #{
+          duration: #{ properties: #{ units: #{ `const`: "h" } } },
+        },
+      },
+      then: #{
+        properties: #{ duration: #{ properties: #{ value: #{ maximum: 1 } } } },
+      },
+    }
+  ]
+)
 model ProjectMotionCase {
   id: ProjectMotionCaseId;
 
@@ -509,10 +562,9 @@ model ProjectMotionCase {
   /** Gravity [x, y, z] in m/s^2, in the frame of the top assembly */
   gravity_m_s2: Project.Shared.ProjectVec3;
 
-  /** How long the case runs, in seconds */
-  @minValueExclusive(0)
-  @maxValue(3600)
-  duration_s: float64;
+  /** How long the case runs: a single value, not an interval, above 0 and at most 3600 s, an hour, in s, min or h */
+  @extension("x-dimension", "time")
+  duration: global.Common.Quantity.quantity;
 
   /** The masses the case adds to the scene, such as a load the head carries */
   @maxItems(64)
@@ -524,14 +576,30 @@ model ProjectMotionCase {
 }
 
 /** A point mass on an occurrence. The object is closed */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ required: #["mass"] },
+      then: #{
+        properties: #{
+          mass: #{
+            required: #["value"],
+            properties: #{ value: #{ exclusiveMinimum: 0 } },
+          },
+        },
+      },
+    }
+  ]
+)
 model ProjectMotionPayload {
   /** The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent */
   @minLength(1)
   occurrence: string;
 
-  /** The mass in grams */
-  @minValueExclusive(0)
-  mass_g: float64;
+  /** The mass: a single value, not an interval, above 0 */
+  @extension("x-dimension", "mass")
+  mass: global.Common.Quantity.quantity;
 
   /** Where it sits, in the occurrence's frame, in project units */
   at: Project.Shared.ProjectVec3;
@@ -565,8 +633,14 @@ model ProjectSourcedFigure {
         id: "head-reach",
         held: #["j-003"],
         gravity_m_s2: #[0, 0, -9.81],
-        duration_s: 2,
-        payload: #[#{ occurrence: "head", mass_g: 800, at: #[0, 0, 30] }],
+        duration: #{ value: 2, units: "s" },
+        payload: #[
+          #{
+            occurrence: "head",
+            mass: #{ value: 0.8, units: "kg" },
+            at: #[0, 0, 30],
+          }
+        ],
         joint: #{
           `j-003`: #{
             start: 90,

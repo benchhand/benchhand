@@ -24,8 +24,8 @@ range = [-45, 90]
 id = "hold-open"
 held = ["j-001"]
 gravity_m_s2 = [0, 0, -9.81]
-duration_s = 1
-payload = [{ occurrence = "moving", mass_g = 50, at = [0, 20, 0] }]
+duration = { value = 1, units = "s" }
+payload = [{ occurrence = "moving", mass = { value = 50, units = "g" }, at = [0, 20, 0] }]
 
 [motion_case.joint.j-001]
 start = 90

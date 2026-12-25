@@ -591,6 +591,58 @@ def test_a_friction_figure_without_its_source_is_schema_fail_at_the_figure(
     ]
 
 
+DURATION = 'duration = { value = 1, units = "s" }'
+PAYLOAD_MASS = 'mass = { value = 50, units = "g" }'
+DURATION_VALUE = "/motion_case/0/duration/value"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "pointers"),
+    [
+        (DURATION, 'duration = { value = 60, units = "min" }', None),
+        (DURATION, 'duration = { value = 61, units = "min" }', {DURATION_VALUE}),
+        (DURATION, 'duration = { value = 3600.5, units = "s" }', {DURATION_VALUE}),
+        (DURATION, 'duration = { value = 0, units = "s" }', {DURATION_VALUE}),
+        (DURATION, 'duration = { lower = 1, upper = 2, units = "s" }', {"/motion_case/0/duration"}),
+        (
+            DURATION,
+            'duration = { value = 1, units = "mm" }',
+            {"/motion_case/0/duration", "/motion_case/0/duration/units"},
+        ),
+        (PAYLOAD_MASS, 'mass = { value = 0.05, units = "kg" }', None),
+        (PAYLOAD_MASS, 'mass = { value = 0, units = "g" }', {"/motion_case/0/payload/0/mass/value"}),
+        (PAYLOAD_MASS, 'mass = { value = 50, units = "N" }', {"/motion_case/0/payload/0/mass"}),
+        (PAYLOAD_MASS, 'mass = { lower = 40, upper = 60, units = "g" }', {"/motion_case/0/payload/0/mass"}),
+    ],
+    ids=[
+        "an-hour-in-min",
+        "past-an-hour",
+        "past-3600-s",
+        "zero-duration",
+        "duration-interval",
+        "duration-in-mm",
+        "mass-in-kg",
+        "zero-mass",
+        "mass-in-newtons",
+        "mass-interval",
+    ],
+)
+def test_a_motion_case_s_duration_and_payload_mass_are_single_bounded_quantities_of_their_dimension(
+    tmp_path: Path, old: str, new: str, pointers: set[str] | None
+) -> None:
+    """Spec 005, FR-053 and FR-058: the duration is a time above 0 and at most 3600 s in any of s, min and h, and
+    a mass is a mass above 0; neither is an interval, and a unit of another dimension is refused."""
+    root = hinge_hold(tmp_path)
+    edit(root, "assembly.toml", old, new)
+
+    result = save_checks(root)["schema"]
+
+    assert result.status.value == ("pass" if pointers is None else "fail")
+    if pointers is not None:
+        assert result.report is not None
+        assert {each["pointer"] for each in result.report["findings"]} == pointers
+
+
 @pytest.mark.parametrize(("length", "status"), [(64, "pass"), (65, "fail")])
 def test_a_motion_case_id_is_at_most_the_64_characters_the_dynamics_request_carries(
     tmp_path: Path, length: int, status: str

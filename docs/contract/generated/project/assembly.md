@@ -37,11 +37,17 @@ Example:
         0,
         -9.81
       ],
-      "duration_s": 2,
+      "duration": {
+        "value": 2,
+        "units": "s"
+      },
       "payload": [
         {
           "occurrence": "head",
-          "mass_g": 800,
+          "mass": {
+            "value": 0.8,
+            "units": "kg"
+          },
           "at": [
             0,
             0,
@@ -950,7 +956,7 @@ Constraints: `maxLength: 64`, `pattern: "^[a-z][a-z0-9_-]*$"`
 
 ### `ProjectMotionCase`
 
-One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
+One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for the duration, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
 
 Type: object
 
@@ -959,11 +965,131 @@ Type: object
 | `id` | [`ProjectMotionCaseId`](#projectmotioncaseid) | yes |  |
 | `held` | array of [`ProjectEntityId`](shared.md#projectentityid) | yes | The joints whose drift the case measures, each a revolute or prismatic joint of the assembly `minItems: 1`, `maxItems: 64`, `uniqueItems: true` |
 | `gravity_m_s2` | [`ProjectVec3`](shared.md#projectvec3) | yes | Gravity [x, y, z] in m/s^2, in the frame of the top assembly |
-| `duration_s` | number | yes | How long the case runs, in seconds `exclusiveMinimum: 0`, `maximum: 3600` |
+| `duration` | [`quantity`](../common/quantity.md#quantity) | yes | How long the case runs: a single value, not an interval, above 0 and at most 3600 s, an hour, in s, min or h |
 | `payload` | array of [`ProjectMotionPayload`](#projectmotionpayload) | no | The masses the case adds to the scene, such as a load the head carries `maxItems: 64` |
 | `joint` | object | no | The case's figures for each joint, by joint id |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "duration"
+    ]
+  },
+  "then": {
+    "properties": {
+      "duration": {
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "exclusiveMinimum": 0
+          },
+          "units": {
+            "enum": [
+              "s",
+              "min",
+              "h"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "duration": {
+        "properties": {
+          "units": {
+            "const": "s"
+          }
+        }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "duration": {
+        "properties": {
+          "value": {
+            "maximum": 3600
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "duration": {
+        "properties": {
+          "units": {
+            "const": "min"
+          }
+        }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "duration": {
+        "properties": {
+          "value": {
+            "maximum": 60
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "duration": {
+        "properties": {
+          "units": {
+            "const": "h"
+          }
+        }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "duration": {
+        "properties": {
+          "value": {
+            "maximum": 1
+          }
+        }
+      }
+    }
+  }
+}
+```
 
 ### `ProjectMotionPayload`
 
@@ -974,10 +1100,36 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `occurrence` | string | yes | The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent `minLength: 1` |
-| `mass_g` | number | yes | The mass in grams `exclusiveMinimum: 0` |
+| `mass` | [`quantity`](../common/quantity.md#quantity) | yes | The mass: a single value, not an interval, above 0 |
 | `at` | [`ProjectVec3`](shared.md#projectvec3) | yes | Where it sits, in the occurrence's frame, in project units |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "mass"
+    ]
+  },
+  "then": {
+    "properties": {
+      "mass": {
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "exclusiveMinimum": 0
+          }
+        }
+      }
+    }
+  }
+}
+```
 
 ### `ProjectMotionJoint`
 

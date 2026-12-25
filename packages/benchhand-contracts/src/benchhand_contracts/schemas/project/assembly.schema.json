@@ -77,11 +77,17 @@
             0,
             -9.81
           ],
-          "duration_s": 2,
+          "duration": {
+            "value": 2,
+            "units": "s"
+          },
           "payload": [
             {
               "occurrence": "head",
-              "mass_g": 800,
+              "mass": {
+                "value": 0.8,
+                "units": "kg"
+              },
               "at": [
                 0,
                 0,
@@ -1162,14 +1168,14 @@
       "pattern": "^[a-z][a-z0-9_-]*$"
     },
     "ProjectMotionCase": {
-      "description": "One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed",
+      "description": "One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for the duration, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "id",
         "held",
         "gravity_m_s2",
-        "duration_s"
+        "duration"
       ],
       "properties": {
         "id": {
@@ -1189,11 +1195,10 @@
           "description": "Gravity [x, y, z] in m/s^2, in the frame of the top assembly",
           "$ref": "shared.schema.json#/$defs/ProjectVec3"
         },
-        "duration_s": {
-          "description": "How long the case runs, in seconds",
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 3600
+        "duration": {
+          "description": "How long the case runs: a single value, not an interval, above 0 and at most 3600 s, an hour, in s, min or h",
+          "x-dimension": "time",
+          "$ref": "../common/quantity.schema.json#/$defs/quantity"
         },
         "payload": {
           "description": "The masses the case adds to the scene, such as a load the head carries",
@@ -1213,7 +1218,109 @@
             "$ref": "#/$defs/ProjectMotionJoint"
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "duration"
+            ]
+          },
+          "then": {
+            "properties": {
+              "duration": {
+                "required": [
+                  "value"
+                ],
+                "properties": {
+                  "value": {
+                    "exclusiveMinimum": 0
+                  },
+                  "units": {
+                    "enum": [
+                      "s",
+                      "min",
+                      "h"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "duration": {
+                "properties": {
+                  "units": {
+                    "const": "s"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "duration": {
+                "properties": {
+                  "value": {
+                    "maximum": 3600
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "duration": {
+                "properties": {
+                  "units": {
+                    "const": "min"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "duration": {
+                "properties": {
+                  "value": {
+                    "maximum": 60
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "duration": {
+                "properties": {
+                  "units": {
+                    "const": "h"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "duration": {
+                "properties": {
+                  "value": {
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "ProjectMotionPayload": {
       "description": "A point mass on an occurrence. The object is closed",
@@ -1221,7 +1328,7 @@
       "additionalProperties": false,
       "required": [
         "occurrence",
-        "mass_g",
+        "mass",
         "at"
       ],
       "properties": {
@@ -1230,16 +1337,39 @@
           "type": "string",
           "minLength": 1
         },
-        "mass_g": {
-          "description": "The mass in grams",
-          "type": "number",
-          "exclusiveMinimum": 0
+        "mass": {
+          "description": "The mass: a single value, not an interval, above 0",
+          "x-dimension": "mass",
+          "$ref": "../common/quantity.schema.json#/$defs/quantity"
         },
         "at": {
           "description": "Where it sits, in the occurrence's frame, in project units",
           "$ref": "shared.schema.json#/$defs/ProjectVec3"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "mass"
+            ]
+          },
+          "then": {
+            "properties": {
+              "mass": {
+                "required": [
+                  "value"
+                ],
+                "properties": {
+                  "value": {
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "ProjectMotionJoint": {
       "description": "One joint's figures in a motion case. The object is closed",

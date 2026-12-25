@@ -5,8 +5,8 @@
 """The ``motion.hold`` check: how far each held joint of a motion case drifts (design-v8.8 M6.9a; O29 (c); bead
 bhn-bn3w.9.24).
 
-A ``[[motion_case]]`` of ``assembly.toml`` holds some joints at a start pose under gravity and the payloads for
-``duration_s``. A ``dynamics`` provider runs it (``dynamics/hold``) and returns one drift for each held joint, in
+A ``[[motion_case]]`` of ``assembly.toml`` holds some joints at a start pose under gravity and the payloads for its
+``duration``. A ``dynamics`` provider runs it (``dynamics/hold``) and returns one drift for each held joint, in
 degrees for a revolute joint and mm for a prismatic one. Each held joint is one subject, ``<case>/<joint>``
 (:func:`benchhand_core.checks.expected.hold_subject`), and :func:`hold_results` gives one :class:`CheckResult` for it:
 
@@ -18,14 +18,15 @@ degrees for a revolute joint and mm for a prismatic one. Each held joint is one 
   ``motion.friction_missing``, and the case is never sent, since a frictionless joint moves the others too;
 - a case that names a joint the record doesn't hold, holds a fixed joint, starts a joint outside its range (the
   case's ``start`` where it gives one, the joint's ``nominal`` where it doesn't, the same start the request sends), or
-  puts a payload on an instance path no part of the built scene has, is ``unknown`` with ``motion.case_invalid``, and
-  is never sent either;
+  puts a payload on an instance path no part of the built scene has, or has a duration or a payload mass that is no
+  single value of a time or a mass, is ``unknown`` with ``motion.case_invalid``, and is never sent either;
 - a case the provider didn't answer with a usable output is ``unknown`` with ``motion.not_run``, and a reply that
   contradicts the request (another case, a joint left out or added, a unit that isn't the joint's, a drift that is no
   finite number) is ``unknown`` with ``motion.reply_inconsistent``. Nothing is credited from either.
 
 A drift is simulated motion and never clearance evidence: no collision check reads this module. :func:`hold_input`
-builds the request and :func:`hold_of` reads the hook's reply; the build's dispatch of a case is M6.9b's."""
+builds the request, with the record's quantities in the wire's seconds and grams, and :func:`hold_of` reads the hook's
+reply; the build's dispatch of a case is M6.9b's."""
 
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ from fractions import Fraction
 from typing import Any, Final
 
 from benchhand_contracts import violations
-from benchhand_contracts.models.common.quantity_schema import Units
+from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4, Units
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
     CheckResultMeasured,
@@ -48,6 +49,7 @@ from benchhand_contracts.models.project.assembly_schema import (
     ProjectJointType,
     ProjectMotionCase,
     ProjectMotionJoint,
+    ProjectMotionPayload,
 )
 from benchhand_contracts.models.project.requirements_schema import (
     ProjectRequirementLimit1,
@@ -90,6 +92,8 @@ REPLY_INCONSISTENT: Final = "motion.reply_inconsistent"
 _UNITS: Final = {ProjectJointType.revolute: Units.deg, ProjectJointType.prismatic: Units.mm}
 _OUTPUT: Final = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldOutput"
 _MESSAGE_CAP: Final = 4000
+_SECONDS: Final = "s"
+_GRAMS: Final = "g"
 
 Limit = ProjectRequirementLimit1 | ProjectRequirementLimit2
 
@@ -119,7 +123,7 @@ def unsendable(
     ``instances``, else None:
     ``motion.case_invalid`` before ``motion.friction_missing``, since a joint that isn't there has no friction to
     miss."""
-    invalid = [*_joint_problems(case, joints), *_payload_problems(case, instances)]
+    invalid = [*_joint_problems(case, joints), *_quantity_problems(case), *_payload_problems(case, instances)]
     if invalid:
         return Blocked(CASE_INVALID, f"motion case {case.id} can't be run: {'; '.join(invalid)}")
     figures = case.joint or {}
@@ -167,6 +171,31 @@ def _payload_problems(case: ProjectMotionCase, instances: Sequence[Instance]) ->
         yield f"it puts a payload on {missing}, which is no part occurrence of the scene"
 
 
+def _quantity_problems(case: ProjectMotionCase) -> Iterable[str]:
+    """A duration that is no single time, or a payload mass that is no single mass: the request can't carry it."""
+    if _in(case.duration, _SECONDS) is None:
+        yield f"its duration {_shown(case.duration)} is no single value of a time"
+    for payload in case.payload or []:
+        if _in(payload.mass, _GRAMS) is None:
+            yield f"its payload on {payload.occurrence} has the mass {_shown(payload.mass)}, no single value of a mass"
+
+
+def _in(figure: Quantity | Quantity4, unit: str) -> float | None:
+    """``figure``'s value in ``unit``, such as a duration in ``s``; None when it is an interval, its unit has another
+    dimension than ``unit``'s, or the value is no finite number."""
+    have, want = unit_entry(figure.units.value), unit_entry(unit)
+    if figure.value is None or have is None or want is None or have.dimension != want.dimension:
+        return None
+    value = figure.value * have.factor / want.factor
+    return value if math.isfinite(value) else None
+
+
+def _shown(figure: Quantity | Quantity4) -> str:
+    if figure.value is not None:
+        return f"{figure.value:g} {figure.units.value}"
+    return f"{figure.lower:g} to {figure.upper:g} {figure.units.value}"
+
+
 def _start(own: ProjectMotionJoint | None, joint: ProjectJoint) -> float:
     """The pose the case starts ``joint`` at: the case's own ``start`` where it gives one, else the joint's
     nominal. :func:`unsendable` judges this start, and :func:`hold_input` sends it."""
@@ -176,7 +205,8 @@ def _start(own: ProjectMotionJoint | None, joint: ProjectJoint) -> float:
 def hold_input(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> dict[str, Any]:
     """The ``dynamics/hold`` request, as JSON, for ``case`` over the record's ``joints``: every joint, a fixed one
     too, at its start pose, the case's start where it gives one and the joint's nominal where it doesn't. Only a
-    case :func:`unsendable` passes is sent; the caller validates the request against the contract."""
+    case :func:`unsendable` passes is sent; the caller validates the request against the contract. The record's
+    duration goes as seconds and each payload's mass as grams, the wire's ``duration_s`` and ``mass_g``."""
     figures = case.joint or {}
     rows = []
     for name, joint in joints.items():
@@ -198,9 +228,13 @@ def hold_input(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> d
         "case": case.id,
         "joints": rows,
         "gravity_m_s2": list(case.gravity_m_s2),
-        "duration_s": case.duration_s,
-        "payloads": [payload.model_dump(mode="json") for payload in case.payload or []],
+        "duration_s": _in(case.duration, _SECONDS),
+        "payloads": [_payload(payload) for payload in case.payload or []],
     }
+
+
+def _payload(payload: ProjectMotionPayload) -> dict[str, Any]:
+    return {"occurrence": payload.occurrence, "mass_g": _in(payload.mass, _GRAMS), "at": list(payload.at)}
 
 
 def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:

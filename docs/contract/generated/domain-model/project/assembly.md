@@ -21,6 +21,8 @@ Relationships in diagram 1:
 | assembly | composition via `joint` | ProjectJoint | 0..* |
 | assembly | composition via `kit` | ProjectKitLine | 0..* |
 | assembly | composition via `operation` | ProjectOperation | 0..* |
+| ProjectMotionCase | association via `duration` | quantity (common/quantity) | 1 |
+| ProjectMotionPayload | association via `mass` | quantity (common/quantity) | 1 |
 | ProjectMotionCase | composition via `payload` | ProjectMotionPayload | 0..64 |
 | ProjectMotionJoint | composition via `friction_nm` | ProjectSourcedFigure | 0..1 |
 | ProjectMotionJoint | composition via `damping` | ProjectSourcedFigure | 0..1 |
@@ -54,7 +56,7 @@ Relationships in diagram 2:
 | ProjectCure | association via `temperature` | quantity_fact (record/common) | 0..1 |
 | ProjectOperation | composition via `cure` | ProjectCure | 0..1 |
 
-Types of other contracts, drawn as stubs: [`project/shared`](shared.md), [`record/common`](../record/common.md).
+Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`project/shared`](shared.md), [`record/common`](../record/common.md).
 
 ## Types
 
@@ -141,14 +143,14 @@ An unplaced item that ships, such as a spare; a placed kit item is an occurrence
 
 In diagram 1.
 
-One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
+One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for the duration, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `ProjectMotionCaseId` | yes |  |
 | `held` | `ProjectEntityId[1..64]` | yes | The joints whose drift the case measures, each a revolute or prismatic joint of the assembly |
 | `gravity_m_s2` | `ProjectVec3` | yes | Gravity [x, y, z] in m/s^2, in the frame of the top assembly |
-| `duration_s` | `number` | yes | How long the case runs, in seconds |
+| `duration` | `quantity` | yes | How long the case runs: a single value, not an interval, above 0 and at most 3600 s, an hour, in s, min or h |
 | `payload` | `ProjectMotionPayload[0..64]` | no | The masses the case adds to the scene, such as a load the head carries |
 | `joint` | `ProjectMotionJoint by key` | no | The case's figures for each joint, by joint id |
 
@@ -161,7 +163,7 @@ A point mass on an occurrence. The object is closed
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `occurrence` | `string` | yes | The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent |
-| `mass_g` | `number` | yes | The mass in grams |
+| `mass` | `quantity` | yes | The mass: a single value, not an interval, above 0 |
 | `at` | `ProjectVec3` | yes | Where it sits, in the occurrence's frame, in project units |
 
 ### `ProjectMotionJoint`

@@ -16,11 +16,17 @@
                 0,
                 -9.81
               ],
-              "duration_s": 2,
+              "duration": {
+                "value": 2,
+                "units": "s"
+              },
               "payload": [
                 {
                   "occurrence": "head",
-                  "mass_g": 800,
+                  "mass": {
+                    "value": 0.8,
+                    "units": "kg"
+                  },
                   "at": [
                     0,
                     0,
@@ -152,11 +158,17 @@
                   0,
                   -9.81
                 ],
-                "duration_s": 2,
+                "duration": {
+                  "value": 2,
+                  "units": "s"
+                },
                 "payload": [
                   {
                     "occurrence": "head",
-                    "mass_g": 800,
+                    "mass": {
+                      "value": 0.8,
+                      "units": "kg"
+                    },
                     "at": [
                       0,
                       0,
