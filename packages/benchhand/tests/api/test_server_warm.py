@@ -167,11 +167,13 @@ def test_initialize_and_tools_list_answer_while_the_warm_up_is_held_open(
     assert alpha_warm_up(edge) == "finished"
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the held uv's liveness is read from /proc")
 def test_end_of_input_while_the_warm_up_build_is_held_exits_0_and_ends_the_build(
     machine: Machine, tmp_path: Path
 ) -> None:
     """PR #1306 review (P2), FR-006: the input ends while the start warm-up's ``uv`` is still held, never released.
-    The server exits 0 within its wait, and the shutdown's provider close ends that ``uv``, so no build outlives it."""
+    The server exits 0 within its wait, and the shutdown's provider close ends that ``uv``, so no build outlives it.
+    The stand-in holds the build's first ``uv`` command, ``uv python find``, not the install's ``uv pip sync``."""
     machine.select('"alpha"')
     edge = machine.edge(tmp_path)
     client = Client(edge)
