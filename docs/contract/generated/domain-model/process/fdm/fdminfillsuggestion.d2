@@ -1,6 +1,30 @@
 ...@../../classes
 direction: right
 
+"aggregate__process_fdm__FdmInfillSuggestion": {
+  class: aggregate
+  label: "FdmInfillSuggestion"
+  "process_fdm__FdmInfillCase": {
+    class: owned
+    label: "FdmInfillCase  «type»"
+    shape: sql_table
+    "load_case": "string" { constraint: "req" }
+    "requirement": "string" { constraint: "req" }
+    "solid_safety_factor": "number" { constraint: "req" }
+    "limit_min": "number" { constraint: "req" }
+    "infill_pct": "FdmInfillPct = 15|25|40|60|100"
+  }
+  "process_fdm__FdmInfillSuggestion": {
+    class: owned
+    label: "FdmInfillSuggestion  «type»"
+    shape: sql_table
+    "label": "const suggestion; unvalidated scaling" { constraint: "req" }
+    "outcome": "FdmInfillOutcome = suggested|no infill meets the limit" { constraint: "req" }
+    "infill_pct": "FdmInfillPct = 15|25|40|60|100"
+    "message": "string" { constraint: "req" }
+    "cases": "FdmInfillCase[1..*]" { constraint: "req" }
+  }
+}
 "process_fdm__FdmMachine": {
   class: owned
   label: "FdmMachine  «type»"
@@ -133,3 +157,4 @@ direction: right
 "process_fdm__FdmMachineOverride"."calibrated" -> "process_fdm__FdmCalibration": "calibrated [0..1]" { class: composition }
 "process_fdm__FdmMachineFields"."calibrated" -> "process_fdm__FdmCalibration": "calibrated [0..1]" { class: composition }
 "process_fdm__FdmHints"."orientation" -> "stub__project_shared__ProjectRotation": "orientation [0..1]" { class: composition }
+"aggregate__process_fdm__FdmInfillSuggestion"."process_fdm__FdmInfillSuggestion"."cases" -> "aggregate__process_fdm__FdmInfillSuggestion"."process_fdm__FdmInfillCase": "cases [1..*]" { class: composition }

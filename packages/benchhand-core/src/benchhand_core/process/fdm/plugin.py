@@ -17,7 +17,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from benchhand_contracts.models.process.check_result_schema import CheckResult
-from benchhand_contracts.models.process.fdm_schema import FdmHints, FdmMachine, FdmMaterial
+from benchhand_contracts.models.process.fdm_schema import (
+    FdmHints,
+    FdmInfillSuggestion,
+    FdmMachine,
+    FdmMaterial,
+)
 from pydantic import BaseModel
 
 from benchhand_core.process.fdm import checks, feature, measured, readback
@@ -117,10 +122,16 @@ class FdmPlugin:
         }
         return {name: value for name, value in found.items() if value is not None}
 
-    def hints_row(self, part: Part, material: BaseModel | None, machine: BaseModel | None) -> dict[str, Any]:
-        """The part's row of ``print/hints.json``."""
+    def hints_row(
+        self,
+        part: Part,
+        material: BaseModel | None,
+        machine: BaseModel | None,
+        infill: FdmInfillSuggestion | None = None,
+    ) -> dict[str, Any]:
+        """The part's row of ``print/hints.json``, with its ``infill`` suggestion when it has one."""
         inputs = Inputs(part, _typed(material, FdmMaterial), _typed(machine, FdmMachine), {})
-        return hints_row(inputs.hints, inputs.material, inputs.machine)
+        return hints_row(inputs.hints, inputs.material, inputs.machine, infill)
 
     def report_section(
         self, parts: Sequence[Part], machine: BaseModel | None, results: Sequence[CheckResult]

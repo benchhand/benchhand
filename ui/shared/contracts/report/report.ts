@@ -144,6 +144,10 @@ export interface BuildReport {
    * The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount
    */
   mounts: ReportMount[];
+  /**
+   * The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one
+   */
+  infill: ReportInfill[];
 }
 /**
  * The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity)
@@ -639,4 +643,66 @@ export interface ReportMount {
    */
   joint?: string;
   result: CheckResult2;
+}
+/**
+ * The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none
+ */
+export interface ReportInfill {
+  /**
+   * A part number, such as LMP-0001
+   */
+  part: string;
+  suggestion: FdmInfillSuggestion;
+}
+/**
+ * An FDM part's infill suggestion, from the converged load cases that a requirement's limit judges: the lowest infill that meets every case's limit, or none. It is labelled a suggestion with unvalidated scaling. It is never a check result, never measured and never credit: no check reads it and no requirement is verified by it (design-v8.8 M6.5c)
+ */
+export interface FdmInfillSuggestion {
+  /**
+   * What the figure is: a suggestion, from a scaling that is not validated
+   */
+  label: "suggestion; unvalidated scaling";
+  /**
+   * The outcome of an infill suggestion: an infill that meets every limit, or none does
+   */
+  outcome: "suggested" | "no infill meets the limit";
+  /**
+   * The lowest infill that meets every case's limit; absent exactly when no infill meets the limit
+   */
+  infill_pct?: 15 | 25 | 40 | 60 | 100;
+  /**
+   * The suggestion as a sentence, with its label
+   */
+  message: string;
+  /**
+   * The cases the suggestion rests on, by load case id
+   *
+   * @minItems 1
+   */
+  cases: [FdmInfillCase, ...FdmInfillCase[]];
+}
+/**
+ * One converged load case of an FDM part, judged by its requirement's limit. The solid safety factor is fea.strength's measured value on the homogeneous solid model; the scaled factor of an infill is that value times (infill / 100) to the power 1.5, a Gibson-Ashby scaling that is not validated for FDM (M6.5c)
+ */
+export interface FdmInfillCase {
+  /**
+   * The load case's id on the part
+   */
+  load_case: string;
+  /**
+   * The requirement whose limit judges the case: the one that verifies fea.strength on it with the largest minimum
+   */
+  requirement: string;
+  /**
+   * The converged safety factor of the solid, from fea.strength's measured value
+   */
+  solid_safety_factor: number;
+  /**
+   * The minimum the requirement's limit asks of the safety factor
+   */
+  limit_min: number;
+  /**
+   * The lowest infill whose scaled safety factor meets limit_min; absent when none does
+   */
+  infill_pct?: 15 | 25 | 40 | 60 | 100;
 }

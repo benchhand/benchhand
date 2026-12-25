@@ -10,7 +10,9 @@ them, and plans no role of its own for it. A row holds the machine's slicer prof
 walls, infill, supports and orientation, the nozzle, bed and chamber temperatures (the middle of the material's range,
 capped by the machine's maximum), the calibrated hole and shaft offsets as slicer compensation advice, and the
 ``[hints.fdm]`` ``protect`` list and ``note`` as ``instructions``. The instructions are for a person: no check reads
-them. No slicer runs and no G-code is written."""
+them. A part with a converged load case that a requirement's limit judges also holds its ``infill_suggestion``
+(:mod:`benchhand_core.process.fdm.infill`), labelled "suggestion; unvalidated scaling"; no check reads it either. No
+slicer runs and no G-code is written."""
 
 from __future__ import annotations
 
@@ -18,7 +20,13 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from benchhand_contracts.models.process.fdm_schema import FdmCelsius, FdmHints, FdmMachine, FdmMaterial
+from benchhand_contracts.models.process.fdm_schema import (
+    FdmCelsius,
+    FdmHints,
+    FdmInfillSuggestion,
+    FdmMachine,
+    FdmMaterial,
+)
 from benchhand_contracts.models.project.shared_schema import ProjectRotation
 
 __all__ = ["hints_document", "hints_row", "orientation_of"]
@@ -68,9 +76,13 @@ def _instructions(hints: FdmHints | None) -> dict[str, Any]:
 
 
 def hints_row(
-    hints: FdmHints | None, material: FdmMaterial | None, machine: FdmMachine | None
+    hints: FdmHints | None,
+    material: FdmMaterial | None,
+    machine: FdmMachine | None,
+    infill: FdmInfillSuggestion | None = None,
 ) -> dict[str, Any]:
-    """One FDM part's row of ``print/hints.json``: only what is known."""
+    """One FDM part's row of ``print/hints.json``: only what is known. ``infill`` is the part's infill suggestion,
+    labelled so, which no check reads."""
     stated = hints.model_dump(mode="json", exclude_none=True) if hints is not None else {}
     for each in ("protect", "note", "orientation"):
         stated.pop(each, None)
@@ -81,6 +93,9 @@ def hints_row(
         "temperatures_c": _temperatures(material, machine),
         "compensation_mm": _compensation(machine),
         "instructions": _instructions(hints),
+        "infill_suggestion": infill.model_dump(mode="json", exclude_none=True)
+        if infill is not None
+        else None,
     }
     return {name: value for name, value in row.items() if value not in (None, {})}
 

@@ -134,6 +134,21 @@ runs at either end of a range.
   }
 }
 
+== Infill suggestions
+
+#if report.infill.len() == 0 [
+  #block[Not assessed: no FDM part has a converged load case that a requirement's limit judges.] <infill-none>
+] else {
+  for i in report.infill {
+    let s = i.suggestion
+    [#block[#s.message] <infill-suggestion>]
+    for c in s.cases {
+      let pct = if "infill_pct" in c { str(c.infill_pct) + " %" } else { "none" }
+      [#block[Load case #c.load_case, #c.requirement: solid safety factor #str(c.solid_safety_factor), limit at least #str(c.limit_min), lowest infill #pct (#s.label)] <infill-case>]
+    }
+  }
+}
+
 == Motion sweeps
 
 #if report.sweeps.len() == 0 [

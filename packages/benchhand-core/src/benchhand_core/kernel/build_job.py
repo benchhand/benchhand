@@ -160,6 +160,7 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
+from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint
 from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.project.materials_schema import MaterialMechanical, MaterialsFile
@@ -281,6 +282,7 @@ from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
 from benchhand_core.process.fdm.readback import held
 from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
@@ -441,6 +443,12 @@ class _Rows:
     the verified sha256: what its process plugin measures and prints, never the installed STEP."""
     hints: tuple[str, int] | None = None
     """The sha256 and size of the ``print/hints.json`` this build published, once it did."""
+    hinting: tuple[StageInputs, Sequence[PlannedOutput]] | None = None
+    """What ``print/hints.json`` is published from, once the process plugins ran in a build of every part: it waits
+    for the static analysis, whose results the infill suggestions read."""
+    infill: dict[str, FdmInfillSuggestion] = field(default_factory=dict)
+    """The infill suggestion of each FDM part that has one, by part number, from the build's FEA results. It reaches
+    ``print/hints.json`` and the report, never ``checks.json``."""
 
     @property
     def document_credited(self) -> bool:
@@ -607,6 +615,7 @@ def build_version(
     expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
     if solver is not None:
         _analyse(solver, built, record, call)
+    _hinted(call, built, record)
     if call.document is not None:
         _document(call.document, built, call)
     _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
@@ -684,11 +693,25 @@ def _processes(
         built.producers.update(built.process.producers)
         built.findings.extend(built.process.findings)
     if call.parts is None:  # the hints describe the whole version's FDM parts, as the documents do
-        hinted = publish_hints(processes.registry, built.job, plan.outputs, given, record.parts)
-        if isinstance(hinted, Finding):
-            built.findings.append(hinted)
-        else:
-            built.hints = hinted
+        built.hinting = (given, plan.outputs)  # published after the static analysis (:func:`_hinted`)
+
+
+def _hinted(call: BuildCall, built: _Rows, record: Record) -> None:
+    """Publish ``print/hints.json`` once the static analysis ran, with each FDM part's infill suggestion from the
+    FEA results of the parts whose outputs are still the verified ones. Nothing here reaches ``checks.json``."""
+    if call.processes is None or built.hinting is None:
+        return
+    given, outputs = built.hinting
+    kept = {
+        pn: found for pn, found in (built.fea or {}).items() if built.rows.get(pn, {}).get("state") in DONE
+    }
+    requirements = built.pinned.requirements.model
+    built.infill = infill_suggestions(record.parts, requirements, kept)
+    hinted = publish_hints(call.processes.registry, built.job, outputs, given, record.parts, built.infill)
+    if isinstance(hinted, Finding):
+        built.findings.append(hinted)
+    else:
+        built.hints = hinted
 
 
 def _process_geometry(pn: str, built: _Rows) -> PartFiles:
@@ -1857,7 +1880,7 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
         built.assembly_error = held
         return
     checks = match(expected, [*swept, *_credited_process(built)]).results
-    inputs = DocumentInputs(built.scene, built.product_glb, checks, _report_source(built))
+    inputs = DocumentInputs(built.scene, built.product_glb, checks, _report_source(built), built.infill)
     built.documents = publish_documents(built.job, inputs)
 
 

@@ -17,6 +17,7 @@ import "@typespec/json-schema";
 import "../project/part.tsp";
 import "../project/shared.tsp";
 import "../process/check-result.tsp";
+import "../process/fdm.tsp";
 import "../solver/analysis.tsp";
 import "../store/manifest.tsp";
 
@@ -27,6 +28,13 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.4.0",
+      note: """
+        `report/report.schema.json` (version `0.4.0`) is provisional. It adds the required `infill`: one `ReportInfill` per FDM part with a converged load case that a requirement's limit judges (M6.5c, design-v8.8), in part-number order, each holding its `part` and the `process/fdm` `FdmInfillSuggestion`, which is labelled "suggestion; unvalidated scaling". It is empty when no part has one. It is never a check result.\n
+        Migration note: none, because nothing reads a stored report back: each build writes its own.
+        """,
+    },
     #{
       version: "0.3.0",
       note: """
@@ -62,7 +70,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("https://benchhand.dev/contracts/report/report.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -89,6 +97,15 @@ model BuildReport {
 
   /** The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount */
   mounts: ReportMount[];
+
+  /** The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one */
+  infill: ReportInfill[];
+}
+
+/** The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none */
+model ReportInfill {
+  part: Project.Shared.ProjectPartNumber;
+  suggestion: Process.Fdm.FdmInfillSuggestion;
 }
 
 /** The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity) */
@@ -277,6 +294,7 @@ union ReportSweepSide {
         },
       }
     ],
+    infill: #[],
     mounts: #[
       #{
         joint: "j-007",

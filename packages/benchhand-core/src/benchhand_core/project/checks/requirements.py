@@ -19,6 +19,7 @@ from benchhand_contracts.quantity import unit_entry
 
 from benchhand_core.checks.expected import SWEEP_SIDES, hold_subject
 from benchhand_core.checks.mass import mass_is_upper_bound
+from benchhand_core.process.fdm.infill import INFILL_CHECK
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, WARN, Issue, issue
 from benchhand_core.project.load import REQUIREMENTS_FILE
 from benchhand_core.record.finding import FindingFields, pointer
@@ -74,7 +75,7 @@ def _at(req_id: str, *steps: str | int) -> FindingFields:
 
 def _pair_issues(req_id: str, requirement: ProjectRequirement) -> list[Issue]:
     """A pair that names a topology field is a ``fail``: a field is a suggestion, never a check (design-v8.7 §6
-    Topology optimisation). A pair whose check has no declared quantity is ``unknown``, with or without the
+    Topology optimisation). So is one that names the infill suggestion (``fdm.infill_suggestion``, M6.5c). A pair whose check has no declared quantity is ``unknown``, with or without the
     requirement's quantity. A pair whose check doesn't establish the requirement's quantity is a mismatch; with no
     quantity there is nothing to mismatch, and nothing measured either."""
     found: list[Issue] = []
@@ -86,6 +87,12 @@ def _pair_issues(req_id: str, requirement: ProjectRequirement) -> list[Issue]:
                 "verifies a requirement; verify the part modelled from it with its own checks, such as fea.strength"
             )
             found.append(issue(FAIL, "requirement.field_not_check", REQUIREMENTS_FILE, message, **at))
+        elif pair.check == INFILL_CHECK:
+            message = (
+                f"{req_id}: {pair.check} names an infill suggestion, which is a hint for the person who slices "
+                "and never verifies a requirement; verify the part with its own checks, such as fea.strength"
+            )
+            found.append(issue(FAIL, "requirement.suggestion_not_check", REQUIREMENTS_FILE, message, **at))
         elif pair.check not in ESTABLISHES_NOTHING and pair.check not in ESTABLISHES:
             wanted = requirement.quantity or "the requirement"
             message = f"{req_id}: no declared quantity for {pair.check}, so its link to {wanted} is unproven"

@@ -173,6 +173,26 @@ def test_a_verified_by_entry_naming_topopt_gives_references_fail(tmp_path: Path,
     assert findings(result) == [("fail", "requirement.field_not_check", "REQ-004")]
 
 
+@pytest.mark.parametrize(
+    "quantity", ['quantity = "safety_factor"\nlimit = { min = 2, unit = "dimensionless" }\n', ""]
+)
+def test_a_verified_by_entry_naming_the_infill_suggestion_gives_references_fail(
+    tmp_path: Path, quantity: str
+) -> None:
+    """The infill suggestion is a hint for the person who slices (design-v8.8 M6.5c), never a check: a requirement
+    verified by it fails the references check, with or without a quantity, where another undeclared check is
+    unknown."""
+    root = orderable_lamp(tmp_path)
+    bind(
+        root,
+        "REQ-004",
+        f'{quantity}verified_by = [{{ check = "fdm.infill_suggestion", subject = "LMP-0004" }}]\n',
+    )
+    result = save_checks(root)["references"]
+    assert (result.status.value, result.reason) == ("fail", "requirement.suggestion_not_check")
+    assert findings(result) == [("fail", "requirement.suggestion_not_check", "REQ-004")]
+
+
 def test_a_declared_check_on_a_requirement_with_no_quantity_is_no_mismatch(tmp_path: Path) -> None:
     root = orderable_lamp(tmp_path)
     bind(root, "REQ-004", 'verified_by = [{ check = "readback", subject = "LMP-0004" }]\n')

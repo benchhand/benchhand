@@ -6,9 +6,9 @@ Provisional: the FDM process plugin's machine, material sub-table and part hints
 
 ## Diagrams
 
-### 1. `FdmMachine`
+### 1. `FdmInfillSuggestion`
 
-![Diagram 1 of process/fdm, FdmMachine: the table below lists its relationships](fdm/fdmmachine.svg)
+![Diagram 1 of process/fdm, FdmInfillSuggestion: the table below lists its relationships](fdm/fdminfillsuggestion.svg)
 
 Relationships in diagram 1:
 
@@ -19,6 +19,7 @@ Relationships in diagram 1:
 | FdmMachineOverride | composition via `calibrated` | FdmCalibration | 0..1 |
 | FdmMachineFields | composition via `calibrated` | FdmCalibration | 0..1 |
 | FdmHints | composition via `orientation` | ProjectRotation (project/shared) | 0..1 |
+| FdmInfillSuggestion | composition via `cases` | FdmInfillCase | 1..* |
 | ProjectMachineEntry (project/machines) | inheritance (the source is the parent) | FdmMachineOverride | — |
 | MachineFields (server/machine-tools) | inheritance (the source is the parent) | FdmMachineOverride | — |
 | SnapshotMachine (store/machine-snapshot) | inheritance (the source is the parent) | FdmMachine | — |
@@ -26,6 +27,30 @@ Relationships in diagram 1:
 Types of other contracts, drawn as stubs: [`config/machine-library`](../config/machine-library.md), [`project/machines`](../project/machines.md), [`project/shared`](../project/shared.md), [`server/machine-tools`](../server/machine-tools.md), [`store/machine-snapshot`](../store/machine-snapshot.md).
 
 ## Types
+
+### `FdmInfillCase`
+
+One converged load case of an FDM part, judged by its requirement's limit. The solid safety factor is fea.strength's measured value on the homogeneous solid model; the scaled factor of an infill is that value times (infill / 100) to the power 1.5, a Gibson-Ashby scaling that is not validated for FDM (M6.5c)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `load_case` | `string` | yes | The load case's id on the part |
+| `requirement` | `string` | yes | The requirement whose limit judges the case: the one that verifies fea.strength on it with the largest minimum |
+| `solid_safety_factor` | `number` | yes | The converged safety factor of the solid, from fea.strength's measured value |
+| `limit_min` | `number` | yes | The minimum the requirement's limit asks of the safety factor |
+| `infill_pct` | `FdmInfillPct = 15\|25\|40\|60\|100` | no | The lowest infill whose scaled safety factor meets limit_min; absent when none does |
+
+### `FdmInfillSuggestion`
+
+An FDM part's infill suggestion, from the converged load cases that a requirement's limit judges: the lowest infill that meets every case's limit, or none. It is labelled a suggestion with unvalidated scaling. It is never a check result, never measured and never credit: no check reads it and no requirement is verified by it (design-v8.8 M6.5c)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `label` | `const suggestion; unvalidated scaling` | yes | What the figure is: a suggestion, from a scaling that is not validated |
+| `outcome` | `FdmInfillOutcome = suggested\|no infill meets the limit` | yes |  |
+| `infill_pct` | `FdmInfillPct = 15\|25\|40\|60\|100` | no | The lowest infill that meets every case's limit; absent exactly when no infill meets the limit |
+| `message` | `string` | yes | The suggestion as a sentence, with its label |
+| `cases` | `FdmInfillCase[1..*]` | yes | The cases the suggestion rests on, by load case id |
 
 ### `FdmMachine`
 
@@ -145,3 +170,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `FdmEnclosure` | `none`, `recommended`, `required`, `heated` | Whether a material needs an enclosure: none, recommended, required (enclosed or vented) or heated (a heated chamber) |
 | `FdmSupports` | `none`, `auto`, `tree` | The support style: none, auto or tree |
+| `FdmInfillPct` | `15`, `25`, `40`, `60`, `100` | The infill a suggestion offers, in percent: the lowest of 15, 25, 40, 60 and 100 that meets a limit |
+| `FdmInfillOutcome` | `suggested`, `no infill meets the limit` | The outcome of an infill suggestion: an infill that meets every limit, or none does |

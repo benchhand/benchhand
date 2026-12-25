@@ -44,8 +44,9 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   ``fdm.print_readback`` pass only while both of its part's roles hold them
   (:func:`~benchhand_core.process.fdm.readback.held`). The receipt names the kernel provider as its producer.
 - **``print/hints.json``** is the build's: one row per FDM part the core's plan names, from the part's hints, its
-  resolved material and the machine (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published
-  create-only, its sha256 and size kept as the print files' are.
+  resolved material, the machine and the part's infill suggestion, when the analysis gave one
+  (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published create-only, its sha256 and size kept
+  as the print files' are. The build publishes it after the static analysis, which the suggestion reads.
 
 A part reused from the part cache isn't run: its entry holds its print files with the kernel's results, and the
 build publishes them from it (:mod:`~benchhand_core.kernel.reuse`), but its process checks read ``check.not_run``.
@@ -61,6 +62,7 @@ from typing import Any, Protocol
 
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
 from benchhand_contracts.models.project.materials_schema import ProjectMaterial
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelExportInput,
@@ -300,12 +302,17 @@ def _publish(job: Job, role: str, data: bytes) -> Finding | None:
     return published if isinstance(published, Finding) else None
 
 
-def publish_hints(
-    registry: ProcessRegistry, job: Job, plan: Sequence[PlannedOutput], given: StageInputs, parts: Parts
+def publish_hints(  # noqa: PLR0913 - the plan's inputs, then the suggestions the analysis gave
+    registry: ProcessRegistry,
+    job: Job,
+    plan: Sequence[PlannedOutput],
+    given: StageInputs,
+    parts: Parts,
+    infill: Mapping[str, FdmInfillSuggestion] | None = None,
 ) -> tuple[str, int] | Finding | None:
     """Publish ``print/hints.json`` with a row for each FDM part the plan's role names, from the record's
-    ``parts``, create-only: the sha256 and size of the bytes published, None when the plan has no such role, the
-    refusal otherwise."""
+    ``parts`` and the ``infill`` suggestion of each part that has one, create-only: the sha256 and size of the bytes
+    published, None when the plan has no such role, the refusal otherwise."""
     role = SHARED_ROLES[_FDM]
     planned = next((each for each in plan if each.role == role and each.process is None), None)
     plugin = registry.plugins.get(_FDM)
@@ -315,7 +322,7 @@ def publish_hints(
     for pn in planned.rows:
         part = Part(pn, parts[pn])
         material = resolved_material(plugin, part, given.materials)
-        rows[pn] = plugin.hints_row(part, material, given.machines.get(plugin.id))
+        rows[pn] = plugin.hints_row(part, material, given.machines.get(plugin.id), (infill or {}).get(pn))
     data = hints_document(rows)
     refused = _publish(job, role, data)
     return refused if refused is not None else (hashlib.sha256(data).hexdigest(), len(data))

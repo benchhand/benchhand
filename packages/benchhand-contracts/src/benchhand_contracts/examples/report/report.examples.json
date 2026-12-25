@@ -69,6 +69,7 @@
               }
             }
           ],
+          "infill": [],
           "mounts": [
             {
               "joint": "j-007",
@@ -152,6 +153,7 @@
                 }
               }
             ],
+            "infill": [],
             "mounts": [
               {
                 "joint": "j-007",
@@ -235,6 +237,7 @@
                 }
               }
             ],
+            "infill": [],
             "mounts": [
               {
                 "joint": "j-007",
@@ -319,6 +322,7 @@
                 }
               }
             ],
+            "infill": [],
             "mounts": [
               {
                 "joint": "j-007",

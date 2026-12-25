@@ -26,12 +26,13 @@ two of one, or any file that doesn't load, refuses the report."""
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartSourcingStatus, PartSupply
 from benchhand_contracts.models.report.report_schema import (
@@ -40,6 +41,7 @@ from benchhand_contracts.models.report.report_schema import (
     ReportBomRow,
     ReportFurnishedPart,
     ReportIdentity,
+    ReportInfill,
     ReportMount,
     ReportSourcing,
     ReportSupply,
@@ -80,11 +82,13 @@ class ReportRefusedError(ValueError):
 @dataclass(frozen=True)
 class BuildOutcome:
     """What one build gave its report: the scene ``built``, M3.2's matched ``checks``, one result per expected pair,
-    and the solver reports, ``analyses``, that exist."""
+    and the solver reports, ``analyses``, that exist, and the ``infill`` suggestion of each FDM part that has one, by
+    part number. A suggestion is listed as it is and never read as a check result."""
 
     built: Built
     checks: Sequence[CheckResult]
     analyses: Sequence[AnalysisReport] = ()
+    infill: Mapping[str, FdmInfillSuggestion] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -129,6 +133,7 @@ def build_report(
             "analyses": _analyses(parts, outcome.checks, outcome.analyses),
             "sweeps": _sweeps(pinned.assembly, outcome.checks),
             "mounts": _mounts(pinned.assembly, outcome.checks),
+            "infill": _infill(outcome.infill, parts),
         }
     )
 
@@ -158,6 +163,15 @@ def _analyses(
         )
         for pn, case in sorted(cases)
     ]
+
+
+def _infill(found: Mapping[str, FdmInfillSuggestion], parts: Mapping[str, PartFile]) -> list[ReportInfill]:
+    """The infill suggestion of each part, by part number. One for a part the record doesn't hold refuses the
+    report: it names nothing to print."""
+    for pn in found:
+        if pn not in parts:
+            raise ReportRefusedError(f"an infill suggestion names {pn}, which is no part of the version")
+    return [ReportInfill(part=pn, suggestion=found[pn]) for pn in sorted(found)]
 
 
 def _cases(parts: Mapping[str, PartFile]) -> list[tuple[str, str]]:
