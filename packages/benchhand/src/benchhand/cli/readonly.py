@@ -223,9 +223,9 @@ def _resolve(subschema: Any, root: Mapping[str, Any]) -> Any:
 
 def kind_of(subschema: Any, root: Mapping[str, Any]) -> Kind:
     """How the text of the option of ``subschema`` enters the arguments: a property whose every value is text, its
-    type exactly ``string`` or each branch of its ``anyOf`` or ``oneOf`` a string type or a text ``const``, such as
-    ``version.diff``'s ``0.1.0`` or ``@working``, is quoted, and any other, a union with another type included, is
-    raw JSON text for the chain's strict parse."""
+    type exactly ``string``, an ``enum`` of strings alone, or each branch of its ``anyOf`` or ``oneOf`` a string
+    type or a text ``const``, such as ``version.diff``'s ``0.1.0`` or ``@working``, is quoted, and any other, a
+    union with another type included, is raw JSON text for the chain's strict parse."""
     resolved = _resolve(subschema, root)
     kind = resolved.get("type") if isinstance(resolved, dict) else None
     if _is_text(resolved, root, _REF_DEPTH):
@@ -239,10 +239,19 @@ def _is_text(resolved: Any, root: Mapping[str, Any], depth: int) -> bool:
         return False
     if resolved.get("type") in ("string", ["string"]) or isinstance(resolved.get("const"), str):
         return True
+    if _is_text_enum(resolved):
+        return True
     branches = resolved.get("anyOf", resolved.get("oneOf"))
     if depth <= 0 or not isinstance(branches, list) or not branches or "type" in resolved:
         return False
     return all(_is_text(_resolve(branch, root), root, depth - 1) for branch in branches)
+
+
+def _is_text_enum(resolved: Mapping[str, Any]) -> bool:
+    """Whether ``resolved`` is an ``enum`` of strings alone, as a union of text values such as a process (``fdm`` or
+    ``sheet``) is in the schemas, with no ``type`` beside it."""
+    values = resolved.get("enum")
+    return isinstance(values, list) and bool(values) and all(isinstance(value, str) for value in values)
 
 
 def argument_texts(options: Sequence[Option], given: Mapping[str, Sequence[str] | None]) -> dict[str, bytes]:

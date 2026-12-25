@@ -281,7 +281,10 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("diff",): (Row(("--from", "@working", "--to", "@working"), "version.diff", audit="project"),),
     ("machine", "list"): (Row(tool="machine.list", audit="project"),),
     # The world's project has no machine in use, so `machine.show` refuses with `machine.missing`, exit 1.
-    ("machine", "show"): (Row(tool="machine.show", code=1, audit="project"),),
+    ("machine", "show"): (
+        Row(tool="machine.show", code=1, audit="project"),
+        Row(("--process", "fdm"), "machine.show", code=1, audit="project"),
+    ),
 }
 """Each command's rows by its words. The first row is the one the audit matrix runs; the write allowlist runs every
 row. A command of the mounted app with no row fails its cases."""

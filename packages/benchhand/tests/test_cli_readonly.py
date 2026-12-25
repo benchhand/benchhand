@@ -839,6 +839,26 @@ def test_a_union_of_text_alone_is_quoted_and_one_with_another_type_is_raw_json()
     assert kind_of({"anyOf": []}, root).quoted is False
 
 
+def test_an_enum_of_text_is_quoted_and_one_with_another_type_in_it_is_raw_json() -> None:
+    """machine.show's process is ``fdm`` or ``sheet`` with no ``type`` beside the list, so ``fdm`` is typed as it is."""
+    root = {"$defs": {"Process": {"enum": ["fdm", "sheet"]}}}
+    assert kind_of({"$ref": "#/$defs/Process"}, root) == Kind(quoted=True, metavar="TEXT")
+    assert kind_of({"enum": ["fdm", 3]}, root).quoted is False
+    assert kind_of({"enum": []}, root).quoted is False
+
+
+def test_machine_show_takes_a_process_as_plain_text_and_gives_the_machine_missing_refusal(
+    v8_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--process fdm`` on a project with no machine in use is the tool's own refusal, not an argument error."""
+    del v8_project
+    code, out, _ = _run(["machine", "show", "--process", "fdm", "--json"], capsys)
+    envelope = _envelope(out)
+    assert (code, envelope["status"]) == (1, "refused")
+    assert [finding["code"] for finding in envelope["findings"]] == ["machine.missing"]
+    assert envelope["provenance"]["tool"] == "machine.show"
+
+
 def test_a_linked_audit_folder_on_a_v8_project_is_refused_and_the_files_it_leads_to_are_kept(
     v8_project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
