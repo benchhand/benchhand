@@ -60,7 +60,8 @@ PLAN_TOO_LARGE = "write.plan_too_large"
 INTENT_FILE = "intent.json"
 MAIN_WORKTREE = "main"
 
-_INTENT = "benchhand.intent/1"
+_INTENTS = ("benchhand.intent/1", "benchhand.intent/2")
+"""The intent formats this benchhand reads: /1 as main wrote it, and /2, an exploration round's (bead bhn-hn71l)."""
 _RESULT = "benchhand.result/1"
 _SCHEMA = "https://benchhand.dev/contracts/store/{}.schema.json"
 _RESULT_CAP = 64 * 1024  # bytes of a result read; a larger reply names fewer recovered slots (_bounded)
@@ -96,10 +97,10 @@ def _invalid(record: str, detail: str) -> Finding:
 
 
 def _parse[Model: pydantic.BaseModel](
-    record: str, data: bytes, form: str, schema: str, model: type[Model]
+    record: str, data: bytes, forms: Sequence[str], schema: str, model: type[Model]
 ) -> Model | Finding:
-    """The record ``data`` named ``record`` read as ``model``, after the format dispatch rule and its schema. A
-    document nested too deeply for the parser is ``write.record_invalid``."""
+    """The record ``data`` named ``record`` read as ``model``, after the format dispatch rule, which reads each of
+    ``forms``, and its schema. A document nested too deeply for the parser is ``write.record_invalid``."""
     try:
         document = json.loads(data)
     except RecursionError:
@@ -114,7 +115,7 @@ def _parse[Model: pydantic.BaseModel](
         return model.model_validate(found)
 
     try:
-        return dispatch(record, document, {form: read})
+        return dispatch(record, document, dict.fromkeys(forms, read))
     except RecursionError:
         return _invalid(record, "it nests too deeply to read")
 
@@ -190,7 +191,7 @@ def read_intent(site: PlanSite) -> tuple[pygit2.Oid, IntentRecord] | Finding | N
         or entry.size > _INTENT_CAP
     ):
         return _invalid(name, f"its commit holds no {INTENT_FILE}")
-    parsed = _parse(name, entry.data, _INTENT, "intent", IntentRecord)
+    parsed = _parse(name, entry.data, _INTENTS, "intent", IntentRecord)
     return parsed if isinstance(parsed, Finding) else (commit.id, parsed)
 
 
@@ -216,7 +217,7 @@ def read_result(site: PlanSite, op_id: str) -> ResultRecord | Finding | None:
     blob = site.store.repo.get(reference.target)
     if not isinstance(blob, pygit2.Blob) or blob.size > _RESULT_CAP:
         return _invalid(name, "it names no result blob")
-    return _parse(name, blob.data, _RESULT, "result", ResultRecord)
+    return _parse(name, blob.data, (_RESULT,), "result", ResultRecord)
 
 
 def result_too_large(result: ResultRecord) -> Finding | None:

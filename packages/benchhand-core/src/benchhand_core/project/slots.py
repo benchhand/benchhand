@@ -102,6 +102,7 @@ __all__ = [
     "path_outside",
     "plan_ids",
     "put_back_other",
+    "move_back",
     "read_goals",
     "read_record",
     "read_slots",
@@ -478,6 +479,28 @@ def put_back_other(slot: Slot, *, create: bool = True) -> bool:
             if failed.errno in (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR, errno.EISDIR):
                 return False
             raise
+        sync_fd(target_fd)
+        sync_fd(slot_fd)
+    return True
+
+
+def move_back(slot: Slot) -> bool:
+    """Move a displaced entry back to its path by the no-replace rename, never over anything there, which leaves its
+    slot folder empty: the entry at the path is the very one displaced, its inode and mode kept. False when the path
+    is taken, the entry is gone, or this file system has no no-replace rename, and nothing moved.
+    ``PathOutsideError`` when a folder on the way is a link or not a folder."""
+    parts = PurePosixPath(slot.record.path).parts
+    with (
+        contained(slot.folder, slot.parts, slot.record.path) as slot_fd,
+        contained(slot.folder, parts[:-1], slot.record.path, create=True, sync_above=True) as target_fd,
+    ):
+        if slot_fd is None or target_fd is None:
+            return False
+        try:
+            if not rename_new_at(slot_fd, parts[-1], target_fd, parts[-1]):
+                return False
+        except (FileNotFoundError, FileExistsError):
+            return False
         sync_fd(target_fd)
         sync_fd(slot_fd)
     return True

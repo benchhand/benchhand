@@ -8,7 +8,7 @@ direction: right
     class: document
     label: "intent  «document»"
     shape: sql_table
-    "format": "const benchhand.intent/1" { constraint: "req" }
+    "format": "IntentFormat = benchhand.intent/1|benchhand.intent/2" { constraint: "req" }
     "kind": "PlanKind = restore|decision.rename|flow.loop_back|explorati…" { constraint: "req" }
     "op_id": "Ulid" { constraint: "req" }
     "plan_id": "Ulid" { constraint: "req" }

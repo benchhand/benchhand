@@ -85,6 +85,7 @@ from benchhand_core.project.explorations import (
     EXPLORATION,
     EXPLORATIONS_DIR,
     ROUND,
+    ROUND_CLOSED,
     SKETCH_CAP_BYTES,
     SKETCH_MISSING,
     SKETCH_OUTSIDE,
@@ -129,7 +130,6 @@ __all__ = [
 ]
 
 REFERENCE = "exploration.reference"
-ROUND_CLOSED = "exploration.round_closed"
 NUMBERS_EXHAUSTED = "exploration.numbers_exhausted"
 ROUNDS_EXHAUSTED = "exploration.rounds_exhausted"
 ID_TAKEN = "exploration.id_taken"

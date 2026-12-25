@@ -53,7 +53,18 @@ looked. The install opens its folders the same way and creates the goal through 
 link swapped in after the check sends no file outside. The folder is checked to be still the one at the path once
 it is opened and again right before the rename or link that publishes the goal, so a folder moved out meanwhile gets
 nothing, ``write.path_outside``; one moved out once the goal is published is ``write.path_outside`` too, and the
-file stays in it, never removed, since an editor may have saved over it in place. The first path that stops,
+file stays in it, never removed, since an editor may have saved over it in place.
+
+An exploration round's intent is ``benchhand.intent/2`` (bead bhn-hn71l); every other plan's, and every intent a
+benchhand before it wrote, is ``benchhand.intent/1``, which a replay runs as above. A ``/2`` resume witnesses every
+file it installs (:mod:`~benchhand_core.project.plan_created`), a round it rewrites as well as a new file, and its
+abort displaces the plan's bytes only from the file the plan published, checked again on the file it displaced, so
+an editor's file with the same bytes is put back, never moved into a slot, as ``write.conflict``; one it finds
+before it starts is ``write.conflict`` before any path changes, and :func:`replay_directions` offers no abort then.
+A ``/2`` resume, live or a replay, refuses while a round of the exploration is numbered past the latest round the
+plan writes and that round is still to be written (``exploration.round_closed`` for a round it replaces); once that
+round is in place, the resume finishes the rest, which only closes earlier rounds, so every later round stays. The
+first path that stops,
 with ``write.conflict``, ``write.path_outside`` or ``write.cross_device``, stops the run: no later path is written,
 and the intent stays.
 
@@ -100,6 +111,7 @@ import contextlib
 import errno
 import hashlib
 import os
+import stat
 import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -110,7 +122,13 @@ from typing import Protocol
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.store.intent_schema import GitHead, IntentRecord, PlanKind, PlanPath
+from benchhand_contracts.models.store.intent_schema import (
+    GitHead,
+    IntentFormat,
+    IntentRecord,
+    PlanKind,
+    PlanPath,
+)
 from benchhand_contracts.models.store.result_schema import (
     DecisionReply,
     Direction,
@@ -123,7 +141,7 @@ from benchhand_contracts.models.store.result_schema import (
 from benchhand_contracts.models.store.slot_schema import SlotRecord
 
 from benchhand_core.project.decisions import decision_names, named, parsed, reply_of, slug_of_name
-from benchhand_core.project.explorations import round_reply
+from benchhand_core.project.explorations import EXPLORATIONS_DIR, ROUND_CLOSED, numbered_round, round_reply
 from benchhand_core.project.faults import fault_hook, fault_point
 from benchhand_core.project.load import DECISIONS_DIR
 from benchhand_core.project.onepath import goal_kept
@@ -157,6 +175,7 @@ from benchhand_core.project.slots import (
     cross_device,
     displace_record,
     is_regular,
+    move_back,
     observe,
     observe_at,
     path_outside,
@@ -217,6 +236,9 @@ _RESULT_KIND = {
 }
 _ABSENT = "absent"
 _EVIDENCED = frozenset({PlanKind.decision_rename, PlanKind.exploration_round})
+_WITNESSED = frozenset({PlanKind.exploration_round})
+"""The plans whose intent is ``benchhand.intent/2``: its resume witnesses every file it installs, and its resume
+refuses while a later round follows the round it still writes (bead bhn-hn71l)."""
 _STOPS = frozenset({CONFLICT, CROSS_DEVICE, PATH_OUTSIDE})
 
 
@@ -300,7 +322,8 @@ class _Sides:
 
 class _MovedAway(Exception):
     """A decision retitle's live run found that an editor moved or removed a file of the plan that only the plan
-    may remove: its decision, or a document it rewrites. The run settles its own changes back (:func:`_settle_moved`)."""
+    may remove: its decision, or a document it rewrites; or an exploration round's found a round past the one it
+    still writes. The run settles its own changes back (:func:`_settle_moved`)."""
 
     def __init__(self, finding: Finding) -> None:
         super().__init__(finding.code)
@@ -465,7 +488,11 @@ def stored_reply(site: PlanSite, stored: ResultRecord) -> Replayed | Finding:
 def _new_intent(site: PlanSite, plan: Plan) -> IntentRecord:
     return IntentRecord.model_validate(
         {
-            "format": "benchhand.intent/1",
+            "format": (
+                IntentFormat.benchhand_intent_2
+                if plan.kind in _WITNESSED
+                else IntentFormat.benchhand_intent_1
+            ).value,
             "kind": plan.kind.value,
             "op_id": plan.op_id,
             "plan_id": new_ulid(),
@@ -571,7 +598,9 @@ def replay_directions(site: PlanSite) -> Directions | None:
     taking no lock: another project folder's intent, a stored result it can't read or of another plan, a stored
     reply in the other direction, a checkout change for resume, a slot record of the plan it can't read, and, for the
     resume with no stored reply of a decision retitle or a loop back, a file in ``decisions/`` other than the plan's
-    that holds the decision's id. None when no plan is interrupted or the intent can't be read, which :func:`interrupted` names. A
+    that holds the decision's id; for an exploration round's ``benchhand.intent/2``, the resume's round past its own
+    (:func:`_later_round`) and the abort's file of the plan's bytes that the plan never published
+    (:func:`_not_published`). None when no plan is interrupted or the intent can't be read, which :func:`interrupted` names. A
     replay can still stop at a path that an editor changes meanwhile."""
     found = read_intent(site)
     if found is None or isinstance(found, Finding):
@@ -582,11 +611,24 @@ def replay_directions(site: PlanSite) -> Directions | None:
         ready = _before_moves(site, intent, direction)
         if isinstance(ready, Finding):
             refused[direction] = ready
-        elif (
-            ready[0] is None and (elsewhere := _id_elsewhere(site, intent, direction, live=False)) is not None
-        ):
-            refused[direction] = elsewhere
+        elif ready[0] is None and (stops := _stops_first(site, (intent, ready[1]), direction)) is not None:
+            refused[direction] = stops
     return Directions(refused)
+
+
+def _stops_first(site: PlanSite, planned: tuple[IntentRecord, list[Slot]], direction: str) -> Finding | None:
+    """Read-only, what stops a replay of ``planned`` in ``direction`` at its first path, before anything moves:
+    another file of the decision's id (:func:`_id_elsewhere`), a round past the one the resume still writes
+    (:func:`_later_round`), or a file of the plan's bytes the abort finds unpublished (:func:`_not_published`)."""
+    intent = planned[0]
+    try:
+        return (
+            _id_elsewhere(site, intent, direction, live=False)
+            or _later_round(site, intent, direction, live=False)
+            or next(iter(_not_published(site, planned, direction)), None)
+        )
+    except PathOutsideError as outside:
+        return path_outside(outside.path)
 
 
 def _before_moves(
@@ -666,15 +708,17 @@ def _run_paths(
     ``recheck`` runs right before the first path's install. The resume of a retitle or a loop back checks where its
     decision is first, again right after it installs a decision file of its own, and again before it removes the old
     file (:func:`_id_elsewhere`): a file an editor gave the id meanwhile stops the run there, and the plan's file just
-    installed is taken back, so the editor's file is the id's only one. In a ``live`` run, a file of the
-    plan that an editor moved away raises ``_MovedAway``."""
+    installed is taken back, so the editor's file is the id's only one. An exploration round's ``benchhand.intent/2``
+    resume checks before every path for a round past the one it still writes (:func:`_later_round`), and its abort
+    first for a file of the plan's bytes the plan never published (:func:`_not_published`). In a ``live`` run, a file
+    of the plan that an editor moved away raises ``_MovedAway``."""
     intent, entries = planned
     findings: list[Finding] = []
+    if kept := _not_published(site, planned, direction):
+        return kept, True
     for index, entry in enumerate(intent.plan):
-        if (index == 0 or _own_deletion(intent, entry)) and (
-            elsewhere := _id_elsewhere(site, intent, direction, live=live)
-        ):
-            return [*findings, elsewhere], True
+        if (refused := _before_path(site, intent, (index, entry), direction, live=live)) is not None:
+            return [*findings, refused], True
         mine = [slot for slot in entries if slot.record.path == entry.path]
         sides = _sides(site, intent, entry, direction)
         found = _run_path(site, _Path(intent, entry, sides, mine, recheck if index == 0 else None, live))
@@ -684,6 +728,101 @@ def _run_paths(
         if (taken := _added_elsewhere(site, intent, entry, direction, live=live)) is not None:
             return [*findings, *taken], True
     return findings, False
+
+
+def _witnesses_all(intent: PlanOwner) -> bool:
+    """Whether ``intent`` is a ``benchhand.intent/2``, whose resume witnesses every file it installs: an intent
+    ``benchhand.intent/1``, as a benchhand before bead bhn-hn71l wrote every one, replays as it did then."""
+    return isinstance(intent, IntentRecord) and intent.format is IntentFormat.benchhand_intent_2
+
+
+def _not_published(site: PlanSite, planned: tuple[IntentRecord, list[Slot]], direction: str) -> list[Finding]:
+    """For the abort of a ``benchhand.intent/2`` (:func:`_witnesses_all`): each path that holds the plan's bytes in
+    a file the plan never published there (:func:`_not_created_here`), found before any path changes, so the abort
+    changes no path while one is there, and never removes a new round whose predecessor's fates it then can't undo
+    (PR #1264 review r1, P3). The check as each path is displaced stays, for an edit meanwhile."""
+    intent, entries = planned
+    if direction != ABORT or not _witnesses_all(intent):
+        return []
+    kept: list[Finding] = []
+    for entry in intent.plan:
+        sides = _sides(site, intent, entry, direction)
+        step = _Path(intent, entry, sides, [slot for slot in entries if slot.record.path == entry.path])
+        try:
+            current = _current(site.folder, entry.path, sides.limit)
+        except PathOutsideError:
+            continue  # the run stops at this path, as write.path_outside
+        if _not_created_here(site, step, current):
+            why = "it holds the plan's bytes in a file the plan never put there, so it is kept, and no path was changed"
+            kept.append(_conflict(entry.path, why))
+    return kept
+
+
+def _before_path(
+    site: PlanSite, intent: IntentRecord, at: tuple[int, PlanPath], direction: str, *, live: bool
+) -> Finding | None:
+    """What stops a run right before the path ``at``, its index and entry: another file that holds the decision's
+    id, checked before the first path and before the old file's deletion (:func:`_id_elsewhere`), or a round
+    numbered past the one the resume still writes, checked before every path (:func:`_later_round`)."""
+    index, entry = at
+    if (index == 0 or _own_deletion(intent, entry)) and (
+        elsewhere := _id_elsewhere(site, intent, direction, live=live)
+    ):
+        return elsewhere
+    return _later_round(site, intent, direction, live=live)
+
+
+def _later_round(site: PlanSite, intent: IntentRecord, direction: str, *, live: bool) -> Finding | None:
+    """For the resume of a ``benchhand.intent/2`` exploration round, live or a replay: a round of the exploration
+    numbered past the latest round the plan writes, such as one an editor added while the plan was interrupted,
+    while that round is still to be written. The round the plan replaces is history then,
+    ``exploration.round_closed``, and the round it adds no longer follows the latest, ``write.conflict``; nothing
+    more is written, and ``_MovedAway`` in a ``live`` run runs it back. Once the plan's latest round is in place,
+    what is left only closes earlier rounds and adds its sketches, so the resume finishes and keeps every later
+    round as it is, which an abort wouldn't (PR #1264 delta review, P1). An intent ``benchhand.intent/1`` resumes as
+    a benchhand before bead bhn-hn71l resumed it."""
+    if direction != RESUME or not _witnesses_all(intent):
+        return None
+    planned = [(found, entry) for entry in intent.plan if (found := numbered_round(entry.path)) is not None]
+    if not planned:
+        return None
+    (folder, number), entry = max(planned, key=lambda each: each[0][1])
+    try:
+        if _at_goal(site, intent, entry):
+            return None
+        with contained(site.folder, (EXPLORATIONS_DIR, folder), entry.path) as fd:
+            names = [] if fd is None else os.listdir(fd)
+    except PathOutsideError as outside:
+        return path_outside(outside.path)
+    rounds = [found[1] for name in names if (found := numbered_round(f"{EXPLORATIONS_DIR}/{folder}/{name}"))]
+    later = max(rounds, default=0)
+    if later <= number:
+        return None
+    finding = _round_past(entry, folder, (number, later))
+    if live:
+        raise _MovedAway(finding)
+    return finding
+
+
+def _round_past(entry: PlanPath, folder: str, numbers: tuple[int, int]) -> Finding:
+    """The refusal of a resume whose round ``entry``, numbered ``numbers[0]``, round ``numbers[1]`` of ``folder``
+    follows: ``exploration.round_closed`` for a round the plan replaces, ``write.conflict`` for one it adds."""
+    number, later = numbers
+    replaced = entry.expect != _ABSENT
+    message = (
+        f"round {later} of {folder} follows round {number}, which the interrupted plan "
+        f"{'replaces, so it is history' if replaced else 'adds'}, and nothing more was written; run `benchhand "
+        "replay --abort`"
+    )
+    if replaced:
+        return _finding(ROUND_CLOSED, message, path=entry.path)
+    return _finding(CONFLICT, message, path=entry.path)
+
+
+def _at_goal(site: PlanSite, intent: IntentRecord, entry: PlanPath) -> bool:
+    """Whether the path of ``entry`` already holds the resume's goal, so running it writes nothing."""
+    sides = _sides(site, intent, entry, RESUME)
+    return _current(site.folder, entry.path, sides.limit).sha256 == sides.goal_sha256
 
 
 def _added_elsewhere(
@@ -890,8 +1029,37 @@ def _displace_start(site: PlanSite, step: _Path, current: Observed, own: bool) -
         return [displaced]
     if displaced is None:
         return _not_removed_here(step) if own else None
+    if (
+        _witnesses_all(step.intent)
+        and _needs_witness(step)
+        and not _witnessed(site, step, _identity(displaced.file))
+    ):
+        return [
+            _put_back(
+                displaced, "an editor saved the plan's bytes there as benchhand moved it, so it is kept"
+            )
+        ]
     mismatch = _check(displaced, sides.limit)
     return None if mismatch is None else [mismatch]
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The device and inode of the regular file at ``path``, following no link; None for anything else."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return (info.st_dev, info.st_ino) if stat.S_ISREG(info.st_mode) else None
+
+
+def _put_back(slot: Slot, why: str) -> Finding:
+    """A file the abort displaced that the plan never published goes back to its path, the same file by the
+    no-replace rename where there is one, else linked, never over anything there, as ``write.conflict``; while it
+    can't, it stays in its slot, which the conflict names."""
+    if not (move_back(slot) or put_back_other(slot)) or os.path.lexists(slot.file):
+        return _conflict(slot.record.path, why, slot)
+    remove_unfilled(slot, empty_folder=True)
+    return _conflict(slot.record.path, why)
 
 
 def _settle_mine(mine: Sequence[Slot], limit: int) -> tuple[list[Finding], bool]:
@@ -1052,26 +1220,42 @@ def _publish(
 def _witness(
     site: PlanSite, intent: PlanOwner, path: str, sides: _Sides, folder_fd: int
 ) -> Callable[[str], None] | None:
-    """The witness of a file an intent's resume creates where its plan expects none, which its abort needs to
-    remove it (:mod:`~benchhand_core.project.plan_created`); None for any other install."""
-    if not isinstance(intent, IntentRecord) or sides.direction != RESUME or sides.start != _ABSENT:
+    """The witness of a file an intent's resume creates where its plan expects none, or installs at any path of a
+    ``benchhand.intent/2`` (:func:`_witnesses_all`), which its abort needs to remove or displace it
+    (:mod:`~benchhand_core.project.plan_created`); None for any other install."""
+    if not isinstance(intent, IntentRecord) or sides.direction != RESUME:
+        return None
+    if sides.start != _ABSENT and not _witnesses_all(intent):
         return None
     return witness(site.folder, intent.plan_id, path, folder_fd)
 
 
 def _not_created_here(site: PlanSite, step: _Path, current: Observed) -> bool:
-    """Whether an abort meets the plan's bytes at a path its plan expects absent in a file the plan never
-    published there, such as a copy an editor made, or one a copy of the project folder made anew: the abort keeps
-    it as a conflict, so it never removes a file the plan didn't write, even one equal to its own."""
-    entry, sides = step.entry, step.sides
+    """Whether an abort meets the plan's bytes, at a path its plan expects absent or at any path of a
+    ``benchhand.intent/2`` (:func:`_witnesses_all`), in a file the plan never published there, such as a copy an
+    editor made or saved, or one a copy of the project folder made anew: the abort keeps it as a conflict, so it
+    never removes or displaces a file the plan didn't write, even one equal to its own."""
     return (
-        sides.direction == ABORT
-        and entry.expect == _ABSENT
-        and isinstance(step.intent, IntentRecord)
+        _needs_witness(step)
         and current.sha256 is not None
-        and current.sha256 == sides.start_sha256
-        and not is_witnessed(site.folder, step.intent.plan_id, entry.path, current.identity)
+        and current.sha256 == step.sides.start_sha256
+        and not _witnessed(site, step, current.identity)
     )
+
+
+def _needs_witness(step: _Path) -> bool:
+    """Whether an abort of the path removes or displaces the plan's bytes only from the file the plan published
+    there: a path the plan expects absent, or any path of a ``benchhand.intent/2``."""
+    return (
+        step.sides.direction == ABORT
+        and isinstance(step.intent, IntentRecord)
+        and (step.entry.expect == _ABSENT or _witnesses_all(step.intent))
+    )
+
+
+def _witnessed(site: PlanSite, step: _Path, identity: tuple[int, int] | None) -> bool:
+    assert isinstance(step.intent, IntentRecord)  # only an intent's install is witnessed
+    return is_witnessed(site.folder, step.intent.plan_id, step.entry.path, identity)
 
 
 def _still_in_place(site: PlanSite, parts: tuple[str, ...], path: str, folder_fd: int) -> None:

@@ -9,6 +9,15 @@ from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 
 
+class IntentFormat(Enum):
+    """
+    The intent's format, its dispatch key [C-40]. benchhand.intent/1 witnesses only the files a resume creates where its plan expects none. benchhand.intent/2, which an exploration.round intent declares, witnesses every file its resume installs, so its abort moves the plan's bytes only out of a file the plan published, and its resume refuses while a round of the exploration is numbered past the plan's latest round and that round is still to be written
+    """
+
+    benchhand_intent_1 = "benchhand.intent/1"
+    benchhand_intent_2 = "benchhand.intent/2"
+
+
 class PlanKind(Enum):
     """
     The operation a write plan belongs to: restore, version.restore; decision.rename, a decision retitle; flow.loop_back, a loop back that adds a decision and moves the stage; exploration.round, a round that record.write_exploration adds or updates with the files beside it
@@ -75,7 +84,7 @@ class IntentRecord(ContractModel):
         title="IntentRecord",
         populate_by_name=True,
     )
-    format: Literal["benchhand.intent/1"]
+    format: IntentFormat
     kind: PlanKind
     op_id: Annotated[str, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")]
     """

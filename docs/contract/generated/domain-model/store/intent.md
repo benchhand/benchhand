@@ -23,7 +23,7 @@ Relationships in diagram 1:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `format` | `const benchhand.intent/1` | yes |  |
+| `format` | `IntentFormat = benchhand.intent/1\|benchhand.intent/2` | yes |  |
 | `kind` | `PlanKind = restore\|decision.rename\|flow.loop_back\|exploration.round` | yes |  |
 | `op_id` | `Ulid` | yes |  |
 | `plan_id` | `Ulid` | yes |  |
@@ -60,4 +60,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
+| `IntentFormat` | `benchhand.intent/1`, `benchhand.intent/2` | The intent's format, its dispatch key [C-40]. benchhand.intent/1 witnesses only the files a resume creates where its plan expects none. benchhand.intent/2, which an exploration.round intent declares, witnesses every file its resume installs, so its abort moves the plan's bytes only out of a file the plan published, and its resume refuses while a round of the exploration is numbered past the plan's latest round and that round is still to be written |
 | `PlanKind` | `restore`, `decision.rename`, `flow.loop_back`, `exploration.round` | The operation a write plan belongs to: restore, version.restore; decision.rename, a decision retitle; flow.loop_back, a loop back that adds a decision and moves the stage; exploration.round, a round that record.write_exploration adds or updates with the files beside it |

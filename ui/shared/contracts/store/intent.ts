@@ -2,6 +2,10 @@
 // Source: contracts/store/intent.tsp
 
 /**
+ * The intent's format, its dispatch key [C-40]. benchhand.intent/1 witnesses only the files a resume creates where its plan expects none. benchhand.intent/2, which an exploration.round intent declares, witnesses every file its resume installs, so its abort moves the plan's bytes only out of a file the plan published, and its resume refuses while a round of the exploration is numbered past the plan's latest round and that round is still to be written
+ */
+export type IntentFormat = "benchhand.intent/1" | "benchhand.intent/2";
+/**
  * The operation a write plan belongs to: restore, version.restore; decision.rename, a decision retitle; flow.loop_back, a loop back that adds a decision and moves the stage; exploration.round, a round that record.write_exploration adds or updates with the files beside it
  */
 export type PlanKind = "restore" | "decision.rename" | "flow.loop_back" | "exploration.round";
@@ -34,7 +38,7 @@ export type Mode = number;
  * Provisional: a running write plan, intent.json of the commit that <W>/intent names (design-v8.7 §5 Write plans). kind names the operation: a restore, a decision retitle, a flow loop back or an exploration round. op_id is the caller's id of the call, which keys its result; plan_id names the plan's folder of slots, .benchhand/recovered/<plan_id>/. from and to are the commits the plan runs between: resume goes from each path's expect to its target, abort back. git_head is what git's HEAD named when the intent was created. plan lists each path once, in the order the plan runs them. The object is closed
  */
 export interface IntentRecord {
-  format: "benchhand.intent/1";
+  format: IntentFormat;
   kind: PlanKind;
   op_id: Ulid;
   plan_id: Ulid;

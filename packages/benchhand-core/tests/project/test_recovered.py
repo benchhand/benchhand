@@ -154,7 +154,7 @@ def _newer_intent(fixture: TwoPaths) -> None:
     """``<W>/intent`` naming a commit whose ``intent.json`` declares a newer format version."""
     site = site_at(fixture.folder)
     repo = site.store.repo
-    data = json.dumps({"format": "benchhand.intent/2", "plan": []}).encode()
+    data = json.dumps({"format": "benchhand.intent/3", "plan": []}).encode()
     builder = repo.TreeBuilder()
     builder.insert("intent.json", repo.create_blob(data), pygit2.enums.FileMode.BLOB)
     signature = pygit2.Signature("Test", "test@example.invalid", 1767225600, 0)
@@ -173,7 +173,7 @@ def test_an_intent_with_a_newer_format_version_gives_format_unknown_on_open_and_
     replays = [replay(site_at(fixture.folder), direction) for direction in (RESUME, ABORT)]
 
     assert isinstance(opened, Refused) and opened.finding.code == "store.format_unknown"
-    assert "'benchhand.intent/2'" in opened.finding.message
+    assert "'benchhand.intent/3'" in opened.finding.message
     assert [found.code for found in replays if isinstance(found, Finding)] == ["store.format_unknown"] * 2
     assert snapshot(fixture.folder) == before
 
