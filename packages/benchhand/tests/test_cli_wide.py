@@ -1104,54 +1104,62 @@ def _created_by(scenario: Scenario, run: Run, baseline: Run) -> set[str]:
     return created
 
 
-def _doctor_problems(scenario: Scenario, run: Run, baseline: Run) -> list[str]:  # noqa: C901, PLR0912
-    """What is wrong with the doctor's report of ``run``, judged by the registry it ran and by the healthy ``baseline``
-    run, with no list of checks or of fixes of its own. The rules hold for any check a registry holds:
+def _environment_checks(run: Run) -> dict[str, str]:
+    """The provider each environment check of the report is for, by the check's id: the ids the providers the doctor
+    found give (``ENVIRONMENT_STEP_PREFIX`` and the provider's id segment)."""
+    segments = provider_id_segments(run.provider_names)
+    return {f"{ENVIRONMENT_STEP_PREFIX}{segments[name]}": name for name in run.provider_names}
 
-    - each registered check, and each provider's environment check, is in the report once;
-    - a check that passes has no fix, and one that warns, fails or is unknown has one;
-    - the checks that fire and didn't on the healthy host are those the scenario's condition creates, and a missing
-      program's check is ``fail`` when it is required and ``warn`` when it isn't, never the doctor's ``unknown`` for a
-      source that returned nothing;
-    - a fix names its subject: an owner-missing check's is the one it declares (``OwnerMissingCheck.fix``), a
-      program's names the program or the check's title, a provider environment's names the provider;
-    - a finding about a check (the doctor's one finding per check) says the check's fix, and there is one for each
-      check that fired."""
-    problems: list[str] = []
+
+def _shape_problems(run: Run) -> list[str]:
+    """Each registered check, and each provider's environment check, is in the report once, and a check that passes
+    has no fix while one that warns, fails or is unknown has one."""
     ids = [check["id"] for check in run.checks]
-    problems += [
+    registered = {source.id: source for source in run.sources}
+    problems = [
         f"{each} is in the report {count} times" for each, count in Counter(ids).items() if count != 1
     ]
-    registered = {source.id: source for source in run.sources}
     problems += [
         f"the registered check {each} is not in the report" for each in registered if each not in ids
     ]
-    segments = provider_id_segments(run.provider_names)
-    environment_of = {f"{ENVIRONMENT_STEP_PREFIX}{segments[name]}": name for name in run.provider_names}
     problems += [
         f"the provider {name} has no environment check"
-        for each, name in environment_of.items()
+        for each, name in _environment_checks(run).items()
         if not isinstance(registered.get(each), ProviderEnvironmentCheck)
     ]
-
     for check in run.checks:
         fix = check.get("fix")
         if check["status"] == "pass" and fix:
             problems.append(f"{check['id']} passes and has the fix {fix!r}")
         if check["status"] in FIRING and not fix:
             problems.append(f"{check['id']} is {check['status']} and has no fix")
+    return problems
 
+
+def _condition_problems(scenario: Scenario, run: Run, baseline: Run) -> list[str]:
+    """The checks that fire and didn't on the healthy host are those the scenario's condition creates, and the check
+    of a program it lacks is ``fail`` when it is required and ``warn`` when it isn't: never the doctor's ``unknown``
+    for a source that returned nothing."""
+    registered = {source.id: source for source in run.sources}
     fired = _firing(run.checks)
     expected = _created_by(scenario, run, baseline)
     created = fired.keys() - _firing(baseline.checks).keys()
-    problems += [f"{each} fires, and nothing in the scenario makes it" for each in sorted(created - expected)]
+    problems = [f"{each} fires, and nothing in the scenario makes it" for each in sorted(created - expected)]
     problems += [f"{each} doesn't fire, and the scenario makes it" for each in sorted(expected - created)]
     for each in sorted(expected & created):
         source = registered[each]
         if source.probe is not None and fired[each]["status"] != ("fail" if source.required else "warn"):
             problems.append(f"{each} lacks its program and is {fired[each]['status']}")
+    return problems
 
-    for each, check in fired.items():
+
+def _subject_problems(run: Run) -> list[str]:
+    """A fix names its subject: an owner-missing check's is the one its source declares (``OwnerMissingCheck.fix``), a
+    program's names the program or the check's title, a provider environment's names the provider."""
+    registered = {source.id: source for source in run.sources}
+    environment_of = _environment_checks(run)
+    problems: list[str] = []
+    for each, check in _firing(run.checks).items():
         source, fix = registered.get(each), check.get("fix") or ""
         if isinstance(source, OwnerMissingCheck):
             if fix != source.fix:
@@ -1162,23 +1170,40 @@ def _doctor_problems(scenario: Scenario, run: Run, baseline: Run) -> list[str]: 
                 problems.append(f"the fix of {each} names neither {' nor '.join(subjects)}: {fix!r}")
         elif each in environment_of and not _names(fix, environment_of[each]):
             problems.append(f"the fix of {each} doesn't name {environment_of[each]}: {fix!r}")
+    return problems
 
-    about = [finding for finding in run.envelope.get("findings", []) if finding.get("subject") in ids]
+
+def _finding_problems(run: Run) -> list[str]:
+    """A finding about a check (the doctor's one finding per check, where it makes them) says the check's fix, and
+    there is one for each check that fired. A report with no finding about a check has nothing to judge here."""
+    checks = {check["id"]: check for check in run.checks}
+    about = [finding for finding in run.envelope.get("findings", []) if finding.get("subject") in checks]
     subjects = [finding["subject"] for finding in about]
-    problems += [
+    problems = [
         f"{each} is the subject of {count} findings" for each, count in Counter(subjects).items() if count > 1
     ]
     problems += [
         f"the finding {finding['code']} says {finding.get('action')!r}, and its check {finding['subject']} says "
-        f"{check.get('fix')!r}"
+        f"{checks[finding['subject']].get('fix')!r}"
         for finding in about
-        for check in run.checks
-        if check["id"] == finding["subject"] and finding.get("action") != check.get("fix")
+        if finding.get("action") != checks[finding["subject"]].get("fix")
     ]
     if about:
-        problems += [f"{each} fired and has no finding" for each in sorted(fired.keys() - set(subjects))]
-        problems += [f"{each} has a finding and didn't fire" for each in sorted(set(subjects) - fired.keys())]
+        fired = _firing(run.checks).keys()
+        problems += [f"{each} fired and has no finding" for each in sorted(fired - set(subjects))]
+        problems += [f"{each} has a finding and didn't fire" for each in sorted(set(subjects) - fired)]
     return problems
+
+
+def _doctor_problems(scenario: Scenario, run: Run, baseline: Run) -> list[str]:
+    """What is wrong with the doctor's report of ``run``, judged by the registry it ran and by the healthy ``baseline``
+    run, with no list of checks or of fixes of its own. The rules hold for any check a registry holds."""
+    return [
+        *_shape_problems(run),
+        *_condition_problems(scenario, run, baseline),
+        *_subject_problems(run),
+        *_finding_problems(run),
+    ]
 
 
 @pytest.mark.parametrize("name", DOCTOR_SCENARIOS)
