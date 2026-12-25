@@ -23,6 +23,7 @@ from xml.etree import ElementTree
 
 import pytest
 from provider_driver import provider
+from repo_support import CHECKOUT
 from test_drawing import SUITE, Built, _build, _ref, draw, refusal
 from test_drawing import TITLE as TITLE_BLOCK
 
@@ -47,7 +48,7 @@ from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
 from benchhand_provider import framing  # noqa: E402
 
-PROJECT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "bracket-sheet-detail"
+PROJECT = CHECKOUT / "tests" / "fixtures" / "bracket-sheet-detail"
 TABLE = tomllib.loads((PROJECT / "parts" / "BRK-0001" / "part.toml").read_text(encoding="utf-8"))["drawing"]
 DEFAULTS = tomllib.loads((PROJECT / "benchhand.toml").read_text(encoding="utf-8"))["drawing"]
 SOURCE = (PROJECT / "parts" / "BRK-0001" / "model.py").read_text(encoding="utf-8")

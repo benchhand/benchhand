@@ -23,8 +23,9 @@ import pytest
 from conftest import calls
 from flatmat.tooling import DIES, PUNCHES
 from parts import JOGGLE, SLOW_SEARCH, Part, folded, write_step
+from repo_support import CHECKOUT
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = CHECKOUT
 RECORDED = REPO / "packages/benchhand-core/tests/process/sheet_unfolds.json"
 TOOLING = REPO / "packages/benchhand-core/src/benchhand_core/process/sheet/tooling.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

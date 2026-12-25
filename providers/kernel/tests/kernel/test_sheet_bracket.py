@@ -14,16 +14,16 @@ from __future__ import annotations
 import math
 import os
 import tomllib
-from pathlib import Path
 from typing import Any
 
 import pytest
+from repo_support import CHECKOUT
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("BENCHHAND_KERNEL_SUITE") != "cadquery", reason="BRK-0001's model.py is a CadQuery model"
 )
 
-PART = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "sheet-bracket" / "parts" / "BRK-0001"
+PART = CHECKOUT / "tests" / "fixtures" / "sheet-bracket" / "parts" / "BRK-0001"
 PARAMS = tomllib.loads((PART / "part.toml").read_text(encoding="utf-8"))["parameters"]
 T, R = PARAMS["thickness"], PARAMS["inner_radius"]
 WIDTH, DEPTH, RISE = PARAMS["base_width"], PARAMS["depth"], PARAMS["flange_height"]

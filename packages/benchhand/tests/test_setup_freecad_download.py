@@ -51,6 +51,7 @@ from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.install import STAGING_PREFIX, Installed, install_offered
 from benchhand_core.freecad.lookup import PATH_NAMES, Absent, Selected, lookup
 from benchhand_core.freecad.versions import FILE_NAME, VersionList, download_for, read_versions, shipped
+from repo_support import CHECKOUT
 
 IMAGE = b"""#!/bin/sh
 [ "$1" = "--appimage-extract" ] || exit 2
@@ -63,7 +64,7 @@ chmod 755 squashfs-root/usr/bin/freecadcmd
 UNSTARTABLE = IMAGE.replace(b"echo '#!/bin/sh'", b"echo '#!/nonexistent/interpreter'")
 """A stand-in AppImage, pinned like any other, whose ``freecadcmd`` is an executable file that can't be started: its
 interpreter doesn't exist."""
-FEA_BEAM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "fea-beam"
+FEA_BEAM = CHECKOUT / "tests" / "fixtures" / "fea-beam"
 LINUX_X86 = "linux-x86_64"
 WITHOUT_FREECAD = ["drawings", "assemblies", "FEA"]
 SETUP_FIX = "Run benchhand setup to download a supported FreeCAD."

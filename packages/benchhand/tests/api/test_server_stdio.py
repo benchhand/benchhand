@@ -36,8 +36,9 @@ from benchhand.server.serve import serve
 from benchhand_contracts import Envelope
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, REGISTRY_FILE
 from mcp.server.lowlevel.server import Server
+from repo_support import CHECKOUT
 
-REPOSITORY = Path(__file__).resolve().parents[4]
+REPOSITORY = CHECKOUT
 LAMP_FDM = REPOSITORY / "tests" / "fixtures" / "lamp-fdm"
 BUNDLED = Path(benchhand_contracts.__file__).parent / "tools"
 WAIT_S = 30

@@ -22,6 +22,7 @@ import pytest
 from _builds import part
 from benchhand_kernel import adapters
 from provider_driver import provider
+from repo_support import CHECKOUT
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
@@ -32,7 +33,7 @@ if SUITE != "cadquery":
         allow_module_level=True,
     )
 
-PROJECT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "bracket-sheet"
+PROJECT = CHECKOUT / "tests" / "fixtures" / "bracket-sheet"
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bracket-sheet-cq"
 
 

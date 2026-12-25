@@ -25,6 +25,7 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.staging import StagingError
 from benchhand_core.storage.state import StateUnavailable, storage_registry
 from benchhand_core.storage.version_verify import verify_versions
+from repo_support import TESTS
 
 from .support import STATE_FILES, _build, _check, _sealed, _staged_rows, _versions
 
@@ -165,7 +166,7 @@ def test_a_writer_contending_with_a_seal_that_took_the_build_is_refused_build_ta
 # with the state database present and with it unavailable (bhn-4ryy0): the contender's wait for the lock runs out
 # while the holder holds it, or the contender gets the lock after the holder's cleanup.
 
-SEAL_IN_PROCESS = Path(__file__).resolve().parents[2] / "fixtures/seal_in_process.py"
+SEAL_IN_PROCESS = TESTS / "fixtures/seal_in_process.py"
 
 
 ROUND = 1

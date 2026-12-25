@@ -35,8 +35,9 @@ from benchhand_core.middleware.step import ToolReport
 from benchhand_core.project.named_save import Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
+from repo_support import CHECKOUT
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = CHECKOUT
 LAMP_MOTION = ROOT / "tests" / "fixtures" / "lamp-fdm-motion"
 SUBJECT = "head-reach/j-003"
 KERNEL_PINS = ("benchhand-contracts", "benchhand-kernel", "benchhand-provider", "benchhand-sdk")

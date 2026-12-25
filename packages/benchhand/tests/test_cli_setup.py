@@ -37,15 +37,16 @@ from benchhand_core.freecad.host import Host as MachineHost
 from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as chain_codes
 from benchhand_core.middleware.audit import AUDIT_PATH
+from repo_support import CHECKOUT
 from typer.testing import CliRunner, Result
 
 MakeEdge = Callable[..., Edge]
-PRODUCT = Path(__file__).resolve().parents[3] / (
+PRODUCT = CHECKOUT / (
     "packages/benchhand-contracts/src/benchhand_contracts/examples/record/product.examples.json"
 )
 FREECAD_BYTES = 812_646_400
 RETRY = "benchhand setup --yes"
-FEA_BEAM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "fea-beam"
+FEA_BEAM = CHECKOUT / "tests" / "fixtures" / "fea-beam"
 PART = "parts/BEAM-0001/part.toml"
 
 

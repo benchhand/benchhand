@@ -11,14 +11,14 @@ the same."""
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
 from benchhand.cli.exit_codes import exit_code
 from benchhand_core.config.limits import REGISTRY
+from repo_support import CHECKOUT
 from test_cli_exit_codes import _envelope
 
-CLI_DOC = Path(__file__).resolve().parents[3] / "docs" / "cli.md"
+CLI_DOC = CHECKOUT / "docs" / "cli.md"
 INFRA_CODE = "infra.fixture.down"
 OTHER_CODE = "tool.failed"
 VERDICTS = ("pass", "fail", "unknown", "not_assessed")

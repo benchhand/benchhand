@@ -22,11 +22,12 @@ import pytest
 from benchhand_core.env.setup import SetupPlanner
 from benchhand_core.env.solvers import SOLVER_STEP, TOOLS, SolverSource, pinned_installs, reported_version
 from benchhand_core.freecad.host import Host
+from repo_support import CHECKOUT
 
 VERSION = "1.1.4"
 SHIPPED = {"gmsh": "4.15.0", "ccx": "2.23"}
 """The version of each tool in FreeCAD 1.1.4's bundle, on every platform it ships for."""
-BEAM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "fea-beam"
+BEAM = CHECKOUT / "tests" / "fixtures" / "fea-beam"
 BARE = {"PATH": "/usr/bin:/bin"}
 """An environment that holds nothing a bundle could borrow: no ``LD_LIBRARY_PATH``, and no tool on ``PATH``."""
 

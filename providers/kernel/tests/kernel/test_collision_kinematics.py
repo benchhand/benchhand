@@ -20,17 +20,17 @@ import sys
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import pytest
+from repo_support import CHECKOUT
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("BENCHHAND_KERNEL_SUITE") != "build123d",
     reason="python-fcl and pin are in the build123d environment only",
 )
 
-REPO = Path(__file__).resolve().parents[4]
+REPO = CHECKOUT
 FIXTURES = REPO / "tests" / "fixtures"
 MANIFEST = REPO / "providers" / "kernel" / "manifests" / "kernel-build123d.toml"
 BRACKET = REPO / "research" / "drawing-layer" / "drawing_layer" / "bracket.py"

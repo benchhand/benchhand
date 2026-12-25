@@ -29,10 +29,11 @@ from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, ProviderFailure
 from project.save_support import World, saved, world
+from repo_support import CHECKOUT
 
 from kernel.test_build_job import LAMP_PARTS, FakeKernel
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 LAMP_MOTION = FIXTURES / "lamp-fdm-motion"
 HOLD_INPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldInput"
 MASS_INPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectInput"

@@ -26,6 +26,7 @@ from typing import Any
 
 import pytest
 from benchhand_kernel import adapters
+from repo_support import CHECKOUT
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
@@ -72,7 +73,7 @@ from test_drawing import (  # noqa: E402
     refusal,
 )
 
-SECTION_PROJECT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "bracket-sheet-section"
+SECTION_PROJECT = CHECKOUT / "tests" / "fixtures" / "bracket-sheet-section"
 
 
 def _table(pn: str) -> dict[str, Any]:

@@ -8,8 +8,6 @@ parse it. The TOML flow has none of these (`test_loader.py`). This module goes w
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import yaml
 from benchhand_contracts import schema_at
 from benchhand_core.flow import findings
@@ -17,8 +15,9 @@ from benchhand_core.flow.limits import over_byte_bound
 from benchhand_core.gateflow.bounds import file_bound
 from benchhand_core.record import documents
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
+from repo_support import TESTS
 
-SHIPPED = Path(__file__).resolve().parents[2] / "src" / "benchhand_core" / "flow" / "data"
+SHIPPED = TESTS.parent / "src" / "benchhand_core" / "flow" / "data"
 SECRET = "hunter2-sensitive"  # gitleaks:allow (a synthetic sensitive literal the findings must never show)
 
 

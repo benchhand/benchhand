@@ -45,6 +45,7 @@ from freecad_stand_in import (
     make_environment,
     make_stand_in,
 )
+from repo_support import CHECKOUT
 
 RECORD_ID = "https://benchhand.dev/contracts/provider/environment-record.schema.json"
 REPORT_ID = "https://benchhand.dev/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
@@ -154,8 +155,7 @@ INITIALIZE = {
     },
 }
 SHIPPED_MANIFEST = (
-    Path(__file__).resolve().parents[3]
-    / "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
+    CHECKOUT / "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
 )
 SHIPPED_ENTRY = tomllib.loads(SHIPPED_MANIFEST.read_text())["command"][2]
 """The code the shipped manifest's command gives ``freecadcmd -c``. With no ``BENCHHAND_FREECAD_ENVIRONMENT`` it

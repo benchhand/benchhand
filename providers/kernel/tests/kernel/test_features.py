@@ -26,12 +26,13 @@ from _builds import part
 from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from benchhand_kernel import adapters, measure, step
 from provider_driver import Result, provider
+from repo_support import CHECKOUT
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
     pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 LAMP_LINK = FIXTURES / "lamp-link" / "parts" / "LMP-0002" / "model.py"
 FEA_BEAM = FIXTURES / "fea-beam" / "parts" / "BEAM-0001"
 LAMP_HEAD = FIXTURES / "lamp-fdm" / "parts" / "LMP-0004"

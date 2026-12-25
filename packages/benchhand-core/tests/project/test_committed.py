@@ -14,10 +14,11 @@ from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.committed import committed_assembly, load_committed, read_blob
 from benchhand_core.project.load import PART, load_part
 from benchhand_core.project.read import Refused
+from repo_support import CHECKOUT
 
 from project.test_assembly import ARM_SUB, BASE, JOINT, KIT, LAMP_SUB, RING
 
-LAMP = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
+LAMP = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 
 
 def tree_of(folder: Path) -> pygit2.Tree:
