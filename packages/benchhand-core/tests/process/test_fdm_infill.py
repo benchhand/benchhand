@@ -113,6 +113,17 @@ def test_the_largest_minimum_of_the_requirements_that_verify_a_case_judges_it() 
     ]
 
 
+def test_a_percent_limit_gives_the_suggestion_of_the_equal_dimensionless_limit() -> None:
+    """A solid factor of 8 meets 200 percent (a ratio of 2) at 40 %, as it meets 2 dimensionless."""
+    in_percent = _requirements(_requirement("REQ-102", 200, "head", unit="percent"))
+    as_ratio = _requirements(_requirement("REQ-102", 2, "head"))
+
+    found = _of(in_percent, head=FACTOR)["LMP-0001"]
+
+    assert found == _of(as_ratio, head=FACTOR)["LMP-0001"]
+    assert [(each["limit_min"], each["infill_pct"]) for each in found["cases"]] == [(2.0, 40)]
+
+
 def test_a_case_no_requirement_judges_by_a_ratio_limit_has_no_suggestion() -> None:
     other = _requirement("REQ-103", 2, "tip")
     in_mass = _requirement("REQ-104", 2, "head", unit="kg")
