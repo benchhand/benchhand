@@ -19,10 +19,13 @@ which the host's preflight accessor, ``ProviderHost.preflight``, gives from the 
 starts the provider. Spec 010 owns the key's rule: this module asks the accessor for the key and hashes no
 distribution itself. The key covers the provider's code when the pinned distributions the key was computed from name
 the provider's own distribution with a wheel sha256 (``Runtime``), and only then is a stored result eligible to
-stand in (``eligible``). The code digest a running provider reports in its ``initialize`` reply (010 FR-029) is
-provenance, kept on ``Runtime`` and never read by a key. With no key, because the accessor refuses with a
-``ProviderFailure``, or with one that doesn't cover the code, every part and assembly of that provider is built
-again, and the build reports ``kernel.reuse_unkeyed`` once with the provider's name. An absent key is never a match.
+stand in (``eligible``). A key computed from a lock that still holds a placeholder pin, the unpublished sha256 or
+version a host fills with a workspace or a release wheel before it builds, covers no code: the environment the host
+launches has another key, so nothing is keyed, stored or reused under it. The code digest a running provider
+reports in its ``initialize`` reply (010 FR-029) is provenance, kept on ``Runtime`` and never read by a key. With no
+key, because the accessor refuses with a ``ProviderFailure``, or with one that doesn't cover the code, every part
+and assembly of that provider is built again, and the build reports ``kernel.reuse_unkeyed`` once with the
+provider's name. An absent key is never a match.
 
 A key hit doesn't skip the checks before dispatch: ``decide_reuse`` takes their findings, keeps them, and never
 reuses a part that one of them refused (FR-017, FR-020, FR-028, FR-072).
@@ -42,8 +45,9 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.provider.protocol_schema import ExportTree, KernelPartRequest, PartGeometry
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 
+from benchhand_core.freecad.lock import PLACEHOLDER_VERSION, UNPUBLISHED_SHA256
 from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.host import Preflight
+from benchhand_core.providers.host import PinnedDistribution, Preflight
 from benchhand_core.record.evidence.fingerprints import digest
 
 REUSE_UNKEYED = "kernel.reuse_unkeyed"
@@ -109,12 +113,18 @@ def runtime_of(
     reported_code_digest: str | None = None,
 ) -> Runtime:
     """The runtime of ``provider`` from the accessor's answer ``resolved``, or None when it refused: the rule of
-    :func:`runtime`, for a caller that keeps the answer too."""
-    if resolved is None:
+    :func:`runtime`, for a caller that keeps the answer too. An answer with a placeholder pin has no key."""
+    if resolved is None or any(_placeholder(each) for each in resolved.distributions):
         return Runtime(provider, None, reported_code_digest)
     wanted = _normalised(code_distribution)
     covered = any(_normalised(dist.name) == wanted and dist.sha256 for dist in resolved.distributions)
     return Runtime(provider, resolved.key.digest if covered else None, reported_code_digest)
+
+
+def _placeholder(pinned: PinnedDistribution) -> bool:
+    """Whether ``pinned`` is a placeholder pin the host replaces before it builds the environment, so the key it
+    went into isn't the key of the environment that runs."""
+    return UNPUBLISHED_SHA256 in pinned.sha256 or pinned.version == PLACEHOLDER_VERSION
 
 
 def eligible(runtime: Runtime) -> bool:

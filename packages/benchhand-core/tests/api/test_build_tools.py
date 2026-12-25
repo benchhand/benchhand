@@ -282,6 +282,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     # and nor has build123d's, which exports every FDM part's print files whatever kernel built it.
     codes = [(f["code"], f.get("subject")) for f in kept["findings"]]
     assert codes == [
+        ("build.environment_unlocked", "project"),  # a system provider runs in no environment the host built
         ("build.document_refused", "project"),  # a project at the root has no name for its document
         ("output.missing", "project"),
         ("kernel.reuse_unkeyed", "kernel-cadquery"),
@@ -1198,7 +1199,7 @@ def test_a_build_that_reuses_cached_parts_publishes_its_viewer_and_report_and_jo
     under only when it is the one they were exported in."""
     real = model_build.build_version
     kernel = RecordingKernel()
-    monkeypatch.setattr(build_stage.HostPartsKernel, "launched", lambda _self, name: KEYS.get(name))
+    monkeypatch.setattr(build_stage.HostPartsKernel, "launch_key", lambda _self, name: KEYS.get(name))
     monkeypatch.setattr(
         model_build,
         "build_version",
