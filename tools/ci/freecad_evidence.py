@@ -5,7 +5,9 @@
 """Write one qualification leg's evidence record (spec 015, FR-049, FR-055; data-model.md, Qualification evidence;
 research R10).
 
-``freecad-qualification.yml`` runs this last on each platform leg, whatever the steps before it gave. The record is a
+``freecad-qualification.yml`` runs this last on each platform leg, whatever the steps before it gave. Each leg is one
+version on one platform, and writes one record for that platform and qualification key (FR-049), so two supported
+versions on one platform each leave a record of their own. The record is a
 JSON file the leg uploads as an artifact: the FreeCAD version and platform, the commit, the run's URL, the outcome of
 each step, the counts of the tests' JUnit report, the result with each reason it isn't a pass, and the key of FR-049:
 
@@ -41,7 +43,8 @@ runner, added to the step summary; 2 for bad arguments.
 Usage: ``python tools/ci/freecad_evidence.py --version 1.1.4 --platform linux-x86_64 --junit freecad-tests.xml
 --junit freecad-mesh-tests.xml --junit freecad-analysis-tests.xml --junit freecad-topopt-tests.xml --junit
 freecad-lamp-fea-tests.xml --step
-install=success --step tests=success --step mesh=success --step topopt=success --out evidence.json``.
+install=success --step tests=success --step mesh=success --step topopt=success``. It writes
+``freecad-evidence-1.1.4-linux-x86_64.json``, the name ``evidence_name`` gives; ``--out`` names another file.
 """
 
 from __future__ import annotations
@@ -56,6 +59,10 @@ import tomllib
 import xml.etree.ElementTree as ElementTree
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from benchhand_core.freecad.versions import VersionList
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILTIN = Path("packages/benchhand-core/src/benchhand_core/providers/builtin/freecad")
@@ -312,11 +319,18 @@ def lock_problem(root: Path) -> str | None:
     )
 
 
-def archive_sha256(version: str, platform: str) -> str | None:
-    """The sha256 ``freecad-versions.toml`` pins for ``version``'s archive on ``platform``, or None."""
+def evidence_name(version: str, platform: str) -> str:
+    """The file and artifact name of one record (FR-049): a record for each platform and qualification key, named by
+    the version and the platform, so two supported versions on one platform each have their own."""
+    return f"freecad-evidence-{version}-{platform}.json"
+
+
+def archive_sha256(version: str, platform: str, versions: VersionList | None = None) -> str | None:
+    """The sha256 ``freecad-versions.toml`` pins for ``version``'s archive on ``platform``, or None. ``versions`` is
+    the shipped list unless a test gives one."""
     from benchhand_core.freecad.versions import downloads, shipped  # noqa: PLC0415 - the workspace's own
 
-    entry = shipped().find(version)
+    entry = (shipped() if versions is None else versions).find(version)
     if entry is None:
         return None
     return next((each.sha256 for each in downloads(entry) if each.name.value == platform), None)
@@ -369,12 +383,14 @@ def reasons(
     return found
 
 
-def record(args: argparse.Namespace, root: Path = ROOT) -> dict[str, object]:
+def record(
+    args: argparse.Namespace, root: Path = ROOT, versions: VersionList | None = None
+) -> dict[str, object]:
     """The evidence record of this leg."""
     steps = dict(step.split("=", 1) for step in args.step)
     suites = junit_suites(args.junit)
     counts = None if suites is None else junit_counts(suites)
-    archive = archive_sha256(args.version, args.platform)
+    archive = archive_sha256(args.version, args.platform, versions)
     failed = reasons(steps, suites, platform=args.platform, archive=archive, root=root)
     server, repository, run = (
         os.environ.get(name) for name in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")
@@ -414,8 +430,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--step", action="append", default=[], help="<name>=<outcome>, as steps.<id>.outcome gives"
     )
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--out", type=Path, help="the record's file, by default evidence_name(version, platform)"
+    )
     args = parser.parse_args(argv)
+    if args.out is None:
+        args.out = Path(evidence_name(args.version, args.platform))
     if any("=" not in step for step in args.step):
         parser.error("each --step is <name>=<outcome>")
     return args

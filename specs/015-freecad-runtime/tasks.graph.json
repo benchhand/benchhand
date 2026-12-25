@@ -390,6 +390,7 @@
       "metadata": {
         "phase": "4",
         "task_key": "T017",
+        "batch": "f5-swap",
         "external_dependency": "spec 010 and 011, bhn-mol-psm3.12: initialize `runtime` (RuntimeReport), the host's per-process copy, and spec 011's provenance step (015 FR-033, FR-050, FR-053, FR-058); contract landed in bhn-jo67",
         "execution_agent_type": "worker"
       }
@@ -479,6 +480,7 @@
       "metadata": {
         "phase": "4",
         "task_key": "T021",
+        "batch": "f8-gate",
         "external_dependency": "swaps in other specs: spec 010 B8 bhn-k9ib, spec 009 B12 bhn-mfw8 and bhn-unr7 (SC-006)",
         "execution_agent_type": "worker"
       }
