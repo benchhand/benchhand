@@ -6,7 +6,10 @@
 
 The MCP server is spec 24's: this test calls the tool through ``Chain.call`` on surface ``mcp``, which is the call the
 server makes, and compares its checks, statuses and fixes with what ``benchhand doctor --json`` prints on the
-same machine."""
+same machine.
+
+``test_env_doctor_registered_with_generated_annotations`` is the registration half (bead bhn-ne1a): the server of
+spec 014 lists ``env.doctor`` with the annotations its descriptor generates."""
 
 from __future__ import annotations
 
@@ -18,8 +21,9 @@ from typing import Any
 
 import pytest
 from benchhand.cli import main
-from benchhand.cli.edge import Edge
+from benchhand.cli.edge import Edge, build_edge
 from benchhand_core.middleware import Surface
+from test_server_stdio import BUNDLED, Client, host
 
 MakeEdge = Any
 
@@ -63,3 +67,31 @@ def test_doctor_json_and_the_mcp_tool_give_equal_checks_statuses_and_fixes(
     ]
     assert (over_mcp["verdict"], over_mcp["findings"]) == (cli["verdict"], cli["findings"])
     assert cli["payload"]["status"] == "fail"  # the project has no product.yaml, so the FEA gate fails
+
+
+def test_env_doctor_registered_with_generated_annotations(tmp_path: Path) -> None:
+    """``benchhand mcp`` lists ``env.doctor`` with the title, description and annotations of its descriptor in the
+    bundled registry, which ``task contracts`` generates from ``contracts/env/doctor.tsp``: a read tool, idempotent,
+    touching nothing outside the machine's own state."""
+    work = tmp_path / "work"
+    work.mkdir()
+    client = Client(build_edge(None, host(work, tmp_path), server=True))
+    tools = {tool["name"]: tool for tool in client.request("tools/list", {})["result"]["tools"]}
+    assert client.end_input() == 0
+
+    registry = json.loads((BUNDLED / "registry.json").read_text(encoding="utf-8"))
+    descriptor = next(entry["descriptor"] for entry in registry["tools"] if entry["descriptor"]["name"] == "env.doctor")
+    listed = tools["env.doctor"]
+    assert listed["annotations"] == {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    }
+    assert listed["annotations"] == {
+        "readOnlyHint": descriptor["annotations"]["read_only"],
+        "destructiveHint": descriptor["annotations"]["destructive"],
+        "idempotentHint": descriptor["annotations"]["idempotent"],
+        "openWorldHint": descriptor["annotations"]["open_world"],
+    }
+    assert (listed["title"], listed["description"]) == (descriptor["title"], descriptor["description"])
