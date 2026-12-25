@@ -41,7 +41,10 @@ provider runs in a build. A part with a
 ``[[load_case]]`` has a key only when the build has the solver's key (``PartReuse.solver``, M3.17), and its entry
 then holds its solves too: the build stores it once every case has run, with its reports (:func:`stored`), and a hit
 gives them back, so no solver runs for it. Its solves are made from the record the build pinned, so a key whose load
-cases or material aren't that record's gives the part no key (:func:`analysis_unpinned`).
+cases or material aren't that record's gives the part no key (:func:`analysis_unpinned`). So does a key whose part
+fields, hints among them, material entry or, with a plugin, machine aren't the ones the build pinned and passes to
+its kernel and plugin (:func:`process_unpinned`): its entry would hold print files of one orientation under the key
+of another.
 
 **Binding.** :func:`bound_key` recomputes a receipt row's key document from the version's staged source and the
 row's key document, with the environment keys the row holds and the process plugin it names, which must be one the
@@ -68,6 +71,7 @@ from benchhand_contracts.models.provider.protocol_schema import KernelName, Kern
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from pydantic import BaseModel
 
 from benchhand_core.checks.outputs import PlannedOutput
 from benchhand_core.kernel import header
@@ -85,7 +89,9 @@ from benchhand_core.kernel.part_key import (
     MANUFACTURE_ROLE,
     KeyInputs,
     ModelUnselected,
+    consumed_part,
     key_document,
+    material_entry,
     part_key,
     selected_key_document,
 )
@@ -119,6 +125,7 @@ __all__ = [
     "part_reuse",
     "place",
     "plugin_roles",
+    "process_unpinned",
     "producer_of",
     "reused_paths",
     "source_changed",
@@ -296,6 +303,44 @@ def analysis_unpinned(
     message = (
         f"{document.pn}: its staged part.toml or materials.toml no longer holds the load cases and the material the "
         "build pinned and solves, so it has no part-cache key: it is built again and its result isn't stored"
+    )
+    return info(REUSE_UNKEYED, f"parts/{document.pn}", message, subject=document.pn)
+
+
+def process_unpinned(
+    document: PartKeyDocument,
+    part: PartFile | None,
+    materials: Mapping[str, ProjectMaterial],
+    process: tuple[ProcessPlugin | None, BaseModel | None],
+) -> Finding | None:
+    """The ``kernel.reuse_unkeyed`` of a part whose key, read from the staged source, doesn't hold the inputs the
+    build pinned and passes to its kernel and its process plugin: the record's ``part``, its orientation and other
+    hints among its fields, the part's entry of the record's ``materials``, or the plugin's built-in material, and,
+    for a key that holds a plugin, the machine the build read for it, ``process`` being that plugin and machine.
+    The plugin exports from the pinned record, so an entry stored under such a key would hold one orientation's
+    print files under another's key, and a later build of the other would reuse them: nothing is reused or stored
+    for it. None when they agree. A key whose plugin isn't the pinned record's is never made
+    (:meth:`PartReuse.document`)."""
+    plugin, machine = process
+    keyed = document.model_dump(mode="json", by_alias=True, exclude_none=True)
+    pinned = (
+        None
+        if part is None
+        else (
+            consumed_part(part),
+            material_entry(part, materials, plugin),
+            machine.model_dump(mode="json", by_alias=True, exclude_none=True)
+            if machine is not None and document.processes
+            else None,
+        )
+    )
+    held = (keyed.get("part"), keyed.get("material"), keyed.get("machine") if document.processes else None)
+    if pinned == held:
+        return None
+    message = (
+        f"{document.pn}: its staged part.toml, materials.toml or machine snapshot no longer holds the inputs the "
+        "build pinned and gives its kernel and process plugin, so it has no part-cache key: it is built again and "
+        "its result isn't stored"
     )
     return info(REUSE_UNKEYED, f"parts/{document.pn}", message, subject=document.pn)
 

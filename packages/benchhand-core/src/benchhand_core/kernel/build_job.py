@@ -81,7 +81,8 @@ bhn-ni4ib.8).
    manufactured state and its installed STEP otherwise, and ``print/hints.json`` is published for a build of every
    part. A print role, and the hints, count only as the bytes this build published there; a plugin's results count
    only while its part is still built when the outputs are measured. A reused part isn't run, so its process checks
-   read ``check.not_run`` and its print files are ``output.missing``.
+   read ``check.not_run``; its print files are its entry's, published from it, and count as this build's bytes
+   (:mod:`~benchhand_core.kernel.reuse`).
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
    ``DocumentExport`` (``model.build`` gives its host kernel) of every part, of a version with an assembly, plans the
    role ``cad/<project>.FCStd`` before any stage is sent, ``<project>`` being the last segment of the project path the
@@ -258,6 +259,7 @@ from benchhand_core.kernel.reuse import (
     part_reuse,
     place,
     plugin_roles,
+    process_unpinned,
     producer_of,
     source_changed,
     stored,
@@ -928,15 +930,22 @@ def _reused(
 
 
 def _pinned_key(document: PartKeyDocument, built: _Rows) -> PartKeyDocument | Finding:
-    """``document``, when the load cases and the material it keys are the pinned record's, which the part's solves
-    are made from; the ``kernel.reuse_unkeyed`` of :func:`~benchhand_core.kernel.reuse.analysis_unpinned`
-    otherwise."""
+    """``document``, when the inputs it keys are the pinned record's, which the kernel builds the part from, its
+    process plugin exports its print files from and its solves are made from: the record's part, its hints among
+    them, its material entry and, for a part a plugin serves, the machine the build read before any part ran
+    (:func:`~benchhand_core.kernel.reuse.process_unpinned`), and its load cases
+    (:func:`~benchhand_core.kernel.reuse.analysis_unpinned`). Their ``kernel.reuse_unkeyed`` otherwise, so a
+    staged source edited after the record was pinned is neither looked up nor stored under a key it doesn't give."""
     pinned = built.pinned
     part = pinned.parts.get(document.pn)
     model = None if part is None else part.model
     materials = pinned.materials.model.root if pinned.materials.model is not None else {}
     entry = None if model is None or model.material is None else materials.get(model.material)
-    unpinned = analysis_unpinned(document, model, entry)
+    plugin = None if built.reuse is None else built.reuse.plugins.get(document.pn)
+    machine = None if plugin is None else built.machines.get(plugin.id)
+    unpinned = analysis_unpinned(document, model, entry) or process_unpinned(
+        document, model, materials, (plugin, machine)
+    )
     return document if unpinned is None else unpinned
 
 

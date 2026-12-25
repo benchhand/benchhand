@@ -60,11 +60,12 @@ from __future__ import annotations
 import math
 import os
 import stat
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
+from benchhand_contracts.models.project.materials_schema import ProjectMaterial
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import KernelPartRequest
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
@@ -88,7 +89,9 @@ __all__ = [
     "SHEET_PROCESS",
     "KeyInputs",
     "ModelUnselected",
+    "consumed_part",
     "key_document",
+    "material_entry",
     "part_key",
     "selected_key_document",
     "staged_files",
@@ -196,7 +199,7 @@ def selected_key_document(
             "pn": request.pn,
             "request": _request(request),
             "files": staged_files(source, request.pn, digests),
-            "part": _consumed(part),
+            "part": consumed_part(part),
             "inputs": _bound_inputs(source, request),
             "outputs": _roles(request, planned),
             "runtime_key": given.runtime.key,
@@ -319,7 +322,8 @@ def _roles(request: KernelPartRequest, planned: tuple[str, ...]) -> list[str]:
     return sorted([*roles, *planned])
 
 
-def _consumed(part: PartFile) -> dict[str, Any]:
+def consumed_part(part: PartFile) -> dict[str, Any]:
+    """The ``part`` of a key document: the fields of ``part`` a kernel, a plugin or the solver reads."""
     dumped = part.model_dump(mode="json", by_alias=True, exclude_none=True)
     consumed = {name: dumped[name] for name in CONSUMED_PART_FIELDS if name in dumped}
     hints = (dumped.get("hints") or {}).get(part.process or "")
@@ -370,13 +374,25 @@ def _material(source: Path, part: PartFile, plugin: ProcessPlugin | None) -> dic
     """The part's material entry of the staged ``materials.toml``, or the plugin's built-in one, or None."""
     if part.material is None:
         return None
+    entries: Mapping[str, ProjectMaterial] = {}
     if (source / MATERIALS_FILE).is_file():
         loaded = load_materials(source)
         if loaded.model is None:
             raise _NoKey(MATERIALS_FILE)
-        entry = loaded.model.root.get(part.material)
-        if entry is not None:
-            return entry.model_dump(mode="json", by_alias=True, exclude_none=True)
+        entries = loaded.model.root
+    return material_entry(part, entries, plugin)
+
+
+def material_entry(
+    part: PartFile, materials: Mapping[str, ProjectMaterial], plugin: ProcessPlugin | None
+) -> dict[str, Any] | None:
+    """The ``material`` of a key document: the part's entry of ``materials``, ``materials.toml``'s, every
+    sub-table of it, or ``plugin``'s built-in material when it has no entry of that id, or None."""
+    if part.material is None:
+        return None
+    entry = materials.get(part.material)
+    if entry is not None:
+        return entry.model_dump(mode="json", by_alias=True, exclude_none=True)
     builtin = None if plugin is None else plugin.builtin_materials.get(part.material)
     return None if builtin is None else builtin.model_dump(mode="json", by_alias=True, exclude_none=True)
 
