@@ -10,7 +10,8 @@ provider ends at the end of its input, as the SDK's ``run`` does. Its ``kernel/b
 the provider's own process group, writes ``<pid>.json`` in the signals folder, naming the provider's pid and the
 helper's, and then never answers, so the build is a pending kernel request for as long as the provider runs. The
 helper ends on SIGTERM with mode ``quiet``; with mode ``deaf`` it writes ``<helper pid>.term`` and goes on, so only
-the supervisor's KILL after its grace ends it. With mode ``release`` the provider and its helper behave as with
+the supervisor's KILL after its grace ends it. ``<pid>.json`` appears only once a ``deaf`` helper has installed its
+handler, so no SIGTERM can end it first. With mode ``release`` the provider and its helper behave as with
 ``quiet``, but the build ends once the file ``release`` appears in the signals folder: it raises, so the build job
 fails and keeps its result (``test_jobs_tools.py``). Each file appears by a rename, so a reader never sees half of it.
 ``inspect`` and ``export`` are declared, as the manifest lists them, and never called."""
@@ -42,9 +43,11 @@ def terminated(_signum, _frame):
     partial.rename(partial.with_name(f"{os.getpid()}.term"))
 
 signal.signal(signal.SIGTERM, terminated)
+print("ready", flush=True)
 time.sleep(600)
 """
-"""A helper that takes SIGTERM, writes ``<pid>.term`` in the signals folder ``argv[1]`` and goes on."""
+"""A helper that takes SIGTERM, writes ``<pid>.term`` in the signals folder ``argv[1]`` and goes on. It prints
+``ready`` once its handler is installed: a SIGTERM before that would end it with no file."""
 
 provider = Provider(
     "kernel-cadquery",
@@ -65,14 +68,21 @@ def _terminated(_signum: int, _frame: object) -> None:
         os._exit(0)
 
 
+def _helper() -> subprocess.Popen[bytes]:
+    """The build's helper, once it can take a SIGTERM as its mode says: a ``deaf`` helper has said ``ready``."""
+    if MODE != "deaf":
+        return subprocess.Popen([sys.executable, "-c", HELPER])  # noqa: S603 - the test's own fixed command
+    command = [sys.executable, "-c", DEAF_HELPER, str(SIGNALS)]
+    helper = subprocess.Popen(command, stdout=subprocess.PIPE)  # noqa: S603 - the test's own fixed command
+    assert helper.stdout is not None
+    if helper.stdout.readline() != b"ready\n":
+        raise AssertionError("the deaf helper never installed its SIGTERM handler")
+    return helper
+
+
 @provider.hook("kernel", "build")
 def build(_params: HookParamsBase, _ctx: Context) -> HookResultBase:
-    command = (
-        [sys.executable, "-c", HELPER]
-        if MODE != "deaf"
-        else [sys.executable, "-c", DEAF_HELPER, str(SIGNALS)]
-    )
-    helper = subprocess.Popen(command)  # noqa: S603 - the test's own fixed command
+    helper = _helper()
     _publish(f"{os.getpid()}.json", {"provider": os.getpid(), "helper": helper.pid})
     if MODE == "release":
         while not (SIGNALS / "release").exists():
