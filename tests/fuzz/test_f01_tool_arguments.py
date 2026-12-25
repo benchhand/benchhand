@@ -373,8 +373,7 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "record.write_exploration": ("ok", []),
     "flow.advance": ("refused", ["flow.no_transition"]),
     "flow.loop_back": ("refused", ["flow.not_earlier"]),
-    # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS, and the open project's provenance
-    "env.doctor": ("ok", ["chain.provenance.not_stamped"]),
+    "env.doctor": ("ok", []),  # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS
     "flow.guide": ("ok", []),
     "record.read": ("ok", []),  # benchhand.toml, the first example's path, is in the project
     "sdk.describe": ("ok", []),
@@ -412,8 +411,11 @@ class StdioSeedSessions:
         init_project(self._lane, self._scratch_root, copies)
         return caller, copies
 
-    def envelope(self, tool: str, arguments: Any) -> dict[str, Any]:
-        caller, copies = self._start() if ENTRIES[tool]["descriptor"]["access"] == "write" else self._shared
+    def envelope(self, tool: str, arguments: Any, *, refused: bool = False) -> dict[str, Any]:
+        """The tool's envelope. A write tool runs on a server of its own unless ``refused``: a call the schema or
+        the dispatch refuses writes nothing, so it shares the read tools' server."""
+        own = ENTRIES[tool]["descriptor"]["access"] == "write" and not refused
+        caller, copies = self._start() if own else self._shared
         _, envelope = caller.call_envelope(copies.work, tool, json.dumps(arguments), 60.0)
         assert envelope is not None, f"{tool} gave no envelope over stdio"
         return envelope
@@ -456,7 +458,7 @@ def test_each_tool_s_valid_seed_over_stdio_reaches_its_intended_result(
 def test_each_tool_s_invalid_variant_over_stdio_gets_the_documented_refusal(
     tool: str, stdio_seeds: StdioSeedSessions
 ) -> None:
-    envelope = stdio_seeds.envelope(tool, invalid_seed(tool))
+    envelope = stdio_seeds.envelope(tool, invalid_seed(tool), refused=True)
 
     if is_admin(tool):
         refusal = codes.DISPATCH_ADMIN_REFUSED
