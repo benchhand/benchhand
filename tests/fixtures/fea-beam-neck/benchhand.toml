@@ -1,0 +1,6 @@
+[project]
+title = "FEA beam with a necked span under a couple"
+units = "mm"
+
+[build]
+kernel = "cadquery"

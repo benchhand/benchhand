@@ -43,7 +43,11 @@ force's share there, since two loaded groups may share the nodes of an edge. Eac
 - a nonzero force that leaves every displacement or every stress at zero fails too.
 
 A solve that fails a check has the code ``fea.load_mismatch`` and neither value. One that passes has the largest
-displacement of any node and the largest von Mises stress over the nodes outside the zone. Either way the output
+displacement of any node and the largest von Mises stress over the nodes outside the zone. Beside that stress it
+gives the band of each held and loaded group, in the request's order: the nodes outside the zone within twice
+``excludeMm`` of the group's faces, a band never smaller than the true one (``zone``), with the largest stress among
+them. The core reads the bands to tell whether a stress rises into a zone, which then may govern (design-v8.7 §6,
+C-06). Either way the output
 names the solve's identity, ``solvedSha256`` (``identity``), over the bytes of the mesh and the group map ``prepare``
 read and the material, held groups, forces and zone's distance the deck and the zone are made of, so the core can
 tell a reply to its own request from one to another. The two runs of one request give the same numbers: the deck is
@@ -111,6 +115,9 @@ NOISE_SHARE = 1e-9
 """What a direct solve may leave at a node no force loads, as a share of the sum of the forces' magnitudes: ccx 2.23
 left 2e-11 of the 10 N at the fea-beam's 75,000 nodes."""
 GROUP_MAP = "SolverGroupMap"
+BAND_SPAN = 2.0
+"""How far a group's band reaches from its faces, in ``excludeMm``: the band is the nodes outside the zone within
+twice its distance, a band as wide as the zone just outside it."""
 
 
 @dataclass(frozen=True)
@@ -151,6 +158,9 @@ class Problem:
     balance: Balance
     expected: Expected
     zone: Zone
+    bands: tuple[tuple[int, Zone], ...]
+    """Each held and loaded group's id, in the request's order, with the zone of twice ``excludeMm`` round its faces,
+    made ``outer`` so that it holds every node within that distance of them."""
     solved_sha256: str
     """The solve's identity (:func:`~benchhand_solver_calculix.identity.solved_sha256`), over the bytes of the mesh
     and the group map this request read and the material, the held groups, the forces and the zone's distance its
@@ -323,12 +333,15 @@ def prepare(request: dict[str, Any]) -> Problem:
     held = frozenset(node for group in held_groups for face in faces[group["id"]] for node in face.nodes)
     loads = _loads(mesh, faces, forces, held)
     made = deck(mesh, volume, request["material"], held, loads)
-    triangles = [
-        (chord.corners, chord.bound)
+    exclude = float(request["excludeMm"])
+    by_group = {
+        group["id"]: [
+            (chord.corners, chord.bound)
+            for face in faces[group["id"]]
+            for chord in face_triangles(face, mesh.nodes)
+        ]
         for group in (*held_groups, *loaded)
-        for face in faces[group["id"]]
-        for chord in face_triangles(face, mesh.nodes)
-    ]
+    }
     expected = Expected(
         nodes={node: mesh.nodes[node] for node in volume.nodes},
         elements={element: ccx_nodes(volume, element) for element in volume.elements},
@@ -342,7 +355,10 @@ def prepare(request: dict[str, Any]) -> Problem:
         loads=loads,
         balance=_balance(made, loads, held),
         expected=expected,
-        zone=Zone(triangles, float(request["excludeMm"])),
+        zone=Zone([each for found in by_group.values() for each in found], exclude),
+        bands=tuple(
+            (group, Zone(found, BAND_SPAN * exclude, outer=True)) for group, found in by_group.items()
+        ),
         solved_sha256=solved_sha256(
             mesh_sha256, map_sha256, request["material"], request["held"], forces, request["excludeMm"]
         ),
@@ -438,7 +454,19 @@ def _read_back(problem: Problem, scratch: Path) -> Solved | Refused:
         output["peakClearanceMm"] = min(
             problem.zone.clearance(problem.mesh.nodes[node]) for node in outside if stress[node] == peak
         )
+        output["bands"] = [_band(group, band, outside, problem.mesh, stress) for group, band in problem.bands]
     return Solved(output, None)
+
+
+def _band(
+    group: int, band: Zone, outside: list[int], mesh: Msh, stress: Mapping[int, float]
+) -> dict[str, Any]:
+    """The nodes outside the zone that lie in ``group``'s band, and the largest stress among them when any do."""
+    near = [node for node in outside if band.holds(mesh.nodes[node])]
+    found: dict[str, Any] = {"group": group, "nodes": len(near)}
+    if near:
+        found["maxVonMisesMpa"] = max(stress[node] for node in near)
+    return found
 
 
 def _off(value: Vec, wanted: Vec) -> float:

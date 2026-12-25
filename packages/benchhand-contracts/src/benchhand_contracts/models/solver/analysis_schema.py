@@ -82,6 +82,7 @@ class StrengthIneligibleReason(Enum):
     region_empty = "region_empty"
     region_small = "region_small"
     peak_at_zone_edge = "peak_at_zone_edge"
+    zone_may_govern = "zone_may_govern"
 
 
 class AnalysisZone(ContractModel):
@@ -126,6 +127,26 @@ class AnalysisLoadCheck(ContractModel):
     """
 
 
+class AnalysisZoneBand(ContractModel):
+    """
+    The nodes outside the zone within twice `exclude_mm` of one feature's faces, and the largest von Mises stress among them: what shows whether a stress rises into that feature's zone
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feature: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's
+    """
+    nodes: Annotated[int, Field(ge=0)]
+    max_von_mises_mpa: Annotated[float | None, Field(ge=0.0)] = None
+    """
+    The largest von Mises stress in MPa at those nodes. Absent when the band holds no node
+    """
+
+
 class StrengthEligibility(ContractModel):
     """
     Whether the converged stress counts as strength evidence. The assessed region is the part outside the exclusion zone. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06)
@@ -138,11 +159,15 @@ class StrengthEligibility(ContractModel):
     eligible: bool
     reason: StrengthIneligibleReason | None = None
     """
-    region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge
+    region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak
     """
     kept_fraction: Annotated[float, Field(ge=0.0, le=1.0)]
     """
     The share of the nodes outside the zone, from 0 to 1
+    """
+    bands: Annotated[list[AnalysisZoneBand] | None, Field(max_length=128, min_length=1)] = None
+    """
+    The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them
     """
 
 

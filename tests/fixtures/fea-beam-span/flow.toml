@@ -5,4 +5,11 @@ checks = ["schema", "references", "assembly_lint"]
 checks = ["readback", "features_present", "mass_target", "fdm.*", "fea.*"]
 
 [release]
-checks = ["save_checks", "build_checks", "outputs_present", "requirements_met", "drift_accepted", "machine_resolved"]
+checks = [
+  "save_checks",
+  "build_checks",
+  "outputs_present",
+  "requirements_met",
+  "drift_accepted",
+  "machine_resolved",
+]

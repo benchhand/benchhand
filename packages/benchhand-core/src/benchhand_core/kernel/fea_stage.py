@@ -32,8 +32,10 @@ request's forces, in order, each of the group and with the ``appliedN`` it sent.
 must name the identity of the request it answers (:func:`solved_sha256`), worked out here from the core's own copies
 of the mesh and the group map and the material, held groups, forces and ``excludeMm`` it sent: a reply with none, or
 with another, as a reply replayed from another level or another case is, is ``fea.solver_failed``. A solve that
-gives a peak's clearance with no stress is ``fea.solver_failed``, and so is a level whose gmsh or ccx version isn't
-the first level's: the levels of one study are solved by one tool installation. Each stop is a report of ``status: failed``,
+gives a peak's clearance or bands with no stress is ``fea.solver_failed``, and so is a level whose gmsh or ccx version isn't
+the first level's: the levels of one study are solved by one tool installation. A level's bands are read by the
+feature of their group only when they name each of the request's groups once (:func:`_bands`); any others leave the
+level with no bands, so its stress is no whole-part strength evidence. Each stop is a report of ``status: failed``,
 and both checks of the case are ``unknown`` with that code and no ``measured``. A cancel between levels stops the
 stage: the cases left get no result, so they read ``check.not_run``."""
 
@@ -57,6 +59,7 @@ from benchhand_provider import contract
 from benchhand_core.checks.fea import (
     DEFAULT_EXCLUDE_MM,
     MATERIAL_MISSING,
+    Band,
     Level,
     Study,
     level_sizes,
@@ -441,8 +444,10 @@ def _level(
         raise _Stop(SOLVER_FAILED, f"the solve at level {number} answered another request: {why}")
     if output.get("code") is not None:
         raise _Stop(LOAD_MISMATCH, f"the solve at level {number} didn't keep its loads")
-    if "peakClearanceMm" in output and "maxVonMisesMpa" not in output:
-        raise _Stop(SOLVER_FAILED, f"the solve at level {number} gave a peak's clearance with no stress")
+    if ("peakClearanceMm" in output or "bands" in output) and "maxVonMisesMpa" not in output:
+        raise _Stop(
+            SOLVER_FAILED, f"the solve at level {number} gave a peak's clearance or bands with no stress"
+        )
     if _checked_loads(output["forces"]) != _checked_loads(forces, "forceN"):
         raise _Stop(LOAD_MISMATCH, f"the solve at level {number} checked other loads than it was sent")
     level = Level(
@@ -453,8 +458,28 @@ def _level(
         output["nodesOutsideZone"],
         output.get("peakClearanceMm"),
         mesh[1],
+        _bands(output.get("bands"), groups),
     )
     return level, output, (str(meshed[0]["gmshVersion"]), str(output["ccxVersion"]))
+
+
+def _bands(
+    found: Sequence[Mapping[str, Any]] | None, groups: Sequence[Mapping[str, Any]]
+) -> tuple[Band, ...] | None:
+    """A solve's bands by the feature of each one's group, in the request's order of the groups, or None when they
+    don't name each requested group once: bands of other groups show nothing of this case's zones."""
+    if found is None or sorted(each["group"] for each in found) != [each["id"] for each in groups]:
+        return None
+    feature = {each["id"]: each["feature"] for each in groups}
+    by_group = {each["group"]: each for each in found}
+    return tuple(
+        Band(
+            feature[group],
+            by_group[group]["nodes"],
+            by_group[group].get("maxVonMisesMpa") if by_group[group]["nodes"] else None,
+        )
+        for group in feature
+    )
 
 
 def _checked_loads(

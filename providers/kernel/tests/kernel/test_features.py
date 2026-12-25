@@ -34,7 +34,6 @@ if SUITE not in adapters.KERNELS:
 FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
 LAMP_LINK = FIXTURES / "lamp-link" / "parts" / "LMP-0002" / "model.py"
 FEA_BEAM = FIXTURES / "fea-beam" / "parts" / "BEAM-0001"
-FEA_BEAM_SPAN = FIXTURES / "fea-beam-span" / "parts" / "BEAM-0002"
 SOLVER_FIXTURES = FIXTURES.parent.parent / "providers" / "solver-calculix" / "tests" / "fixtures"
 LAMP_HEAD = FIXTURES / "lamp-fdm" / "parts" / "LMP-0004"
 
@@ -308,32 +307,37 @@ def test_the_fea_beam_s_load_case_features_resolve_to_one_face_each_of_its_writt
     assert faces["fixed_end"] != faces["load_end"]
 
 
-@pytest.mark.skipif(SUITE != "cadquery", reason="the fea-beam-span's BEAM-0002 is a CadQuery model")
-def test_the_fea_beam_span_s_load_case_features_resolve_to_one_face_each_and_are_the_ones_the_solver_fixture_holds(
-    tmp_path: Path,
+@pytest.mark.skipif(SUITE != "cadquery", reason="the FEA fixtures' beams are CadQuery models")
+@pytest.mark.parametrize(
+    ("fixture", "pn", "named"),
+    [
+        ("fea-beam-span", "BEAM-0002", ["fixed_left", "fixed_right", "load_strip"]),
+        ("fea-beam-neck", "BEAM-0003", ["fixed_root", "couple_down", "couple_up"]),
+    ],
+)
+def test_an_fea_fixture_s_load_case_features_resolve_to_one_face_each_and_are_the_ones_the_solver_fixture_holds(
+    tmp_path: Path, fixture: str, pn: str, named: list[str]
 ) -> None:
-    """The bead bhn-mvteh fixture's own model at its part.toml's parameters: both held end faces and the load strip
-    each have a witness on exactly one face of the written STEP, three faces in all, and the features file is the one
-    the solver provider's fixture (``providers/solver-calculix/tests/fixtures/fea-beam-span``) holds."""
-    record = tomllib.loads((FEA_BEAM_SPAN / "part.toml").read_text(encoding="utf-8"))
-    source = (FEA_BEAM_SPAN / "model.py").read_text(encoding="utf-8")
+    """The bead bhn-mvteh fixtures' own models at their part.toml's parameters: each held and loaded feature has a
+    witness on exactly one face of the written STEP, a face of its own, and the features file is the one the solver
+    provider's fixture (``providers/solver-calculix/tests/fixtures/<fixture>``) holds."""
+    folder = FIXTURES / fixture / "parts" / pn
+    record = tomllib.loads((folder / "part.toml").read_text(encoding="utf-8"))
+    source = (folder / "model.py").read_text(encoding="utf-8")
 
-    out, built = run(tmp_path, source, pn="BEAM-0002", parameters=record["parameters"])
+    out, built = run(tmp_path, source, pn=pn, parameters=record["parameters"])
 
     assert built.parts[0]["status"] == "pass", built.parts[0]
-    written = (out / "parts/BEAM-0002/features.json").read_text(encoding="utf-8")
+    written = (out / f"parts/{pn}/features.json").read_text(encoding="utf-8")
     assert json.loads(written) == json.loads(
-        (SOLVER_FIXTURES / "fea-beam-span" / "features.json").read_text(encoding="utf-8")
+        (SOLVER_FIXTURES / fixture / "features.json").read_text(encoding="utf-8")
     )
     [case] = record["load_case"]
-    named = [*case["fixed"], *(force["feature"] for force in case["forces"])]
-    assert named == ["fixed_left", "fixed_right", "load_strip"]
-    features = json.loads(written)["parts"]["BEAM-0002"]["features"]
-    faces = resolved(out, "BEAM-0002", {name: features[name] for name in named})
+    assert [*case["fixed"], *(force["feature"] for force in case["forces"])] == named
+    features = json.loads(written)["parts"][pn]["features"]
+    faces = resolved(out, pn, {name: features[name] for name in named})
     assert {name: [len(face) for face in patches] for name, patches in faces.items()} == {
-        "fixed_left": [1],
-        "fixed_right": [1],
-        "load_strip": [1],
+        name: [1] for name in named
     }
     assert len({face for patches in faces.values() for [face] in patches}) == 3
 

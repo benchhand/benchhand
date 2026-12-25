@@ -1,6 +1,51 @@
 ...@../../classes
 direction: right
 
+"aggregate__provider_protocol__KernelReachWalk": {
+  class: aggregate
+  label: "KernelReachWalk"
+  "provider_protocol__KernelReachWalk": {
+    class: owned
+    label: "KernelReachWalk  «type»"
+    shape: sql_table
+    "id": "KernelLabel" { constraint: "req" }
+    "base_placement": "number[16]" { constraint: "req" }
+    "envelope_mm": "object" { constraint: "req" }
+    "samples": "integer" { constraint: "req" }
+    "intervals": "KernelReachInterval[0..256]" { constraint: "req" }
+  }
+  "provider_protocol__KernelReachWalk__envelope_mm": {
+    class: owned
+    label: "KernelReachWalk.envelope_mm  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__SolverMeshInput": {
+  class: aggregate
+  label: "SolverMeshInput"
+  "provider_protocol__SolverMeshInput": {
+    class: owned
+    label: "SolverMeshInput  «type»"
+    shape: sql_table
+    "step": "AbsPath" { constraint: "req" }
+    "features": "AbsPath" { constraint: "req" }
+    "sizeMm": "number" { constraint: "req" }
+    "order": "integer" { constraint: "req" }
+    "groups": "SolverGroupRequest[1..128]" { constraint: "req" }
+    "mesh": "AbsPath" { constraint: "req" }
+    "groupMap": "AbsPath" { constraint: "req" }
+  }
+  "provider_protocol__SolverGroupRequest": {
+    class: owned
+    label: "SolverGroupRequest  «type»"
+    shape: sql_table
+    "id": "SolverGroupId" { constraint: "req" }
+    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
+    "feature": "SolverFeatureId" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__SolverGroupMap": {
   class: aggregate
   label: "SolverGroupMap"
@@ -45,34 +90,6 @@ direction: right
     "forceN": "SolverVec3" { constraint: "req" }
   }
 }
-"aggregate__provider_protocol__SolverSolveOutput": {
-  class: aggregate
-  label: "SolverSolveOutput"
-  "provider_protocol__SolverForceCheck": {
-    class: owned
-    label: "SolverForceCheck  «type»"
-    shape: sql_table
-    "group": "SolverGroupId" { constraint: "req" }
-    "appliedN": "SolverVec3" { constraint: "req" }
-    "expectedN": "SolverVec3" { constraint: "req" }
-    "resultantN": "SolverVec3" { constraint: "req" }
-  }
-  "provider_protocol__SolverSolveOutput": {
-    class: owned
-    label: "SolverSolveOutput  «type»"
-    shape: sql_table
-    "ccxVersion": "string" { constraint: "req" }
-    "solvedSha256": "Sha256"
-    "nodes": "integer" { constraint: "req" }
-    "code": "SolverSolveCode = fea.load_mismatch"
-    "forces": "SolverForceCheck[1..64]" { constraint: "req" }
-    "reactionN": "SolverVec3" { constraint: "req" }
-    "maxDisplacementMm": "number"
-    "maxVonMisesMpa": "number"
-    "peakClearanceMm": "number"
-    "nodesOutsideZone": "integer" { constraint: "req" }
-  }
-}
 "aggregate__provider_protocol__DynamicsHoldOutput": {
   class: aggregate
   label: "DynamicsHoldOutput"
@@ -111,29 +128,22 @@ direction: right
     "input": "CliRunInput" { constraint: "req" }
   }
 }
-"provider_protocol__HookParamsBase": {
-  class: owned
-  label: "HookParamsBase  «type»"
-  shape: sql_table
-  "projectRoot": "AbsPath" { constraint: "req" }
-  "outDir": "AbsPath" { constraint: "req" }
-  "input": "object" { constraint: "req" }
-}
-"provider_protocol__CancelParams": {
-  class: owned
-  label: "CancelParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
+"stub__provider_protocol__KernelReachInterval": {
+  class: stub
+  label: "KernelReachInterval"
+  link: "./cancelparams.svg"
 }
 "stub__provider_protocol__SolverElasticMaterial": {
   class: stub
   label: "SolverElasticMaterial"
-  link: "./progressparams.svg"
+  link: "./cancelparams.svg"
 }
 
+"aggregate__provider_protocol__KernelReachWalk"."provider_protocol__KernelReachWalk"."envelope_mm" -> "aggregate__provider_protocol__KernelReachWalk"."provider_protocol__KernelReachWalk__envelope_mm": "envelope_mm [1]" { class: composition }
+"aggregate__provider_protocol__KernelReachWalk"."provider_protocol__KernelReachWalk"."intervals" -> "stub__provider_protocol__KernelReachInterval": "intervals [0..256]" { class: composition }
+"aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverMeshInput"."groups" -> "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverGroupRequest": "groups [1..128]" { class: composition }
 "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..128]" { class: composition }
 "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
 "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."forces" -> "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveForce": "forces [1..64]" { class: composition }
-"aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSolveOutput"."forces" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverForceCheck": "forces [1..64]" { class: composition }
 "aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsHoldOutput"."drift" -> "aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsDrift": "drift [1..64]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

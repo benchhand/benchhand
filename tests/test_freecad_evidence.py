@@ -108,11 +108,15 @@ ANALYSIS = [
     ),
     (
         "test_build_fea_ccx",
-        "test_the_largest_stress_of_the_beam_built_in_at_both_ends_lies_at_mid_span_away_from_every_held_and_loaded_face",
+        "test_the_beam_built_in_at_both_ends_gets_no_whole_part_strength_credit_since_its_built_in_ends_may_govern",
     ),
     (
         "test_build_fea_ccx",
-        "test_the_strength_of_the_beam_built_in_at_both_ends_is_measured_and_met_with_its_safety_factor_credited",
+        "test_every_zone_of_the_necked_beam_is_shown_not_to_govern_by_its_band_s_stress_below_80_percent_of_the_peak",
+    ),
+    (
+        "test_build_fea_ccx",
+        "test_the_strength_of_the_necked_beam_is_measured_and_meets_its_requirement_with_its_safety_factor_credited",
     ),
 ]
 """The build job's static analysis with the bundle's gmsh and ccx, from its own report."""

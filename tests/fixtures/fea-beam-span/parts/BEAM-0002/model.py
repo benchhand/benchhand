@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""BEAM-0002: a beam built in at both ends with a short load strip at mid-span, the FEA fixture whose peak stress lies
-away from every held and loaded face (bead bhn-mvteh).
+"""BEAM-0002: a beam built in at both ends with a short load strip at mid-span, the FEA fixture whose retained peak
+lies away from every held and loaded face while its built-in ends carry more inside their zones (beads bhn-mvteh and
+bhn-vagwp).
 
 The box runs along x from 0 to ``length``, centred on y and z. Its top face is cut at mid-span into three faces, so a
 strip ``load_length`` long, across the whole width, is a face of its own: ``drawing_features`` names that strip

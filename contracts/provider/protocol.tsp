@@ -48,6 +48,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.18.0",
+      note: """
+        `provider/protocol.schema.json` 2.18.0 adds `bands` to `SolverSolveOutput` (design-v8.7 §6 Strength eligibility, C-06; beads `bhn-vagwp` and `bhn-mvteh`): one `SolverZoneBand` for each held and loaded group, the held groups first, each in the request's order, with the nodes outside the zone that lie within twice `excludeMm` of the group's faces and the largest von Mises stress among them. The core withholds whole-part strength credit unless every band's stress is at most a stated share of the peak, so a stress that rises into a zone, where the part may carry more than any node it reads, gets no credit. `bands` is present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks, not the schema, so the change is additive. The wire protocol version stays 1.
+        Migration note: a result that 2.17.0 accepted still validates; a core that gets a stress without `bands` credits no strength from it.
+        """,
+    },
+    #{
       version: "2.17.0",
       note: """
         `provider/protocol.schema.json` 2.17.0 gives `CadAppDocumentProperties` the joints of a `cad-app/document-export` document (design-v8.7 §22, O26; M4.19, bead `bhn-hdcaj.19`): a joint's `JointType`, `Reference1` and `Reference2`, the Labels of what each reference names, `Frame1` and `Frame2`, its two coordinate systems in world coordinates, its `Suppressed` flag, `Detach1` and `Detach2`, its limits `AngleMin`, `AngleMax`, `LengthMin` and `LengthMax` with the four `Enable` flags, and a grounded joint's `ObjectToGround`. Each is optional, so the change is additive. The FreeCAD provider writes a `Joints` group in the Assembly with one joint per record joint and a grounded joint for each occurrence that no joint moves, and reads them back. The schema of the hook bodies is unchanged and the wire protocol version stays 1.
@@ -238,7 +245,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.17.0")
+@extension("x-version", "2.18.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

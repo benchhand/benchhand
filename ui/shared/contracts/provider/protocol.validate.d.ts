@@ -229,6 +229,7 @@ export declare const validateSolverSolveInput: ValidateFunction;
 export declare const validateSolverSolveForce: ValidateFunction;
 export declare const validateSolverForceCheck: ValidateFunction;
 export declare const validateSolverSolveOutput: ValidateFunction;
+export declare const validateSolverZoneBand: ValidateFunction;
 export declare const validateSolverSolveCode: ValidateFunction;
 export declare const validateDynamicsHoldParams: ValidateFunction;
 export declare const validateDynamicsHoldResult: ValidateFunction;

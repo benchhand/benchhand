@@ -4,7 +4,7 @@
   "title": "AnalysisReport",
   "description": "Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -199,7 +199,19 @@
       ],
       "eligibility": {
         "eligible": true,
-        "kept_fraction": 0.42
+        "kept_fraction": 0.42,
+        "bands": [
+          {
+            "feature": "fixed_end",
+            "nodes": 310,
+            "max_von_mises_mpa": 2.4
+          },
+          {
+            "feature": "load_end",
+            "nodes": 260,
+            "max_von_mises_mpa": 0.5
+          }
+        ]
       },
       "displacement_mm": 1.36,
       "safety_factor": 6.5
@@ -412,7 +424,7 @@
           "type": "boolean"
         },
         "reason": {
-          "description": "region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge",
+          "description": "region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak",
           "$ref": "#/$defs/StrengthIneligibleReason"
         },
         "kept_fraction": {
@@ -420,6 +432,15 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "bands": {
+          "description": "The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/AnalysisZoneBand"
+          }
         }
       },
       "allOf": [
@@ -459,6 +480,23 @@
           "eligible": false,
           "reason": "region_small",
           "kept_fraction": 0.04
+        },
+        {
+          "eligible": false,
+          "reason": "zone_may_govern",
+          "kept_fraction": 0.78,
+          "bands": [
+            {
+              "feature": "fixed_left",
+              "nodes": 410,
+              "max_von_mises_mpa": 7.2
+            },
+            {
+              "feature": "load_strip",
+              "nodes": 190,
+              "max_von_mises_mpa": 6.9
+            }
+          ]
         }
       ]
     },
@@ -466,7 +504,38 @@
       "enum": [
         "region_empty",
         "region_small",
-        "peak_at_zone_edge"
+        "peak_at_zone_edge",
+        "zone_may_govern"
+      ]
+    },
+    "AnalysisZoneBand": {
+      "description": "The nodes outside the zone within twice `exclude_mm` of one feature's faces, and the largest von Mises stress among them: what shows whether a stress rises into that feature's zone",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature",
+        "nodes"
+      ],
+      "properties": {
+        "feature": {
+          "$ref": "../project/part.schema.json#/$defs/LoadCaseFeature"
+        },
+        "nodes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_von_mises_mpa": {
+          "description": "The largest von Mises stress in MPa at those nodes. Absent when the band holds no node",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "feature": "fixed_end",
+          "nodes": 310,
+          "max_von_mises_mpa": 2.4
+        }
       ]
     }
   }

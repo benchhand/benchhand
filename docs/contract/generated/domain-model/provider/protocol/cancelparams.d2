@@ -1,6 +1,12 @@
 ...@../../classes
 direction: right
 
+"provider_protocol__CancelParams": {
+  class: owned
+  label: "CancelParams  «type»"
+  shape: sql_table
+  "id": "RequestId" { constraint: "req" }
+}
 "provider_protocol__ProgressParams": {
   class: owned
   label: "ProgressParams  «type»"
@@ -81,7 +87,7 @@ direction: right
 "stub__provider_protocol__KernelSweepFit": {
   class: stub
   label: "KernelSweepFit"
-  link: "./solvermeshoutput.svg"
+  link: "./kernelsweepfit.svg"
 }
 
 "provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }

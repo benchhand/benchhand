@@ -17946,7 +17946,19 @@
           "maxDisplacementMm": 2.0023,
           "maxVonMisesMpa": 4.8004,
           "peakClearanceMm": 20.01,
-          "nodesOutsideZone": 44109
+          "nodesOutsideZone": 44109,
+          "bands": [
+            {
+              "group": 1,
+              "nodes": 3120,
+              "maxVonMisesMpa": 4.79
+            },
+            {
+              "group": 2,
+              "nodes": 2210,
+              "maxVonMisesMpa": 0.61
+            }
+          ]
         },
         {
           "ccxVersion": "2.23",
@@ -18017,7 +18029,19 @@
             "maxDisplacementMm": 2.0023,
             "maxVonMisesMpa": 4.8004,
             "peakClearanceMm": 20.01,
-            "nodesOutsideZone": 44109
+            "nodesOutsideZone": 44109,
+            "bands": [
+              {
+                "group": 1,
+                "nodes": 3120,
+                "maxVonMisesMpa": 4.79
+              },
+              {
+                "group": 2,
+                "nodes": 2210,
+                "maxVonMisesMpa": 0.61
+              }
+            ]
           }
         },
         {
@@ -18057,6 +18081,18 @@
             "maxVonMisesMpa": 4.8004,
             "peakClearanceMm": 20.01,
             "nodesOutsideZone": 44109,
+            "bands": [
+              {
+                "group": 1,
+                "nodes": 3120,
+                "maxVonMisesMpa": 4.79
+              },
+              {
+                "group": 2,
+                "nodes": 2210,
+                "maxVonMisesMpa": 0.61
+              }
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -18096,7 +18132,19 @@
             "maxDisplacementMm": 2.0023,
             "maxVonMisesMpa": 4.8004,
             "peakClearanceMm": 20.01,
-            "nodesOutsideZone": 44109
+            "nodesOutsideZone": 44109,
+            "bands": [
+              {
+                "group": 1,
+                "nodes": 3120,
+                "maxVonMisesMpa": 4.79
+              },
+              {
+                "group": 2,
+                "nodes": 2210,
+                "maxVonMisesMpa": 0.61
+              }
+            ]
           }
         },
         {
@@ -18208,6 +18256,48 @@
               0
             ],
             "nodesOutsideZone": 44109
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverZoneBand",
+      "valid": [
+        {
+          "group": 1,
+          "nodes": 3120,
+          "maxVonMisesMpa": 4.79
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/group",
+          "instance": {
+            "nodes": 3120,
+            "maxVonMisesMpa": 4.79
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "group": 1,
+            "nodes": 3120,
+            "maxVonMisesMpa": 4.79,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/group",
+          "instance": {
+            "group": "not-a-number",
+            "nodes": 3120,
+            "maxVonMisesMpa": 4.79
           }
         }
       ]

@@ -18,6 +18,7 @@ Relationships in diagram 1:
 | analysis | composition via `convergence` | AnalysisChange | 0..1 |
 | analysis | composition via `zone` | AnalysisZone | 1 |
 | analysis | composition via `loads` | AnalysisLoadCheck | 0..64 |
+| StrengthEligibility | composition via `bands` | AnalysisZoneBand | 0..128 |
 | analysis | composition via `eligibility` | StrengthEligibility | 0..1 |
 
 ## Types
@@ -88,8 +89,19 @@ Whether the converged stress counts as strength evidence. The assessed region is
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `eligible` | `boolean` | yes |  |
-| `reason` | `StrengthIneligibleReason = region_empty\|region_small\|peak_at_zone_edge` | no | region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge |
+| `reason` | `StrengthIneligibleReason = region_empty\|region_small\|peak_at_zone_edge\|zone_may_govern` | no | region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak |
 | `kept_fraction` | `number` | yes | The share of the nodes outside the zone, from 0 to 1 |
+| `bands` | `AnalysisZoneBand[1..128]` | no | The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them |
+
+### `AnalysisZoneBand`
+
+The nodes outside the zone within twice `exclude_mm` of one feature's faces, and the largest von Mises stress among them: what shows whether a stress rises into that feature's zone
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `feature` | `LoadCaseFeature` | yes |  |
+| `nodes` | `integer` | yes |  |
+| `max_von_mises_mpa` | `number` | no | The largest von Mises stress in MPa at those nodes. Absent when the band holds no node |
 
 ## Enums
 
@@ -99,4 +111,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `AnalysisStatus` | `converged`, `not_converged`, `failed` | converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it |
 | `AnalysisCode` | `fea.not_converged`, `fea.mesh_failed`, `fea.solver_failed`, `fea.timeout`, `fea.feature_unknown`, `fea.load_unapplied`, `fea.load_mismatch` | The finding code of a report that isn't converged. `fea.material_missing` and `fea.solver_missing` aren't here: they come before any solve, so no report exists |
-| `StrengthIneligibleReason` | `region_empty`, `region_small`, `peak_at_zone_edge` |  |
+| `StrengthIneligibleReason` | `region_empty`, `region_small`, `peak_at_zone_edge`, `zone_may_govern` |  |

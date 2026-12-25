@@ -96,10 +96,12 @@ SUITE_PATHS = (
     "providers/solver-calculix/tests/fixtures/fea-beam",
     "providers/solver-calculix/tests/fixtures/fea-ear",
     "providers/solver-calculix/tests/fixtures/fea-beam-span",
+    "providers/solver-calculix/tests/fixtures/fea-beam-neck",
     "packages/benchhand-core/tests/kernel/test_build_fea_ccx.py",
     "tests/fixtures/fea-beam",
     "tests/fixtures/fea-ear",
     "tests/fixtures/fea-beam-span",
+    "tests/fixtures/fea-beam-neck",
     "providers/topopt-scikit/host_tests/test_topopt_run.py",
     "providers/topopt-scikit/host_tests/support.py",
     "providers/freecad/tests/freecad_stand_in.py",
@@ -110,8 +112,8 @@ SUITE_PATHS = (
 )
 """The suite the workflow runs: the base cases, the document export and read-back case, that export from an installed
 candidate, the document builder's acceptance from installed wheels on the lamp (M4.18) with its MCP client, the gmsh and CalculiX of the bundle, ``solver/mesh`` with that gmsh and ``solver/solve`` with that ccx on
-the fea-beam, the build job's static analysis of the fea-beam, the fea-ear and the fea-beam-span on them, the topology run on the
-cantilever with that gmsh, and the steps around them."""
+the fea-beam, the build job's static analysis of the fea-beam, the fea-ear, the fea-beam-span and the fea-beam-neck on
+them, the topology run on the cantilever with that gmsh, and the steps around them."""
 REQUIRED_STEPS = ("install", "tests", "mesh", "topopt")
 """The steps a leg has to give, each ``success``: the pinned archive's install, the tests run on it, ``solver/mesh``
 with its gmsh, ``solver/solve`` with its ccx and the build job's static analysis, and the topology run with its gmsh."""
@@ -172,8 +174,9 @@ REQUIRED_CASES = (
             "test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_its_stiffness",
             "test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed",
             "test_the_beam_built_in_at_both_ends_converges_to_the_analytic_mid_span_deflection",
-            "test_the_largest_stress_of_the_beam_built_in_at_both_ends_lies_at_mid_span_away_from_every_held_and_loaded_face",
-            "test_the_strength_of_the_beam_built_in_at_both_ends_is_measured_and_met_with_its_safety_factor_credited",
+            "test_the_beam_built_in_at_both_ends_gets_no_whole_part_strength_credit_since_its_built_in_ends_may_govern",
+            "test_every_zone_of_the_necked_beam_is_shown_not_to_govern_by_its_band_s_stress_below_80_percent_of_the_peak",
+            "test_the_strength_of_the_necked_beam_is_measured_and_meets_its_requirement_with_its_safety_factor_credited",
         )
     ),
     *(

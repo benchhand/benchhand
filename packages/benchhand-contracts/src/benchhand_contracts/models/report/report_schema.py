@@ -8,8 +8,8 @@ from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
 from enum import Enum
 from ..project import part_schema
-from ..solver import analysis_schema
 from ..process import check_result_schema
+from ..solver import analysis_schema
 
 
 class ReportIdentity(ContractModel):
@@ -123,6 +123,26 @@ class ReportFurnishedPart(ContractModel):
     ranges: list[part_schema.PartFurnishedRange]
 
 
+class ReportSweep(ContractModel):
+    """
+    The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The joint's id; absent for the project's one pair
+    """
+    side: ReportSweepSide | None = None
+    """
+    The side of nominal: low toward the range's minimum, high toward its maximum; absent for a fixed joint and for the project's one pair
+    """
+    result: check_result_schema.CheckResult
+
+
 class ReportAnalysisCase(ContractModel):
     """
     One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads "not assessed"
@@ -152,26 +172,6 @@ class ReportAnalysisCase(ContractModel):
     """
     The matched result of fea.stiffness on the case
     """
-
-
-class ReportSweep(ContractModel):
-    """
-    The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    joint: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
-    """
-    The joint's id; absent for the project's one pair
-    """
-    side: ReportSweepSide | None = None
-    """
-    The side of nominal: low toward the range's minimum, high toward its maximum; absent for a fixed joint and for the project's one pair
-    """
-    result: check_result_schema.CheckResult
 
 
 class BuildReport(ContractModel):
