@@ -1,0 +1,10 @@
+title = "Moving hinge plate"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+pin_r = 2.0
+pin_half_length = 15.0
+lug = false

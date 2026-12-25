@@ -1,6 +1,35 @@
 ...@../../classes
 direction: right
 
+"aggregate__provider_protocol__KernelSweepFit": {
+  class: aggregate
+  label: "KernelSweepFit"
+  "provider_protocol__KernelSweepFit": {
+    class: owned
+    label: "KernelSweepFit  «type»"
+    shape: sql_table
+    "id": "KernelLabel" { constraint: "req" }
+    "kind": "KernelSweepFitKind = fit|contact" { constraint: "req" }
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "a_region": "object"
+    "b_region": "object"
+  }
+  "provider_protocol__KernelSweepFit__a_region": {
+    class: owned
+    label: "KernelSweepFit.a_region  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepFit__b_region": {
+    class: owned
+    label: "KernelSweepFit.b_region  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__KernelPartDiagnostics": {
   class: aggregate
   label: "KernelPartDiagnostics"
@@ -89,49 +118,13 @@ direction: right
     "feature": "SolverFeatureId" { constraint: "req" }
   }
 }
-"aggregate__provider_protocol__SolverGroupMap": {
-  class: aggregate
-  label: "SolverGroupMap"
-  "provider_protocol__SolverGroupMap": {
-    class: owned
-    label: "SolverGroupMap  «type»"
-    shape: sql_table
-    "meshSha256": "Sha256" { constraint: "req" }
-    "groups": "SolverGroup[1..128]" { constraint: "req" }
-  }
-  "provider_protocol__SolverGroup": {
-    class: owned
-    label: "SolverGroup  «type»"
-    shape: sql_table
-    "id": "SolverGroupId" { constraint: "req" }
-    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
-    "feature": "SolverFeatureId" { constraint: "req" }
-    "nodes": "SolverMeshId[]" { constraint: "req" }
-    "elements": "SolverMeshId[]" { constraint: "req" }
-  }
-}
-"aggregate__provider_protocol__SolverSolveInput": {
-  class: aggregate
-  label: "SolverSolveInput"
-  "provider_protocol__SolverSolveInput": {
-    class: owned
-    label: "SolverSolveInput  «type»"
-    shape: sql_table
-    "mesh": "AbsPath" { constraint: "req" }
-    "meshSha256": "Sha256" { constraint: "req" }
-    "groupMap": "AbsPath" { constraint: "req" }
-    "material": "SolverElasticMaterial" { constraint: "req" }
-    "held": "SolverGroupId[1..64]" { constraint: "req" }
-    "forces": "SolverSolveForce[1..64]" { constraint: "req" }
-    "excludeMm": "number" { constraint: "req" }
-  }
-  "provider_protocol__SolverSolveForce": {
-    class: owned
-    label: "SolverSolveForce  «type»"
-    shape: sql_table
-    "group": "SolverGroupId" { constraint: "req" }
-    "forceN": "SolverVec3" { constraint: "req" }
-  }
+"provider_protocol__HookParamsBase": {
+  class: owned
+  label: "HookParamsBase  «type»"
+  shape: sql_table
+  "projectRoot": "AbsPath" { constraint: "req" }
+  "outDir": "AbsPath" { constraint: "req" }
+  "input": "object" { constraint: "req" }
 }
 "stub__provider_protocol__KernelInspectInput": {
   class: stub
@@ -143,11 +136,6 @@ direction: right
   label: "PartGeometry"
   link: "./kernelinspectinput.svg"
 }
-"stub__provider_protocol__SolverElasticMaterial": {
-  class: stub
-  label: "SolverElasticMaterial"
-  link: "./solverelasticmaterial.svg"
-}
 
 "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
@@ -156,7 +144,6 @@ direction: right
 "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."plane" -> "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput__plane": "plane [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."densities" -> "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput__densities": "densities [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."a_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__a_region": "a_region [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."b_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__b_region": "b_region [0..1]" { class: composition }
 "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverMeshInput"."groups" -> "aggregate__provider_protocol__SolverMeshInput"."provider_protocol__SolverGroupRequest": "groups [1..128]" { class: composition }
-"aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..128]" { class: composition }
-"aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
-"aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."forces" -> "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveForce": "forces [1..64]" { class: composition }

@@ -29,6 +29,7 @@ union Method {
   "solver/solve",
   "solver/mesh",
   "solver/density",
+  "dynamics/hold",
   "collision/check",
   "collision/sweep",
   "renderer/render",

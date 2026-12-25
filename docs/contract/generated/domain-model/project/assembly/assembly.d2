@@ -13,6 +13,7 @@ direction: right
     "joint": "ProjectJoint by key"
     "kit": "ProjectKitLine by key"
     "operation": "ProjectOperation[]"
+    "motion_case": "ProjectMotionCase[0..64]"
   }
   "project_assembly__ProjectSubassembly": {
     class: owned
@@ -60,6 +61,40 @@ direction: right
     "qty": "integer" { constraint: "req" }
     "note": "string"
   }
+  "project_assembly__ProjectMotionCase": {
+    class: owned
+    label: "ProjectMotionCase  «type»"
+    shape: sql_table
+    "id": "ProjectMotionCaseId" { constraint: "req" }
+    "held": "ProjectEntityId[1..64]" { constraint: "req" }
+    "gravity_m_s2": "ProjectVec3" { constraint: "req" }
+    "duration_s": "number" { constraint: "req" }
+    "payload": "ProjectMotionPayload[0..64]"
+    "joint": "ProjectMotionJoint by key"
+  }
+  "project_assembly__ProjectMotionPayload": {
+    class: owned
+    label: "ProjectMotionPayload  «type»"
+    shape: sql_table
+    "occurrence": "string" { constraint: "req" }
+    "mass_g": "number" { constraint: "req" }
+    "at": "ProjectVec3" { constraint: "req" }
+  }
+  "project_assembly__ProjectMotionJoint": {
+    class: owned
+    label: "ProjectMotionJoint  «type»"
+    shape: sql_table
+    "start": "number"
+    "friction_nm": "ProjectSourcedFigure"
+    "damping": "ProjectSourcedFigure"
+  }
+  "project_assembly__ProjectSourcedFigure": {
+    class: owned
+    label: "ProjectSourcedFigure  «type»"
+    shape: sql_table
+    "value": "number" { constraint: "req" }
+    "source": "nonblank_text" { constraint: "req" }
+  }
 }
 "stub__project_assembly__ProjectOperation": {
   class: stub
@@ -79,3 +114,7 @@ direction: right
 "aggregate__project_assembly"."project_assembly"."joint" -> "aggregate__project_assembly"."project_assembly__ProjectJoint": "joint [0..*]" { class: composition }
 "aggregate__project_assembly"."project_assembly"."kit" -> "aggregate__project_assembly"."project_assembly__ProjectKitLine": "kit [0..*]" { class: composition }
 "aggregate__project_assembly"."project_assembly"."operation" -> "stub__project_assembly__ProjectOperation": "operation [0..*]" { class: composition }
+"aggregate__project_assembly"."project_assembly__ProjectMotionCase"."payload" -> "aggregate__project_assembly"."project_assembly__ProjectMotionPayload": "payload [0..64]" { class: composition }
+"aggregate__project_assembly"."project_assembly__ProjectMotionJoint" -> "aggregate__project_assembly"."project_assembly__ProjectSourcedFigure": "friction_nm, damping [0..1]" { class: composition }
+"aggregate__project_assembly"."project_assembly__ProjectMotionCase"."joint" -> "aggregate__project_assembly"."project_assembly__ProjectMotionJoint": "joint [0..*]" { class: composition }
+"aggregate__project_assembly"."project_assembly"."motion_case" -> "aggregate__project_assembly"."project_assembly__ProjectMotionCase": "motion_case [0..64]" { class: composition }

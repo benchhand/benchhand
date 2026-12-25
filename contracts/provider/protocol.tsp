@@ -23,6 +23,8 @@ import "./protocol/solver/hooks.tsp";
 import "./protocol/solver/mesh.tsp";
 import "./protocol/solver/density.tsp";
 import "./protocol/solver/solve.tsp";
+import "./protocol/dynamics/hooks.tsp";
+import "./protocol/dynamics/hold.tsp";
 import "./protocol/hooks.tsp";
 import "./protocol/cli/run.tsp";
 import "./protocol/messages.tsp";
@@ -45,6 +47,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "2.14.0",
+      note: """
+        `provider/protocol.schema.json` 2.14.0 adds the `dynamics` hook kind and its one method, `dynamics/hold`, with `DynamicsHoldParams` and `DynamicsHoldResult`, and the bodies they carry (design-v8.8 M6.9a; O29 (c); bead `bhn-bn3w.9.24`): `DynamicsHoldInput`, one motion case of the record with every joint of the scene as a `DynamicsJoint` (a `KernelSweepJoint` with its `start`, whether the case holds it, and its `friction_nm` and `damping`; a held joint without `friction_nm` is refused), gravity in m/s^2, `duration_s` and the `payloads`; and `DynamicsHoldOutput`, one `DynamicsDrift` for each held joint, in degrees or mm. A new kind and a new hook are a minor change. Migration note: none, because the kind and the method are new and no shipped provider serves them yet.
+        """,
+    },
     #{
       version: "2.13.0",
       note: """
@@ -209,7 +217,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.13.0")
+@extension("x-version", "2.14.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

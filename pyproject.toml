@@ -181,6 +181,7 @@ exclude = [
   "tests/fixtures/lamp-*/parts/*/model.py",
   # The sweep fixtures' geometry scripts import build123d, which only the kernel's environment holds.
   "tests/fixtures/*-sweep*/parts/*/model.py",
+  "tests/fixtures/hinge-hold/parts/*/model.py",
   "tests/fixtures/fea-*/parts/*/model.py",
   # bracket-sheet's scripts (M4.11) import build123d and cadquery.
   "tests/fixtures/bracket-sheet/parts/*/model.py",
@@ -458,6 +459,19 @@ ignored_imports = [
   "benchhand_core.** -> benchhand_provider.conformance.**",
 ]
 unmatched_ignored_imports_alerting = "none"
+
+# design-v8.8 M6.9a [F]: simulated motion isn't a clearance certificate, so no collision check reads a motion.hold
+# result: the interference and sweep checks, and the kernel stages that build their requests, reach no motion module.
+[[tool.importlinter.contracts]]
+name = "No collision check reads a motion result"
+type = "forbidden"
+source_modules = [
+  "benchhand_core.checks.interference",
+  "benchhand_core.checks.sweep",
+  "benchhand_core.kernel.inspecting",
+  "benchhand_core.kernel.sweep_stage",
+]
+forbidden_modules = ["benchhand_core.checks.motion"]
 
 [[tool.importlinter.contracts]]
 name = "The packages keep their layers"

@@ -1,0 +1,6 @@
+[REQ-001]
+text = "The plate stays open: it drifts at most 1 degree in a second."
+priority = "must"
+quantity = "drift"
+limit = { max = 1, unit = "deg" }
+verified_by = [{ check = "motion.hold", subject = "hold-open/j-001" }]

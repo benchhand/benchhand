@@ -15491,6 +15491,492 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldInput",
+      "valid": [
+        {
+          "case": "hold-open",
+          "joints": [
+            {
+              "joint": "j-001",
+              "type": "revolute",
+              "parent": "fixed",
+              "child": "moving",
+              "axis": [
+                1,
+                0,
+                0
+              ],
+              "origin": [
+                0,
+                0,
+                0
+              ],
+              "nominal": 0,
+              "range": [
+                -45,
+                90
+              ],
+              "start": 90,
+              "held": true,
+              "friction_nm": 0.2,
+              "damping": 0.01
+            }
+          ],
+          "gravity_m_s2": [
+            0,
+            0,
+            -9.81
+          ],
+          "duration_s": 1,
+          "payloads": [
+            {
+              "occurrence": "moving",
+              "mass_g": 50,
+              "at": [
+                0,
+                0,
+                20
+              ]
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/case",
+          "instance": {
+            "joints": [
+              {
+                "joint": "j-001",
+                "type": "revolute",
+                "parent": "fixed",
+                "child": "moving",
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "origin": [
+                  0,
+                  0,
+                  0
+                ],
+                "nominal": 0,
+                "range": [
+                  -45,
+                  90
+                ],
+                "start": 90,
+                "held": true,
+                "friction_nm": 0.2,
+                "damping": 0.01
+              }
+            ],
+            "gravity_m_s2": [
+              0,
+              0,
+              -9.81
+            ],
+            "duration_s": 1,
+            "payloads": [
+              {
+                "occurrence": "moving",
+                "mass_g": 50,
+                "at": [
+                  0,
+                  0,
+                  20
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "case": "hold-open",
+            "joints": [
+              {
+                "joint": "j-001",
+                "type": "revolute",
+                "parent": "fixed",
+                "child": "moving",
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "origin": [
+                  0,
+                  0,
+                  0
+                ],
+                "nominal": 0,
+                "range": [
+                  -45,
+                  90
+                ],
+                "start": 90,
+                "held": true,
+                "friction_nm": 0.2,
+                "damping": 0.01
+              }
+            ],
+            "gravity_m_s2": [
+              0,
+              0,
+              -9.81
+            ],
+            "duration_s": 1,
+            "payloads": [
+              {
+                "occurrence": "moving",
+                "mass_g": 50,
+                "at": [
+                  0,
+                  0,
+                  20
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/case",
+          "instance": {
+            "case": 12345,
+            "joints": [
+              {
+                "joint": "j-001",
+                "type": "revolute",
+                "parent": "fixed",
+                "child": "moving",
+                "axis": [
+                  1,
+                  0,
+                  0
+                ],
+                "origin": [
+                  0,
+                  0,
+                  0
+                ],
+                "nominal": 0,
+                "range": [
+                  -45,
+                  90
+                ],
+                "start": 90,
+                "held": true,
+                "friction_nm": 0.2,
+                "damping": 0.01
+              }
+            ],
+            "gravity_m_s2": [
+              0,
+              0,
+              -9.81
+            ],
+            "duration_s": 1,
+            "payloads": [
+              {
+                "occurrence": "moving",
+                "mass_g": 50,
+                "at": [
+                  0,
+                  0,
+                  20
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsJoint",
+      "valid": [
+        {
+          "joint": "j-001",
+          "type": "revolute",
+          "parent": "fixed",
+          "child": "moving",
+          "axis": [
+            1,
+            0,
+            0
+          ],
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "nominal": 0,
+          "range": [
+            -45,
+            90
+          ],
+          "start": 0,
+          "held": false
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "type": "revolute",
+            "parent": "fixed",
+            "child": "moving",
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              90
+            ],
+            "start": 0,
+            "held": false
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-001",
+            "type": "revolute",
+            "parent": "fixed",
+            "child": "moving",
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              90
+            ],
+            "start": 0,
+            "held": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "type": "revolute",
+            "parent": "fixed",
+            "child": "moving",
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              90
+            ],
+            "start": 0,
+            "held": false
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsPayload",
+      "valid": [
+        {
+          "occurrence": "moving",
+          "mass_g": 50,
+          "at": [
+            0,
+            0,
+            20
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/occurrence",
+          "instance": {
+            "mass_g": 50,
+            "at": [
+              0,
+              0,
+              20
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "occurrence": "moving",
+            "mass_g": 50,
+            "at": [
+              0,
+              0,
+              20
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/occurrence",
+          "instance": {
+            "occurrence": 12345,
+            "mass_g": 50,
+            "at": [
+              0,
+              0,
+              20
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldOutput",
+      "valid": [
+        {
+          "case": "hold-open",
+          "drift": [
+            {
+              "joint": "j-001",
+              "unit": "deg",
+              "value": 0.5
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/case",
+          "instance": {
+            "drift": [
+              {
+                "joint": "j-001",
+                "unit": "deg",
+                "value": 0.5
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "case": "hold-open",
+            "drift": [
+              {
+                "joint": "j-001",
+                "unit": "deg",
+                "value": 0.5
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/case",
+          "instance": {
+            "case": 12345,
+            "drift": [
+              {
+                "joint": "j-001",
+                "unit": "deg",
+                "value": 0.5
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsDrift",
+      "valid": [
+        {
+          "joint": "j-001",
+          "unit": "deg",
+          "value": 0.5
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "unit": "deg",
+            "value": 0.5
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-001",
+            "unit": "deg",
+            "value": 0.5,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "unit": "deg",
+            "value": 0.5
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunInput",
       "valid": [
         {
