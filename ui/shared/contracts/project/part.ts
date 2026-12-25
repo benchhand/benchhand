@@ -265,7 +265,7 @@ export interface PartFile {
 export interface PartDeclaredMass {
   value: Quantity;
   /**
-   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   * Where the mass comes from, at most 256 characters
    */
   source: string;
 }
@@ -777,7 +777,7 @@ export interface PartFurnished1 {
 export interface PartDeclaredMass1 {
   value: Quantity;
   /**
-   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   * Where the mass comes from, at most 256 characters
    */
   source: string;
 }

@@ -67,7 +67,7 @@ A part's declared mass and where it comes from, such as a scale or a slicer's es
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `value` | `quantity` | yes | The mass: a single value, not an interval, above 0. One that isn't sends no motion case |
-| `source` | `nonblank_text` | yes |  |
+| `source` | `nonblank_text` | yes | Where the mass comes from, at most 256 characters |
 
 ### `PartSourcing`
 

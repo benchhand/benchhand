@@ -4,7 +4,7 @@
   "title": "PartFile",
   "description": "Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -585,6 +585,8 @@
           "$ref": "../common/quantity.schema.json#/$defs/quantity"
         },
         "source": {
+          "description": "Where the mass comes from, at most 256 characters",
+          "maxLength": 256,
           "$ref": "../record/common.schema.json#/$defs/nonblank_text"
         }
       },

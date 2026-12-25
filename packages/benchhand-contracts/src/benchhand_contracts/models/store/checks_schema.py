@@ -6,7 +6,31 @@ from __future__ import annotations
 from typing import Annotated, Literal
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
+from ..project import part_schema
 from ..process import check_result_schema
+
+
+class BuildDeclaredMass(ContractModel):
+    """
+    One part the motion cases ran at its declared mass. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    part: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+    declared: part_schema.PartDeclaredMass
+    """
+    The mass and its source, as the version's part.toml declares them
+    """
+    mass_g: Annotated[float, Field(gt=0.0)]
+    """
+    The mass in grams the motion cases sent the part at
+    """
 
 
 class BuildChecks(ContractModel):
@@ -27,4 +51,8 @@ class BuildChecks(ContractModel):
     checks: Annotated[list[check_result_schema.CheckResult], Field(max_length=100000)]
     """
     One result per expected pair, in the expected set's order, at most 100,000
+    """
+    declared_mass: Annotated[list[BuildDeclaredMass] | None, Field(max_length=100000)] = None
+    """
+    Each part the motion cases ran at the mass its part.toml declares, once per build, in part-number order. A judged motion.hold result names the parts it rests on by part number in its report's declared_mass, each listed here (design-v8.8 M6.9c)
     """

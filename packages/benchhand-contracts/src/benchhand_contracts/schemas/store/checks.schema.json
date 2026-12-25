@@ -4,7 +4,7 @@
   "title": "BuildChecks",
   "description": "Provisional: the check results of one build, one per expected pair, matched. The object is closed (design-v8.7 §§2, 3)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -26,6 +26,14 @@
       "maxItems": 100000,
       "items": {
         "$ref": "../process/check-result.schema.json"
+      }
+    },
+    "declared_mass": {
+      "description": "Each part the motion cases ran at the mass its part.toml declares, once per build, in part-number order. A judged motion.hold result names the parts it rests on by part number in its report's declared_mass, each listed here (design-v8.8 M6.9c)",
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/BuildDeclaredMass"
       }
     }
   },
@@ -57,5 +65,44 @@
         }
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "BuildDeclaredMass": {
+      "description": "One part the motion cases ran at its declared mass. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "declared",
+        "mass_g"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "declared": {
+          "description": "The mass and its source, as the version's part.toml declares them",
+          "$ref": "../project/part.schema.json#/$defs/PartDeclaredMass"
+        },
+        "mass_g": {
+          "description": "The mass in grams the motion cases sent the part at",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "examples": [
+        {
+          "part": "LMP-0004",
+          "declared": {
+            "value": {
+              "value": 42.5,
+              "units": "g"
+            },
+            "source": "slicer export, PLA draft profile 17"
+          },
+          "mass_g": 42.5
+        }
+      ]
+    }
+  }
 }

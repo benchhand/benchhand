@@ -25,13 +25,14 @@ import pytest
 from benchhand_contracts import Finding, violations
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
+from benchhand_core.project import job as job_module
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, ProviderFailure
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 
-from kernel.test_build_job import LAMP_PARTS, FakeKernel
+from kernel.test_build_job import CHECKS, LAMP_PARTS, FakeKernel
 
 FIXTURES = CHECKOUT / "tests" / "fixtures"
 LAMP_MOTION = FIXTURES / "lamp-fdm-motion"
@@ -489,11 +490,9 @@ def test_a_moving_fdm_part_that_declares_its_mass_is_run_at_it_and_a_drift_withi
         None,
         {"quantity": "drift", "value": 0.25, "unit": "deg"},
     )
-    # PR #1324 review r1, P0: the pass names the declared evidence it rests on, in checks.json
-    assert held["report"]["declared_mass"] == [
-        {"part": "LMP-0004", "mass": {"value": 42.5, "units": "g"}, "mass_g": 42.5, "source": SOURCE}
-    ]
-    assert f"LMP-0004 at its declared 42.5 g ({SOURCE})" in held["message"]
+    # PR #1324 review r1, P0: the pass names the declared evidence it rests on, which checks.json lists with its source
+    assert held["report"]["declared_mass"] == ["LMP-0004"]
+    assert "the run sent LMP-0004 at its declared 42.5 g" in held["message"]
 
 
 def test_an_fdm_part_s_declared_mass_added_to_the_staged_copy_earns_no_pass_under_the_saved_version(
@@ -594,7 +593,7 @@ def test_a_fail_of_a_part_that_declares_its_mass_stands_with_no_low_end_run(
 
     assert (held["status"], held.get("reason"), held["measured"]["value"]) == ("fail", None, 2.5)
     assert [hook for *_, hook in port.asked] == ["kernel/inspect", "dynamics/hold"]
-    assert [each["part"] for each in held["report"]["declared_mass"]] == ["LMP-0004"]
+    assert held["report"]["declared_mass"] == ["LMP-0004"]
 
 
 @pytest.mark.parametrize(
@@ -611,3 +610,121 @@ def test_a_declared_mass_that_is_no_single_mass_above_0_sends_no_case(tmp_path: 
     assert port.asked == []
     assert (held["status"], held["reason"]) == ("unknown", "motion.not_run")
     assert "LMP-0004 declares a mass" in held["message"]
+
+
+# --- each declared mass once per build (bead bhn-vxfcy) ---------------------------------------------------------
+
+CASE = 'id = "head-reach"\n'
+VERIFIED = 'verified_by = [{ check = "motion.hold", subject = "head-reach/j-003" }]'
+CASES = 64
+"""The most motion cases one assembly holds (``project/assembly``'s ``motion_case``, at most 64)."""
+LONG_SOURCE = "slicer export of the PLA draft profile 17 at 0.2 mm layers, 3 walls and gyroid infill; " * 2
+assert len(LONG_SOURCE) <= 256, "the contract bounds a declared mass source at 256 characters"
+
+
+@pytest.fixture(scope="module")
+def weighed_cases(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """The head declared at 42.5 g with a long source, and ``head-reach`` run as 64 cases, the most an assembly holds,
+    each judged by REQ-008."""
+    project = world(tmp_path_factory.mktemp("cases"), source=LAMP_MOTION)
+    part = project.folder / "parts" / "LMP-0004" / "part.toml"
+    text = part.read_text()
+    declared = f'{{ value = {{ value = 42.5, units = "g" }}, source = "{LONG_SOURCE}" }}'
+    part.write_text(text.replace(HEAD_MODEL, f"{HEAD_MODEL}mass = {declared}\n"))
+    assembly = project.folder / "assembly.toml"
+    text = assembly.read_text()
+    case = text[text.index("[[motion_case]]") :]
+    assert case.count(CASE) == 1
+    more = "".join("\n" + case.replace(CASE, f'id = "reach-{n:02}"\n') for n in range(2, CASES + 1))
+    assembly.write_text(text + more)
+    requirements = project.folder / "requirements.toml"
+    text = requirements.read_text()
+    assert text.count(VERIFIED) == 1
+    subjects = ", ".join(
+        f'{{ check = "motion.hold", subject = "{name}/j-003" }}'
+        for name in ["head-reach", *(f"reach-{n:02}" for n in range(2, CASES + 1))]
+    )
+    requirements.write_text(text.replace(VERIFIED, f"verified_by = [{subjects}]"))
+    return project, saved(project.save("a weighed head at 64 reaches")).version
+
+
+def test_checks_json_lists_a_declared_mass_once_however_many_cases_rest_on_it(
+    weighed_cases: tuple[World, str],
+) -> None:
+    """Each of the 64 judged results names the head by part number, and checks.json holds its mass and its source
+    once, so a large scene's cases can't push checks.json past the 64 MiB its evidence reader reads."""
+    done = _build(*weighed_cases, Port())
+
+    data = (done.job.folder / "checks.json").read_bytes()
+    document = json.loads(data)
+    assert violations(CHECKS, document) == []
+    held = [each for each in document["checks"] if each["check"] == "motion.hold"]
+    assert [(each["status"], each["report"]["declared_mass"]) for each in held] == [
+        ("pass", ["LMP-0004"])
+    ] * CASES
+    assert document["declared_mass"] == [
+        {
+            "part": "LMP-0004",
+            "declared": {"value": {"value": 42.5, "units": "g"}, "source": LONG_SOURCE},
+            "mass_g": 42.5,
+        }
+    ]
+    assert data.count(LONG_SOURCE.encode()) == 1
+
+
+def heavy(stage: dict[str, Any]) -> HookOutcome:
+    """49.0 g per part asked, at its own centre, with :data:`INERTIA` about it."""
+    parts = every_mass(stage).result["output"]["values"]["parts"]  # type: ignore[index]
+    return mass_reply([{**row, "mass_g": 49.0} for row in parts])
+
+
+def test_the_declared_mass_the_table_records_is_the_mass_the_request_sent(tmp_path: Path) -> None:
+    """PR #1367 review r1, P0: the kernel's 49.0 g scaled by 1.0 / 49.0 is 0.9999999999999999, so a body built as
+    mass times ratio sent another float than the 1.0 g checks.json recorded as sent. The body's mass is the
+    declared one itself, and the table's row and the request carry the very same number."""
+    port = Port(mass=heavy)
+    declared = '{ value = { value = 1.0, units = "g" }, source = "weighed" }'
+
+    done = _build(*_declaring(tmp_path, declared), port)
+
+    document = json.loads((done.job.folder / "checks.json").read_bytes())
+    assert violations(CHECKS, document) == []
+    ((row),) = document["declared_mass"]
+    sent = _head(port.asked[1][2])
+    assert [each["status"] for each in document["checks"] if each["check"] == "motion.hold"] == ["pass"]
+    assert (row["part"], row["mass_g"], sent["mass_g"]) == ("LMP-0004", 1.0, 1.0)
+    assert sent["inertia_g_mm2"] == pytest.approx([each / 49.0 for each in INERTIA])
+
+
+def test_a_checks_json_past_the_bound_its_evidence_reader_reads_is_never_published_or_receipted(
+    weighed_cases: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1367 review r1, P2: nothing but the byte count bounds a declared mass source, repeated across parts, and
+    the 64 results that name it. A document one byte past the bound fails the build with
+    ``build.checks_too_large``, with no ``checks.json`` and no receipt, and nothing of it is cut; at the bound, it
+    is published."""
+    size = len((_build(*weighed_cases, Port()).job.folder / "checks.json").read_bytes())
+    monkeypatch.setattr(job_module, "RECEIPT_MAX_BYTES", size)
+    project, version = weighed_cases
+
+    fits = _build(project, version, Port())
+    assert len((fits.job.folder / "checks.json").read_bytes()) == size
+    assert (fits.job.folder / "receipt.json").exists()
+
+    monkeypatch.setattr(job_module, "RECEIPT_MAX_BYTES", size - 1)
+    done = build_version(project.open(), FakeKernel(), BuildCall(version, new_ulid(), dynamics=Port()))
+
+    codes = [each.code for each in (done.errors if isinstance(done, BuildDone) else [done])]
+    assert "build.checks_too_large" in codes
+    folder = done.job.folder if isinstance(done, BuildDone) else None
+    if folder is not None:
+        assert not (folder / "checks.json").exists()
+        assert not (folder / "receipt.json").exists()
+
+
+def test_a_document_past_the_bound_is_refused_whole() -> None:
+    bound = job_module.RECEIPT_MAX_BYTES
+    assert job_module.checks_too_large("checks.json", bytes(bound)) is None
+    refused = job_module.checks_too_large("checks.json", bytes(bound + 1))
+    assert refused is not None
+    assert (refused.code, refused.path) == ("build.checks_too_large", "checks.json")
