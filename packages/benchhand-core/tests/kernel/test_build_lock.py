@@ -200,6 +200,19 @@ def _receipt_rows(done: BuildDone) -> list[dict[str, Any]]:
     return _json(done.job.folder / "receipt.json")["parts"]
 
 
+def _swept(done: BuildDone) -> dict[str, tuple[str, str | None]]:
+    """The status and reason of each side of the lamp's revolute joint, ``checks.json``'s ``joint_sweep``."""
+    checks = _json(done.job.folder / "checks.json")["checks"]
+    found = {each["subject"]: each for each in checks if each["check"] == "joint_sweep"}
+    return {side: (found[side]["status"], found[side].get("reason")) for side in ("j-003/low", "j-003/high")}
+
+
+def _refused_sweep() -> Launching:
+    """A kernel whose sweep is refused before any process ran, as with no runnable provider: it dispatches none."""
+    refused = error("provider.unselected", "kernel-build123d", "kernel-build123d isn't runnable")
+    return Launching(swept=lambda _request: KernelSweep("kernel-build123d", finding=refused), unswept=True)
+
+
 def test_a_build_publishes_the_lock_of_each_environment_it_ran_in_and_outputs_present_passes(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
@@ -315,9 +328,10 @@ def test_a_kernel_launched_in_another_environment_than_its_reused_parts_are_boun
 def test_a_provider_of_reused_parts_alone_is_locked_from_the_answer_its_key_was_computed_from(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
-    """A build of one part that reuses it dispatches nothing: its kernel's section is the environment the reuse key
-    was computed from before any stage was sent, as the accessor gave it, its pinned wheel alone when it gave no
-    resolved set, and a later answer of the accessor changes nothing."""
+    """A build of one part that reuses it dispatches nothing: its kernel's section, and that of the print exporter
+    its reused print files came from, are the environments their keys were computed from before any stage was
+    sent, as the accessor gave them, their pinned wheel alone when it gave no resolved set, and a later answer of
+    the accessor changes nothing."""
     project, version, _ = lamp
     _build(project, version, parts=["LMP-0001"])
     kernel = Launching()
@@ -326,9 +340,10 @@ def test_a_provider_of_reused_parts_alone_is_locked_from_the_answer_its_key_was_
 
     assert kernel.dispatched == []
     assert [row["source"] for row in _receipt_rows(second)] == ["reused"]
-    assert (second.job.folder / LOCK).read_text() == (
-        f"{HEADER}\n# provider: kernel-cadquery\n# environment-key: {CADQUERY}\n# interpreter: 3.12.7\n"
-        f"# platform: {LINUX[1]}\nbenchhand-kernel==0.3.0 \\\n    --hash=sha256:{'1' * 64}\n"
+    assert (second.job.folder / LOCK).read_text() == HEADER + "".join(
+        f"\n# provider: {name}\n# environment-key: {key}\n# interpreter: 3.12.7\n# platform: {LINUX[1]}\n"
+        f"benchhand-kernel==0.3.0 \\\n    --hash=sha256:{'1' * 64}\n"
+        for name, key in (("kernel-build123d", BUILD123D), ("kernel-cadquery", CADQUERY))
     )
 
 
@@ -385,17 +400,68 @@ def test_a_sweep_that_passed_its_deadline_still_ran_and_without_its_environment_
 def test_a_sweep_provider_that_never_started_isn_t_recorded_and_the_lock_holds_the_rest(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
-    """A sweep refused before any process ran, as with no runnable provider, dispatched nothing: the lock holds the
-    environments that ran, kernel-build123d's for the print files it exported (M3.20) and kernel-cadquery's, and
-    the sweep's sides read ``sweep.not_run``."""
+    """A sweep refused before any process ran, as with no runnable provider, dispatched nothing: with no process
+    plugin, so no print file is exported, the lock holds kernel-cadquery's environment alone, and the sweep's sides
+    read ``sweep.not_run``."""
     project, version, _ = lamp
-    refused = error("provider.unselected", "kernel-build123d", "kernel-build123d isn't runnable")
-    kernel = Launching(swept=lambda _request: KernelSweep("kernel-build123d", finding=refused), unswept=True)
+    kernel = _refused_sweep()
 
-    done = _build(project, version, kernel=kernel)
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), None), Accessor())
 
-    assert (done.job.folder / LOCK).read_text() == EXPECTED
-    assert _present(done)["status"] == "pass"
+    assert isinstance(done, BuildDone), done
+    assert kernel.dispatched == ["kernel-cadquery"]
+    assert (done.job.folder / LOCK).read_text() == HEADER + _section("kernel-cadquery", CADQUERY)
+    assert LOCK not in _present(done)["report"]["missing"]  # print/hints.json is, with no plugin to write it
+    assert _swept(done) == dict.fromkeys(("j-003/low", "j-003/high"), ("unknown", "sweep.not_run"))
+
+
+def _printed_rows(done: BuildDone) -> set[tuple[str, str]]:
+    """The source and the print exporter's key of each receipt row whose key document holds an exporter."""
+    return {
+        (row["source"], row["key_document"]["exporter"]["key"])
+        for row in _receipt_rows(done)
+        if "exporter" in row.get("key_document", {})
+    }
+
+
+def test_reused_print_files_bind_their_exporter_s_key_and_a_sweep_launched_under_another_has_no_lock(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1358 review (P0): the cache is primed with print files exported by kernel-build123d under key A. The
+    second build reuses them, exports nothing, and runs the sweep on kernel-build123d launched under B: a lock
+    naming B would credit A's print files to B. The reused rows still name A, and the lock is withheld with
+    ``build.environment_unlocked`` naming both keys."""
+    project, version, _ = lamp
+    _build(project, version)
+    moved = Launching(environments={**LAUNCHED, "kernel-build123d": launched("d" * 64)})
+
+    second = _build(project, version, kernel=moved)
+
+    assert [hook for *_, hook in moved.requests if hook == "kernel/export"] == []
+    assert "kernel-build123d" in moved.dispatched
+    assert _printed_rows(second) == {("reused", BUILD123D)}
+    message = _withheld(second)
+    assert f"kernel-build123d: its reused results are bound to the environment key {BUILD123D}" in message
+    assert "d" * 64 in message
+
+
+def test_reused_print_files_with_no_launch_of_their_exporter_lock_the_key_they_are_bound_to(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1358 review (P0): the second build reuses print files exported under key A, exports nothing, and its
+    sweep is refused before any process ran, so kernel-build123d is never launched. The lock still names A, from
+    the answer the exporter's key was computed from, never leaving out the provider that made the files."""
+    project, version, _ = lamp
+    _build(project, version)
+    kernel = _refused_sweep()
+
+    second = _build(project, version, kernel=kernel)
+
+    assert "kernel-build123d" not in kernel.dispatched
+    assert _printed_rows(second) == {("reused", BUILD123D)}
+    text = (second.job.folder / LOCK).read_text()
+    assert f"# provider: kernel-build123d\n# environment-key: {BUILD123D}\n" in text
+    assert _present(second)["status"] == "pass"
 
 
 def test_a_provider_launched_in_no_environment_the_host_built_leaves_the_lock_unpublished_and_says_which(

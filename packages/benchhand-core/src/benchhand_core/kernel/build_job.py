@@ -454,7 +454,8 @@ class _Rows:
     level, and the FreeCAD document's."""
     reused_keys: dict[str, set[str]] = field(default_factory=dict)
     """The runtime keys bound to each provider's reused results, by provider: each reused part's
-    ``key_document.runtime_key``, and the solver's of a reused part's solves."""
+    ``key_document.runtime_key``, its print exporter's ``key_document.exporter`` key, and the solver's of a reused
+    part's solves."""
     solver_answer: Preflight | None = None
     """The preflight accessor's answer for the solver, which its runtime key was computed from before any part ran."""
     lock: tuple[str, int] | None = None
@@ -649,8 +650,8 @@ def _keyed_plugins(
     built.reuse = replace(built.reuse, plugins=plugins, planned=plan)
     if not any(plugin.id == PRINT_PROCESS for plugin in plugins.values()):
         return []
-    exporter, unkeyed = print_exporter(built.reuse, keys)
-    built.reuse = replace(built.reuse, exporter=exporter)
+    exporter, answer, unkeyed = print_exporter(built.reuse, keys)
+    built.reuse = replace(built.reuse, exporter=exporter, exporter_answer=answer)
     return [] if unkeyed is None else [unkeyed]
 
 
@@ -1021,22 +1022,24 @@ def _reused(
     not; one whose staged ``part.toml`` selects another model than its request sends is built with no key, as
     pinned. One whose key doesn't hold the pinned inputs (:func:`_unpinned_key`) is built with no key, neither looked
     up nor stored, but its key document is kept, so its staged source is still checked again once it is built, as is
-    that of a part a provider besides its kernel serves with no key
-    (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`)."""
+    that of a part a provider serves with no key, its kernel included
+    (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`): the header and source checks never depend on cache
+    eligibility."""
     documents: dict[str, _Staged] = {}
     if built.reuse is None:
         return documents
     for request in stage.parts:
+        refused = header_refusal(request, built.reuse.environments.get(name))
+        if refused is not None:
+            built.fail(request.pn, refused.code, refused.message)
+            continue
         found = _staged_document(request, built)
         if found is None:
             continue
         document, keyed = found
         if keyed:
             _cross(f"staged({request.pn})")
-        refused = header_refusal(request, built.reuse.environments.get(name))
-        if refused is not None:
-            built.fail(request.pn, refused.code, refused.message)
-        elif not keyed or not _reuse_one((name, out_dir), request, document, built):
+        if not keyed or not _reuse_one((name, out_dir), request, document, built):
             documents[request.pn] = _Staged(request, document, keyed=keyed)
     return documents
 
@@ -1121,6 +1124,8 @@ def _record_reused(
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256, "reused")
     built.kernels.add(name)
     built.reused_keys.setdefault(provider_of(name), set()).add(document.runtime_key)
+    if document.exporter is not None:  # its print files are bound to the environment that exported them
+        built.reused_keys.setdefault(document.exporter.provider, set()).add(document.exporter.key)
     _analysis_inputs(pn, reused.files, built)
     measured = built.steps[pn][0]
     printed = set(plugin_roles(document))
@@ -1845,7 +1850,8 @@ def _used(built: _Rows) -> frozenset[str]:
 def _lock_sources(built: _Rows) -> LockSources | None:
     """What ``env/lock.txt`` is made from (:class:`~benchhand_core.kernel.build_lock.LockSources`): the kernel's
     launch record, the providers the build used, and each provider's reused results with the environment their key
-    was computed from before any stage was sent; None when the kernel keeps no launch record."""
+    was computed from before any stage was sent, the print exporter's preflight answer among them; None when the
+    kernel keeps no launch record."""
     if built.launches is None:
         return None
     bound = {}
@@ -1853,6 +1859,8 @@ def _lock_sources(built: _Rows) -> LockSources | None:
         bound = {
             provider_of(kernel): environment_of(each) for kernel, each in built.reuse.environments.items()
         }
+        if built.reuse.exporter_answer is not None:
+            bound.setdefault(provider_of(PRINT_KERNEL), environment_of(built.reuse.exporter_answer))
     if built.solver_answer is not None:
         bound[SOLVER] = environment_of(built.solver_answer)
     reused = {name: frozenset(keys) for name, keys in built.reused_keys.items()}

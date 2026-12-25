@@ -23,7 +23,8 @@ Where each environment comes from (:class:`LockSources`):
   and the resolved set the builder installed, after any replacement of a lock's placeholder pins. A dispatched
   request counts whatever its reply, a timeout or a failure included; one that never started a process doesn't.
 - **A provider of a reused result** has the key bound to that result, its receipt row's
-  ``key_document.runtime_key``, with the environment that key was computed from before any stage was sent. A
+  ``key_document.runtime_key``, or for its print files their exporter's ``key_document.exporter`` key, with the
+  environment that key was computed from before any stage was sent. A
   provider both dispatched and reused must have been launched in the environment of that key.
 - **A provider whose results the build credited** must be one of those two.
 

@@ -204,6 +204,9 @@ class PartReuse:
     exporter: Runtime | None = None
     """The runtime of the provider that exports the build's FDM parts' print files (:func:`print_exporter`), or None
     when the build serves none: an FDM part with print roles then has no key."""
+    exporter_answer: Preflight | None = None
+    """The accessor's answer ``exporter`` was computed from, the environment a reused part's print files are bound
+    to; None when the build serves no FDM part or the accessor refused."""
 
     def document(
         self, source: Path, request: KernelPartRequest
@@ -300,13 +303,15 @@ def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:
         return None
 
 
-def print_exporter(reuse: PartReuse, keys: EnvironmentKeys | None) -> tuple[Runtime, Finding | None]:
-    """The runtime of the provider that exports every FDM part's print files, :data:`PRINT_KERNEL`'s, and the
-    ``kernel.reuse_unkeyed`` of it when it has no key and the build hasn't reported that already. Its key is the
-    preflight's: the answer the build already holds for that provider as a kernel, else one asked now; the build
-    stores a part's print files under it only once the host reports the export ran in that environment. An answer
-    with a placeholder pin gives no key: the host launches the
-    provider in another environment, with the pin replaced, than the one that answer resolved."""
+def print_exporter(
+    reuse: PartReuse, keys: EnvironmentKeys | None
+) -> tuple[Runtime, Preflight | None, Finding | None]:
+    """The runtime of the provider that exports every FDM part's print files, :data:`PRINT_KERNEL`'s, the answer it
+    was computed from, and the ``kernel.reuse_unkeyed`` of it when it has no key and the build hasn't reported that
+    already. Its key is the preflight's: the answer the build already holds for that provider as a kernel, else one
+    asked now; the build stores a part's print files under it only once the host reports the export ran in that
+    environment. An answer with a placeholder pin gives no key: the host launches the provider in another
+    environment, with the pin replaced, than the one that answer resolved."""
     name = provider_of(PRINT_KERNEL)
     answer = reuse.environments.get(PRINT_KERNEL)
     if answer is None:
@@ -314,7 +319,7 @@ def print_exporter(reuse: PartReuse, keys: EnvironmentKeys | None) -> tuple[Runt
     found = runtime_of(name, CODE_DISTRIBUTION, answer)  # a placeholder pin gives no key (keys.runtime_of)
     known = reuse.runtimes.get(PRINT_KERNEL)
     reported = known is not None and not eligible(known)
-    return found, None if reported else reuse_unkeyed(found)
+    return found, answer, None if reported else reuse_unkeyed(found)
 
 
 def _core_version() -> str | None:

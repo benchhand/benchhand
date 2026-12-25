@@ -52,9 +52,12 @@ the request's model, as an edit of the staged source between the two reads leave
 hold another's geometry.
 
 The key never reads the version name, a commit, the tag message, the job directory, a time, another part's files,
-the assembly, ``flow.toml`` or ``spec.md``. A part whose runtime has no key, whose ``part.toml``, ``materials.toml`` or
-machine snapshot doesn't validate, or whose staged folder holds a link, has no key document: it is never reused
-(fail closed). The machine snapshot is opened with no link followed and without blocking, and refused unless it is a
+the assembly, ``flow.toml`` or ``spec.md``. A part whose ``part.toml``, ``materials.toml`` or machine snapshot doesn't
+validate, or whose staged folder holds a link, has no key document: it is never reused (fail closed). A part whose
+kernel's runtime has no key, as one from an answer with a placeholder pin, still has its staged source read: its
+document, with :data:`UNKEYED_RUNTIME` for that key, keys nothing (:class:`ProviderUnkeyed`), and its build is
+checked against it again, since source checks never depend on cache eligibility. The machine snapshot is opened
+with no link followed and without blocking, and refused unless it is a
 regular file of at most 1 MiB. :func:`part_key` is the sha256 of the RFC 8785 bytes of the document's typed form (:func:`typed`),
 so every distinction a model sees between two numbers, ``-0.0`` against ``0.0`` and ``3`` against ``3.0``, changes
 the key; a number that isn't finite gives the part no key."""
@@ -92,6 +95,7 @@ __all__ = [
     "MANUFACTURE_ROLE",
     "PRINT_PROCESS",
     "SHEET_PROCESS",
+    "UNKEYED_RUNTIME",
     "KeyInputs",
     "ModelUnselected",
     "ProviderUnkeyed",
@@ -105,6 +109,9 @@ __all__ = [
 ]
 
 KEY_SCHEMA: Final = "benchhand.part-key/1"
+UNKEYED_RUNTIME: Final = "0" * 64
+"""The ``runtime_key`` of the key document of a part whose kernel has no key: a document that holds it keys nothing
+(:class:`ProviderUnkeyed`), is never looked up, stored or written to a receipt, and only names the staged source."""
 PARTS_DIR: Final = "parts"
 LIB_DIR: Final = "lib"
 MATERIALS_FILE: Final = "materials.toml"
@@ -171,8 +178,9 @@ class ModelUnselected:
 
 @dataclass(frozen=True)
 class ProviderUnkeyed:
-    """The part has no key because a provider that serves it besides its kernel, its solver, its sheet provider or
-    its print exporter, has none. ``document`` is its key document without that provider's key: it keys nothing,
+    """The part has no key because a provider that serves it, its kernel, its solver, its sheet provider or its
+    print exporter, has none. ``document`` is its key document without that provider's key, :data:`UNKEYED_RUNTIME`
+    for a kernel's: it keys nothing,
     is never looked up or stored, and names the staged source the part's build is checked against again."""
 
     document: PartKeyDocument
@@ -192,12 +200,14 @@ def selected_key_document(
 ) -> PartKeyDocument | ModelUnselected | ProviderUnkeyed | None:
     """The key document of the part ``request`` builds, read from the job's staged ``source``; :class:`ModelUnselected`
     when the staged ``part.toml`` it reads selects another model than the request's, :class:`ProviderUnkeyed` when a
-    provider that serves it besides its kernel has no key, and None when the part has no key otherwise. ``digests``, when given, keeps the sha256 of each staged file hashed, by its path, so one pass
+    provider that serves it, its kernel or another, has no key, and None when the part has no key otherwise. A kernel
+    with no key gives :data:`UNKEYED_RUNTIME` as the document's ``runtime_key``: the document keys nothing, but
+    names the staged source the part's build is checked against. ``digests``, when given, keeps the sha256 of each
+    staged file hashed, by its path, so one pass
     over several parts of one source hashes a shared ``lib/`` file once. ``ValueError`` when ``given.plugin`` isn't
     the part's process, or when the roles ``given.planned`` gives the part's plugin aren't the ones that plugin
     plans for the part: the caller's bug."""
-    if not eligible(given.runtime) or given.runtime.key is None:
-        return None
+    runtime_key = given.runtime.key if eligible(given.runtime) else None
     loaded = load_part(source, request.pn)
     if loaded.model is None:
         return None
@@ -219,7 +229,7 @@ def selected_key_document(
             "part": consumed_part(part),
             "inputs": _bound_inputs(source, request),
             "outputs": _roles(request, planned),
-            "runtime_key": given.runtime.key,
+            "runtime_key": UNKEYED_RUNTIME if runtime_key is None else runtime_key,
             "processes": {} if plugin is None else {plugin.id: plugin.version},
             "benchhand_version": given.benchhand_version,
             **_present("material", _material(source, part, plugin)),
@@ -230,7 +240,7 @@ def selected_key_document(
         part_key(document)
     except (_NoKey, ValidationError, OSError, ValueError):
         return None
-    return document if complete else ProviderUnkeyed(document)
+    return document if complete and runtime_key is not None else ProviderUnkeyed(document)
 
 
 def part_key(document: PartKeyDocument) -> str:
