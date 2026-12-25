@@ -18,3 +18,8 @@ path = "packages/benchhand-core/tests/env/test_setup_provenance.py"
 disposition = "port"
 bead = "M5.7d"
 reason = "env.setup's provenance stamp names the managed-file bytes its plan compared (bhn-5cxao); kept with env/ (§13) and ported with the doctor and setup cases"
+
+[[module]]
+path = "packages/benchhand-core/tests/env/test_warm.py"
+disposition = "keep"
+reason = "new v8 test module: env.warm through the shipped chain over the provider host's warm-up, its inputs, its stamp and its reuse of a running warm-up (spec 009 FR-024, FR-058)"

@@ -111,7 +111,7 @@ from benchhand_core.providers.environments.key import (
     pinned_files,
 )
 from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE, provider_files_variables
-from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
+from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer, WarmStart
 from benchhand_core.providers.inputs import (
     MAX_INPUT_BYTES,
     InputFile,
@@ -223,6 +223,7 @@ class ProviderHost:
         self._loaded = loaded
         self._project_root = project_root
         self._warmer = warmer
+        self._warm_inputs: OpenedInputs | None = None
         self._builtin_root = builtin_root
         self._roots = roots
         limits = resolve_limits(loaded.layers)
@@ -249,6 +250,69 @@ class ProviderHost:
         """Every discovered provider, each unauthorized location and the findings. Starts no provider process,
         and installs, downloads and builds nothing (FR-045, SC-009)."""
         return inspect_discovery(self.discover(), self._state_of)
+
+    def warm(self, inputs: OpenedInputs) -> WarmStart:
+        """Start the warm-up of the runnable providers' environments, or reuse the one that runs, and return at
+        once: ``WarmStart`` says whether it reused one, which providers the warm-up covers, and carries the event
+        set when it ends (spec 010, FR-036). ``inputs`` are the bytes the call opened (``open_inputs`` over the
+        runnable providers), which hold each ``uv`` provider's lock as the warm-up builds from it: the warm-up it starts
+        keeps them to its end, and a call that reuses a warm-up leaves them as they are. A host with no
+        builder and no warmer builds nothing, so it raises ``ProviderFailure``. After the close nothing starts: the
+        event is already set and no provider is covered."""
+        with self._lock:
+            if self._closed:
+                ended = threading.Event()
+                ended.set()
+                return WarmStart(False, ended)
+            if self._warmer is None:
+                if self._builder is None:
+                    raise host_failure(
+                        PROVIDER_ENVIRONMENT_FAILED,
+                        "this host has no environment builder, so no environment is warmed",
+                    )
+                self._warmer = EnvironmentWarmer(self._builder, self._warm_request, self._prepared_request)
+            warmer = self._warmer
+
+        def bind() -> None:
+            self._warm_inputs = inputs  # the warmer calls it under its lock, for an accepted start only
+
+        return warmer.start(self.discover(), bind)
+
+    def wait_warm(self, timeout: float) -> bool:
+        """True once no warm-up runs, waiting at most ``timeout`` seconds for the one that does."""
+        with self._lock:
+            warmer = self._warmer
+        return True if warmer is None else warmer.wait(timeout)
+
+    def _warm_request(self, provider: DiscoveredProvider) -> BuildRequest | None:
+        """What the warm-up builds ``provider``'s environment from: a ``uv`` provider's, from the lock the warming
+        call opened, or None for a kind the warm-up doesn't build here. Raises the lock's ``ProviderFailure``."""
+        inputs = self._warm_inputs
+        if inputs is None or provider.manifest.environment.kind != "uv":
+            return None
+        lock = _lock_text(provider, inputs)
+        if isinstance(lock, ProviderFailure):
+            raise lock
+        return _uv_request(provider, lock)
+
+    def _prepared_request(
+        self, provider: DiscoveredProvider, request: BuildRequest, cancel: threading.Event
+    ) -> BuildRequest:
+        """``request`` with the lock a normal launch builds from (``_workspace_locked``): a checkout's or a release's
+        wheels in place of the placeholder pins of a built-in provider, so the warm-up resolves the launch's own key.
+        It runs on the warm-up's worker, under the job's ``cancel`` and the builder's time limits, with the lock text
+        the warming call opened."""
+        builder = self._builder
+        if builder is None:
+            return request
+        try:
+            return _uv_request(provider, _workspace_locked(provider, builder, request.lock, cancel))
+        except OSError as error:
+            raise host_failure(
+                PROVIDER_ENVIRONMENT_FAILED,
+                f"the environment of the manifest {provider.name} can't be built, so it isn't started: "
+                f"{error.strerror or error}",
+            ) from error
 
     def _state_of(self, name: str) -> EnvironmentState:
         if self._warmer is None:
@@ -696,7 +760,7 @@ def _uv_environment(
     if isinstance(lock, ProviderFailure):
         return lock
     try:
-        request = _uv_request(provider, _workspace_locked(provider, builder, lock, preparation))
+        request = _uv_request(provider, _workspace_locked(provider, builder, lock, preparation.closing))
         return builder.build(request, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure
@@ -709,7 +773,7 @@ def _uv_environment(
 
 
 def _workspace_locked(
-    provider: DiscoveredProvider, builder: EnvironmentBuilder, lock: str | None, preparation: _Preparation
+    provider: DiscoveredProvider, builder: EnvironmentBuilder, lock: str | None, cancel: threading.Event
 ) -> str | None:
     """The lock text a ``uv`` provider is built from. From a source checkout, a built-in provider that
     ``CHECKOUT_PROVIDERS`` names, at the manifest that entry names in the checkout, has its unpublished pins of the
@@ -719,7 +783,7 @@ def _workspace_locked(
     distribution ships, has its placeholder pins of the entry's distributions given the sha256 of the release's own
     wheels in the wheelhouse, checked against its ``SHA256SUMS`` (``uv_lock_with_wheelhouse_wheels``). Every other
     lock reaches the builder as it is: a listed or installed provider's pins are its own, whatever they name, and no
-    checkout wheel takes their place. The provider's close cancels the build."""
+    checkout wheel takes their place. The provider's close cancels the build, and the warm-up's job's ``cancel`` cancels its own."""
     from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
         CHECKOUT_PROVIDERS,
         source_checkout,
@@ -742,7 +806,7 @@ def _workspace_locked(
         lock,
         pinned.sha256,
         members=entry.members,
-        cancel=preparation.closing,
+        cancel=cancel,
         checkout=checkout,
     )
 
