@@ -27,6 +27,9 @@ gitleaks = "8.30.1"
 actionlint = "1.7.12"
 zizmor = "1.33.1"
 pinact = "5.0.2"
+# Structural lint rules (sgconfig.yml, rules/): the test-path guard that `task lint-ast` runs in the hooks and CI.
+# renovate: datasource=github-releases depName=ast-grep/ast-grep
+ast-grep = "0.51.4"
 # Known vulnerabilities in uv.lock and both pnpm lockfiles.
 osv-scanner = "2.8.0"
 # The Vale styles the CI prose gate (uvx slopvac) compiles; without Vale slopvac reports an incomplete check.

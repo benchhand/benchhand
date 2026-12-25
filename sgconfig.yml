@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# ast-grep: the structural lint rules of rules/. `task lint-ast` runs them in the hooks and in CI's lint job.
+ruleDirs:
+  - rules

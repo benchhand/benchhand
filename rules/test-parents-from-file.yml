@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# A test reaches the checkout through `repo_support.CHECKOUT`, `PACKAGES` or `TESTS`, never by counting `parents[N]` up
+# from its own file. mutmut runs the core's suite from a copy, `packages/benchhand-core/mutants/tests`, one level
+# deeper, so `Path(__file__).resolve().parents[4]` lands one folder too high there, and the nightly report ended with
+# verdict `error` before any mutant ran (bhn-qq06h). N of 1 is the tests folder of a flat layout and stays allowed.
+# The generator scripts `make_*.py` run by hand from a shell, not under pytest, so they are out of scope.
+id: test-parents-from-file
+language: python
+severity: error
+message: Reach the checkout through repo_support (CHECKOUT, PACKAGES, TESTS), not parents[N] of __file__ with N of 2 or more.
+note: mutmut runs the suite from mutants/tests, one folder deeper, so a count of parents from the test file is off by one there.
+files:
+  - packages/*/tests/**
+  - providers/*/tests/**
+  - providers/*/host_tests/**
+ignores:
+  - "**/make_*.py"
+rule:
+  kind: subscript
+  all:
+    - has:
+        field: subscript
+        kind: integer
+        regex: ^([2-9]|[1-9][0-9]+)$
+    - has:
+        field: value
+        kind: attribute
+        all:
+          - has:
+              field: attribute
+              regex: ^parents$
+          - has:
+              field: object
+              pattern: __file__
+              stopBy: end

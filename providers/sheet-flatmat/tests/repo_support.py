@@ -6,13 +6,15 @@
 
 mutmut runs the suite from a copy, packages/benchhand-core/mutants/tests, one level deeper than the tests'
 own folder, so a test that counts `parents[N]` up to the checkout root reads the wrong folder there. Every test that
-reads a workspace fixture, the reference or another package takes its path from here, and
-tests/test_checkout_paths.py fails a test module that counts `parents[N]` (N of 2 or more) up from its own file.
+reads a workspace fixture, the reference or another package takes its path from here, and the ast-grep rule
+rules/test-parents-from-file.yml (`task lint-ast`) flags a test module that counts `parents[N]` (N of 2 or more) up
+from its own file.
 
 The same file sits beside the tests of each package and provider that reads the checkout (packages/benchhand,
 providers/freecad, providers/kernel and the rest): their suites run from their own folders and share no tests folder
-with the core. A pytest run over several of them imports whichever copy is first on `sys.path` under the one name, so
-the copies stay byte for byte the same."""
+with the core. A pytest run over several of them imports whichever copy is first on `sys.path` under the one name.
+The copies may differ in what they add, and each must reach the checkout: CHECKOUT and PACKAGES come from the marker
+file, whichever copy is loaded."""
 
 from __future__ import annotations
 
