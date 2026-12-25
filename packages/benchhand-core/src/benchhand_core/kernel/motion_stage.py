@@ -11,13 +11,15 @@ it never creates the dynamics provider's environment. For a version with cases:
 
 1. each case that :func:`~benchhand_core.checks.motion.unsendable` keeps back is judged at once, and sent nowhere;
 2. for the others, one ``kernel/inspect`` ``mass_props`` request on :data:`MASS_KERNEL`'s provider gives each part's
-   mass, centre and inertia about that centre from its verified STEP and its material's density, in
+   mass, centre and inertia about that centre from its verified STEP and its density (its own, else its material's), in
    ``motion/mass/``. A part of the scene with no density, or a reply without a usable mass and inertia for every part
    or with two rows for one, sends no case: each is ``motion.not_run``, since a part left out would leave its weight
    out, and nothing tells which of two rows is the part's;
 3. each case's ``dynamics/hold`` request, with the scene's ``bodies`` (each part occurrence's placement at nominal,
    mass, centre and inertia), is checked against its contract and sent in its own ``motion/<n>/`` folder, in the
-   record's order. :func:`~benchhand_core.checks.motion.hold_results` judges the reply;
+   record's order. :func:`~benchhand_core.checks.motion.hold_results` judges the reply. A case where a body that
+   moves with it has an inertia with a principal moment that isn't above 0, such as six zeros, isn't sent: it is
+   ``motion.not_run``, since a solid that moves turns as a solid, never as a point;
 4. a part whose mass is only an estimate (:attr:`MotionScene.estimated`) and that moves with a held joint of the case
    earns the case no pass (:func:`~benchhand_core.checks.motion.estimated_results`). When the case fails at the
    estimate, it is sent once more in ``motion/<n>-low/`` with each such part at the low end of its mass, its inertia
@@ -85,10 +87,10 @@ class Requests(Protocol):
 @dataclass(frozen=True)
 class MotionScene:
     """What a motion case runs over: the record's ``joints`` and ``requirements``, the built scene's ``instances``,
-    each part's verified ``geometry`` entry (``PartGeometry``, as JSON) by part number, each part's ``density``
-    in g/cm^3 by part number, from its material, and ``estimated``: for each part whose solid volume times density is
-    only an estimate of its mass, by part number, the fraction of that mass it may weigh at least, above 0 and below
-    1 (:func:`low_fraction`)."""
+    each part's verified ``geometry`` entry (``PartGeometry``, as JSON) by part number, each part's ``density`` in
+    g/cm^3 by part number, its own or else its material's, and ``estimated``: for each part whose solid volume times
+    density is only an estimate of its mass, by part number, the fraction of that mass it may weigh at least, above 0
+    and below 1 (:func:`low_fraction`)."""
 
     joints: Mapping[str, ProjectJoint]
     requirements: RequirementsFile | None
@@ -147,8 +149,11 @@ def _held(
     """Send ``case`` with the scene's bodies in ``motion/<n>/`` and judge its reply, and, when a part that moves with
     it has an estimated mass and the case fails, once more at the low end of those masses in ``motion/<n>-low/``."""
     bodies, index = sent
-    nominal = _run(case, scene, (bodies, f"{MOTION_OUT}/{index + 1}"), port, folder)
     paths = motion.moving(case, scene.joints, [each.path for each in scene.instances])
+    flat = _flat(bodies, paths)
+    if flat is not None:
+        return motion.not_run(case, flat)
+    nominal = _run(case, scene, (bodies, f"{MOTION_OUT}/{index + 1}"), port, folder)
     estimated = sorted(
         {each.pn for each in scene.instances if each.path in paths and each.pn in scene.estimated}
     )
@@ -160,6 +165,28 @@ def _held(
         lighter = [_lighter(body, scene.estimated.get(pns[body["occurrence"]])) for body in bodies]
         low = _run(case, scene, (lighter, f"{MOTION_OUT}/{index + 1}-low"), port, folder)
     return motion.estimated_results(nominal, low, estimated)
+
+
+def _flat(bodies: Sequence[Mapping[str, Any]], paths: set[str]) -> str | None:
+    """Why the case can't be sent when a body of ``paths``, which move with it, has an inertia with a principal
+    moment that isn't above 0, such as six zeros: a solid that moves turns as a solid, and a point model of it can
+    show a joint still that moves. None when each has all three above 0."""
+    for body in bodies:
+        if body["occurrence"] in paths and not _positive_definite(body["inertia_g_mm2"]):
+            return (
+                f"{MASS_KERNEL} gave {body['occurrence']}, which moves with the case, an inertia with a principal "
+                "moment that isn't above 0, so the run would turn it as a point"
+            )
+    return None
+
+
+def _positive_definite(inertia: Sequence[float]) -> bool:
+    """Whether the tensor ``[xx, yy, zz, xy, xz, yz]`` has each principal moment above 0, by Sylvester's rule: each
+    leading minor of the matrix is above 0."""
+    xx, yy, zz, xy, xz, yz = inertia
+    second = xx * yy - xy * xy
+    third = xx * (yy * zz - yz * yz) - xy * (xy * zz - yz * xz) + xz * (xy * yz - yy * xz)
+    return xx > 0 and second > 0 and third > 0
 
 
 def _lighter(body: Mapping[str, Any], fraction: float | None) -> dict[str, Any]:

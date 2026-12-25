@@ -92,6 +92,7 @@ __all__ = [
     "open_job",
     "open_job_folder",
     "publish_in_job",
+    "replace_in_job",
     "write_receipt",
 ]
 
@@ -555,6 +556,20 @@ def _publish(folder: int, name: str, data: bytes) -> None:
     own temporary file, never published. Where the file system has no no-replace rename, the file is published by a
     link and keeps its temporary name too, which the job's removal takes with it. ``FileExistsError`` when
     ``name`` is taken."""
+    temporary = _synced_temporary(folder, name, data)
+    try:
+        renamed = rename_new_at(folder, temporary, folder, name)
+    except BaseException:
+        _unlink_own(folder, temporary)
+        raise
+    if not renamed:
+        os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+    os.fsync(folder)
+
+
+def _synced_temporary(folder: int, name: str, data: bytes) -> str:
+    """A new temporary file of ``data`` beside ``name`` in the open ``folder``, synced: its name. A failed write
+    unlinks it."""
     temporary = f".{name}.{secrets.token_hex(8)}.tmp"
     try:
         fd = os.open(temporary, _CREATE, 0o644, dir_fd=folder)
@@ -565,13 +580,38 @@ def _publish(folder: int, name: str, data: bytes) -> None:
             os.fsync(fd)
         finally:
             os.close(fd)
-        renamed = rename_new_at(folder, temporary, folder, name)
     except BaseException:
         _unlink_own(folder, temporary)
         raise
-    if not renamed:
-        os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
-    os.fsync(folder)
+    return temporary
+
+
+def replace_in_job(job: Job, relative: str, data: bytes) -> Path | Finding:
+    """Put ``data`` at ``relative``, a ``/``-separated path below the job directory, in place of the file the job
+    published there, whole or not at all: a synced temporary file renamed over it, then the folder synced, each
+    folder on the way opened from the one above it with no link followed. Only for a file no receipt credits, such
+    as ``checks.json`` of a build that withholds its receipt: a kill leaves the old bytes or the new, and at most a
+    temporary file that the job's removal takes. Gives the path, or ``build.path_refused`` as
+    :func:`publish_in_job` does."""
+    *folders, name = relative.split("/")
+    try:
+        fd = _folder_below(job, folders, relative)
+    except _Refused as stopped:
+        return stopped.finding
+    try:
+        entry = _entry_name(name, relative)
+        temporary = _synced_temporary(fd, entry, data)
+        try:
+            os.replace(temporary, entry, src_dir_fd=fd, dst_dir_fd=fd)
+        except BaseException:
+            _unlink_own(fd, temporary)
+            raise
+        os.fsync(fd)
+    except _Refused as stopped:
+        return stopped.finding
+    finally:
+        os.close(fd)
+    return job.folder / relative
 
 
 def _unlink_own(folder: int, name: str) -> None:

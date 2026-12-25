@@ -32,8 +32,10 @@ Whether the masses are known or only estimated is the host's to judge: the drift
 
 :class:`SceneError` refuses a case the model can't be built from: a body or a joint named twice, a joint whose
 ``parent`` or ``child`` names no body, a child two joints share, a loop through the joints, an axis of zero length, a
-placement that isn't rigid, an inertia that no solid has, a payload on an occurrence that is no body, or a model
-MuJoCo won't compile. Nothing is guessed, and no later row overrides an earlier one."""
+placement that isn't rigid, an inertia that no solid has, a body that moves with a principal moment of inertia that
+isn't above 0 (a solid that moves turns as a solid, never as a point), a payload on an occurrence that is no body, or
+a model MuJoCo won't compile. Nothing is guessed, and no later row overrides an earlier one. A payload stays a point
+mass: the record models it as one."""
 
 from __future__ import annotations
 
@@ -132,12 +134,31 @@ def _tensor(entries: Sequence[float], occurrence: str) -> NDArray[np.float64]:
     if not np.isfinite(tensor).all():
         raise SceneError(f"the inertia of body {occurrence} isn't finite")
     moments = np.linalg.eigvalsh(tensor)
-    slack = 1e-9 * max(float(moments.sum()), 0.0) + 1e-18
+    slack = _slack(float(moments.sum()))
     if moments[0] < -slack or moments[0] + moments[1] < moments[2] - slack:
         raise SceneError(
             f"the inertia of body {occurrence} is no solid's: its principal moments are {moments}"
         )
     return tensor
+
+
+def _slack(total: float) -> float:
+    """The rounding the principal moments of a tensor whose moments sum to ``total`` kg m^2 may carry."""
+    return 1e-9 * max(total, 0.0) + 1e-18
+
+
+def _turns_as_a_solid(tree: _Tree) -> None:
+    """:class:`SceneError` unless every body that rides a moving joint has each principal moment above 0. A zero
+    tensor would make a solid a point, and two links that weigh the same at one lever would fall alike."""
+    for path, body in sorted(tree.bodies.items()):
+        if tree.carrier[path] is None:
+            continue
+        moments = np.linalg.eigvalsh(body.inertia)
+        if not moments[0] > _slack(float(moments.sum())):
+            raise SceneError(
+                f"the inertia of body {path}, which moves, has a principal moment of {moments[0]:g} kg m^2: "
+                "a solid that moves needs each above 0"
+            )
 
 
 def _unique(rows: Sequence[Mapping[str, Any]], key: str, what: str) -> dict[str, Mapping[str, Any]]:
@@ -287,6 +308,7 @@ def scene_of(request: Mapping[str, Any]) -> Scene:
     bodies = {path: _body(entry) for path, entry in _unique(request["bodies"], "occurrence", "body").items()}
     joints = _unique(request["joints"], "joint", "joint")
     tree = _Tree(joints, bodies)
+    _turns_as_a_solid(tree)
     points = _points(request, tree)
     spec = _spec(request)
     made: dict[str | None, Any] = {None: spec.worldbody}

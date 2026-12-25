@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The provider as the host starts it, ``python -m benchhand_dynamics_mujoco``, driven by the conformance kit, and
-the single pendulum the tests run: a point mass on a horizontal arm, about a hinge along y, under gravity down z."""
+the single pendulum the tests run: a 10 mm cube on a horizontal arm, about a hinge along y, under gravity down z."""
 
 from __future__ import annotations
 
@@ -42,20 +42,31 @@ def kit(tmp_path: Path) -> Kit:
     )
 
 
-POINT = [0.0] * 6
-"""A point mass's inertia about its own centre."""
+CUBE_MM = 10.0
+"""The side of the cube each body of the pendulum is, unless a test gives it its own inertia."""
+
+
+def cube(mass_g: float) -> list[float]:
+    """A solid cube's inertia about its own centre, ``[xx, yy, zz, xy, xz, yz]`` in g mm^2: m a^2 / 6 on each axis."""
+    moment = mass_g * CUBE_MM**2 / 6
+    return [moment, moment, moment, 0.0, 0.0, 0.0]
+
+
+def cube_kg_m2(mass_kg: float) -> float:
+    """The same moment in kg m^2, for a closed form."""
+    return mass_kg * (CUBE_MM / 1000) ** 2 / 6
 
 
 def body(
-    occurrence: str, mass_g: float, centre_mm: list[float], inertia_g_mm2: list[float] = POINT
+    occurrence: str, mass_g: float, centre_mm: list[float], inertia_g_mm2: list[float] | None = None
 ) -> dict[str, Any]:
-    """A ``DynamicsBody`` at the identity placement: a point mass unless ``inertia_g_mm2`` says otherwise."""
+    """A ``DynamicsBody`` at the identity placement: a solid :func:`cube` unless ``inertia_g_mm2`` says otherwise."""
     return {
         "occurrence": occurrence,
         "placement": IDENTITY,
         "mass_g": mass_g,
         "centre_mm": centre_mm,
-        "inertia_g_mm2": list(inertia_g_mm2),
+        "inertia_g_mm2": list(cube(mass_g) if inertia_g_mm2 is None else inertia_g_mm2),
     }
 
 
@@ -69,8 +80,8 @@ def pendulum(
     **joint: Any,
 ) -> dict[str, Any]:
     """A ``DynamicsHoldInput`` of one hinge, ``j-001`` along y at the origin, held with ``friction_nm``: the arm
-    ``arm`` is a point of ``mass_g`` at ``arm_mm`` along x, so gravity's torque about the hinge is m g L and its
-    inertia about the hinge m L^2."""
+    ``arm`` is a cube of ``mass_g`` centred ``arm_mm`` along x, so gravity's torque about the hinge is m g L and its
+    inertia about the hinge m L^2 plus the cube's own, m a^2 / 6."""
     return {
         "case": "pendulum",
         "joints": [

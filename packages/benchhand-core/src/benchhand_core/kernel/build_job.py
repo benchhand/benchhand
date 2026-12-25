@@ -120,14 +120,17 @@ bhn-ni4ib.8).
    sha256, size and producer. Just before it, the build asks the job's commit gate (``ThreadWork.settle``): a
    cancel the job service accepted first stops the build with ``build.cancelled``, and no receipt. An output that
    is no longer the file measured, removed or replaced since, fails the build with
-   ``build.output_changed``, and no receipt, and a file of the assembly so withdraws its credit. So
+   ``build.output_changed``, and no receipt, and a file of the assembly so withdraws its credit. Either rewrites
+   each ``motion.hold`` result in ``checks.json`` and the build's checks as unknown with that code and no
+   ``measured``: the cases ran over a scene the build no longer vouches for. So
    a job directory with a receipt has its checks and its outputs, and a job that failed a part, was cancelled or
    was killed before it has none: a job is credited only from its own receipt (ADR-0026), which
    :mod:`benchhand_core.kernel.build_evidence` checks again before any credit.
 
 Every file goes through :func:`~benchhand_core.project.job.publish_in_job`: create-only, whole or not at all, below
-the job directory opened again from the project folder with no link followed. Attach and the process plugins are
-later beads (M4.3, M3.6)."""
+the job directory opened again from the project folder with no link followed. The one exception is that rewrite of
+``checks.json``, which :func:`~benchhand_core.project.job.replace_in_job` renames over the first, only once the
+receipt is withheld. Attach and the process plugins are later beads (M4.3, M3.6)."""
 
 from __future__ import annotations
 
@@ -259,6 +262,7 @@ from benchhand_core.project.job import (
     open_job,
     open_job_folder,
     publish_in_job,
+    replace_in_job,
     write_receipt,
 )
 from benchhand_core.project.load import INTERFACES_FILE, Loaded
@@ -1117,16 +1121,18 @@ def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene 
 
 
 def _part_masses(built: _Rows, record: Record) -> tuple[dict[str, float], dict[str, float]]:
-    """Each part's density in g/cm^3 from its material, where it has one, and, for each part whose solid mass is
-    only an upper bound (an FDM part whose infill isn't stated as 100 %), the fraction of it the part weighs at
-    least."""
+    """Each part's density in g/cm^3, its own ``density_g_cm3`` where it states one, as the part contract and the
+    FreeCAD document read it, else its material's, and, for each part whose solid mass is only an upper bound (an FDM
+    part whose infill isn't stated as 100 %), the fraction of it the part weighs at least."""
     materials = built.pinned.materials.model
     densities = materials.root if materials is not None else {}
     density: dict[str, float] = {}
     estimated: dict[str, float] = {}
     for pn, part in record.parts.items():
         entry = densities.get(part.material or "")
-        if entry is not None:
+        if part.density_g_cm3 is not None:
+            density[pn] = part.density_g_cm3
+        elif entry is not None:
             density[pn] = entry.density_g_cm3
         if mass_is_upper_bound(part):
             fdm = part.hints.fdm if part.hints is not None else None
@@ -1328,17 +1334,18 @@ def _finish(
     measured = _verified(taken, built)
     present = outputs_present(plan, None, measured=measured[: len(plan)])
     matched = match(expected, [present, *swept, *_credited_fea(built, record), *_credited_motion(built)])
-    checks = BuildChecks.model_validate(
-        {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
-    )
-    data = canonical_json(checks.model_dump(mode="json", by_alias=True, exclude_none=True))
+    data = _checks_bytes(job, matched.results)
     written = publish_in_job(job, CHECKS_FILE, data)
     if isinstance(written, Finding):
         return written
+    before = built.assembly_error
     stopped = _settled(call, built, (expected, measured, data))
     if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
         return stopped
-    findings = [*built.findings, *_missing(matched.results)]
+    results = _late_withdrawn(job, built, matched.results, _late_change(stopped, before, built))
+    if isinstance(results, Finding):
+        return results
+    findings = [*built.findings, *_missing(results)]
     rows = tuple(built.rows[pn] for pn in _ordered(built.rows, order))
     errors = _errors(built, order, stopped)
     failed = (
@@ -1347,7 +1354,48 @@ def _finish(
         or built.documents.error is not None
         or built.document_error is not None
     )
-    return BuildDone(job, call.job_id, rows, matched.results, tuple(findings), errors, failed, built.assembly)
+    return BuildDone(job, call.job_id, rows, results, tuple(findings), errors, failed, built.assembly)
+
+
+def _checks_bytes(job: Job, results: Sequence[CheckResult]) -> bytes:
+    checks = BuildChecks.model_validate(
+        {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(results)}
+    )
+    return canonical_json(checks.model_dump(mode="json", by_alias=True, exclude_none=True))
+
+
+def _late_change(stopped: Finding | None, before: Finding | None, built: _Rows) -> Finding | None:
+    """What the recheck after ``checks.json`` found changed: the ``build.output_changed`` that withheld the
+    receipt, or the assembly's error it set where there was ``before`` none. None when it found nothing."""
+    if isinstance(stopped, Finding) and stopped.code == OUTPUT_CHANGED:
+        return stopped
+    if before is None and built.assembly_error is not None:
+        return built.assembly_error
+    return None
+
+
+def _late_withdrawn(
+    job: Job, built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
+) -> tuple[CheckResult, ...] | Finding:
+    """``results``, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271 delta review,
+    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and ``checks.json``
+    rewritten to match, so neither it nor the build's own checks hold a motion pass from a scene the build no longer
+    vouches for. The build has withheld its receipt by then, so no receipt names the first bytes; a kill before the
+    rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite can't be made."""
+    if changed is None or not built.motion:
+        return results
+    why = (
+        f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran "
+        "over is credited"
+    )
+    found = tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
+    written = replace_in_job(job, CHECKS_FILE, _checks_bytes(job, found))
+    return written if isinstance(written, Finding) else found
+
+
+def _withdrawn(result: CheckResult, why: str) -> CheckResult:
+    update = {"status": CheckResultStatus.unknown, "reason": OUTPUT_CHANGED, "message": why, "measured": None}
+    return result.model_copy(update=update)
 
 
 def _credited_fea(built: _Rows, record: Record) -> list[CheckResult]:
@@ -1376,17 +1424,7 @@ def _credited_motion(built: _Rows) -> list[CheckResult]:
         return list(built.motion)
     what = f"the part {', '.join(changed)}" if changed else "the assembly"
     why = f"an output of {what} isn't the verified file the motion cases ran over any more, so nothing is credited"
-    return [
-        each.model_copy(
-            update={
-                "status": CheckResultStatus.unknown,
-                "reason": OUTPUT_CHANGED,
-                "message": why,
-                "measured": None,
-            }
-        )
-        for each in built.motion
-    ]
+    return [_withdrawn(each, why) for each in built.motion]
 
 
 def _output_changed_results(pn: str, part: PartFile) -> list[CheckResult]:

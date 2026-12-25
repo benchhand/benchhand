@@ -7,10 +7,11 @@
 
 """``dynamics/hold`` on the provider process, against answers worked out by hand (design-v8.8 M6.9b).
 
-The pendulum is a point of mass m on a horizontal arm of length L, about a hinge along y, under gravity g down z,
-with a dry friction torque f. Gravity's torque is m g L, and the point's inertia about the hinge m L^2. Over a short
-run the arm stays near horizontal, so its angular acceleration is (m g L - f) / (m L^2), and its drift after t is
-half that times t^2. At 0.05 s the arm has turned 3.4 deg, where the torque has fallen by 0.2 %."""
+The pendulum is a solid cube of mass m and side a on a horizontal arm of length L, about a hinge along y, under
+gravity g down z, with a dry friction torque f. Gravity's torque is m g L, and the cube's inertia about the hinge
+m L^2 + m a^2 / 6. Over a short run the arm stays near horizontal, so its angular acceleration is
+(m g L - f) / (m L^2 + m a^2 / 6), and its drift after t is half that times t^2. At 0.05 s the arm has turned
+3.4 deg, where the torque has fallen by 0.2 %."""
 
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from benchhand_dynamics_mujoco import run
 from benchhand_dynamics_mujoco.provider import TIMEOUT, hold_result
 from benchhand_provider import ProtocolError
 from benchhand_provider.conformance.cases import Kit
-from conftest import IDENTITY, body, call, error_of, pendulum, result_of
+from conftest import IDENTITY, body, call, cube_kg_m2, error_of, pendulum, result_of
 
 G = 9.81
 
@@ -37,12 +38,12 @@ def drift(message: dict[str, Any]) -> tuple[str, str, float]:
 
 def test_a_pendulum_with_known_friction_drifts_its_closed_form_answer_within_2_percent(kit: Kit) -> None:
     mass, arm, friction, seconds = 1.0, 0.1, 0.5, 0.05
-    closed = math.degrees(0.5 * (mass * G * arm - friction) / (mass * arm**2) * seconds**2)
+    closed = math.degrees(0.5 * (mass * G * arm - friction) / (mass * arm**2 + cube_kg_m2(mass)) * seconds**2)
 
     joint, unit, value = drift(call(kit, pendulum(friction_nm=friction, duration_s=seconds)))
 
     assert (joint, unit) == ("j-001", "deg")
-    assert closed == pytest.approx(3.4449, abs=1e-4)
+    assert closed == pytest.approx(3.4392, abs=1e-4)
     assert value == pytest.approx(closed, rel=0.02)
 
 
@@ -97,8 +98,7 @@ def two_link(elbow_start: float) -> dict[str, Any]:
             "held": False,
         }
     )
-    request["bodies"][1]["mass_g"] = 1.0
-    request["bodies"][1]["centre_mm"] = [50, 0, 0]
+    request["bodies"][1] = body("arm", 1.0, [50, 0, 0])
     request["bodies"].append(body("fore", 1000.0, [200, 0, 0]))
     return request
 
@@ -109,7 +109,7 @@ def test_a_joint_the_case_doesn_t_hold_stays_welded_at_its_start_and_sets_the_he
     _, _, straight = drift(call(kit, two_link(0.0)))
     _, _, folded = drift(call(kit, two_link(90.0)))
     torque = 1.0 * G * 0.2 + 0.001 * G * 0.05 - 1.5
-    inertia = 1.0 * 0.2**2 + 0.001 * 0.05**2
+    inertia = 1.0 * 0.2**2 + cube_kg_m2(1.0) + 0.001 * 0.05**2 + cube_kg_m2(0.001)
 
     assert straight == pytest.approx(math.degrees(0.5 * torque / inertia * 0.05**2), rel=0.02)
     assert folded < 1e-6
@@ -239,6 +239,29 @@ def test_two_coaxial_links_of_one_lever_and_different_inertias_turn_apart(kit: K
     assert drifts["j-002"] > 0.05
 
 
+def test_a_moving_body_whose_inertia_is_a_point_s_is_refused_with_no_drift() -> None:
+    """PR #1271 delta review (P0): six zeros pass every check a solid's tensor must, and would give back the point
+    model that holds the second link still, within a 0.05 deg limit it drifts past (above). A solid that moves needs
+    each principal moment above 0, so the case is refused and nothing is measured."""
+    with pytest.raises(ProtocolError) as refused:
+        hold_result(coaxial((0.0, 0.0)), _Ctx())  # type: ignore[arg-type]
+
+    assert refused.value.code == "invalid-params"
+    assert "the inertia of body link, which moves, has a principal moment of 0" in str(refused.value)
+
+
+def test_a_body_that_stays_in_the_world_needs_no_inertia_above_0() -> None:
+    """The base rides no joint, so its inertia turns nothing: a zero tensor there leaves the drift as it was."""
+    request = pendulum()
+    solid = hold_result(request, _Ctx())  # type: ignore[arg-type]
+    request["bodies"][0]["inertia_g_mm2"] = [0.0] * 6
+
+    point = hold_result(request, _Ctx())  # type: ignore[arg-type]
+
+    assert solid.output is not None
+    assert point.output == solid.output
+
+
 def test_a_slide_s_drift_is_sampled_only_within_the_duration_asked(kit: Kit) -> None:
     """PR #1271 review r1 (P1): a frictionless vertical slide falls g t^2 / 2, 0.0003066 mm in 0.25 ms. A step of the
     whole 0.5 ms timestep would measure 0.0012263 mm, past a 0.00075 mm minimum the case doesn't reach: the steps end
@@ -273,6 +296,33 @@ def test_a_step_mujoco_resets_for_a_bad_velocity_gives_no_drift(
 
     assert refused.value.code == "internal-error"
     assert "BADQVEL" in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("clock_after_step", "duration_s"),
+    [(lambda _before: math.nan, 0.0005), (lambda before: before, 1e-10)],
+    ids=["not-a-number", "stalled"],
+)
+def test_a_step_whose_clock_isn_t_finite_or_doesn_t_advance_gives_no_drift(
+    monkeypatch: pytest.MonkeyPatch, clock_after_step: Any, duration_s: float
+) -> None:
+    """PR #1271 delta review (note): a clock of NaN escapes a comparison with the time asked, and on a run shorter
+    than the clock's slack a clock that stood still reads near enough. A step must leave a finite time past the one
+    before it."""
+    real = run.mujoco.mj_step
+
+    def odd_clock(model: Any, data: Any) -> None:
+        before = float(data.time)
+        real(model, data)
+        data.time = clock_after_step(before)
+
+    monkeypatch.setattr(run.mujoco, "mj_step", odd_clock)
+
+    with pytest.raises(ProtocolError) as refused:
+        hold_result(pendulum(duration_s=duration_s), _Ctx())  # type: ignore[arg-type]
+
+    assert refused.value.code == "internal-error"
+    assert "MuJoCo's clock reads" in str(refused.value)
 
 
 class _Clock:

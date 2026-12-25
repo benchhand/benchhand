@@ -74,16 +74,21 @@ def _shown(kind: str, value: float) -> tuple[str, float]:
     return ("deg", math.degrees(value)) if kind == "revolute" else ("mm", value * 1000.0)
 
 
-def _sound(model: object, data: object, expected_s: float) -> None:
-    """:class:`Diverged` unless the data is what a step MuJoCo took as asked leaves: finite, no warning, on time."""
+def _sound(model: object, data: object, expected_s: float, previous_s: float | None = None) -> None:
+    """:class:`Diverged` unless the data is what a step MuJoCo took as asked leaves: finite, no warning, on time, and,
+    after a step, its clock past ``previous_s``, the time before it: a clock that stood still took no step, however
+    near the time asked it reads."""
     warned = [index for index in range(int(mujoco.mjtWarning.mjNWARNING)) if data.warning[index].number > 0]
     if warned:
         names = ", ".join(mujoco.mjtWarning(index).name for index in warned)
         raise Diverged(f"MuJoCo warned of {names} by {data.time:g} s, so it may have reset the run")
     if not (np.isfinite(data.qpos).all() and np.isfinite(data.qvel).all()):
         raise Diverged(f"a joint left the finite numbers by {data.time:g} s")
-    if abs(float(data.time) - expected_s) > _CLOCK_SLACK * max(expected_s, 1.0):
-        raise Diverged(f"MuJoCo's clock reads {data.time:g} s where the run has reached {expected_s:g} s")
+    time = float(data.time)
+    if not math.isfinite(time) or (previous_s is not None and not time > previous_s):
+        raise Diverged(f"MuJoCo's clock reads {time:g} s after a step from {previous_s or 0.0:g} s")
+    if abs(time - expected_s) > _CLOCK_SLACK * max(expected_s, 1.0):
+        raise Diverged(f"MuJoCo's clock reads {time:g} s where the run has reached {expected_s:g} s")
 
 
 def _over(deadline: float, bound_s: float, reached_s: float) -> None:
@@ -112,8 +117,9 @@ def drifts(
     _over(deadline, bound_s, 0.0)
     peak = [0.0] * len(scene.held)
     for step in range(1, steps + 1):
+        before = float(data.time)
         mujoco.mj_step(model, data)
-        _sound(model, data, step * model.opt.timestep)
+        _sound(model, data, step * model.opt.timestep, before)
         for index, held in enumerate(scene.held):
             peak[index] = max(peak[index], abs(float(data.qpos[held.address]) - held.start))
         if step % CHECK_EVERY == 0 or step == steps:

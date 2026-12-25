@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
@@ -106,16 +107,22 @@ def motion(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
 
 
 HEAD_HINTS = "[hints.fdm]\n"
+LINK_MATERIAL = 'material = "aluminium"\n'
 
 
 @pytest.fixture(scope="module")
 def solid_head(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
-    """``lamp-fdm-motion`` with the head printed at 100 % infill, so every part that moves has a known mass."""
+    """``lamp-fdm-motion`` with the head printed at 100 % infill, so every part that moves has a known mass, and the
+    upper link given its own density, 2.0 g/cm^3, over its aluminium's 2.70."""
     found = world(tmp_path_factory.mktemp("solid"), source=LAMP_MOTION)
     part = found.folder / "parts" / "LMP-0004" / "part.toml"
     text = part.read_text()
     assert text.count(HEAD_HINTS) == 1
     part.write_text(text.replace(HEAD_HINTS, f"{HEAD_HINTS}infill_pct = 100\n"))
+    link = found.folder / "parts" / "LMP-0003" / "part.toml"
+    text = link.read_text()
+    assert text.count(LINK_MATERIAL) == 1
+    link.write_text(text.replace(LINK_MATERIAL, f"{LINK_MATERIAL}density_g_cm3 = 2.0\n"))
     return found, saved(found.save("a solid head")).version
 
 
@@ -152,9 +159,10 @@ def test_a_motion_case_sends_the_kernel_s_masses_and_the_scene_s_bodies_and_is_j
     assert (mass_name, mass_hook, mass_dir.name) == ("kernel-build123d", "kernel/inspect", "mass")
     assert violations(MASS_INPUT, mass) == []
     assert (mass["parts"], mass["inertia"]) == (sorted(LAMP_PARTS), True)
+    # PR #1271 delta review (note): the upper link's own density, as the part contract and the FreeCAD document read it
     assert {(each["pn"], each["gPerCm3"]) for each in mass["densities"]} == {
         ("LMP-0001", 1.27),
-        ("LMP-0003", 2.70),
+        ("LMP-0003", 2.0),
         ("LMP-0004", 1.27),
         ("LMP-0008", 8.50),
         ("LMP-0009", 8.50),
@@ -274,6 +282,37 @@ def test_a_mass_reply_without_an_inertia_sends_no_case(motion: tuple[World, str]
     assert (held["status"], held["reason"]) == ("unknown", "motion.not_run")
 
 
+def _flat_inertia(pn: str) -> Callable[[dict[str, Any]], HookOutcome]:
+    def reply(stage: dict[str, Any]) -> HookOutcome:
+        rows = every_mass(stage).result["output"]["values"]["parts"]  # type: ignore[index]
+        return mass_reply([{**row, "inertia_g_mm2": [0.0] * 6} if row["pn"] == pn else row for row in rows])
+
+    return reply
+
+
+def test_a_mass_reply_that_makes_a_moving_part_a_point_sends_no_case(solid_head: tuple[World, str]) -> None:
+    """PR #1271 delta review (P0): six zeros for the head, which the case's held joint turns, would give back the
+    point model, whose drift can pass where the solid's fails: the case isn't sent, and nothing is measured."""
+    port = Port(mass=_flat_inertia("LMP-0004"))
+
+    held = _held(_build(*solid_head, port))
+
+    assert [name for name, *_ in port.asked] == ["kernel-build123d"]
+    assert (held["status"], held["reason"], held.get("measured")) == ("unknown", "motion.not_run", None)
+    assert "head, which moves with the case" in held["message"]
+
+
+def test_a_point_inertia_for_a_part_that_doesn_t_move_still_sends_the_case(
+    solid_head: tuple[World, str],
+) -> None:
+    port = Port(mass=_flat_inertia("LMP-0001"))
+
+    held = _held(_build(*solid_head, port))
+
+    assert [hook for *_, hook in port.asked] == ["kernel/inspect", "dynamics/hold"]
+    assert held["status"] == "pass"
+
+
 def test_a_head_step_replaced_while_the_case_runs_withholds_the_motion_credit(
     solid_head: tuple[World, str],
 ) -> None:
@@ -309,6 +348,40 @@ def test_a_head_step_replaced_while_the_case_runs_withholds_the_motion_credit(
         None,
     )
     assert "drift" not in (done.job.folder / "report" / "report.json").read_text(encoding="utf-8")
+
+
+def test_a_head_step_removed_after_the_checks_withdraws_the_motion_pass_with_the_receipt(
+    solid_head: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1271 delta review (P0): the build measured the head's STEP, credited a known-mass 0.25 deg hold and
+    published ``checks.json``; the STEP is removed then. The recheck before the receipt finds it and withholds the
+    receipt, and neither ``checks.json`` nor the build's own checks keep the pass or its drift."""
+    project, version = solid_head
+    publish = build_job.publish_in_job
+
+    def then_remove(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            (job.folder / "step" / "LMP-0004.step").unlink()
+        return published
+
+    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
+
+    done = build_version(project.open(), FakeKernel(), BuildCall(version, new_ulid(), dynamics=Port()))
+
+    assert isinstance(done, BuildDone), done
+    assert [finding.code for finding in done.errors] == ["build.output_changed"]
+    assert not (done.job.folder / "receipt.json").exists()
+    held = _held(done)
+    assert (held["status"], held["reason"], held.get("measured")) == ("unknown", "build.output_changed", None)
+    assert "step/LMP-0004.step was removed or replaced" in held["message"]
+    ((reported),) = [each for each in done.checks if each.check == "motion.hold"]
+    assert (reported.status.value, reported.reason, reported.measured) == (
+        "unknown",
+        "build.output_changed",
+        None,
+    )
+    assert [each.name for each in done.job.folder.iterdir() if each.name.endswith(".tmp")] == []
 
 
 @pytest.mark.parametrize(
