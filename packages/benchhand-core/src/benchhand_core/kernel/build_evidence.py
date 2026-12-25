@@ -243,7 +243,6 @@ class BuiltPartFiles:
 
     step: Path
     step_sha256: str
-    step_size: int
     glb: Path
     glb_sha256: str
     glb_size: int
@@ -362,7 +361,7 @@ def _built_part(held: _Held, folder: Path, pn: str) -> BuiltPartFiles:
         os.close(fd)
     if size > GLB_MAX_BYTES:
         raise _Missing(f"its output {role} is over {GLB_MAX_BYTES} bytes")
-    return BuiltPartFiles(folder / step["role"], step["sha256"], step["size"], folder / role, digest, size)
+    return BuiltPartFiles(folder / step["role"], step["sha256"], folder / role, digest, size)
 
 
 def _hash_into(source: int, cap: int) -> tuple[str, int]:
