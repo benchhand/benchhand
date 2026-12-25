@@ -16,6 +16,10 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
 - ``check_inputs()`` is the lease's input check for a caller with no step interface, the doctor and setup: it reads each settings
   and manifest file again and refuses a change since discovery with ``infra.provider.manifest_changed``.
+- ``adopt_settings(loaded, start=, installed=)`` takes a fresh load of the same settings files as the session's when
+  the server's own edit of ``benchhand.toml``, ``project.open`` with ``init``, is the one change and the load resolves
+  with no error to the same providers, deadlines and limits, so that edit leaves the providers usable without a
+  restart (bead bhn-9v7xw). Any other change stays refused.
 - ``preflight(name)`` is the preflight accessor (FR-030): the environment key of a runnable provider and the
   distributions it resolves, from its manifest and lock, before the environment is built or the provider starts.
 - ``lease(name).call(method, params, reply_headroom=..., budget_cap=...)`` is the dispatch seam (FR-019): as the
@@ -72,9 +76,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
-from benchhand_core.config.limits import resolve_limits
+from benchhand_core.config.limits import LimitValue, resolve_limits
 from benchhand_core.config.load import LoadedConfig
 from benchhand_core.providers.calls import platform_refusal, start_provider
 from benchhand_core.providers.connection import Connection
@@ -192,6 +197,52 @@ def _pinned(distribution: ResolvedDistribution) -> PinnedDistribution:
     return PinnedDistribution(distribution.name, distribution.version, distribution.sha256)
 
 
+def _derived(loaded: LoadedConfig[BenchhandConfig]) -> tuple[DeadlinePolicy, float]:
+    """What the host takes from the loaded settings besides discovery's handoff: the deadline policy and the add-on
+    fetch timeout."""
+    limits = resolve_limits(loaded.layers)
+    policy = DeadlinePolicy.from_config(loaded.layers, limits, loaded.unusable)
+    return policy, float(limits.values[ADDON_FETCH_TIMEOUT_LIMIT].value)
+
+
+def _same_providers(held: LoadedConfig[BenchhandConfig], loaded: LoadedConfig[BenchhandConfig]) -> bool:
+    """Whether ``loaded`` read the files ``held`` read, at the same resolved paths, and gives discovery the same
+    handoff and provider settings."""
+    files = [(each.file, each.in_project, each.resolved) for each in held.reads]
+    return (
+        files == [(each.file, each.in_project, each.resolved) for each in loaded.reads]
+        and held.providers == loaded.providers
+        and held.config.providers == loaded.config.providers
+    )
+
+
+def _only_written(
+    held: LoadedConfig[BenchhandConfig],
+    loaded: LoadedConfig[BenchhandConfig],
+    start: str | None,
+    installed: str,
+) -> bool:
+    """Whether the files ``loaded`` read differ from those ``held`` read by the one write that started from the
+    bytes of digest ``start`` and installed those of ``installed``, in the project's ``benchhand.toml``, and by
+    nothing else: the user's file holds the bytes ``held`` read. The two read the same files (``_same_providers``)."""
+    return all(
+        (old.sha256, new.sha256) == (start, installed) if old.in_project else old.sha256 == new.sha256
+        for old, new in zip(held.reads, loaded.reads, strict=True)
+    )
+
+
+def _resolved(loaded: LoadedConfig[BenchhandConfig]) -> tuple[DeadlinePolicy, dict[str, LimitValue]] | None:
+    """The deadline policy and every registered limit's value ``loaded`` resolves, or None when it resolves with an
+    error: a file that gave no layer, a refused value or a limit out of range, whose fallback value would hide it."""
+    limits = resolve_limits(loaded.layers)
+    errors = (
+        finding for finding in (*loaded.findings, *limits.findings) if finding.severity is Severity.error
+    )
+    if loaded.unusable or next(errors, None) is not None:
+        return None
+    return DeadlinePolicy.from_config(loaded.layers, limits, loaded.unusable), dict(limits.values)
+
+
 class ProviderHost:
     """The discovered providers of one server session, their processes and the environment warmer.
 
@@ -228,9 +279,7 @@ class ProviderHost:
         self._warm_inputs: OpenedInputs | None = None
         self._builtin_root = builtin_root
         self._roots = roots
-        limits = resolve_limits(loaded.layers)
-        self._policy = DeadlinePolicy.from_config(loaded.layers, limits, loaded.unusable)
-        self._addon_fetch_timeout_s = float(limits.values[ADDON_FETCH_TIMEOUT_LIMIT].value)
+        self._policy, self._addon_fetch_timeout_s = _derived(loaded)
         self._lock = threading.Lock()
         self._discovery: Discovery | None = None
         self._managed: dict[str, ManagedProvider] = {}
@@ -456,6 +505,29 @@ class ProviderHost:
         session, so after such a change its inspection no longer shows the settings, and a lease would refuse the
         call: a caller reports nothing from it and builds nothing for it. Starts nothing and reloads nothing."""
         return self._target_refusal() or check_unchanged(self._call_files(None))
+
+    def adopt_settings(
+        self, loaded: LoadedConfig[BenchhandConfig], *, start: str | None, installed: str
+    ) -> bool:
+        """Take ``loaded``, a load of the session's settings files made after the server's own write of the project's
+        ``benchhand.toml``, from the bytes of digest ``start`` to those of ``installed``, as the session's settings,
+        so ``check_inputs`` and a lease check the files against its digests. True only when that write is the one
+        change: ``loaded`` read the same files, the project's file started from the bytes the host held and holds
+        the bytes the write installed, the user's file is unchanged, and ``loaded`` resolves with no error to the
+        provider locations, selection and settings, the deadline policy and every limit the host held, as an edit of
+        ``[project] id`` does. Else, or once the host is closed, False, and a changed file stays refused until a
+        restart. Discovery isn't run again."""
+        with self._lock:
+            held = self._loaded
+            if self._closed or not _same_providers(held, loaded):
+                return False
+            if not _only_written(held, loaded, start, installed):
+                return False
+            resolved = _resolved(loaded)
+            if resolved is None or resolved != _resolved(held):
+                return False
+            self._loaded = loaded
+            return True
 
     def preflight(self, name: str) -> Preflight:
         """The environment key and the pinned distributions of the runnable provider ``name``, from its manifest and

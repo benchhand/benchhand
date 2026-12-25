@@ -2562,6 +2562,84 @@ def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
     assert refused.value.message.startswith("a benchhand.toml changed since discovery read it")
 
 
+WRITTEN_ID = "01J9Z3K4M5N6P7Q8R9S0T1V2W3"
+"""A project id as ``project.open`` with ``init`` writes one."""
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_project_id_written_after_discovery_is_adopted_and_the_settings_check_passes(
+    tmp_path: Path, site: Path
+) -> None:
+    """Bead bhn-9v7xw: ``project.open`` with ``init`` writes ``[project] id`` into the file discovery read; a load
+    made after it gives the same providers, so the host takes it and the next call isn't refused."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    project = tmp_path / "project" / "benchhand.toml"
+    start = sha_of(project)
+    project.write_text(f'[project]\nid = "{WRITTEN_ID}"\n\n' + project.read_text())
+    refused = host.check_inputs()
+
+    adopted = host.adopt_settings(load(tmp_path), start=start, installed=sha_of(project))
+
+    assert refused is not None and refused.code == "infra.provider.manifest_changed"
+    assert adopted is True
+    assert host.check_inputs() is None
+    assert (None, "benchhand.toml", sha_of(project)) in named(host.input_files())
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_an_edit_after_the_write_with_an_out_of_range_limit_is_not_adopted(
+    tmp_path: Path, site: Path
+) -> None:
+    """Bead bhn-9v7xw, review r1: an editor adds ``[freecad] addon_fetch_timeout_s = 0`` once the write installed its
+    bytes. The resolver keeps the default in its place, so only the bytes tell, and the host takes nothing."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    project = tmp_path / "project" / "benchhand.toml"
+    start = sha_of(project)
+    project.write_text(f'[project]\nid = "{WRITTEN_ID}"\n\n' + project.read_text())
+    installed = sha_of(project)
+    project.write_text(project.read_text() + "\n[freecad]\naddon_fetch_timeout_s = 0\n")
+
+    adopted = host.adopt_settings(load(tmp_path), start=start, installed=installed)
+
+    assert adopted is False
+    refused = host.check_inputs()
+    assert refused is not None and refused.code == "infra.provider.manifest_changed"
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_write_whose_bytes_resolve_with_an_out_of_range_limit_is_not_adopted(
+    tmp_path: Path, site: Path
+) -> None:
+    """The bytes are the write's, but they set a limit out of range: a refused value is an error the fallback value
+    would hide, so the host takes nothing."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    project = tmp_path / "project" / "benchhand.toml"
+    start = sha_of(project)
+    project.write_text(project.read_text() + "\n[freecad]\naddon_fetch_timeout_s = 0\n")
+
+    adopted = host.adopt_settings(load(tmp_path), start=start, installed=sha_of(project))
+
+    assert adopted is False
+    refused = host.check_inputs()
+    assert refused is not None and refused.code == "infra.provider.manifest_changed"
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_changed_selection_is_not_adopted_and_stays_refused_until_a_restart(
+    tmp_path: Path, site: Path
+) -> None:
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    project = tmp_path / "project" / "benchhand.toml"
+    start = sha_of(project)
+    project.write_text(f'[project]\nid = "{WRITTEN_ID}"\n\n' + selecting("alpha"))
+
+    adopted = host.adopt_settings(load(tmp_path), start=start, installed=sha_of(project))
+
+    assert adopted is False
+    refused = host.check_inputs()
+    assert refused is not None and refused.code == "infra.provider.manifest_changed"
+
+
 # --- bhn-tiz66: the server keeps what discovery found; an edited or a new manifest takes effect after a restart ---
 
 

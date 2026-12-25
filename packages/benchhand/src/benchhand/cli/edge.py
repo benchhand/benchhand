@@ -97,7 +97,7 @@ from benchhand_core.middleware.provenance import ProviderHost as StampHost
 from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.project.job_service import project_job_service
-from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.project.open import Opened, SettingsWrite, SettingsWritten, inspect_project
 from benchhand_core.providers import (
     InputRoots,
     ProviderFailure,
@@ -331,6 +331,11 @@ class EdgeInputs:
     """For a server started with no project, the provider host of the project ``project.open`` binds, made once;
     None otherwise."""
     builds: QueuedBuilds = field(default_factory=NoQueuedBuilds)
+    settings_written: SettingsWritten | None = None
+    """For a server whose start made a provider host, what ``project.open`` tells once it wrote the bound project's
+    ``benchhand.toml``, with the digests of the bytes the write started from and installed: the settings are loaded
+    again and the host takes them only when that write is the one change and its providers, deadlines and limits
+    are unchanged (``ProviderHost.adopt_settings``, bead bhn-9v7xw). None otherwise."""
     client: ClientState = field(default_factory=NoClientState)
     """What the calling client's host reports, which ``project.open`` gives as ``read_only``: for ``benchhand mcp``
     the profile of the client that makes each call (spec 014, FR-029); never read-only for a command."""
@@ -811,6 +816,7 @@ def build_edge(
             _policy_folders(loaded, search, call, target) if call.context.call_id in authorized else ()
         ),
         **_runtime_inputs(runtime, providers, server=server),
+        settings_written=_settings_written(paths, project, providers) if server else None,
     )
     try:
         registry, chain = _chain(
@@ -887,6 +893,25 @@ def _runtime_inputs(
     if providers is None:
         found["provider_hosts"] = runtime.hosts
     return found
+
+
+def _settings_written(
+    paths: ConfigPaths, project: Path | None, providers: ProviderHost | None
+) -> SettingsWritten | None:
+    """What a server's ``project.open`` tells once it wrote ``benchhand.toml`` in ``folder``: for the project bound at
+    start, whose provider host read the file before, the files ``paths`` names are loaded again and offered to the
+    host with the digests of the bytes the write started from and installed, and the host takes them only when that
+    write is the one change. A server with no start host has nothing to tell: the host of a project bound later is
+    made after the open."""
+    if providers is None or project is None:
+        return None
+
+    def written(folder: Path, write: SettingsWrite) -> None:
+        if folder == project:
+            loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
+            providers.adopt_settings(loaded, start=write.start, installed=write.installed)
+
+    return written
 
 
 def _server_fields(server: bool, given: Path | None, host: Host) -> dict[str, Any]:

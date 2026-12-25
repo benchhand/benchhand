@@ -35,6 +35,7 @@ from benchhand.server import serve as serve_module
 from benchhand.server.serve import serve
 from benchhand_contracts import Envelope
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, REGISTRY_FILE
+from benchhand_core.tools import project_open as project_open_tool
 from mcp.server.lowlevel.server import Server
 from repo_support import CHECKOUT
 
@@ -300,6 +301,73 @@ def test_a_server_started_in_lamp_fdm_is_bound_to_it_and_keeps_it(tmp_path: Path
     assert "id =" not in (other / "benchhand.toml").read_text(encoding="utf-8")
     assert read["payload"]["text"] == (lamp / "benchhand.toml").read_text(encoding="utf-8")
     assert client.end_input() == 0
+
+
+BUILTIN_MANIFEST_CHECKS = {
+    "provider.manifest.dynamics_mujoco": "pass",
+    "provider.manifest.freecad": "pass",
+    "provider.manifest.sheet_flatmat": "pass",
+    "provider.manifest.solver_calculix": "pass",
+    "provider.manifest.topopt_scikit": "pass",
+}
+"""The doctor's manifest check of each built-in provider, on a server whose settings discovery read still hold."""
+
+
+def test_a_server_bound_to_lamp_fdm_keeps_its_providers_after_its_own_init_rewrites_benchhand_toml(
+    tmp_path: Path, lamp: Path
+) -> None:
+    """Bead bhn-9v7xw: ``--project`` binds the uninitialised copy at start, so the provider host reads its
+    ``benchhand.toml`` before ``project.open`` with ``init`` writes ``[project] id`` into it. The provider call on the
+    same server after that isn't refused as changed settings (``infra.provider.manifest_changed``)."""
+    client = Client(build_edge(lamp, host(tmp_path, tmp_path), server=True))
+
+    opened = client.call("project.open", {"init": True})
+    doctor = client.call("env.doctor", {})
+    assert client.end_input() == 0
+
+    assert (opened["status"], opened["payload"]["source"]) == ("ok", "option")
+    assert f'id = "{opened["payload"]["project_id"]}"' in (lamp / "benchhand.toml").read_text(
+        encoding="utf-8"
+    )
+    checks = [check for check in doctor["payload"]["checks"] if check["id"].startswith("provider.")]
+    manifests = {
+        check["id"]: check["status"] for check in checks if check["id"].startswith("provider.manifest.")
+    }
+    assert manifests == BUILTIN_MANIFEST_CHECKS
+    codes = {fact["value"] for check in checks for fact in check.get("facts", []) if fact["name"] == "code"}
+    assert "infra.provider.manifest_changed" not in codes
+    # The provider checks judged the file init wrote, and the run's report names the one it loaded at start, so the
+    # stamp is withheld rather than credit the start's bytes.
+    assert "provenance" not in doctor
+    assert "chain.provenance.not_stamped" in {finding["code"] for finding in doctor["findings"]}
+
+
+def test_a_settings_edit_after_the_servers_own_init_is_not_taken_and_its_providers_stay_refused(
+    tmp_path: Path, lamp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-9v7xw, review r1: an editor adds an out-of-range ``[freecad] addon_fetch_timeout_s`` once init wrote
+    ``[project] id`` and before the host is told. The file no longer holds the bytes init wrote, so the host takes
+    nothing, and the doctor's provider checks on the same server fail as changed settings."""
+    real_open = project_open_tool.open_project
+
+    def open_then_edit(folder: Path, **options: Any) -> Any:
+        opened = real_open(folder, **options)
+        with (folder / "benchhand.toml").open("a", encoding="utf-8") as file:
+            file.write("\n[freecad]\naddon_fetch_timeout_s = 0\n")
+        return opened
+
+    monkeypatch.setattr(project_open_tool, "open_project", open_then_edit)
+    client = Client(build_edge(lamp, host(tmp_path, tmp_path), server=True))
+
+    opened = client.call("project.open", {"init": True})
+    doctor = client.call("env.doctor", {})
+    assert client.end_input() == 0
+
+    assert opened["status"] == "ok"
+    checks = [check for check in doctor["payload"]["checks"] if check["id"].startswith("provider.")]
+    codes = {fact["value"] for check in checks for fact in check.get("facts", []) if fact["name"] == "code"}
+    assert "infra.provider.manifest_changed" in codes
+    assert "pass" not in {check["status"] for check in checks if check["id"].startswith("provider.manifest.")}
 
 
 def test_a_tool_of_the_old_layout_is_an_unknown_tool_and_leaves_a_v8_project_as_it_was(

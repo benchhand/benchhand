@@ -87,7 +87,7 @@ from __future__ import annotations
 import contextlib
 import os
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -141,6 +141,8 @@ __all__ = [
     "STALE_OPEN",
     "Opened",
     "Refused",
+    "SettingsWrite",
+    "SettingsWritten",
     "handle_site",
     "inspect_project",
     "open_project",
@@ -170,6 +172,20 @@ ROOT_PATH = "."
 
 
 @dataclass(frozen=True)
+class SettingsWrite:
+    """The one write of ``benchhand.toml`` an open made: the sha256 of the bytes it started from, None for a file
+    it created, and of the bytes it installed (bead bhn-9v7xw)."""
+
+    start: str | None
+    installed: str
+
+
+SettingsWritten = Callable[[Path, SettingsWrite], None]
+"""What an open that wrote ``benchhand.toml`` tells the run that opened it: the folder and the write (bead
+bhn-9v7xw)."""
+
+
+@dataclass(frozen=True)
 class Opened:
     """An open project: its folder, resolved, its id, this worktree's id, and the folder's path relative to the
     worktree root as ``<W>/location`` records it. ``created_repo`` and ``initialised`` say what this open wrote
@@ -188,6 +204,9 @@ class Opened:
     queued: tuple[str, ...] = ()
     """Open step 5: the versions with neither a build nor a failed build, which the server builds
     (:func:`~benchhand_core.project.build_queue.build_queue`)."""
+    settings_write: SettingsWrite | None = None
+    """The write of ``benchhand.toml`` this open made, for ``initialised`` or ``created_repo``; None when it wrote
+    none."""
 
 
 @dataclass(frozen=True)
@@ -829,6 +848,7 @@ def _open_locked(
     )
     if isinstance(edited, Finding):
         return Refused(edited)
+    edit_findings, settings_write = edited
     with _pinned_folder(examined.folder) as pinned:
         changed = _site_changed(store, state, examined, asked, where)
         if changed is not None and _publishes(where):
@@ -845,8 +865,9 @@ def _open_locked(
         current.stage,
         created_repo=opening.created_repo,
         initialised=project_id != examined.project_id,
-        findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
+        findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edit_findings),
         queued=queued,
+        settings_write=settings_write,
     )
 
 
@@ -1041,19 +1062,19 @@ def _moved(store: Store, recorded: str, folder: Path) -> Refused:
 
 def _write_settings(
     examined: _Examined, new_id: str | None, created_repo: bool
-) -> tuple[Finding, ...] | Finding:
+) -> tuple[tuple[Finding, ...], SettingsWrite | None] | Finding:
     """Write ``[project] id`` for an init or a ``new_id`` and ``[git] branch = "always"`` in a repository this open
     created, each an edit that leaves every other byte of ``benchhand.toml`` as it was. The bytes the edit starts
     from must name the id ``examined`` read, so a file another project's replaced it with since is
     ``project.changed``. Returns the write's warnings, such as the ``write.recovered`` of an editor's bytes it kept,
-    or its refusal."""
+    and the digests of the bytes it started from and installed, None with nothing to write; or its refusal."""
     edits: list[tuple[list[str | int], str]] = []
     if new_id is not None:
         edits.append((["project", "id"], new_id))
     if created_repo:
         edits.append((["git", "branch"], BRANCH_ALWAYS))
     if not edits:
-        return ()
+        return (), None
     text = read_text(examined.folder, CONFIG_FILE) if examined.settings_present else ""
     if isinstance(text, Finding):
         return text
@@ -1069,8 +1090,10 @@ def _write_settings(
         if isinstance(edited, Finding):
             return edited
         text = edited
-    written = write_one_path(examined.folder, OnePathWrite(CONFIG_FILE, start, text.encode()))
-    return written.findings if written.written else written.findings[0]
+    written = write_one_path(examined.folder, OnePathWrite(CONFIG_FILE, start, goal := text.encode()))
+    if not written.written:
+        return written.findings[0]
+    return written.findings, SettingsWrite(start, sha256_of(goal))
 
 
 def inspect_project(folder: Path) -> Opened | Refused:
