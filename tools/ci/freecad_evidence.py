@@ -101,7 +101,10 @@ SUITE_PATHS = (
     "tests/fixtures/fea-beam",
     "tests/fixtures/fea-ear",
     "tests/test_release_providers.py",
+    "tests/_fea_evidence.py",
     "tests/fixtures/lamp-fdm-fea",
+    "providers/solver-calculix/tests/fixtures/fea-kirsch",
+    "tests/fixtures/fea-kirsch",
     "providers/topopt-scikit/host_tests/test_topopt_run.py",
     "providers/topopt-scikit/host_tests/support.py",
     "providers/freecad/tests/freecad_stand_in.py",
@@ -114,7 +117,7 @@ SUITE_PATHS = (
 candidate, the document builder's acceptance from installed wheels on the lamp (M4.18) with its MCP client, the gmsh and
 CalculiX of the bundle, ``solver/mesh`` with that gmsh and ``solver/solve`` with that ccx on the fea-beam, the build job's
 static analysis of the fea-beam and the fea-ear on them, the lamp's static analysis through an installed candidate with
-them (M3.18), the topology run on the cantilever with that gmsh, and the steps around them."""
+them and the judge of its results, the Kirsch plate's mesh and static analysis (M3.18), the topology run on the cantilever with that gmsh, and the steps around them."""
 REQUIRED_STEPS = ("install", "tests", "mesh", "topopt")
 """The steps a leg has to give, each ``success``: the pinned archive's install, the tests run on it, ``solver/mesh``
 with its gmsh, ``solver/solve`` with its ccx and the build job's static analysis, and the topology run with its gmsh."""
@@ -184,6 +187,10 @@ REQUIRED_CASES = (
             "test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers",
         )
     ),
+    (
+        ANALYSIS_CASES,
+        "test_the_kirsch_plate_converges_to_the_peak_at_its_hole_s_edge_on_straight_sided_elements",
+    ),
     *(
         (MESH_CASES, case)
         for case in (
@@ -196,6 +203,10 @@ REQUIRED_CASES = (
             "test_a_load_witness_left_from_an_earlier_step_on_a_face_with_another_normal_is_fea_feature_unknown",
             "test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face",
         )
+    ),
+    (
+        MESH_CASES,
+        "test_the_kirsch_plate_s_curved_hole_meshes_to_straight_sided_elements_and_the_same_bytes_twice",
     ),
     *(
         (SOLVE_CASES, case)

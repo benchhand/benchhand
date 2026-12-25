@@ -1,0 +1,10 @@
+# The elastic data fea-beam uses, with the strength the safety factor is judged against. The peak's stress concentration
+# doesn't depend on the modulus, and only slightly on Poisson's ratio through the plate's thickness.
+[petg]
+name = "PETG"
+density_g_cm3 = 1.27
+
+[petg.mechanical]
+e_mpa = 2000
+nu = 0.35
+strength_mpa = 40

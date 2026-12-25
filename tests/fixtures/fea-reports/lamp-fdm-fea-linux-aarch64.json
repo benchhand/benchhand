@@ -1,0 +1,142 @@
+{
+  "checks": [
+    {
+      "check": "fea.strength",
+      "message": "LMP-0001/head has no measured value: the solve is not_converged (level 1 at 11.41 mm: 0.01159 mm, 0.1299 MPa; level 2 at 7.606 mm: 0.01177 mm, 0.1786 MPa; level 3 at 5.071 mm: 0.01168 mm, 0.1522 MPa; level 4 at 3.381 mm: 0.01163 mm, 0.1604 MPa; level 5 at 2.254 mm: 0.01159 mm, 0.2137 MPa)",
+      "milestone": "build",
+      "reason": "fea.not_converged",
+      "report": {
+        "code": "fea.not_converged",
+        "convergence": {
+          "displacement_pct": 0.26840924623269474,
+          "stress_pct": 24.950424633358693
+        },
+        "label": "homogeneous solid model; infill and orientation not modelled",
+        "levels": [
+          {
+            "level": 1,
+            "max_displacement_mm": 0.011591070988274199,
+            "max_von_mises_mpa": 0.12992724192789593,
+            "nodes": 8650,
+            "nodes_outside_zone": 7580,
+            "size_mm": 11.40945332082129
+          },
+          {
+            "level": 2,
+            "max_displacement_mm": 0.011771515316353846,
+            "max_von_mises_mpa": 0.17863343146001534,
+            "nodes": 14013,
+            "nodes_outside_zone": 12326,
+            "size_mm": 7.60630221388086
+          },
+          {
+            "level": 3,
+            "max_displacement_mm": 0.011681573974324047,
+            "max_von_mises_mpa": 0.15219351126232,
+            "nodes": 27301,
+            "nodes_outside_zone": 25144,
+            "size_mm": 5.070868142587241
+          },
+          {
+            "level": 4,
+            "max_displacement_mm": 0.011625758287345403,
+            "max_von_mises_mpa": 0.16039418565470168,
+            "nodes": 65439,
+            "nodes_outside_zone": 60924,
+            "size_mm": 3.3805787617248266
+          },
+          {
+            "level": 5,
+            "max_displacement_mm": 0.011594637209009285,
+            "max_von_mises_mpa": 0.21371764579762711,
+            "nodes": 178213,
+            "nodes_outside_zone": 167901,
+            "size_mm": 2.253719174483218
+          }
+        ],
+        "load_case": "head",
+        "part": "LMP-0001",
+        "status": "not_converged",
+        "zone": {
+          "exclude_mm": 5,
+          "features": [
+            "mount_slots",
+            "mount_counterbores",
+            "seat"
+          ]
+        }
+      },
+      "status": "unknown",
+      "subject": "LMP-0001/head"
+    },
+    {
+      "check": "fea.stiffness",
+      "message": "LMP-0001/head has no measured value: the solve is not_converged (level 1 at 11.41 mm: 0.01159 mm, 0.1299 MPa; level 2 at 7.606 mm: 0.01177 mm, 0.1786 MPa; level 3 at 5.071 mm: 0.01168 mm, 0.1522 MPa; level 4 at 3.381 mm: 0.01163 mm, 0.1604 MPa; level 5 at 2.254 mm: 0.01159 mm, 0.2137 MPa)",
+      "milestone": "build",
+      "reason": "fea.not_converged",
+      "report": {
+        "code": "fea.not_converged",
+        "convergence": {
+          "displacement_pct": 0.26840924623269474,
+          "stress_pct": 24.950424633358693
+        },
+        "label": "homogeneous solid model; infill and orientation not modelled",
+        "levels": [
+          {
+            "level": 1,
+            "max_displacement_mm": 0.011591070988274199,
+            "max_von_mises_mpa": 0.12992724192789593,
+            "nodes": 8650,
+            "nodes_outside_zone": 7580,
+            "size_mm": 11.40945332082129
+          },
+          {
+            "level": 2,
+            "max_displacement_mm": 0.011771515316353846,
+            "max_von_mises_mpa": 0.17863343146001534,
+            "nodes": 14013,
+            "nodes_outside_zone": 12326,
+            "size_mm": 7.60630221388086
+          },
+          {
+            "level": 3,
+            "max_displacement_mm": 0.011681573974324047,
+            "max_von_mises_mpa": 0.15219351126232,
+            "nodes": 27301,
+            "nodes_outside_zone": 25144,
+            "size_mm": 5.070868142587241
+          },
+          {
+            "level": 4,
+            "max_displacement_mm": 0.011625758287345403,
+            "max_von_mises_mpa": 0.16039418565470168,
+            "nodes": 65439,
+            "nodes_outside_zone": 60924,
+            "size_mm": 3.3805787617248266
+          },
+          {
+            "level": 5,
+            "max_displacement_mm": 0.011594637209009285,
+            "max_von_mises_mpa": 0.21371764579762711,
+            "nodes": 178213,
+            "nodes_outside_zone": 167901,
+            "size_mm": 2.253719174483218
+          }
+        ],
+        "load_case": "head",
+        "part": "LMP-0001",
+        "status": "not_converged",
+        "zone": {
+          "exclude_mm": 5,
+          "features": [
+            "mount_slots",
+            "mount_counterbores",
+            "seat"
+          ]
+        }
+      },
+      "status": "unknown",
+      "subject": "LMP-0001/head"
+    }
+  ]
+}

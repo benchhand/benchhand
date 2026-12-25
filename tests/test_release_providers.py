@@ -23,7 +23,8 @@ benchhand's own four distributions at the placeholder sha256, and the host fills
 checked against the release's ``SHA256SUMS``, before kernel-cadquery and kernel-build123d each build a box part
 (bhn-qhi2r).
 A copy of lamp-fdm, unpatched, is saved and built through the installed ``benchhand mcp`` on kernel-cadquery
-(M3.7e), and two clean builds of lamp-fdm-fea solve its load case on the real gmsh and ccx (M3.18). The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
+(M3.7e), and, with ``BENCHHAND_TEST_LAMP_FEA=1``, two clean builds of lamp-fdm-fea solve its load case on the real
+gmsh and ccx (M3.18). The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ import stat
 import subprocess
 import sys
 import time
+import tomllib
 import zipfile
 from base64 import urlsafe_b64encode
 from dataclasses import dataclass
@@ -43,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _fea_evidence import fea_faults
 from _rc_mcp import Served
 from _rc_wheels import (
     UV,
@@ -713,9 +716,19 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
 
 
 LAMP_FEA = ROOT / "tests" / "fixtures" / "lamp-fdm-fea"
+LAMP_FEA_STRENGTH_MPA = float(
+    tomllib.loads((LAMP_FEA / "materials.toml").read_text(encoding="utf-8"))["petg"]["mechanical"][
+        "strength_mpa"
+    ]
+)
+"""The strength lamp-fdm-fea's PETG states, which a credited safety factor is judged against."""
 SOLVER_TOOLS = {name: shutil.which(name) for name in ("gmsh", "ccx")}
 """The gmsh and ccx the installed solver provider finds on ``PATH``, as ``freecad-qualification.yml`` puts the bundle's
-first; a host with neither skips the cases below, and that workflow's evidence needs each of them passed."""
+first."""
+LAMP_FEA_OPT_IN = "BENCHHAND_TEST_LAMP_FEA"
+"""Set to 1 by ``freecad-qualification.yml`` alone: the two builds take about 13 minutes on one thread each, which the
+wheels job's time limit can't hold, so a ``-m wheel`` run without it skips them, even with a gmsh and a ccx on
+``PATH``. That workflow's evidence needs each case passed, so there a skip fails."""
 FEA_CASE = "LMP-0001/head"
 
 
@@ -737,8 +750,8 @@ def lamp_fea(
 
 
 pytestmark_fea = pytest.mark.skipif(
-    None in SOLVER_TOOLS.values(),
-    reason="needs a gmsh and a ccx on PATH, as the bundle's are in qualification",
+    os.environ.get(LAMP_FEA_OPT_IN) != "1" or None in SOLVER_TOOLS.values(),
+    reason=f"needs {LAMP_FEA_OPT_IN}=1 and a gmsh and a ccx on PATH, as qualification gives the bundle's",
 )
 
 
@@ -748,23 +761,18 @@ def test_an_installed_candidate_records_fea_strength_and_stiffness_of_lamp_fdm_f
 ) -> None:
     """M3.18 (bhn-ni4ib.19): through the installed ``benchhand mcp`` on kernel-cadquery, the real gmsh and ccx, a build
     of a saved copy of lamp-fdm-fea builds every part and the assembly and records ``fea.strength`` and
-    ``fea.stiffness`` for the load case of LMP-0001, and for no other subject. Each is a pass or a fail with its
-    ``measured`` value, or ``unknown`` with ``fea.not_converged`` and none, so neither is ever a pass without
-    ``measured``: a solver failure, such as the ``nonpositive jacobian`` of a second-order mesh of the lamp's curved
-    base plate that gmsh's default nodes gave before M3.18, is neither."""
+    ``fea.stiffness`` for the load case of LMP-0001, and for no other subject, and their outcome is evidence
+    (``_fea_evidence.fea_faults``): ``unknown`` with ``fea.not_converged`` after all five levels, or converged by
+    both changes between the last two levels recomputed under 3 %, with each measured value the report's in its
+    quantity and unit, and a strength withheld as ``fea.strength_ineligible`` only with no ``measured``. A solver
+    failure, such as the ``nonpositive jacobian`` of a second-order mesh of the lamp's curved base plate that gmsh's
+    default nodes gave before M3.18, is none of these."""
     for result, job in lamp_fea:
         payload = result["result"]["payload"]
         assert (result["result"]["status"], payload["assembly"]) == ("ok", "built"), result["result"]
         assert {row["pn"]: row["state"] for row in payload["parts"]} == dict.fromkeys(LAMP_ALL, "built")
         found = _fea_checks(job)
-        assert sorted(found) == ["fea.stiffness", "fea.strength"]
-        for check, row in found.items():
-            outcome = (row["status"], row.get("reason"), "measured" in row, row["report"]["status"])
-            assert outcome in {
-                ("pass", None, True, "converged"),
-                ("fail", None, True, "converged"),
-                ("unknown", "fea.not_converged", False, "not_converged"),
-            }, (check, row)
+        assert fea_faults(found, LAMP_FEA_STRENGTH_MPA) == [], found
 
 
 @pytestmark_fea
@@ -772,9 +780,15 @@ def test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers(
     lamp_fea: list[tuple[dict[str, Any], Path]],
 ) -> None:
     """Each build has a project, caches and part cache of its own, so neither reuses the other's solves: every
-    level's size, node count and values, and the convergence, are those of both."""
+    level's size, node count and values, the convergence, and each result's outcome and measured value are those of
+    both, and both are evidence of that outcome, so two equal truncated or misreported studies don't pass."""
     first, second = (_fea_checks(job) for _, job in lamp_fea)
 
-    assert first["fea.strength"]["report"] == second["fea.strength"]["report"]
-    assert first["fea.stiffness"]["report"] == second["fea.stiffness"]["report"]
-    assert len(first["fea.strength"]["report"]["levels"]) >= 2
+    assert [fea_faults(each, LAMP_FEA_STRENGTH_MPA) for each in (first, second)] == [[], []]
+    for check in ("fea.strength", "fea.stiffness"):
+        assert first[check]["report"] == second[check]["report"]
+        outcome = [
+            (each[check]["status"], each[check].get("reason"), each[check].get("measured"))
+            for each in (first, second)
+        ]
+        assert outcome[0] == outcome[1]

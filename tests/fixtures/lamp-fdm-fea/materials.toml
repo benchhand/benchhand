@@ -4,6 +4,9 @@
 name = "PETG"
 density_g_cm3 = 1.27
 
+# Model assumptions of the fixture, not measured properties of the printed plate (README, "The material data"):
+# e_mpa is about 5.5 % below the 2116.8 MPa X-Y modulus of the PolyLite PETG data sheet, V5.4; nu has no cited
+# source; strength_mpa is the fixture's own, not a tested allowable.
 [petg.mechanical]
 e_mpa = 2000
 nu = 0.35
