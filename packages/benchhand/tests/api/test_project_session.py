@@ -66,6 +66,9 @@ class RootsClient:
         self._replies: queue.Queue[dict[str, Any]] = queue.Queue()
         self._lock = threading.Lock()
         self._next = 0
+        self.in_call = False
+        self.server_requests: list[tuple[str, bool]] = []
+        """Each request the server made of the client: its method, and whether a call was in flight."""
         in_read, in_write = os.pipe()
         out_read, out_write = os.pipe()
         self._to_server = os.fdopen(in_write, "wb")
@@ -94,6 +97,8 @@ class RootsClient:
     def _read(self) -> None:
         while line := self._from_server.readline():
             message = json.loads(line)
+            if "method" in message:
+                self.server_requests.append((message["method"], self.in_call))
             if message.get("method") == "roots/list":
                 threading.Thread(target=self._answer, args=(message["id"],), daemon=True).start()
             elif "id" in message:
@@ -126,7 +131,11 @@ class RootsClient:
         params: dict[str, Any] = {"name": tool, "arguments": arguments}
         if meta is not None:
             params["_meta"] = meta
-        reply = self.request("tools/call", params)
+        self.in_call = True
+        try:
+            reply = self.request("tools/call", params)
+        finally:
+            self.in_call = False
         assert "result" in reply, reply
         return reply["result"]["structuredContent"]
 
@@ -193,6 +202,34 @@ def test_the_project_option_binds_at_start_as_option(tmp_path: Path, clients: li
     client = _start(clients, tmp_path, _empty(tmp_path, "work"), options={"given": lamp})
 
     assert _opened(client) == (str(lamp), "option")
+
+
+def _wait_for_requests(client: RootsClient, count: int) -> None:
+    """Wait until the server has made ``count`` requests of the client."""
+    deadline = time.monotonic() + WAIT_S
+    while len(client.server_requests) < count:
+        assert time.monotonic() < deadline, client.server_requests
+        time.sleep(0.01)
+
+
+def test_the_server_asks_only_for_roots_and_only_between_calls(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    """FR-009: over a session, the only request the server makes is ``roots/list``, once after ``initialized`` and
+    once after a roots change, and none while a call is in flight; it sends no elicitation or sampling."""
+    lamp = _lamp(tmp_path, "lamp")
+    other = _empty(tmp_path, "other")
+    client = _start(clients, tmp_path, other, Script(ROOTS, answers=[[], [lamp.as_uri()]]))
+    _wait_for_requests(client, 1)
+    client.call("flow.guide", {})
+    client.send({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"})
+    _wait_for_requests(client, 2)
+    opened = client.call("project.open", {"init": True})
+    client.call("flow.guide", {})
+    assert client.end_input() == 0
+
+    assert opened["payload"]["root"] == str(lamp)
+    assert client.server_requests == [("roots/list", False), ("roots/list", False)]
 
 
 def test_the_one_root_that_holds_a_record_binds_as_root(tmp_path: Path, clients: list[RootsClient]) -> None:

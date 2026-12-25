@@ -20,6 +20,7 @@ import queue
 import shutil
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -30,8 +31,11 @@ import pytest
 from benchhand.cli import main
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
+from benchhand.server import serve as serve_module
 from benchhand.server.serve import serve
 from benchhand_contracts import Envelope
+from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, REGISTRY_FILE
+from mcp.server.lowlevel.server import Server
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 LAMP_FDM = REPOSITORY / "tests" / "fixtures" / "lamp-fdm"
@@ -41,6 +45,8 @@ INSTRUCTIONS = (
     "This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; "
     "ask the user at gates as instructed."
 )
+HANDSHAKE_VERSIONS = ("2025-06-18", "2025-11-25")
+MODERN_VERSION = "2026-07-28"
 M1_TOOLS = {"project.open", "flow.guide", "record.read", "env.doctor"}
 """The read tools of design-v8.7 §14's M1.7 row, which the server must list."""
 INITIALIZE = {
@@ -96,7 +102,7 @@ def tree(folder: Path) -> dict[str, bytes]:
 class Client:
     """``serve()`` on two pipes on a thread of its own, and the client's end of both, initialized."""
 
-    def __init__(self, edge: Edge) -> None:
+    def __init__(self, edge: Edge, *, protocol: str = "2025-06-18") -> None:
         self.exit: int | None = None
         self.failure: BaseException | None = None
         self._replies: queue.Queue[bytes] = queue.Queue()
@@ -110,7 +116,17 @@ class Client:
         )
         self._server.start()
         threading.Thread(target=self._read_replies, daemon=True).start()
-        self.initialized = self.request("initialize", INITIALIZE["params"])
+        if protocol == MODERN_VERSION:
+            # No handshake on the stateless era: the client asks what the server is, and every request carries its
+            # own protocol version.
+            meta = {
+                "io.modelcontextprotocol/protocolVersion": protocol,
+                "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }
+            self.initialized = self.request("server/discover", {"_meta": meta})
+            return
+        self.initialized = self.request("initialize", {**INITIALIZE["params"], "protocolVersion": protocol})
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     def _serve(self, edge: Edge, stdin: Any, stdout: Any) -> None:
@@ -181,6 +197,24 @@ def test_initialize_gives_the_bootstrap_instructions_and_tools_alone(unbound: Cl
     assert result["instructions"] == INSTRUCTIONS
     assert set(result["capabilities"]) == {"tools"}
     assert result["serverInfo"]["name"] == "benchhand"
+
+
+@pytest.mark.parametrize("protocol", [*HANDSHAKE_VERSIONS, MODERN_VERSION])
+def test_each_negotiated_protocol_version_gets_the_bootstrap_instructions_byte_for_byte(
+    protocol: str, tmp_path: Path
+) -> None:
+    """FR-007, FR-010: 2025-06-18 and 2025-11-25 negotiate by ``initialize``, and 2026-07-28, which has no
+    handshake, by ``server/discover``; each answers spec 008's text, and the handshake ones the version asked for."""
+    work = tmp_path / "work"
+    work.mkdir()
+    client = Client(build_edge(None, host(work, tmp_path), server=True), protocol=protocol)
+
+    result = client.initialized["result"]
+
+    assert result["instructions"] == INSTRUCTIONS
+    if protocol != MODERN_VERSION:
+        assert result["protocolVersion"] == protocol
+    assert client.end_input() == 0
 
 
 def test_the_tool_list_is_the_mcp_view_with_the_bundled_schemas_and_descriptor_hints(unbound: Client) -> None:
@@ -326,3 +360,67 @@ def test_a_project_option_without_a_benchhand_toml_is_a_start_error(
     out, err = capsys.readouterr()
     assert (stopped.value.code, out) == (2, "")
     assert "cli.project_required" in err
+
+
+@pytest.fixture
+def servers(monkeypatch: pytest.MonkeyPatch) -> list[Server[Any]]:
+    """Each SDK ``Server`` that ``serve()`` builds in the test, in the order it built them."""
+    built: list[Server[Any]] = []
+
+    class Recorded(Server[Any]):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            built.append(self)
+
+    monkeypatch.setattr(serve_module, "Server", Recorded)
+    return built
+
+
+def test_the_server_carries_no_sdk_telemetry_middleware(tmp_path: Path, servers: list[Server[Any]]) -> None:
+    """FR-043, research R6: the SDK installs its ``OpenTelemetryMiddleware`` by default; the server's list is empty,
+    so spec 011's telemetry slot stays the only one and no span is made."""
+    work = tmp_path / "work"
+    work.mkdir()
+    client = Client(build_edge(None, host(work, tmp_path), server=True))
+    client.call("flow.guide", {})
+    assert client.end_input() == 0
+
+    [server] = servers
+    assert server.middleware == []
+
+
+def test_a_registry_with_a_body_lacking_a_descriptor_is_a_refused_start(
+    tmp_path: Path,
+    lamp: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    servers: list[Server[Any]],
+) -> None:
+    """FR-004: a registry that ``ToolRegistry.load`` refuses ends the start: the finding's code on stderr, a non-zero
+    exit, nothing on stdout, and no server built, so no tool is served."""
+    folder = tmp_path / "registry"
+    shutil.copytree(BUNDLED, folder)
+    registry = json.loads((folder / REGISTRY_FILE).read_text(encoding="utf-8"))
+    registry["tools"] = [entry for entry in registry["tools"] if entry["descriptor"]["name"] != "env.doctor"]
+    (folder / REGISTRY_FILE).write_text(json.dumps(registry), encoding="utf-8")
+    for name, value in {
+        "HOME": tmp_path,
+        "XDG_CONFIG_HOME": tmp_path / "xdg-config",
+        "XDG_STATE_HOME": tmp_path / "xdg-state",
+        "XDG_CACHE_HOME": tmp_path / "xdg-cache",
+        "XDG_DATA_HOME": tmp_path / "xdg-data",
+        "BENCHHAND_STATE_DIR": tmp_path / "state",
+    }.items():
+        monkeypatch.setenv(name, str(value))
+    real = Host.current
+    monkeypatch.setattr(Host, "current", lambda: replace(real(), registry_folder=folder))
+
+    with pytest.raises(SystemExit) as stopped:
+        main(["mcp", "--project", str(lamp)])
+
+    out, err = capsys.readouterr()
+    assert stopped.value.code == 2
+    assert out == ""
+    assert BODY_WITHOUT_DESCRIPTOR in err
+    assert "env.doctor" in err
+    assert servers == []
