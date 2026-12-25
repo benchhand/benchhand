@@ -213,4 +213,5 @@ def test_two_builds_of_one_version_give_identical_mount_results(
 
     again, _ = _build(*seated)
 
+    assert set(_mounts(first)) == {"j-007"}
     assert _mounts(again) == _mounts(first)
