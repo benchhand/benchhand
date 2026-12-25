@@ -242,6 +242,10 @@ class LoadCase(ContractModel):
     """
     The size in mm of the zone round a held or loaded face that stress is not judged in, because a fully held face gives a singularity at its edge. Omitted, the solver's default of 5 mm (design-v8.7 §6 Convergence)
     """
+    kt: Annotated[float | None, Field(ge=1.0, le=100.0)] = None
+    """
+    The stress concentration factor, from 1 to 100, that the nominal stress of each zone's sections is taken times before it is compared with the peak outside the zones, since a nominal stress leaves out a notch's concentration. Omitted, 3, a hole in a wide plate's (design-v8.7 §6 Strength eligibility)
+    """
 
 
 class PartFile(ContractModel):

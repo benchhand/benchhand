@@ -18185,6 +18185,27 @@
               "nodes": 2210,
               "maxVonMisesMpa": 0.61
             }
+          ],
+          "sections": [
+            {
+              "group": 1,
+              "cuts": 31,
+              "nominalMpa": 3.07,
+              "cut": {
+                "axis": "x",
+                "atMm": 0.6,
+                "areaMm2": 192,
+                "axialN": 0,
+                "shearN": 10,
+                "bendingNmm": 1000,
+                "torsionNmm": 0.2
+              }
+            },
+            {
+              "group": 2,
+              "cuts": 0,
+              "unassessed": "section_irregular"
+            }
           ]
         },
         {
@@ -18268,6 +18289,27 @@
                 "nodes": 2210,
                 "maxVonMisesMpa": 0.61
               }
+            ],
+            "sections": [
+              {
+                "group": 1,
+                "cuts": 31,
+                "nominalMpa": 3.07,
+                "cut": {
+                  "axis": "x",
+                  "atMm": 0.6,
+                  "areaMm2": 192,
+                  "axialN": 0,
+                  "shearN": 10,
+                  "bendingNmm": 1000,
+                  "torsionNmm": 0.2
+                }
+              },
+              {
+                "group": 2,
+                "cuts": 0,
+                "unassessed": "section_irregular"
+              }
             ]
           }
         },
@@ -18320,6 +18362,27 @@
                 "maxVonMisesMpa": 0.61
               }
             ],
+            "sections": [
+              {
+                "group": 1,
+                "cuts": 31,
+                "nominalMpa": 3.07,
+                "cut": {
+                  "axis": "x",
+                  "atMm": 0.6,
+                  "areaMm2": 192,
+                  "axialN": 0,
+                  "shearN": 10,
+                  "bendingNmm": 1000,
+                  "torsionNmm": 0.2
+                }
+              },
+              {
+                "group": 2,
+                "cuts": 0,
+                "unassessed": "section_irregular"
+              }
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -18370,6 +18433,27 @@
                 "group": 2,
                 "nodes": 2210,
                 "maxVonMisesMpa": 0.61
+              }
+            ],
+            "sections": [
+              {
+                "group": 1,
+                "cuts": 31,
+                "nominalMpa": 3.07,
+                "cut": {
+                  "axis": "x",
+                  "atMm": 0.6,
+                  "areaMm2": 192,
+                  "axialN": 0,
+                  "shearN": 10,
+                  "bendingNmm": 1000,
+                  "torsionNmm": 0.2
+                }
+              },
+              {
+                "group": 2,
+                "cuts": 0,
+                "unassessed": "section_irregular"
               }
             ]
           }
@@ -18483,6 +18567,48 @@
               0
             ],
             "nodesOutsideZone": 44109
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverZoneSection",
+      "valid": [
+        {
+          "group": 2,
+          "cuts": 0,
+          "unassessed": "section_irregular"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/group",
+          "instance": {
+            "cuts": 0,
+            "unassessed": "section_irregular"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "group": 2,
+            "cuts": 0,
+            "unassessed": "section_irregular",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/group",
+          "instance": {
+            "group": "not-a-number",
+            "cuts": 0,
+            "unassessed": "section_irregular"
           }
         }
       ]

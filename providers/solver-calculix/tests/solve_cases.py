@@ -82,9 +82,12 @@ RESULTS = {
     "displacement": DISPLACEMENT | {"7": [0.0, 0.0, -0.5]},
     "stress": STRESS | {"7": [4.0, 0, 0, 0, 0, 0]},
     "totals": {"HELD": [0.0, 0.0, 10.0], "LOAD2": [0.0, 0.0, -10.0]},
+    "force": {str(n): [0.0, 0.0, -10 / 3] for n in (4, 5, 6)}
+    | {"1": [50.0, 0.0, 10 / 3], "2": [50.0, 0.0, 10 / 3], "3": [-100.0, 0.0, 10 / 3]},
 }
 """What the stand-in "solves": the tip moves 2 mm, node 1 in the zone has the largest stress, 9 MPa, and node 7, the
-one node outside it, 4 MPa, and the totals balance the 10 N."""
+one node outside it, 4 MPa, and the totals balance the 10 N. The forces at the nodes are the 10 N spread over the
+tip's three nodes and a reaction at the held ones that balances it and its 1000 N mm moment about the held face."""
 
 
 def ccx_stand_in(folder: Path, **settings: Any) -> tuple[Path, Path]:

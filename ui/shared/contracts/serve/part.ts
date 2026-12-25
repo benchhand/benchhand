@@ -839,6 +839,10 @@ export interface LoadCase {
    * The size in mm of the zone round a held or loaded face that stress is not judged in, because a fully held face gives a singularity at its edge. Omitted, the solver's default of 5 mm (design-v8.7 §6 Convergence)
    */
   exclude_mm?: number;
+  /**
+   * The stress concentration factor, from 1 to 100, that the nominal stress of each zone's sections is taken times before it is compared with the peak outside the zones, since a nominal stress leaves out a notch's concentration. Omitted, 3, a hole in a wide plate's (design-v8.7 §6 Strength eligibility)
+   */
+  kt?: number;
 }
 /**
  * A total force on the faces of one feature: n is [x, y, z] in newtons, in the part's frame

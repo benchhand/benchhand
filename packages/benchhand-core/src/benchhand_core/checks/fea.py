@@ -26,7 +26,13 @@ core's judgement of the levels a load case was solved at:
   whose stress is never read, must also be shown not to govern: on the finest level every held and loaded feature's
   band, the nodes outside the zone within twice its distance of the feature's faces, must hold a node, and its
   largest stress must be at most ``BAND_SHARE``, 80 %, of the peak (:func:`zone_governs`). A stress that rises into
-  a zone, as at the built-in end of a beam, and a solve with no bands, are ``zone_may_govern``.
+  a zone, as at the built-in end of a beam, and a solve with no bands, are ``zone_may_govern``. The bands can't see a
+  notch wholly inside a zone, so each zone also has a separate assessment: the nominal stress of the part's sections
+  through it, which the solver works out from the forces of the solve itself and the sections' areas and second
+  moments (``SolverZoneSection``). A nominal stress leaves out a notch's concentration, so it is taken times the
+  load case's ``kt``, or ``DEFAULT_KT``, 3, and must be below the peak (:func:`zone_section`): else
+  ``zone_section_over``. A zone whose sections the solver couldn't judge, and a solve with no sections, are
+  ``zone_section_unassessed``.
 - *Results* (:func:`results`). Only a converged report sets ``measured``: ``fea.stiffness`` passes with its
   ``displacement`` in mm, and ``fea.strength``, when the stress is eligible and the material states
   ``strength_mpa``, has the ``safety_factor``, the strength over the stress, and fails below 1. Every other report,
@@ -40,7 +46,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 from benchhand_contracts.models.common.quantity_schema import Units
 from benchhand_contracts.models.process.check_result_schema import (
@@ -57,6 +63,7 @@ __all__ = [
     "BAND_SHARE",
     "CRITERION_PCT",
     "DEFAULT_EXCLUDE_MM",
+    "DEFAULT_KT",
     "LABEL",
     "MAX_LEVELS",
     "STIFFNESS",
@@ -64,12 +71,14 @@ __all__ = [
     "Band",
     "Level",
     "Study",
+    "ZoneSection",
     "change",
     "eligibility",
     "level_sizes",
     "results",
     "unknown_results",
     "zone_governs",
+    "zone_section",
 ]
 
 STRENGTH: Final = "fea.strength"
@@ -85,6 +94,12 @@ KEPT_NODES: Final = 1000
 BAND_SHARE: Final = 0.8
 """The most a feature's band may carry, as a share of the peak, for the zone round it to be shown not to govern: a
 stress that falls by over a fifth from the zone's edge to the peak is not rising into the zone."""
+DEFAULT_KT: Final = 3.0
+"""The stress concentration factor a zone's nominal section stress is taken times when the load case declares none:
+a hole's in a wide plate, and above a shoulder fillet's or a shallow groove's of a reasonable radius (Peterson). A
+sharper notch than that needs a declared ``kt``."""
+OVER: Final = "zone_section_over"
+UNASSESSED: Final = "zone_section_unassessed"
 NOT_CONVERGED: Final = "fea.not_converged"
 INELIGIBLE: Final = "fea.strength_ineligible"
 MATERIAL_MISSING: Final = "fea.material_missing"
@@ -113,11 +128,34 @@ class Band:
 
 
 @dataclass(frozen=True)
+class ZoneSection:
+    """The solver's assessment of the sections through the zone round one held or loaded feature: the pieces of
+    cuts it judged, their largest nominal von Mises stress and the piece that gave it, or why it judged none."""
+
+    feature: str
+    cuts: int
+    nominal_mpa: float | None
+    cut: dict[str, Any] | None = None
+    unassessed: str | None = None
+
+    def as_json(self) -> dict[str, object]:
+        value: dict[str, object] = {"feature": self.feature, "cuts": self.cuts}
+        if self.nominal_mpa is not None:
+            value["nominal_mpa"] = self.nominal_mpa
+        if self.cut is not None:
+            value["cut"] = self.cut
+        if self.unassessed is not None:
+            value["unassessed"] = self.unassessed
+        return value
+
+
+@dataclass(frozen=True)
 class Level:
     """One level's solve: its size, the nodes, the largest displacement, the largest stress outside the zone (None
     when no node lies outside it), the nodes outside the zone, the peak's clearance from the zone's faces, the
-    sha256 of the mesh it was solved on, None when it isn't known, so the level refines nothing, and the band of
-    each held and loaded feature, None when the solve gave none."""
+    sha256 of the mesh it was solved on, None when it isn't known, so the level refines nothing, the band of each
+    held and loaded feature, None when the solve gave none, and the assessment of the sections through each one's
+    zone, None when the solve gave none."""
 
     size_mm: float
     nodes: int
@@ -127,6 +165,7 @@ class Level:
     peak_clearance_mm: float | None = None
     mesh_sha256: str | None = None
     bands: tuple[Band, ...] | None = None
+    sections: tuple[ZoneSection, ...] | None = None
 
     def as_json(self, number: int) -> dict[str, object]:
         return {
@@ -194,16 +233,37 @@ def zone_governs(bands: Sequence[Band] | None, features: Sequence[str], peak: fl
     )
 
 
-def eligibility(levels: Sequence[Level], exclude_mm: float, features: Sequence[str]) -> dict[str, object]:
+def zone_section(
+    sections: Sequence[ZoneSection] | None, features: Sequence[str], peak: float, kt: float | None
+) -> str | None:
+    """Why the zones' sections don't show that no zone governs, or None when they do: ``zone_section_unassessed``
+    unless ``sections`` holds one of each of ``features``, of those alone, each with a nominal stress, and a factor
+    ``kt`` is known; ``zone_section_over`` when a nominal stress times ``kt`` isn't below ``peak``."""
+    if not sections or kt is None or {each.feature for each in sections} != set(features):
+        return UNASSESSED
+    if any(each.nominal_mpa is None or each.unassessed is not None for each in sections):
+        return UNASSESSED
+    if any(each.nominal_mpa is not None and each.nominal_mpa * kt >= peak for each in sections):
+        return OVER
+    return None
+
+
+def eligibility(
+    levels: Sequence[Level], exclude_mm: float, features: Sequence[str], kt: float = DEFAULT_KT
+) -> dict[str, object]:
     """Whether the finest level's stress is strength evidence [C-06], with the share of its nodes outside the zone
     and the bands of the held and loaded ``features``: ``region_empty`` when none lies outside it, ``region_small``
     below 10 % on either of the last two levels or below 1,000 nodes on the finest, ``peak_at_zone_edge`` when the
     peak's clearance, a lower bound, is within one coarse element of the zone's edge or unknown, and
-    ``zone_may_govern`` when the bands don't show that no zone governs (:func:`zone_governs`)."""
+    ``zone_may_govern`` when the bands don't show that no zone governs (:func:`zone_governs`), and a zone's
+    ``zone_section_over`` or ``zone_section_unassessed`` when its sections times ``kt`` don't (:func:`zone_section`)."""
     finest = levels[-1]
     value: dict[str, object] = {"eligible": False, "kept_fraction": _share(finest)}
     if finest.bands:
         value["bands"] = [each.as_json() for each in finest.bands]
+    if finest.sections:
+        value["kt"] = kt
+        value["sections"] = [each.as_json() for each in finest.sections]
     if finest.nodes_outside_zone == 0 or finest.max_von_mises_mpa is None:
         return {**value, "reason": "region_empty"}
     compared = levels[-2:]
@@ -214,13 +274,17 @@ def eligibility(levels: Sequence[Level], exclude_mm: float, features: Sequence[s
         return {**value, "reason": "peak_at_zone_edge"}
     if zone_governs(finest.bands, features, finest.max_von_mises_mpa):
         return {**value, "reason": "zone_may_govern"}
+    reason = zone_section(finest.sections, features, finest.max_von_mises_mpa, kt)
+    if reason is not None:
+        return {**value, "reason": reason}
     return {**value, "eligible": True}
 
 
 @dataclass
 class Study:
-    """The levels of one load case as they are solved: its part, its id, its zone, and the strength the safety
-    factor is judged against, or None when the material states none."""
+    """The levels of one load case as they are solved: its part, its id, its zone, the strength the safety factor
+    is judged against, or None when the material states none, and the stress concentration factor its zones'
+    nominal section stresses are taken times."""
 
     part: str
     load_case: str
@@ -228,6 +292,7 @@ class Study:
     features: Sequence[str]
     strength_mpa: float | None
     levels: list[Level]
+    kt: float = DEFAULT_KT
 
     def done(self) -> bool:
         """Whether the study can stop: converged, or the levels ran out."""
@@ -257,7 +322,7 @@ class Study:
                 {**self._base(), "status": "not_converged", "code": NOT_CONVERGED}
             )
         finest = self.levels[-1]
-        eligible = eligibility(self.levels, self.exclude_mm, self.features)
+        eligible = eligibility(self.levels, self.exclude_mm, self.features, self.kt)
         value = {
             **self._base(),
             "status": "converged",
@@ -346,7 +411,7 @@ def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) 
         message = (
             f"{subject}: the converged stress of {finest.max_von_mises_mpa:.4g} MPa outside the "
             f"{report.zone.exclude_mm:g} mm zone isn't strength evidence for the whole part ({why or 'unknown'}), "
-            f"so no safety factor is credited{_bands_text(report)}"
+            f"so no safety factor is credited{_bands_text(report)}{_sections_text(report)}"
         )
         return _result(STRENGTH, subject, unknown, message, code=INELIGIBLE, report=report)
     factor = report.safety_factor
@@ -354,7 +419,7 @@ def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) 
     message = (
         f"{subject}: safety factor {factor:.4g}, {strength_mpa:g} MPa over the largest von Mises stress "
         f"{finest.max_von_mises_mpa:.4g} MPa outside the {report.zone.exclude_mm:g} mm zone, which no zone "
-        f"governs{_bands_text(report)} ({LABEL})"
+        f"governs{_bands_text(report)}{_sections_text(report)} ({LABEL})"
     )
     measured = CheckResultMeasured(quantity="safety_factor", value=factor, unit=Units.dimensionless)
     return _result(STRENGTH, subject, status, message, measured=measured, report=report)
@@ -369,10 +434,47 @@ def _ineligible(report: AnalysisReport) -> str | None:
         return "unknown"
     if not eligible.eligible:
         return eligible.reason.value if eligible.reason is not None else "unknown"
+    peak = report.levels[-1].max_von_mises_mpa
     bands = [Band(each.feature, each.nodes, each.max_von_mises_mpa) for each in eligible.bands or ()]
-    if zone_governs(bands, report.zone.features, report.levels[-1].max_von_mises_mpa):
+    if zone_governs(bands, report.zone.features, peak):
         return "zone_may_govern"
-    return None
+    return zone_section(_report_sections(report), report.zone.features, peak, eligible.kt)
+
+
+def _report_sections(report: AnalysisReport) -> list[ZoneSection]:
+    eligible = report.eligibility
+    return [
+        ZoneSection(
+            each.feature,
+            each.cuts,
+            each.nominal_mpa,
+            each.cut.model_dump(mode="json") if each.cut is not None else None,
+            each.unassessed,
+        )
+        for each in (eligible.sections if eligible is not None else None) or ()
+    ]
+
+
+def _sections_text(report: AnalysisReport) -> str:
+    """Each zone's nominal section stress times the factor beside the peak it must be below, and the piece of a cut
+    that gave it, or why a zone's sections weren't judged; nothing when the report has none."""
+    eligible = report.eligibility
+    sections = _report_sections(report)
+    if eligible is None or not sections:
+        return ""
+    kt, peak = eligible.kt or DEFAULT_KT, report.levels[-1].max_von_mises_mpa
+    shown = "; ".join(_section_text(each, kt) for each in sections)
+    return f"; the nominal stress of the sections through each zone, times kt {kt:g}, against the peak {peak:.4g} MPa: {shown}"
+
+
+def _section_text(section: ZoneSection, kt: float) -> str:
+    if section.nominal_mpa is None or section.cut is None:
+        return f"{section.feature} not judged ({section.unassessed or 'no section'})"
+    cut = section.cut
+    return (
+        f"{section.feature} {section.nominal_mpa:.4g} MPa, {section.nominal_mpa * kt:.4g} MPa times kt, at the cut "
+        f"across {cut['axis']} at {cut['at_mm']:.4g} mm of {cut['area_mm2']:.4g} mm²"
+    )
 
 
 def _bands_text(report: AnalysisReport) -> str:

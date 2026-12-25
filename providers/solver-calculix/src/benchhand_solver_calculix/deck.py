@@ -391,7 +391,7 @@ def _outputs(names: Names, loads: list[Load]) -> list[str]:
     lines = [f"*NODE PRINT, NSET={names.held}, TOTALS=ONLY", "RF"]
     for load in loads:
         lines.extend([f"*NODE PRINT, NSET={names.load(load.group)}, TOTALS=ONLY", "RF"])
-    return [*lines, "*NODE FILE", "U", "*EL FILE", "S"]
+    return [*lines, "*NODE FILE", "U,RF", "*EL FILE", "S"]
 
 
 def deck(

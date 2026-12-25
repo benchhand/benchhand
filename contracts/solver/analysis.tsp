@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `solver/analysis.schema.json` 0.3.0 gives `StrengthEligibility` the optional `kt` and `sections` and the reasons `zone_section_over` and `zone_section_unassessed` (design-v8.7 §6 Strength eligibility, C-06; bead `bhn-1n1pz`). Each `AnalysisZoneSection` is the nominal stress of the part's sections through the zone round one held or loaded feature on the finest level, from the forces the solve gave at the held and loaded nodes and the section's area and second moments, with the cut that gave it, or why it wasn't judged. `kt` is the stress concentration factor the nominal stress is taken times: the load case's `kt`, or 3. Beside the bands, a stress is strength evidence only when every feature's nominal stress times `kt` is below the peak; `zone_section_over` names a zone where it isn't, and `zone_section_unassessed` one whose sections weren't judged or a solve that gave none. New optional fields and new reasons are additive. Migration note: a report that 0.2.0 accepted still validates; one with a safety factor and no sections is no longer credited, so a part cached with it solves again.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `solver/analysis.schema.json` 0.2.0 gives `StrengthEligibility` the optional `bands` and the reason `zone_may_govern` (design-v8.7 §6 Strength eligibility, C-06; beads `bhn-vagwp` and `bhn-mvteh`). Each `AnalysisZoneBand` is the band just outside the zone round one held or loaded feature on the finest level: the nodes outside the zone within twice `exclude_mm` of the feature's faces and the largest von Mises stress among them. A stress is strength evidence only when every feature's band holds a node and its stress is at most 80 % of the peak; otherwise a zone may carry a greater stress than any node read, and the reason is `zone_may_govern`. A new optional field and a new reason are additive. Migration note: a report that 0.1.0 accepted still validates; one with a safety factor and no bands is no longer credited, so a part cached with it solves again.
@@ -39,7 +45,7 @@ namespace Solver.Analysis;
 /** Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed */
 @summary("AnalysisReport")
 @id("https://benchhand.dev/contracts/solver/analysis.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -205,7 +211,7 @@ model AnalysisLoadCheck {
 model StrengthEligibility {
   eligible: boolean;
 
-  /** region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak */
+  /** region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak. zone_section_over: a feature's nominal section stress times `kt` isn't below the peak. zone_section_unassessed: a feature's sections weren't judged, or the solve gave none */
   reason?: StrengthIneligibleReason;
 
   /** The share of the nodes outside the zone, from 0 to 1 */
@@ -217,6 +223,15 @@ model StrengthEligibility {
   @minItems(1)
   @maxItems(128)
   bands?: AnalysisZoneBand[];
+
+  /** The stress concentration factor each zone's nominal stress is taken times: the load case's `kt`, or 3 */
+  @minValue(1)
+  kt?: float64;
+
+  /** The nominal stress of the sections through the zone round each held and loaded feature on the finest level, in the order of `bands`, as the solver gave them */
+  @minItems(1)
+  @maxItems(128)
+  sections?: AnalysisZoneSection[];
 }
 
 union StrengthIneligibleReason {
@@ -224,6 +239,46 @@ union StrengthIneligibleReason {
   "region_small",
   "peak_at_zone_edge",
   "zone_may_govern",
+  "zone_section_over",
+  "zone_section_unassessed",
+}
+
+/** The part's sections through the zone round one feature: how many pieces of cuts were judged, the largest nominal von Mises stress among them with the piece that gave it, or why they weren't judged (`unassessed`) */
+model AnalysisZoneSection {
+  feature: Project.Part.LoadCaseFeature;
+
+  @minValue(0)
+  cuts: integer;
+
+  /** The largest nominal von Mises stress in MPa. Absent with `unassessed` */
+  @minValue(0)
+  nominal_mpa?: float64;
+
+  cut?: AnalysisSectionCut;
+
+  /** section_irregular: a piece of a cut has no area or no bending stiffness, a node of a group can't be placed in a body, or no cut meets the zone */
+  unassessed?: "section_irregular";
+}
+
+/** The piece of a cut that gave a zone's nominal stress: the axis its plane lies across and where along it in mm, its area, and the force along the axis, the force across it, the bending moment and the twisting moment it carries */
+model AnalysisSectionCut {
+  axis: "x" | "y" | "z";
+  at_mm: float64;
+
+  @minValueExclusive(0)
+  area_mm2: float64;
+
+  @minValue(0)
+  axial_n: float64;
+
+  @minValue(0)
+  shear_n: float64;
+
+  @minValue(0)
+  bending_nmm: float64;
+
+  @minValue(0)
+  torsion_nmm: float64;
 }
 
 /** The nodes outside the zone within twice `exclude_mm` of one feature's faces, and the largest von Mises stress among them: what shows whether a stress rises into that feature's zone */
@@ -279,6 +334,24 @@ model AnalysisZoneBand {
       bands: #[
         #{ feature: "fixed_end", nodes: 310, max_von_mises_mpa: 2.4 },
         #{ feature: "load_end", nodes: 260, max_von_mises_mpa: 0.5 }
+      ],
+      kt: 3,
+      sections: #[
+        #{
+          feature: "fixed_end",
+          cuts: 31,
+          nominal_mpa: 1.9,
+          cut: #{
+            axis: "x",
+            at_mm: 0.6,
+            area_mm2: 192,
+            axial_n: 0,
+            shear_n: 10,
+            bending_nmm: 600,
+            torsion_nmm: 0.1,
+          },
+        },
+        #{ feature: "load_end", cuts: 18, nominal_mpa: 0.4 }
       ],
     },
     displacement_mm: 1.36,

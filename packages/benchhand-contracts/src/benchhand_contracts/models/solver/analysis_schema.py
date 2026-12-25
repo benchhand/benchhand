@@ -83,6 +83,32 @@ class StrengthIneligibleReason(Enum):
     region_small = "region_small"
     peak_at_zone_edge = "peak_at_zone_edge"
     zone_may_govern = "zone_may_govern"
+    zone_section_over = "zone_section_over"
+    zone_section_unassessed = "zone_section_unassessed"
+
+
+class Axis(Enum):
+    x = "x"
+    y = "y"
+    z = "z"
+
+
+class AnalysisSectionCut(ContractModel):
+    """
+    The piece of a cut that gave a zone's nominal stress: the axis its plane lies across and where along it in mm, its area, and the force along the axis, the force across it, the bending moment and the twisting moment it carries
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    axis: Axis
+    at_mm: float
+    area_mm2: Annotated[float, Field(gt=0.0)]
+    axial_n: Annotated[float, Field(ge=0.0)]
+    shear_n: Annotated[float, Field(ge=0.0)]
+    bending_nmm: Annotated[float, Field(ge=0.0)]
+    torsion_nmm: Annotated[float, Field(ge=0.0)]
 
 
 class AnalysisZone(ContractModel):
@@ -127,6 +153,31 @@ class AnalysisLoadCheck(ContractModel):
     """
 
 
+class AnalysisZoneSection(ContractModel):
+    """
+    The part's sections through the zone round one feature: how many pieces of cuts were judged, the largest nominal von Mises stress among them with the piece that gave it, or why they weren't judged (`unassessed`)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feature: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's
+    """
+    cuts: Annotated[int, Field(ge=0)]
+    nominal_mpa: Annotated[float | None, Field(ge=0.0)] = None
+    """
+    The largest nominal von Mises stress in MPa. Absent with `unassessed`
+    """
+    cut: AnalysisSectionCut | None = None
+    unassessed: Literal["section_irregular"] | None = None
+    """
+    section_irregular: a piece of a cut has no area or no bending stiffness, a node of a group can't be placed in a body, or no cut meets the zone
+    """
+
+
 class AnalysisZoneBand(ContractModel):
     """
     The nodes outside the zone within twice `exclude_mm` of one feature's faces, and the largest von Mises stress among them: what shows whether a stress rises into that feature's zone
@@ -159,7 +210,7 @@ class StrengthEligibility(ContractModel):
     eligible: bool
     reason: StrengthIneligibleReason | None = None
     """
-    region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak
+    region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak. zone_section_over: a feature's nominal section stress times `kt` isn't below the peak. zone_section_unassessed: a feature's sections weren't judged, or the solve gave none
     """
     kept_fraction: Annotated[float, Field(ge=0.0, le=1.0)]
     """
@@ -168,6 +219,14 @@ class StrengthEligibility(ContractModel):
     bands: Annotated[list[AnalysisZoneBand] | None, Field(max_length=128, min_length=1)] = None
     """
     The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them
+    """
+    kt: Annotated[float | None, Field(ge=1.0)] = None
+    """
+    The stress concentration factor each zone's nominal stress is taken times: the load case's `kt`, or 3
+    """
+    sections: Annotated[list[AnalysisZoneSection] | None, Field(max_length=128, min_length=1)] = None
+    """
+    The nominal stress of the sections through the zone round each held and loaded feature on the finest level, in the order of `bands`, as the solver gave them
     """
 
 

@@ -99,6 +99,7 @@ from benchhand_solver_calculix.results import (
     von_mises,
 )
 from benchhand_solver_calculix.runs import FAILED_CODE, RunBounds, ToolRunFailed, run_tool
+from benchhand_solver_calculix.sections import Sections
 from benchhand_solver_calculix.zone import Zone
 
 LOAD_MISMATCH = "fea.load_mismatch"
@@ -161,6 +162,12 @@ class Problem:
     bands: tuple[tuple[int, Zone], ...]
     """Each held and loaded group's id, in the request's order, with the zone of twice ``excludeMm`` round its faces,
     made ``outer`` so that it holds every node within that distance of them."""
+    zones: tuple[tuple[int, Zone], ...]
+    """Each held and loaded group's id, in the request's order, with the zone of ``excludeMm`` round its faces alone,
+    whose sections ``sections`` judges."""
+    loaded_nodes: frozenset[int]
+    """The nodes of the held and loaded groups' faces, where ccx gives the reactions and the loads."""
+    exclude_mm: float
     solved_sha256: str
     """The solve's identity (:func:`~benchhand_solver_calculix.identity.solved_sha256`), over the bytes of the mesh
     and the group map this request read and the material, the held groups, the forces and the zone's distance its
@@ -359,6 +366,9 @@ def prepare(request: dict[str, Any]) -> Problem:
         bands=tuple(
             (group, Zone(found, BAND_SPAN * exclude, outer=True)) for group, found in by_group.items()
         ),
+        zones=tuple((group, Zone(found, exclude)) for group, found in by_group.items()),
+        loaded_nodes=frozenset(node for found in faces.values() for face in found for node in face.nodes),
+        exclude_mm=exclude,
         solved_sha256=solved_sha256(
             mesh_sha256, map_sha256, request["material"], request["held"], forces, request["excludeMm"]
         ),
@@ -455,7 +465,20 @@ def _read_back(problem: Problem, scratch: Path) -> Solved | Refused:
             problem.zone.clearance(problem.mesh.nodes[node]) for node in outside if stress[node] == peak
         )
         output["bands"] = [_band(group, band, outside, problem.mesh, stress) for group, band in problem.bands]
+        output["sections"] = _sections(problem, solved.force)
     return Solved(output, None)
+
+
+def _sections(problem: Problem, force: Mapping[int, tuple[float, ...]]) -> list[dict[str, Any]]:
+    """The nominal stress of the sections through each group's zone (``sections``), from ccx's forces at the held
+    and loaded groups' nodes."""
+    coordinates = problem.mesh.nodes
+    forces = {node: (force[node][0], force[node][1], force[node][2]) for node in problem.loaded_nodes}
+    cut = Sections(coordinates, list(problem.volume.elements.values()), forces)
+    return [
+        cut.assess(group, frozenset(n for n in cut.corners if zone.holds(coordinates[n])), problem.exclude_mm)
+        for group, zone in problem.zones
+    ]
 
 
 def _band(

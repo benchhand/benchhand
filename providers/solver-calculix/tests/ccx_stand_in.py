@@ -8,11 +8,12 @@
 ``test_solve.ccx_stand_in`` writes an executable that calls :func:`main` with the test's settings. It answers ``-v``
 with CalculiX's banner and exit code 201, as ccx does. Asked to solve (``-i job``), it copies ``job.inp`` to the
 settings' ``deck``, adds its arguments to ``log`` as one JSON line, and writes ``job.frd`` and ``job.dat`` for the
-deck it was given (:func:`results`): the deck's material, nodes and elements, the ``DISP`` and ``STRESS`` blocks of
-``displacement`` and ``stress`` by node, each of step 1 and increment 1 at time 1, the ``ERROR`` block, the ``9999``
-record, and ``totals`` by set, each under the deck's own set name that is the key or begins with the key and ``_``,
+deck it was given (:func:`results`): the deck's material, nodes and elements, the ``DISP``, ``STRESS`` and ``FORC``
+blocks of ``displacement``, ``stress`` and ``force`` by node, each of step 1 and increment 1 at time 1, the ``ERROR``
+block, the ``9999`` record, and ``totals`` by set, each under the deck's own set name that is the key or begins with the key and ``_``,
 or, when ``totals`` is ``balanced``, what ccx gives for the deck's own loads (:func:`balanced`), but for the
 ``*CLOAD`` lines in the directions listed in ``drop``, which it leaves out, as a ccx that dropped them would.
+Without ``force`` at a node, the force there is zero.
 The records' columns are those of a ccx 2.23 run. A block named in ``omit`` isn't written. With ``replay`` set it
 writes those two texts instead, and with ``refuse`` set it prints an ``*ERROR`` line and exits 201.
 """
@@ -89,7 +90,7 @@ def read_deck(text: str, dropped: tuple[int, ...] = ()) -> Deck:
 def balanced(deck: Deck) -> dict[str, list[float]]:
     """The totals a ccx run of ``deck`` prints: at a set, the deck's loads at its nodes that aren't held, and at the
     held set the balance of the loads at every node that isn't held."""
-    held = {node for name in deck.held for node in deck.sets.get(name, [int(name)] if name.isdigit() else [])}
+    held = _held(deck)
 
     def free(nodes: list[int]) -> list[float]:
         return [
@@ -99,6 +100,10 @@ def balanced(deck: Deck) -> dict[str, list[float]]:
     totals = {name: free(deck.sets[name]) for name in deck.printed if not set(deck.sets[name]) <= held}
     reaction = [-value for value in free(list(deck.loads))]
     return {name: totals.get(name, reaction) for name in deck.printed}
+
+
+def _held(deck: Deck) -> set[int]:
+    return {node for name in deck.held for node in deck.sets.get(name, [int(name)] if name.isdigit() else [])}
 
 
 def _values(values: list[float]) -> str:
@@ -121,6 +126,7 @@ def _head(deck: Deck) -> list[str]:
 COMPONENTS = {
     "DISP": ["D1", "D2", "D3", "ALL"],
     "STRESS": ["SXX", "SYY", "SZZ", "SXY", "SYZ", "SZX"],
+    "FORC": ["F1", "F2", "F3", "ALL"],
     "ERROR": ["STR(%)"],
 }
 
@@ -145,6 +151,7 @@ def frd(deck: Deck, settings: dict[str, Any]) -> str:
     blocks = [
         ("DISP", _filled(deck, settings.get("displacement", {}), DEFAULT_DISPLACEMENT)),
         ("STRESS", _filled(deck, settings.get("stress", {}), DEFAULT_STRESS)),
+        ("FORC", _filled(deck, settings.get("force", {}), [0.0, 0.0, 0.0])),
         ("ERROR", {node: [0.0] for node in deck.nodes}),
     ]
     for number, (name, values) in enumerate(blocks, start=1):

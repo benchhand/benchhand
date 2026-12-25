@@ -1,0 +1,68 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__SolverSolveOutput": {
+  class: aggregate
+  label: "SolverSolveOutput"
+  "provider_protocol__SolverForceCheck": {
+    class: owned
+    label: "SolverForceCheck  «type»"
+    shape: sql_table
+    "group": "SolverGroupId" { constraint: "req" }
+    "appliedN": "SolverVec3" { constraint: "req" }
+    "expectedN": "SolverVec3" { constraint: "req" }
+    "resultantN": "SolverVec3" { constraint: "req" }
+  }
+  "provider_protocol__SolverSolveOutput": {
+    class: owned
+    label: "SolverSolveOutput  «type»"
+    shape: sql_table
+    "ccxVersion": "string" { constraint: "req" }
+    "solvedSha256": "Sha256"
+    "nodes": "integer" { constraint: "req" }
+    "code": "SolverSolveCode = fea.load_mismatch"
+    "forces": "SolverForceCheck[1..64]" { constraint: "req" }
+    "reactionN": "SolverVec3" { constraint: "req" }
+    "maxDisplacementMm": "number"
+    "maxVonMisesMpa": "number"
+    "peakClearanceMm": "number"
+    "nodesOutsideZone": "integer" { constraint: "req" }
+    "bands": "SolverZoneBand[1..128]"
+    "sections": "SolverZoneSection[1..128]"
+  }
+  "provider_protocol__SolverZoneBand": {
+    class: owned
+    label: "SolverZoneBand  «type»"
+    shape: sql_table
+    "group": "SolverGroupId" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "maxVonMisesMpa": "number"
+  }
+  "provider_protocol__SolverZoneSection": {
+    class: owned
+    label: "SolverZoneSection  «type»"
+    shape: sql_table
+    "group": "SolverGroupId" { constraint: "req" }
+    "cuts": "integer" { constraint: "req" }
+    "nominalMpa": "number"
+    "cut": "SolverSectionCut"
+    "unassessed": "SolverSectionUnassessed = section_irregular"
+  }
+  "provider_protocol__SolverSectionCut": {
+    class: owned
+    label: "SolverSectionCut  «type»"
+    shape: sql_table
+    "axis": "enum x|y|z" { constraint: "req" }
+    "atMm": "number" { constraint: "req" }
+    "areaMm2": "number" { constraint: "req" }
+    "axialN": "number" { constraint: "req" }
+    "shearN": "number" { constraint: "req" }
+    "bendingNmm": "number" { constraint: "req" }
+    "torsionNmm": "number" { constraint: "req" }
+  }
+}
+
+"aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSolveOutput"."forces" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverForceCheck": "forces [1..64]" { class: composition }
+"aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSolveOutput"."bands" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverZoneBand": "bands [0..128]" { class: composition }
+"aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverZoneSection"."cut" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSectionCut": "cut [0..1]" { class: composition }
+"aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSolveOutput"."sections" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverZoneSection": "sections [0..128]" { class: composition }

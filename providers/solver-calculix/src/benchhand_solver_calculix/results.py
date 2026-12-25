@@ -15,9 +15,11 @@ line within ``MAX_LINE``:
   ``100CL`` record of its time, node count and step, a ``-4`` record of its name and component count, that many
   ``-5`` records, and one ``-1`` row per node, closed by ``-3``. Every block must be of one and the same increment,
   of the deck's one step, at its end (time 1), and each given once, so a block of a later increment or another step,
-  even one the provider doesn't use, refuses the file. The ``DISP`` block (three displacements per node, in mm) and
-  the ``STRESS`` block (six stress components per node, in MPa, which ccx extrapolates from the integration points
-  and averages over the elements at the node) must hold one finite row for each node of the deck and no other.
+  even one the provider doesn't use, refuses the file. The ``DISP`` block (three displacements per node, in mm),
+  the ``FORC`` block (the three components of the force ccx gives at each node, in N: the reaction at a held node,
+  the load at a loaded one and nearly nothing elsewhere) and the ``STRESS`` block (six stress components per node,
+  in MPa, which ccx extrapolates from the integration points and averages over the elements at the node) must hold
+  one finite row for each node of the deck and no other.
   Another block, such as ``ERROR``, must hold the rows its ``100CL`` record counts, each of a node of the deck once,
   with as many finite values in each row, no more than its ``-5`` records declare. The file must end with its
   ``9999`` record. A row is `` -1``, the node in 10 columns and each value in 12.
@@ -39,7 +41,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import BinaryIO
 
 MAX_RESULT_BYTES = 1024**3
@@ -56,9 +58,10 @@ VALUE_WIDTH = 12
 COORDINATE_SHARE = 1e-5
 """How far a node's coordinate in the ``.frd`` file may lie from the deck's: ccx prints six significant digits, so
 within half a unit of the sixth."""
-WIDTHS = {"DISP": 3, "STRESS": 6}
-COMPONENTS = {"DISP": 4, "STRESS": 6}
-"""The components each block declares: the displacement's three and their magnitude, and the six stresses."""
+WIDTHS = {"DISP": 3, "STRESS": 6, "FORC": 3}
+COMPONENTS = {"DISP": 4, "STRESS": 6, "FORC": 4}
+"""The components each block declares: the displacement's three and their magnitude, the six stresses, and the
+force's three and their magnitude."""
 END_TIME = 1.0
 """The time at the end of the deck's one static step."""
 TOTALS = re.compile(r"total force \(fx,fy,fz\) for set (\S+) and time\s+(\S+)")
@@ -96,11 +99,12 @@ class Increment:
 
 @dataclass(frozen=True)
 class Fields:
-    """The displacement and the stress at each node, and when ccx wrote them."""
+    """The displacement and the stress at each node, when ccx wrote them, and the force ccx gives at each node."""
 
     displacement: dict[int, tuple[float, ...]]
     stress: dict[int, tuple[float, ...]]
     at: Increment
+    force: dict[int, tuple[float, ...]] = field(default_factory=dict)
 
 
 class _Lines:
@@ -340,7 +344,7 @@ class _Frd:
             raise self.lines.fail(
                 "doesn't give every result block of one increment at the end of the deck's one step"
             )
-        return Fields(self.blocks["DISP"], self.blocks["STRESS"], at)
+        return Fields(self.blocks["DISP"], self.blocks["STRESS"], at, self.blocks["FORC"])
 
 
 def fields(stream: BinaryIO, expected: Expected) -> Fields:

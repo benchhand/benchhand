@@ -35,7 +35,8 @@ with another, as a reply replayed from another level or another case is, is ``fe
 gives a peak's clearance or bands with no stress is ``fea.solver_failed``, and so is a level whose gmsh or ccx version isn't
 the first level's: the levels of one study are solved by one tool installation. A level's bands are read by the
 feature of their group only when they name each of the request's groups once (:func:`_bands`); any others leave the
-level with no bands, so its stress is no whole-part strength evidence. Each stop is a report of ``status: failed``,
+level with no bands, so its stress is no whole-part strength evidence, and its sections, each zone's nominal stress,
+likewise (:func:`_sections`). Each stop is a report of ``status: failed``,
 and both checks of the case are ``unknown`` with that code and no ``measured``. A cancel between levels stops the
 stage: the cases left get no result, so they read ``check.not_run``."""
 
@@ -58,10 +59,12 @@ from benchhand_provider import contract
 
 from benchhand_core.checks.fea import (
     DEFAULT_EXCLUDE_MM,
+    DEFAULT_KT,
     MATERIAL_MISSING,
     Band,
     Level,
     Study,
+    ZoneSection,
     level_sizes,
     results,
     unknown_results,
@@ -321,7 +324,8 @@ def _case(  # noqa: PLR0913 - one case of one part, with the stage's ports
         why = "its build gave no verified STEP, no features.json or no bounds, so its features resolve to no face"
         return unknown_results(pn, case.id, FEATURE_UNKNOWN, why)
     exclude = case.exclude_mm if case.exclude_mm is not None else DEFAULT_EXCLUDE_MM
-    study = Study(pn, case.id, exclude, _features(case), material.strength_mpa, [])
+    kt = case.kt if case.kt is not None else DEFAULT_KT
+    study = Study(pn, case.id, exclude, _features(case), material.strength_mpa, [], kt)
     try:
         inputs = _inputs(part, f"{FEA_OUT}/{pn}/{case.id}/input", files)
         solved = _levels(solver, study, (inputs, case, material, part.diagonal_mm), files, cancelled)
@@ -444,9 +448,13 @@ def _level(
         raise _Stop(SOLVER_FAILED, f"the solve at level {number} answered another request: {why}")
     if output.get("code") is not None:
         raise _Stop(LOAD_MISMATCH, f"the solve at level {number} didn't keep its loads")
-    if ("peakClearanceMm" in output or "bands" in output) and "maxVonMisesMpa" not in output:
+    if (
+        any(key in output for key in ("peakClearanceMm", "bands", "sections"))
+        and "maxVonMisesMpa" not in output
+    ):
         raise _Stop(
-            SOLVER_FAILED, f"the solve at level {number} gave a peak's clearance or bands with no stress"
+            SOLVER_FAILED,
+            f"the solve at level {number} gave a peak's clearance, bands or sections with no stress",
         )
     if _checked_loads(output["forces"]) != _checked_loads(forces, "forceN"):
         raise _Stop(LOAD_MISMATCH, f"the solve at level {number} checked other loads than it was sent")
@@ -459,6 +467,7 @@ def _level(
         output.get("peakClearanceMm"),
         mesh[1],
         _bands(output.get("bands"), groups),
+        _sections(output.get("sections"), groups),
     )
     return level, output, (str(meshed[0]["gmshVersion"]), str(output["ccxVersion"]))
 
@@ -480,6 +489,38 @@ def _bands(
         )
         for group in feature
     )
+
+
+_CUT_FIELDS: Final = (
+    ("axis", "axis"),
+    ("atMm", "at_mm"),
+    ("areaMm2", "area_mm2"),
+    ("axialN", "axial_n"),
+    ("shearN", "shear_n"),
+    ("bendingNmm", "bending_nmm"),
+    ("torsionNmm", "torsion_nmm"),
+)
+"""Each field of a solve's ``SolverSectionCut`` with its name in the report's ``AnalysisSectionCut``."""
+
+
+def _sections(
+    found: Sequence[Mapping[str, Any]] | None, groups: Sequence[Mapping[str, Any]]
+) -> tuple[ZoneSection, ...] | None:
+    """A solve's assessment of each zone's sections by the feature of its group, in the request's order of the
+    groups, or None when it doesn't name each requested group once. A section with both a nominal stress and a
+    reason it wasn't judged, or with neither, counts as not judged."""
+    if found is None or sorted(each["group"] for each in found) != [each["id"] for each in groups]:
+        return None
+    by_group = {each["group"]: each for each in found}
+    sections = []
+    for group in groups:
+        given = by_group[group["id"]]
+        nominal, why, cut = given.get("nominalMpa"), given.get("unassessed"), given.get("cut")
+        if (nominal is None) == (why is None) or (nominal is not None and cut is None):
+            nominal, why, cut = None, why or "section_irregular", None
+        shown = {name: cut[key] for key, name in _CUT_FIELDS} if cut is not None else None
+        sections.append(ZoneSection(group["feature"], given["cuts"], nominal, shown, why))
+    return tuple(sections)
 
 
 def _checked_loads(

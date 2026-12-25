@@ -21,7 +21,7 @@ namespace Provider.Protocol;
  * fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads
  * of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's
  * physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from
- * the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the
+ * the group's nodes. It runs ccx once and reads back the displacement, the von Mises stress and the force at each node, the
  * reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that
  * aren't of this deck: of another mesh, material, load, step or increment, with any result block of another
  * increment than the rest, cut short, or with a node twice.
@@ -85,7 +85,7 @@ model SolverForceCheck {
  * printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that
  * gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code
  * `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress
- * over the nodes outside the zone when any node lies outside it, with the peak's clearance and the band of each held and loaded group beside it.
+ * over the nodes outside the zone when any node lies outside it, with the peak's clearance, the band of each held and loaded group and the nominal stress of the sections through its zone beside it.
  */
 @extension(
   "allOf",
@@ -156,6 +156,56 @@ model SolverSolveOutput {
   @minItems(1)
   @maxItems(128)
   bands?: SolverZoneBand[];
+
+  /** The nominal stress of the part's sections through the zone round each held and loaded group, one per group, in the order of `bands`. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. A notch wholly inside a zone can carry a greater stress than any node outside it while every band reads low, so the core reads these as the zone's own, separate assessment (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit */
+  @minItems(1)
+  @maxItems(128)
+  sections?: SolverZoneSection[];
+}
+
+/** The cuts of the part through the zone round one group's faces and the largest nominal stress among them. The provider cuts the mesh's tetrahedra, by their corner nodes, with planes across each of the part's three axes, evenly spaced over the extent along that axis of the nodes in the group's zone, at most 64 to an axis. Each connected piece of a cut that holds a corner node of the zone is judged on its own: the force and the moment it carries are the sum, about its centroid, of the forces ccx gives at the nodes of every held and loaded group in the body on one side of it that the piece alone bounds, or, when no body is bounded by it alone, of whichever body on either side gives the greater stress, as though the piece carried all of it. Its nominal stress is the axial stress plus the bending stress about both principal axes at the piece's farthest corners, with 1.5 times the mean shear stress and the twisting moment T's shear T P / (2 × 0.208 A²), for its area A and perimeter P, combined as von Mises. Either `nominalMpa` with its `cut`, or `unassessed` */
+model SolverZoneSection {
+  group: SolverGroupId;
+
+  /** The pieces of cuts judged, each with its nominal stress */
+  @minValue(0)
+  cuts: integer;
+
+  /** The largest nominal von Mises stress in MPa over those pieces. Absent with `unassessed` */
+  @minValue(0)
+  nominalMpa?: float64;
+
+  /** The piece of a cut that gave `nominalMpa` */
+  cut?: SolverSectionCut;
+
+  /** Why the zone's sections weren't judged: a piece of no area or no bending stiffness, a mid-side node it can't place in a body, or no cut through a corner node of the zone */
+  unassessed?: SolverSectionUnassessed;
+}
+
+/** One piece of one cut: the axis the plane lies across and where along it, in mm, its area, and what it carries: the force along the axis, the force across it, the bending moment and the twisting moment */
+model SolverSectionCut {
+  axis: "x" | "y" | "z";
+  atMm: float64;
+
+  @minValueExclusive(0)
+  areaMm2: float64;
+
+  @minValue(0)
+  axialN: float64;
+
+  @minValue(0)
+  shearN: float64;
+
+  @minValue(0)
+  bendingNmm: float64;
+
+  @minValue(0)
+  torsionNmm: float64;
+}
+
+/** section_irregular: a piece of a cut through the zone has no area or no bending stiffness, a node of a group can't be placed in a body, or no cut meets the zone */
+union SolverSectionUnassessed {
+  "section_irregular",
 }
 
 /** The nodes outside the zone that lie within twice `excludeMm` of one group's faces, and the largest von Mises stress among them. The band is never smaller than the true one: a curved second-order face's flat triangles each widen it by their bound on how far they lie from its surface */
@@ -224,7 +274,29 @@ union SolverSolveCode {
       #{ group: 1, nodes: 3120, maxVonMisesMpa: 4.79 },
       #{ group: 2, nodes: 2210, maxVonMisesMpa: 0.61 }
     ],
+    sections: #[
+      #{
+        group: 1,
+        cuts: 31,
+        nominalMpa: 3.07,
+        cut: #{
+          axis: "x",
+          atMm: 0.6,
+          areaMm2: 192,
+          axialN: 0,
+          shearN: 10,
+          bendingNmm: 1000,
+          torsionNmm: 0.2,
+        },
+      },
+      #{ group: 2, cuts: 0, unassessed: "section_irregular" }
+    ],
   }
+);
+
+@@example(
+  SolverZoneSection,
+  #{ group: 2, cuts: 0, unassessed: "section_irregular" }
 );
 
 @@example(SolverZoneBand, #{ group: 1, nodes: 3120, maxVonMisesMpa: 4.79 });

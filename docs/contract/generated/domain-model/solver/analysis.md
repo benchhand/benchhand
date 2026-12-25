@@ -19,6 +19,8 @@ Relationships in diagram 1:
 | analysis | composition via `zone` | AnalysisZone | 1 |
 | analysis | composition via `loads` | AnalysisLoadCheck | 0..64 |
 | StrengthEligibility | composition via `bands` | AnalysisZoneBand | 0..128 |
+| AnalysisZoneSection | composition via `cut` | AnalysisSectionCut | 0..1 |
+| StrengthEligibility | composition via `sections` | AnalysisZoneSection | 0..128 |
 | analysis | composition via `eligibility` | StrengthEligibility | 0..1 |
 
 ## Types
@@ -89,9 +91,11 @@ Whether the converged stress counts as strength evidence. The assessed region is
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `eligible` | `boolean` | yes |  |
-| `reason` | `StrengthIneligibleReason = region_empty\|region_small\|peak_at_zone_edge\|zone_may_govern` | no | region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak |
+| `reason` | `StrengthIneligibleReason = region_empty\|region_small\|peak_at_zone_edge\|zone_may_govern\|zone_section_over\|zone_section_unassessed` | no | region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak. zone_section_over: a feature's nominal section stress times `kt` isn't below the peak. zone_section_unassessed: a feature's sections weren't judged, or the solve gave none |
 | `kept_fraction` | `number` | yes | The share of the nodes outside the zone, from 0 to 1 |
 | `bands` | `AnalysisZoneBand[1..128]` | no | The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them |
+| `kt` | `number` | no | The stress concentration factor each zone's nominal stress is taken times: the load case's `kt`, or 3 |
+| `sections` | `AnalysisZoneSection[1..128]` | no | The nominal stress of the sections through the zone round each held and loaded feature on the finest level, in the order of `bands`, as the solver gave them |
 
 ### `AnalysisZoneBand`
 
@@ -103,6 +107,32 @@ The nodes outside the zone within twice `exclude_mm` of one feature's faces, and
 | `nodes` | `integer` | yes |  |
 | `max_von_mises_mpa` | `number` | no | The largest von Mises stress in MPa at those nodes. Absent when the band holds no node |
 
+### `AnalysisZoneSection`
+
+The part's sections through the zone round one feature: how many pieces of cuts were judged, the largest nominal von Mises stress among them with the piece that gave it, or why they weren't judged (`unassessed`)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `feature` | `LoadCaseFeature` | yes |  |
+| `cuts` | `integer` | yes |  |
+| `nominal_mpa` | `number` | no | The largest nominal von Mises stress in MPa. Absent with `unassessed` |
+| `cut` | `AnalysisSectionCut` | no |  |
+| `unassessed` | `const section_irregular` | no | section_irregular: a piece of a cut has no area or no bending stiffness, a node of a group can't be placed in a body, or no cut meets the zone |
+
+### `AnalysisSectionCut`
+
+The piece of a cut that gave a zone's nominal stress: the axis its plane lies across and where along it in mm, its area, and the force along the axis, the force across it, the bending moment and the twisting moment it carries
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `axis` | `enum x\|y\|z` | yes |  |
+| `at_mm` | `number` | yes |  |
+| `area_mm2` | `number` | yes |  |
+| `axial_n` | `number` | yes |  |
+| `shear_n` | `number` | yes |  |
+| `bending_nmm` | `number` | yes |  |
+| `torsion_nmm` | `number` | yes |  |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
@@ -111,4 +141,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `AnalysisStatus` | `converged`, `not_converged`, `failed` | converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it |
 | `AnalysisCode` | `fea.not_converged`, `fea.mesh_failed`, `fea.solver_failed`, `fea.timeout`, `fea.feature_unknown`, `fea.load_unapplied`, `fea.load_mismatch` | The finding code of a report that isn't converged. `fea.material_missing` and `fea.solver_missing` aren't here: they come before any solve, so no report exists |
-| `StrengthIneligibleReason` | `region_empty`, `region_small`, `peak_at_zone_edge`, `zone_may_govern` |  |
+| `StrengthIneligibleReason` | `region_empty`, `region_small`, `peak_at_zone_edge`, `zone_may_govern`, `zone_section_over`, `zone_section_unassessed` |  |

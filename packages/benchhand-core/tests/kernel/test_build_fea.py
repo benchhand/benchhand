@@ -99,10 +99,13 @@ def solved(  # noqa: PLR0913 - one level's values, each keyword-only
     applied: Sequence[float] = (0, 0, -10),
     ccx: str = "2.23",
     bands: Sequence[tuple[int, int, float | None]] | None = ((1, 400, 2.0), (2, 300, 1.0)),
+    sections: Sequence[tuple[int, float | str]] | None = ((1, 1.0), (2, 0.3)),
 ) -> dict[str, Any]:
     """A ``SolverSolveOutput`` of one level of the one force ``applied`` on group 2, solved by the ccx ``ccx``: its
     loads kept, unless ``code`` says they weren't. Beside a stress, ``bands`` gives each band's group, nodes and
-    stress, by default well below the peak round both the held group 1 and the loaded group 2."""
+    stress, by default well below the peak round both the held group 1 and the loaded group 2, and ``sections``
+    each zone's group and its nominal section stress, or why it wasn't judged, by default a third of the peak or
+    less times the default ``kt`` of 3."""
     force = list(applied)
     output: dict[str, Any] = {
         "ccxVersion": ccx,
@@ -120,7 +123,26 @@ def solved(  # noqa: PLR0913 - one level's values, each keyword-only
             output["peakClearanceMm"] = clearance
         if bands is not None:
             output["bands"] = [_band(*each) for each in bands]
+        if sections is not None:
+            output["sections"] = [section(*each) for each in sections]
     return output
+
+
+def section(group: int, nominal: float | str) -> dict[str, Any]:
+    """A ``SolverZoneSection`` of ``group``: its ``nominal`` stress in MPa at a cut across x 1 mm in, or the reason
+    it wasn't judged."""
+    if isinstance(nominal, str):
+        return {"group": group, "cuts": 3, "unassessed": nominal}
+    cut = {
+        "axis": "x",
+        "atMm": 1.0,
+        "areaMm2": 192.0,
+        "axialN": 0.0,
+        "shearN": 10.0,
+        "bendingNmm": 990.0,
+        "torsionNmm": 0.0,
+    }
+    return {"group": group, "cuts": 12, "nominalMpa": nominal, "cut": cut}
 
 
 def _band(group: int, nodes: int, stress: float | None) -> dict[str, Any]:
@@ -500,6 +522,94 @@ def test_bands_at_exactly_80_percent_of_the_peak_are_strength_evidence(tmp_path:
     assert "fixed_end 4 MPa, load_end 4 MPa, against 80% of the peak, 4 MPa" in strength.message
 
 
+def test_a_notch_inside_the_held_face_s_zone_withholds_strength_where_every_band_reads_low(
+    tmp_path: Path,
+) -> None:
+    """The review's regression (bead bhn-1n1pz): two converged meshes with a 5 mm zone, a 10 MPa peak clear of
+    the zone, bands of 2 and 3 MPa, and a 40 MPa strength, where a notch 2 mm from the held face carries 50 MPa that
+    no node read shows. The solver's cut through the notch's net section gives 16.7 MPa nominal, which the default kt
+    of 3 takes to 50 MPa: above the peak, so the zone may govern, and the 4.0 the peak alone gives isn't credited."""
+    project, version = beam(tmp_path)
+    notch = ((1, 50.0 / 3), (2, 0.4))
+    bands = ((1, 400, 2.0), (2, 300, 3.0))
+    levels = [solved(1.98, 9.9, bands=bands, sections=notch), solved(2.0, 10.0, bands=bands, sections=notch)]
+    found = built(project, version, FakeSolver(levels))
+    strength, stiffness = found["fea.strength"], found["fea.stiffness"]
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_ineligible",
+        None,
+    )
+    report = strength.report or {}
+    assert "safety_factor" not in report
+    assert report["eligibility"]["reason"] == "zone_section_over"
+    assert report["eligibility"]["kt"] == 3.0
+    assert report["eligibility"]["sections"][0]["feature"] == "fixed_end"
+    assert report["eligibility"]["sections"][0]["nominal_mpa"] == pytest.approx(16.667, rel=1e-4)
+    assert "fixed_end 16.67 MPa, 50 MPa times kt, at the cut across x at 1 mm of 192 mm²" in strength.message
+    assert "against the peak 10 MPa" in strength.message
+    assert stiffness.measured is not None
+    assert (stiffness.status.value, stiffness.measured.value) == ("pass", 2.0)
+
+
+WITH_KT = '[[load_case]]\nid = "tip"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_end", n = [0.0, 0.0, -10.0] }]\nkt = 6.0\n'
+"""fea-beam's load case with a declared stress concentration factor of 6."""
+
+
+@pytest.mark.parametrize(
+    ("sections", "case", "reason"),
+    [
+        (((1, 5.0 / 3), (2, 0.3)), None, "zone_section_over"),
+        (((1, 1.0), (2, 0.3)), WITH_KT, "zone_section_over"),
+        (((1, "section_irregular"), (2, 0.3)), None, "zone_section_unassessed"),
+        (((1, 1.0), (2, "section_irregular")), None, "zone_section_unassessed"),
+        (None, None, "zone_section_unassessed"),
+        (((1, 1.0),), None, "zone_section_unassessed"),
+        (((1, 1.0), (3, 0.3)), None, "zone_section_unassessed"),
+    ],
+    ids=[
+        "nominal-times-3-at-the-peak",
+        "declared-kt-of-6",
+        "irregular-held-zone",
+        "irregular-loaded-zone",
+        "no-sections",
+        "a-zone-without-its-sections",
+        "sections-of-another-group",
+    ],
+)
+def test_a_zone_whose_nominal_section_stress_isn_t_shown_below_the_peak_withholds_strength_alone(
+    tmp_path: Path, sections: tuple[tuple[int, float | str], ...] | None, case: str | None, reason: str
+) -> None:
+    """Every other rule holds: the bands read 2 and 1 MPa of a 5 MPa peak, and the peak is clear of the zone. The
+    nominal check alone withholds the credit: a nominal stress that kt takes to the peak or above, a declared kt that
+    does so where the default doesn't, and a zone whose sections weren't judged or weren't given."""
+    project, version = beam(
+        tmp_path, part=None if case is None else lambda text: text.split("[[load_case]]")[0] + case
+    )
+    levels = [solved(1.98, 4.95, sections=sections), solved(2.0, 5.0, sections=sections)]
+    found = built(project, version, FakeSolver(levels))
+    strength, stiffness = found["fea.strength"], found["fea.stiffness"]
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_ineligible",
+        None,
+    )
+    report = strength.report or {}
+    assert report["eligibility"]["reason"] == reason
+    assert "safety_factor" not in report
+    assert stiffness.measured is not None
+
+
+def test_a_nominal_section_stress_just_below_the_peak_times_kt_is_strength_evidence(tmp_path: Path) -> None:
+    project, version = beam(tmp_path)
+    sections = ((1, 4.99 / 3), (2, 0.3))
+    levels = [solved(1.98, 4.95, sections=sections), solved(2.0, 5.0, sections=sections)]
+    strength = built(project, version, FakeSolver(levels))["fea.strength"]
+    assert strength.measured is not None
+    assert (strength.status.value, strength.measured.value) == ("pass", pytest.approx(8.0))
+    assert "fixed_end 1.663 MPa, 4.99 MPa times kt" in strength.message
+
+
 def test_a_report_that_claims_eligibility_without_its_bands_gets_no_strength_credit() -> None:
     """A part cache entry written before the bands were read holds an eligible report with a safety factor and no
     bands: judged again, it gives no credit."""
@@ -535,6 +645,51 @@ def test_a_report_that_claims_eligibility_without_its_bands_gets_no_strength_cre
         None,
     )
     assert "(zone_may_govern)" in strength.message
+    assert stiffness.status.value == "pass"
+
+
+def test_a_report_that_claims_eligibility_without_its_sections_gets_no_strength_credit() -> None:
+    """A part cache entry written before the sections were read holds an eligible report with its bands and no
+    sections: judged again, it gives no credit."""
+    report = AnalysisReport.model_validate(
+        {
+            "part": "BEAM-0001",
+            "load_case": "tip",
+            "label": LABEL,
+            "status": "converged",
+            "levels": [
+                {
+                    "level": n,
+                    "size_mm": 5.0 / n,
+                    "nodes": 20000,
+                    "max_displacement_mm": 2.0,
+                    "max_von_mises_mpa": 5.0,
+                    "nodes_outside_zone": 12000,
+                }
+                for n in (1, 2)
+            ],
+            "zone": {"exclude_mm": 5.0, "features": ["fixed_end", "load_end"]},
+            "loads": [{"feature": "load_end", "applied_n": [0, 0, -10], "resultant_n": [0, 0, -10]}],
+            "reaction_n": [0, 0, 10],
+            "eligibility": {
+                "eligible": True,
+                "kept_fraction": 0.6,
+                "bands": [
+                    {"feature": "fixed_end", "nodes": 400, "max_von_mises_mpa": 2.0},
+                    {"feature": "load_end", "nodes": 300, "max_von_mises_mpa": 1.0},
+                ],
+            },
+            "displacement_mm": 2.0,
+            "safety_factor": 8.0,
+        }
+    )
+    strength, stiffness = results(report, 40.0)
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_ineligible",
+        None,
+    )
+    assert "(zone_section_unassessed)" in strength.message
     assert stiffness.status.value == "pass"
 
 

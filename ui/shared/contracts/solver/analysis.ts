@@ -29,9 +29,15 @@ export type ProjectVec31 = [number, number, number];
 export type StrengthEligibility = {
   eligible: boolean;
   /**
-   * region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak
+   * region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak. zone_section_over: a feature's nominal section stress times `kt` isn't below the peak. zone_section_unassessed: a feature's sections weren't judged, or the solve gave none
    */
-  reason?: "region_empty" | "region_small" | "peak_at_zone_edge" | "zone_may_govern";
+  reason?:
+    | "region_empty"
+    | "region_small"
+    | "peak_at_zone_edge"
+    | "zone_may_govern"
+    | "zone_section_over"
+    | "zone_section_unassessed";
   /**
    * The share of the nodes outside the zone, from 0 to 1
    */
@@ -43,6 +49,17 @@ export type StrengthEligibility = {
    * @maxItems 128
    */
   bands?: [AnalysisZoneBand, ...AnalysisZoneBand[]];
+  /**
+   * The stress concentration factor each zone's nominal stress is taken times: the load case's `kt`, or 3
+   */
+  kt?: number;
+  /**
+   * The nominal stress of the sections through the zone round each held and loaded feature on the finest level, in the order of `bands`, as the solver gave them
+   *
+   * @minItems 1
+   * @maxItems 128
+   */
+  sections?: [AnalysisZoneSection, ...AnalysisZoneSection[]];
 };
 /**
  * The finding code of a report that isn't converged. `fea.material_missing` and `fea.solver_missing` aren't here: they come before any solve, so no report exists
@@ -55,7 +72,13 @@ export type AnalysisCode =
   | "fea.feature_unknown"
   | "fea.load_unapplied"
   | "fea.load_mismatch";
-export type StrengthIneligibleReason = "region_empty" | "region_small" | "peak_at_zone_edge" | "zone_may_govern";
+export type StrengthIneligibleReason =
+  | "region_empty"
+  | "region_small"
+  | "peak_at_zone_edge"
+  | "zone_may_govern"
+  | "zone_section_over"
+  | "zone_section_unassessed";
 
 export interface AnalysisReport1 {
   /**
@@ -185,6 +208,37 @@ export interface AnalysisZoneBand {
    * The largest von Mises stress in MPa at those nodes. Absent when the band holds no node
    */
   max_von_mises_mpa?: number;
+}
+/**
+ * The part's sections through the zone round one feature: how many pieces of cuts were judged, the largest nominal von Mises stress among them with the piece that gave it, or why they weren't judged (`unassessed`)
+ */
+export interface AnalysisZoneSection {
+  /**
+   * A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's
+   */
+  feature: string;
+  cuts: number;
+  /**
+   * The largest nominal von Mises stress in MPa. Absent with `unassessed`
+   */
+  nominal_mpa?: number;
+  cut?: AnalysisSectionCut;
+  /**
+   * section_irregular: a piece of a cut has no area or no bending stiffness, a node of a group can't be placed in a body, or no cut meets the zone
+   */
+  unassessed?: "section_irregular";
+}
+/**
+ * The piece of a cut that gave a zone's nominal stress: the axis its plane lies across and where along it in mm, its area, and the force along the axis, the force across it, the bending moment and the twisting moment it carries
+ */
+export interface AnalysisSectionCut {
+  axis: "x" | "y" | "z";
+  at_mm: number;
+  area_mm2: number;
+  axial_n: number;
+  shear_n: number;
+  bending_nmm: number;
+  torsion_nmm: number;
 }
 /**
  * How much each tracked value changed between the last two levels, in percent of the later one

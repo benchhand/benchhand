@@ -12,4 +12,6 @@ export declare const validateAnalysisZone: ValidateFunction;
 export declare const validateAnalysisLoadCheck: ValidateFunction;
 export declare const validateStrengthEligibility: ValidateFunction;
 export declare const validateStrengthIneligibleReason: ValidateFunction;
+export declare const validateAnalysisZoneSection: ValidateFunction;
+export declare const validateAnalysisSectionCut: ValidateFunction;
 export declare const validateAnalysisZoneBand: ValidateFunction;

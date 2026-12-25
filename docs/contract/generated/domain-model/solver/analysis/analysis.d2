@@ -63,6 +63,8 @@ direction: right
     "reason": "StrengthIneligibleReason = region_empty|region_small|peak_a…"
     "kept_fraction": "number" { constraint: "req" }
     "bands": "AnalysisZoneBand[1..128]"
+    "kt": "number"
+    "sections": "AnalysisZoneSection[1..128]"
   }
   "solver_analysis__AnalysisZoneBand": {
     class: owned
@@ -72,6 +74,28 @@ direction: right
     "nodes": "integer" { constraint: "req" }
     "max_von_mises_mpa": "number"
   }
+  "solver_analysis__AnalysisZoneSection": {
+    class: owned
+    label: "AnalysisZoneSection  «type»"
+    shape: sql_table
+    "feature": "LoadCaseFeature" { constraint: "req" }
+    "cuts": "integer" { constraint: "req" }
+    "nominal_mpa": "number"
+    "cut": "AnalysisSectionCut"
+    "unassessed": "const section_irregular"
+  }
+  "solver_analysis__AnalysisSectionCut": {
+    class: owned
+    label: "AnalysisSectionCut  «type»"
+    shape: sql_table
+    "axis": "enum x|y|z" { constraint: "req" }
+    "at_mm": "number" { constraint: "req" }
+    "area_mm2": "number" { constraint: "req" }
+    "axial_n": "number" { constraint: "req" }
+    "shear_n": "number" { constraint: "req" }
+    "bending_nmm": "number" { constraint: "req" }
+    "torsion_nmm": "number" { constraint: "req" }
+  }
 }
 
 "aggregate__solver_analysis"."solver_analysis"."levels" -> "aggregate__solver_analysis"."solver_analysis__AnalysisLevel": "levels [0..5]" { class: composition }
@@ -79,4 +103,6 @@ direction: right
 "aggregate__solver_analysis"."solver_analysis"."zone" -> "aggregate__solver_analysis"."solver_analysis__AnalysisZone": "zone [1]" { class: composition }
 "aggregate__solver_analysis"."solver_analysis"."loads" -> "aggregate__solver_analysis"."solver_analysis__AnalysisLoadCheck": "loads [0..64]" { class: composition }
 "aggregate__solver_analysis"."solver_analysis__StrengthEligibility"."bands" -> "aggregate__solver_analysis"."solver_analysis__AnalysisZoneBand": "bands [0..128]" { class: composition }
+"aggregate__solver_analysis"."solver_analysis__AnalysisZoneSection"."cut" -> "aggregate__solver_analysis"."solver_analysis__AnalysisSectionCut": "cut [0..1]" { class: composition }
+"aggregate__solver_analysis"."solver_analysis__StrengthEligibility"."sections" -> "aggregate__solver_analysis"."solver_analysis__AnalysisZoneSection": "sections [0..128]" { class: composition }
 "aggregate__solver_analysis"."solver_analysis"."eligibility" -> "aggregate__solver_analysis"."solver_analysis__StrengthEligibility": "eligibility [0..1]" { class: composition }

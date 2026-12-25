@@ -35,7 +35,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsOutput,
     KernelName,
 )
-from benchhand_core.checks.fea import BAND_SHARE
+from benchhand_core.checks.fea import BAND_SHARE, DEFAULT_KT
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
@@ -393,6 +393,20 @@ def test_every_zone_of_the_necked_beam_is_shown_not_to_govern_by_its_band_s_stre
     assert max(bands.values()) <= BAND_SHARE * peak, bands
     assert abs(bands["fixed_root"] - BLOCK_STRESS_MPA) / BLOCK_STRESS_MPA < 0.1
     assert report["eligibility"]["eligible"] is True, report["eligibility"]
+
+
+def test_the_nominal_stress_of_each_zone_s_sections_of_the_necked_beam_times_kt_stays_below_the_peak(
+    neck_checks: dict[str, CheckResult],
+) -> None:
+    """Bead bhn-1n1pz: the sections through the root block's zone carry the couple, so their nominal stress is the
+    block's M / Z, 2.5 MPa, and every zone's, times the default kt of 3, stays below the neck's 10 MPa."""
+    report = neck_checks["fea.strength"].report or {}
+    eligibility, peak = report["eligibility"], report["levels"][-1]["max_von_mises_mpa"]
+    nominal = {each["feature"]: each["nominal_mpa"] for each in eligibility["sections"]}
+    assert set(nominal) == {"fixed_root", "couple_down", "couple_up"}, eligibility["sections"]
+    assert eligibility["kt"] == DEFAULT_KT
+    assert abs(nominal["fixed_root"] - BLOCK_STRESS_MPA) / BLOCK_STRESS_MPA < 0.1, nominal
+    assert max(nominal.values()) * DEFAULT_KT < peak, nominal
 
 
 def test_the_strength_of_the_necked_beam_is_measured_and_meets_its_requirement_with_its_safety_factor_credited(

@@ -71,6 +71,21 @@ def test_a_solve_reads_back_the_largest_displacement_the_stress_outside_the_zone
         "expectedN": [0.0, 0.0, pytest.approx(-10.0, rel=1e-12)],
         "resultantN": [0.0, 0.0, -10.0],
     }
+    # The held face's own triangle, 10 mm wide and 10 high, carries the tip's 10 N and its 1000 N mm moment: M c / I
+    # with I = b h³ / 36 and c = 2 h / 3 is 24 MPa, with 1.5 times the mean shear of 10 N over 50 mm², to the six
+    # digits the stand-in prints each force with.
+    held, loaded = result["output"].pop("sections")
+    assert held["nominalMpa"] == pytest.approx(math.sqrt(24.0**2 + 3 * (1.5 * 10 / 50) ** 2), rel=1e-5)
+    assert held["cut"] == {
+        "axis": "x",
+        "atMm": 0.0,
+        "areaMm2": pytest.approx(50.0),
+        "axialN": 0.0,
+        "shearN": pytest.approx(10.0, rel=1e-5),
+        "bendingNmm": pytest.approx(1000.0, rel=1e-5),
+        "torsionNmm": pytest.approx(0.0, abs=1e-6),
+    }
+    assert loaded["group"] == 2 and loaded["cuts"] > 0 and "nominalMpa" in loaded
     assert result["output"] == {
         "ccxVersion": "2.23",
         "nodes": 7,

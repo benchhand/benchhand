@@ -35,43 +35,6 @@ direction: right
     "field": "AbsPath" { constraint: "req" }
   }
 }
-"aggregate__provider_protocol__SolverSolveOutput": {
-  class: aggregate
-  label: "SolverSolveOutput"
-  "provider_protocol__SolverForceCheck": {
-    class: owned
-    label: "SolverForceCheck  «type»"
-    shape: sql_table
-    "group": "SolverGroupId" { constraint: "req" }
-    "appliedN": "SolverVec3" { constraint: "req" }
-    "expectedN": "SolverVec3" { constraint: "req" }
-    "resultantN": "SolverVec3" { constraint: "req" }
-  }
-  "provider_protocol__SolverSolveOutput": {
-    class: owned
-    label: "SolverSolveOutput  «type»"
-    shape: sql_table
-    "ccxVersion": "string" { constraint: "req" }
-    "solvedSha256": "Sha256"
-    "nodes": "integer" { constraint: "req" }
-    "code": "SolverSolveCode = fea.load_mismatch"
-    "forces": "SolverForceCheck[1..64]" { constraint: "req" }
-    "reactionN": "SolverVec3" { constraint: "req" }
-    "maxDisplacementMm": "number"
-    "maxVonMisesMpa": "number"
-    "peakClearanceMm": "number"
-    "nodesOutsideZone": "integer" { constraint: "req" }
-    "bands": "SolverZoneBand[1..128]"
-  }
-  "provider_protocol__SolverZoneBand": {
-    class: owned
-    label: "SolverZoneBand  «type»"
-    shape: sql_table
-    "group": "SolverGroupId" { constraint: "req" }
-    "nodes": "integer" { constraint: "req" }
-    "maxVonMisesMpa": "number"
-  }
-}
 "aggregate__provider_protocol__KernelSweepFit": {
   class: aggregate
   label: "KernelSweepFit"
@@ -124,25 +87,73 @@ direction: right
     "line": "integer"
   }
 }
-"provider_protocol__HookParamsBase": {
-  class: owned
-  label: "HookParamsBase  «type»"
-  shape: sql_table
-  "projectRoot": "AbsPath" { constraint: "req" }
-  "outDir": "AbsPath" { constraint: "req" }
-  "input": "object" { constraint: "req" }
+"aggregate__provider_protocol__KernelSectionInput": {
+  class: aggregate
+  label: "KernelSectionInput"
+  "provider_protocol__KernelSectionInput": {
+    class: owned
+    label: "KernelSectionInput  «type»"
+    shape: sql_table
+    "operation": "const section" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "plane": "object" { constraint: "req" }
+    "parts": "KernelPartNumber[0..5000]"
+    "svg": "KernelAbsPath"
+  }
+  "provider_protocol__KernelSectionInput__plane": {
+    class: owned
+    label: "KernelSectionInput.plane  «type»"
+    shape: sql_table
+    "origin": "number[3]" { constraint: "req" }
+    "normal": "number[3]" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__KernelMassPropsInput": {
+  class: aggregate
+  label: "KernelMassPropsInput"
+  "provider_protocol__KernelMassPropsInput": {
+    class: owned
+    label: "KernelMassPropsInput  «type»"
+    shape: sql_table
+    "operation": "const mass_props" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "parts": "KernelPartNumber[0..5000]"
+    "densities": "object[0..5000]"
+    "inertia": "boolean"
+  }
+  "provider_protocol__KernelMassPropsInput__densities": {
+    class: owned
+    label: "KernelMassPropsInput.densities  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "gPerCm3": "number" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelInspectInput": {
+  class: stub
+  label: "KernelInspectInput"
+  link: "./kernelinspectinput.svg"
+}
+"stub__provider_protocol__PartGeometry": {
+  class: stub
+  label: "PartGeometry"
+  link: "./kernelinspectinput.svg"
 }
 "stub__provider_protocol__SolverElasticMaterial": {
   class: stub
   label: "SolverElasticMaterial"
-  link: "./solverdensityoutput.svg"
+  link: "./clirunparams.svg"
 }
 
+"aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
+"aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityCase"."loads" -> "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityLoad": "loads [1..64]" { class: composition }
 "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput"."plane" -> "aggregate__provider_protocol__KernelSectionInput"."provider_protocol__KernelSectionInput__plane": "plane [1]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput"."densities" -> "aggregate__provider_protocol__KernelMassPropsInput"."provider_protocol__KernelMassPropsInput__densities": "densities [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."a_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__a_region": "a_region [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."b_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__b_region": "b_region [0..1]" { class: composition }
 "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
 "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityInput"."cases" -> "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityCase": "cases [1..16]" { class: composition }
-"aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSolveOutput"."forces" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverForceCheck": "forces [1..64]" { class: composition }
-"aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSolveOutput"."bands" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverZoneBand": "bands [0..128]" { class: composition }

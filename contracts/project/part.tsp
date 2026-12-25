@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.7.0",
+      note: """
+        `project/part.schema.json` 0.7.0 adds the optional `kt` to `LoadCase` (design-v8.7 §6 Strength eligibility; bead `bhn-1n1pz`): the stress concentration factor, from 1 to 100, that the nominal stress of each exclusion zone's sections is taken times before the build compares it with the peak stress outside the zones. Omitted, the build takes 3. A part whose zone holds a sharper notch than a hole in a wide plate declares a higher one. Migration note: none, because the field is new and optional.
+        """,
+    },
+    #{
       version: "0.6.0",
       note: """
         `project/part.schema.json` 0.6.0 adds the optional `mass` table to `PartFile`, `PartDeclaredMass` (design-v8.8 M6.9c; bead `bhn-9ga8a`): the part's mass as a `value`, a mass quantity, and its `source`, nonblank text such as `weighed` or `slicer estimate for the print settings`, the pattern of a motion joint's `friction_nm`. Both are required. A build's motion cases run the part at it and count it as known, so an FDM part that declares its mass earns `motion.hold` a verdict where its solid volume times density is only an estimate (`motion.mass_estimated`). A value that is no single mass above 0 sends no motion case. Migration note: none, because the field is new.
@@ -65,7 +71,7 @@ namespace Project.Part;
 /** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
@@ -324,6 +330,11 @@ model LoadCase {
   /** The size in mm of the zone round a held or loaded face that stress is not judged in, because a fully held face gives a singularity at its edge. Omitted, the solver's default of 5 mm (design-v8.7 §6 Convergence) */
   @minValueExclusive(0)
   exclude_mm?: float64;
+
+  /** The stress concentration factor, from 1 to 100, that the nominal stress of each zone's sections is taken times before it is compared with the peak outside the zones, since a nominal stress leaves out a notch's concentration. Omitted, 3, a hole in a wide plate's (design-v8.7 §6 Strength eligibility) */
+  @minValue(1)
+  @maxValue(100)
+  kt?: float64;
 }
 
 /** A total force on the faces of one feature: n is [x, y, z] in newtons, in the part's frame */

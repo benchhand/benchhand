@@ -142,6 +142,7 @@ One static load case of a part: the faces held in every direction, and the force
 | `fixed` | `LoadCaseFeature[1..64]` | yes | The features whose faces are held in every direction. At least one: a part with nothing held has no solution |
 | `forces` | `LoadCaseForce[1..64]` | yes | The forces, each spread evenly over the faces of its feature. At least one |
 | `exclude_mm` | `number` | no | The size in mm of the zone round a held or loaded face that stress is not judged in, because a fully held face gives a singularity at its edge. Omitted, the solver's default of 5 mm (design-v8.7 §6 Convergence) |
+| `kt` | `number` | no | The stress concentration factor, from 1 to 100, that the nominal stress of each zone's sections is taken times before it is compared with the peak outside the zones, since a nominal stress leaves out a notch's concentration. Omitted, 3, a hole in a wide plate's (design-v8.7 §6 Strength eligibility) |
 
 ### `LoadCaseForce`
 

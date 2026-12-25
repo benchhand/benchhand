@@ -7,8 +7,8 @@ bhn-bn3w.9.17).
 
 The kernel is :class:`~kernel.test_build_process.ProcessFake` and the solver
 :class:`~kernel.test_build_fea.FakeSolver`, which answers the three levels of :data:`CONVERGED` with a stress of 5 MPa:
-the plate's solid safety factor is 40 MPa over 5 MPa, 8. Each level's bands show that no zone governs, so that factor
-is the whole part's. Each test reads what the build wrote into the job directory:
+the plate's solid safety factor is 40 MPa over 5 MPa, 8. Each level's bands and nominal section stresses show that no
+zone governs, so that factor is the whole part's. Each test reads what the build wrote into the job directory:
 ``print/hints.json``, ``report/report.json`` and ``checks.json``."""
 
 from __future__ import annotations
@@ -43,13 +43,15 @@ LOADED_GROUP = 3
 BANDS = ((1, 400, 2.0), (2, 300, 1.0), (LOADED_GROUP, 300, 1.0))
 """Each held and loaded feature's band, well below 80 % of the 5 MPa peak: no zone governs, so the solid's safety
 factor is the whole part's."""
+SECTIONS = ((1, 1.0), (2, 1.0), (LOADED_GROUP, 0.5))
+"""Each zone's nominal section stress, which the default kt of 3 keeps below the 5 MPa peak."""
 
 
 def _level(
     displacement: float, stress: float, bands: Sequence[tuple[int, int, float | None]] = BANDS
 ) -> dict[str, Any]:
     """One level's solve of the lamp's load case: ``solved``, with its one force on the loaded group and ``bands``."""
-    reply = solved(displacement, stress, applied=WEIGHT, bands=bands)
+    reply = solved(displacement, stress, applied=WEIGHT, bands=bands, sections=SECTIONS)
     return {**reply, "forces": [{**force, "group": LOADED_GROUP} for force in reply["forces"]]}
 
 

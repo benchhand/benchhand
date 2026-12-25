@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.20.0",
+  "x-version": "2.22.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -10329,7 +10329,7 @@
       ]
     },
     "SolverSolveInput": {
-      "description": "What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck\nfor one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces\nfixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads\nof each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's\nphysical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from\nthe group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the\nreaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that\naren't of this deck: of another mesh, material, load, step or increment, with any result block of another\nincrement than the rest, cut short, or with a node twice.\nIt refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that\nnames one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the\nmesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of\nthe map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't\nthose of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a\nloaded group whose every node is held.",
+      "description": "What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck\nfor one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces\nfixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads\nof each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's\nphysical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from\nthe group's nodes. It runs ccx once and reads back the displacement, the von Mises stress and the force at each node, the\nreaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that\naren't of this deck: of another mesh, material, load, step or increment, with any result block of another\nincrement than the rest, cut short, or with a node twice.\nIt refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that\nnames one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the\nmesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of\nthe map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't\nthose of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a\nloaded group whose every node is held.",
       "type": "object",
       "properties": {
         "mesh": {
@@ -10481,7 +10481,7 @@
       ]
     },
     "SolverSolveOutput": {
-      "description": "What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.\nThe loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's\nloads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be\nzero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 %\nof the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven\nprinted digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that\ngives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code\n`fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress\nover the nodes outside the zone when any node lies outside it, with the peak's clearance and the band of each held and loaded group beside it.",
+      "description": "What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.\nThe loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's\nloads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be\nzero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 %\nof the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven\nprinted digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that\ngives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code\n`fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress\nover the nodes outside the zone when any node lies outside it, with the peak's clearance, the band of each held and loaded group and the nominal stress of the sections through its zone beside it.",
       "type": "object",
       "properties": {
         "ccxVersion": {
@@ -10541,6 +10541,15 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/SolverZoneBand"
+          },
+          "maxItems": 128,
+          "minItems": 1
+        },
+        "sections": {
+          "description": "The nominal stress of the part's sections through the zone round each held and loaded group, one per group, in the order of `bands`. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. A notch wholly inside a zone can carry a greater stress than any node outside it while every band reads low, so the core reads these as the zone's own, separate assessment (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolverZoneSection"
           },
           "maxItems": 128,
           "minItems": 1
@@ -10657,6 +10666,27 @@
               "nodes": 2210,
               "maxVonMisesMpa": 0.61
             }
+          ],
+          "sections": [
+            {
+              "group": 1,
+              "cuts": 31,
+              "nominalMpa": 3.07,
+              "cut": {
+                "axis": "x",
+                "atMm": 0.6,
+                "areaMm2": 192,
+                "axialN": 0,
+                "shearN": 10,
+                "bendingNmm": 1000,
+                "torsionNmm": 0.2
+              }
+            },
+            {
+              "group": 2,
+              "cuts": 0,
+              "unassessed": "section_irregular"
+            }
           ]
         },
         {
@@ -10691,6 +10721,97 @@
           ],
           "nodesOutsideZone": 44109
         }
+      ]
+    },
+    "SolverZoneSection": {
+      "description": "The cuts of the part through the zone round one group's faces and the largest nominal stress among them. The provider cuts the mesh's tetrahedra, by their corner nodes, with planes across each of the part's three axes, evenly spaced over the extent along that axis of the nodes in the group's zone, at most 64 to an axis. Each connected piece of a cut that holds a corner node of the zone is judged on its own: the force and the moment it carries are the sum, about its centroid, of the forces ccx gives at the nodes of every held and loaded group in the body on one side of it that the piece alone bounds, or, when no body is bounded by it alone, of whichever body on either side gives the greater stress, as though the piece carried all of it. Its nominal stress is the axial stress plus the bending stress about both principal axes at the piece's farthest corners, with 1.5 times the mean shear stress and the twisting moment T's shear T P / (2 × 0.208 A²), for its area A and perimeter P, combined as von Mises. Either `nominalMpa` with its `cut`, or `unassessed`",
+      "type": "object",
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/SolverGroupId"
+        },
+        "cuts": {
+          "description": "The pieces of cuts judged, each with its nominal stress",
+          "type": "integer",
+          "minimum": 0
+        },
+        "nominalMpa": {
+          "description": "The largest nominal von Mises stress in MPa over those pieces. Absent with `unassessed`",
+          "type": "number",
+          "minimum": 0
+        },
+        "cut": {
+          "description": "The piece of a cut that gave `nominalMpa`",
+          "$ref": "#/$defs/SolverSectionCut"
+        },
+        "unassessed": {
+          "description": "Why the zone's sections weren't judged: a piece of no area or no bending stiffness, a mid-side node it can't place in a body, or no cut through a corner node of the zone",
+          "$ref": "#/$defs/SolverSectionUnassessed"
+        }
+      },
+      "required": [
+        "group",
+        "cuts"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "group": 2,
+          "cuts": 0,
+          "unassessed": "section_irregular"
+        }
+      ]
+    },
+    "SolverSectionCut": {
+      "description": "One piece of one cut: the axis the plane lies across and where along it, in mm, its area, and what it carries: the force along the axis, the force across it, the bending moment and the twisting moment",
+      "type": "object",
+      "properties": {
+        "axis": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        "atMm": {
+          "type": "number"
+        },
+        "areaMm2": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "axialN": {
+          "type": "number",
+          "minimum": 0
+        },
+        "shearN": {
+          "type": "number",
+          "minimum": 0
+        },
+        "bendingNmm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "torsionNmm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "axis",
+        "atMm",
+        "areaMm2",
+        "axialN",
+        "shearN",
+        "bendingNmm",
+        "torsionNmm"
+      ],
+      "additionalProperties": false
+    },
+    "SolverSectionUnassessed": {
+      "description": "section_irregular: a piece of a cut through the zone has no area or no bending stiffness, a node of a group can't be placed in a body, or no cut meets the zone",
+      "enum": [
+        "section_irregular"
       ]
     },
     "SolverZoneBand": {

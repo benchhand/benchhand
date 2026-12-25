@@ -2897,6 +2897,30 @@ class SolverForceCheck(ContractModel):
     """
 
 
+class Axis(Enum):
+    x = "x"
+    y = "y"
+    z = "z"
+
+
+class SolverSectionCut(ContractModel):
+    """
+    One piece of one cut: the axis the plane lies across and where along it, in mm, its area, and what it carries: the force along the axis, the force across it, the bending moment and the twisting moment
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    axis: Axis
+    at_mm: Annotated[float, Field(alias="atMm")]
+    area_mm2: Annotated[float, Field(alias="areaMm2", gt=0.0)]
+    axial_n: Annotated[float, Field(alias="axialN", ge=0.0)]
+    shear_n: Annotated[float, Field(alias="shearN", ge=0.0)]
+    bending_nmm: Annotated[float, Field(alias="bendingNmm", ge=0.0)]
+    torsion_nmm: Annotated[float, Field(alias="torsionNmm", ge=0.0)]
+
+
 class SolverZoneBand(ContractModel):
     """
     The nodes outside the zone that lie within twice `excludeMm` of one group's faces, and the largest von Mises stress among them. The band is never smaller than the true one: a curved second-order face's flat triangles each widen it by their bound on how far they lie from its surface
@@ -4061,7 +4085,7 @@ class SolverSolveInput(ContractModel):
     fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads
     of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's
     physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from
-    the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the
+    the group's nodes. It runs ccx once and reads back the displacement, the von Mises stress and the force at each node, the
     reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that
     aren't of this deck: of another mesh, material, load, step or increment, with any result block of another
     increment than the rest, cut short, or with a node twice.
@@ -4104,66 +4128,34 @@ class SolverSolveInput(ContractModel):
     """
 
 
-class SolverSolveOutput(ContractModel):
+class SolverZoneSection(ContractModel):
     """
-    What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.
-    The loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's
-    loads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be
-    zero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 %
-    of the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven
-    printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that
-    gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code
-    `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress
-    over the nodes outside the zone when any node lies outside it, with the peak's clearance and the band of each held and loaded group beside it.
+    The cuts of the part through the zone round one group's faces and the largest nominal stress among them. The provider cuts the mesh's tetrahedra, by their corner nodes, with planes across each of the part's three axes, evenly spaced over the extent along that axis of the nodes in the group's zone, at most 64 to an axis. Each connected piece of a cut that holds a corner node of the zone is judged on its own: the force and the moment it carries are the sum, about its centroid, of the forces ccx gives at the nodes of every held and loaded group in the body on one side of it that the piece alone bounds, or, when no body is bounded by it alone, of whichever body on either side gives the greater stress, as though the piece carried all of it. Its nominal stress is the axial stress plus the bending stress about both principal axes at the piece's farthest corners, with 1.5 times the mean shear stress and the twisting moment T's shear T P / (2 × 0.208 A²), for its area A and perimeter P, combined as von Mises. Either `nominalMpa` with its `cut`, or `unassessed`
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    ccx_version: Annotated[str, Field(alias="ccxVersion", max_length=32, min_length=1)]
+    group: Annotated[int, Field(ge=1, le=2147483647)]
     """
-    The CalculiX version that solved the deck
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
     """
-    solved_sha256: Annotated[str | None, Field(alias="solvedSha256", pattern="^[0-9a-f]{64}$")] = None
+    cuts: Annotated[int, Field(ge=0)]
     """
-    The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it
+    The pieces of cuts judged, each with its nominal stress
     """
-    nodes: Annotated[int, Field(ge=1)]
+    nominal_mpa: Annotated[float | None, Field(alias="nominalMpa", ge=0.0)] = None
     """
-    The nodes of the mesh's volume elements, which the deck holds
+    The largest nominal von Mises stress in MPa over those pieces. Absent with `unassessed`
     """
-    code: Literal["fea.load_mismatch"] | None = None
+    cut: SolverSectionCut | None = None
     """
-    Present only when the loads don't check
+    The piece of a cut that gave `nominalMpa`
     """
-    forces: Annotated[list[SolverForceCheck], Field(max_length=64, min_length=1)]
+    unassessed: Literal["section_irregular"] | None = None
     """
-    One check per force, in the request's order
-    """
-    reaction_n: Annotated[list[float], Field(alias="reactionN", max_length=3, min_length=3)]
-    """
-    The sum of the forces ccx gives at the held nodes in N, which balances the deck's loads at the nodes that aren't held when the solve kept its loads
-    """
-    max_displacement_mm: Annotated[float | None, Field(alias="maxDisplacementMm", ge=0.0)] = None
-    """
-    The largest displacement of any node in mm
-    """
-    max_von_mises_mpa: Annotated[float | None, Field(alias="maxVonMisesMpa", ge=0.0)] = None
-    """
-    The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes
-    """
-    peak_clearance_mm: Annotated[float | None, Field(alias="peakClearanceMm", ge=0.0)] = None
-    """
-    A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06)
-    """
-    nodes_outside_zone: Annotated[int, Field(alias="nodesOutsideZone", ge=0)]
-    """
-    The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)
-    """
-    bands: Annotated[list[SolverZoneBand] | None, Field(max_length=128, min_length=1)] = None
-    """
-    The band just outside the zone round each held and loaded group, one per group, the held groups first, each in the request's order. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. The core reads them to tell whether a stress rises into a zone, where the part may carry a greater stress than any node it reads (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit
+    Why the zone's sections weren't judged: a piece of no area or no bending stiffness, a mid-side node it can't place in a body, or no cut through a corner node of the zone
     """
 
 
@@ -4655,6 +4647,73 @@ class SolverDensityInput(ContractModel):
     field: Annotated[str, Field(min_length=2, pattern="^/")]
     """
     Where the provider writes the density field, a VTU file with one value per element, under `outDir`. Its artifact role is `density-field`
+    """
+
+
+class SolverSolveOutput(ContractModel):
+    """
+    What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.
+    The loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's
+    loads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be
+    zero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 %
+    of the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven
+    printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that
+    gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code
+    `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress
+    over the nodes outside the zone when any node lies outside it, with the peak's clearance, the band of each held and loaded group and the nominal stress of the sections through its zone beside it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    ccx_version: Annotated[str, Field(alias="ccxVersion", max_length=32, min_length=1)]
+    """
+    The CalculiX version that solved the deck
+    """
+    solved_sha256: Annotated[str | None, Field(alias="solvedSha256", pattern="^[0-9a-f]{64}$")] = None
+    """
+    The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it
+    """
+    nodes: Annotated[int, Field(ge=1)]
+    """
+    The nodes of the mesh's volume elements, which the deck holds
+    """
+    code: Literal["fea.load_mismatch"] | None = None
+    """
+    Present only when the loads don't check
+    """
+    forces: Annotated[list[SolverForceCheck], Field(max_length=64, min_length=1)]
+    """
+    One check per force, in the request's order
+    """
+    reaction_n: Annotated[list[float], Field(alias="reactionN", max_length=3, min_length=3)]
+    """
+    The sum of the forces ccx gives at the held nodes in N, which balances the deck's loads at the nodes that aren't held when the solve kept its loads
+    """
+    max_displacement_mm: Annotated[float | None, Field(alias="maxDisplacementMm", ge=0.0)] = None
+    """
+    The largest displacement of any node in mm
+    """
+    max_von_mises_mpa: Annotated[float | None, Field(alias="maxVonMisesMpa", ge=0.0)] = None
+    """
+    The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes
+    """
+    peak_clearance_mm: Annotated[float | None, Field(alias="peakClearanceMm", ge=0.0)] = None
+    """
+    A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06)
+    """
+    nodes_outside_zone: Annotated[int, Field(alias="nodesOutsideZone", ge=0)]
+    """
+    The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)
+    """
+    bands: Annotated[list[SolverZoneBand] | None, Field(max_length=128, min_length=1)] = None
+    """
+    The band just outside the zone round each held and loaded group, one per group, the held groups first, each in the request's order. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. The core reads them to tell whether a stress rises into a zone, where the part may carry a greater stress than any node it reads (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit
+    """
+    sections: Annotated[list[SolverZoneSection] | None, Field(max_length=128, min_length=1)] = None
+    """
+    The nominal stress of the part's sections through the zone round each held and loaded group, one per group, in the order of `bands`. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. A notch wholly inside a zone can carry a greater stress than any node outside it while every band reads low, so the core reads these as the zone's own, separate assessment (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit
     """
 
 
