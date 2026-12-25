@@ -99,6 +99,23 @@ class EnvironmentKey:
         return self.digest
 
 
+NO_SOURCE = IndexSource("")
+"""The source of each resolved entry a host gives out of a launch or a preflight: none, so no index, link or
+credential leaves the host."""
+
+
+@dataclass(frozen=True)
+class LaunchedEnvironment:
+    """The environment the host built and launched a provider's process in: its key, the resolved set it was built
+    from, each entry's source blanked (:data:`NO_SOURCE`), and the interpreter's exact version and the platform tag
+    the key was computed for, None for an environment with no interpreter of its own. The resolved set is the one
+    the builder installed, after any replacement of a lock's placeholder pins, never a second resolution."""
+
+    key: EnvironmentKey
+    resolved: tuple[ResolvedDistribution, ...] = ()
+    target: tuple[str, str] | None = None
+
+
 def pinned_files(manifest: ProviderManifest) -> tuple[PinnedFileRef, ...]:
     """The pinned files a manifest lists, as the key and the reuse check read them; none for a ``system`` provider."""
     listed = getattr(manifest.environment, "files", None) or []

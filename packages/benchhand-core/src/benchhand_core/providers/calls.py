@@ -56,6 +56,7 @@ from benchhand_core.providers.diagnostics import (
     provider_failure,
 )
 from benchhand_core.providers.environments.freecad import FreeCADInterpreter, is_listed
+from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.process import Cancellation, ProviderProcess
 
 if TYPE_CHECKING:
@@ -335,6 +336,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     discovered: DiscoveredProvider | None = None,
     host_variables: Mapping[str, str] | None = None,
     selection: FreeCADInterpreter | None = None,
+    environment: LaunchedEnvironment | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
@@ -349,7 +351,8 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     `selection` the locator made: its status is kept with the process, and every verdict of an unlisted one, or
     one with no known status, is UNKNOWN (FR-077). One started without a selection is refused with
     `infra.provider.environment_failed`, with nothing spawned. The manifest's environment kind, not the selection,
-    says whether a provider is a FreeCAD one."""
+    says whether a provider is a FreeCAD one. `environment` is the environment the host built and launches it in,
+    which the connection keeps for every use of it to name."""
     if (refusal := platform_refusal()) is not None:
         return refusal
     if manifest.environment.kind == "freecad" and selection is None:
@@ -378,6 +381,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
             mcp_log=mcp_log,
             deadlines=deadlines,
             selection=selection,
+            environment=environment,
         )
         connection.start()
     except BaseException as error:

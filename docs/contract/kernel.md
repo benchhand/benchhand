@@ -49,9 +49,14 @@ The provider that assembles is a fixed function of the kernels the record uses, 
 
 ## The environment lock
 
-Every build writes `env/lock.txt`, and a part-cache hit never stands in for it. It holds one section for each provider whose reply the build credited (each kernel a part was built or reused on, the assembling and sweeping kernels, a process plugin's provider, the solver when its probe answered, and `freecad` when its document was published), sorted by provider name. A section gives the provider's environment key, its interpreter and platform, and the resolved set in `uv export` form with every wheel hash, sorted by name and marker. The text holds nothing of the build or the host, so two builds of one version in one environment give the same bytes, and a changed lock or key gives other bytes.
+Every build writes `env/lock.txt`, and a part-cache hit never stands in for it. It holds one section for each provider that ran for the build, sorted by provider name. A section gives the provider's environment key, its interpreter and platform, and its resolved set with every wheel hash, sorted by name and marker. Each requirement is in the requirement form of `uv export`, with its source (an index, a find-links location or a direct URL) left out. So a distribution from a direct URL is its bare name and its hashes, and the file is a redacted inventory of what ran, not a lock to install from. The text holds nothing of the build or the host, so two builds of one version in one environment give the same bytes, and a changed lock or key gives other bytes.
 
-The host's preflight accessor gives each environment. A provider it can't give one of, such as one installed from a folder with no lock, leaves the role `output.missing` and gives `build.environment_unlocked`: a lock without that environment would record less than the build ran in. Code: `kernel/build_lock.py`.
+Each environment comes from what produced the outputs, never from a lookup at the end of the build:
+
+- A provider that a request was dispatched to has the environment the host built and launched its process in. That is its key and the resolved set the builder installed, after any placeholder pin took a workspace or release wheel. It counts whatever its reply, a timeout included. A request that started no process doesn't count.
+- A provider of a reused part has the key bound to that part, its receipt row's `key_document.runtime_key`, with the environment that key was computed from before any stage was sent. A provider both dispatched and reused must have been launched in that key's environment.
+
+A provider whose environment can't be established that way leaves the role `output.missing` and gives `build.environment_unlocked`, naming the provider and why. Examples are a `system` provider, one launched in two environments, one launched in another environment than its reused parts are bound to, and one the build credited with no record. A lock without that environment would record less than the build ran in. A build with no launch record, as one run without a provider host, has no lock and no such error. Code: `kernel/build_lock.py`.
 
 ## The per-face GLB
 

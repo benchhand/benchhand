@@ -279,7 +279,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     # The workspace installs the kernel provider from its folder, with no wheel sha256, so its runtime has no key.
     codes = [(f["code"], f.get("subject")) for f in kept["findings"]]
     assert codes == [
-        ("build.environment_unlocked", "project"),  # the folder-installed kernel has no lock to record
+        ("build.environment_unlocked", "project"),  # a system provider runs in no environment the host built
         ("build.document_refused", "project"),  # a project at the root has no name for its document
         ("output.missing", "project"),
         ("kernel.reuse_unkeyed", "kernel-cadquery"),

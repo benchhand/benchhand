@@ -50,6 +50,12 @@ before ``initialize`` (FR-066, FR-076). A program that isn't in the environment 
 ``provider-environment-failed``; a host with no builder refuses the lease so, before it manages the provider. The
 host's close cancels a build under way.
 
+A process the host starts in an environment it built, a ``uv`` or a ``freecad`` provider's, keeps that environment
+(``LaunchedEnvironment``): its key, the resolved set the builder installed, after any placeholder pin took a
+workspace's or a release's wheel, and its interpreter and platform. Every use of the process names it
+(``ProviderUse.environment``), and a build's ``env/lock.txt`` is made from it, not from ``preflight``. A ``system``
+provider's process runs in none.
+
 The files a call reads (FR-066, critique C4): ``input_files()`` lists every ``benchhand.toml`` and manifest discovery
 read, valid or not, each under its named root with the sha256 of the bytes read, and with providers named it adds the
 lock of each, which a start may read. ``open_inputs(report, ...)`` opens them through spec 011's step interface,
@@ -105,8 +111,9 @@ from benchhand_core.providers.environments.freecad import (
     FreeCADPython,
 )
 from benchhand_core.providers.environments.key import (
+    NO_SOURCE,
     EnvironmentKey,
-    IndexSource,
+    LaunchedEnvironment,
     ResolvedDistribution,
     pinned_files,
 )
@@ -178,12 +185,8 @@ class Preflight:
     "linux-x86_64")``; None when the host doesn't know them."""
 
 
-_NO_SOURCE = IndexSource("")
-"""The source each resolved entry a preflight gives holds: none, so no index, link or credential leaves the host."""
-
-
 def _unsourced(distribution: ResolvedDistribution) -> ResolvedDistribution:
-    return dataclasses.replace(distribution, source=_NO_SOURCE)
+    return dataclasses.replace(distribution, source=NO_SOURCE)
 
 
 def _pinned(distribution: ResolvedDistribution) -> PinnedDistribution:
@@ -509,6 +512,18 @@ class _Preparation:
     """The host has no builder because it has no uv on ``PATH``."""
 
 
+@dataclass(frozen=True)
+class _Launch:
+    """What a start spawns: the command, the variables the host sets, the FreeCAD selection of a ``freecad``
+    provider, and the environment the host built for it, which every use of the process names; None for a
+    ``system`` provider, which runs in none."""
+
+    command: list[str]
+    variables: dict[str, str]
+    selection: FreeCADInterpreter | None = None
+    environment: LaunchedEnvironment | None = None
+
+
 def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Preparation) -> Starter:
     """How the host starts ``provider``: a ``system`` provider's command as written, found on ``PATH``, a
     ``freecad`` provider's under the interpreter of a supported FreeCAD, or a ``uv`` provider's from its built
@@ -517,11 +532,7 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
     def start(
         *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
     ) -> Connection | ProviderFailure:
-        prepared: tuple[list[str], dict[str, str], FreeCADInterpreter | None] | ProviderFailure = (
-            list(provider.manifest.command),
-            {},
-            None,
-        )
+        prepared: _Launch | ProviderFailure = _Launch(list(provider.manifest.command), {})
         kind = provider.manifest.environment.kind
         if kind == "freecad":
             prepared = _freecad_launch(provider, preparation)
@@ -533,24 +544,22 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
             return closed_failure(provider.name)
         if isinstance(prepared, ProviderFailure):
             return prepared
-        command, variables, selection = prepared
         return start_provider(
             provider.manifest,
-            command,
+            prepared.command,
             project_root=project_root,
             deadlines=deadlines,
             on_spawn=on_spawn,
             discovered=provider,
-            host_variables=variables,
-            selection=selection,
+            host_variables=prepared.variables,
+            selection=prepared.selection,
+            environment=prepared.environment,
         )
 
     return start
 
 
-def _freecad_launch(
-    provider: DiscoveredProvider, preparation: _Preparation
-) -> tuple[list[str], dict[str, str], FreeCADInterpreter] | ProviderFailure:
+def _freecad_launch(provider: DiscoveredProvider, preparation: _Preparation) -> _Launch | ProviderFailure:
     """The command, the host-set variables and the selection of a ``freecad`` provider's launch, or why it can't launch. Nothing
     is looked for or downloaded on a platform that can't run providers or for a provider the launch check refuses,
     and nothing is started on any failure here (FR-032, FR-074). ``start_provider`` checks the launch again."""
@@ -569,7 +578,8 @@ def _freecad_launch(
         variables.update(provider_files_variables(built.path, pinned_files(provider.manifest)))
         if getattr(provider.manifest.environment, "lock", None) is not None:
             variables[FREECAD_ENVIRONMENT_VARIABLE] = str(built.path)
-    return [interpreter, *provider.manifest.command[1:]], variables, found
+    launched = None if built is None else built.launched()
+    return _Launch([interpreter, *provider.manifest.command[1:]], variables, found, launched)
 
 
 def _freecad_built(
@@ -664,12 +674,12 @@ def _files_environment(
         )
 
 
-def _uv_launch(
-    provider: DiscoveredProvider, preparation: _Preparation
-) -> tuple[list[str], dict[str, str], None] | ProviderFailure:
+def _uv_launch(provider: DiscoveredProvider, preparation: _Preparation) -> _Launch | ProviderFailure:
     """The command and the host-set variables of a ``uv`` provider's launch, or why it can't launch. As for a
     ``freecad`` provider, nothing is built for a platform that can't run providers or a provider the launch check
-    refuses (FR-074). The environment is built from the manifest's lock when it names one (FR-030, FR-076)."""
+    refuses (FR-074). The environment is built from the manifest's lock when it names one (FR-030, FR-076), and the
+    launch carries what it was built from: its key and the resolved set the builder installed, the lock's pins after
+    any placeholder took a workspace's or a release's wheel."""
     if (refusal := platform_refusal() or check_launch(provider)) is not None:
         return refusal
     built = _uv_environment(provider, preparation)
@@ -680,7 +690,7 @@ def _uv_launch(
         return command
     variables = {ENV_KEY_VARIABLE: built.key.digest}
     variables.update(provider_files_variables(built.path, pinned_files(provider.manifest)))
-    return command, variables, None
+    return _Launch(command, variables, None, built.launched())
 
 
 def _uv_environment(

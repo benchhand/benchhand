@@ -60,6 +60,7 @@ once, checks it and gives its text.
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import logging
 import os
@@ -82,8 +83,10 @@ from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, ProviderFailure
 from benchhand_core.providers.environments.downloads import DownloadFailed, DownloadOverCap, download_pinned
 from benchhand_core.providers.environments.key import (
+    NO_SOURCE,
     EnvironmentKey,
     FreecadKeyInputs,
+    LaunchedEnvironment,
     PinnedFileRef,
     ResolvedDistribution,
     environment_key,
@@ -196,6 +199,15 @@ class BuiltEnvironment:
     path: Path
     built: bool
     changed_from: EnvironmentKey | None = None
+    distributions: tuple[ResolvedDistribution, ...] = ()
+    """The resolved set the folder was built from: the lock's, after any replacement of its placeholder pins."""
+    target: tuple[str, str] | None = None
+    """The interpreter's exact version and the platform tag the key holds; None for an environment with none."""
+
+    def launched(self) -> LaunchedEnvironment:
+        """What a process launched in this environment ran in, each entry's source blanked (``NO_SOURCE``)."""
+        resolved = tuple(dataclasses.replace(each, source=NO_SOURCE) for each in self.distributions)
+        return LaunchedEnvironment(self.key, resolved, self.target)
 
 
 @dataclass(frozen=True)
@@ -356,7 +368,14 @@ class EnvironmentBuilder:
                 path, built = self._ensure(resolved, call, envs)
         except ToolStopped as stopped:
             raise _stopped(stopped, call) from None
-        return BuiltEnvironment(resolved.key, path, built, self._note_key(resolved.request, resolved.key))
+        return BuiltEnvironment(
+            resolved.key,
+            path,
+            built,
+            self._note_key(resolved.request, resolved.key),
+            resolved.distributions,
+            resolved.target,
+        )
 
     @staticmethod
     def resolve_files_only(request: BuildRequest) -> ResolvedBuild:
@@ -410,7 +429,12 @@ class EnvironmentBuilder:
         if ready is None:
             return None
         return BuiltEnvironment(
-            resolved.key, ready.path, False, self._note_key(resolved.request, resolved.key)
+            resolved.key,
+            ready.path,
+            False,
+            self._note_key(resolved.request, resolved.key),
+            resolved.distributions,
+            resolved.target,
         )
 
     def _begin(self, progress: ProgressCallback | None, cancel: threading.Event | None) -> tuple[_Call, Path]:

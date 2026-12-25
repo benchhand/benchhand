@@ -30,3 +30,9 @@ path = "packages/benchhand-core/tests/kernel/test_build_process.py"
 disposition = "port"
 bead = "M3.7"
 reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: the FDM process plugin's checks in model.build, bound to the version's machine snapshot and materials (design-v8.7 M3.7e)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_build_lock.py"
+disposition = "port"
+bead = "M3.7"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: the env/lock.txt a build writes from the environments its dispatched processes were launched in and the keys its reused parts are bound to (M4.3a, bhn-ne7t2)"

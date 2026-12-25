@@ -30,6 +30,7 @@ which the build's receipt lists. Nothing here writes into the job directory."""
 
 from __future__ import annotations
 
+import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -54,6 +55,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.connection_waiters import STDERR_SETTLE_SECONDS
 from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS
+from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.findings import failure_finding
 from benchhand_core.providers.kernel_parameters import outdated_part_failure, outdated_parts
 from benchhand_core.record.finding import error
@@ -126,13 +128,25 @@ class HostPartsKernel:
     """:class:`PartsKernel` over spec 010's provider host: the provider of the stage's kernel, its files opened
     through the job's ``report``, one lease for the one request, and a wait that ends only with the reply or with
     ``cancelled``, which cancels the request. The job's call records every provider its requests used, each by its
-    latest use: the host keeps one set of uses per call, so each request records them all."""
+    latest use: the host keeps one set of uses per call, so each request records them all.
+
+    It keeps the launch record a build's ``env/lock.txt`` is made from (:meth:`launched`): each provider a request
+    was dispatched to, whatever its reply, with the environment the host launched its process in, as the use of
+    that request names it. A request that wasn't dispatched, as a lease that started nothing, adds nothing."""
 
     def __init__(self, host: ProviderHost, report: ToolReport, cancelled: Callable[[], bool]) -> None:
         self._host = host
         self._report = report
         self._cancelled = cancelled
         self._uses: dict[str, ProviderUse] = {}
+        self._launched: dict[str, list[LaunchedEnvironment | None]] = {}
+        self._launches = threading.Lock()
+
+    def launched(self) -> Mapping[str, tuple[LaunchedEnvironment | None, ...]]:
+        """Each provider a request of this kernel was dispatched to, by name, with each distinct environment the
+        host launched a process of it in, in the order first seen; None for a process it built none for."""
+        with self._launches:
+            return {name: tuple(found) for name, found in self._launched.items()}
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         name = provider_of(kernel)
@@ -192,9 +206,18 @@ class HostPartsKernel:
         self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
         for use in pending.uses:
             self._report.provider(use.name)
+        if pending.dispatched:
+            self._record_launch(pending.uses)
         if not pending.dispatched and outcome.failure is not None:
             return outcome.failure
         return outcome
+
+    def _record_launch(self, uses: Sequence[ProviderUse]) -> None:
+        with self._launches:
+            for use in uses:
+                found = self._launched.setdefault(use.name, [])
+                if use.environment not in found:
+                    found.append(use.environment)
 
     def _wait(self, pending: Any) -> HookOutcome:
         while True:

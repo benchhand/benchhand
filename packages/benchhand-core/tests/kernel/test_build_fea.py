@@ -39,7 +39,7 @@ from benchhand_core.providers import PinnedDistribution, Preflight
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import HOOK_MISSING, PROVIDER_TIMEOUT, ProviderFailure, host_failure
-from benchhand_core.providers.environments.key import EnvironmentKey
+from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEnvironment
 from benchhand_provider import contract
 from project.save_support import World, saved, world
 
@@ -436,6 +436,50 @@ def test_a_build_without_a_solver_leaves_both_checks_not_built(tmp_path: Path) -
     assert isinstance(done, BuildDone), done
     found = {each.check: each.reason for each in done.checks if each.subject == SUBJECT}
     assert found == {"fea.strength": "check.not_built", "fea.stiffness": "check.not_built"}
+
+
+class LaunchingBeam(BeamKernel):
+    """:class:`BeamKernel` with a launch record, as the host's kernel port keeps one: each kernel provider it was sent
+    a stage for, launched in the environment of its key in ``KEYS``. The solver isn't reached through it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dispatched: list[str] = []
+
+    def launched(self) -> dict[str, tuple[LaunchedEnvironment | None, ...]]:
+        return {
+            name: (LaunchedEnvironment(EnvironmentKey(KEYS[name]), (), LINUX),) for name in self.dispatched
+        }
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        self.dispatched.append(f"kernel-{kernel.value}")
+        return super().build_parts(kernel, out_dir, stage)
+
+
+def test_a_solver_that_solved_with_no_tools_key_is_still_in_the_lock_so_with_no_environment_there_is_none(
+    tmp_path: Path,
+) -> None:
+    """PR #1300 review: the solver's probe gives no tools' key and the accessor has no solver environment, yet mesh
+    and solve ran and their levels are judged. A lock of the kernel alone would leave out a provider whose results
+    the build credits, so no ``env/lock.txt`` is published and the error names the solver."""
+    project, version = beam(tmp_path)
+    solver = FakeSolver(CONVERGING, key=None)
+    call = BuildCall(version, new_ulid())
+
+    done = build_version(project.open(), LaunchingBeam(), call, Accessor(dict(KEYS)), solver)
+
+    assert isinstance(done, BuildDone), done
+    assert solver.solves() == 3
+    assert {each.check: each.status.value for each in done.checks if each.subject == SUBJECT} == {
+        "fea.strength": "pass",
+        "fea.stiffness": "pass",
+    }
+    assert not (done.job.folder / "env" / "lock.txt").exists()
+    present = next(each for each in done.checks if each.check == "outputs_present")
+    assert "env/lock.txt" in (present.report or {})["missing"]
+    (unlocked,) = [each for each in done.findings if each.code == "build.environment_unlocked"]
+    assert "solver-calculix: " in unlocked.message
+    assert "kernel-cadquery" not in unlocked.message
 
 
 class SolverAccessor(Accessor):
