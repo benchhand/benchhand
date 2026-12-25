@@ -25,6 +25,8 @@ from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge
 from benchhand_core.guide.bootstrap import BOOTSTRAP_MESSAGE, render_skill
 from benchhand_core.harness.install_tool import harness_install_body
+from benchhand_core.project import onepath
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.tools import wiring
 from repo_support import CHECKOUT
 from typer.testing import CliRunner, Result
@@ -560,9 +562,9 @@ def test_a_rerun_replaces_only_the_skill_and_leaves_the_users_other_skills(
     assert other.read_text(encoding="utf-8") == "my own skill\n"
     assert sorted(path.name for path in (project / ".claude" / "skills").iterdir()) == ["benchhand", "mine"]
     assert sorted(path.name for path in stale.parent.iterdir()) == [".benchhand", "SKILL.md"]
-    [kept] = [path for path in (stale.parent / ".benchhand" / "recovered").rglob("SKILL.md")]
-    # The replaced file stays in its slot (ADR-0026).
-    assert kept.read_text(encoding="utf-8") == "an old text\n"
+    assert b"an old text\n" in _recovered_bytes(
+        stale.parent
+    )  # the replaced file stays in its slot (ADR-0026)
     assert (again.exit_code, again_envelope["payload"]["skill"]["change"]) == (0, "unchanged")
 
 
@@ -664,3 +666,124 @@ def test_a_claude_folder_linked_inside_the_project_is_followed(project: Path, ma
     assert result.exit_code == 0
     written = project / "agents" / "skills" / "benchhand" / "SKILL.md"
     assert written.read_text(encoding="utf-8") == render_skill()
+
+
+def _recovered_bytes(folder: Path) -> list[bytes]:
+    """The bytes of every file under ``folder``'s ``.benchhand/recovered/``, the slots and kept names a write leaves."""
+    return sorted(
+        path.read_bytes() for path in (folder / ".benchhand" / "recovered").rglob("*") if path.is_file()
+    )
+
+
+def test_a_reinstall_over_a_hand_edited_skill_keeps_the_users_bytes(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    skill = project / SKILL
+    skill.parent.mkdir(parents=True)
+    edited = b"# my own notes on benchhand, written by hand\n"
+    skill.write_bytes(edited)
+
+    result, _ = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert skill.read_text(encoding="utf-8") == render_skill()
+    assert edited in _recovered_bytes(skill.parent)
+
+
+def test_an_editor_save_through_an_open_descriptor_after_the_last_check_is_kept(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    skill = project / SKILL
+    skill.parent.mkdir(parents=True)
+    skill.write_text("an old text\n", encoding="utf-8")
+    saved = b"the user's save, made after install's last check\n"
+    with skill.open("r+b") as editor:  # the editor holds the file open from before install
+
+        def save_late(name: str) -> None:
+            if name == "goal.removed":  # the displaced file was checked; the plan is about to be retired
+                editor.seek(0)
+                editor.truncate()
+                editor.write(saved)
+                editor.flush()
+
+        with fault_hook(save_late):
+            run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert skill.read_text(encoding="utf-8") == render_skill()
+    assert saved in _recovered_bytes(skill.parent)
+
+
+def test_a_save_through_a_descriptor_on_the_kept_name_survives_where_the_goal_is_linked(
+    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skill = project / SKILL
+    skill.parent.mkdir(parents=True)
+    # A file system with no no-replace rename installs the goal by a link, which keeps a second name of the goal.
+    monkeypatch.setattr(onepath, "rename_new_at", lambda *_args, **_kwargs: False)
+    replacement = b"an atomic editor save, replacing the pathname\n"
+    late = b"a save through the descriptor opened before it\n"
+    opened: list[Any] = []
+
+    def save_twice(name: str) -> None:
+        if name != "goal.linked":
+            return
+        handle = skill.open("r+b")  # the editor opens the installed file, which the kept name also links
+        opened.append(handle)
+        swap = skill.with_name("SKILL.md.swp")
+        swap.write_bytes(replacement)
+        # an atomic save: the pathname is a new file, the kept name the old one's last link
+        os.replace(swap, skill)
+        handle.seek(0)
+        handle.truncate()
+        handle.write(late)
+        handle.flush()
+
+    with fault_hook(save_twice):
+        run(make_edge, "--harness", "claude-code", "--project", str(project))
+    for handle in opened:
+        handle.close()
+
+    assert opened
+    assert skill.read_bytes() == replacement
+    assert late in _recovered_bytes(skill.parent)
+
+
+def _kill_after_publishing(name: str) -> None:
+    """Stand for the process dying where the write was: the skill is in place, and plan.json and its slot stay."""
+    if name == "goal.removed":
+        raise RuntimeError(name)
+
+
+def test_a_retry_settles_a_write_a_kill_left_though_the_skill_already_holds_the_text(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    skill = project / SKILL
+    skill.parent.mkdir(parents=True)
+    skill.write_text("an old text\n", encoding="utf-8")
+    argv = ["install", "--harness", "claude-code", "--project", str(project), "--json"]
+    with fault_hook(_kill_after_publishing):
+        interrupted = CliRunner().invoke(cli_app, argv, obj=make_edge(argv))
+    assert interrupted.exit_code == 1
+    assert skill.read_text(encoding="utf-8") == render_skill()
+    assert onepath.pending_paths(skill.parent), "the kill must leave the plan"
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert envelope["payload"]["skill"]["change"] == "unchanged"
+    assert onepath.pending_paths(skill.parent) == []
+    assert b"an old text\n" in _recovered_bytes(skill.parent)  # the displaced file stays
+
+
+def test_a_dry_run_settles_nothing_a_kill_left(project: Path, make_edge: MakeEdge) -> None:
+    skill = project / SKILL
+    skill.parent.mkdir(parents=True)
+    skill.write_text("an old text\n", encoding="utf-8")
+    argv = ["install", "--harness", "claude-code", "--project", str(project), "--json"]
+    with fault_hook(_kill_after_publishing):
+        CliRunner().invoke(cli_app, argv, obj=make_edge(argv))
+
+    result, _ = run(make_edge, "--harness", "claude-code", "--project", str(project), "--dry-run")
+
+    assert result.exit_code == 0
+    assert len(onepath.pending_paths(skill.parent)) == 1

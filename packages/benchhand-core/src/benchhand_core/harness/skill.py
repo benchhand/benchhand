@@ -16,7 +16,9 @@ user's ``skills`` folder for ``--user``. A file that already holds the text is `
 folder, with the plan and its slots in that folder's ``.benchhand/tmp/`` and ``.benchhand/recovered/``: a save
 made after planning is ``harness.config_changed`` and stays, a save made while the file is moved aside stays in its
 slot (``write.recovered``), and the file replaced is kept in a slot too. A write a kill interrupted is settled by the
-next install's publication before it writes."""
+next install's publication, even one that has nothing to write because the file already holds the text. Nothing is
+removed afterwards: the files a write displaced or kept stay in the folder's ``.benchhand/recovered/``, as they do
+for every one-path write, because only the editor that saved them can say they hold nothing of the user's."""
 
 from __future__ import annotations
 
@@ -39,6 +41,7 @@ from benchhand_core.harness.install import (
 from benchhand_core.project.onepath import (
     OnePathResult,
     OnePathWrite,
+    pending_paths,
     recover_one_path_writes,
     sha256_of,
     write_one_path,
@@ -90,29 +93,36 @@ def publish_skill(plan: SkillPlan) -> tuple[Finding, ...]:
     """Write ``plan``'s bytes by the one-path write, from the bytes planning read; the warnings of the write, such
     as a slot that kept a save made while it ran. A file that changed since planning is ``harness.config_changed``,
     and its bytes stay; any other failure is a refusal naming the file. A plan with nothing to write writes
-    nothing."""
-    if plan.data is None:
-        return ()
+    nothing, but a write a kill left in the folder is still settled, so a retry after a kill that came just after the
+    file was published finishes it. The settling puts nothing over a newer edit, by the checks the write makes."""
     folder = plan.path.parent
-    write = OnePathWrite(
-        plan.path.name,
-        None if plan.snapshot is None else sha256_of(plan.snapshot),
-        plan.data,
-        limit=MAX_BYTES,
-        existing=plan.snapshot is not None,
-    )
+    if plan.data is None and not pending_paths(folder):
+        return ()
+    write = None if plan.data is None else _one_path_write(plan, plan.data)
     try:
-        make_dirs(folder)
+        if write is not None:
+            make_dirs(folder)
         with hold_folder_lock(folder):
             settled = recover_one_path_writes(folder, PROJECT)
             if isinstance(settled, Finding):
                 raise Refused(_relabelled(settled, plan.label))
-            result = write_one_path(folder, write, PROJECT)
+            result = None if write is None else write_one_path(folder, write, PROJECT)
     except StorageBusyError as error:
         raise _unwritable(plan.label, "another benchhand install is writing it; try again") from error
     except OSError as error:
         raise _unwritable(plan.label, f"{type(error).__name__}") from error
-    return (*(_relabelled(finding, plan.label) for finding in settled), *_outcome(result, plan.label))
+    written = () if result is None else _outcome(result, plan.label)
+    return (*(_relabelled(finding, plan.label) for finding in settled), *written)
+
+
+def _one_path_write(plan: SkillPlan, data: bytes) -> OnePathWrite:
+    return OnePathWrite(
+        plan.path.name,
+        None if plan.snapshot is None else sha256_of(plan.snapshot),
+        data,
+        limit=MAX_BYTES,
+        existing=plan.snapshot is not None,
+    )
 
 
 def _outcome(result: OnePathResult, label: str) -> tuple[Finding, ...]:
