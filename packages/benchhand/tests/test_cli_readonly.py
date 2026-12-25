@@ -14,7 +14,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import sys
+import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -835,3 +837,43 @@ def test_a_union_of_text_alone_is_quoted_and_one_with_another_type_is_raw_json()
     assert kind_of({"$ref": "#/$defs/Ref"}, root) == Kind(quoted=True, metavar="TEXT")
     assert kind_of({"oneOf": [{"type": "string"}, {"const": 3}]}, root).quoted is False
     assert kind_of({"anyOf": []}, root).quoted is False
+
+
+def test_a_linked_audit_folder_on_a_v8_project_is_refused_and_the_files_it_leads_to_are_kept(
+    v8_project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``versions`` reaches the chain's audit step. An audit folder that is a link to an archive gets no line and no
+    pruning there: the archive's day-named file past retention keeps its bytes, and the command still answers."""
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    sentinel = archive / "2020-01-01.jsonl"
+    sentinel.write_bytes(b'{"kept": true}\n')
+    then = time.time() - 90 * 86_400
+    os.utime(sentinel, (then, then))
+    logs = v8_project / ".benchhand" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(logs / "audit", ignore_errors=True)
+    (logs / "audit").symlink_to(archive, target_is_directory=True)
+
+    code, out, _ = _run(["versions", "--json"], capsys)
+
+    envelope = _envelope(out)
+    assert (code, envelope["status"], envelope["provenance"]["tool"]) == (0, "ok", "version.list")
+    assert sentinel.read_bytes() == b'{"kept": true}\n'
+    assert sorted(path.name for path in archive.iterdir()) == ["2020-01-01.jsonl"]
+
+
+@pytest.mark.parametrize(
+    "words", [["versions"], ["machine", "list"], ["diff", "--from", "@working", "--to", "@working"]]
+)
+def test_on_a_v8_project_a_kept_command_prints_its_result_without_json(
+    v8_project: Path, words: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The text output ends with the payload, as indented JSON, so no ``--json`` is needed to see the answer."""
+    del v8_project
+    code, out, _ = _run([*words, "--json"], capsys)
+    payload = _envelope(out)["payload"]
+    text_code, text, err = _run(words, capsys)
+    assert (code, text_code) == (0, 0)
+    assert text.endswith(json.dumps(payload, indent=2) + "\n")
+    assert err.strip().endswith(": ok")

@@ -15,7 +15,9 @@ judge it and give the finding. An array takes one JSON text, not a repeated opti
 
 A repeat of ``--input`` or of any option is a usage error, so no earlier value is dropped unseen. Each command calls
 its tool through ``Edge.call``, the in-process path ``config`` uses and ``debug call`` is to use (critique C8), and
-prints the envelope with ``--json`` as one document. It runs one tool and writes nothing itself."""
+prints the envelope with ``--json`` as one document; without it a v8 command's text ends with its payload, as
+indented JSON. It runs one tool, and writes only what the chain does: the call's audit line and, for ``diff`` of
+``@working``, the store's lock file under git's common folder when it is missing."""
 
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ from benchhand_core.middleware.parse import UNTERMINATED, outside_strings
 from benchhand_core.middleware.registry import REGISTRY_FILE, v8_tool_names
 
 from benchhand.cli.edge import PROJECT_FILE, Edge, JsonOption, LimitOption, ProjectOption
-from benchhand.cli.output import NO_PROVIDER, print_envelope
+from benchhand.cli.output import NO_PROVIDER, print_envelope, show_payload
 from benchhand.cli.read_commands import READ_ONLY_COMMANDS, RETIRED_ON_V8, V8_READ_ONLY_COMMANDS, Words
 
 __all__ = ["READ_ONLY_COMMANDS", "RETIRED_ON_V8", "V8_READ_ONLY_COMMANDS", "Words"]
@@ -360,6 +362,8 @@ def _callback(words: Words, tool: ReadTool) -> Callable[..., None]:
     """The command function of ``tool``, whose signature holds one option for each property of its input schema."""
     options = options_of(tool.schema)
     names = list(_option_parameters(options))
+    # a v8 command prints its result without --json; the FR-049 ones print their findings alone, as before
+    show = show_payload if words in V8_READ_ONLY_COMMANDS else None
 
     def run(**given: Any) -> None:
         edge = given["ctx"].find_object(Edge)
@@ -376,7 +380,9 @@ def _callback(words: Words, tool: ReadTool) -> Callable[..., None]:
         raw = _arguments(given["input_file"], texts, edge.limits.values["chain.max_arguments_bytes"].value)
         envelope = edge.call(tool.name, raw)
         raise typer.Exit(
-            print_envelope(envelope, command=" ".join(words), as_json=given["json_output"], home=edge.home)
+            print_envelope(
+                envelope, command=" ".join(words), as_json=given["json_output"], home=edge.home, show=show
+            )
         )
 
     own = {

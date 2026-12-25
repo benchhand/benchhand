@@ -50,7 +50,7 @@ from benchhand_core.record.finding import argument, error
 from pydantic import ValidationError
 
 from benchhand.cli.edge import Edge, JsonOption, LimitOption, ProjectOption
-from benchhand.cli.output import print_envelope, render_json
+from benchhand.cli.output import print_envelope, render_json, show_payload
 
 JSON_INVALID = "cli.debug.json_invalid"
 USAGE_EXIT = 2
@@ -207,15 +207,8 @@ def _not_waited(code: str, message: str, call: ReRunCall) -> Envelope:
 def _leave(edge: Edge, envelope: Envelope, as_json: bool) -> None:
     """Print ``envelope`` and exit with its code."""
     raise typer.Exit(
-        print_envelope(envelope, command="debug call", as_json=as_json, home=edge.home, show=_show_payload)
+        print_envelope(envelope, command="debug call", as_json=as_json, home=edge.home, show=show_payload)
     )
-
-
-def _show_payload(envelope: Envelope) -> str:
-    """The payload of an ``ok`` envelope as indented JSON, so the text output shows what the tool returned."""
-    if envelope.payload is None:
-        return ""
-    return json.dumps(envelope.payload, indent=2) + "\n"
 
 
 def _require_offered(edge: Edge, tool: str) -> None:

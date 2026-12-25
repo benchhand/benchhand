@@ -559,6 +559,42 @@ def test_files_older_than_the_retention_setting_are_removed_at_chain_start(proje
     assert aged_later.exists()  # pruned once, when the chain started
 
 
+@pytest.mark.parametrize("linked", [".benchhand/logs", ".benchhand/logs/audit"])
+def test_a_linked_logs_or_audit_folder_gets_no_line_and_its_target_keeps_every_file(
+    project: Path, tmp_path: Path, linked: str
+) -> None:
+    """A logs or audit folder that is a link to an archive is refused before anything is made, appended or pruned:
+    the archive's day-named file past retention keeps its bytes, the call keeps its status, and a warning says why."""
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    sentinel = _aged(archive, "2020-01-01.jsonl", days=90)
+    link = project / linked
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(archive, target_is_directory=True)
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(retention_days=2)))
+
+    result = chain.call("example.read", encoded({}), context(project))
+
+    assert result.status.value == "ok"
+    [warning] = result.findings
+    assert (warning.code, warning.subject) == (findings.AUDIT_NOT_WRITTEN, "chain.audit")
+    assert "link" in warning.message
+    assert str(tmp_path) not in warning.message
+    assert sorted(path.name for path in archive.iterdir()) == ["2020-01-01.jsonl"]
+    assert sentinel.read_text() == "{}\n"
+
+
+def test_prune_of_a_folder_that_is_a_link_removes_nothing(tmp_path: Path) -> None:
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    sentinel = _aged(archive, "2020-01-01.jsonl", days=90)
+    (tmp_path / "audit").symlink_to(archive, target_is_directory=True)
+
+    with pytest.raises(OSError):
+        audit_module.prune(tmp_path / "audit", retention_days=1)
+    assert sentinel.exists()
+
+
 def test_a_project_call_and_a_call_with_the_project_as_state_directory_each_prune_their_own_folder(
     project: Path,
 ) -> None:
