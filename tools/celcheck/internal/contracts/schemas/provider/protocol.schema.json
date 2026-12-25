@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.15.0",
+  "x-version": "2.16.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -9115,7 +9115,7 @@
       "$ref": "#/$defs/HookResultBase"
     },
     "DynamicsHoldInput": {
-      "description": "What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record,\nas the host reads it from the version's snapshot. The scene starts with each joint at its `start`, and every\njoint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the provider measures how\nfar each held joint drifts from its start. The provider reads no project file. The host sends a case only when\nevery held joint has a friction figure, and it checks `input` against this definition before it sends it",
+      "description": "What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record,\nas the host reads it from the version's snapshot, with the built scene's `bodies`. The scene starts with each joint at\nits `start`, and every joint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the\nprovider measures how far each held joint drifts from its start. The provider reads no project file. The host sends\na case only when every held joint has a friction figure and every part occurrence has a mass, and it checks `input`\nagainst this definition before it sends it",
       "type": "object",
       "properties": {
         "case": {
@@ -9151,6 +9151,15 @@
           "items": {
             "$ref": "#/$defs/DynamicsPayload"
           }
+        },
+        "bodies": {
+          "description": "Every part occurrence of the built scene, with its mass (provider protocol 2.16.0, M6.9b). Optional in the schema only so that a 2.15.0 request still validates: the core always sends it, and a provider refuses a request without it, since it can't run a case without the masses",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DynamicsBody"
+          },
+          "maxItems": 5000,
+          "minItems": 1
         }
       },
       "required": [
@@ -9207,6 +9216,127 @@
                 20
               ]
             }
+          ],
+          "bodies": [
+            {
+              "occurrence": "fixed",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ],
+              "mass_g": 25,
+              "centre_mm": [
+                0,
+                0,
+                -2
+              ]
+            },
+            {
+              "occurrence": "moving",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ],
+              "mass_g": 12.5,
+              "centre_mm": [
+                0,
+                0,
+                10
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "DynamicsBody": {
+      "description": "One part occurrence of the built scene: its world `placement` with every joint at `nominal`, a 4×4 row-major matrix in mm, and its mass in grams at `centre_mm`, in the occurrence's frame, as the kernel's `mass_props` gives them from the part's verified STEP and its material's density. A joint's `parent` and `child` each name one, and so does a payload's `occurrence`",
+      "type": "object",
+      "properties": {
+        "occurrence": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "placement": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 16
+        },
+        "mass_g": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "centre_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "required": [
+        "occurrence",
+        "placement",
+        "mass_g",
+        "centre_mm"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "occurrence": "moving",
+          "placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "mass_g": 12.5,
+          "centre_mm": [
+            0,
+            0,
+            10
           ]
         }
       ]
