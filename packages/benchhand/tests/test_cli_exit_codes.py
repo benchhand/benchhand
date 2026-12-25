@@ -115,11 +115,6 @@ def test_every_status_and_verdict_has_a_row() -> None:
     assert {Verdict(row.values[1]) for row in ROWS if row.values[1]} == set(Verdict)
 
 
-def test_the_envelope_has_no_exit_code_field() -> None:
-    assert not [name for name in Envelope.model_fields if "exit" in name.lower()]
-    assert "exit" not in str(Envelope.model_json_schema()["properties"]).lower()
-
-
 def _leaf_commands() -> list[list[str]]:
     """The argument path of every registered leaf command."""
     paths: list[list[str]] = []

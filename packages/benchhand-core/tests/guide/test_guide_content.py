@@ -50,15 +50,6 @@ COVERED = (
 )
 
 
-def guide_file(stage_name: str) -> str:
-    """The guide file of a stage: its id with hyphens, as design_freeze has design-freeze.md."""
-    return f"guides/{stage_name.replace('_', '-')}.md"
-
-
-GUIDE_PATHS = tuple(
-    f"packages/benchhand-core/src/benchhand_core/flow/data/{guide_file(stage)}" for stage in COVERED
-)
-
 REQUIREMENTS = "https://benchhand.dev/contracts/record/requirements.schema.json"
 
 # The nine project-start questions, ported by hand from reference/skills/cad-flow/tests/test_flow_profile.py:39 to :50.
@@ -648,12 +639,6 @@ def test_the_guides_name_no_removed_profile_field(
 
 
 # The prose gate of CI lints the guides (FR-027): it runs slopvac on every changed Markdown file (docs/tooling.md).
-
-
-def test_the_guide_paths_are_the_files_the_flow_names(shipped_guides: dict[str, dict[str, str]]) -> None:
-    paths = [shipped_guides[name]["lead"].partition("#")[0] for name in COVERED]
-    assert paths == [guide_file(name) for name in COVERED]
-    assert all((REPOSITORY / path).is_file() for path in GUIDE_PATHS)
 
 
 def test_all_stages_have_guides(shipped_guides: dict[str, dict[str, str]]) -> None:

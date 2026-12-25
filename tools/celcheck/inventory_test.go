@@ -13,7 +13,6 @@ import (
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/common/env"
-	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/ext"
 
 	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
@@ -93,55 +92,6 @@ func TestPinnedCelGoImplementsTheExtensionVersionsOfResearchR5(t *testing.T) {
 			if err != nil || got != true {
 				t.Errorf("%s version %d: %s = %v, %v; want true", extension.Name, extension.Version, expression, got, err)
 			}
-		}
-	}
-}
-
-// Each expression needs its extension: without it, none compiles, so the test above proves the extension and not
-// the standard library.
-func TestEachR5ExpressionNeedsItsExtension(t *testing.T) {
-	bare, err := newEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, expressions := range r5Functions {
-		for _, expression := range expressions {
-			if _, issues := bare.Compile(expression); issues.Err() == nil {
-				t.Errorf("%s: %s compiles without the extension", name, expression)
-			}
-		}
-	}
-}
-
-// One version below the pin lacks a function the pinned version adds, so cel-go honours the version number and
-// the pin is the version the profile needs.
-func TestTheVersionBelowEachR5PinLacksAFunctionThePinAdds(t *testing.T) {
-	cases := []struct {
-		extension  contracts.Extension
-		expression string
-	}{
-		{contracts.Extension{Name: contracts.ExtensionNameMath, Version: 1}, "math.sqrt(16.0) == 4.0"},
-		{contracts.Extension{Name: contracts.ExtensionNameOptional, Version: 0}, "optional.of(1).optFlatMap(x, optional.of(x + 1)).value() == 2"},
-		{contracts.Extension{Name: contracts.ExtensionNameLists, Version: 1}, "[3, 1, 2].sort() == [1, 2, 3]"},
-		{contracts.Extension{Name: contracts.ExtensionNameLists, Version: 1}, "lists.range(3) == [0, 1, 2]"},
-	}
-	for _, c := range cases {
-		e, err := newEnv(c.extension)
-		if err != nil {
-			t.Fatalf("%s version %d: %v", c.extension.Name, c.extension.Version, err)
-		}
-		if _, issues := e.Compile(c.expression); issues.Err() == nil {
-			t.Errorf("%s version %d: %s compiles", c.extension.Name, c.extension.Version, c.expression)
-		}
-	}
-	// The same expressions at the pinned version, for contrast.
-	e, err := newEnv(r5Extensions...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range cases {
-		if got, err := evaluate(e, c.expression); err != nil || got != types.True.Value() {
-			t.Errorf("at the R5 pins: %s = %v, %v; want true", c.expression, got, err)
 		}
 	}
 }

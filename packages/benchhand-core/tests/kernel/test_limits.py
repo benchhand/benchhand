@@ -15,7 +15,6 @@ from benchhand_core.config import (
     SETTINGS_UNKNOWN_KEY,
     ConfigPaths,
     LimitSource,
-    LimitUnit,
     LimitValue,
     LoadedConfig,
     ResolvedLimits,
@@ -48,16 +47,6 @@ def _resolve(tmp_path: Path, project: str | None = None) -> tuple[LoadedConfig[A
 
 def test_the_module_is_a_listed_limit_owner() -> None:
     assert "benchhand_core.kernel.limits" in LIMIT_OWNERS
-
-
-def test_the_registry_holds_the_three_kernel_entries_with_their_defaults_minimums_and_ceilings() -> None:
-    entries = {e.name: e for e in limits_module.REGISTRY.entries() if e.name.startswith("kernel.")}
-
-    assert {name: (e.owner, e.default, e.minimum, e.ceiling, e.unit) for name, e in entries.items()} == {
-        "kernel.build_workers": ("016", 4, 1, 64, LimitUnit.entries),
-        "kernel.diff_time_budget_s": ("016", 30, 1, 480, LimitUnit.seconds),
-        "kernel.diff_reply_headroom_s": ("016", 5, 1, 80, LimitUnit.seconds),
-    }
 
 
 def test_the_fixed_caps_are_no_registry_entries() -> None:

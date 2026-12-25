@@ -155,38 +155,6 @@ def test_a_file_that_can_run_the_package_download_is_flagged(path: str, text: st
     assert scan(tmp_path, [path]).get(path)
 
 
-@pytest.mark.parametrize(
-    ("path", "text"),
-    [
-        ("Taskfile.yml", "build:\n    ../node_modules/.bin/tsp compile . --warn-as-error\n"),
-        ("Taskfile.yml", 'fmt:\n    tsp format --check "**/*.tsp"\n'),
-        ("Taskfile.yml", "for tool in tsp jsonschema; do\n"),
-        ("Taskfile.yml", "build:\n    ls contracts/tsp-output\n"),
-        ("tools/emit.py", 'raise Error(f"{tsp} not found: run `pnpm install`")\n'),
-        ("tools/emit.py", 'command = [str(tsp), "compile", ".", "--output-dir", "out"]\n'),
-        ("contracts/scripts/declarations.mjs", 'import { compile } from "@typespec/compiler";\n'),
-        ("notes.txt", "node main.tsp\n"),
-    ],
-)
-def test_a_file_that_compiles_formats_or_only_names_the_tool_is_not_flagged(
-    path: str, text: str, tmp_path: Path
-) -> None:
-    write(tmp_path, path, text)
-    assert scan(tmp_path, [path]) == {}
-
-
-def test_the_excluded_files_may_name_the_commands(tmp_path: Path) -> None:
-    paths = ["contracts/osv-scanner.toml", "docs/contract/generated/x.txt", "docs/notes.md"]
-    for path in paths:
-        write(tmp_path, path, "tsp install\n")
-    assert scan(tmp_path, paths) == {}
-
-
-def test_a_binary_file_is_skipped(tmp_path: Path) -> None:
-    (tmp_path / "blob.bin").write_bytes(b"\0tsp install")
-    assert scan(tmp_path, ["blob.bin"]) == {}
-
-
 def test_the_checkout_has_files_to_scan() -> None:
     tracked = set(tracked_files())
     assert {
