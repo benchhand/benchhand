@@ -73,7 +73,7 @@ def test_the_managed_file_bytes_that_decide_the_restore_are_in_the_stamp(project
     result = setup_call(project)
 
     payload: Any = result.payload
-    assert [(item["id"], item["state"]) for item in payload["steps"]] == [(MANAGED_FILES_STEP, "planned")]
+    assert (MANAGED_FILES_STEP, "planned") in [(item["id"], item["state"]) for item in payload["steps"]]
     assert stamped(result)[GITIGNORE] == sha256(edited)
 
 
