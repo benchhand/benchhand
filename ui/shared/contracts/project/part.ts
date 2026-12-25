@@ -260,7 +260,7 @@ export interface PartFile {
   load_case?: LoadCase[];
 }
 /**
- * The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density (design-v8.8 M6.9c)
+ * The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density, and names it with its source in the verdict. The part still needs a density, its own or its material's: the kernel's inertia at it is scaled to the declared mass (design-v8.8 M6.9c)
  */
 export interface PartDeclaredMass {
   value: Quantity;

@@ -60,6 +60,7 @@ from benchhand_contracts.models.project.assembly_schema import (
     ProjectMotionJoint,
     ProjectMotionPayload,
 )
+from benchhand_contracts.models.project.part_schema import PartDeclaredMass
 from benchhand_contracts.models.project.requirements_schema import (
     ProjectRequirementLimit1,
     ProjectRequirementLimit2,
@@ -89,6 +90,7 @@ __all__ = [
     "DynamicsHold",
     "hold_input",
     "hold_of",
+    "declared_results",
     "estimated_results",
     "grams",
     "hold_results",
@@ -385,6 +387,39 @@ def estimated_results(
             )
         else:
             found.append(result)
+    return found
+
+
+def declared_results(
+    results: Sequence[CheckResult], declared: Mapping[str, PartDeclaredMass]
+) -> list[CheckResult]:
+    """``results``, each of a case the run judged, a ``pass``, a ``fail`` or one with a drift ``measured``, naming the
+    evidence that is not the kernel's: each part of ``declared`` whose part.toml declares the mass it was sent at, by
+    part number, with that mass and its source, in the message and in ``report``'s ``declared_mass`` (PR #1324 review
+    r1, P0). A slicer's figure and a scale's both earn a verdict, so the verdict says which it rests on. Any other
+    result, and every result when ``declared`` is empty, stays as it is."""
+    if not declared:
+        return list(results)
+    rows = [
+        {
+            "part": pn,
+            "mass": mass.value.model_dump(mode="json", exclude_none=True),
+            "mass_g": grams(mass.value),
+            "source": mass.source,
+        }
+        for pn, mass in sorted(declared.items())
+    ]
+    named = "; ".join(
+        f"{pn} at its declared {_shown(mass.value)} ({mass.source})" for pn, mass in sorted(declared.items())
+    )
+    found: list[CheckResult] = []
+    for result in results:
+        if result.measured is None and result.status not in (CheckResultStatus.pass_, CheckResultStatus.fail):
+            found.append(result)
+            continue
+        message = f"{result.message}; the run sent {named}"
+        report = {**(result.report or {}), "declared_mass": rows}
+        found.append(result.model_copy(update={"message": message[:_MESSAGE_CAP], "report": report}))
     return found
 
 

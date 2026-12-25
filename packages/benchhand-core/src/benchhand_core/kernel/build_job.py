@@ -294,7 +294,15 @@ from benchhand_core.project.job import (
     replace_in_job,
     write_receipt,
 )
-from benchhand_core.project.load import INTERFACES_FILE, MATERIALS, MATERIALS_FILE, Loaded, judge
+from benchhand_core.project.load import (
+    INTERFACES_FILE,
+    MATERIALS,
+    MATERIALS_FILE,
+    PART,
+    Loaded,
+    judge,
+    part_file,
+)
 from benchhand_core.project.open import Opened
 from benchhand_core.project.pause import pause
 from benchhand_core.project.read import Refused as ReadRefused
@@ -1274,7 +1282,10 @@ def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene 
         return "the build has no assembly built from every part, so it has no scene to run"
     if call.cancelled():
         return "the build was cancelled before its motion cases"
-    density, estimated, declared = _part_masses(built, record)
+    parts = _saved_parts(built.job, sorted({each.pn for each in built.scene.instances}))
+    if isinstance(parts, str):
+        return parts
+    density, estimated, declared = _part_masses(built, parts)
     geometry = {
         pn: {
             "pn": pn,
@@ -1289,8 +1300,28 @@ def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene 
     return MotionScene(joints, requirements, built.scene.instances, geometry, density, estimated, declared)
 
 
+def _saved_parts(job: Job, pns: Sequence[str]) -> dict[str, PartFile] | str:
+    """Each of ``pns``'s ``part.toml``, judged from bytes read once below the job's source, bounded, when they are
+    the bytes the version's manifest lists, so its mass inputs (a declared ``mass``, a density, a material and the
+    FDM infill) are the saved version's (PR #1324 review r1, P0); else why the motion cases can't run: a staged file
+    an editor replaced after the job staged it would run under the version's commit."""
+    found: dict[str, PartFile] = {}
+    for pn in pns:
+        path = part_file(pn)
+        data = read_bytes(job.source, path)
+        saved = job.saved.get(path)
+        if isinstance(data, ReadRefused) or saved is None or hashlib.sha256(data).hexdigest() != saved:
+            return f"{SOURCE_DIR}/{path} isn't the version's file since the job staged it, so the run has no mass of {pn}"
+        text = decode(path, data)
+        loaded = None if isinstance(text, Finding) else judge(path, text, PART).model
+        if loaded is None:
+            return f"{SOURCE_DIR}/{path} isn't a valid part file, so the run has no mass of {pn}"
+        found[pn] = loaded
+    return found
+
+
 def _part_masses(
-    built: _Rows, record: Record
+    built: _Rows, parts: Mapping[str, PartFile]
 ) -> tuple[dict[str, float], dict[str, float], dict[str, PartDeclaredMass]]:
     """Each part's density in g/cm^3, its own ``density_g_cm3`` where it states one, as the part contract and the
     FreeCAD document read it, else its material's; for each part whose solid mass is only an upper bound (an FDM
@@ -1301,7 +1332,7 @@ def _part_masses(
     density: dict[str, float] = {}
     estimated: dict[str, float] = {}
     declared: dict[str, PartDeclaredMass] = {}
-    for pn, part in record.parts.items():
+    for pn, part in parts.items():
         entry = densities.get(part.material or "")
         if part.density_g_cm3 is not None:
             density[pn] = part.density_g_cm3

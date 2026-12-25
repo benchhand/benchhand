@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import Finding, violations
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.project.ulid import new_ulid
@@ -454,12 +454,14 @@ def _declaring(tmp_path: Path, mass: str) -> tuple[World, str]:
     return project, saved(project.save("a weighed head")).version
 
 
+SOURCE = "slicer export, PLA draft profile 17"
+DECLARED = f'{{ value = {{ value = 42.5, units = "g" }}, source = "{SOURCE}" }}'
+
+
 @pytest.fixture(scope="module")
 def weighed_head(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
-    """The head weighed at 42.5 g, where the kernel's solid gives 10 g."""
-    return _declaring(
-        tmp_path_factory.mktemp("weighed"), '{ value = { value = 42.5, units = "g" }, source = "weighed" }'
-    )
+    """The head declared at 42.5 g by a slicer, where the kernel's solid gives 10 g."""
+    return _declaring(tmp_path_factory.mktemp("weighed"), DECLARED)
 
 
 def test_a_moving_fdm_part_that_declares_its_mass_is_run_at_it_and_a_drift_within_the_limit_passes(
@@ -486,6 +488,40 @@ def test_a_moving_fdm_part_that_declares_its_mass_is_run_at_it_and_a_drift_withi
         None,
         {"quantity": "drift", "value": 0.25, "unit": "deg"},
     )
+    # PR #1324 review r1, P0: the pass names the declared evidence it rests on, in checks.json
+    assert held["report"]["declared_mass"] == [
+        {"part": "LMP-0004", "mass": {"value": 42.5, "units": "g"}, "mass_g": 42.5, "source": SOURCE}
+    ]
+    assert f"LMP-0004 at its declared 42.5 g ({SOURCE})" in held["message"]
+
+
+def test_an_fdm_part_s_declared_mass_added_to_the_staged_copy_earns_no_pass_under_the_saved_version(
+    motion: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1324 review r1, P0: the saved head declares no mass. An editor's declaration, swapped in atomically just
+    after the job stages its source and before the build reads its record, isn't the version's part.toml, so the
+    hold is run at no mass from it and earns no pass under the version's commit."""
+    real = build_job.open_job
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert not isinstance(job, Finding), job
+        staged = job.source / "parts" / "LMP-0004" / "part.toml"
+        text = staged.read_text()
+        assert text.count(HEAD_MODEL) == 1
+        fresh = staged.with_name("part.toml.new")
+        fresh.write_text(text.replace(HEAD_MODEL, f"{HEAD_MODEL}mass = {DECLARED}\n"))
+        os.replace(fresh, staged)
+        return job
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+    port = Port()
+
+    held = _held(_build(*motion, port))
+
+    assert port.asked == []
+    assert (held["status"], held["reason"], held.get("report")) == ("unknown", "motion.not_run", None)
+    assert "source/parts/LMP-0004/part.toml isn't the version's file" in held["message"]
 
 
 def test_a_fail_of_a_part_that_declares_its_mass_stands_with_no_low_end_run(
@@ -497,6 +533,7 @@ def test_a_fail_of_a_part_that_declares_its_mass_stands_with_no_low_end_run(
 
     assert (held["status"], held.get("reason"), held["measured"]["value"]) == ("fail", None, 2.5)
     assert [hook for *_, hook in port.asked] == ["kernel/inspect", "dynamics/hold"]
+    assert [each["part"] for each in held["report"]["declared_mass"]] == ["LMP-0004"]
 
 
 @pytest.mark.parametrize(

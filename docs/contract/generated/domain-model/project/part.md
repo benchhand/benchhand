@@ -46,7 +46,7 @@ Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity
 | `model` | `PartFilePath` | no | The geometry script, relative to the part's folder |
 | `step` | `PartFilePath` | no | The STEP file of an imported part, relative to the part's folder |
 | `density_g_cm3` | `number` | no | The density in g/cm3; omitted, the material's |
-| `mass` | `PartDeclaredMass` | no | The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density (design-v8.8 M6.9c) |
+| `mass` | `PartDeclaredMass` | no | The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density, and names it with its source in the verdict. The part still needs a density, its own or its material's: the kernel's inertia at it is scaled to the declared mass (design-v8.8 M6.9c) |
 | `manufacturer` | `string` | no | The manufacturer of a bought part, who owns its mpn |
 | `mpn` | `string` | no | The manufacturer's part number; it needs manufacturer |
 | `supplier` | `string` | no | The supplier the part is bought from, which may be its manufacturer or a distributor. It is independent of manufacturer and mpn, and omitted while no supplier is selected. A supplier's own order number is out of scope in v1 |

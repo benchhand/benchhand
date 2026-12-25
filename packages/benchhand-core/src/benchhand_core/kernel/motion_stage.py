@@ -15,8 +15,10 @@ it never creates the dynamics provider's environment. For a version with cases:
    ``motion/mass/``. A part of the scene with no density, or a reply without a usable mass and inertia for every part
    or with two rows for one, sends no case: each is ``motion.not_run``, since a part left out would leave its weight
    out, and nothing tells which of two rows is the part's. A part whose ``part.toml`` declares its ``mass`` is run at
-   that mass, its inertia scaled with it, and counts as known (M6.9c); a declared mass that is no single mass above 0
-   sends no case either;
+   that mass, its inertia scaled with it, and counts as known (M6.9c); it still needs a density, since the inertia
+   scaled is the kernel's at that density, and its part.toml is read from the version's bytes only. A declared mass
+   that is no single mass above 0 sends no case either, and each judged result names every declared mass the run
+   sent, with its source;
 3. each case's ``dynamics/hold`` request, with the scene's ``bodies`` (each part occurrence's placement at nominal,
    mass, centre and inertia), is checked against its contract and sent in its own ``motion/<n>/`` folder, in the
    record's order. :func:`~benchhand_core.checks.motion.hold_results` judges the reply. A case where a body that
@@ -153,24 +155,26 @@ def _held(
     folder: Callable[[str], Path | Finding],
 ) -> list[CheckResult]:
     """Send ``case`` with the scene's bodies in ``motion/<n>/`` and judge its reply, and, when a part that moves with
-    it has an estimated mass and the case fails, once more at the low end of those masses in ``motion/<n>-low/``."""
+    it has an estimated mass and the case fails, once more at the low end of those masses in ``motion/<n>-low/``.
+    Each judged result names the declared mass of each part the run sent at one, with its source."""
     bodies, index = sent
     paths = motion.moving(case, scene.joints, [each.path for each in scene.instances])
     flat = _flat(bodies, paths)
     if flat is not None:
         return motion.not_run(case, flat)
     nominal = _run(case, scene, (bodies, f"{MOTION_OUT}/{index + 1}"), port, folder)
+    declared = {each.pn: scene.declared[each.pn] for each in scene.instances if each.pn in scene.declared}
     estimated = sorted(
         {each.pn for each in scene.instances if each.path in paths and each.pn in scene.estimated}
     )
     if not estimated:
-        return nominal
+        return motion.declared_results(nominal, declared)
     low = None
     if any(each.status is CheckResultStatus.fail for each in nominal):
         pns = {each.path: each.pn for each in scene.instances}
         lighter = [_lighter(body, scene.estimated.get(pns[body["occurrence"]])) for body in bodies]
         low = _run(case, scene, (lighter, f"{MOTION_OUT}/{index + 1}-low"), port, folder)
-    return motion.estimated_results(nominal, low, estimated)
+    return motion.declared_results(motion.estimated_results(nominal, low, estimated), declared)
 
 
 def _flat(bodies: Sequence[Mapping[str, Any]], paths: set[str]) -> str | None:
