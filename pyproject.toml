@@ -342,6 +342,8 @@ ignore_names = [
   "exc_tb",
   "__getattr__",                   # the module hook (PEP 562) that loads storage.setup on first use (storage/__init__.py)
   "missing_ok",                    # a test's stand-in for Path.unlink keeps its signature
+  "wanted_version",                # tools/ci/freecad_real.py: the real-FreeCAD tests (providers/freecad/tests, tests/) call both, and vulture reads neither folder
+  "real_freecadcmd",
   "form_class",                    # a pydantic field a test assigns
   "inferred",                      # a field of docs/architecture/reference-map.yaml entries, which tools/map reads by name
   "remove_by",                     # a feature flag's removal date (benchhand/flags.py), for its owner and the cleanup chore

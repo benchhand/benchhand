@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The base cases of a FreeCAD under qualification (spec 015, FR-039, FR-054; research R10), on a real FreeCAD 1.1.4.
+"""The base cases of a FreeCAD under qualification (spec 015, FR-039, FR-054; research R10), on a real FreeCAD of the version
+``FREECAD_VERSION`` names (``tools/ci/freecad_real.py``).
 
-A host without FreeCAD 1.1.4 skips them, as CI's pull request runners do; ``freecad-qualification.yml`` installs the
+A host without that FreeCAD skips them, as CI's pull request runners do; ``freecad-qualification.yml`` installs the
 candidate's pinned archive and runs them with ``FREECADCMD`` set to its ``freecadcmd``. They check what the list and
 the lookup say about this FreeCAD, and what it does headless: it starts, reports its version, imports Part, TechDraw and
 Assembly, and has TechDraw's templates, one of which a page loads. Every run of FreeCAD gets a home, user and temp
@@ -16,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -27,8 +27,9 @@ from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.lookup import Refused, Selected, lookup
 from benchhand_core.freecad.python_tags import USER_DATA_VARIABLE, USER_HOME_VARIABLE, USER_TEMP_VARIABLE
 from benchhand_core.freecad.versions import download_for, shipped
+from freecad_real import real_freecadcmd, wanted_version
 
-VERSION = "1.1.4"
+VERSION = wanted_version()
 OUT_VARIABLE = "BENCHHAND_QUALIFICATION_OUT"
 TEMPLATE = "ISO/A4_Landscape_TD.svg"
 """A template with editable texts, which a headless page loads at its size."""
@@ -63,26 +64,15 @@ with open(os.environ[{OUT_VARIABLE!r}], "w") as handle:
 """
 
 
-def real_freecadcmd() -> Path | None:
-    """The FreeCAD 1.1.4 ``freecadcmd`` of this host, or None."""
-    named = os.environ.get("FREECADCMD") or shutil.which("freecadcmd")
-    if not named:
-        return None
-    try:
-        printed = subprocess.run(
-            [named, "--version"], capture_output=True, text=True, timeout=60, check=False
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return Path(named).resolve() if printed.startswith(f"FreeCAD {VERSION}") else None
-
-
 ALLOWED_STATUSES = ("candidate", "supported")
 """The statuses the version may have while it is qualified: the commit that promotes it runs these cases too."""
-FREECADCMD = real_freecadcmd()
+_FOUND = real_freecadcmd(VERSION)
+FREECADCMD = _FOUND.resolve() if _FOUND else None
 pytestmark = [
     pytest.mark.wheel,
-    pytest.mark.skipif(FREECADCMD is None, reason=f"needs FreeCAD {VERSION}'s freecadcmd"),
+    pytest.mark.skipif(
+        FREECADCMD is None, reason=f"needs the freecadcmd of FreeCAD {VERSION or 'FREECAD_VERSION'}"
+    ),
 ]
 
 

@@ -117,6 +117,7 @@ SUITE_PATHS = (
     "providers/freecad/tests/freecad_stand_in.py",
     "tests/_rc_wheels.py",
     "tools/ci/install_freecad.py",
+    "tools/ci/freecad_real.py",
     "tools/ci/freecad_evidence.py",
     WORKFLOW,
 )

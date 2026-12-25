@@ -82,6 +82,7 @@ from benchhand_provider.conformance import load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
 from benchhand_provider.context import Request
+from freecad_real import real_freecadcmd, wanted_version
 from freecad_stand_in import (
     WAIT,
     FoundFreeCAD,
@@ -96,28 +97,17 @@ BUILTIN = REPO / "packages/benchhand-core/src/benchhand_core/providers/builtin/f
 SHIPPED = BUILTIN / "benchhand-provider.toml"
 METHOD = "cad-app/document-export"
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
-VERSION = "FreeCAD 1.1.4"
+VERSION = wanted_version()
 UV = shutil.which("uv")
 
 
-def real_freecadcmd() -> Path | None:
-    """The FreeCAD 1.1.4 ``freecadcmd`` of this host, or None."""
-    named = os.environ.get("FREECADCMD") or shutil.which("freecadcmd")
-    if not named:
-        return None
-    try:
-        printed = subprocess.run(
-            [named, "--version"], capture_output=True, text=True, timeout=60, check=False
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return Path(named).resolve() if printed.startswith(VERSION) else None
-
-
-FREECADCMD = real_freecadcmd()
+_FOUND = real_freecadcmd(VERSION)
+FREECADCMD = _FOUND.resolve() if _FOUND else None
 pytestmark = [
     pytest.mark.wheel,
-    pytest.mark.skipif(FREECADCMD is None, reason="needs FreeCAD 1.1.4's freecadcmd"),
+    pytest.mark.skipif(
+        FREECADCMD is None, reason=f"needs the freecadcmd of FreeCAD {VERSION or 'FREECAD_VERSION'}"
+    ),
     pytest.mark.skipif(UV is None, reason="needs uv"),
 ]
 
@@ -131,7 +121,7 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     sha256 = tomllib.loads(SHIPPED.read_text())["environment"]["lock"]["sha256"]
     lock = (BUILTIN / "requirements.lock").read_bytes()
     wheels = checkout_wheels(builder, lock, sha256, cancel=threading.Event(), checkout=REPO)
-    environment = FreecadEnvironment("freecad", FREECADCMD, "1.1.4", lock, sha256, workspace_wheels=wheels)
+    environment = FreecadEnvironment("freecad", FREECADCMD, VERSION, lock, sha256, workspace_wheels=wheels)
     path = build_freecad_environment(builder, environment).path
     step = root / "cube.step"
     script = root / "cube.py"
@@ -1479,6 +1469,7 @@ def test_a_staged_document_given_a_bore_between_the_export_and_the_readback_is_n
     them, so the hook is ``unknown``, lists no artifact and publishes nothing."""
     environment, step = built
     assert FREECADCMD is not None
+    freecadcmd = FREECADCMD
     real = document_export.run_job
     bored: list[str] = []
 
@@ -1492,7 +1483,7 @@ def test_a_staged_document_given_a_bore_between_the_export_and_the_readback_is_n
             bore = tmp_path / "bore.py"
             bore.write_text(BORE.format(path=str(copy)))
             subprocess.run(
-                [FREECADCMD, str(bore)], check=True, capture_output=True, cwd=tmp_path, timeout=120
+                [freecadcmd, str(bore)], check=True, capture_output=True, cwd=tmp_path, timeout=120
             )
             os.replace(copy, staged)
             bored.append(hashlib.sha256(staged.read_bytes()).hexdigest())
