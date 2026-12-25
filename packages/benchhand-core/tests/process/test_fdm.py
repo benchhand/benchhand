@@ -148,6 +148,7 @@ def test_lamp_fdm_gets_one_result_per_expected_pair(tmp_path: Path) -> None:
         "enclosure",
         "min_feature",
         "nozzle_layer",
+        "print_readback",
     ]
     assert sorted(results) == sorted((f"fdm.{name}", pn) for pn in ("LMP-0001", PN) for name in names)
     assert sorted(results) == sorted(pair.key for pair in expected.pairs if pair.check.startswith("fdm."))

@@ -25,15 +25,21 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   exactly one entry for the part counts: that entry, as JSON, is the plugin's measurement. Any other reply gives the
   plugin nothing for that key, so its check reads ``unknown``, never a pass, and the finding says why. A request of
   another provider's hook, or of an operation the build doesn't run, is ``build.process_unrun``.
-- **Print files.** Each ``export`` output request is one ``kernel/export`` request of its one format, in the part's
-  ``rotation`` (:func:`~benchhand_core.process.fdm.readback.export_rotation`), in a new folder
-  ``process/<pn>/<n>/`` with ``exports/`` made before dispatch. The file counts only as the one verified artifact at
-  its destination whose mesh check is closed and wound outward and that holds a mesh
-  (:func:`~benchhand_core.kernel.exporting.not_kept`), from a reply that lists that one file, at that destination with
-  its sha256 and size, and one check, of the part and format asked; else the role stays without bytes,
-  ``output.missing``, and the finding says why. The run publishes the bytes at the role in the job's own directory,
-  opened again with no link followed, create-only, and keeps their sha256 and size: the build credits the role only
-  with those bytes. The receipt names the kernel provider as its producer.
+- **Print files.** The plugin's ``export`` measurement of a part's print pair is one ``kernel/export`` request of
+  both formats, in the part's ``rotation`` (:func:`~benchhand_core.process.fdm.readback.export_rotation`), on
+  :data:`PRINT_KERNEL`'s provider whatever kernel built the part, as lib3mf and trimesh, which read the files back,
+  are in the build123d environment only (M3.20). It goes in a new folder ``process/<pn>/<n>/`` with ``exports/``
+  made before dispatch. A file counts only as the verified artifact at its destination whose mesh check is closed
+  and wound outward and that holds a mesh (:func:`~benchhand_core.kernel.exporting.not_kept`), from a reply that
+  lists exactly the two files asked, at their destinations with their sha256 and size, and one check of each; a
+  reply that contradicts itself keeps neither. The part's measurement is the reply's ``readback`` with the sha256
+  of each file, only when both files are kept; else the plugin gets none, so ``fdm.print_readback`` reads unknown.
+  Each ``export`` output request of the part is then given the kept bytes of its format, or the finding that says
+  why there are none: one asked in another orientation than the pair, or of a part whose pair wasn't exported,
+  gets none. The run publishes the bytes at the role in the job's own directory, opened again with no link
+  followed, create-only, and keeps their sha256 and size: the build credits the role only with those bytes, and a
+  ``fdm.print_readback`` pass only while both of its part's roles hold them
+  (:func:`~benchhand_core.process.fdm.readback.held`). The receipt names the kernel provider as its producer.
 - **``print/hints.json``** is the build's: one row per FDM part the core's plan names, from the part's hints, its
   resolved material and the machine (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published
   create-only, its sha256 and size kept as the print files' are.
@@ -72,16 +78,18 @@ from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, ma
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR, parse_snapshot, read_snapshot_bytes
 from benchhand_core.process.fdm.hints import hints_document
 from benchhand_core.process.fdm.plugin import FdmPlugin
-from benchhand_core.process.fdm.readback import export_rotation
+from benchhand_core.process.fdm.readback import PRINT_FORMATS, export_rotation, held
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
 from benchhand_core.process.registry import ProcessRegistry, resolved_material
 from benchhand_core.process.run import BuildContext, DispatchPlan, run_processes
 from benchhand_core.project.job import PATH_REFUSED, Job, make_new_job_folder, publish_in_job
 from benchhand_core.providers import ProviderFailure
-from benchhand_core.providers.calls import PASS, HookOutcome, failed
+from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.calls import FAIL, PASS, HookOutcome, failed
 from benchhand_core.record.finding import error, warning
 
 __all__ = [
+    "PRINT_KERNEL",
     "PROCESS_OUT",
     "PROCESS_UNRUN",
     "ProcessKernel",
@@ -106,6 +114,18 @@ _MEASURED = frozenset({"inspect", "wall_thickness", "mass_props"})
 _INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
 _EXPORT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelExportOutput"
 _MESSAGE_MAX = 4000
+PRINT_KERNEL = KernelName.build123d
+"""The kernel whose provider exports and reads back the print files: the only environment with lib3mf and trimesh."""
+
+
+@dataclass(frozen=True)
+class _Pair:
+    """A part's exported print pair: the ``rotation`` it was exported in, the ``provider`` that exported it and, by
+    format, the kept bytes of each file or the finding that says why it isn't kept."""
+
+    rotation: dict[str, Any] | None
+    provider: str
+    files: Mapping[str, bytes | Finding]
 
 
 class ProcessKernel(Protocol):
@@ -218,8 +238,20 @@ def run_stage(
     context = BuildContext(stage.measure, stage.produce, given.machines, given.materials)
     run = run_processes(processes.registry, parts, context, job.folder, plan, publish=_job_publisher(job))
     producers = {role: name for role, name in stage.producers.items() if role in run.published}
-    findings = (*stage.findings, *run.findings)
-    return ProcessRun(run.results, run.unplanned, producers, findings, dict(run.published))
+    findings = _once((*stage.findings, *run.findings))
+    results = tuple(held(each, run.published) for each in run.results)
+    return ProcessRun(results, run.unplanned, producers, findings, dict(run.published))
+
+
+def _once(findings: Sequence[Finding]) -> tuple[Finding, ...]:
+    """``findings`` with each one given once: the finding of an export reply refused whole is each file's."""
+    seen: set[int] = set()
+    kept = []
+    for each in findings:
+        if id(each) not in seen:
+            seen.add(id(each))
+            kept.append(each)
+    return tuple(kept)
 
 
 def _job_publisher(job: Job) -> Callable[[str, bytes], Finding | None]:
@@ -271,6 +303,7 @@ class _Stage:
     findings: list[Finding] = field(default_factory=list)
     producers: dict[str, str] = field(default_factory=dict)
     folders: dict[str, int] = field(default_factory=dict)
+    pairs: dict[str, _Pair] = field(default_factory=dict)
 
     def measure(self, part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
         found: dict[str, Any] = {}
@@ -278,19 +311,28 @@ class _Stage:
             entry = self._measured(part.pn, request)
             if isinstance(entry, Finding):
                 self.findings.append(entry)
-            else:
+            elif entry is not None:
                 found[request.key] = entry
         return found
 
     def produce(self, part: Part, request: OutputRequest) -> bytes | Finding:
-        name, folder, asked = self._export_request(part.pn, request)
-        if isinstance(asked, Finding):
-            return asked
-        outcome = self.kernel.request(name, folder, asked, _EXPORT_HOOK)
-        data = _exported(name, folder, asked, outcome)
-        if isinstance(data, Finding):
-            return data
-        self.producers[request.role] = name
+        """The kept bytes of the format ``request`` asks for from the part's exported pair, or why there are none."""
+        pair = self.pairs.get(part.pn)
+        fmt = str(request.arguments.get("format"))
+        if (
+            request.provider is not None
+            or request.operation != _EXPORT
+            or pair is None
+            or fmt not in pair.files
+        ):
+            return _unrun(part.pn, f"the output {request.role}, {request.operation}, isn't one a build makes")
+        if export_rotation(request.arguments.get("orientation")) != pair.rotation:
+            return _unrun(
+                part.pn, f"the output {request.role} asks another orientation than its print pair's"
+            )
+        data = pair.files[fmt]
+        if isinstance(data, bytes):
+            self.producers[request.role] = pair.provider
         return data
 
     def _folder(self, pn: str) -> Path | Finding:
@@ -308,8 +350,11 @@ class _Stage:
         }
         return provider_of(kernel), geometry
 
-    def _measured(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding:
-        """The part's one entry of the reply to ``request``, or the finding that says why there is none."""
+    def _measured(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding | None:
+        """The part's one entry of the reply to ``request``, or the finding that says why there is none; None for a
+        print pair that isn't both kept, whose files' findings are their roles'."""
+        if request.provider is None and request.operation == _EXPORT:
+            return self._paired(pn, request)
         if request.provider is not None or request.operation not in _MEASURED:
             return _unrun(pn, f"the measurement {request.key}, {request.operation}, isn't one a build runs")
         name, geometry = self._geometry(pn)
@@ -329,36 +374,52 @@ class _Stage:
             return folder
         return _entry(name, pn, request.operation, self.kernel.request(name, folder, asked, _INSPECT_HOOK))
 
-    def _export_request(self, pn: str, request: OutputRequest) -> tuple[str, Path, dict[str, Any] | Finding]:
-        """The provider, the folder and the ``kernel/export`` request of one output ``request``, or the finding that
-        says why none is sent."""
-        name, geometry = self._geometry(pn)
-        if request.provider is not None or request.operation != _EXPORT:
-            return (
-                name,
-                Path(),
-                _unrun(pn, f"the output {request.role}, {request.operation}, isn't one a build makes"),
-            )
+    def _paired(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding | None:
+        """Export the part's print pair in one request and keep each file; the measurement is the reply's readback
+        with each file's sha256 when both are kept, None when one isn't, and the finding of a pair not asked."""
+        if pn in self.pairs or list(request.arguments.get("formats") or ()) != list(PRINT_FORMATS):
+            return _unrun(pn, f"the measurement {request.key} isn't the one print pair a build exports")
+        rotation = export_rotation(request.arguments.get("orientation"))
+        name = provider_of(PRINT_KERNEL)
+        folder, asked = self._export_request(pn, rotation)
+        if isinstance(asked, Finding):
+            self.pairs[pn] = _Pair(rotation, name, dict.fromkeys(PRINT_FORMATS, asked))
+            return None
+        outcome = self.kernel.request(name, folder, asked, _EXPORT_HOOK)
+        files, readback = _exported(name, folder, asked, outcome)
+        self.pairs[pn] = _Pair(rotation, name, files)
+        kept = {fmt: data for fmt, data in files.items() if isinstance(data, bytes)}
+        if len(kept) != len(PRINT_FORMATS) or readback is None:
+            return None
+        digests = {fmt: hashlib.sha256(data).hexdigest() for fmt, data in kept.items()}
+        return {"readback": readback, "files": digests}
+
+    def _export_request(
+        self, pn: str, rotation: dict[str, Any] | None
+    ) -> tuple[Path, dict[str, Any] | Finding]:
+        """The folder and the ``kernel/export`` request of the part's print pair, or the finding that says why none
+        is sent."""
+        _, geometry = self._geometry(pn)
         folder = self._folder(pn)
         if isinstance(folder, Finding):
-            return name, Path(), folder
+            return Path(), folder
         exports = make_new_job_folder(self.job, f"{PROCESS_OUT}/{pn}/{self.folders[pn]}/exports")
         if isinstance(exports, Finding):
-            return name, folder, exports
-        fmt = request.arguments.get("format")
-        rotation = export_rotation(request.arguments.get("orientation"))
+            return folder, exports
         asked = {
             "geometry": [geometry],
             "parts": [{"pn": pn, **({"rotation": rotation} if rotation is not None else {})}],
-            "formats": [fmt],
-            "outputs": [{"pn": pn, "format": fmt, "path": str(exports / f"{pn}.{fmt}")}],
+            "formats": list(PRINT_FORMATS),
+            "outputs": [
+                {"pn": pn, "format": fmt, "path": str(exports / f"{pn}.{fmt}")} for fmt in PRINT_FORMATS
+            ],
         }
         try:
             KernelExportInput.model_validate(asked)
         except ValidationError as refused:
-            why = f"the output {request.role} breaks the kernel's contract: {refused.errors()[0]['msg']}"
-            return name, Path(), _unrun(pn, why)
-        return name, folder, asked
+            why = f"the print pair breaks the kernel's contract: {refused.errors()[0]['msg']}"
+            return Path(), _unrun(pn, why)
+        return folder, asked
 
 
 def _unrun(pn: str, why: str) -> Finding:
@@ -370,8 +431,8 @@ def _invalid(name: str, pn: str, why: str) -> Finding:
     return error(REPLY_INVALID, name, f"the {why} reply of {name} for {pn} breaks its contract", subject=pn)
 
 
-def _contradicts(name: str, pn: str, fmt: str, why: str) -> Finding:
-    message = f"the {fmt} export reply of {name} for {pn} {why}, so its file isn't kept"
+def _contradicts(name: str, pn: str, why: str) -> Finding:
+    message = f"the print export reply of {name} for {pn} {why}, so neither of its files is kept"
     return error(REPLY_INVALID, name, message, subject=pn)
 
 
@@ -397,35 +458,62 @@ def _entry(
     return dict(own[0])
 
 
-def _exported(
+def _whole(
     name: str, folder: Path, asked: Mapping[str, Any], outcome: HookOutcome | ProviderFailure
-) -> bytes | Finding:
-    """The bytes of the one file ``asked`` names, from a reply whose verified artifact at its destination is a
-    closed, outward-wound mesh and that agrees with itself: one file row, of the part and format asked, at the
-    destination asked, with the artifact's sha256 and size, and one check of that part and format. Else the finding
-    that says why the role gets none."""
-    (output,) = asked["outputs"]
-    pn, fmt = output["pn"], output["format"]
+) -> tuple[KernelExportOutput, dict[str, VerifiedArtifact], Any] | Finding:
+    """The output, each verified artifact by format and the raw readback of a print-pair reply that agrees with
+    itself: a ``pass``, or a ``fail`` whose mesh checks say which file broke, of exactly the two files asked, each at
+    its destination with its artifact's sha256 and size, and one mesh check of each. Else the finding that says why
+    neither file is kept."""
+    outputs = asked["outputs"]
+    pn = outputs[0]["pn"]
     hooked, raw = _outcome(outcome)
     if raw is not None and violations(_EXPORT_OUTPUT, raw):
         return _invalid(name, pn, "export")
     answer = answer_export(KernelReply(hooked, name), pn)
-    if not isinstance(answer.output, KernelExportOutput) or hooked.coverage != PASS:
+    if (
+        not isinstance(answer.output, KernelExportOutput)
+        or hooked.coverage not in {PASS, FAIL}
+        or raw is None
+    ):
         return answer.findings[0] if answer.findings else _invalid(name, pn, "export")
-    expected = [ExpectedOutput(pn, role_of(fmt), output["path"])]
+    expected = [ExpectedOutput(pn, role_of(each["format"]), each["path"]) for each in outputs]
     try:
-        saved = match_outputs(str(folder), expected, hooked.artifacts)[pn][role_of(fmt)]
+        matched = match_outputs(str(folder), expected, hooked.artifacts)[pn]
     except KernelStagingError as refused:
         return error(
             refused.code, name, f"the export reply of {name}: {refused.message}"[:_MESSAGE_MAX], subject=pn
         )
-    files = [(row.pn, row.format.value, row.path, row.sha256, row.bytes) for row in answer.output.files]
-    if files != [(pn, fmt, output["path"], saved.sha256, saved.size)]:
-        return _contradicts(name, pn, fmt, "lists its files as other than the one verified file asked")
-    checks = answer.output.checks
-    if [(each.pn, each.format.value) for each in checks] != [(pn, fmt)]:
-        return _contradicts(
-            name, pn, fmt, "holds other mesh checks than the one of the part and format asked"
-        )
-    refused = not_kept(pn, fmt, checks[0], saved.data)
-    return saved.data if refused is None else refused
+    saved = {each["format"]: matched[role_of(each["format"])] for each in outputs}
+    wanted = sorted(
+        (pn, each["format"], each["path"], saved[each["format"]].sha256, saved[each["format"]].size)
+        for each in outputs
+    )
+    files = sorted((row.pn, row.format.value, row.path, row.sha256, row.bytes) for row in answer.output.files)
+    if files != wanted:
+        return _contradicts(name, pn, "lists its files as other than the two verified files asked")
+    if sorted((each.pn, each.format.value) for each in answer.output.checks) != sorted(
+        (pn, fmt) for fmt in saved
+    ):
+        return _contradicts(name, pn, "holds other mesh checks than one of each file asked")
+    return answer.output, saved, raw.get("readback")
+
+
+def _exported(
+    name: str, folder: Path, asked: Mapping[str, Any], outcome: HookOutcome | ProviderFailure
+) -> tuple[dict[str, bytes | Finding], list[Any] | None]:
+    """The bytes of each file of the print pair ``asked`` names, by format, or the finding that says why it isn't
+    kept, and the reply's raw readback, None unless the reply agrees with itself and holds one. A file counts only
+    when its verified artifact is a closed, outward-wound mesh (:func:`~benchhand_core.kernel.exporting.not_kept`)."""
+    formats = [each["format"] for each in asked["outputs"]]
+    pn = asked["outputs"][0]["pn"]
+    whole = _whole(name, folder, asked, outcome)
+    if isinstance(whole, Finding):
+        return dict.fromkeys(formats, whole), None
+    output, saved, readback = whole
+    checks = {each.format.value: each for each in output.checks}
+    files: dict[str, bytes | Finding] = {}
+    for fmt in formats:
+        refused = not_kept(pn, fmt, checks[fmt], saved[fmt].data)
+        files[fmt] = saved[fmt].data if refused is None else refused
+    return files, readback if isinstance(readback, list) else None

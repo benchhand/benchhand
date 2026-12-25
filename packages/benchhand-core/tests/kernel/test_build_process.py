@@ -53,7 +53,10 @@ from kernel.test_build_job import MADE
 from kernel.test_build_reuse import MANUFACTURED, Accessor, Kernel
 
 PROVIDER = "kernel-cadquery"
-"""The provider of the kernel the lamp's parts build on, which measures and exports them."""
+"""The provider of the kernel the lamp's parts build on, which measures them."""
+PRINTER = "kernel-build123d"
+"""The provider that exports and reads back the print files, whatever kernel built the part: the only one with lib3mf
+and trimesh."""
 KERNEL = {"name": "cadquery", "version": "2.5.2"}
 BOUNDS = {"min": [0.0, 0.0, 0.0], "max": [40.0, 30.0, 20.0]}
 WALL_MM = 2.5
@@ -64,6 +67,7 @@ FDM_CHECKS = (
     "fdm.material_supported",
     "fdm.min_feature",
     "fdm.nozzle_layer",
+    "fdm.print_readback",
     "fdm.temperatures",
 )
 PRINTS = [f"print/{pn}.{fmt}" for pn in MADE for fmt in ("3mf", "stl")]
@@ -108,7 +112,8 @@ class ProcessFake(Kernel):
     the operations it answers with an ``unknown`` coverage, ``open`` the formats whose mesh check says open, and
     ``extents`` the x extent it measures of a STEP by its file name. ``at_parts`` runs on the job directory as a
     ``parts`` reply returns, ``at_assemble`` as an ``assemble`` stage is sent and ``at_export`` once, as the first
-    export reply returns its verified artifact; ``contradict`` may change an export reply's output."""
+    export reply returns its verified artifact; ``contradict`` may change an export reply's output. A part exported
+    in both formats is read back as ``readback`` gives its row by part number, else as a pass."""
 
     unknown: frozenset[str] = frozenset()
     open: frozenset[str] = frozenset()
@@ -117,6 +122,7 @@ class ProcessFake(Kernel):
     at_assemble: Callable[[Path], None] | None = None
     at_export: Callable[[Path], None] | None = None
     contradict: Callable[[dict[str, Any]], None] | None = None
+    readback: Mapping[str, dict[str, Any]] = field(default_factory=dict)
     requests: list[tuple[str, Path, dict[str, Any], str]] = field(default_factory=list)
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
@@ -151,7 +157,9 @@ class ProcessFake(Kernel):
             )
             files.append({"pn": pn, "format": fmt, "path": str(path), "sha256": sha256, "bytes": len(data)})
             checks.append({"pn": pn, "format": fmt, "closed": fmt not in self.open, "outward": True})
-        output = {"kernel": KERNEL, "files": files, "checks": checks}
+        pairs = [pn for pn in {each["pn"] for each in files} if sorted(asked["formats"]) == ["3mf", "stl"]]
+        rows = [self.readback.get(pn, {"pn": pn, "status": "pass", "failures": []}) for pn in sorted(pairs)]
+        output = {"kernel": KERNEL, "files": files, "checks": checks, "readback": rows}
         if self.contradict is not None:
             self.contradict(output)
         if self.at_export is not None:
@@ -252,6 +260,7 @@ def test_each_made_fdm_part_gets_the_plugin_s_checks_from_its_measured_geometry(
         # A sampled wall bounds nothing from below, so it never passes.
         "fdm.min_feature": ("unknown", "wall.sampled"),
         "fdm.nozzle_layer": ("unknown", "hint.missing"),
+        "fdm.print_readback": ("pass", None),
         "fdm.temperatures": ("pass", None),
     }
     assert _fdm(done) == {(check, pn): found for pn in MADE for check, found in expected.items()}
@@ -267,7 +276,76 @@ def test_each_made_fdm_part_gets_the_plugin_s_checks_from_its_measured_geometry(
         "path": str(step),
         "sha256": hashlib.sha256(step.read_bytes()).hexdigest(),
     }
-    assert {name for name, *_ in kernel.requests} == {PROVIDER}
+    assert {name for name, _, _, hook in kernel.requests if hook == "kernel/inspect"} == {PROVIDER}
+
+
+def test_each_made_fdm_part_s_print_readback_passes_from_one_export_of_both_files_with_its_evidence(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """M3.20: each made FDM part's print pair is one ``kernel/export`` of both formats on kernel-build123d, though
+    the lamp builds on cadquery; its readback makes ``fdm.print_readback`` pass, and ``checks.json`` names the
+    sha256 of the two files read back, the very bytes published at the part's print roles."""
+    project, version, _ = lamp
+    kernel = ProcessFake()
+
+    done = _built(project, version, kernel)
+
+    exports = [
+        (name, asked["parts"], asked["formats"])
+        for name, _, asked, hook in kernel.requests
+        if hook == "kernel/export"
+    ]
+    assert exports == [(PRINTER, [{"pn": pn}], ["3mf", "stl"]) for pn in MADE]
+    folder = done.job.folder
+    checks = _json(folder / "checks.json")["checks"]
+    readback = {each["subject"]: each for each in checks if each["check"] == "fdm.print_readback"}
+    assert {pn: (each["status"], each["report"]) for pn, each in readback.items()} == {
+        pn: (
+            "pass",
+            {
+                "files": {
+                    fmt: hashlib.sha256((folder / "print" / f"{pn}.{fmt}").read_bytes()).hexdigest()
+                    for fmt in ("3mf", "stl")
+                }
+            },
+        )
+        for pn in MADE
+    }
+
+
+@pytest.mark.parametrize(
+    ("row", "found"),
+    [
+        pytest.param(
+            {"status": "fail", "failures": [{"field": "stl.winding", "message": "a face is flipped"}]},
+            ("fail", None, {"fields": ["stl.winding"]}),
+            id="a face flipped",
+        ),
+        pytest.param(
+            {"status": "unknown", "failures": [], "reason": "readback.oracle_missing"},
+            ("unknown", "readback.oracle_missing", {}),
+            id="no lib3mf",
+        ),
+    ],
+)
+def test_a_print_readback_the_kernel_found_wrong_or_couldn_t_read_is_never_a_pass(
+    lamp: tuple[World, str, pygit2.Oid], row: dict[str, Any], found: tuple[str, str | None, dict[str, Any]]
+) -> None:
+    """A readback that found a field wrong fails naming it; one from a host without lib3mf, as Linux arm64 is, is
+    unknown with ``readback.oracle_missing``. The files are still published."""
+    project, version, _ = lamp
+    kernel = ProcessFake(readback={"LMP-0004": {"pn": "LMP-0004", **row}})
+
+    done = _built(project, version, kernel)
+
+    checks = _json(done.job.folder / "checks.json")["checks"]
+    (result,) = [
+        each for each in checks if each["check"] == "fdm.print_readback" and each["subject"] == "LMP-0004"
+    ]
+    report = {key: value for key, value in result["report"].items() if key != "files"}
+    assert (result["status"], result.get("reason"), report) == found
+    assert _fdm(done)[("fdm.print_readback", "LMP-0001")] == ("pass", None)
+    assert {"print/LMP-0004.3mf", "print/LMP-0004.stl"}.isdisjoint(_missing_roles(done))
 
 
 def test_each_print_file_is_the_kernel_s_export_in_the_part_s_orientation_and_the_receipt_lists_it(
@@ -283,10 +361,8 @@ def test_each_print_file_is_the_kernel_s_export_in_the_part_s_orientation_and_th
         (asked["parts"], asked["formats"]) for _, _, asked, hook in kernel.requests if hook == "kernel/export"
     ]
     assert exports == [
-        ([{"pn": "LMP-0001"}], ["3mf"]),
-        ([{"pn": "LMP-0001"}], ["stl"]),
-        ([{"pn": "LMP-0004", "rotation": {"axis": [1.0, 0.0, 0.0], "deg": 180.0}}], ["3mf"]),
-        ([{"pn": "LMP-0004", "rotation": {"axis": [1.0, 0.0, 0.0], "deg": 180.0}}], ["stl"]),
+        ([{"pn": "LMP-0001"}], ["3mf", "stl"]),
+        ([{"pn": "LMP-0004", "rotation": {"axis": [1.0, 0.0, 0.0], "deg": 180.0}}], ["3mf", "stl"]),
     ]
     for role in PRINTS:
         fmt, pn = role.rsplit(".", 1)[1], role.split("/")[1].rsplit(".", 1)[0]
@@ -294,7 +370,7 @@ def test_each_print_file_is_the_kernel_s_export_in_the_part_s_orientation_and_th
     receipt = _json(folder / "receipt.json")
     producers = {row["role"]: row["producer"] for row in receipt["outputs"]}
     assert {role: producers.get(role) for role in [*PRINTS, "print/hints.json"]} == {
-        **dict.fromkeys(PRINTS, PROVIDER),
+        **dict.fromkeys(PRINTS, PRINTER),
         "print/hints.json": "benchhand",
     }
     hints = _json(folder / "print" / "hints.json")["parts"]
@@ -327,7 +403,8 @@ def test_a_measurement_whose_reply_isn_t_a_pass_and_an_open_mesh_credit_nothing(
 ) -> None:
     """A ``wall_thickness`` reply of ``unknown`` coverage gives the plugin no wall: ``fdm.min_feature`` reads
     ``unknown`` with ``measurement.missing``, never a pass, and the coverage warning says why. An STL whose mesh
-    check is open isn't written: its role is ``output.missing`` with ``kernel.export_mesh_failed``."""
+    check is open isn't written: its role is ``output.missing`` with ``kernel.export_mesh_failed``, and the pair's
+    readback, of a file the build doesn't keep, gives ``fdm.print_readback`` nothing: ``readback.missing``."""
     project, version, _ = lamp
 
     done = _built(
@@ -336,6 +413,7 @@ def test_a_measurement_whose_reply_isn_t_a_pass_and_an_open_mesh_credit_nothing(
 
     found = _fdm(done)
     assert {found[("fdm.min_feature", pn)] for pn in MADE} == {("unknown", "measurement.missing")}
+    assert {found[("fdm.print_readback", pn)] for pn in MADE} == {("unknown", "readback.missing")}
     codes = [(each.code, each.subject) for each in done.findings if each.subject in MADE]
     assert codes == [
         ("kernel.coverage_unknown", "LMP-0001"),
@@ -554,8 +632,12 @@ def test_a_part_with_a_distinct_manufactured_state_is_checked_and_printed_from_i
     parts = done.job.folder / "kernel" / "cadquery" / "parts"
     flat = parts / "LMP-0001" / "manufacture.step"
     wanted = {"path": str(flat), "sha256": hashlib.sha256(flat.read_bytes()).hexdigest()}
-    asked = [asked for _, _, asked, _ in kernel.requests if asked["geometry"][0]["pn"] == "LMP-0001"]
-    assert len(asked) == 5 and all(each["geometry"][0]["step"] == wanted for each in asked)
+    asked = [
+        (asked, hook) for _, _, asked, hook in kernel.requests if asked["geometry"][0]["pn"] == "LMP-0001"
+    ]
+    assert [hook for _, hook in asked] == [*["kernel/inspect"] * 3, "kernel/export"]
+    assert all(each["geometry"][0]["step"] == wanted for each, _ in asked)
+    assert found[("fdm.print_readback", "LMP-0001")] == ("pass", None)
     credited = {row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]}
     assert {"print/LMP-0001.3mf", "print/LMP-0001.stl"} <= credited
     ((_, _, stage),) = kernel.assembles
@@ -610,7 +692,8 @@ def test_a_print_file_counts_only_as_the_bytes_this_build_published(
     lamp: tuple[World, str, pygit2.Oid], role: str, kernel: Callable[[], ProcessFake]
 ) -> None:
     """A file at a print role that this build didn't publish, there first or replaced since, is kept as it is, but
-    the role is missing and the receipt doesn't list it."""
+    the role is missing and the receipt doesn't list it. A print file's part then has no ``fdm.print_readback`` pass:
+    the files read back aren't both the bytes at its roles."""
     project, version, _ = lamp
 
     done = _built(project, version, kernel())
@@ -619,6 +702,11 @@ def test_a_print_file_counts_only_as_the_bytes_this_build_published(
     assert role in _missing_roles(done)
     receipt = _json(done.job.folder / "receipt.json")
     assert role not in {row["role"] for row in receipt["outputs"]}
+    readback = _fdm(done)
+    assert (readback[("fdm.print_readback", "LMP-0001")], readback[("fdm.print_readback", "LMP-0004")]) == (
+        ("unknown", "readback.missing") if role.endswith(".stl") else ("pass", None),
+        ("pass", None),
+    )
 
 
 def test_a_print_file_planted_for_a_part_reused_from_the_cache_counts_for_nothing(tmp_path: Path) -> None:
@@ -641,18 +729,17 @@ def test_a_print_file_planted_for_a_part_reused_from_the_cache_counts_for_nothin
 
 
 def _no_files(output: dict[str, Any]) -> None:
-    if output["files"][0]["format"] == "stl":
-        output["files"] = []
+    output["files"] = [each for each in output["files"] if each["format"] != "stl"]
 
 
 def _other_digest(output: dict[str, Any]) -> None:
-    if output["files"][0]["format"] == "stl":
-        output["files"][0]["sha256"] = "0" * 64
+    (stl,) = [each for each in output["files"] if each["format"] == "stl"]
+    stl["sha256"] = "0" * 64
 
 
 def _open_after(output: dict[str, Any]) -> None:
-    if output["checks"][0]["format"] == "stl":
-        output["checks"].append({**output["checks"][0], "closed": False})
+    (stl,) = [each for each in output["checks"] if each["format"] == "stl"]
+    output["checks"].append({**stl, "closed": False})
 
 
 @pytest.mark.parametrize(
@@ -666,18 +753,21 @@ def _open_after(output: dict[str, Any]) -> None:
 def test_an_export_reply_that_contradicts_its_artifact_credits_no_print_file(
     lamp: tuple[World, str, pygit2.Oid], contradict: Callable[[dict[str, Any]], None]
 ) -> None:
-    """Each STL reply keeps a valid artifact and a ``pass`` coverage, but its output contradicts it: no STL is
-    published, its role is missing and the receipt doesn't list it, while each 3MF, whose reply agrees, counts."""
+    """Each pair's reply keeps valid artifacts, a pass readback and a ``pass`` coverage, but its output contradicts
+    its STL: neither file of the pair is published, their roles are missing and the receipt lists neither, and
+    ``fdm.print_readback`` reads ``readback.missing``, never the reply's pass."""
     project, version, _ = lamp
 
     done = _built(project, version, ProcessFake(contradict=contradict))
 
-    stls = [f"print/{pn}.stl" for pn in MADE]
-    assert [role for role in _missing_roles(done) if role.startswith("print/")] == stls
-    assert not any((done.job.folder / role).exists() for role in stls)
+    assert [role for role in _missing_roles(done) if role.startswith("print/")] == PRINTS
+    assert not any((done.job.folder / role).exists() for role in PRINTS)
     listed = {row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]}
-    assert not set(stls) & listed and {f"print/{pn}.3mf" for pn in MADE} <= listed
-    assert {each.code for each in done.findings if each.path == PROVIDER} == {"kernel.reply_invalid"}
+    assert not set(PRINTS) & listed
+    assert [(each.code, each.subject) for each in done.findings if each.path == PRINTER] == [
+        ("kernel.reply_invalid", pn) for pn in MADE
+    ]
+    assert {_fdm(done)[("fdm.print_readback", pn)] for pn in MADE} == {("unknown", "readback.missing")}
 
 
 def _tree(folder: Path) -> list[str]:

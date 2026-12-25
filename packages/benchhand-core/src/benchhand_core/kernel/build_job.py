@@ -80,7 +80,8 @@ bhn-ni4ib.8).
    checked and exported through its plugin, from its verified manufacturing STEP when it is built in a distinct
    manufactured state and its installed STEP otherwise, and ``print/hints.json`` is published for a build of every
    part. A print role, and the hints, count only as the bytes this build published there; a plugin's results count
-   only while its part is still built when the outputs are measured. A reused part isn't run, so its process checks
+   only while its part is still built when the outputs are measured, and a ``fdm.print_readback`` pass only while
+   both of its part's print roles still hold those bytes. A reused part isn't run, so its process checks
    read ``check.not_run`` and its print files are ``output.missing``.
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
    ``DocumentExport`` (``model.build`` gives its host kernel) of every part, of a version with an assembly, plans the
@@ -265,6 +266,7 @@ from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.kernel.sweep_stage import SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.process.fdm.readback import held
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
 from benchhand_core.project.assembly import ASSEMBLY_FILE, assembly_sources, is_assembly_file
@@ -1401,7 +1403,9 @@ def _finish(
     _changed_fcstd(taken, built)
     measured = _verified(taken, built)
     present = outputs_present(plan, None, built.process.unplanned, measured=measured[: len(plan)])
-    matched = match(expected, [present, *swept, *_credited_process(built), *_credited_fea(built, record)])
+    matched = match(
+        expected, [present, *swept, *_credited_process(built, measured), *_credited_fea(built, record)]
+    )
     checks = BuildChecks.model_validate(
         {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(matched.results)}
     )
@@ -1424,10 +1428,16 @@ def _finish(
     return BuildDone(job, call.job_id, rows, matched.results, tuple(findings), errors, failed, built.assembly)
 
 
-def _credited_process(built: _Rows) -> list[CheckResult]:
+def _credited_process(built: _Rows, measured: Sequence[Measured] | None = None) -> list[CheckResult]:
     """The process plugins' results of each part still built, so a part the final measurement failed, such as one
-    whose STEP isn't the verified bytes any more, keeps none: its pairs read ``check.not_run``."""
-    return [each for each in built.process.results if built.rows.get(each.subject, {}).get("state") in DONE]
+    whose STEP isn't the verified bytes any more, keeps none: its pairs read ``check.not_run``. Given the final
+    ``measured`` outputs, a ``fdm.print_readback`` pass counts only while both of its part's print roles hold the
+    bytes this build published (:func:`~benchhand_core.process.fdm.readback.held`)."""
+    kept = [each for each in built.process.results if built.rows.get(each.subject, {}).get("state") in DONE]
+    if measured is None:
+        return kept
+    present = {str(each.found["role"]) for each in measured if each.found is not None}
+    return [held(each, present) for each in kept]
 
 
 def _credited_fea(built: _Rows, record: Record) -> list[CheckResult]:
