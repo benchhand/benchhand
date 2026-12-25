@@ -256,13 +256,9 @@ def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:
     """The hold's output from the hook's ``outcome`` on the provider ``name``: the raw output is judged by the
     generated JSON Schema before the model reads it, and an output whose coverage isn't ``pass`` is no output."""
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
-    if hooked.failure is not None:
-        code = TIMEOUT if hooked.failure.diagnostic == PROVIDER_TIMEOUT else NOT_RUN
-        return DynamicsHold(name, why=f"{name} failed: {hooked.failure.message}", code=code)
-    if hooked.coverage != "pass":
-        reason = hooked.reason or "no reason"
-        code = TIMEOUT if hooked.coverage == "fail" and reason.startswith(TIMEOUT) else NOT_RUN
-        return DynamicsHold(name, why=f"{name} gave {hooked.coverage}: {reason}", code=code)
+    unusable = _unusable(name, hooked)
+    if unusable is not None:
+        return unusable
     raw = (hooked.result or {}).get("output")
     found = violations(_OUTPUT, raw) if raw is not None else None
     if raw is None or found:
@@ -271,6 +267,20 @@ def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:
             name, why=f"the {HOLD_HOOK} reply of {name} has no output its contract accepts{where}"
         )
     return DynamicsHold(name, DynamicsHoldOutput.model_validate(raw))
+
+
+def _unusable(name: str, hooked: HookOutcome) -> DynamicsHold | None:
+    """No output, with why, for a call that failed or a coverage that isn't ``pass``: :data:`TIMEOUT` for the host's
+    deadline or the provider's own bound (a ``fail`` whose reason starts ``motion.timeout``), else
+    :data:`NOT_RUN`."""
+    if hooked.failure is not None:
+        code = TIMEOUT if hooked.failure.diagnostic == PROVIDER_TIMEOUT else NOT_RUN
+        return DynamicsHold(name, why=f"{name} failed: {hooked.failure.message}", code=code)
+    if hooked.coverage == "pass":
+        return None
+    reason = hooked.reason or "no reason"
+    code = TIMEOUT if hooked.coverage == "fail" and reason.startswith(TIMEOUT) else NOT_RUN
+    return DynamicsHold(name, why=f"{name} gave {hooked.coverage}: {reason}", code=code)
 
 
 def hold_results(

@@ -67,7 +67,9 @@ def drift_of(value: float) -> Callable[[dict[str, Any]], HookOutcome | ProviderF
 class Port:
     """The build's provider port: records each request and answers by the provider's name."""
 
-    hold: Callable[[dict[str, Any]], HookOutcome | ProviderFailure] = field(default_factory=lambda: drift_of(0.25))
+    hold: Callable[[dict[str, Any]], HookOutcome | ProviderFailure] = field(
+        default_factory=lambda: drift_of(0.25)
+    )
     mass: Callable[[dict[str, Any]], HookOutcome | ProviderFailure] = every_mass
     asked: list[tuple[str, Path, dict[str, Any], str]] = field(default_factory=list)
 
@@ -138,7 +140,10 @@ def test_a_motion_case_sends_the_kernel_s_masses_and_the_scene_s_bodies_and_is_j
     head = next(each for each in hold["bodies"] if each["occurrence"] == "head")
     assert (head["mass_g"], head["centre_mm"]) == (10.0, [0.0, 0.0, 4.0])
     assert hold["payloads"] == [{"occurrence": "head", "mass_g": 800.0, "at": [430.0, 0.0, 50.0]}]
-    assert (hold["duration_s"], [j["held"] for j in hold["joints"] if j["joint"] == "j-003"]) == (10.0, [True])
+    assert (hold["duration_s"], [j["held"] for j in hold["joints"] if j["joint"] == "j-003"]) == (
+        10.0,
+        [True],
+    )
     assert (held["subject"], held["status"], held["measured"]) == (
         SUBJECT,
         "pass",
@@ -158,11 +163,15 @@ def test_a_drift_past_req_008_s_limit_fails_measured(motion: tuple[World, str]) 
         lambda _stage: HookOutcome(
             "fail", "motion.timeout: the run passed its bound of 240 s of wall time at 3 s of the case"
         ),
-        lambda _stage: ProviderFailure(PROVIDER_TIMEOUT, "provider.timeout", "dynamics/hold passed its deadline"),
+        lambda _stage: ProviderFailure(
+            PROVIDER_TIMEOUT, "provider.timeout", "dynamics/hold passed its deadline"
+        ),
     ],
     ids=["provider-bound", "host-deadline"],
 )
-def test_a_run_past_its_bound_is_unknown_with_motion_timeout(motion: tuple[World, str], timed_out: Any) -> None:
+def test_a_run_past_its_bound_is_unknown_with_motion_timeout(
+    motion: tuple[World, str], timed_out: Any
+) -> None:
     held = _held(_build(*motion, Port(hold=timed_out)))
 
     assert (held["status"], held["reason"], held.get("measured")) == ("unknown", "motion.timeout", None)
