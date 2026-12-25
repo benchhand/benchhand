@@ -34,6 +34,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import zipfile
 from base64 import urlsafe_b64encode
 from dataclasses import dataclass
@@ -41,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _rc_mcp import Served
 from _rc_wheels import (
     UV,
     build_own_providers,
@@ -397,6 +399,124 @@ def _builds_a_box(candidate: Candidate, project: Path, env: dict[str, str], cach
         for distribution in ("benchhand_contracts", "benchhand_kernel", "benchhand_provider", "benchhand_sdk")
     } <= _installed(cache)
     assert not (cache / "workspace-wheels").exists()
+
+
+LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
+H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
+LAMP_PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
+
+
+def _ok(envelope: dict[str, Any]) -> dict[str, Any]:
+    assert envelope["status"] == "ok", envelope
+    return envelope["payload"]
+
+
+def _kernel_tools_on(venv: Path) -> None:
+    """The installed ``benchhand`` package's flags.yaml with ``kernel-tools`` on, since the shipped one leaves the
+    ``model.*`` tools off until the end-to-end lamp build passes (spec 016, plan.md, Closing)."""
+    (flags,) = venv.glob("lib/python3*/site-packages/benchhand/flags.yaml")
+    text = flags.read_text(encoding="utf-8")
+    head, _, tail = text.partition("  kernel-tools:\n")
+    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
+    if on == tail:  # the candidate's venv is the module's: an earlier test turned the flag on
+        assert 'defaultVariant: "on"' in tail, tail
+        return
+    flags.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
+
+
+def _served(candidate: Candidate, env: dict[str, str], cwd: Path, home: Path) -> Served:
+    """The installed ``benchhand mcp`` in ``cwd``, with the user's environment ``env`` of ``_user``."""
+    return Served(candidate.venv, cwd, home, env)
+
+
+def _built_lamp(candidate: Candidate, tmp_path: Path) -> tuple[dict[str, Any], Path]:
+    """A copy of lamp-fdm initialised, given its printer, saved and built through the installed ``benchhand mcp``:
+    the job's ``jobs.result`` payload and its job folder. The server starts twice, since ``init`` writes the project
+    id into ``benchhand.toml``, which a server started before it would find changed."""
+    project, env, _ = _user(candidate, tmp_path)
+    shutil.rmtree(project)
+    shutil.copytree(LAMP_FDM, project)
+    lamp = project.resolve()
+    _kernel_tools_on(candidate.venv)
+    home = Path(env["HOME"])
+    first = _served(candidate, env, tmp_path, home)
+    try:
+        _ok(first.call("project.open", {"folder": str(lamp), "init": True}))
+        _ok(first.call("machine.new", {"process": "fdm", "id": "h2d", "fields": H2D}))
+        first.close()
+    finally:
+        first.kill()
+    server = _served(candidate, env, lamp, home)
+    try:
+        _ok(server.call("project.open", {}))
+        saved = _ok(
+            server.call("version.save", {"message": "The lamp", "op_id": "01JH0000000000000000000001"})
+        )
+        started = server.call("model.build", {"version": saved["version"]})
+        assert started["status"] == "pending", started
+        job_id = started["job"]["jobId"]
+        # The job ends on its own: each provider call has its deadline (the default 300 s for the sweep), and the
+        # wheel tier's pytest timeout bounds the test.
+        while _ok(server.call("jobs.status", {"job_id": job_id}))["status"] in ("queued", "running"):
+            time.sleep(1)
+        result = _ok(server.call("jobs.result", {"job_id": job_id}))
+        server.close()
+    finally:
+        server.kill()
+    return result, lamp / ".benchhand" / "tmp" / f"job-{job_id}"
+
+
+def test_an_installed_candidate_sweeps_every_joint_of_lamp_fdm_on_the_real_kernels_one_result_per_side(
+    candidate: Candidate, tmp_path: Path
+) -> None:
+    """M3.12b (bhn-ni4ib.47): the lamp's parts are CadQuery models, built in the cadquery environment, and the sweep
+    goes to the build123d environment over their STEP files, which both kernels read through OCCT. From the installed
+    candidate, ``model.build`` of a saved copy of lamp-fdm builds its parts with kernel-cadquery, assembles them
+    and sends one ``joint_sweep`` to kernel-build123d: each side of the revolute j-003 gets its own result, and the
+    fixed j-007, j-008 and j-009 are not applicable. It builds two kernel environments and six parts: a ``wheel``
+    test, never a PR's fast tier."""
+    result, job = _built_lamp(candidate, tmp_path)
+
+    kept = result["result"]
+    assert (kept["status"], {row["state"] for row in kept["payload"]["parts"]}) == ("ok", {"built"}), kept
+    checks = json.loads((job / "checks.json").read_bytes())["checks"]
+    rows = [each for each in checks if each["check"] == "joint_sweep"]
+    assert sorted(each["subject"] for each in rows) == ["j-003/high", "j-003/low", "j-007", "j-008", "j-009"]
+    swept = {each["subject"]: each for each in rows}
+    travel = {"quantity": "travel", "unit": "deg", "value": 45}
+    assert {
+        subject: (each["status"], each.get("reason"), each.get("measured")) for subject, each in swept.items()
+    } == {
+        "j-003/low": ("pass", None, travel),
+        "j-003/high": ("pass", None, travel),
+        **{joint: ("not_applicable", "joint.fixed", None) for joint in ("j-007", "j-008", "j-009")},
+    }
+    for side in ("j-003/low", "j-003/high"):
+        assert swept[side]["report"]["left_out"] == []
+        assert swept[side]["report"]["samples"] >= 46, "fewer poses than one per degree of the 45 deg travel"
+    # The parts are CadQuery models, built by kernel-cadquery; the sweep ran where python-fcl is, in build123d's own.
+    records = sorted((job / "kernel" / "cadquery" / "parts").glob("*/build.json"))
+    assert [path.parent.name for path in records] == LAMP_PARTS
+    assert {json.loads(path.read_bytes())["kernel"]["name"] for path in records} == {"cadquery"}
+    assert [path.name for path in (job / "kernel").iterdir()] == ["cadquery"]
+    environments = {
+        env.name: {path.name for path in env.glob("lib/python*/site-packages/*.dist-info")}
+        for env in (_cache(tmp_path) / "envs").iterdir()
+        if env.is_dir()
+    }
+    assert sorted(
+        (
+            "cadquery-2.8.0.dist-info" in names,
+            "build123d-0.14.0.dist-info" in names,
+            "python_fcl-0.7.0.11.dist-info" in names,
+        )
+        for names in environments.values()
+    ) == [(False, True, True), (True, False, False)], environments
+
+
+def _cache(tmp_path: Path) -> Path:
+    """The benchhand cache folder of the user ``_built_lamp`` ran as."""
+    return tmp_path / "benchhand-cache"
 
 
 TOPOPT_MANIFEST = "benchhand_core/providers/builtin/topopt-scikit/benchhand-provider.toml"
