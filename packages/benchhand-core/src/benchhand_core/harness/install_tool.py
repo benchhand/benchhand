@@ -22,6 +22,8 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.harness.install_schema import (
+    Harness,
+    InstalledSkill,
     InstallInput,
     InstallResult,
     Registration,
@@ -30,6 +32,7 @@ from benchhand_contracts.models.harness.install_schema import (
 from pydantic import ValidationError
 
 from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.guide.bootstrap import render_skill
 from benchhand_core.harness.hosts import (
     HostPlaces,
     benchhand_executable,
@@ -37,8 +40,10 @@ from benchhand_core.harness.hosts import (
     desired_entry,
     entry_command,
     file_label,
+    skill_file,
 )
 from benchhand_core.harness.install import Merge, Refused, plan_install, publish, refusal
+from benchhand_core.harness.skill import SkillPlan, plan_skill
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.middleware.build import RunInputs
 
@@ -48,6 +53,12 @@ _TOOL = "harness.install"
 _NO_PROJECT = "harness.no_project"
 _NO_PROGRAM = "harness.executable_missing"
 _NO_FOLDER = "harness.no_config_folder"
+
+_NO_FOLDER_MESSAGE = (
+    "The host's configuration file has no folder to lie in: the home folder is unknown, or "
+    "CLAUDE_CONFIG_DIR isn't an absolute path."
+)
+_NO_FOLDER_FIX = "Set HOME, or CLAUDE_CONFIG_DIR to an absolute path, then run benchhand install again."
 
 Executable = Callable[[], Path | None]
 """How the body finds the installed program: ``benchhand_executable``, or a test's stand-in."""
@@ -93,16 +104,29 @@ def _install(
         raise refusal(
             _NO_FOLDER,
             arguments.harness.value,
-            "The host's configuration file has no folder to lie in: the home folder is unknown, or "
-            "CLAUDE_CONFIG_DIR isn't an absolute path.",
-            "Set HOME, or CLAUDE_CONFIG_DIR to an absolute path, then run benchhand install again.",
+            _NO_FOLDER_MESSAGE,
+            _NO_FOLDER_FIX,
         )
     label = file_label(file, inputs.home)
     plan = plan_install(file, label, desired_entry(program, project))
-    result = _result(arguments, label, plan.merge)
+    skill = _skill_plan(arguments, places)
+    result = _result(arguments, label, plan.merge, skill)
     if not arguments.dry_run:
         publish(plan)
+        if skill is not None:
+            publish(skill)
     return result
+
+
+def _skill_plan(arguments: InstallInput, places: HostPlaces) -> SkillPlan | None:
+    """The bootstrap skill's plan for a Claude Code install, or None for a host that gets no skill. Planned before
+    anything is written, so a skill file that can't be used refuses the whole install."""
+    if arguments.harness is not Harness.claude_code:
+        return None
+    file = skill_file(arguments.harness, arguments.scope, places)
+    if file is None:
+        raise refusal(_NO_FOLDER, "SKILL.md", _NO_FOLDER_MESSAGE, _NO_FOLDER_FIX)
+    return plan_skill(file, file_label(file, places.home), render_skill())
 
 
 def _registration(entry: object) -> Registration | None:
@@ -117,7 +141,7 @@ def _registration(entry: object) -> Registration | None:
         return None
 
 
-def _result(arguments: InstallInput, label: str, merge: Merge) -> InstallResult:
+def _result(arguments: InstallInput, label: str, merge: Merge, skill: SkillPlan | None) -> InstallResult:
     after = merge.document["mcpServers"]["benchhand"]
     registration = _registration(after)
     assert registration is not None  # the merge sets a command and its arguments
@@ -130,6 +154,7 @@ def _result(arguments: InstallInput, label: str, merge: Merge) -> InstallResult:
         registration=registration,
         previous=previous,
         removed_keys=list(merge.removed) or None,
+        skill=None if skill is None else InstalledSkill(file=skill.label, change=skill.change),
     )
 
 

@@ -23,6 +23,7 @@ direction: right
     "registration": "Registration" { constraint: "req" }
     "previous": "Registration"
     "removed_keys": "string[1..*]"
+    "skill": "InstalledSkill"
   }
   "harness_install__Registration": {
     class: owned
@@ -31,6 +32,14 @@ direction: right
     "command": "string" { constraint: "req" }
     "args": "string[]" { constraint: "req" }
   }
+  "harness_install__InstalledSkill": {
+    class: owned
+    label: "InstalledSkill  «type»"
+    shape: sql_table
+    "file": "string" { constraint: "req" }
+    "change": "Change = created|updated|unchanged" { constraint: "req" }
+  }
 }
 
 "aggregate__harness_install__InstallResult"."harness_install__InstallResult" -> "aggregate__harness_install__InstallResult"."harness_install__Registration": "registration [1]\nprevious [0..1]" { class: composition }
+"aggregate__harness_install__InstallResult"."harness_install__InstallResult"."skill" -> "aggregate__harness_install__InstallResult"."harness_install__InstalledSkill": "skill [0..1]" { class: composition }

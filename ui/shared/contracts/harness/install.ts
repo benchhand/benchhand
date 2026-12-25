@@ -50,6 +50,7 @@ export interface InstallResult {
    * @minItems 1
    */
   removed_keys?: [string, ...string[]];
+  skill?: InstalledSkill;
 }
 /**
  * The benchhand entry the file holds after the write, or would hold after it
@@ -64,6 +65,20 @@ export interface Registration {
 export interface Registration1 {
   command: string;
   args: string[];
+}
+/**
+ * The bootstrap skill written beside the registration. Absent for claude-desktop, which gets no skill
+ */
+export interface InstalledSkill {
+  file: string;
+  change: Change;
+}
+/**
+ * The bootstrap skill of a claude-code install (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone
+ */
+export interface InstalledSkill1 {
+  file: string;
+  change: Change;
 }
 /**
  * What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder

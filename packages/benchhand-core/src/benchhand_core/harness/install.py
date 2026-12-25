@@ -45,7 +45,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -67,7 +67,9 @@ __all__ = [
     "Refused",
     "install_entry",
     "plan_install",
+    "Writable",
     "publish",
+    "read_file",
     "read_document",
 ]
 
@@ -137,7 +139,7 @@ def _fix(label: str) -> str:
     return f"Fix {label} so it is one JSON object, or move it aside, then run benchhand install again."
 
 
-def _read(path: Path, label: str, *, links: bool) -> bytes | None:
+def read_file(path: Path, label: str, *, links: bool) -> bytes | None:
     """The bytes of ``path``, or None when it isn't there. Without ``links``, a link at ``path`` is refused and the
     file is opened with no link followed, from its folder's real path."""
     if not links:
@@ -172,7 +174,7 @@ def read_document(path: Path, label: str, *, links: bool = False) -> tuple[bytes
     """The bytes of ``path`` and the JSON object they hold, or ``(None, {})`` for a file that isn't there. A link,
     unless ``links``, a file that isn't regular text, is over ``MAX_BYTES``, isn't strict JSON this round trip
     keeps exactly (``parse_strict``) or isn't an object is refused, naming ``label``."""
-    data = _read(path, label, links=links)
+    data = read_file(path, label, links=links)
     if data is None:
         return None, {}
     try:
@@ -272,7 +274,21 @@ def install_entry(path: Path, label: str, entry: dict[str, object], *, dry_run: 
     return plan.merge
 
 
-def publish(plan: Plan) -> None:
+class Writable(Protocol):
+    """What ``publish`` writes: the file in its real folder, its label, the bytes planning read (None for no file)
+    and the bytes to write (None when nothing changes). ``Plan`` is one, and so is the bootstrap skill's plan."""
+
+    @property
+    def path(self) -> Path: ...
+    @property
+    def label(self) -> str: ...
+    @property
+    def snapshot(self) -> bytes | None: ...
+    @property
+    def data(self) -> bytes | None: ...
+
+
+def publish(plan: Writable) -> None:
     """Write ``plan``'s bytes over the file that held its snapshot (an absent file when None), if it still holds
     them immediately before the rename. A failure before publication is a refusal; a failed folder sync after the
     rename passes, since the new file is in place. A plan with nothing to write writes nothing."""
@@ -295,13 +311,13 @@ def publish(plan: Plan) -> None:
         ) from error
 
 
-def _still(plan: Plan) -> Callable[[], None]:
+def _still(plan: Writable) -> Callable[[], None]:
     """The check ``write_atomic`` runs immediately before its rename: the file, read with no link followed, still
     holds the snapshot; else ``harness.config_changed``."""
 
     def unchanged() -> None:
         try:
-            now = _read(plan.path, plan.label, links=False)
+            now = read_file(plan.path, plan.label, links=False)
         except Refused as error:
             raise _changed(plan.label) from error
         if now != plan.snapshot:
