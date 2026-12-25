@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The built benchhand-core wheel runs a job, loads a shipped rule-scope profile, loads both shipped flow profiles and
-loads the shipped service-class table and the shipped FreeCAD version list, when installed outside this checkout."""
+loads the shipped service-class table, the shipped FreeCAD version list and the server instructions, when installed
+outside this checkout."""
 
 from __future__ import annotations
 
@@ -144,6 +145,18 @@ assert listed.findings == (), listed.findings
 assert listed.find("1.1.4") is not None
 """
 
+# Runs in the fresh venv: the packaged guide/bootstrap/instructions.md is there and holds the FR-029 message (spec 008).
+INSTRUCTIONS_SCRIPT = """
+import sys
+from importlib.resources import files
+
+import benchhand_core
+
+assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
+text = (files("benchhand_core") / "guide" / "bootstrap" / "instructions.md").read_text(encoding="utf-8")
+assert text.startswith("This project uses benchhand. Call `flow.guide` before starting"), text
+"""
+
 
 @pytest.fixture(scope="module")
 def installed_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -218,3 +231,12 @@ def test_the_installed_wheel_loads_the_shipped_freecad_version_list_without_a_ch
     installed_python: Path, tmp_path: Path
 ) -> None:
     _run(tmp_path, installed_python, "-c", FREECAD_VERSIONS_SCRIPT, PACKAGES.parent)
+
+
+@pytest.mark.wheel
+@pytest.mark.xdist_group("core-wheel")
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_installed_wheel_ships_the_server_instructions_without_a_checkout(
+    installed_python: Path, tmp_path: Path
+) -> None:
+    _run(tmp_path, installed_python, "-c", INSTRUCTIONS_SCRIPT, PACKAGES.parent)
