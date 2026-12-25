@@ -18,7 +18,9 @@ and a developer's machine. Two cases mesh a revised box that the same gmsh write
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
+import math
 import os
 import subprocess
 from pathlib import Path
@@ -222,3 +224,41 @@ def test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_en
     for group in group_map["groups"]:
         x = ends[group["feature"]]
         assert set(group["nodes"]) == {tag for tag, point in mesh.nodes.items() if abs(point[0] - x) < 1e-9}
+
+
+KIRSCH = Path(__file__).resolve().parent / "fixtures" / "fea-kirsch"
+"""fea-kirsch's KRS-0001 as the kernel writes it: an 80 x 40 x 2 mm plate with a 10 mm hole through its centre at
+x = 40, y = 0. Its third convergence level is its bounding box's diagonal, 89.465 mm, over 20 and twice over 1.5."""
+KIRSCH_LEVEL_3_MM = 1.9881
+
+
+def test_the_kirsch_plate_s_curved_hole_meshes_to_straight_sided_elements_and_the_same_bytes_twice(
+    kit: Kit,
+) -> None:
+    """M3.18: a second-order mesh of a curved face is straight-sided, so each mid-side node of every element is the
+    midpoint of its edge, even at the hole, where gmsh's default puts the node on the cylinder. The hole's corner nodes
+    lie on it. Two runs of the same request give the same mesh bytes, and so the same digest in each map."""
+    fields = {
+        "step": str(KIRSCH / "part.step"),
+        "features": str(KIRSCH / "features.json"),
+        "sizeMm": KIRSCH_LEVEL_3_MM,
+        "order": 2,
+    }
+    (first, first_dir), (second, second_dir) = _calls(kit, [fields, fields])
+    assert first["output"] == second["output"]
+    digests = [
+        hashlib.sha256((folder / "beam.msh").read_bytes()).hexdigest() for folder in (first_dir, second_dir)
+    ]
+    assert digests[0] == digests[1]
+    mesh = parse((first_dir / "beam.msh").read_bytes())
+    on_hole = [tag for tag, (x, y, _) in mesh.nodes.items() if abs(math.hypot(x - 40.0, y) - 5.0) < 1e-6]
+    assert len(on_hole) > 40
+    for block in mesh.of_dim(3):
+        for _, *tags in block.rows:
+            corners = [mesh.nodes[tag] for tag in tags[:4]]
+            midpoints = [
+                [(a + b) / 2 for a, b in zip(corners[i], corners[j], strict=True)]
+                for i, j in itertools.combinations(range(4), 2)
+            ]
+            offsets = [min(math.dist(mesh.nodes[tag], each) for each in midpoints) for tag in tags[4:]]
+            assert (len(set(tags[4:])), max(offsets) < 1e-9) == (6, True), (tags, offsets)

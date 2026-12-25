@@ -102,8 +102,20 @@ ANALYSIS = [
         "test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_its_stiffness",
     ),
     ("test_build_fea_ccx", "test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed"),
+    *(
+        ("test_release_providers", name)
+        for name in (
+            "test_an_installed_candidate_records_fea_strength_and_stiffness_of_lamp_fdm_fea_converged_with_measured_or_unknown_not_converged",
+            "test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers",
+        )
+    ),
+    (
+        "test_build_fea_ccx",
+        "test_the_kirsch_plate_converges_to_the_peak_at_its_hole_s_edge_on_straight_sided_elements",
+    ),
 ]
-"""The build job's static analysis with the bundle's gmsh and ccx, from its own report."""
+"""The static analysis with the bundle's gmsh and ccx, from the reports of the build job's own cases, the Kirsch
+plate's among them, and of the lamp's build through an installed candidate (M3.18)."""
 MESH_MODULE = "test_mesh_gmsh"
 SOLVE_MODULE = "test_solve_ccx"
 WITNESS_CASE = "test_a_load_witness_off_the_step_or_on_an_edge_is_fea_feature_unknown_with_no_output"
@@ -128,6 +140,10 @@ MESH = [
         "test_a_load_witness_left_from_an_earlier_step_on_a_face_with_another_normal_is_fea_feature_unknown",
     ),
     (MESH_MODULE, "test_the_revised_box_with_both_witnesses_on_its_ends_resolves_each_to_its_end_face"),
+    (
+        MESH_MODULE,
+        "test_the_kirsch_plate_s_curved_hole_meshes_to_straight_sided_elements_and_the_same_bytes_twice",
+    ),
     (
         SOLVE_MODULE,
         "test_at_the_finest_level_the_fea_beam_s_tip_deflection_lies_within_3_percent_of_euler_bernoulli_s_2_mm",

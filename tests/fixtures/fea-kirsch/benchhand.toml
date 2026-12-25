@@ -1,0 +1,6 @@
+[project]
+title = "FEA Kirsch plate"
+units = "mm"
+
+[build]
+kernel = "cadquery"
