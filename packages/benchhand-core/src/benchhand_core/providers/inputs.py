@@ -34,7 +34,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from benchhand_core.middleware.containment import NamedRoot, moved, named_path
+from benchhand_core.middleware.containment import (
+    InputOutsideRoots,
+    NamedRoot,
+    check_contained,
+    moved,
+    named_path,
+)
 from benchhand_core.providers.diagnostics import (
     PROVIDER_ENVIRONMENT_FAILED,
     ProviderFailure,
@@ -43,7 +49,7 @@ from benchhand_core.providers.diagnostics import (
 
 if TYPE_CHECKING:
     from benchhand_core.config.load import ConfigRead
-    from benchhand_core.middleware.step import InputHandle, ToolReport
+    from benchhand_core.middleware.step import CallContext, InputHandle, ToolReport
     from benchhand_core.providers.discovery import DiscoveredProvider, ManifestRead
 
 INPUTS_UNOPENED = "inputs-unopened"
@@ -51,6 +57,9 @@ INPUTS_UNOPENED = "inputs-unopened"
 interface: ``infra.provider.inputs_unopened``."""
 MAX_INPUT_BYTES = 4 * 1024 * 1024
 """The most of one reported file the host reads: the text-read cap of the record formats."""
+RESTART_FIX = "Restart benchhand so it discovers the providers again, then run the call again."
+"""The fix of a settings or manifest file gone or moved since discovery: the session keeps discovery's snapshot, so
+only a restart picks up the change (ADR-0026)."""
 _CHUNK = 64 * 1024
 
 InputKind = Literal["settings", "manifest", "lock"]
@@ -217,9 +226,12 @@ def _narrowest(files: Iterable[InputFile], real: Path) -> Path | None:
 
 
 def _cannot_read(file: InputFile, error: OSError) -> ProviderFailure:
+    reason = os.strerror(error.errno or 0) or "error"
+    detail = {"fix": RESTART_FIX} if isinstance(error, FileNotFoundError) else None
     return host_failure(
         PROVIDER_ENVIRONMENT_FAILED,
-        f"{file.subject} can't be read ({os.strerror(error.errno or 0) or 'error'}), so nothing is built",
+        f"{file.subject} can't be read ({reason}), so nothing is built",
+        detail=detail,
     )
 
 
@@ -236,11 +248,43 @@ def _open_lock(report: ToolReport, file: InputFile, within: Path | None) -> byte
 
 
 def _report_discovered(report: ToolReport, file: InputFile) -> None:
-    """Report a settings or manifest file with the digest discovery validated; its bytes aren't read again."""
+    """Report a settings or manifest file with the digest discovery validated; its bytes aren't read again. The
+    unread open is of the file discovery resolved and read (``file.real``), so a file of the same relative path in
+    another folder of its root is never reported with this file's digest."""
     try:
-        report.pre_read_input(file.root, file.path, sha256=file.sha256)
+        report.pre_read_input(file.root, file.path, sha256=file.sha256, expected=file.real)
     except OSError as error:
         raise _cannot_read(file, error) from None
+
+
+def _outside_every_root(file: InputFile) -> bool:
+    """Whether ``file`` lay under no root when discovery placed it (``InputRoots.place``): the opener refuses it on
+    every call, and the report keeps that refusal, so it is no sign of a change since discovery."""
+    return file.root is None and os.path.isabs(file.path)
+
+
+def check_discovered_present(files: Iterable[InputFile], context: CallContext) -> ProviderFailure | None:
+    """Why the settings and manifest files among ``files`` are no longer where discovery read them, or None: the
+    unread open a call's report makes of each (``_report_discovered``), for a caller that judges the session's
+    providers without reporting these files, such as the doctor. A file that is gone, can't be opened or resolves
+    elsewhere now, such as to the same relative path in another folder of its root, is
+    ``infra.provider.environment_failed`` with a restart as its fix. No byte is read and nothing is compared with
+    discovery's read, so an edit in place still takes effect only after a restart (ADR-0026). A lock is left to
+    its build."""
+    for file in files:
+        if file.kind == "lock" or _outside_every_root(file):
+            continue
+        try:
+            check_contained(file.root, file.path, context, expected=file.real)
+        except InputOutsideRoots:
+            return host_failure(
+                PROVIDER_ENVIRONMENT_FAILED,
+                f"{file.subject} no longer lies where discovery read it, so nothing is built",
+                detail={"fix": RESTART_FIX},
+            )
+        except OSError as error:
+            return _cannot_read(file, error)
+    return None
 
 
 def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:

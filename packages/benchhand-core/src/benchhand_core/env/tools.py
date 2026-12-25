@@ -19,9 +19,11 @@ folder, while the edge's ``package`` root is the ``benchhand`` folder, so the re
 check ``unknown``. STUB(bhn-mfw8): the stamp lists the list once the ``package`` root holds it. The provider checks
 read the manifests through the host's inspection, so the body reports each manifest the host read (``input_files``), under
 the root the host places it in (``provider`` for an installed one) with the digest of the bytes discovery
-validated: a change to a manifest changes the stamp. Once a settings or manifest file no longer holds the bytes
-discovery read, as the session's snapshot, is what the stamp names: an edited file takes effect after a server restart,
-so no later call reads it again to compare it. This opens no provider input for a lease and starts nothing.
+validated: a change to a manifest changes the stamp. Discovery's read is the session's snapshot, and that is what the
+stamp names: an edited file takes effect after a server restart, so no later call reads it again to compare it. The
+one live-path exception is the unread open a provider call makes too (``ProviderHost.check_inputs``): a settings or
+manifest file gone since discovery, or one that resolves elsewhere now, fails every provider check with a restart as
+its fix, and the call carries no stamp for it. This opens no provider input for a lease and starts nothing.
 
 The provider checks are those of the run's provider host, which the edge gives (``providers``), with the names of the
 CLI's core commands (``reserved``), which no provider is mounted under: a provider named like one shows
@@ -49,6 +51,8 @@ from benchhand_core.harness.check import HostsCheck
 from benchhand_core.harness.hosts import HostPlaces
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.middleware.build import RunInputs
+from benchhand_core.middleware.step import CallContext
+from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.inputs import InputFile
 from benchhand_core.record.rules import run_limits
 
@@ -65,6 +69,11 @@ class DoctorProviders(ProviderView, Protocol):
 
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """Each settings and manifest file the host read, with its root, path and the digest it validated."""
+        ...
+
+    def check_inputs(self, context: CallContext) -> ProviderFailure | None:
+        """The refusal a provider call would get now for a settings or manifest file gone or moved since discovery,
+        from an unread open in ``context``, else None."""
         ...
 
 
@@ -104,16 +113,17 @@ def _report_reads(call: CallState, root: Path, reads: dict[str, bytes]) -> None:
 
 
 def _report_manifests(call: CallState, host: DoctorProviders | None) -> None:
-    """Report each manifest ``host`` read, under its root with the digest discovery validated (FR-058). The
-    settings files are the run's own report (``report_config``). A refused one is kept as the report's refusal; one
-    gone since its read leaves the call unstampable."""
+    """Report each manifest ``host`` read, under its root with the digest discovery validated (FR-058), through an
+    unread open of the file discovery read (``expected``), so the same relative path in another folder of its root
+    never takes its digest. The settings files are the run's own report (``report_config``). A refused one is kept
+    as the report's refusal; one gone since its read leaves the call unstampable."""
     if host is None:
         return
     for file in host.input_files():
         if file.kind != "manifest":
             continue
         try:
-            call.report.pre_read_input(file.root, file.path, sha256=file.sha256)
+            call.report.pre_read_input(file.root, file.path, sha256=file.sha256, expected=file.real)
         except InputOutsideRoots:
             continue
         except FileNotFoundError:
@@ -121,12 +131,15 @@ def _report_manifests(call: CallState, host: DoctorProviders | None) -> None:
 
 
 def _providers(
-    host: ProviderView | None, reserved: Collection[str], places: Places
+    host: DoctorProviders | None, reserved: Collection[str], places: Places, context: CallContext
 ) -> tuple[tuple[CheckSource, ...], tuple[str, ...]]:
-    """The provider sources of ``host`` and the provider names it reports now, or none of either without a host."""
+    """The provider sources of ``host`` and the provider names it reports now, or none of either without a host.
+    The host's live-path check runs first, in the call's ``context``, so a settings or manifest file gone or moved
+    since discovery fails every provider check before the report is folded."""
     if host is None:
         return (), ()
-    return provider_checks(host, reserved, places), provider_names(host.inspect())
+    refusal = host.check_inputs(context)
+    return provider_checks(host, reserved, places, refusal), provider_names(host.inspect())
 
 
 def env_doctor_body(
@@ -140,7 +153,7 @@ def env_doctor_body(
         inputs.report_config(call)
         reads: dict[str, bytes] = {}
         places = Places(call.context.project_root, inputs.home)
-        provider_sources, names = _providers(providers, reserved, places)
+        provider_sources, names = _providers(providers, reserved, places, call.context)
         freecad = FreeCADCheck(
             replace(Host.current(), environ=dict(inputs.environ)),
             allow_unsupported=arguments.allow_unsupported,

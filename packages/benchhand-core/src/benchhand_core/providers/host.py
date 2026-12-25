@@ -14,6 +14,9 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
   session; the lease that starts its process, the first or one after a failed start or an idle shutdown, starts it
   from its own opened bytes. It never raises: a lease on a name that isn't runnable, on a kind the host can't
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
+- ``check_inputs(context)`` is the live-path check of a caller with no step interface to report through, the
+  doctor: the unread open a call makes of each settings and manifest file, so one gone or moved since discovery
+  fails with a restart as its fix. It compares no bytes.
 - ``preflight(name)`` is the preflight accessor (FR-030): the environment key of a runnable provider and the
   distributions it resolves, from its manifest and lock, before the environment is built or the provider starts.
 - ``lease(name).call(method, params, reply_headroom=..., budget_cap=...)`` is the dispatch seam (FR-019): as the
@@ -53,6 +56,8 @@ read, valid or not, each under its named root with the sha256 of the bytes read,
 lock of each, which a start may read. ``open_inputs(report, ...)`` reports them through spec 011's step interface,
 once: a settings or manifest file with the sha256 discovery read, which is the session's snapshot and is never read
 again, so an edited manifest or settings file takes effect after a restart (ADR-0026); a lock opened, for its bytes.
+The unread open of a settings or manifest file is of the path discovery resolved and read, so a file of the same
+relative path in another folder of its root never takes that file's digest.
 """
 
 from __future__ import annotations
@@ -116,6 +121,7 @@ from benchhand_core.providers.inputs import (
     InputFile,
     InputRoots,
     OpenedInputs,
+    check_discovered_present,
     check_opened,
     lock_file,
     manifest_file,
@@ -141,7 +147,7 @@ ADDON_FETCH_TIMEOUT_LIMIT = "freecad.addon_fetch_timeout_s"
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.provenance import RegisteredProvider
-    from benchhand_core.middleware.step import ToolReport
+    from benchhand_core.middleware.step import CallContext, ToolReport
 
 
 @dataclass(frozen=True)
@@ -361,6 +367,13 @@ class ProviderHost:
         which isn't opened, or over the cap, and for a file that can't be read; the opener's ``InputOutsideRoots``
         for a file outside every root."""
         return open_inputs(report, self._call_files(providers))
+
+    def check_inputs(self, context: CallContext) -> ProviderFailure | None:
+        """The live-path check of a caller that judges the providers without reporting their files, such as the
+        doctor: the unread open ``open_inputs`` makes of each settings and manifest file, in ``context``, so a file
+        gone or moved since discovery gives the refusal a lease's call would get, with a restart as its fix
+        (``check_discovered_present``). It reads and compares no byte, starts nothing and reloads nothing."""
+        return check_discovered_present(self._call_files(None), context)
 
     def preflight(self, name: str) -> Preflight:
         """The environment key and the pinned distributions of the runnable provider ``name``, from its manifest and

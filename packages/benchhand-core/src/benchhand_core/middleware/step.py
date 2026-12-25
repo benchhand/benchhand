@@ -376,6 +376,7 @@ class ToolReport:
         *,
         data: bytes | None = None,
         sha256: str | None = None,
+        expected: Path | None = None,
     ) -> None:
         """Report an input the edge read before the call, under ``root`` (None for the project) at the contained
         relative path ``path``, with either the bytes it read (``data``) or their ``sha256``. The stamp then
@@ -386,13 +387,15 @@ class ToolReport:
         One that isn't a regular file contained under ``root`` is refused: its finding is kept in ``refusals`` and
         ``InputOutsideRoots`` is raised. Neither registers anything. A ``sha256`` that breaks the contract's
         pattern raises ``ValueError`` with a fixed message before the file is opened and registers nothing;
-        giving both or neither of ``data`` and ``sha256`` raises ``TypeError``.
+        giving both or neither of ``data`` and ``sha256`` raises ``TypeError``. With ``expected``, the resolved
+        path the edge read, the open must reach that same file (``check_contained``): another folder of ``root``
+        that holds ``path`` now never lends it the digest.
 
         This checks where the file lies, never its bytes: the trusted edge that calls it vouches that ``data`` or
         ``sha256`` is what its own earlier read of that file gave."""
         digest = _given_digest(data, sha256)
         try:
-            check_contained(root, str(path), self.context)
+            check_contained(root, str(path), self.context, expected=expected)
         except InputOutsideRoots as refused:
             self.refusals.append(refused.finding.model_copy(deep=True))
             raise

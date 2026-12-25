@@ -52,6 +52,7 @@ from benchhand_contracts.models.provider.warm_state_schema import WarmState, War
 from benchhand_core.env.checks import CheckSource, provider_id_segments
 from benchhand_core.env.probe import Probe
 from benchhand_core.env.setup import SetupContext, StepDone, StepFailed, StepOutcome
+from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import NAME_COLLISION, Discovery, Source, select_fix
 from benchhand_core.providers.environments.builder import BUILD_TIMEOUT_SECONDS
 from benchhand_core.providers.environments.store import environments_folder
@@ -108,6 +109,11 @@ _LOCATION_CODES = {
     "infra.provider.outside_root",
     "settings.provider_not_selectable",
 }
+_GONE_REASON = (
+    "A settings or manifest file the host discovered the providers from is gone or lies elsewhere now, "
+    "so this session refuses their calls."
+)
+_GONE_FIX = "Restart benchhand to pick up the changed settings or manifests, then run benchhand doctor again."
 _RESTART_FIX = (
     "Restart benchhand to pick up the changed settings or manifests, then run benchhand setup again."
 )
@@ -162,12 +168,18 @@ def provider_names(inspection: Inspection) -> tuple[str, ...]:
 
 
 def provider_checks(
-    host: ProviderView, reserved: Collection[str], places: Places | None = None
+    host: ProviderView,
+    reserved: Collection[str],
+    places: Places | None = None,
+    refusal: ProviderFailure | None = None,
 ) -> tuple[CheckSource, ...]:
     """The provider sources for the providers ``host`` reports now: the locations check, then each name's
     manifest check, then each name's environment check. ``reserved`` are the names of the CLI's core commands, which
     no provider is mounted under (FR-053), and ``places`` the folders a location is shown under (FR-065). Names that
-    break the check id rule give none: the doctor service reports them on its own (``provider.names``)."""
+    break the check id rule give none: the doctor service reports them on its own (``provider.names``).
+    ``refusal`` is the host's live-path check of this call (``ProviderHost.check_inputs``): when a settings or
+    manifest file is gone or moved since discovery, every one of these checks fails with a restart as its fix,
+    since a provider call of the session would be refused."""
     places = places or Places()
     names = provider_names(host.inspect())
     try:
@@ -175,10 +187,15 @@ def provider_checks(
     except ValueError:
         return ()
     return (
-        ProviderLocationsCheck(host, places),
-        *(ProviderManifestCheck(name, segments[name], host, reserved, places) for name in names),
-        *(ProviderEnvironmentCheck(name, segments[name], host) for name in names),
+        ProviderLocationsCheck(host, places, refusal),
+        *(ProviderManifestCheck(name, segments[name], host, reserved, places, refusal) for name in names),
+        *(ProviderEnvironmentCheck(name, segments[name], host, refusal) for name in names),
     )
+
+
+def _gone_fields(failure: ProviderFailure) -> dict[str, object]:
+    """The fields of a check the live-path check refused: fixed text and the refusal's code, never its message."""
+    return {"reason": _GONE_REASON, "fix": _GONE_FIX, "facts": [DoctorFact(name="code", value=failure.code)]}
 
 
 def _by_severity(findings: Sequence[Finding]) -> list[Finding]:
@@ -232,13 +249,18 @@ class _Provider:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, name: str, segment: str, host: ProviderView) -> None:
+    def __init__(self, name: str, segment: str, host: ProviderView, refusal: ProviderFailure | None) -> None:
         self._name = name
         self._host = host
         self._segment = segment
+        self._refusal = refusal
 
     def _entries(self) -> list[ProviderInspection]:
         return [each for each in self._host.inspect().providers if each.name == self._name]
+
+    def _gone(self) -> DoctorCheck | None:
+        """The failed check when the host's live-path check refused this call, else None."""
+        return None if self._refusal is None else self._check(CheckStatus.fail, **_gone_fields(self._refusal))
 
     def _check(self, status: CheckStatus, **fields: object) -> DoctorCheck:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
@@ -262,14 +284,17 @@ class ProviderManifestCheck(_Provider):
         host: ProviderView,
         reserved: Collection[str],
         places: Places | None = None,
+        refusal: ProviderFailure | None = None,
     ) -> None:
-        super().__init__(name, segment, host)
+        super().__init__(name, segment, host, refusal)
         self._reserved = frozenset(reserved)
         self._places = places or Places()
         self.id = f"provider.manifest.{segment}"
         self.title = f"{name} manifest"
 
     def run(self) -> Sequence[DoctorCheck]:
+        if (gone := self._gone()) is not None:
+            return [gone]
         entries = self._entries()
         if not entries:
             return [self._unlisted()]
@@ -328,12 +353,18 @@ class ProviderLocationsCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, host: ProviderView, places: Places | None = None) -> None:
+    def __init__(
+        self, host: ProviderView, places: Places | None = None, refusal: ProviderFailure | None = None
+    ) -> None:
         self._host = host
         self._places = places or Places()
+        self._refusal = refusal
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
+        if self._refusal is not None:
+            fields = _gone_fields(self._refusal)
+            return [DoctorCheck.model_validate({**identity, "status": CheckStatus.fail, **fields})]
         inspection = self._host.inspect()
         findings = _by_severity([each for each in inspection.findings if each.code in _LOCATION_CODES])
         facts = [fact for finding in findings for fact in _finding_facts(finding, self._places)]
@@ -384,12 +415,16 @@ class ProviderEnvironmentCheck(_Provider):
     """``provider.environment.<name>``: one provider's environment state, read and never changed. A failure here
     names the provider's environment and a setup that rebuilds it, a different action from uv's (FR-036)."""
 
-    def __init__(self, name: str, segment: str, host: ProviderView) -> None:
-        super().__init__(name, segment, host)
+    def __init__(
+        self, name: str, segment: str, host: ProviderView, refusal: ProviderFailure | None = None
+    ) -> None:
+        super().__init__(name, segment, host, refusal)
         self.id = f"provider.environment.{segment}"
         self.title = f"{name} environment"
 
     def run(self) -> Sequence[DoctorCheck]:
+        if (gone := self._gone()) is not None:
+            return [gone]
         entries = self._entries()
         entry = next((each for each in entries if each.authorization == "runnable"), None)
         if entry is None:

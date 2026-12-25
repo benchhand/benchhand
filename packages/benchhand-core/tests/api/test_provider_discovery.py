@@ -2537,11 +2537,75 @@ def test_a_manifest_deleted_after_discovery_refuses_a_call_before_any_lease_even
         "infra.provider.environment_failed",
         "the manifest of delta can't be read (No such file or directory), so nothing is built",
     )
+    assert refused.value.fix is not None and refused.value.fix.startswith("Restart benchhand")
     assert {each.name for each in host.inspect().providers} >= {
         "alpha",
         "delta",
     }  # the snapshot still lists it
     host.close()
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_a_settings_file_removed_after_discovery_refuses_the_call_with_a_restart_fix(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Main's removed-settings case, kept under the snapshot rule: a ``benchhand.toml`` deleted after discovery
+    fails the call's unread open before any lease, and no provider is spawned."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    (tmp_path / "project" / "benchhand.toml").unlink()
+    spawned = spawns(monkeypatch)
+    report = report_of(tmp_path, site)
+    with pytest.raises(ProviderFailure) as refused:
+        host.open_inputs(report, ["alpha"])
+    lease = host.lease("alpha", report=report, inputs=None)
+    host.close()
+    assert (refused.value.code, refused.value.message) == (
+        "infra.provider.environment_failed",
+        "a benchhand.toml can't be read (No such file or directory), so nothing is built",
+    )
+    assert refused.value.fix is not None and refused.value.fix.startswith("Restart benchhand")
+    assert lease.failure is not None and lease.failure.code == "infra.provider.inputs_unopened"
+    assert spawned == []
+
+
+@pytest.mark.parametrize("how", ["moved", "replaced by a link"])
+@pytest.mark.usefixtures("nothing_builds")
+def test_a_manifest_moved_to_the_same_path_in_another_package_folder_never_lends_it_its_digest(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """FR-066: the unread open of a reported manifest is of the file discovery resolved and read. A built-in
+    manifest discovered in package folder A and then moved to the same relative path in package folder B, or
+    replaced by a link to such a copy, is refused with a typed failure: the stamp gets no entry for it and no
+    provider is spawned, rather than B's file taking A's digest (PR #1291 review r1, P0)."""
+    first, second = tmp_path / "builtin", tmp_path / "other-package"
+    manifest = write_manifest(first / "alpha", "alpha")
+    roots = InputRoots(
+        project=tmp_path / "project", user_config=tmp_path / "user", package=(first, second), provider=(site,)
+    )
+    host = host_of(tmp_path, site, selecting("alpha"), input_roots=roots)
+    assert [each.name for each in host.discover().providers] == ["alpha"]
+    elsewhere = second / "alpha" / "benchhand-provider.toml"
+    elsewhere.parent.mkdir(parents=True)
+    shutil.move(manifest, elsewhere)
+    if how == "replaced by a link":
+        manifest.symlink_to(elsewhere)
+    report = ToolReport(replace(context_of(tmp_path, site), package_roots=(first, second)))
+    spawned = spawns(monkeypatch)
+    opened: OpenedInputs | None = None
+    refusal: Exception | None = None
+    try:
+        opened = host.open_inputs(report, ["alpha"])
+    except (ProviderFailure, InputOutsideRoots) as refused:
+        refusal = refused
+    lease = host.lease("alpha", report=report, inputs=opened)
+    outcome = lease.call("solver/solve", {}).result(WAIT_SECONDS)
+    host.close()
+    report.freeze()
+    assert refusal is not None  # a typed refusal, before any lease
+    assert "alpha/benchhand-provider.toml" not in [path for _root, path, _sha in named(report.inputs)]
+    assert lease.failure is not None
+    assert outcome.coverage == "unknown"
+    assert spawned == []
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")

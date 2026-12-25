@@ -478,6 +478,45 @@ def test_a_second_doctor_call_after_a_manifest_changed_stamps_the_bytes_discover
         assert facts["version"] == "1.2.3"
 
 
+def test_a_second_doctor_call_after_a_manifest_was_deleted_fails_with_a_restart_fix_and_no_stamp(
+    tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-066's live-path exception: the session keeps discovery's snapshot, but a listed manifest deleted after
+    a first doctor call passed it is gone for a provider call too. The second call on the same edge reports the
+    required provider check as non-pass with a restart fix, gives no pass verdict and carries no stamp, rather than
+    credit the deleted file's digest (PR #1291 review r1, P0)."""
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
+    )
+    monkeypatch.chdir(_project(tmp_path / "project"))
+    _installed, listed = _manifests(tmp_path, user_config_dir, "1.2.3")
+    edge = make_edge(["doctor"])
+    assert edge.providers is not None
+    try:
+        first = edge.call("env.doctor", b"{}")
+        listed.unlink()
+        second = edge.call("env.doctor", b"{}")
+    finally:
+        edge.providers.close()
+
+    assert first.provenance is not None and first.payload is not None
+    assert "listed/benchhand-provider.toml" in [item.path for item in first.provenance.inputs]
+    assert _checks(first.payload)["provider.manifest.listed"]["status"] == "pass"
+    assert second.provenance is None
+    assert codes.PROVENANCE_NOT_STAMPED in [finding.code for finding in second.findings]
+    assert second.payload is not None
+    check = _checks(second.payload)["provider.manifest.listed"]
+    facts = {fact["name"]: fact["value"] for fact in check["facts"]}
+    assert (check["status"], check["required"], facts["code"]) == (
+        "fail",
+        True,
+        "infra.provider.environment_failed",
+    )
+    assert check["fix"].startswith("Restart benchhand")
+    assert second.payload["status"] != "pass"
+    assert second.verdict is not None and second.verdict.value != "pass"
+
+
 def test_a_collision_message_names_no_losing_absolute_pin(
     tmp_path: Path,
     machine: Path,

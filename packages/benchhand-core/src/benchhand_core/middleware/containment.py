@@ -240,16 +240,26 @@ def _as_regular(fd: int, given: str) -> BufferedReader:
     return _adopt(fd)
 
 
-def check_contained(root: NamedRoot | None, path: str, context: CallContext) -> None:
+def check_contained(
+    root: NamedRoot | None, path: str, context: CallContext, *, expected: Path | None = None
+) -> None:
     """Apply every check of ``open_contained`` to ``path`` under ``root`` (None for the project) without reading a
     byte of it, or raise ``InputOutsideRoots``. The file is opened and closed unread. ``path`` must be exactly the
     contained relative path the open names under ``root``: an absolute or non-normal path, or one that resolves
     into another root, is refused. A file missing inside the root raises the ``FileNotFoundError`` of the
-    open."""
+    open.
+
+    With ``expected``, the resolved path of the file the caller read before, the open is of that path and must
+    resolve to it, never to another folder of ``root`` that holds the same relative path: a file gone from
+    ``expected`` raises ``FileNotFoundError`` and one that resolves elsewhere now, such as through a link, is
+    refused."""
     named = root is not None
     _refuse_moved("" if named else path, context)
-    given = _under_named(root, path, context) if named else path
-    contained = open_contained(given, context)
+    if expected is not None:
+        contained = open_contained(expected, context, within=expected)
+    else:
+        given = _under_named(root, path, context) if named else path
+        contained = open_contained(given, context)
     contained.handle.close()
     if (contained.root, contained.path) != (root, path):
         raise _refusal("" if named else path, _NOT_CONTAINED)

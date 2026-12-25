@@ -15,7 +15,7 @@ from pathlib import Path
 
 from api.wheel_support import FakeUv, lock_for
 from benchhand_core.config import ConfigPaths, load_config
-from benchhand_core.providers import ProviderHost
+from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.discovery import DiscoveredProvider
 from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
@@ -84,10 +84,12 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
     select: tuple[str, ...] | None = None,
     raw: dict[str, str] | None = None,
     project_listing: tuple[str, ...] = (),
+    named_roots: bool = False,
 ) -> Session:
     """A session whose user lists one manifest for each of ``providers`` (name to environment text) and each of
     ``raw`` (folder name to the manifest's own text, which may be broken). ``select`` is ``providers.select``.
-    ``project_listing`` are locations only the project's file names. The warmer's request for a provider is its
+    ``project_listing`` are locations only the project's file names. With ``named_roots`` the host places the user's
+    files under ``user-config``, as the edge's host does, so a call's context can open them. The warmer's request for a provider is its
     ``uv`` lock over the offline wheel, or none for a provider that builds no environment; either way the session
     records that the warmer asked (``Session.requested``)."""
     user, project = tmp_path / "user", tmp_path / "project"
@@ -127,5 +129,6 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
         warmer=warmer,
         builtin_root=builtin,
         roots=[tmp_path / "site"],
+        input_roots=InputRoots(project=project, user_config=user) if named_roots else None,
     )
     return Session(host, warmer, cache, user, project, requested)

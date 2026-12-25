@@ -1720,6 +1720,70 @@ def test_doctor_environment_states_the_warmer_can_report(  # noqa: PLR0913 - the
     assert check.warm == WarmState(state=WarmUpValue(environment.warm_up), progress=environment.progress)
 
 
+# --- PR #1291 r1 P0: a settings or manifest file gone after discovery fails every provider check ------------------
+
+PROVIDER_CHECKS = (
+    "provider.manifests",
+    "provider.manifest.alpha",
+    "provider.manifest.beta",
+    "provider.environment.alpha",
+    "provider.environment.beta",
+)
+GONE_FIX = "Restart benchhand to pick up the changed settings or manifests, then run benchhand doctor again."
+
+
+def live_report(tmp_path: Path, live: Session) -> Any:
+    """``provider_report`` with the host's live-path check run first in a call's context, as the doctor body runs
+    it (``env_doctor_body``)."""
+    context = CallContext(
+        project_root=live.project,
+        session_id="session",
+        call_id="call",
+        benchhand_version="1",
+        surface=Surface.cli,
+        user_config_root=live.user,
+    )
+    refusal = live.host.check_inputs(context)
+    sources = phase3_sources(
+        environ=machine(tmp_path, UV_OK),
+        config=ConfigCheck([]),
+        project_root=None,
+        freecad=freecad_for(machine(tmp_path, UV_OK)),
+        providers=provider_checks(live.host, frozenset(), refusal=refusal),
+    )
+    return DoctorService(sources, benchhand_version="1").run()
+
+
+@pytest.mark.parametrize(
+    "gone", ["beta/benchhand-provider.toml", "benchhand.toml"], ids=["manifest", "settings"]
+)
+def test_doctor_a_file_deleted_after_discovery_fails_each_provider_check_with_a_restart_fix(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, gone: str
+) -> None:
+    live = session(
+        tmp_path,
+        wheels,
+        fake_uv,
+        {"alpha": SYSTEM, "beta": UV_ENVIRONMENT},
+        select=("alpha", "beta"),
+        named_roots=True,
+    )
+    before = by_id(live_report(tmp_path, live))
+    assert [before[name].status for name in PROVIDER_CHECKS[:3]] == [P, P, P]
+    (live.user / gone).unlink()
+    report = live_report(tmp_path, live)
+    live.host.close()
+
+    checks = by_id(report)
+    for name in PROVIDER_CHECKS:
+        check = checks[name]
+        assert (check.status, check.required, check.fix) == (F, True, GONE_FIX), name
+        assert facts_of(check) == {"code": "infra.provider.environment_failed"}, name
+        assert check.reason and "gone or lies elsewhere" in check.reason
+    assert report.status is DoctorStatus.fail
+    assert fake_uv.commands() == []
+
+
 def test_places_makes_every_absolute_path_in_a_message_safe(tmp_path: Path) -> None:
     """FR-065: the last line of defence of a message fact. Each absolute path in a message is shown as a location
     is: project-relative under the project, ``~/…`` under the home folder, else the file's name alone; a relative
