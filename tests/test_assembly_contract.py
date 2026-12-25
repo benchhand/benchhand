@@ -13,19 +13,18 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 
 ASSEMBLY_ID = "https://benchhand.dev/contracts/record/assembly.schema.json"
 UI_SHARED = Path(__file__).resolve().parents[1] / "ui/shared"
-ASSEMBLY_VALIDATOR = UI_SHARED / "contracts/record/assembly.validate.js"
+ASSEMBLY_VALIDATOR = VALIDATORS / "record/assembly.validate.js"
 ROLES = ["product", "context", "tooling", "kit"]
 CONTEXT_GROUPS = ["mounting", "existing", "neighbours", "reference"]
 
@@ -165,7 +164,7 @@ def test_an_unknown_torque_path_type_is_refused(path_type: str) -> None:
     assert _pointers(_joint_with_torque_path({"type": path_type})) == ["/joints/0/torque_path/type"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_assembly_validator_agrees_on_the_torque_path_types() -> None:
     instances = [_joint_with_torque_path({"type": path_type}) for path_type in ("weld", "braze", "solder")]
     instances.append(_joint_with_torque_path({"type": "welded"}))
@@ -196,7 +195,7 @@ def test_the_published_examples_show_an_existing_part_and_the_assembly_structure
     assert [violations(ASSEMBLY_ID, document) for document in assemblies] == [[] for _ in assemblies]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_assembly_validator_agrees_on_the_new_fields() -> None:
     instances = [
         _assembly(
@@ -447,7 +446,7 @@ def test_the_published_examples_show_each_new_step_kind() -> None:
     assert [entry["envelope_part"] for entry in access if "envelope_part" in entry] == ["LMP-0014"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_assembly_validator_agrees_on_the_step_kinds() -> None:
     instances = [
         _steps(_step("place", retained_by=["s2"], instructions=["hold the collar"])),

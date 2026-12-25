@@ -10,18 +10,16 @@ AnnotationSet's origin. That an edit id appears once in its set is validate()'s 
 from __future__ import annotations
 
 import json
-import shutil
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 
 ANNOTATIONS_ID = "https://benchhand.dev/contracts/record/annotations.schema.json"
 SET_ID = f"{ANNOTATIONS_ID}#/$defs/AnnotationSet"
-VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/annotations.validate.js"
+VALIDATOR = VALIDATORS / "record/annotations.validate.js"
 LABEL = {"PN": "LMP-0002", "name": "Lower link", "material": "Aluminum 6061-T6", "finish": "As machined"}
 STEP = {"number": 1, "step": "press_base_pin", "adds": ["LMP-0005"], "fasteners": []}
 
@@ -197,7 +195,7 @@ def test_the_published_examples_validate() -> None:
     assert {document["subject"] for document in sets} == {"arm_sub"}
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_annotations_validator_agrees_on_edit_identity() -> None:
     entry, key = ENTRIES["groups"]
     note = {"scope": "set", "text": "A note."}

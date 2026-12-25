@@ -8,27 +8,25 @@
 from __future__ import annotations
 
 import json
-import shutil
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow.flow_schema import Flow
 
 FLOW_ID = "https://benchhand.dev/contracts/flow/flow.schema.json"
 FIXTURES = Path(__file__).parent / "fixtures/flow/prototype-412b5d9"
-FLOW_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/flow/flow.validate.js"
+FLOW_VALIDATOR = VALIDATORS / "flow/flow.validate.js"
 COMMITMENT_GATES = {
     "brief": "brief",
     "approach": "layout_freeze",
     "freeze": "design_freeze",
     "issue": "release",
 }
-needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 
 
 def _hybrid() -> dict[str, Any]:
@@ -212,7 +210,7 @@ def test_a_legacy_human_gate_may_set_asks_user_on_either_gate_kind() -> None:
     assert violations(FLOW_ID, flow) == []
 
 
-@needs_node
+@needs_ajv
 def test_the_ajv_validator_accepts_the_hybrid_and_legacy_flows_and_refuses_each_broken_shape() -> None:
     accepted = [_hybrid(), _legacy(), *(_with(change) for change in ACCEPTED.values())]
     instances = [*accepted, *(_with(change) for change in REFUSED.values())]

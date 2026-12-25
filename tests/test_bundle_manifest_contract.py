@@ -11,13 +11,12 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.bundle_manifest_schema import (
     BundleKind,
@@ -27,7 +26,7 @@ from jsonschema import Draft202012Validator
 
 BUNDLE_MANIFEST_ID = "https://benchhand.dev/contracts/record/bundle-manifest.schema.json"
 REPO = Path(__file__).resolve().parents[1]
-BUNDLE_MANIFEST_VALIDATOR = REPO / "ui/shared/contracts/record/bundle-manifest.validate.js"
+BUNDLE_MANIFEST_VALIDATOR = VALIDATORS / "record/bundle-manifest.validate.js"
 # A version manifest the prototype wrote (hw/versions/v1/), kept as a fixture of its cad-recheck tests.
 PROTOTYPE_VERSION_MANIFEST = (
     REPO / "reference/skills/cad-recheck/tests/fixtures/verify-project/hw/versions/v1/manifest.json"
@@ -279,7 +278,7 @@ def test_a_version_manifest_lists_the_check_bundles_it_carries_by_kind_and_subje
     assert _pointers({**_version_example(), "carried": [twice, twice]}) == {"/carried"}
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
     instances = [
         _version_example(),

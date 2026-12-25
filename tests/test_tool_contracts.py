@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, cast, get_args
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import AJV_READY, IN_CI, VALIDATORS, ajv_verdicts
 from benchhand_contracts import AuditEntry, ContractRefusal, ProvenanceStamp, violations
 from benchhand_contracts.models.tool import audit_schema, provenance_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
@@ -29,11 +28,8 @@ PROVENANCE_ID = f"{BASE}/tool/provenance.schema.json"
 AUDIT_ID = f"{BASE}/tool/audit.schema.json"
 AUDIT_SETTINGS_ID = f"{AUDIT_ID}#/$defs/AuditSettings"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PROVENANCE_AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "tool" / "provenance.validate.js"
-AUDIT_AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "tool" / "audit.validate.js"
-AJV_READY = (
-    shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
-)
+PROVENANCE_AJV_VALIDATOR = VALIDATORS / "tool" / "provenance.validate.js"
+AUDIT_AJV_VALIDATOR = VALIDATORS / "tool" / "audit.validate.js"
 
 
 def _schema(path: str) -> dict[str, Any]:
@@ -340,7 +336,7 @@ def _ajv_accepts(instances: list[dict[str, Any]]) -> list[bool]:
 
 
 def _ajv_results(validator: Path, instances: list[dict[str, Any]]) -> list[bool]:
-    if not AJV_READY:
+    if not (AJV_READY or IN_CI):
         pytest.skip("needs node and `pnpm install` in ui/")
     return ajv_verdicts(validator, instances)
 

@@ -10,20 +10,16 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.recheck_stamp_schema import RecheckStamp
 
 RECHECK_STAMP_ID = "https://benchhand.dev/contracts/record/recheck-stamp.schema.json"
-RECHECK_STAMP_VALIDATOR = (
-    Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/recheck-stamp.validate.js"
-)
+RECHECK_STAMP_VALIDATOR = VALIDATORS / "record/recheck-stamp.validate.js"
 PART = "design/parts/TST-0001/part.yaml"
 PART_POINTER = "/manifest/design~1parts~1TST-0001~1part.yaml"
 SHA256_BLOB = "4d3f8e0c" * 8
@@ -83,7 +79,7 @@ def test_a_manifest_path_outside_the_record_is_refused() -> None:
     assert _pointers(stamp) == {"/manifest/..~1design~1part.yaml"}
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     instances = [_stamp(), {**_stamp(), "record_sha256": "e" * 64}, {**_stamp(), "date": "2026-12-10"}]
     assert ajv_verdicts(RECHECK_STAMP_VALIDATOR, instances) == [True, False, False]

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
-from ajv_support import ajv_calls, run_ajv
+from ajv_support import VALIDATORS, ajv_calls, needs_ajv, run_ajv
 from benchhand_contracts import ContractViolation, validate, validation, violations
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_contracts.validation import ContractValidator
@@ -40,14 +40,13 @@ from contracts_gen.sources import (
     OUTPUT_DIRS,
     REPO_ROOT,
     SCHEMAS_OUT,
-    TYPESCRIPT_OUT,
     Contract,
     ContractSourceError,
     load_contracts,
     markdown_prose,
     write_class_named,
 )
-from contracts_gen.typescript import write_typescript
+from contracts_gen.typescript import write_typescript, write_validators
 from contracts_gen.versions import render_history_page, render_versions_index
 from datamodel_code_generator import _paths as datamodel_paths
 from pydantic import RootModel
@@ -571,6 +570,7 @@ def test_a_generated_root_class_takes_the_typespec_name_and_the_schema_keeps_its
     write_class_named(widget, emitted.root_names, named)
     write_python(widget, named, tmp_path / "models")
     write_typescript(widget, schemas, tmp_path / "ts", named)
+    write_validators(widget, schemas, tmp_path / "validators")
 
     python = (tmp_path / "models" / "generator_test" / "widget_schema.py").read_text()
     types = (tmp_path / "ts" / SYNTHETIC_DIR / "widget.ts").read_text()
@@ -581,7 +581,7 @@ def test_a_generated_root_class_takes_the_typespec_name_and_the_schema_keeps_its
     # The validator is compiled from the published schema, so it keeps the published title.
     assert (
         '"title":"benchhand gadget, provisional"'
-        in (tmp_path / "ts" / SYNTHETIC_DIR / "widget.validate.js").read_text()
+        in (tmp_path / "validators" / SYNTHETIC_DIR / "widget.validate.js").read_text()
     )
 
 
@@ -916,11 +916,12 @@ def test_typescript_exports_a_type_and_a_validator_per_def(schemas_dir: Path, tm
 @needs_node
 def test_adding_a_schema_leaves_the_other_validators_unchanged(schemas_dir: Path, tmp_path: Path) -> None:
     """Each validator is compiled on its own, so a new contract doesn't renumber the others' functions and
-    two contract changes don't conflict on every generated file."""
+    two contract changes don't conflict on every generated file. Nor does sharing the work between node
+    processes change a validator."""
     published = REPO_ROOT / SCHEMAS_OUT
     before, after = tmp_path / "before", tmp_path / "after"
-    write_typescript(load_contracts(published), published, before)
-    write_typescript(load_contracts(schemas_dir), schemas_dir, after)
+    write_validators(load_contracts(published), published, before, parts=2)
+    write_validators(load_contracts(schemas_dir), schemas_dir, after)
     validators = sorted(before.rglob("*.validate.js"))
     assert validators
     changed = [
@@ -932,7 +933,7 @@ def test_adding_a_schema_leaves_the_other_validators_unchanged(schemas_dir: Path
     assert (after / SYNTHETIC_DIR / "widget.validate.js").is_file()
 
 
-@needs_node
+@needs_ajv
 def test_ajv_validators_accept_examples_and_reject_fixtures() -> None:
     """The generated ESM validators load in Node and agree with the Python fixtures."""
     examples_root = REPO_ROOT / EXAMPLES_OUT
@@ -954,7 +955,7 @@ console.log(JSON.stringify(results));
     assert fixtures
     for fixture in fixtures:
         stem = fixture.relative_to(examples_root).as_posix().removesuffix(".examples.json")
-        module = REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js"
+        module = VALIDATORS / f"{stem}.validate.js"
         for result in run_ajv(script, {"module": module.as_uri(), "fixture": str(fixture)}):
             assert all(result["valid"]), result
             assert not any(result["invalid"]), result
@@ -1083,11 +1084,11 @@ def _python_accepts(stem: str, name: str, instance: Any) -> bool:
     return True
 
 
-@needs_node
+@needs_ajv
 def test_python_and_ajv_validators_agree_on_edge_cases() -> None:
     # The cases hold NaN and Infinity, which the helper carries across.
     calls = [
-        (REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js", f"validate{name}", instance)
+        (VALIDATORS / f"{stem}.validate.js", f"validate{name}", instance)
         for stem, name, instance, _ in EDGE_CASES
     ]
     expected = [valid for *_, valid in EDGE_CASES]
@@ -1112,12 +1113,12 @@ LONE_SURROGATE_CASES: list[tuple[str, str, Any, str]] = [
 ]
 
 
-@needs_node
+@needs_ajv
 def test_both_validators_refuse_a_lone_surrogate_at_the_same_place() -> None:
     cases = []
     for stem, fragment, instance, _ in LONE_SURROGATE_CASES:
         name = "validate" + fragment.removeprefix("#/$defs/")
-        cases.append([(REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js").as_uri(), name, instance])
+        cases.append([(VALIDATORS / f"{stem}.validate.js").as_uri(), name, instance])
     script = """
 const results = [];
 for (const [module, name, value] of cases) {
@@ -1172,7 +1173,7 @@ def test_the_python_scan_walks_a_deep_array_without_recursing() -> None:
     assert nan.pointer == "/0" * DEEP
 
 
-@needs_node
+@needs_ajv
 def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path() -> None:
     script = """
 const { validate } = await import(cases.common);
@@ -1196,8 +1197,8 @@ out.textCleared = [validateJobText('ok', cxt('/job/error')), validateJobText.err
 console.log(JSON.stringify(out));
 """
     cases = {
-        "common": (REPO_ROOT / TYPESCRIPT_OUT / "record/common.validate.js").as_uri(),
-        "job": (REPO_ROOT / TYPESCRIPT_OUT / "jobs/job.validate.js").as_uri(),
+        "common": (VALIDATORS / "record/common.validate.js").as_uri(),
+        "job": (VALIDATORS / "jobs/job.validate.js").as_uri(),
         "handle": _JOB_HANDLE,
         "depth": DEEP,
     }
@@ -1391,7 +1392,7 @@ def test_the_drift_check_names_a_stale_index_before_it_compiles(
         tmp_path / "tree" / "contracts",
         {"main.tsp": ROOT_INDEX, "store/slot.tsp": "", "store/main.tsp": "", "old/main.tsp": ""},
     )
-    monkeypatch.setattr("contracts_gen.generate._generate_into", lambda *_args: None)
+    monkeypatch.setattr("contracts_gen.generate._generate_into", lambda *_args, **_kwargs: None)
     assert drift(tmp_path / "tree", contracts) == [
         "extra    contracts/old/main.tsp",
         "changed  contracts/main.tsp",

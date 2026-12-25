@@ -16,22 +16,17 @@ characters, line separators), and the verdicts are compared with node's own ``Re
 from __future__ import annotations
 
 import json
-import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_calls, run_ajv
+from ajv_support import VALIDATORS, ajv_calls, needs_ajv, run_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.validation import ContractValidator
-from contracts_gen.sources import EXAMPLES_OUT, REPO_ROOT, SCHEMAS_OUT, TYPESCRIPT_OUT
+from contracts_gen.sources import EXAMPLES_OUT, REPO_ROOT, SCHEMAS_OUT
 from referencing import Registry
 
-needs_ajv = pytest.mark.skipif(
-    shutil.which("node") is None or not (REPO_ROOT / "ui/shared/node_modules/ajv").is_dir(),
-    reason="needs node and `pnpm install` in ui/",
-)
 CONTRACTS = "https://benchhand.dev/contracts/"
 REPLACEMENTS: list[Any] = [None, True, 0, -1, 1.5, "", "x", "Bad Name!", "a\n", [], {}, ["x", "x"], "é"]
 SMOKE_CONTRACTS = ["common/check", "common/url", "jobs/tools"]
@@ -91,7 +86,7 @@ def _corpus(stem: str) -> list[tuple[Path, str, str, Any]]:
     """``(validator module, schema id, export name, instance)`` for each fixture and mutation of one contract."""
     corpus = []
     fixture = REPO_ROOT / EXAMPLES_OUT / f"{stem}.examples.json"
-    module = REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js"
+    module = VALIDATORS / f"{stem}.validate.js"
     for case in json.loads(fixture.read_text())["cases"]:
         schema_id = case["schema_id"]
         export = "validate" + schema_id.partition("#/$defs/")[2]
@@ -113,7 +108,7 @@ def _first_fixtures(stems: list[str] | None = None) -> list[tuple[Path, str, str
     )
     for fixture in fixtures:
         stem = fixture.relative_to(root).as_posix().removesuffix(".examples.json")
-        module = REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js"
+        module = VALIDATORS / f"{stem}.validate.js"
         for case in json.loads(fixture.read_text())["cases"]:
             schema_id = case["schema_id"]
             export = "validate" + schema_id.partition("#/$defs/")[2]
@@ -257,7 +252,7 @@ def test_a_format_is_an_annotation_in_python_and_in_ajv() -> None:
     """The one format the contracts use is ``date-time``, on ``jobs/job``'s ``Timestamp``, which the pattern
     constrains but a calendar doesn't: February 30th passes both."""
     schema_id = f"{CONTRACTS}jobs/job.schema.json#/$defs/Timestamp"
-    module = REPO_ROOT / TYPESCRIPT_OUT / "jobs/job.validate.js"
+    module = VALIDATORS / "jobs/job.validate.js"
     instances = ["2026-02-30T00:00:00Z", "2026-02-28T23:59:60+01:00", "2026-02-28 00:00:00Z"]
     ajv_says = ajv_calls([(module, "validateTimestamp", instance) for instance in instances])
     python_says = [violations(schema_id, instance) == [] for instance in instances]

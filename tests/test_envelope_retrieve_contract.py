@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import AJV_READY, IN_CI, ajv_verdicts
+from ajv_support import VALIDATORS as AJV_VALIDATORS
 from benchhand_contracts import ContractRefusal, SchemaCheckedModel, violations
 from benchhand_contracts.models.envelope.retrieve_schema import (
     RetrievedPart,
@@ -31,10 +31,7 @@ PART_ID = f"{REQUEST_ID}#/$defs/RetrievedPart"
 STAMP_ID = f"{BASE}/tool/provenance.schema.json"
 HANDLE = "5d41402abc4b2a76b9719d911017c592"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "envelope" / "retrieve.validate.js"
-AJV_READY = (
-    shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
-)
+AJV_VALIDATOR = AJV_VALIDATORS / "envelope" / "retrieve.validate.js"
 
 
 def _schema() -> dict[str, Any]:
@@ -258,7 +255,7 @@ def _pydantic_accepts(schema_id: str, documents: list[Any]) -> list[bool]:
 
 
 def _ajv_accepts(schema_id: str, documents: list[Any]) -> list[bool]:
-    if not AJV_READY:
+    if not (AJV_READY or IN_CI):
         pytest.skip("needs node and `pnpm install` in ui/")
     name = "validate" if schema_id == REQUEST_ID else "validateRetrievedPart"
     return ajv_verdicts(AJV_VALIDATOR, documents, name)

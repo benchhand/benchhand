@@ -22,10 +22,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_calls
+from ajv_support import VALIDATORS, ajv_calls
 from benchhand_contracts import violations
 from contracts_gen.docs import render_index
-from contracts_gen.sources import SCHEMAS_OUT, TYPESCRIPT_OUT, load_contracts
+from contracts_gen.sources import SCHEMAS_OUT, load_contracts
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SERVE = "https://benchhand.dev/contracts/serve/"
@@ -94,7 +94,7 @@ def test_the_examples_validate_in_python_and_in_ajv_and_the_fixtures_are_refused
     calls: list[tuple[Path, str, Any]] = []
     expected: list[bool] = []
     for stem in sorted(_serve_contracts()):
-        module = REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js"
+        module = VALIDATORS / f"{stem}.validate.js"
         for case in _fixture(stem):
             export = "validate" + (
                 case["schema_id"].split("#/$defs/")[1] if "#/$defs/" in case["schema_id"] else ""
@@ -572,8 +572,5 @@ def test_the_generated_ajv_validators_agree_on_the_review_regressions() -> None:
         for instance in instances
     ]
     assert [not _refused(stem, instance) for stem, instance, _ in cases] == [v for *_, v in cases]
-    calls = [
-        (REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js", "validate", instance)
-        for stem, instance, _ in cases
-    ]
+    calls = [(VALIDATORS / f"{stem}.validate.js", "validate", instance) for stem, instance, _ in cases]
     assert ajv_calls(calls) == [v for *_, v in cases]

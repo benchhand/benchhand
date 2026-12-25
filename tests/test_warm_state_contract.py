@@ -8,13 +8,12 @@ doctor report to refer to (FR-036; spec 009 FR-024; ledger 009-M6; bead bhn-ovol
 from __future__ import annotations
 
 import json
-import shutil
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, get_args
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import AJV_READY, IN_CI, VALIDATORS, ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_core.providers.environments import builder
 from jsonschema import Draft202012Validator
@@ -23,10 +22,7 @@ from referencing import Registry, Resource
 WARM_STATE_ID = "https://benchhand.dev/contracts/provider/warm-state.schema.json"
 SCHEMAS = files("benchhand_contracts") / "schemas"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "provider" / "warm-state.validate.js"
-AJV_READY = (
-    shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
-)
+AJV_VALIDATOR = VALIDATORS / "provider" / "warm-state.validate.js"
 
 VALID: list[dict[str, Any]] = [
     {"state": "missing"},
@@ -100,7 +96,7 @@ def test_a_schema_that_refers_to_warm_state_resolves_it_and_refuses_a_multiline_
 
 
 def test_just_contracts_generates_an_ajv_validator_that_agrees() -> None:
-    if not AJV_READY:
+    if not (AJV_READY or IN_CI):
         pytest.skip("needs node and `pnpm install` in ui/")
     refused = [instance for instance, _ in REFUSED]
     assert ajv_verdicts(AJV_VALIDATOR, VALID + refused) == [True] * len(VALID) + [False] * len(refused)

@@ -42,11 +42,13 @@ from .sources import (
     SCHEMAS_OUT,
     TOOLS_OUT,
     TYPESCRIPT_OUT,
+    VALIDATORS_OUT,
     load_contracts,
     write_class_named,
 )
 from .tools import write_tool_registry
-from .typescript import write_typescript
+from .typescript import write_typescript, write_validators
+from .validators import PARTS as VALIDATOR_PARTS
 from .versions import write_versions
 
 
@@ -83,11 +85,15 @@ def publish(fresh_root: Path, out_root: Path) -> None:
         os.close(folder)
 
 
-def _generate_into(out_root: Path, contracts_dir: Path) -> None:
+def _generate_into(out_root: Path, contracts_dir: Path, *, validators: bool = False) -> None:
+    """Every output below ``out_root``, and with ``validators`` the Ajv validators too, which no output
+    directory holds (``sources.VALIDATORS_OUT``)."""
     schemas_dir = out_root / SCHEMAS_OUT
     emitted = write_published_schemas(contracts_dir, schemas_dir)
     scope_file = load_scope_file(contracts_dir / SCOPE_FILE_NAME, load_contracts(schemas_dir))
     generate_from_schemas(schemas_dir, out_root, emitted.tools, emitted.root_names, emitted.history)
+    if validators:
+        write_validators(load_contracts(schemas_dir), schemas_dir, out_root / VALIDATORS_OUT, VALIDATOR_PARTS)
     write_go_types(load_contracts(schemas_dir), out_root / GO_OUT)
     write_go_scope_slots(scope_file.declarations, out_root / GO_OUT)
     write_descriptor_sets(scope_file.scopes, out_root / CEL_OUT)
@@ -128,11 +134,13 @@ def generate_from_schemas(
 
 def drift(tree_root: Path = REPO_ROOT, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) -> list[str]:
     """Files under ``tree_root`` that differ from a fresh generation, as ``<status> <path>`` lines: the
-    generated outputs, and the TypeSpec import indexes in ``contracts_dir``."""
+    generated outputs, and the TypeSpec import indexes in ``contracts_dir``. The fresh run also compiles the
+    Ajv validators, which aren't committed, so a contract Ajv can't compile fails here and not only in the
+    tests (``TypeScriptGenerationError``)."""
     stale_indexes = index_drift(contracts_dir, _shown(contracts_dir, tree_root))
     with tempfile.TemporaryDirectory(prefix="contracts-check-") as scratch:
         fresh_root = Path(scratch)
-        _generate_into(fresh_root, contracts_dir)
+        _generate_into(fresh_root, contracts_dir, validators=True)
         return stale_indexes + compare(tree_root, fresh_root)
 
 
