@@ -68,7 +68,7 @@ PR #1219's review (r1) found five P1s and a P2. Each fix has a regression; the c
 ## Known gaps
 
 - **The requirement verdicts are M4.5's.** A requirement *measured, met*, `fail` against at least 75 deg, an `unknown` sweep leaving it `unknown` and a waiver making it *waived* all need `requirements_met`, which isn't on main: it is still a deferred check (`checks/expected.py`). The sweep results carry the travel M4.5 reads.
-- **No real lamp sweep.** The lamp's parts are CadQuery models, and the build123d environment the sweep runs in has no CadQuery, so no kernel-suite case sweeps the lamp. Its build tests use the in-process stand-in and the fixture provider.
+- **No real lamp sweep.** The lamp's parts are CadQuery models, and the build123d environment the sweep runs in has no CadQuery, so no kernel-suite case sweeps the lamp. Its build tests use the in-process stand-in and the fixture provider. M3.12b (`docs/phases/m3-12b-lamp-sweep.md`) sweeps the real lamp from installed wheels.
 - A joint whose parent or child is a subassembly path is refused by the kernel (M3.19), so all its sides read `sweep.not_run`.
 - An interface end that names a part placed many times gives one fit per pair of its occurrences; a request past the contract's 10,000 fits reads `sweep.not_run`. The pairs stop one past the cap, so such a scene is refused without making every pair.
 - The staged sweep inputs are checked against the version's manifest, and read again after the record's one parse and after the scene is made. An edit that changes a file and puts it back between two reads is outside that check.
