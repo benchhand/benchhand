@@ -71,7 +71,10 @@ model BuildDeclaredMass {
   BuildDeclaredMass,
   #{
     part: "LMP-0004",
-    declared: #{ value: #{ value: 42.5, units: "g" }, source: "slicer export, PLA draft profile 17" },
+    declared: #{
+      value: #{ value: 42.5, units: "g" },
+      source: "slicer export, PLA draft profile 17",
+    },
     mass_g: 42.5,
   }
 );
