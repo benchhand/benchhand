@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The von Mises render (M6.8a, a trial): the grid it draws, its refusals, and the PNG it writes.
+"""The von Mises render (M6.8a): the grid it draws, its refusals, and the PNG it writes.
 
-PyVista and VTK are the provider's ``render`` extra, which its dev group includes. Where ``CI`` is set, a missing
+PyVista and VTK are the provider's dependencies (bhn-7np5b). Where ``CI`` is set, a missing
 VTK or EGL backend FAILS the file, so the heavy runs can't drop the determinism figure without a word. Anywhere else
 the file skips, with the reason. The PNG cases import VTK and draw once, a second or more: they run in the heavy
 tier's provider job and the macOS job, never in a pull request's quick tier (the provider's tests aren't in it)."""
@@ -50,8 +50,8 @@ def backend_problem() -> str | None:
     """Why VTK can't draw here, or ``None`` when it can: one tiny render through the module's own path, which needs
     PyVista, VTK and (headless) EGL together."""
     try:
-        import pyvista  # noqa: F401, PLC0415 - the render extra, probed here
-        import vtk  # noqa: F401, PLC0415 - the render extra, probed here
+        import pyvista  # noqa: F401, PLC0415 - the provider's dependency, probed here
+        import vtk  # noqa: F401, PLC0415 - the provider's dependency, probed here
     except ImportError as error:
         return f"PyVista or VTK can't be imported: {error}"
     mesh = tetrahedron()

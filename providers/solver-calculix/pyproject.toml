@@ -10,12 +10,10 @@ version = "0.1.0"
 license = "MPL-2.0"
 description = "The solver provider: static analysis with gmsh and CalculiX, run as separate processes."
 requires-python = ">=3.12"
-dependencies = ["benchhand-provider", "platformdirs>=4.3"]
-
-# M6.8a, a trial: the von Mises render (render.py). PyVista and VTK live in this provider's environment only, as an
-# extra, so the shipped lock (`uv export --no-dev`, lock.py) doesn't carry them until the trial is accepted.
-[project.optional-dependencies]
-render = ["pyvista==0.49.3", "vtk==9.7.3"]
+# PyVista and VTK draw the von Mises image (render.py). The owner decided (2026-12-25, bhn-7np5b) that FEA images ship in
+# a normal install, so they are dependencies and the shipped lock (`uv export --no-dev`, lock.py) carries them. They live
+# in this provider's environment only: no benchhand package imports them (import-linter).
+dependencies = ["benchhand-provider", "platformdirs>=4.3", "pyvista==0.49.3", "vtk==9.7.3"]
 
 [dependency-groups]
 dev = [
@@ -23,7 +21,6 @@ dev = [
   "pytest>=8.3",
   "pytest-timeout==2.4.0",
   "pytest-xdist==3.8.0",
-  "benchhand-solver-calculix[render]",
 ]
 
 [tool.uv.sources]

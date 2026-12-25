@@ -65,17 +65,12 @@ source = { editable = "." }
 dependencies = [
     { name = "benchhand-provider" },
     { name = "platformdirs" },
-]
-
-[package.optional-dependencies]
-render = [
     { name = "pyvista" },
     { name = "vtk" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "benchhand-solver-calculix", extra = ["render"] },
     { name = "hatchling" },
     { name = "pytest" },
     { name = "pytest-timeout" },
@@ -86,14 +81,12 @@ dev = [
 requires-dist = [
     { name = "benchhand-provider", directory = "../../packages/benchhand-provider" },
     { name = "platformdirs", specifier = ">=4.3" },
-    { name = "pyvista", marker = "extra == 'render'", specifier = "==0.49.3" },
-    { name = "vtk", marker = "extra == 'render'", specifier = "==9.7.3" },
+    { name = "pyvista", specifier = "==0.49.3" },
+    { name = "vtk", specifier = "==9.7.3" },
 ]
-provides-extras = ["render"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "benchhand-solver-calculix", extras = ["render"] },
     { name = "hatchling", specifier = ">=1.27" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-timeout", specifier = "==2.4.0" },

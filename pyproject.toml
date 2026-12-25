@@ -430,7 +430,7 @@ source_modules = ["benchhand_core.jobs"]
 forbidden_modules = ["benchhand_core.storage.layout", "benchhand_core.storage.state"]
 allow_indirect_imports = true
 
-# M6.8a: PyVista and VTK are the solver-calculix provider's alone (`render` extra); `rg -n 'import pyvista' packages/` finds
+# M6.8a: PyVista and VTK are the solver-calculix provider's alone (its dependencies); `rg -n 'import pyvista' packages/` finds
 # nothing.
 [[tool.importlinter.contracts]]
 name = "No package loads PyVista or VTK"

@@ -42,6 +42,10 @@ One distribution, `pyvista-validation`, has only a source archive in the lock an
 
 The trial ran as the tests do, with `uv run --project providers/solver-calculix` on the locked environment. `tests/test_render.py` and `tests/test_wheel.py`, 12 cases, passed. The image of the medium mesh looks right: the bar bends in Z, the stress is zero at the neutral axis and the free end, and the scale bar reads 0 to 50 MPa.
 
+## Accepted (bhn-7np5b)
+
+The owner accepted the trial on 2026-12-25 (OWNER-REVIEW Q1): FEA stress images ship in a normal install. `pyvista==0.49.3` and `vtk==9.7.3` moved from the `render` extra into the provider's `dependencies`, the extra is gone, and `lock.py` wrote them, with 28 other distributions (17 pins before, 47 now), into the shipped lock and the manifest's `sha256`. M6.8b (bhn-bn3w.9.23) wires the image into the build, the report and the zip. The macOS determinism figure is still the first run of `macos.yml`.
+
 ## Known gaps
 
 - Nothing writes the image. A hook that does needs an artifact role in the contracts, and the owner's decision on the three figures first.
