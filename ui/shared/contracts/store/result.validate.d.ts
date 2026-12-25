@@ -7,6 +7,8 @@ export declare const validate: ValidateFunction;
 export declare const validateUndeterminedReply: ValidateFunction;
 export declare const validatePlanReply: ValidateFunction;
 export declare const validateDecisionReply: ValidateFunction;
+export declare const validateExplorationReply: ValidateFunction;
+export declare const validateUndeterminedExplorationReply: ValidateFunction;
 export declare const validateRecoveredSlot: ValidateFunction;
 export declare const validateResultFilePath: ValidateFunction;
 export declare const validateResultTimestamp: ValidateFunction;

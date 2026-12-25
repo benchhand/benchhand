@@ -17,6 +17,17 @@ direction: right
     "sha256": "string" { constraint: "req" }
     "decision_sha256": "string" { constraint: "req" }
   }
+  "store_result__ExplorationReply": {
+    class: owned
+    label: "ExplorationReply  «type»"
+    shape: sql_table
+    "exploration": "ProjectExplorationId" { constraint: "req" }
+    "path": "ResultFilePath" { constraint: "req" }
+    "round": "integer"
+    "created": "boolean" { constraint: "req" }
+    "written": "ResultFilePath[1..26]" { constraint: "req" }
+    "sha256": "string" { constraint: "req" }
+  }
   "store_result__RecoveredSlot": {
     class: owned
     label: "RecoveredSlot  «type»"
@@ -30,10 +41,10 @@ direction: right
     shape: sql_table
     "format": "const benchhand.result/1" { constraint: "req" }
     "op_id": "string" { constraint: "req" }
-    "kind": "enum restore|decision|flow" { constraint: "req" }
+    "kind": "enum restore|decision|flow|exploration" { constraint: "req" }
     "plan_id": "string" { constraint: "req" }
     "at": "ResultTimestamp" { constraint: "req" }
-    "reply": "PlanReply or DecisionReply or UndeterminedReply" { constraint: "req" }
+    "reply": "PlanReply or DecisionReply or UndeterminedReply or Explorat…" { constraint: "req" }
   }
   "store_result__reply": {
     class: union
@@ -50,6 +61,7 @@ direction: right
     "recovered_omitted": "integer" { constraint: "req" }
     "decision": "DecisionReply"
     "stage": "FlowName"
+    "exploration": "ExplorationReply"
   }
   "store_result__UndeterminedReply": {
     class: owned
@@ -60,11 +72,30 @@ direction: right
     "path": "ResultFilePath" { constraint: "req" }
     "kept": "ResultFilePath[]" { constraint: "req" }
   }
+  "store_result__UndeterminedExplorationReply": {
+    class: owned
+    label: "UndeterminedExplorationReply  «type»"
+    shape: sql_table
+    "outcome": "const undetermined" { constraint: "req" }
+    "exploration": "ProjectExplorationId" { constraint: "req" }
+    "path": "ResultFilePath" { constraint: "req" }
+    "kept": "ResultFilePath[]" { constraint: "req" }
+  }
+}
+"stub__store_one_path_plan__reply": {
+  class: stub
+  label: "one-path-plan.reply\n(store/one-path-plan)"
+  link: "../one-path-plan/one-path-plan.svg"
 }
 
+"aggregate__store_result"."store_result__DecisionReply" -> "stub__store_one_path_plan__reply": { class: inheritance }
+"aggregate__store_result"."store_result__ExplorationReply" -> "stub__store_one_path_plan__reply": { class: inheritance }
 "aggregate__store_result"."store_result__PlanReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__DecisionReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__UndeterminedReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
+"aggregate__store_result"."store_result__ExplorationReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
+"aggregate__store_result"."store_result__UndeterminedExplorationReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__PlanReply"."recovered" -> "aggregate__store_result"."store_result__RecoveredSlot": "recovered [0..*]" { class: composition }
 "aggregate__store_result"."store_result__PlanReply"."decision" -> "aggregate__store_result"."store_result__DecisionReply": "decision [0..1]" { class: composition }
+"aggregate__store_result"."store_result__PlanReply"."exploration" -> "aggregate__store_result"."store_result__ExplorationReply": "exploration [0..1]" { class: composition }
 "aggregate__store_result"."store_result"."reply" -> "aggregate__store_result"."store_result__reply": "reply [1]" { class: composition }

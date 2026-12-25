@@ -1,0 +1,66 @@
+...@../../classes
+direction: right
+
+"aggregate__record_write_exploration": {
+  class: aggregate
+  label: "write-exploration"
+  "record_write_exploration": {
+    class: document
+    label: "write-exploration  «document»"
+    shape: sql_table
+    "op_id": "OpUlid" { constraint: "req" }
+    "action": "RecordWriteExplorationAction = create|add_round|update_round" { constraint: "req" }
+    "exploration": "ProjectExplorationId"
+    "title": "ProjectNonblankText"
+    "question": "ProjectNonblankText"
+    "scale": "integer"
+    "round": "RecordWriteExplorationRound"
+    "number": "integer"
+    "sha256": "FileSha256"
+    "fates": "RecordWriteExplorationFate[0..12]"
+    "sketches": "RecordWriteExplorationSketch[0..12]"
+  }
+  "record_write_exploration__RecordWriteExplorationRound": {
+    class: owned
+    label: "RecordWriteExplorationRound  «type»"
+    shape: sql_table
+    "title": "ProjectNonblankText" { constraint: "req" }
+    "stage": "ProjectEntityId"
+    "decision": "ProjectDecisionId"
+    "summary": "ProjectNonblankText"
+    "criteria": "ProjectRoundCriterion[0..12]"
+    "concepts": "ProjectRoundConcept[1..12]" { constraint: "req" }
+  }
+  "record_write_exploration__RecordWriteExplorationFate": {
+    class: owned
+    label: "RecordWriteExplorationFate  «type»"
+    shape: sql_table
+    "id": "ProjectEntityId" { constraint: "req" }
+    "status": "enum carried|dropped|merged|chosen" { constraint: "req" }
+    "reason": "ProjectNonblankText"
+    "into": "ProjectEntityId"
+  }
+  "record_write_exploration__RecordWriteExplorationSketch": {
+    class: owned
+    label: "RecordWriteExplorationSketch  «type»"
+    shape: sql_table
+    "concept": "ProjectEntityId" { constraint: "req" }
+    "from": "ProjectFilePath" { constraint: "req" }
+  }
+}
+"stub__project_exploration_round__ProjectRoundConcept": {
+  class: stub
+  label: "ProjectRoundConcept\n(project/exploration-round)"
+  link: "../../project/exploration-round/exploration-round.svg"
+}
+"stub__project_exploration_round__ProjectRoundCriterion": {
+  class: stub
+  label: "ProjectRoundCriterion\n(project/exploration-round)"
+  link: "../../project/exploration-round/exploration-round.svg"
+}
+
+"aggregate__record_write_exploration"."record_write_exploration__RecordWriteExplorationRound"."criteria" -> "stub__project_exploration_round__ProjectRoundCriterion": "criteria [0..12]" { class: association }
+"aggregate__record_write_exploration"."record_write_exploration__RecordWriteExplorationRound"."concepts" -> "stub__project_exploration_round__ProjectRoundConcept": "concepts [1..12]" { class: association }
+"aggregate__record_write_exploration"."record_write_exploration"."round" -> "aggregate__record_write_exploration"."record_write_exploration__RecordWriteExplorationRound": "round [0..1]" { class: composition }
+"aggregate__record_write_exploration"."record_write_exploration"."fates" -> "aggregate__record_write_exploration"."record_write_exploration__RecordWriteExplorationFate": "fates [0..12]" { class: composition }
+"aggregate__record_write_exploration"."record_write_exploration"."sketches" -> "aggregate__record_write_exploration"."record_write_exploration__RecordWriteExplorationSketch": "sketches [0..12]" { class: composition }

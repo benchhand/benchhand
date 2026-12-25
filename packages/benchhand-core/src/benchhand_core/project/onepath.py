@@ -82,7 +82,7 @@ from pathlib import Path, PurePosixPath
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.one_path_plan_schema import OnePathPlan
-from benchhand_contracts.models.store.result_schema import DecisionReply
+from benchhand_contracts.models.store.result_schema import DecisionReply, ExplorationReply
 from benchhand_contracts.models.store.slot_check_schema import PutBack
 
 from benchhand_core.middleware.digest import canonical_json
@@ -175,7 +175,7 @@ class OnePathWrite:
     recheck: Callable[[], Finding | None] | None = None
     existing: bool = False
     finish: Callable[[str], Finding | None] | None = None
-    reply: DecisionReply | None = None
+    reply: DecisionReply | ExplorationReply | None = None
 
 
 @dataclass(frozen=True)

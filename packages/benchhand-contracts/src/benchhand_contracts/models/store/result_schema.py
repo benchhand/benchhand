@@ -14,6 +14,7 @@ class Kind(Enum):
     restore = "restore"
     decision = "decision"
     flow = "flow"
+    exploration = "exploration"
 
 
 class Direction(Enum):
@@ -80,6 +81,59 @@ class DecisionReply(ContractModel):
     decision_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
 
+class ExplorationReply(ContractModel):
+    """
+    The reply of record.write_exploration (bead bhn-bn3w.9.28): the exploration's id, path, the file the call wrote, exploration.toml or the round file, round, that round's number, created for a new exploration or round, written, every file the call wrote, sorted, and sha256, the sha256 of path's bytes, the start of the next update of it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    exploration: Annotated[str, Field(pattern="^EX-[0-9]{3}$")]
+    """
+    An exploration id, EX- and three digits
+    """
+    path: Annotated[str, Field(pattern="^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")]
+    """
+    A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+    """
+    round: Annotated[int | None, Field(ge=1, le=99)] = None
+    created: bool
+    written: Annotated[
+        list[
+            Annotated[
+                str, StringConstraints(pattern=r"^[^/\u0000-\u001f\u007f]+(/[^/\u0000-\u001f\u007f]+)*$")
+            ]
+        ],
+        Field(max_length=26, min_length=1),
+    ]
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
+class UndeterminedExplorationReply(ContractModel):
+    """
+    An exploration write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: exploration is the exploration it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes. A retry of its op_id is refused, never run again
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    outcome: Literal["undetermined"]
+    exploration: Annotated[str, Field(pattern="^EX-[0-9]{3}$")]
+    """
+    An exploration id, EX- and three digits
+    """
+    path: Annotated[str, Field(pattern="^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")]
+    """
+    A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+    """
+    kept: list[
+        Annotated[str, StringConstraints(pattern=r"^[^/\u0000-\u001f\u007f]+(/[^/\u0000-\u001f\u007f]+)*$")]
+    ]
+
+
 class RecoveredSlot(ContractModel):
     """
     A slot the reply names as write.recovered: the project path it was displaced from and the slot file, relative to the project folder
@@ -120,6 +174,10 @@ class PlanReply(ContractModel):
     """
     A flow loop back's stage in the direction the plan finished: the stage it moved to on resume, the one it started from on abort. Absent for another plan, and for a benchhand.toml with no [flow] stage, which means the first stage
     """
+    exploration: ExplorationReply | None = None
+    """
+    A round that record.write_exploration wrote by this plan, as the plan installed it, on resume only
+    """
 
 
 class ResultRecord(ContractModel):
@@ -145,4 +203,4 @@ class ResultRecord(ContractModel):
     """
     A date-time in UTC to the second, RFC 3339-shaped: an uppercase T and the offset Z
     """
-    reply: PlanReply | DecisionReply | UndeterminedReply
+    reply: PlanReply | DecisionReply | UndeterminedReply | ExplorationReply | UndeterminedExplorationReply

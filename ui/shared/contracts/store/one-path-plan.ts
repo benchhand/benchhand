@@ -31,10 +31,13 @@ export interface OnePathPlan {
   allocated?: string;
   limit?: ReadLimit;
   existing?: boolean;
-  reply?: DecisionReply;
+  /**
+   * A decision or exploration write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17]
+   */
+  reply?: DecisionReply | ExplorationReply;
 }
 /**
- * A decision write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17]
+ * The reply of record.write_decision or record.approve_decision, as the tool returned it (design-v8.7 §5 Decisions): the decision's id, its file, its title and status as written, created for a new decision, rewritten, the other project files whose links to the decision's old file name changed, sorted, sha256, the sha256 of the file's bytes, the start of the next write, and decision_sha256, the digest of its content that an approval binds: the sha256 of the RFC 8785 bytes of its entity without status and approval
  */
 export interface DecisionReply {
   /**
@@ -60,4 +63,27 @@ export interface DecisionReply {
   rewritten: string[];
   sha256: string;
   decision_sha256: string;
+}
+/**
+ * The reply of record.write_exploration (bead bhn-bn3w.9.28): the exploration's id, path, the file the call wrote, exploration.toml or the round file, round, that round's number, created for a new exploration or round, written, every file the call wrote, sorted, and sha256, the sha256 of path's bytes, the start of the next update of it
+ */
+export interface ExplorationReply {
+  /**
+   * An exploration id, EX- and three digits
+   */
+  exploration: string;
+  /**
+   * A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  path: string;
+  round?: number;
+  created: boolean;
+  /**
+   * @minItems 1
+   * @maxItems 26
+   *
+   * Items: A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+   */
+  written: [string, ...string[]];
+  sha256: string;
 }

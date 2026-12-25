@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +26,7 @@ from benchhand_core.project.restore import restore_version
 from benchhand_core.project.ulid import new_ulid
 from git_support import git, plain_git_env
 
-from .plan_support import Child, slots
+from .plan_support import Child, copy_linked, slots
 from .save_support import World, saved, world
 
 A = "parts/P-0001/model.py"
@@ -82,7 +81,7 @@ def build(
 
 def clone(template: Restorable, root: Path) -> Restorable:
     """A copy of ``template``'s repository and machine library under ``root``."""
-    shutil.copytree(template.world.root.parent, root, symlinks=True)
+    copy_linked(template.world.root.parent, root)
     folder = root / "repo" / template.folder.relative_to(template.world.root)
     world_copy = World(root / "repo", folder, root / "config" / "benchhand")
     return Restorable(world_copy, template.version, template.t)

@@ -5,7 +5,8 @@
 """F1 tool arguments (spec 017 FR-027 to FR-030, US5 scenario 1, research R1 and R2).
 
 Each tool's argument sets come from its published input schema in ``benchhand_contracts/tools/registry.json``
-through ``hypothesis-jsonschema``, valid and invalid; no shape is written here (FR-029). 90% of a cell's budget
+through ``hypothesis-jsonschema``, valid and invalid; no shape is written here (FR-029), but for the tools of
+``EXPLICIT_STRATEGIES``, whose conditional unions that library filters too much on. 90% of a cell's budget
 goes through the in-process debug entry and 10% over a long-lived stdio session. Each tool's seed is its schema's
 first example, on the seeded lamp-arm project.
 
@@ -35,7 +36,7 @@ from typing import Any
 import pytest
 from benchhand.flags import FLAGS
 from benchhand_core.middleware import findings as codes
-from conftest import fallback_strategy
+from conftest import fallback_strategy, write_exploration_arguments
 from jsonschema import Draft202012Validator
 from release_eval.boundary import (
     CallCell,
@@ -79,7 +80,13 @@ KINDS = ("valid", "invalid")
 SCHEMAS = {
     name: json.loads((TOOLS_FOLDER / entry["input_schema"]).read_text()) for name, entry in ENTRIES.items()
 }
-STRATEGIES = {name: argument_strategies(schema, fallback_strategy) for name, schema in SCHEMAS.items()}
+EXPLICIT_STRATEGIES = {"record.write_exploration": write_exploration_arguments()}
+"""The tools whose valid arguments are built by construction: ``hypothesis-jsonschema`` filters nearly every draw
+of ``record.write_exploration``'s conditional action union out, which fails the ``filter_too_much`` health check."""
+STRATEGIES = {
+    name: argument_strategies(schema, fallback_strategy, EXPLICIT_STRATEGIES.get(name))
+    for name, schema in SCHEMAS.items()
+}
 NOT_BUILT = "tool.not_built"
 STUB_BEADS = {
     "contracts.describe": "bhn-o6zcf",
@@ -128,6 +135,7 @@ BUILT_SEED_RESULTS = {
     "record.validate": ("ok", []),
     # the seeded project holds design/, the prototype's layout, and the decision tools write a v8 project's decisions/
     "record.write_decision": ("error", ["decision.no_project"]),
+    "record.write_exploration": ("error", ["decision.no_project"]),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
     "sdk.describe": ("ok", []),
     # The v8 version tools stop at the inspection of the seeded project, the prototype's layout (C-33), before they

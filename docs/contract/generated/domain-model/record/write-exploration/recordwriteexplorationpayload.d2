@@ -1,0 +1,15 @@
+...@../../classes
+direction: right
+
+"record_write_exploration__RecordWriteExplorationPayload": {
+  class: owned
+  label: "RecordWriteExplorationPayload  «type»"
+  shape: sql_table
+  "exploration": "ProjectExplorationId" { constraint: "req" }
+  "path": "ResultFilePath" { constraint: "req" }
+  "round": "integer"
+  "created": "boolean" { constraint: "req" }
+  "written": "ResultFilePath[1..26]" { constraint: "req" }
+  "sha256": "string" { constraint: "req" }
+}
+

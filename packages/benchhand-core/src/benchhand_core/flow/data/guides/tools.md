@@ -92,6 +92,10 @@ Use it to record evidence bound to a requirement, a subject and a condition. Rec
 
 Use it for a design decision, such as the route or the variant you choose. Record it with your reason, or with the user's words when the user chose. It writes the decision as proposed: only the user's approval, through `record.approve_decision`, accepts or rejects it. A move back to an earlier stage is `flow.loop_back`, which writes its own decision.
 
+## record.write_exploration
+
+Use it to record how the concepts change while you brainstorm. Open an exploration with `create` when brainstorming starts, and call `add_round` each time the set of concepts changes: give a fate to every concept the last round left open, and import a render as a concept's sketch. `update_round` corrects only the latest round; an earlier round is history. Set `chosen` only on a round that names a decision: it reads as recommended until the user approves that decision.
+
 ## record.approve_decision
 
 Use it only to record the user's own answer to a proposed decision: who answered, the channel, their words as a quote, and `accepted` or `rejected`, with the `decision_sha256` that `record.read` gave for the decision they read. Never approve a decision for the user.

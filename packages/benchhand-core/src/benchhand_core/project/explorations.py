@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from typing import Any
 
 from benchhand_contracts.models.project.exploration_round_schema import RoundFile
 from benchhand_contracts.models.project.exploration_schema import ExplorationFile
+from benchhand_contracts.models.store.result_schema import ExplorationReply
 
 from benchhand_core.project.load import CONTRACTS, FileKind, Loaded, load_toml
 from benchhand_core.project.source_read import (
@@ -144,6 +146,29 @@ def sketch_digests(
         if found is not None:
             digests[sketch] = found
     return digests
+
+
+def round_reply(steps: Sequence[tuple[str, bool, bytes | None]]) -> ExplorationReply | None:
+    """The reply of a write of ``steps``, each a project path, whether the write creates it, and the bytes it
+    leaves there, ``None`` for none: the round of the highest number it writes, with every path of ``steps``
+    sorted; ``None`` when it writes no round."""
+    rounds: list[tuple[int, str, str, bool, bytes]] = []
+    for path, created, data in steps:
+        found = exploration_path(path)
+        number = None if found is None or found[1] is None else round_number(found[1])
+        if found is not None and number is not None and data is not None:
+            rounds.append((number, found[0], path, created, data))
+    if not rounds:
+        return None
+    number, folder, path, created, data = max(rounds)
+    return ExplorationReply(
+        exploration=folder_key(folder),
+        path=path,
+        round=number,
+        created=created,
+        written=sorted(path for path, _, _ in steps),
+        sha256=hashlib.sha256(data).hexdigest(),
+    )
 
 
 def is_exploration_container(relative: str) -> bool:
@@ -315,6 +340,7 @@ __all__ = [
     "repeated",
     "round_key",
     "round_number",
+    "round_reply",
     "sketch_digests",
     "sketch_names",
 ]

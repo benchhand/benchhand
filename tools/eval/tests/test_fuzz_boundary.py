@@ -242,6 +242,16 @@ def test_the_gap_report_lists_an_unresolvable_schema_with_its_fallback() -> None
     assert "does not fetch remote references" in report["fuzz.remote"]["reason"]
 
 
+def test_an_explicit_strategy_replaces_the_schema_s_own_and_is_no_gap() -> None:
+    schema = {"type": "object", "required": ["n"], "properties": {"n": {"type": "integer"}}}
+    built = argument_strategies(schema, schema_examples, st.just({"n": 7}))
+
+    assert built.gap is None and gap_report({"fuzz.explicit": schema}, {"fuzz.explicit": built}) == {}
+    assert built.valid is not None and built.invalid is not None
+    assert next(draws(built.valid, 1)) == {"n": 7}
+    assert built.refuses(next(draws(built.invalid, 1))) is True
+
+
 def test_both_fallback_draws_of_an_unresolvable_schema_run_and_leave_the_cell_incomplete(
     copies: ProjectCopies,
 ) -> None:

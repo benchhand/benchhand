@@ -37,7 +37,7 @@ export interface SlotReport {
   /**
    * The write whose plan displaced the file: a one-path write, a multi-file plan's restore, decision retitle or flow loop back, or a named save's worktree plan
    */
-  plan_kind: "single" | "restore" | "decision.rename" | "flow.loop_back" | "save";
+  plan_kind: "single" | "restore" | "decision.rename" | "flow.loop_back" | "exploration.round" | "save";
   direction: "resume" | "abort";
   /**
    * The sha256 of a file's bytes, in lowercase hex

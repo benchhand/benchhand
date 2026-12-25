@@ -1,25 +1,41 @@
 ...@../../classes
 direction: right
 
-"store_one_path_plan": {
-  class: document
-  label: "one-path-plan  «document»"
-  shape: sql_table
-  "format": "const benchhand.plan/1" { constraint: "req" }
-  "kind": "const single" { constraint: "req" }
-  "path": "ProjectFilePath" { constraint: "req" }
-  "start": "FileSha256 or const absent" { constraint: "req" }
-  "goal": "FileSha256" { constraint: "req" }
-  "op_id": "OpUlid" { constraint: "req" }
-  "allocated": "string"
-  "limit": "ReadLimit"
-  "existing": "boolean"
-  "reply": "DecisionReply"
+"aggregate__store_one_path_plan": {
+  class: aggregate
+  label: "one-path-plan"
+  "store_one_path_plan": {
+    class: document
+    label: "one-path-plan  «document»"
+    shape: sql_table
+    "format": "const benchhand.plan/1" { constraint: "req" }
+    "kind": "const single" { constraint: "req" }
+    "path": "ProjectFilePath" { constraint: "req" }
+    "start": "FileSha256 or const absent" { constraint: "req" }
+    "goal": "FileSha256" { constraint: "req" }
+    "op_id": "OpUlid" { constraint: "req" }
+    "allocated": "string"
+    "limit": "ReadLimit"
+    "existing": "boolean"
+    "reply": "DecisionReply or ExplorationReply"
+  }
+  "store_one_path_plan__reply": {
+    class: union
+    label: "one-path-plan.reply  «union»"
+    shape: sql_table
+  }
 }
 "stub__store_result__DecisionReply": {
   class: stub
   label: "DecisionReply\n(store/result)"
   link: "../result/result.svg"
 }
+"stub__store_result__ExplorationReply": {
+  class: stub
+  label: "ExplorationReply\n(store/result)"
+  link: "../result/result.svg"
+}
 
-"store_one_path_plan"."reply" -> "stub__store_result__DecisionReply": "reply [0..1]" { class: association }
+"stub__store_result__DecisionReply" -> "aggregate__store_one_path_plan"."store_one_path_plan__reply": { class: inheritance }
+"stub__store_result__ExplorationReply" -> "aggregate__store_one_path_plan"."store_one_path_plan__reply": { class: inheritance }
+"aggregate__store_one_path_plan"."store_one_path_plan"."reply" -> "aggregate__store_one_path_plan"."store_one_path_plan__reply": "reply [0..1]" { class: composition }

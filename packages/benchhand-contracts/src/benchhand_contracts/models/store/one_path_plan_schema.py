@@ -40,7 +40,7 @@ class OnePathPlan(ContractModel):
     The most bytes of a file one read takes, at least one
     """
     existing: bool | None = None
-    reply: result_schema.DecisionReply | None = None
+    reply: result_schema.DecisionReply | result_schema.ExplorationReply | None = None
     """
-    A decision write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17]
+    A decision or exploration write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17]
     """
