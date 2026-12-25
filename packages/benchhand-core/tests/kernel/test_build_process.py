@@ -151,7 +151,7 @@ class ProcessFake(Kernel):
     oriented: bool = False
     launch: str | None = BUILD123D
 
-    def launched(self, name: str) -> str | None:
+    def launch_key(self, name: str) -> str | None:
         return self.launch if name == PRINTER else KEYS.get(name)
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
@@ -724,7 +724,7 @@ def _replace(role: str) -> Callable[[Path], None]:
 
 def _missing_roles(done: BuildDone) -> list[str]:
     checks = _json(done.job.folder / "checks.json")["checks"]
-    return next(each for each in checks if each["check"] == "outputs_present")["report"]["missing"]
+    return next(each for each in checks if each["check"] == "outputs_present")["report"].get("missing", [])
 
 
 @pytest.mark.parametrize(

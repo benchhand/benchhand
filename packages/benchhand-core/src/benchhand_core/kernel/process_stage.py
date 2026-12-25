@@ -144,7 +144,7 @@ class ProcessKernel(Protocol):
         ``out_dir``."""
         ...
 
-    def launched(self, name: str) -> str | None:
+    def launch_key(self, name: str) -> str | None:
         """The digest of the environment key the host launched the process of ``name`` in that ran its latest
         request, or None when the host doesn't report one: the key of what ran it, not of a preflight."""
         ...
@@ -416,7 +416,7 @@ class _Stage:
             return None
         outcome = self.kernel.request(name, folder, asked, _EXPORT_HOOK)
         files, readback = _exported(name, folder, asked, outcome)
-        self.pairs[pn] = _Pair(rotation, name, files, self.kernel.launched(name))
+        self.pairs[pn] = _Pair(rotation, name, files, self.kernel.launch_key(name))
         kept = {fmt: data for fmt, data in files.items() if isinstance(data, bytes)}
         if len(kept) != len(PRINT_FORMATS) and readback is not None:
             readback = _failure_only(pn, readback)

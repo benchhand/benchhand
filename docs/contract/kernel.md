@@ -47,6 +47,26 @@ A `kernel/build` request is at one stage, `parts` or `assemble`.
 
 The provider that assembles is a fixed function of the kernels the record uses, so the same inputs give the same bytes: the only kernel when there is one, and `kernel-build123d` when there are both.
 
+## The environment lock
+
+Every build writes `env/lock.txt`, and a part-cache hit never stands in for it. It holds one section for each provider that ran for the build, sorted by provider name. A section gives the provider's environment key, its interpreter and platform, and its resolved set with every wheel hash, sorted by name and marker. Each requirement is in the requirement form of `uv export`, with its source (an index, a find-links location or a direct URL) left out. So a distribution from a direct URL is its bare name and its hashes, and the file is a redacted inventory of what ran, not a lock to install from. The text holds nothing of the build or the host, so two builds of one version in one environment give the same bytes, and a changed lock or key gives other bytes.
+
+Each environment comes from what produced the outputs, never from a lookup at the end of the build:
+
+- A provider that a request was dispatched to has the environment the host built and launched its process in. That is its key and the resolved set the builder installed, after any placeholder pin took a workspace or release wheel. It counts whatever its reply, a timeout included. A request that started no process doesn't count.
+- A provider of a reused part has the key bound to that part, its receipt row's `key_document.runtime_key`, with the environment that key was computed from before any stage was sent. A provider both dispatched and reused must have been launched in that key's environment.
+
+A provider whose environment can't be established that way leaves the role `output.missing` and gives `build.environment_unlocked`, naming the provider and why. Examples are a `system` provider, one launched in two environments, one launched in another environment than its reused parts are bound to, and one the build credited with no record. A lock without that environment would record less than the build ran in. A build with no launch record, as one run without a provider host, has no lock and no such error. Code: `kernel/build_lock.py`.
+
+A section's interpreter line is the exact Python version of a `uv` environment. For a `freecad` environment built from a lock, it is FreeCAD's version with its Python's ABI tag, such as `FreeCAD 1.1.4 (cp311)`, and the platform is the wheel platform its key holds.
+
+A part is bound and stored only under the key of the environment it was built in. A preflight answer that still holds a placeholder pin (the unpublished sha256 or version a host fills with a workspace or release wheel before it builds) gives no runtime key. So nothing is keyed, stored or reused under that answer, and the build reports `kernel.reuse_unkeyed`. A part whose provider the host launched in another environment than its key's runtime key names is bound and stored under no key, with `cache.store_failed`. Code: `kernel/keys.py`, `kernel/reuse.py`.
+
+Known gaps (M4.3a):
+
+- A build whose lock is withheld fails `outputs_present`, and its receipt doesn't list `env/lock.txt`. `jobs.status`, `jobs.result` and a same-key replay still report the job as completed: their evidence reader checks the files the receipt lists, not that it lists the lock. Under design §2, attach classifies a failed build. Attach must not take a valid receipt alone as proof that a build is complete.
+- A files-only `freecad` environment, one with pinned files and no lock, has no interpreter, so its section has no interpreter or platform line.
+
 ## The per-face GLB
 
 Each part's GLB holds one glTF primitive per B-rep face, plus an edge layer: a second node with one `LINES` primitive per B-rep edge. Every node's mesh exists and has at least one primitive (FR-023; research R7). The part's `PartBuildRecord` names the face count and the edge layer's node index for the viewer. The build checks that each GLB depicts the STEP shape it is placed for (FR-024). A disagreement fails the part with `kernel.glb_disagrees`. An agreement that abstains passes the part with `kernel.agreement_unknown`, and no later step may credit it as agreement.

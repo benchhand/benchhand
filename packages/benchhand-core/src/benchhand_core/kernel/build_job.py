@@ -185,6 +185,7 @@ from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
+    ENV_LOCK_ROLE,
     OUTPUT_MISSING,
     SHARED_ROLES,
     Measured,
@@ -213,6 +214,7 @@ from benchhand_core.kernel.assemble_stage import (
     assembling_kernel,
 )
 from benchhand_core.kernel.build_documents import DocumentInputs, Documents, publish_documents
+from benchhand_core.kernel.build_lock import Launches, LockSources, environment_of, publish_lock
 from benchhand_core.kernel.build_stage import (
     FEATURES_ROLE,
     GLB_ROLE,
@@ -268,6 +270,7 @@ from benchhand_core.kernel.reuse import (
     analysis_unpinned,
     evicted,
     header_refusal,
+    launch_mismatch,
     part_reuse,
     place,
     plugin_roles,
@@ -309,6 +312,8 @@ from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.deadlines import deadline_advice
 from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.environments.key import LaunchedEnvironment
+from benchhand_core.providers.host import Preflight
 from benchhand_core.record.finding import error, warning
 from benchhand_core.report.build import ReportSource
 
@@ -441,6 +446,19 @@ class _Rows:
     the verified sha256: what its process plugin measures and prints, never the installed STEP."""
     hints: tuple[str, int] | None = None
     """The sha256 and size of the ``print/hints.json`` this build published, once it did."""
+    launches: Launches | None = None
+    """The kernel's launch record, which ``env/lock.txt`` is made from, or None when it keeps none."""
+    served: set[str] = field(default_factory=set)
+    """The providers the build's own evidence shows ran for it outside its process run: each kernel a ``parts``
+    stage replied from, the assembly's, the sweep's, one that passed its deadline too, the solver's once it gave a
+    level, and the FreeCAD document's."""
+    reused_keys: dict[str, set[str]] = field(default_factory=dict)
+    """The runtime keys bound to each provider's reused results, by provider: each reused part's
+    ``key_document.runtime_key``, and the solver's of a reused part's solves."""
+    solver_answer: Preflight | None = None
+    """The preflight accessor's answer for the solver, which its runtime key was computed from before any part ran."""
+    lock: tuple[str, int] | None = None
+    """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
 
     @property
     def document_credited(self) -> bool:
@@ -574,7 +592,10 @@ def build_version(
     plan = planned_outputs(registry, record.parts)  # every output is planned before any stage is sent
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     sources = _assembly_bytes(job, bound)
-    built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings))
+    launches = kernel if isinstance(kernel, Launches) else None
+    built = _Rows(
+        job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings), launches=launches
+    )
     built.checks = registry.check_registry(materials)
     _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
     keyed_solver = _keyed_solver(solver, keys, built, record)
@@ -799,6 +820,7 @@ def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> N
     files = JobFiles(lambda relative: make_new_job_folder(job, relative), _publisher(job))
     done = analyse(solver, parts, mechanical, files=files, cancelled=call.cancelled, cached=built.cached)
     built.fea = done.results
+    _solver_ran(built, done.reports)
     live = sorted(pn for pn in done.results if pn not in built.cached)
     if not live:
         return
@@ -809,6 +831,17 @@ def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> N
             built.fea[pn] = tools_changed_results(pn, record.parts[pn])
         return
     _store_solved(built, record, done.reports, again)
+
+
+def _solver_ran(built: _Rows, reports: Mapping[tuple[str, str], AnalysisReport]) -> None:
+    """Record the solver among the providers that ran once it gave a level of a part solved here, and the runtime
+    key its reused solves are bound to once a reused part's solves are judged."""
+    if any(
+        pn not in built.cached and each.status.value in _STORED_STATUSES for (pn, _), each in reports.items()
+    ):
+        built.served.add(SOLVER)
+    if built.cached and built.solver_runtime is not None:
+        built.reused_keys.setdefault(SOLVER, set()).add(built.solver_runtime)
 
 
 def _fea_parts(built: _Rows, record: Record) -> list[FeaPart]:
@@ -832,16 +865,16 @@ def _keyed_solver(
     keyed = None if solver is None else _solver_key(solver, keys, built.job, record)
     if keyed is None:
         return None
-    built.solver_runtime, built.solver_tools, found = keyed
+    built.solver_runtime, built.solver_tools, found, built.solver_answer = keyed
     return found
 
 
 def _solver_key(
     solver: Solver, keys: EnvironmentKeys | None, job: Job, record: Record
-) -> None | tuple[str | None, str | None, str | None]:
-    """The solver provider's runtime key, its tools' key, which its probe gives in ``fea/probe/``, and the solver's
-    key for the parts with load cases, made of both; None when the version has no such part, and each None when it
-    can't be known."""
+) -> None | tuple[str | None, str | None, str | None, Preflight | None]:
+    """The solver provider's runtime key, its tools' key, which its probe gives in ``fea/probe/``, the solver's
+    key for the parts with load cases, made of both, and the accessor's answer the runtime key came from; None when
+    the version has no such part, and each None when it can't be known."""
     if not any(part.load_case for _, part in made_parts(record.parts)):
         return None
     answer = None
@@ -853,7 +886,7 @@ def _solver_key(
     runtime = runtime_of(SOLVER, SOLVER_DISTRIBUTION, answer)
     folder = make_new_job_folder(job, f"{FEA_OUT}/probe")
     tools = None if isinstance(folder, Finding) else solver.environment_key(folder)
-    return runtime.key, tools, solver_key(runtime.key, tools)
+    return runtime.key, tools, solver_key(runtime.key, tools), answer
 
 
 def _store_solved(
@@ -871,6 +904,12 @@ def _store_solved(
         found = [reports.get((pn, case)) for case in cases]
         whole = all(each is not None and each.status.value in _STORED_STATUSES for each in found)
         if not whole or solver_key(built.solver_runtime, again) != document.solver:
+            continue
+        mismatch = launch_mismatch(pn, SOLVER, built.solver_runtime, _launch_record(built, SOLVER))
+        if mismatch is not None:  # its solves ran in another environment than its key names
+            built.findings.append(mismatch)
+            for each in ("key", "key_document"):
+                built.parts[pn].pop(each, None)
             continue
         failed = stored(built.reuse.cache, document, files, made_by, [each for each in found if each])
         if failed is not None:
@@ -1081,6 +1120,7 @@ def _record_reused(
     built.rows[pn] = {"pn": pn, "state": "reused"}
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256, "reused")
     built.kernels.add(name)
+    built.reused_keys.setdefault(provider_of(name), set()).add(document.runtime_key)
     _analysis_inputs(pn, reused.files, built)
     measured = built.steps[pn][0]
     printed = set(plugin_roles(document))
@@ -1135,7 +1175,7 @@ def _record_built(pn: str, outcome: StageOutcome, staged: _Staged | None, built:
             built.findings.append(changed)
             built.fail(pn, SOURCE_CHANGED, f"{changed.message}, and it isn't the version's build")
             return
-        if not staged.keyed:
+        if not staged.keyed or _launched_elsewhere(pn, staged, built):
             built.parts[pn] = row
             return
         row["key"] = part_key(keyed)
@@ -1148,6 +1188,24 @@ def _record_built(pn: str, outcome: StageOutcome, staged: _Staged | None, built:
             if failed is not None:
                 built.findings.append(failed)
     built.parts[pn] = row
+
+
+def _launched_elsewhere(pn: str, staged: _Staged, built: _Rows) -> bool:
+    """Whether the keyed part ``pn``'s key names another environment than the one its kernel was launched in for
+    this build, which it then reports: such a part is neither stored nor keyed in the receipt."""
+    provider = provider_of(staged.request.kernel)
+    mismatch = launch_mismatch(pn, provider, staged.document.runtime_key, _launch_record(built, provider))
+    if mismatch is not None:
+        built.findings.append(mismatch)
+    return mismatch is not None
+
+
+def _launch_record(built: _Rows, provider: str) -> Sequence[LaunchedEnvironment | None] | None:
+    """The environments this build launched ``provider`` in, none when it launched it in none yet, or None when
+    the kernel keeps no launch record."""
+    if built.launches is None:
+        return None
+    return built.launches.launched().get(provider, ())
 
 
 def _stage_folder(job: Job, name: KernelName, pns: Sequence[str]) -> Path | Finding:
@@ -1187,6 +1245,7 @@ def _ask_stage(
         for pn in pns:
             built.fail(pn, finding.code, finding.message)
         return
+    built.served.add(reply.provider)
     outcome = stage_outcome(out_dir, stage, reply)
     for pn in pns:
         failure = outcome.failed.get(pn)
@@ -1320,6 +1379,7 @@ def _assembly_reply(
         built.producers[role] = reply.provider
         built.assembled[role] = files[key].sha256
     built.product_glb = files["productGlb"].data
+    built.served.add(reply.provider)
     for key, role in KEPT.items():
         built.producers[role] = reply.provider
         built.assembled[role] = files[key].sha256
@@ -1456,9 +1516,11 @@ def _sweep(
         if finding is None:
             return sweeping.not_run(joints, f"{reply.provider} gave no sweep")
         why = f"{reply.provider} gave no sweep: {finding.message}"
-        if reply.deadline_s is not None:
+        if reply.deadline_s is not None:  # the request went out and ran past its deadline: the provider ran
+            built.served.add(reply.provider)
             return _past_deadline(joints, reply.provider, reply.deadline_s, why, finding.code)
         return sweeping.not_run(joints, why, {"code": finding.code})
+    built.served.add(reply.provider)
     return sweeping.sweep_results(joints, reply.output.values.subjects, request.fits or ())
 
 
@@ -1604,6 +1666,7 @@ def _document(document: DocumentExport, built: _Rows, call: BuildCall) -> None:
         built.document_error = published
         return
     built.producers[role] = DOCUMENT_PROVIDER
+    built.served.add(DOCUMENT_PROVIDER)
     built.fcstd = (found.sha256, found.size)
 
 
@@ -1684,6 +1747,7 @@ def _finish(
     if built.fea is not None:
         expected = expected.built(STRENGTH).built(STIFFNESS)
     _documents(call, built, expected, swept)
+    _lock(built)
     extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
     taken = _measured(job, (*plan, *extra))
     if isinstance(taken, Finding):
@@ -1767,6 +1831,43 @@ def _late_withdrawn(
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
     update = {"status": CheckResultStatus.unknown, "reason": OUTPUT_CHANGED, "message": why, "measured": None}
     return result.model_copy(update=update)
+
+
+def _used(built: _Rows) -> frozenset[str]:
+    """The providers the build's own evidence shows ran for it (``_Rows.served``), each process plugin's, and the
+    solver's when its probe answered."""
+    used = built.served | set(built.process.producers.values())
+    if built.solver_tools is not None:
+        used.add(SOLVER)
+    return frozenset(used)
+
+
+def _lock_sources(built: _Rows) -> LockSources | None:
+    """What ``env/lock.txt`` is made from (:class:`~benchhand_core.kernel.build_lock.LockSources`): the kernel's
+    launch record, the providers the build used, and each provider's reused results with the environment their key
+    was computed from before any stage was sent; None when the kernel keeps no launch record."""
+    if built.launches is None:
+        return None
+    bound = {}
+    if built.reuse is not None:
+        bound = {
+            provider_of(kernel): environment_of(each) for kernel, each in built.reuse.environments.items()
+        }
+    if built.solver_answer is not None:
+        bound[SOLVER] = environment_of(built.solver_answer)
+    reused = {name: frozenset(keys) for name, keys in built.reused_keys.items()}
+    return LockSources(built.launches.launched(), _used(built), reused, bound)
+
+
+def _lock(built: _Rows) -> None:
+    """Publish ``env/lock.txt`` of the providers that ran for the build, in every build, never from a cache and
+    never from a lookup made now; the finding of a lock that can't be made is kept, and its role stays
+    ``output.missing``."""
+    published = publish_lock(built.job, _lock_sources(built))
+    if isinstance(published, Finding):
+        built.findings.append(published)
+    else:
+        built.lock = published
 
 
 def _credited_process(built: _Rows, measured: Sequence[Measured] | None = None) -> list[CheckResult]:
@@ -2028,13 +2129,15 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
     verified = {role: sha256 for role, sha256 in (*built.steps.values(), *built.features.values())}
     verified |= built.assembled
     published = dict(built.documents.published) if built.documents_credited else {}
-    documents: set[str] = set(DOCUMENT_ROLES)
+    documents: set[str] = {*DOCUMENT_ROLES, ENV_LOCK_ROLE}
     if built.document_role is not None:
         documents.add(built.document_role)
         if built.document_credited and built.fcstd is not None:
             published[built.document_role] = built.fcstd
     documents |= {each.output.role for each in measured if _plugin_role(each.output)}
     published |= _process_published(built)
+    if built.lock is not None:
+        published[ENV_LOCK_ROLE] = built.lock
     return tuple(
         Measured(each.output, None)
         if each.found is not None and not _holds(each.found, verified, (documents, published))
