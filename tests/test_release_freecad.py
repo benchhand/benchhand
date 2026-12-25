@@ -174,10 +174,14 @@ def test_an_installed_candidate_builds_freecad_from_the_downloaded_wheelhouse_an
     assert found["artifacts"] == [["cad/box.FCStd", "document"]]
     assert found["objects"] == [
         ["Assembly", "Assembly::AssemblyObject", None],
-        ["BOX-0001 Box", "App::Part", None],
+        ["BOX-0001 Box", "App::Part", "Make"],
         ["BOX-0001 solid", "Part::Feature", "BOX-0001 Box"],
+        ["Buy", "App::DocumentObjectGroup", None],
+        ["Construction", "App::DocumentObjectGroup", None],
+        ["Existing", "App::DocumentObjectGroup", None],
         ["Grounded box", "App::FeaturePython", "Joints"],
         ["Joints", "Assembly::JointGroup", "Assembly"],
+        ["Make", "App::DocumentObjectGroup", None],
         ["box", "App::Link", "Assembly"],
     ]
     (document,) = found["saved"]

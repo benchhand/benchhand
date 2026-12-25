@@ -10,7 +10,9 @@ export job reports the sha256 of the bytes it saved (``saved_sha256``), which ``
 names, so the readback reads only those bytes. A
 part's App::Part is labelled ``<PN> <title>``, and each solid of its STEP ``<PN> solid``, or ``<PN> solid <n>`` when
 the STEP holds more than one. The one Assembly is labelled ``Assembly``, a subassembly's ``<id> <title>``, and an
-occurrence's App::Link its id. ``Meta`` holds the version's name and commit and the status DRAFT. This module imports nothing of FreeCAD and nothing of the provider's runtime, so a
+occurrence's App::Link its id. ``Meta`` holds the version's name and commit and the status DRAFT. Each App::Part sits in
+the group of its ``supply``, ``Make``, ``Buy`` or ``Existing``, and the hidden ``Construction`` group holds a hidden
+``<joint id> frame`` for each joint (M4.20). This module imports nothing of FreeCAD and nothing of the provider's runtime, so a
 job imports it under ``freecadcmd``.
 """
 
@@ -103,6 +105,20 @@ def solid_labels(pn: str, count: int) -> list[str]:
     if count == 1:
         return [f"{pn} solid"]
     return [f"{pn} solid {number}" for number in range(1, count + 1)]
+
+
+GROUP_TYPE = "App::DocumentObjectGroup"
+SOURCING_GROUPS = {"make": "Make", "buy": "Buy", "existing": "Existing"}
+"""The group at the document's root that holds the App::Part of a part of each ``supply`` (M4.20)."""
+CONSTRUCTION_LABEL = "Construction"
+"""The hidden group at the document's root that holds a hidden frame for each joint, and nothing else."""
+FRAME_TYPE = "App::Placement"
+"""A construction frame: a placement that holds no shape and no origin of its own."""
+
+
+def frame_label(joint: str) -> str:
+    """The Label of the construction frame of the joint ``joint``."""
+    return f"{joint} frame"
 
 
 def unknown(reason: str) -> HookResultBase:

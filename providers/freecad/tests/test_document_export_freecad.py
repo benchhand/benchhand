@@ -139,6 +139,16 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     return path, step
 
 
+def group(label: str, *, visibility: bool = True) -> dict[str, Any]:
+    """A group at the document's root, as the readback reports it (M4.20)."""
+    return {
+        "label": label,
+        "typeId": "App::DocumentObjectGroup",
+        "parent": None,
+        "properties": {"Visibility": visibility},
+    }
+
+
 def scene(step: Path) -> dict[str, Any]:
     return {
         "project": "cube",
@@ -236,10 +246,11 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
                 "parent": None,
                 "properties": {"Visibility": True, "Placement": IDENTITY},
             },
+            group("Buy"),
             {
                 "label": "CUB-0001 Cube",
                 "typeId": "App::Part",
-                "parent": None,
+                "parent": "Make",
                 "properties": {"Visibility": False, "Placement": IDENTITY},
             },
             {
@@ -248,6 +259,8 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
                 "parent": "CUB-0001 Cube",
                 "properties": {"Visibility": True, "Placement": IDENTITY, "ShapeType": "Solid"},
             },
+            group("Construction", visibility=False),
+            group("Existing"),
             {
                 "label": "Grounded cube",
                 "typeId": "App::FeaturePython",
@@ -260,6 +273,7 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
                 "parent": "Assembly",
                 "properties": {"Visibility": True},
             },
+            group("Make"),
             {
                 "label": "cube",
                 "typeId": "App::Link",
@@ -332,10 +346,14 @@ def test_the_host_builds_the_shipped_lock_and_exports_a_read_back_document(
     ]
     assert objects == [
         ("Assembly", "Assembly::AssemblyObject", None),
-        ("CUB-0001 Cube", "App::Part", None),
+        ("Buy", "App::DocumentObjectGroup", None),
+        ("CUB-0001 Cube", "App::Part", "Make"),
         ("CUB-0001 solid", "Part::Feature", "CUB-0001 Cube"),
+        ("Construction", "App::DocumentObjectGroup", None),
+        ("Existing", "App::DocumentObjectGroup", None),
         ("Grounded cube", "App::FeaturePython", "Joints"),
         ("Joints", "Assembly::JointGroup", "Assembly"),
+        ("Make", "App::DocumentObjectGroup", None),
         ("cube", "App::Link", "Assembly"),
     ]
 
@@ -530,6 +548,17 @@ def joint_placements(document):
     }}
 
 
+def holders(document):
+    '''Each object's Label with the Labels of every object whose own Group list has it in: FreeCAD's Group lists
+    themselves, not the one parent the reader reports.'''
+    return {{
+        each.Label: sorted(
+            holder.Label for holder in document.Objects if "Group" in holder.PropertiesList and each in holder.Group
+        )
+        for each in document.Objects
+    }}
+
+
 def measure(document):
     solid = {{}}
     for each in document.Objects:
@@ -545,6 +574,7 @@ def measure(document):
         "solid": solid,
         "world": world(document),
         "joints": joint_placements(document),
+        "holders": holders(document),
     }}
 
 
@@ -891,10 +921,10 @@ def test_the_document_is_labelled_with_the_project_and_its_root_holds_one_assemb
     assert lamp["measured"]["document"]["label"] == "lamp-fdm"
     assert sorted(roots) == [
         ("Assembly", "Assembly::AssemblyObject"),
-        ("BD-0001 Pin", "App::Part"),
-        ("BOX-0001 Base box", "App::Part"),
-        ("HOL-0001 Holed plate", "App::Part"),
-        ("TWN-0001 Twin cubes", "App::Part"),
+        ("Buy", "App::DocumentObjectGroup"),
+        ("Construction", "App::DocumentObjectGroup"),
+        ("Existing", "App::DocumentObjectGroup"),
+        ("Make", "App::DocumentObjectGroup"),
         ("arm_sub Arm", "Assembly::AssemblyObject"),
         ("elbow_sub Elbow", "Assembly::AssemblyObject"),
     ]
@@ -910,13 +940,13 @@ def test_each_part_number_has_one_app_part_labelled_with_its_title_that_holds_a_
         for label, each in found.items()
         if "solid" in label or each["typeId"] == "App::Part"
     } == {
-        "BD-0001 Pin": ("App::Part", None),
+        "BD-0001 Pin": ("App::Part", "Make"),
         "BD-0001 solid": ("Part::Feature", "BD-0001 Pin"),
-        "BOX-0001 Base box": ("App::Part", None),
+        "BOX-0001 Base box": ("App::Part", "Make"),
         "BOX-0001 solid": ("Part::Feature", "BOX-0001 Base box"),
-        "HOL-0001 Holed plate": ("App::Part", None),
+        "HOL-0001 Holed plate": ("App::Part", "Buy"),
         "HOL-0001 solid": ("Part::Feature", "HOL-0001 Holed plate"),
-        "TWN-0001 Twin cubes": ("App::Part", None),
+        "TWN-0001 Twin cubes": ("App::Part", "Make"),
         "TWN-0001 solid 1": ("Part::Feature", "TWN-0001 Twin cubes"),
         "TWN-0001 solid 2": ("Part::Feature", "TWN-0001 Twin cubes"),
     }
@@ -1555,13 +1585,15 @@ attached with the Placement2 it had."""
 def jointed(
     built: tuple[Path, Path], twin_step: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> dict[str, dict[str, Any]]:
-    """One export of each jointed scene through the shipped provider: ``lamp-fdm``, its copy off its nominal, its
+    """One export of each jointed scene through the shipped provider: ``lamp-fdm``, ``lamp-cnc-link``, whose upper
+    link is made, ``lamp-fdm``'s copy off its nominal, its
     copy with ``j-003``'s parent moved and turned, the slider of M3.19 and ``nested_joints``, each with its result,
     its scene, the probe's measures, the core's expected tree, the copy of its document and the folder of the
     probe's changed copies."""
     root = tmp_path_factory.mktemp("jointed")
     bodies = {
         "lamp-fdm": fixture_scene(FIXTURES / "lamp-fdm", built[1]),
+        "lamp-cnc-link": fixture_scene(FIXTURES / "lamp-cnc-link", built[1]),
         "off-nominal": fixture_scene(off_nominal(root), built[1]),
         "moved-parent": fixture_scene(moved_parent(root), built[1]),
         "slider-sweep": fixture_scene(FIXTURES / "slider-sweep", built[1]),
@@ -1615,7 +1647,9 @@ NO_LIMITS = {
 }
 
 
-@pytest.mark.parametrize("scene", ["lamp-fdm", "off-nominal", "moved-parent", "slider-sweep", "nested"])
+@pytest.mark.parametrize(
+    "scene", ["lamp-fdm", "lamp-cnc-link", "off-nominal", "moved-parent", "slider-sweep", "nested"]
+)
 def test_a_jointed_scene_reads_back_as_the_cores_expected_tree(
     jointed: dict[str, dict[str, Any]], scene: str
 ) -> None:
@@ -1907,4 +1941,101 @@ def test_a_joint_that_moves_one_instance_of_a_definition_placed_twice_is_refused
     assert result["coverage"]["reason"].startswith(
         "the joint j-001 moves arm/elbow/pin, inside arm, which FreeCAD"
     )
+    assert result.get("artifacts", []) == []
+
+
+def held_by(objects: dict[str, dict[str, Any]], holder: str) -> list[str]:
+    return sorted(label for label, each in objects.items() if each["parent"] == holder)
+
+
+def test_the_lamps_make_buy_and_existing_groups_hold_its_hidden_app_parts_by_supply(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    """M4.20 under FreeCAD 1.1.4: each App::Part of ``lamp-fdm`` is in exactly one group and hidden."""
+    objects = objects_of(jointed["lamp-fdm"]["result"])
+    parts = {label: each for label, each in objects.items() if each["typeId"] == "App::Part"}
+
+    assert {label: held_by(objects, label) for label in ("Make", "Buy", "Existing")} == {
+        "Make": ["LMP-0001 Base plate and pivot boss", "LMP-0004 Lamp head housing"],
+        "Buy": [
+            "LMP-0008 Bushing SPIROL CMPL 4 X 8 EK CL8000",
+            "LMP-0009 Bushing SPIROL CMPL 4 X 6 EK CL8100",
+            "LMP-0010 Heat-set insert M10x1 x 12.7 OD 12.6",
+        ],
+        "Existing": ["LMP-0003 Upper link"],
+    }
+    assert {each["parent"] for each in parts.values()} == {"Make", "Buy", "Existing"}
+    assert [each["properties"]["Visibility"] for each in parts.values()] == [False] * 6
+    # the independent probe's own enumeration of every Group list: the reader reports one parent and could not name
+    # a second holder, so the reader's ``parent`` alone cannot show that there is only one
+    holders = jointed["lamp-fdm"]["measured"]["document"]["holders"]
+    assert {label: holders[label] for label in parts} == {
+        label: [each["parent"]] for label, each in parts.items()
+    }
+    assert all(len(held) == 1 for label, held in holders.items() if label in parts)
+    # FreeCAD's JointGroup also lists each of its joints under the Assembly (M4.19); no other object has two holders
+    twice = {label: held for label, held in holders.items() if len(held) > 1}
+    assert twice.keys() == set(held_by(objects, "Joints"))
+    assert all(held == ["Assembly", "Joints"] for held in twice.values())
+
+
+def test_the_cnc_lamps_upper_link_is_in_make_and_its_existing_group_is_present_and_empty(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    objects = objects_of(jointed["lamp-cnc-link"]["result"])
+
+    assert objects["LMP-0003 Upper link"]["parent"] == "Make"
+    assert objects["Existing"]["typeId"] == "App::DocumentObjectGroup"
+    assert held_by(objects, "Existing") == []
+
+
+def test_the_lamps_construction_holds_a_hidden_frame_per_joint_at_the_joints_frame_and_nothing_else(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    objects = objects_of(jointed["lamp-fdm"]["result"])
+    frames = held_by(objects, "Construction")
+
+    assert objects["Construction"]["properties"] == {"Visibility": False}
+    assert frames == ["j-003 frame", "j-007 frame", "j-008 frame", "j-009 frame"]
+    assert {objects[label]["typeId"] for label in frames} == {"App::Placement"}
+    assert [objects[label]["properties"]["Visibility"] for label in frames] == [False] * 4
+    holders = jointed["lamp-fdm"]["measured"]["document"]["holders"]
+    assert {label: holders[label] for label in frames} == {label: ["Construction"] for label in frames}
+    assert frames_agree(
+        frame_matrix([360, 0, 40], [0, 1, 0], "j-003"), objects["j-003 frame"]["properties"]["Placement"]
+    )
+    for frame, joint in zip(
+        frames, ["j-003 revolute", "j-007 fixed", "j-008 fixed", "j-009 fixed"], strict=True
+    ):
+        assert frames_agree(objects[joint]["properties"]["Frame1"], objects[frame]["properties"]["Placement"])
+
+
+@pytest.mark.parametrize("scene", ["lamp-fdm", "lamp-cnc-link", "nested"])
+def test_every_label_of_the_saved_document_is_its_own_and_none_carries_a_suffix_freecad_added(
+    jointed: dict[str, dict[str, Any]], scene: str
+) -> None:
+    """The readback's Labels are the core's expected ones, each once: none is a Label FreeCAD renamed."""
+    labels = [each["label"] for each in jointed[scene]["result"]["output"]["objects"]]
+
+    assert len(labels) == len(set(labels))
+    assert labels == [each["label"] for each in jointed[scene]["expected"]["objects"]]
+
+
+def test_a_part_titled_so_that_its_app_part_has_its_solids_label_is_refused_by_the_provider(
+    built: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """C-46: FreeCAD 1.1.4 renames the second ``LMP-0004 solid`` to ``LMP-0004 solid001``, so the provider is
+    ``unknown`` and publishes nothing, as the core refuses the same scene before any request."""
+    body = fixture_scene(FIXTURES / "lamp-fdm", built[1])
+    body["parts"] = [
+        part | {"title": "solid"} if part["pn"] == "LMP-0004" else part for part in body["parts"]
+    ]
+
+    result, _ = refused_by_provider(tmp_path, body)
+
+    assert result["coverage"] == {
+        "status": "unknown",
+        "reason": "'LMP-0004 solid' can't be the Label of its object, because FreeCAD gave it "
+        "'LMP-0004 solid001': another object has it",
+    }
     assert result.get("artifacts", []) == []

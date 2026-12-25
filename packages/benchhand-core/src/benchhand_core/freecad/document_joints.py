@@ -171,12 +171,19 @@ def matrix_product(outer: Matrix4, inner: Matrix4) -> list[float]:
     ]
 
 
+def joint_frame(joint: CadAppDocumentJoint, placements: Mapping[str, Matrix4]) -> list[float]:
+    """The frame of ``joint`` in world coordinates at nominal, where both its coordinate systems are: its ``origin``
+    and ``axis`` in the frame of its ``parent`` instance, composed with that instance's world placement. Call it on a
+    joint whose ``parent`` is an instance of the scene (:func:`joint_objects` checks it)."""
+    return matrix_product(
+        world_placement(joint.parent, placements), frame_matrix(joint.origin, joint.axis, joint.id)
+    )
+
+
 def _joint(
     joint: CadAppDocumentJoint, paths: _Paths, placements: Mapping[str, Matrix4]
 ) -> CadAppDocumentObject:
-    frame = matrix_product(
-        world_placement(joint.parent, placements), frame_matrix(joint.origin, joint.axis, joint.id)
-    )
+    frame = joint_frame(joint, placements)
     properties = CadAppDocumentProperties.model_validate(
         {
             "Visibility": True,

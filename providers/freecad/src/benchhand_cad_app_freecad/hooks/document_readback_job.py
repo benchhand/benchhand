@@ -8,8 +8,8 @@
 document. It opens the staged file the hook named and reports its Label, its ``Meta`` stamp, and each object's Label,
 ``TypeId``, the Label of the object it sits in (``None`` at the root) and ``Visibility``, sorted by Label, as
 ``CadAppDocumentExportOutput``. An App::Link also reports the Label of its ``LinkedObject`` and its ``Placement`` as a
-4×4 row-major matrix, an Assembly, an App::Part and a Part::Feature their own ``Placement`` (a solid's in its
-App::Part's frame, so a solid moved inside its part reads as moved), a Part::Feature the ``ShapeType`` of the shape it
+4×4 row-major matrix, an Assembly, an App::Part, a Part::Feature and a construction frame (``App::Placement``,
+M4.20) their own ``Placement`` (a solid's in its App::Part's frame, so a solid moved inside its part reads as moved), a Part::Feature the ``ShapeType`` of the shape it
 holds (``Null`` for none) and, for a shape that has an extent, its ``BoundBox`` (of the geometry alone, see
 ``geometry_box``), and a solid with a material its name and density. A joint reports its ``JointType``, the Labels
 its two references name, its two frames in world coordinates, as FreeCAD's Assembly composes each of its
@@ -47,6 +47,7 @@ from benchhand_cad_app_freecad.hooks.document import (
     ASSEMBLY_TYPE,
     DENSITY_UNIT,
     DOCUMENT_MAX_BYTES,
+    FRAME_TYPE,
     MATERIAL_DENSITY_PROPERTY,
     MATERIAL_NAME_PROPERTY,
     META_COMMIT,
@@ -61,9 +62,9 @@ from benchhand_cad_app_freecad.hooks.document import (
 from benchhand_cad_app_freecad.hooks.document_joints import ENABLE_FLAGS, LIMIT_UNITS
 from benchhand_cad_app_freecad.job_main import main
 
-PLACED = frozenset({"App::Link", "App::Part", "Part::Feature", ASSEMBLY_TYPE})
-"""The kinds whose ``Placement`` the readback reports: where a link, an Assembly, an App::Part or a solid sits in its
-parent."""
+PLACED = frozenset({"App::Link", "App::Part", "Part::Feature", ASSEMBLY_TYPE, FRAME_TYPE})
+"""The kinds whose ``Placement`` the readback reports: where a link, an Assembly, an App::Part, a solid or a
+construction frame sits in its parent."""
 
 
 class NotOpenedError(Exception):
