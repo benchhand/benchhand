@@ -25,6 +25,8 @@ from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge
 from benchhand_core.guide.bootstrap import BOOTSTRAP_MESSAGE, render_skill
 from benchhand_core.harness.install_tool import harness_install_body
+from benchhand_core.project import onepath
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.tools import wiring
 from typer.testing import CliRunner, Result
 
@@ -558,10 +560,8 @@ def test_a_rerun_replaces_only_the_skill_and_leaves_the_users_other_skills(
     assert stale.read_text(encoding="utf-8") == render_skill()
     assert other.read_text(encoding="utf-8") == "my own skill\n"
     assert sorted(path.name for path in (project / ".claude" / "skills").iterdir()) == ["benchhand", "mine"]
-    assert sorted(path.name for path in stale.parent.iterdir()) == [".benchhand", "SKILL.md"]
-    [kept] = [path for path in (stale.parent / ".benchhand" / "recovered").rglob("SKILL.md")]
-    # The replaced file stays in its slot (ADR-0026).
-    assert kept.read_text(encoding="utf-8") == "an old text\n"
+    # The write settled, so the slot that held the replaced text is pruned and the folder holds only the skill.
+    assert [path.name for path in stale.parent.iterdir()] == ["SKILL.md"]
     assert (again.exit_code, again_envelope["payload"]["skill"]["change"]) == (0, "unchanged")
 
 
@@ -663,3 +663,61 @@ def test_a_claude_folder_linked_inside_the_project_is_followed(project: Path, ma
     assert result.exit_code == 0
     written = project / "agents" / "skills" / "benchhand" / "SKILL.md"
     assert written.read_text(encoding="utf-8") == render_skill()
+
+
+def test_a_settled_write_leaves_only_the_skill_in_its_folder_even_where_the_goal_is_linked(
+    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skill = project / SKILL
+    skill.parent.mkdir(parents=True)
+    skill.write_text("an old text\n", encoding="utf-8")
+    # A file system with no no-replace rename installs the goal by a link, which keeps a second name of the goal.
+    monkeypatch.setattr(onepath, "rename_new_at", lambda *_args, **_kwargs: False)
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert envelope["findings"] == []
+    assert skill.read_text(encoding="utf-8") == render_skill()
+    assert [path.name for path in skill.parent.iterdir()] == ["SKILL.md"]
+
+
+def _kill_after_publishing(name: str) -> None:
+    """Stand for the process dying where the write was: the skill is in place, and plan.json and its slot stay."""
+    if name == "goal.removed":
+        raise RuntimeError(name)
+
+
+def test_a_retry_settles_a_write_a_kill_left_though_the_skill_already_holds_the_text(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    skill = project / SKILL
+    skill.parent.mkdir(parents=True)
+    skill.write_text("an old text\n", encoding="utf-8")
+    argv = ["install", "--harness", "claude-code", "--project", str(project), "--json"]
+    with fault_hook(_kill_after_publishing):
+        interrupted = CliRunner().invoke(cli_app, argv, obj=make_edge(argv))
+    assert interrupted.exit_code == 1
+    assert skill.read_text(encoding="utf-8") == render_skill()
+    assert onepath.pending_paths(skill.parent), "the kill must leave the plan"
+
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert envelope["payload"]["skill"]["change"] == "unchanged"
+    assert onepath.pending_paths(skill.parent) == []
+    assert [path.name for path in skill.parent.iterdir()] == ["SKILL.md"]
+
+
+def test_a_dry_run_settles_nothing_a_kill_left(project: Path, make_edge: MakeEdge) -> None:
+    skill = project / SKILL
+    skill.parent.mkdir(parents=True)
+    skill.write_text("an old text\n", encoding="utf-8")
+    argv = ["install", "--harness", "claude-code", "--project", str(project), "--json"]
+    with fault_hook(_kill_after_publishing):
+        CliRunner().invoke(cli_app, argv, obj=make_edge(argv))
+
+    result, _ = run(make_edge, "--harness", "claude-code", "--project", str(project), "--dry-run")
+
+    assert result.exit_code == 0
+    assert len(onepath.pending_paths(skill.parent)) == 1
