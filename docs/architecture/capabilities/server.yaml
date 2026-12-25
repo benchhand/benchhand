@@ -532,7 +532,9 @@ cli:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/debug.py#debug_call
     note: Calls any tool of the debug surface through the same code path as
-      MCP. A job tool's wait for its final result is bhn-mol-rk7c.2.
+      MCP. A job tool answers pending on stderr; the command waits for the job to
+      end, bounded by the long hook deadline plus a margin, and prints the
+      job's final result on stdout.
   - name: docs
     capability: docs-index
     status: proposed

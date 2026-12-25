@@ -23,10 +23,12 @@ end: it asks the run's job service for the job's status until the job is ``succe
 ``interrupted``, then calls ``jobs.result`` through the chain, which reads the result spec 011's finaliser stamped and
 audited when the job ended. It prints that final envelope on stdout and exits by it (FR-048). A job that ended
 ``interrupted``, which has no kept result, prints ``jobs.result``'s own answer for it: a ``refused`` envelope with the
-call that started the job as its next action. So does a wait that is interrupted (Ctrl-C): the job is stopped as the
-run ends, and the command prints that interrupted result. A run with no job service, a start that no job service
-holds, prints the ``pending`` envelope on stderr, leaves stdout empty and exits 1, so a job's start is never taken for
-its result."""
+call that started the job as its next action. A wait that is interrupted (Ctrl-C) says only that: a ``refused``
+``jobs.not_finalised`` that names the job and gives ``jobs.result`` of it as the next action, because the job may still
+run, or end ``cancelled`` as the run stops it. A wait that outlasts the job's deadline, which a keyed retry that
+attached to another process's running job can reach, is a ``refused`` ``jobs.wait_timed_out`` that names the job and
+gives ``jobs.status`` of it. A run with no job service, a start that no job service holds, prints the ``pending``
+envelope on stderr, leaves stdout empty and exits 1, so a job's start is never taken for its result."""
 
 from __future__ import annotations
 
@@ -59,6 +61,11 @@ JOB_RESULT_UNREADABLE = "cli.debug.job_result_unreadable"
 JOBS_RESULT = "jobs.result"
 POLL_SECONDS = 0.05
 """How long the wait for a job sleeps between two asks of its status."""
+WAIT_MARGIN_SECONDS = 60.0
+"""What the wait for a job allows beyond the job's own deadline, which is the long hook deadline in force
+(``providers.long_hook_timeout_s``): the stop of a provider request that passed it, and the finalising that follows."""
+WAIT_TIMED_OUT = "jobs.wait_timed_out"
+JOBS_STATUS = "jobs.status"
 ENDED = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
 """The statuses of a job that has ended, which is the end of the wait."""
 
@@ -96,11 +103,11 @@ def debug_call(  # noqa: PLR0913  (each command takes --limit, --project and --j
     envelope = edge.call(tool, raw, surface=Surface.debug)
     if envelope.status is EnvelopeStatus.pending:
         typer.echo(render_json(envelope), err=True)
-        envelope = _final(edge, envelope, tool, raw)
+        envelope = _final(edge, envelope)
     _leave(edge, envelope, json_output)
 
 
-def _final(edge: Edge, pending: Envelope, tool: str, raw: bytes) -> Envelope:
+def _final(edge: Edge, pending: Envelope) -> Envelope:
     """The final result of the job ``pending`` names, after the wait for its end (FR-048). An envelope with no job, or
     a run with no job service, is no result: the command exits 1 with nothing on stdout."""
     if pending.job is None or edge.runtime is None:
@@ -108,9 +115,11 @@ def _final(edge: Edge, pending: Envelope, tool: str, raw: bytes) -> Envelope:
         raise typer.Exit(1)
     job_id = pending.job.job_id
     try:
-        _wait_for_end(edge, job_id)
+        ended = _wait_for_end(edge, job_id)
     except KeyboardInterrupt:
-        return _interrupted(job_id, tool, raw)
+        return _interrupted(job_id)
+    if not ended:
+        return _timed_out(job_id, _wait_limit(edge))
     result = edge.call(JOBS_RESULT, json.dumps({"job_id": job_id}).encode(), surface=Surface.debug)
     return _kept(result) if result.status is EnvelopeStatus.ok else result
 
@@ -119,19 +128,32 @@ def _pause() -> None:
     time.sleep(POLL_SECONDS)
 
 
-def _wait_for_end(edge: Edge, job_id: str) -> None:
-    """Ask the job service for the job's status, between pauses, until the job ended. Each ask reaps the job if its
-    work is over, which is what finalises it (spec 004). An answer that isn't a status, or a service that is gone,
-    ends the wait: ``jobs.result`` then gives the reason."""
+def _now() -> float:
+    return time.monotonic()
+
+
+def _wait_limit(edge: Edge) -> float:
+    """The most seconds the wait for a job takes: the job's deadline, the long hook deadline in force, and a margin."""
+    return edge.limits.values["providers.long_hook_timeout_s"].value + WAIT_MARGIN_SECONDS
+
+
+def _wait_for_end(edge: Edge, job_id: str) -> bool:
+    """Ask the job service for the job's status, between pauses, until the job ended, which is True; False when the
+    job is still not over after ``_wait_limit``. Each ask reaps the job if its work is over, which is what finalises
+    it (spec 004). An answer that isn't a status, or a service that is gone, ends the wait: ``jobs.result`` then gives
+    the reason."""
     assert edge.runtime is not None  # noqa: S101 - _final checked it
+    due = _now() + _wait_limit(edge)
     while True:
         _pause()
         try:
             answer = edge.runtime.jobs.run(lambda service: job_status(service, job_id))
         except (JobServiceUnavailable, JobServiceShuttingDown):
-            return
+            return True
         if not isinstance(answer, Answered) or answer.handle.status in ENDED:
-            return
+            return True
+        if _now() >= due:
+            return False
 
 
 def _kept(result: Envelope) -> Envelope:
@@ -150,16 +172,36 @@ def _kept(result: Envelope) -> Envelope:
         return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
 
 
-def _interrupted(job_id: str, tool: str, raw: bytes) -> Envelope:
-    """The interrupted result of a wait that was interrupted: spec 004's answer for an interrupted job, ``refused`` with
-    ``jobs.not_finalised`` and, as its next action, the call that started the job, which is the call to make again."""
-    refusal = NotFinalised(job_id, JobStatus.interrupted, ReRunCall(tool=tool, arguments=json.loads(raw)))
-    finding = error(NotFinalised.code, JOBS_RESULT, str(refusal), subject=JOBS_RESULT)
-    actions = [EnvelopeNextAction.model_validate(item) for item in refusal.next_actions]
-    parts = ResultParts(
-        status=EnvelopeStatus.refused, findings=[finding], reason=finding.message, next_actions=actions
+def _interrupted(job_id: str) -> Envelope:
+    """The result of a wait that was interrupted: ``refused`` with ``jobs.not_finalised``. It says the wait was
+    interrupted, not that the job was: the job may still run, or end ``cancelled`` as the run stops it. Its next action
+    is ``jobs.result`` of the job."""
+    message = (
+        f"the wait for job {job_id} was interrupted, so its result is unknown: the job may still run, or end cancelled "
+        f"as this command stops it; read its result with jobs.result of job {job_id}"
     )
-    return build(parts)
+    return _not_waited(NotFinalised.code, message, ReRunCall(tool=JOBS_RESULT, arguments={"job_id": job_id}))
+
+
+def _timed_out(job_id: str, seconds: float) -> Envelope:
+    """The result of a wait past its bound: ``refused`` with ``jobs.wait_timed_out``, and ``jobs.status`` of the job
+    as the next action, because the job is not over and may be another process's."""
+    message = (
+        f"job {job_id} was still not over after {seconds:g} s, so the wait ended: read its status with jobs.status of "
+        f"job {job_id}, and its result with jobs.result once it has ended"
+    )
+    return _not_waited(WAIT_TIMED_OUT, message, ReRunCall(tool=JOBS_STATUS, arguments={"job_id": job_id}))
+
+
+def _not_waited(code: str, message: str, call: ReRunCall) -> Envelope:
+    """A ``refused`` envelope whose one finding is ``code``, and whose next action is ``call``."""
+    finding = error(code, JOBS_RESULT, message, subject=JOBS_RESULT)
+    action = EnvelopeNextAction(
+        tool=call.tool, arguments=dict(call.arguments), reason=message, needs_user=False
+    )
+    return build(
+        ResultParts(status=EnvelopeStatus.refused, findings=[finding], reason=message, next_actions=[action])
+    )
 
 
 def _leave(edge: Edge, envelope: Envelope, as_json: bool) -> None:
