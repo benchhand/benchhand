@@ -29,8 +29,9 @@ from benchhand_core.kernel.part_plan import StagedFile, part_stages
 from benchhand_kernel import part as part_module
 from benchhand_kernel import step
 from provider_driver import provider
+from repo_support import CHECKOUT
 
-LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
+LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 FONT = "assets/fonts/base-engraving.ttf"
 LAMP_PARTS = ("LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010")
 TOLERANCE_MM = 1e-6

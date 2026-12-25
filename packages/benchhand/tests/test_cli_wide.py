@@ -64,12 +64,13 @@ from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.project.open import Opened, open_project
 from inline_snapshot import snapshot
 from pydantic import BaseModel
+from repo_support import CHECKOUT
 from typer._click.core import Command
 from typer._click.exceptions import UsageError
 
 Words = tuple[str, ...]
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = CHECKOUT
 DISPATCH = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale" / "dispatch.cel.toml"
 PRODUCT = REPO_ROOT / (
     "packages/benchhand-contracts/src/benchhand_contracts/examples/record/product.examples.json"

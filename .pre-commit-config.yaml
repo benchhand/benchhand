@@ -53,6 +53,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^(.*\.py|pyproject\.toml)$
+      - id: ast-grep
+        name: ast-grep rules (rules/)
+        entry: task lint-ast
+        language: system
+        pass_filenames: false
+        files: ^((packages|providers)/.*\.py|sgconfig\.yml|rules/)
       - id: typos
         name: typos
         entry: task spell

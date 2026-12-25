@@ -48,10 +48,11 @@ from benchhand_core.project.open import (
 )
 from benchhand_core.providers import builtin, discovery
 from benchhand_core.storage import atomic
+from repo_support import CHECKOUT
 from typer.testing import CliRunner, Result
 
 MakeEdge = Callable[..., Edge]
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = CHECKOUT
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel"
 DISPATCH = FIXTURES / "stale" / "dispatch.cel.toml"
 CHECKS = FIXTURES / "explanations" / "checks-all-explained.cel.toml"

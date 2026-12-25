@@ -32,8 +32,9 @@ from benchhand_core.config.load import SETTINGS_RETIRED_KEY
 from benchhand_core.middleware.registry import REGISTRY_FILE
 from platformdirs import user_config_path
 from provider_world import CLI_RUN, SYNTHETIC, manifest_text
+from repo_support import CHECKOUT
 
-LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
+LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
 
 
 def _finding(code: str) -> dict[str, str]:

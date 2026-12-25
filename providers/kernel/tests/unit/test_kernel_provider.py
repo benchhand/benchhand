@@ -23,8 +23,9 @@ from benchhand_provider import HookParamsBase, ProtocolError
 from benchhand_provider.conformance import load_inputs, load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
+from repo_support import CHECKOUT
 
-MANIFESTS = Path(__file__).resolve().parents[2] / "manifests"
+MANIFESTS = CHECKOUT / "providers" / "kernel" / "manifests"
 CONFORMANCE = MANIFESTS.parent / "conformance"
 INPUTS = CONFORMANCE / "cadquery" / "conformance-inputs.json"
 """Both kernels' inputs hold the same ``outside`` entries; the typed ``call`` cases run in the kernel environments."""

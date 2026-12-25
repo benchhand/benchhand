@@ -17,16 +17,16 @@ import os
 import tomllib
 from collections.abc import Iterator
 from importlib import resources
-from pathlib import Path
 
 import pytest
+from repo_support import CHECKOUT
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("BENCHHAND_KERNEL_SUITE") != "build123d",
     reason="bd_warehouse and bd_materials are in the build123d environment only",
 )
 
-MANIFEST = Path(__file__).resolve().parents[2] / "manifests" / "kernel-build123d.toml"
+MANIFEST = CHECKOUT / "providers" / "kernel" / "manifests" / "kernel-build123d.toml"
 THIN = "iso4035"
 """The thin (jam) nut of bd_warehouse's HexNut, the type of both bad rows. A corner chamfer takes the box across
 the corners a little under s / cos(30 deg), so the tests read its size as bd_warehouse builds it."""

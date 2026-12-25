@@ -16,10 +16,9 @@ from typing import Any
 from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.providers import InputRoots, ProviderHost
+from repo_support import PACKAGES
 
-SYNTHETIC = (
-    Path(__file__).resolve().parents[2] / "benchhand-core" / "tests" / "fixtures" / "synthetic_provider.py"
-)
+SYNTHETIC = PACKAGES / "benchhand-core" / "tests" / "fixtures" / "synthetic_provider.py"
 
 CLI_RUN = {"hooks": [{"kind": "cli", "id": "run"}]}
 """The ``initialize`` reply keys that make the synthetic provider declare ``cli/run``."""

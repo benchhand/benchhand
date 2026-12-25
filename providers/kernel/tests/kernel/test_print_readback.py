@@ -60,6 +60,7 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
 from OCP.TopoDS import TopoDS_Compound
 from provider_driver import Host, provider
+from repo_support import CHECKOUT
 
 if os.environ.get("BENCHHAND_KERNEL_SUITE") != "build123d":
     pytest.skip("lib3mf and trimesh are in the build123d lock only", allow_module_level=True)
@@ -71,7 +72,7 @@ PN = "TST-0001"
 TURNED = {"axis": [1, 0, 0], "deg": 90}
 TURNED_TRANSFORM = "1.000000 0.000000 0.000000 0.000000 0.000000 1.000000 0.000000 -1.000000 0.000000 0.000000 0.000000 0.000000"
 SIZE = (10.0, 20.0, 30.0)
-MANIFEST = Path(__file__).resolve().parents[2] / "manifests" / "kernel-build123d.toml"
+MANIFEST = CHECKOUT / "providers" / "kernel" / "manifests" / "kernel-build123d.toml"
 PASS = {"pn": PN, "status": "pass", "failures": []}
 
 

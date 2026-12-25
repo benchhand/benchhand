@@ -76,6 +76,7 @@ from benchhand_core.providers.findings import STDERR_LABEL
 from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
 from benchhand_core.tools.provider_cli import provider_cli_body
 from provider_world import CLI_RUN, SYNTHETIC, World, manifest_text, world
+from repo_support import PACKAGES
 from typer.testing import CliRunner
 
 FLAGS = defined_flags(Path(benchhand.__file__).parent / "flags.yaml")
@@ -1399,7 +1400,7 @@ def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(
 
 # ------------------------------------------------------------------------------ acceptance (bead bhn-gxh5)
 
-ECHO_DIR = Path(__file__).resolve().parents[2].parent / "benchhand-provider" / "examples" / "echo"
+ECHO_DIR = PACKAGES / "benchhand-provider" / "examples" / "echo"
 """The reference provider: the only built-in provider until the Phase 4 providers exist."""
 BUILTIN_CLI = [("freecad", "probe", "read"), ("solver-calculix", "probe", "read")]
 """Every ``cli`` entry of every built-in provider, as ``(provider, command, access)``. An entry a manifest declares

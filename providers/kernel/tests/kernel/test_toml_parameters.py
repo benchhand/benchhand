@@ -36,13 +36,14 @@ from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, st
 from benchhand_core.providers.manifests import load_manifest
 from benchhand_kernel import adapters
 from provider_driver import Result, provider
+from repo_support import CHECKOUT
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
     pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 
-MANIFESTS = Path(__file__).resolve().parents[2] / "manifests"
-LAMP_FDM = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "lamp-fdm"
+MANIFESTS = CHECKOUT / "providers" / "kernel" / "manifests"
+LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 FONT = "assets/fonts/base-engraving.ttf"
 BASE = "LMP-0001"
 HEAD = {"cadquery": "import cadquery as cq\n", "build123d": "import build123d as bd\n"}[SUITE]

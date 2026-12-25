@@ -33,12 +33,13 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt
 from provider_driver import FEATURES, Result, provider
+from repo_support import CHECKOUT
 
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 BASE_V = 7434.513322353837  # 20 x 20 x 20 with a through bore of diameter 6: 8000 - 180 pi
 ARM_V = 1858.6283305884592  # 20 x 20 x 5, 20 above the base, with a bore of diameter 6: 2000 - 45 pi
 BASE, ARM = "TST-0001", "TST-0002"
-MANIFESTS = Path(__file__).resolve().parents[2] / "manifests"
+MANIFESTS = CHECKOUT / "providers" / "kernel" / "manifests"
 
 
 def box(low: tuple[float, float, float], size: tuple[float, float, float]) -> Any:

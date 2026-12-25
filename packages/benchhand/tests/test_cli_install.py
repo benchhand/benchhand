@@ -26,10 +26,11 @@ from benchhand.cli.edge import Edge
 from benchhand_core.guide.bootstrap import BOOTSTRAP_MESSAGE, render_skill
 from benchhand_core.harness.install_tool import harness_install_body
 from benchhand_core.tools import wiring
+from repo_support import CHECKOUT
 from typer.testing import CliRunner, Result
 
 MakeEdge = Callable[..., Edge]
-LAMP_FDM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "lamp-fdm"
+LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 BENCHHAND = str(Path(sys.executable).parent / "benchhand")
 """The program the registration holds: the ``benchhand`` beside the Python that runs these tests."""
 SKILL = ".claude/skills/benchhand/SKILL.md"

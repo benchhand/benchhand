@@ -33,13 +33,14 @@ from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, UNBUILT
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 from benchhand_core.storage.legacy import PATH_REFUSED
+from repo_support import PACKAGES
 
 from .conftest import sha256, write_yaml
 from .digest_case import write_case
 
 TODAY = date(2026, 6, 1)
 SEALED_HISTORY = ("hw/versions", "hw/checks", "hw/releases")
-CORE_SOURCE = Path(__file__).resolve().parents[3] / "src" / "benchhand_core"
+CORE_SOURCE = PACKAGES / "benchhand-core" / "src" / "benchhand_core"
 
 
 # The anchor `_frozen` records: the assessment forms none, since no seal carried the prototype's packet.

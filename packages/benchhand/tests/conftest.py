@@ -26,9 +26,10 @@ from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from benchhand_core.providers.discovery import provider_roots
 from benchhand_core.tools import wiring
 from openfeature.provider import FeatureProvider
+from repo_support import CHECKOUT
 
 MakeEdge = Callable[..., Edge]
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = CHECKOUT
 
 
 def _build_celcheck(tmp_path_factory: pytest.TempPathFactory, *tags: str) -> Path:

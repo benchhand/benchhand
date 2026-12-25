@@ -32,13 +32,14 @@ from _font import write_font
 from benchhand_kernel import adapters, fonts, glb, step
 from benchhand_kernel.model import ModelError, ParameterMissing
 from provider_driver import Result, provider
+from repo_support import CHECKOUT
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
     pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 OTHER = next(kernel for kernel in adapters.KERNELS if kernel != SUITE)
 MANIFEST = tomllib.loads(
-    (Path(__file__).resolve().parents[2] / "manifests" / f"kernel-{SUITE}.toml").read_text(encoding="utf-8")
+    (CHECKOUT / "providers" / "kernel" / "manifests" / f"kernel-{SUITE}.toml").read_text(encoding="utf-8")
 )
 """The manifest of this suite's provider: its name and the kernel its environment declares."""
 DECLARED = next(

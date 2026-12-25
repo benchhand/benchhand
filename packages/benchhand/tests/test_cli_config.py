@@ -36,6 +36,7 @@ from benchhand_core.record.finding import Finding
 from benchhand_core.tools import wiring
 from platformdirs import user_config_path
 from pydantic_core import to_json
+from repo_support import CHECKOUT
 
 MakeEdge = Callable[..., Edge]
 
@@ -45,7 +46,7 @@ SETTINGS_LIMIT_UNKNOWN = "settings.limit_unknown"
 SETTINGS_LIMIT_OUT_OF_RANGE = "settings.limit_out_of_range"
 SETTINGS_NO_PROJECT = "settings.no_project"
 """The contract's own spelling, written out here so a change of it fails these tests."""
-LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
+LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
 BYTES = "chain.max_arguments_bytes"
 DEPTH = "chain.max_arguments_depth"
 RESULT_BOUND = "envelope.result_bound_bytes"

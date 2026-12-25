@@ -19,10 +19,10 @@ from __future__ import annotations
 import math
 import os
 import tomllib
-from pathlib import Path
 from typing import Any
 
 import pytest
+from repo_support import CHECKOUT
 from test_inspect import IDENTITY, World, box
 
 pytestmark = pytest.mark.skipif(
@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(
     reason="python-fcl and pin are in the build123d environment only",
 )
 
-FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
+FIXTURES = CHECKOUT / "tests" / "fixtures"
 FLOOR = 1 / 64
 FIT = {
     "id": "IF-001",

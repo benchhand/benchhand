@@ -50,6 +50,7 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 | Each shipped rule list's `<stem>.celbundle.json` is current (spec 002, FR-021); `cel-bundles` rewrites them | `cel-bundles-check` | | | Yes | `lint` job |
 | Each shipped rule list compiles, from a temporary copy, to its committed bundle byte for byte (spec 002, FR-021, FR-041) | `cel-bundles-recompile` | | | | `lint` job |
 | Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `lint` job |
+| ast-grep rules (`rules/`, `sgconfig.yml`): a test counts no `parents[N]` (N of 2 or more) up from its own file | `lint-ast` | A `.py` file under `packages/` or `providers/`, `sgconfig.yml` or `rules/` | | Yes | `lint` job |
 | Spelling | `spell` | Yes | | Yes | `lint` job |
 | TOML format | `lint-toml` | A `.toml` file | | Yes | `lint` job |
 | Workflow lint, offline | `lint-workflows` | A file under `.github/` | | Yes | `lint` job |

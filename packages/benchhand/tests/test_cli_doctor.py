@@ -40,10 +40,11 @@ from benchhand_core.providers.host import ProviderHost
 from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
 from provider_world import manifest_text
+from repo_support import CHECKOUT
 
 MakeEdge = Callable[..., Edge]
 
-TEMPLATE_HW = Path(__file__).resolve().parents[3] / "reference/skills/cad-record/assets/project-template/hw"
+TEMPLATE_HW = CHECKOUT / "reference/skills/cad-record/assets/project-template/hw"
 
 UV_FIX = "Install uv with its official installer or your system's package manager, then run benchhand setup."
 UV_SCRIPT = '#!/bin/sh\necho "uv 0.9.7 (0adb44480 2025-10-30)"\n'

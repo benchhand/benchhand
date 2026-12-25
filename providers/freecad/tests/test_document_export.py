@@ -51,11 +51,11 @@ from freecad_stand_in import (
     make_stand_in,
     private_state,  # noqa: F401 - an autouse fixture
 )
+from repo_support import CHECKOUT
 from wait_support import wait_until
 
 SHIPPED = (
-    Path(__file__).resolve().parents[3]
-    / "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
+    CHECKOUT / "packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/benchhand-provider.toml"
 )
 METHOD = "cad-app/document-export"
 FAST_TIMERS = Timers(cancel_grace=1.0, shutdown=2.0, exit=2.0)

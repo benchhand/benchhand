@@ -36,6 +36,7 @@ import pytest
 from _builds import part
 from benchhand_kernel import adapters
 from provider_driver import provider
+from repo_support import CHECKOUT
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
@@ -60,7 +61,7 @@ from benchhand_kernel.drawing.resolved import PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, item  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
 
-PROJECT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "bracket-sheet"
+PROJECT = CHECKOUT / "tests" / "fixtures" / "bracket-sheet"
 CQ = Path(__file__).resolve().parents[1] / "fixtures" / "bracket-sheet-cq"
 DATE, REVISION = "2026-12-23", "v0.1.0"
 TITLE = {

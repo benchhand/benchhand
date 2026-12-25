@@ -13,12 +13,12 @@ import importlib.util
 import tomllib
 from collections.abc import Iterator
 from importlib.machinery import ModuleSpec
-from pathlib import Path
 
 import pytest
 from benchhand_kernel import adapters
+from repo_support import CHECKOUT
 
-MANIFESTS = Path(__file__).resolve().parents[2] / "manifests"
+MANIFESTS = CHECKOUT / "providers" / "kernel" / "manifests"
 
 
 @pytest.fixture
