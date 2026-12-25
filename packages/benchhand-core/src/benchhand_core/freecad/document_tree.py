@@ -66,6 +66,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 
 from benchhand_core.freecad.document_groups import (
+    FRAME_SUFFIX,
     FRAME_TYPE,
     SOURCING_GROUPS,
     construction_objects,
@@ -165,12 +166,69 @@ def tree_differences(expected: CadAppDocumentExportOutput, found: CadAppDocument
     right = {each.label: each for each in found.objects}
     if len(left) != len(expected.objects) or len(right) != len(found.objects):
         differing.append("objects")  # a Label twice: no object can be told apart by it
-    differing += sorted(
+    off = {
         label
         for label in left.keys() | right.keys()
         if label not in left or label not in right or not _same_object(left[label], right[label])
-    )
-    return differing
+    }
+    off |= _markers_off_their_joints(left, right)
+    return differing + sorted(off)
+
+
+def _markers_off_their_joints(
+    expected: Mapping[str, CadAppDocumentObject], found: Mapping[str, CadAppDocumentObject]
+) -> set[str]:
+    """The Labels of the construction frames of ``expected`` whose full placement, against the read-back frames of the
+    joint they mark, isn't the expected one. §22 puts a marker at its joint's frame, turn included, so a marker turned
+    about its +Z alone is off its joint though each agrees with the expected one by :func:`frames_agree`; all three
+    turned together are not (M4.19's shared turn). A marker or joint ``found`` lacks is already a difference."""
+    off: set[str] = set()
+    for label, marker in expected.items():
+        if marker.type_id != FRAME_TYPE or not label.endswith(FRAME_SUFFIX) or label not in found:
+            continue
+        prefix = label.removesuffix(FRAME_SUFFIX) + " "
+        for joint_label, joint in expected.items():
+            if not (
+                joint_label.startswith(prefix) and joint_label in found and _frames_of(joint) is not None
+            ):
+                continue
+            # a joint that differs is named already: its marker is measured against frames that aren't its own
+            if _same_object(joint, found[joint_label]) and not _marker_turns_agree(
+                (marker, joint), (found[label], found[joint_label])
+            ):
+                off.add(label)
+    return off
+
+
+def _frames_of(obj: CadAppDocumentObject) -> dict[str, Any] | None:
+    """The ``Placement``, ``Frame1`` and ``Frame2`` ``obj`` has, or None for a joint that has no frames."""
+    held = obj.properties.model_dump(by_alias=True, exclude_none=True)
+    return held if JOINT_FRAMES <= held.keys() else None
+
+
+def _marker_turns_agree(
+    expected: tuple[CadAppDocumentObject, CadAppDocumentObject],
+    found: tuple[CadAppDocumentObject, CadAppDocumentObject],
+) -> bool:
+    """Whether ``found``'s marker is turned against each of its joint's frames as ``expected``'s is, within
+    ``PLACEMENT_RAD``; ``False`` for a matrix that isn't a finite 4×4 proper rotation or a joint without frames."""
+    held = [each.properties.model_dump(by_alias=True, exclude_none=True) for each in (*expected, *found)]
+    if any(JOINT_FRAMES - each.keys() for each in (held[1], held[3])) or any(
+        "Placement" not in each for each in (held[0], held[2])
+    ):
+        return False
+    for name in sorted(JOINT_FRAMES):
+        matrices = [held[0]["Placement"], held[1][name], held[2]["Placement"], held[3][name]]
+        if not all(len(each) == len(IDENTITY) for each in matrices):
+            return False
+        if not all(_number(value) and math.isfinite(value) for each in matrices for value in each):
+            return False
+        blocks = [_rotation(each) for each in matrices]
+        if not all(_is_rotation(block) for block in blocks):
+            return False
+        if rotation_angle(_relative(blocks[1], blocks[0]), _relative(blocks[3], blocks[2])) > PLACEMENT_RAD:
+            return False
+    return True
 
 
 def _same_object(expected: CadAppDocumentObject, found: CadAppDocumentObject) -> bool:

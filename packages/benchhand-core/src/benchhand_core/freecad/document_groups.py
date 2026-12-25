@@ -41,9 +41,12 @@ FRAME_TYPE: Final = "App::Placement"
 """The type of a construction frame: a placement that holds no shape and no origin of its own."""
 
 
+FRAME_SUFFIX: Final = " frame"
+
+
 def frame_label(joint: str) -> str:
     """The Label of the construction frame of the joint ``joint`` (§22): ``<joint id> frame``."""
-    return f"{joint} frame"
+    return f"{joint}{FRAME_SUFFIX}"
 
 
 def group_object_count(scene: CadAppDocumentExportInput) -> int:

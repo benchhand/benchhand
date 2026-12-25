@@ -22,7 +22,15 @@ from benchhand_core.freecad.document_tree import (
     tree_differences,
 )
 
-from freecad.test_freecad_document_joints import FIXTURES, LAMP_FDM, objects, scene_of, tree_of
+from freecad.test_freecad_document_joints import (
+    FIXTURES,
+    LAMP_FDM,
+    changed_tree,
+    objects,
+    scene_of,
+    tree_of,
+    turned,
+)
 
 LAMP_CNC_LINK = FIXTURES / "lamp-cnc-link"
 GROUPS = ("Make", "Buy", "Existing")
@@ -173,7 +181,8 @@ def test_a_part_titled_so_that_its_app_part_has_its_solids_label_has_no_tree_nam
 
 
 def test_a_readback_with_an_app_part_outside_its_group_or_a_frame_moved_differs_in_that_object() -> None:
-    """A construction frame turned about its +Z is the same frame, as a joint's is; one moved is not."""
+    """A construction frame turned about its +Z alone is no longer at its joint's frame (§22), and one moved is not
+    either; the three turned together are covered in test_freecad_document_joints."""
     expected = tree_of(scene_of(LAMP_FDM))
     dumped = expected.model_dump(mode="json", by_alias=True, exclude_none=True)
     for each in dumped["objects"]:
@@ -205,6 +214,33 @@ def test_a_readback_with_an_app_part_outside_its_group_or_a_frame_moved_differs_
     turned_frame = {"Visibility": False, "Placement": turned}
     moved_frame = {"Visibility": False, "Placement": moved}
     shown_frame = {"Visibility": True, "Placement": frame}
-    assert tree_differences(expected, changed("j-003 frame", properties=turned_frame)) == []
+    assert tree_differences(expected, changed("j-003 frame", properties=turned_frame)) == ["j-003 frame"]
     assert tree_differences(expected, changed("j-003 frame", properties=moved_frame)) == ["j-003 frame"]
     assert tree_differences(expected, changed("j-003 frame", properties=shown_frame)) == ["j-003 frame"]
+
+
+def test_a_marker_is_at_its_joints_frames_within_1e_9_rad_and_a_shared_turn_of_all_three_is_the_same_tree() -> (
+    None
+):
+    """PR #1273 review r1 (P1): the marker's full placement is compared with the read-back frames of its joint, so a
+    marker turned about its +Z alone differs, 0.9e-9 rad is the same tree and 1.4e-9 is not. The joint that differs
+    is named by itself: its marker is measured against frames that aren't the expected ones."""
+    expected = tree_of(scene_of(LAMP_FDM))
+    joint, marker = (
+        objects(expected)["j-003 revolute"]["properties"],
+        objects(expected)["j-003 frame"]["properties"],
+    )
+    axis = [0.0, 1.0, 0.0]
+
+    def with_marker_turned(angle: float) -> CadAppDocumentExportOutput:
+        return changed_tree(expected, "j-003 frame", Placement=turned(marker["Placement"], axis, angle))
+
+    assert tree_differences(expected, with_marker_turned(0.9e-9)) == []
+    assert tree_differences(expected, with_marker_turned(1.4e-9)) == ["j-003 frame"]
+    assert tree_differences(expected, with_marker_turned(3.141592653589793)) == ["j-003 frame"]
+    together = changed_tree(
+        with_marker_turned(1.0),
+        "j-003 revolute",
+        **{name: turned(joint[name], axis, 1.0) for name in ("Frame1", "Frame2")},
+    )
+    assert tree_differences(expected, together) == []

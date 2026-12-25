@@ -548,6 +548,17 @@ def joint_placements(document):
     }}
 
 
+def holders(document):
+    '''Each object's Label with the Labels of every object whose own Group list has it in: FreeCAD's Group lists
+    themselves, not the one parent the reader reports.'''
+    return {{
+        each.Label: sorted(
+            holder.Label for holder in document.Objects if "Group" in holder.PropertiesList and each in holder.Group
+        )
+        for each in document.Objects
+    }}
+
+
 def measure(document):
     solid = {{}}
     for each in document.Objects:
@@ -563,6 +574,7 @@ def measure(document):
         "solid": solid,
         "world": world(document),
         "joints": joint_placements(document),
+        "holders": holders(document),
     }}
 
 
@@ -1954,6 +1966,17 @@ def test_the_lamps_make_buy_and_existing_groups_hold_its_hidden_app_parts_by_sup
     }
     assert {each["parent"] for each in parts.values()} == {"Make", "Buy", "Existing"}
     assert [each["properties"]["Visibility"] for each in parts.values()] == [False] * 6
+    # the independent probe's own enumeration of every Group list: the reader reports one parent and could not name
+    # a second holder, so the reader's ``parent`` alone cannot show that there is only one
+    holders = jointed["lamp-fdm"]["measured"]["document"]["holders"]
+    assert {label: holders[label] for label in parts} == {
+        label: [each["parent"]] for label, each in parts.items()
+    }
+    assert all(len(held) == 1 for label, held in holders.items() if label in parts)
+    # FreeCAD's JointGroup also lists each of its joints under the Assembly (M4.19); no other object has two holders
+    twice = {label: held for label, held in holders.items() if len(held) > 1}
+    assert twice.keys() == set(held_by(objects, "Joints"))
+    assert all(held == ["Assembly", "Joints"] for held in twice.values())
 
 
 def test_the_cnc_lamps_upper_link_is_in_make_and_its_existing_group_is_present_and_empty(
@@ -1976,6 +1999,8 @@ def test_the_lamps_construction_holds_a_hidden_frame_per_joint_at_the_joints_fra
     assert frames == ["j-003 frame", "j-007 frame", "j-008 frame", "j-009 frame"]
     assert {objects[label]["typeId"] for label in frames} == {"App::Placement"}
     assert [objects[label]["properties"]["Visibility"] for label in frames] == [False] * 4
+    holders = jointed["lamp-fdm"]["measured"]["document"]["holders"]
+    assert {label: holders[label] for label in frames} == {label: ["Construction"] for label in frames}
     assert frames_agree(
         frame_matrix([360, 0, 40], [0, 1, 0], "j-003"), objects["j-003 frame"]["properties"]["Placement"]
     )

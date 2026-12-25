@@ -350,7 +350,7 @@ def test_a_readback_whose_joint_frame_or_limit_differs_is_not_the_expected_tree(
 def test_a_readback_whose_second_frame_alone_turns_about_its_own_axis_is_not_the_expected_tree() -> None:
     """PR #1263 review r1 (P1): FreeCAD measures a revolute joint's angle between its frames' X axes, so ``Frame2``
     turned 30° about its own +Z, the limits unchanged, moves the joint's zero by 30°. Each frame still puts the joint
-    at its origin about its axis. Both frames turned together leave the zero where it was: the control."""
+    at its origin about its axis. Both frames turned together, with the marker at them, leave the zero where it was: the control."""
     expected = tree_of(scene_of(LAMP_FDM))
     joint = objects(expected)["j-003 revolute"]["properties"]
     axis = [0.0, 1.0, 0.0]
@@ -362,7 +362,10 @@ def test_a_readback_whose_second_frame_alone_turns_about_its_own_axis_is_not_the
         "j-003 revolute"
     ]
     both = {name: turned(joint[name], axis, math.radians(30)) for name in ("Frame1", "Frame2")}
-    assert tree_differences(expected, changed_tree(expected, "j-003 revolute", **both)) == []
+    marker = objects(expected)["j-003 frame"]["properties"]["Placement"]
+    together = changed_tree(expected, "j-003 revolute", **both)
+    together = changed_tree(together, "j-003 frame", Placement=turned(marker, axis, math.radians(30)))
+    assert tree_differences(expected, together) == []
 
 
 def test_frames_turned_apart_by_0_9e_9_rad_agree_and_by_1_4e_9_rad_or_30_degrees_do_not() -> None:

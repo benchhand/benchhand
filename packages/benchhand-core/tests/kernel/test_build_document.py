@@ -681,8 +681,8 @@ def test_a_document_whose_second_joint_frame_alone_turns_about_its_axis_fails_th
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
     """PR #1263 review r1 (P1): ``j-003``'s ``Frame2`` turned 30° about its own +Z, the ±45° limits unchanged, with
-    matching artifact and readback digests, moves FreeCAD's zero of the joint. Both frames turned together don't: the
-    control."""
+    matching artifact and readback digests, moves FreeCAD's zero of the joint. Both frames turned together, with the marker at
+    them, don't: the control."""
     project, version, _ = lamp
 
     def turn(*names: str) -> Callable[[dict[str, Any]], None]:
@@ -690,6 +690,11 @@ def test_a_document_whose_second_joint_frame_alone_turns_about_its_axis_fails_th
             joint = revolute(output)
             for name in names:
                 joint[name] = turned(joint[name], [0.0, 1.0, 0.0], math.radians(30))
+            if names == ("Frame1", "Frame2"):  # the marker is at the joint's frames, so it turns with them
+                marker = next(each for each in output["objects"] if each["label"] == "j-003 frame")[
+                    "properties"
+                ]
+                marker["Placement"] = turned(marker["Placement"], [0.0, 1.0, 0.0], math.radians(30))
 
         return change
 
@@ -697,6 +702,38 @@ def test_a_document_whose_second_joint_frame_alone_turns_about_its_axis_fails_th
     both = built(project, version, FakeFreeCAD(change=turn("Frame1", "Frame2")))
     assert not both.failed, both.errors
     assert (both.job.folder / ROLE).read_bytes() == DOCUMENT
+
+
+def test_a_document_whose_construction_marker_alone_turns_about_its_axis_fails_the_build_with_no_receipt(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1273 review r1 (P1): ``j-003 frame`` turned 180° about its own +Z, ``Frame1`` and ``Frame2`` unchanged, with
+    matching digests, is a marker that isn't at its joint's frame (§22). All three turned together are: the control,
+    M4.19's allowance for a shared turn."""
+    project, version, _ = lamp
+    marker = "j-003 frame"
+
+    def turn(*names: str) -> Callable[[dict[str, Any]], None]:
+        def change(output: dict[str, Any]) -> None:
+            joint = revolute(output)
+            for name in names:
+                if name != marker:
+                    joint[name] = turned(joint[name], [0.0, 1.0, 0.0], math.pi)
+            if marker in names:
+                placed = next(each for each in output["objects"] if each["label"] == marker)["properties"]
+                placed["Placement"] = turned(placed["Placement"], [0.0, 1.0, 0.0], math.pi)
+
+        return change
+
+    alone = built(project, version, FakeFreeCAD(change=turn(marker)))
+
+    assert_failed_with_no_document(alone, "build.document_mismatch")
+    (mismatch,) = [finding for finding in alone.errors if finding.code == "build.document_mismatch"]
+    assert f"{marker} differ" in mismatch.message
+    together = built(project, version, FakeFreeCAD(change=turn(marker, "Frame1", "Frame2")))
+    assert not together.failed, together.errors
+    assert (together.job.folder / ROLE).read_bytes() == DOCUMENT
+    assert (together.job.folder / "receipt.json").exists()
 
 
 @pytest.mark.parametrize(
