@@ -22,7 +22,7 @@ from typing import IO, Any
 from benchhand_provider import contract
 
 from benchhand_core.providers import sinks, wire
-from benchhand_core.providers.deadlines import Timer
+from benchhand_core.providers.deadlines import DEADLINE_KEY, Timer
 from benchhand_core.providers.delivery import callbacks_run
 from benchhand_core.providers.diagnostics import (
     INTERNAL_ERROR,
@@ -195,7 +195,9 @@ def _each_on_its_own_thread(settles: list[Callable[[], None]]) -> None:
 
 def _timeout_of(waiter: _Waiter) -> ProviderFailure:
     return host_failure(
-        PROVIDER_TIMEOUT, f"the hook {waiter.method} passed its deadline of {waiter.seconds:g} s"
+        PROVIDER_TIMEOUT,
+        f"the hook {waiter.method} passed its deadline of {waiter.seconds:g} s",
+        detail={DEADLINE_KEY: waiter.seconds},
     )
 
 
@@ -204,6 +206,7 @@ def _headroom_timeout(waiter: _Waiter, left: float) -> ProviderFailure:
         PROVIDER_TIMEOUT,
         f"the hook {waiter.method} had {max(left, 0.0):.3g} s left of its deadline of {waiter.seconds:g} s, no more "
         f"than its reply headroom of {waiter.headroom:g} s: nothing was sent",
+        detail={DEADLINE_KEY: waiter.seconds},
     )
 
 

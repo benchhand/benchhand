@@ -545,6 +545,19 @@ def _tree(root: Path) -> dict[str, str]:
     return {path: entry for path, entry in snapshot(root).items() if "/.benchhand/logs" not in f"/{path}"}
 
 
+def test_at_analysis_the_guide_s_model_build_action_says_to_raise_a_sweep_deadline_by_its_providers_timeouts_key(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    guided = _opened(run, tmp_path, "analysis").call(GUIDE, {})
+
+    (build,) = [action for action in guided["next_actions"] if action["tool"] == "model.build"]
+    assert build["reason"] == (
+        "the newest version has no build, or a build check that isn't pass; a joint sweep that was not run "
+        "because its hook passed its deadline names the providers.timeouts key to raise in benchhand.toml, so "
+        "raise it before building again"
+    )
+
+
 def test_a_condition_whose_next_names_no_tool_the_guide_can_give_stays_a_warning(
     run: tuple[Inputs, Any], tmp_path: Path
 ) -> None:

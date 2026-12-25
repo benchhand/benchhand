@@ -263,7 +263,7 @@ from benchhand_core.kernel.reuse import (
 )
 from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
-from benchhand_core.kernel.sweep_stage import SWEEP_OUT, SweepKernel
+from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
@@ -288,6 +288,7 @@ from benchhand_core.project.read import Refused as ReadRefused
 from benchhand_core.project.read import decode, read_bytes
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.deadlines import deadline_advice
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.record.finding import error, warning
 from benchhand_core.report.build import ReportSource
@@ -1235,8 +1236,21 @@ def _sweep(
         if finding is None:
             return sweeping.not_run(joints, f"{reply.provider} gave no sweep")
         why = f"{reply.provider} gave no sweep: {finding.message}"
+        if reply.deadline_s is not None:
+            return _past_deadline(joints, reply.provider, reply.deadline_s, why, finding.code)
         return sweeping.not_run(joints, why, {"code": finding.code})
     return sweeping.sweep_results(joints, reply.output.values.subjects, request.fits or ())
+
+
+def _past_deadline(
+    joints: Mapping[str, ProjectJoint], provider: str, seconds: float, why: str, code: str
+) -> list[CheckResult]:
+    """Each side ``sweep.not_run`` because the sweep's hook passed its deadline of ``seconds``: the message opens with
+    the provider, the hook, the deadline and the ``benchhand.toml`` key that raises it, and the report holds them."""
+    key = f"{provider}:{SWEEP_HOOK}"
+    advice = deadline_advice(provider, SWEEP_HOOK, seconds)
+    report = {"code": code, "provider": provider, "hook": SWEEP_HOOK, "deadline_s": seconds, "setting": key}
+    return sweeping.not_run(joints, f"{advice}. {why}", report)
 
 
 def _sweep_request(

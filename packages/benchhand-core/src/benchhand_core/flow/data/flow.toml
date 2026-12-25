@@ -169,7 +169,7 @@ next = "version.save"
 
 [[transitions.when]]
 cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\")"
-message = "the newest version has no build, or a build check that isn't pass"
+message = "the newest version has no build, or a build check that isn't pass; a joint sweep that was not run because its hook passed its deadline names the providers.timeouts key to raise in benchhand.toml, so raise it before building again"
 next = "model.build"
 
 [[transitions.when]]
