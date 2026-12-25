@@ -50,8 +50,14 @@ each folder opened from the one above it with no link followed, the put-back of 
 way to the path, or ``.benchhand/recovered/`` and the plan's folder in it, that is a link or not a folder is
 ``write.path_outside``, and nothing moves there, even when a checkout swapped the link in after an earlier step
 looked. The install opens its folders the same way and creates the goal through the last one's descriptor, so a
-link swapped in after the check sends no file outside; a folder replaced meanwhile is ``write.path_outside`` once the
-goal is in the folder it opened. The first path that stops,
+link swapped in after the check sends no file outside. The folder is checked to be still the one at the path once
+it is opened and again right before the rename or link that publishes the goal, so a folder moved out meanwhile gets
+nothing, ``write.path_outside``; one moved out once the goal is published has that file taken back out of it. An
+exploration round's resume witnesses every file it installs (:mod:`~benchhand_core.project.plan_created`), and its
+abort displaces the plan's bytes only from the file the plan published, checked again on the file it displaced, so
+an editor's file with the same bytes is put back, never moved into a slot, as ``write.conflict``. Its resume, live
+or a replay, refuses before each path once a round of the exploration is numbered past the plan's
+(``exploration.round_closed`` for a replaced round). The first path that stops,
 with ``write.conflict``, ``write.path_outside`` or ``write.cross_device``, stops the run: no later path is written,
 and the intent stays.
 
@@ -303,7 +309,8 @@ class _Sides:
 
 class _MovedAway(Exception):
     """A decision retitle's live run found that an editor moved or removed a file of the plan that only the plan
-    may remove: its decision, or a document it rewrites. The run settles its own changes back (:func:`_settle_moved`)."""
+    may remove: its decision, or a document it rewrites; or an exploration round's found a round past its own. The
+    run settles its own changes back (:func:`_settle_moved`)."""
 
     def __init__(self, finding: Finding) -> None:
         super().__init__(finding.code)
