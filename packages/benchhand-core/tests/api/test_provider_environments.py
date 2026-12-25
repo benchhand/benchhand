@@ -50,6 +50,7 @@ import platformdirs
 import pytest
 from benchhand_contracts import ProviderManifest
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
+from benchhand_contracts.models.provider.warm_state_schema import WarmState, WarmUpValue
 from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.freecad.host import Host as FreeCADHost
 from benchhand_core.providers import (
@@ -1585,6 +1586,24 @@ def test_build_tool_progress_keeps_each_line_as_written_and_the_last_one_without
     assert output == b"  indented  \n\ttabbed\n\nlast, unterminated"
 
 
+@pytest.mark.usefixtures("wheels")  # lets the test start a process
+def test_build_tool_progress_splits_at_a_carriage_return_as_at_a_newline_and_the_tail_keeps_it(
+    tmp_path: Path,
+) -> None:
+    """A tool's CRLF line ends and its redraws by ``\\r`` give lines the ``WarmState`` contract takes, none with a CR."""
+    script = "import sys; sys.stderr.write('one\\r\\ntwo\\rthree\\n\\r\\nlast\\r')"
+    lines: list[str] = []
+    bounds = Bounds(time.monotonic() + WAIT_SECONDS, threading.Event())
+    code, output = run_tool(
+        [sys.executable, "-c", script], cwd=tmp_path, bounds=bounds, tail_bytes=4096, progress=lines.append
+    )
+    assert code == 0
+    assert lines == ["one", "two", "three", "last"]
+    for line in lines:
+        WarmState(state=WarmUpValue.running, progress=line)  # the contract refuses a CR or an LF
+    assert output == b"one\r\ntwo\rthree\n\r\nlast\r"
+
+
 def test_build_changed_from_names_only_the_providers_own_earlier_key(tmp_path: Path, wheels: Path) -> None:
     builder = builder_in(tmp_path)
     first = builder.build(request("synthpkg", provider="one"))
@@ -2627,6 +2646,36 @@ def test_warm_up_start_while_one_runs_reuses_it_and_says_so(
         assert third.reused is False
         assert third.ended.wait(WAIT_SECONDS)
     assert builder.started == ["synthetic"]  # the third found the folder and built nothing
+
+
+class EndingLock(PausingLock):
+    """A lock that lets the warm-up run to its end just after the calling thread's first release, so a ``start`` that
+    read its result after the lock would find the warm-up gone."""
+
+    def __init__(self, caller: threading.Thread, warmer: EnvironmentWarmer) -> None:
+        super().__init__()
+        self._caller, self._warmer, self._ended = caller, warmer, False
+
+    def release(self) -> None:
+        self._lock.release()
+        if threading.current_thread() is self._caller and not self._ended:
+            self._ended = True
+            assert self._warmer.wait(WAIT_SECONDS)
+
+
+@pytest.mark.hard_timeout(4)
+def test_warm_up_start_says_which_providers_it_covers_though_the_warm_up_ended_as_it_returned(
+    tmp_path: Path,
+) -> None:
+    warmer = EnvironmentWarmer(gated(tmp_path), lambda _provider: None)  # no provider builds anything
+    ending = EndingLock(threading.current_thread(), warmer)
+    warmer.__dict__.update(_lock=ending, _changed=threading.Condition(cast(Any, ending)))
+    try:
+        started = warmer.start(runnable(tmp_path, "alpha", "bravo"))
+        assert started.ended.wait(WAIT_SECONDS)
+    finally:
+        warmer.close()
+    assert (started.reused, started.providers) == (False, frozenset({"alpha", "bravo"}))
 
 
 @pytest.mark.hard_timeout(2)

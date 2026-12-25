@@ -18,7 +18,9 @@ FR-037, FR-074, FR-075; research R12; critique C5; security review S1 and S6).
 - ``start`` warms the runnable providers of a discovery, the authorized and selected ones (FR-074), and returns at
   once. Its thread feeds one job per provider into the build queue as space opens; its end is signalled once every
   job has ended. A start while a warm-up runs reuses that one, and says which providers it covers (``WarmStart``).
-  ``state`` starts nothing.
+  A start that reuses a warm-up changes nothing of it: only the start that is accepted runs its ``accepted`` callback,
+  under the lock, so what the caller binds to the warm-up (``ProviderHost`` keeps the lock bytes the call opened)
+  is the accepted call's, from before the first provider is asked for to the warm-up's end. ``state`` starts nothing.
 - ``close`` refuses later callers, wakes every lease's wait with the closed failure, fails the queued jobs, cancels
   the running ones, and gives and logs the threads still running at its deadline. A job that ends after the close
   reads ``stopped``, even on a found folder. A stopped build removes its partial folder.
@@ -72,6 +74,11 @@ RequestOf = Callable[[DiscoveredProvider], BuildRequest | None]
 warm-up calls it holding the warmer's lock, so the close can't pass between its check and the call: it must be a
 lookup that doesn't block and doesn't call back into the warmer."""
 
+PrepareOf = Callable[[DiscoveredProvider, BuildRequest, threading.Event], BuildRequest]
+"""The request the warm-up's job builds from, given the provider, the request ``RequestOf`` gave and the job's cancel:
+the preparation a normal launch does, which may build wheels and so runs on the job's worker thread, under its
+cancel and the builder's time limits, never under the warmer's lock."""
+
 
 @dataclass(frozen=True)
 class EnvironmentState:
@@ -106,6 +113,7 @@ class _Job:
     ``merged`` is the job it handed its holders to. Only the close sets ``cancel``."""
 
     request: BuildRequest
+    prepare: Callable[[threading.Event], BuildRequest] | None = None
     providers: set[str] = field(default_factory=set)
     holders: int = 0
     running: bool = False
@@ -170,6 +178,7 @@ class EnvironmentWarmer:
         self,
         builder: EnvironmentBuilder,
         request_of: RequestOf,
+        prepare: PrepareOf | None = None,
         *,
         pool_size: int = POOL_SIZE,
         queue_keys: int = QUEUE_KEYS,
@@ -177,6 +186,7 @@ class EnvironmentWarmer:
     ) -> None:
         self._builder = builder
         self._request_of = request_of
+        self._prepare = prepare
         self._pool_size = max(1, pool_size)
         self._queue_keys = queue_keys
         self._request_queue_length = request_queue_length
@@ -198,9 +208,12 @@ class EnvironmentWarmer:
 
     # ---- the warm-up
 
-    def start(self, discovery: Discovery) -> WarmStart:
+    def start(self, discovery: Discovery, accepted: Callable[[], None] | None = None) -> WarmStart:
         """Start warming the missing environments of the runnable providers, and return at once. A warm-up that
-        runs is reused, and nothing more starts."""
+        runs is reused, and nothing more starts, ``accepted`` not called. ``accepted`` is called once, under the
+        lock and before the warm-up's thread starts, when this start begins a warm-up: it must not block or call
+        back into the warmer. The providers the start covers are read under the lock, before the warm-up's thread
+        can end and clear them."""
         with self._lock:
             if self._warm_up is not None:
                 return WarmStart(True, self._warm_up, self._warm_names)
@@ -209,10 +222,12 @@ class EnvironmentWarmer:
                 ended.set()
                 return WarmStart(False, ended)
             self._warm_up = ended
-            self._warm_names = frozenset(provider.name for provider in discovery.providers)
-            self._warming = set(self._warm_names)
+            names = self._warm_names = frozenset(provider.name for provider in discovery.providers)
+            self._warming = set(names)
+            if accepted is not None:
+                accepted()
             self._spawn(self._warm, (discovery.providers, ended), "environment-warm-up")
-        return WarmStart(False, ended, self._warm_names)
+            return WarmStart(False, ended, names)
 
     def _warm(self, providers: tuple[DiscoveredProvider, ...], ended: threading.Event) -> None:
         held: list[_Job] = []
@@ -242,7 +257,14 @@ class EnvironmentWarmer:
         name = provider.name
         try:
             request = self._request_of(provider)
-            return None if request is None else self._admit(request, cancel=None)
+            if request is None:
+                return None
+            prepare = self._prepare
+            return self._admit(
+                request,
+                cancel=None,
+                prepare=None if prepare is None else lambda cancel: prepare(provider, request, cancel),
+            )
         except Exception as error:  # one provider's bad request must not end the warm-up of the others
             if not isinstance(error, ProviderFailure):
                 log.exception("the environment request of %s failed", name)
@@ -251,6 +273,12 @@ class EnvironmentWarmer:
             return None
         finally:
             self._warming.discard(name)
+
+    def wait(self, timeout: float) -> bool:
+        """True once no warm-up runs, waiting at most ``timeout`` seconds for the one that does. Starts nothing."""
+        with self._lock:
+            running = self._warm_up
+        return True if running is None else running.wait(max(0.0, timeout))
 
     # ---- the preflight
 
@@ -339,7 +367,13 @@ class EnvironmentWarmer:
             raise EnvironmentBuildFailure("the build ended without an environment", state="finished")
         return job.built
 
-    def _admit(self, request: BuildRequest, *, cancel: threading.Event | None) -> _Job:
+    def _admit(
+        self,
+        request: BuildRequest,
+        *,
+        cancel: threading.Event | None,
+        prepare: Callable[[threading.Event], BuildRequest] | None = None,
+    ) -> _Job:
         """Join the provider's job, or queue a new one. A lease, which has a ``cancel``, is refused at once past the
         build queue's bound; the warm-up waits for space. The caller holds the lock."""
         name = request.provider
@@ -349,7 +383,9 @@ class EnvironmentWarmer:
                 raise _closed_failure()
             if cancel is not None and cancel.is_set():
                 raise _cancelled_failure()
-            job = self._by_provider.get(name) or self._queued(request, refuse=cancel is not None)
+            job = self._by_provider.get(name) or self._queued(
+                request, refuse=cancel is not None, prepare=prepare
+            )
             if job is not None:
                 job.providers.add(name)
                 job.holders += 1
@@ -357,7 +393,13 @@ class EnvironmentWarmer:
                 return job
             self._changed.wait()
 
-    def _queued(self, request: BuildRequest, *, refuse: bool) -> _Job | None:
+    def _queued(
+        self,
+        request: BuildRequest,
+        *,
+        refuse: bool,
+        prepare: Callable[[threading.Event], BuildRequest] | None = None,
+    ) -> _Job | None:
         """A new job in the build queue, with a worker for it, or None when the queue is full and ``refuse`` is
         false. The jobs past the idle workers wait; at most ``queue_keys`` do. The caller holds the lock."""
         waiting = len(self._queue) - (self._pool_size - self._running)
@@ -368,7 +410,7 @@ class EnvironmentWarmer:
                 PROVIDER_BUSY,
                 f"{waiting} environment builds already wait for the build pool, its queue is full",
             )
-        job = _Job(request)
+        job = _Job(request, prepare)
         self._queue.append(job)
         if self._workers < self._pool_size:
             self._workers += 1
@@ -427,7 +469,8 @@ class EnvironmentWarmer:
 
     def _resolve_and_build(self, job: _Job) -> BuiltEnvironment | None:
         """Resolve the job's key, then give the folder found or build it. None when another job builds the key."""
-        resolved = self._builder.resolve(job.request, cancel=job.cancel, install_python=True)
+        request = job.request if job.prepare is None else job.prepare(job.cancel)
+        resolved = self._builder.resolve(request, cancel=job.cancel, install_python=True)
         with self._lock:
             job.resolved = resolved
         if (found := self._builder.found(resolved)) is not None:

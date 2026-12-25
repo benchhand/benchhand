@@ -71,6 +71,10 @@ class ProviderInspection:
     needs: Needs
     cli: tuple[CliItem, ...]
     findings: tuple[Finding, ...]
+    warm_gap: str | None = None
+    """Why ``env.warm`` builds nothing for an environment the host does build when the provider starts, or None when
+    the warm-up builds it or the provider has none. A ``freecad`` provider that names a lock or lists pinned files is
+    built at its start, under the FreeCAD found then, so the warm-up can't build it: it is neither warmed nor ready."""
 
 
 @dataclass(frozen=True)
@@ -129,7 +133,20 @@ def _inspected(
         needs=manifest.needs,
         cli=provider.cli,
         findings=tuple(findings),
+        warm_gap=_warm_gap(provider),
     )
+
+
+FREECAD_WARM_GAP = "the warm-up builds no freecad environment: it is built when the provider starts, under the FreeCAD found then"
+"""The ``warm_gap`` of a ``freecad`` provider with an environment."""
+
+
+def _warm_gap(provider: DiscoveredProvider) -> str | None:
+    manifest = provider.manifest
+    if manifest.environment.kind != "freecad":
+        return None
+    has_lock = getattr(manifest.environment, "lock", None) is not None
+    return FREECAD_WARM_GAP if has_lock or pinned_files(manifest) else None
 
 
 def _not_available(name: str) -> EnvironmentState:

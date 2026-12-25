@@ -425,16 +425,21 @@ cli:
   - name: doctor --warm
     descriptor: env.warm
     capability: env-doctor
-    status: planned
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/doctor.py#doctor
     phase: 4
     access: admin
     role: admin
     source:
-      kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md#functional-requirements
-    note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
-      registers with the provider environments. Its body lands in
-      bhn-mol-rk7c.1; until then the call fails with tool.not_built.
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/doctor.py#doctor
+    note: Runs the plain doctor, then the descriptor env.warm (spec 009, FR-054),
+      waits for the warm-up and prints its first response and completion times
+      apart. It refuses outside a project; plain doctor does not. A freecad
+      provider's environment is built when the provider starts, so the warm-up
+      builds none for it; the command names it not_run and exits 1, as it does
+      for any environment not ready or prebuilt when the warm-up ends.
   - name: setup
     descriptor: env.setup
     capability: setup
