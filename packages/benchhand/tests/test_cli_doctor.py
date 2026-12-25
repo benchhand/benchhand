@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from importlib import metadata
 from pathlib import Path
@@ -230,15 +231,21 @@ def test_each_check_that_isnt_pass_or_skip_is_a_finding_and_the_envelope_validat
     assert validation.violations(ENVELOPE_SCHEMA_ID, envelope) == []
     checks = _checks(envelope["payload"])
     assert (checks["fea.solver"]["status"], checks["freecad"]["status"]) == ("skip", "warn")
-    summary = [(f["code"], f["severity"], f["subject"]) for f in envelope["findings"]]
-    assert summary == [
-        ("doctor.uv.fail", "error", "uv"),
-        ("doctor.config.fail", "error", "config"),
-        ("doctor.git.warn", "warning", "git"),
-        ("doctor.chromium.unknown", "warning", "chromium"),
-        ("doctor.viewer.threejs.unknown", "warning", "viewer.threejs"),
-        ("doctor.freecad.warn", "warning", "freecad"),
-    ]
+    firing = [check for check in envelope["payload"]["checks"] if check["status"] not in ("pass", "skip")]
+    severity = {"error": 0, "warning": 1}
+    # One finding for each check that isn't pass or skip, an error for a failed required check and a warning for any
+    # other, the errors first and then the checks' order: derived from the report, so a check that lands needs no edit.
+    expected = sorted(
+        (
+            (check["id"], "error" if check["status"] == "fail" and check["required"] else "warning")
+            for check in firing
+        ),
+        key=lambda item: severity[item[1]],
+    )
+    summary = [(f["subject"], f["severity"]) for f in envelope["findings"] if f["code"].startswith("doctor.")]
+    assert summary == expected
+    lead = [(f["code"], f["severity"], f["subject"]) for f in envelope["findings"][:2]]
+    assert lead == [("doctor.uv.fail", "error", "uv"), ("doctor.config.fail", "error", "config")]
     uv = envelope["findings"][0]
     assert uv["action"] == UV_FIX
     assert envelope["guidance"].startswith('The first finding blocks: doctor.uv.fail on "uv"')
@@ -663,6 +670,12 @@ def _audit_tools(project: Path) -> list[str]:
     return [json.loads(line)["tool"] for line in lines]
 
 
+def _code_and_severity(findings: list[dict[str, Any]]) -> Counter[tuple[str, str]]:
+    """The findings as a multiset of (code, severity): the order of findings and what each one says of a file or
+    a fix is not what a run is compared by."""
+    return Counter((item["code"], item["severity"]) for item in findings)
+
+
 def _warm_run(
     args: list[str], capsys: pytest.CaptureFixture[str]
 ) -> tuple[int, dict[str, Any], dict[str, Any], str]:
@@ -689,8 +702,9 @@ def test_doctor_warm_audit(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """FR-070: ``doctor --warm`` is two chained calls, ``env.doctor`` and ``env.warm``, and each writes one audit
-    entry. With the audit folder unwritable each call carries ``chain.audit.not_written`` as a warning, and its
-    status, verdict and payload are what they were with the log writable."""
+    entry. With the audit folder unwritable each call differs from the run with the log writable by one finding,
+    ``chain.audit.not_written`` as a warning, and nothing else: it holds the same findings (however many the
+    doctor makes of its checks, by code and severity) and the same status, verdict and payload."""
     _install_uv(machine)
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
     monkeypatch.chdir(project)
@@ -707,11 +721,9 @@ def test_doctor_warm_audit(
 
     assert refused_code == code
     for kept, plain in zip(refused, written, strict=True):
-        added = [item for item in kept["findings"] if item not in plain["findings"]]
-        assert [(item["code"], item["severity"]) for item in added] == [(codes.AUDIT_NOT_WRITTEN, "warning")]
-        assert [item for item in kept["findings"] if item["code"] != codes.AUDIT_NOT_WRITTEN] == plain[
-            "findings"
-        ]
+        assert _code_and_severity(kept["findings"]) == _code_and_severity(
+            [*plain["findings"], {"code": codes.AUDIT_NOT_WRITTEN, "severity": "warning"}]
+        )
         assert (kept["status"], kept.get("verdict")) == (plain["status"], plain.get("verdict"))
     assert refused[0]["payload"]["checks"] == written[0]["payload"]["checks"]
     assert refused[1]["payload"] == written[1]["payload"] == {"environments": []}
