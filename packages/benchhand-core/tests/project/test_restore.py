@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
 import pygit2
+import pytest
 from benchhand_core.project.pending_save import read_save_result
 from benchhand_core.project.plan import Replayed
 from benchhand_core.project.restore import RESULT_MAX_AGE_DAYS, restore_version
@@ -27,6 +29,7 @@ from .plan_support import codes, head, intent_exists, site_at, slots
 from .restore_support import (
     EA,
     EB,
+    NA,
     TA,
     TB,
     A,
@@ -228,3 +231,32 @@ def test_a_retry_gives_the_first_reply_findings_and_none_of_the_call_own_notes(p
 
     assert first.findings == again.findings
     assert ("save.source_ignored", B) in [(note.code, note.path) for note in first.notes]
+
+
+def test_a_folder_moved_out_once_the_restore_published_its_file_keeps_an_editors_save_in_place(
+    project: Restorable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Right after the rename that publishes Ta at ``parts/P-0001/model.py``, an editor moves ``parts/P-0001`` out of
+    the project and saves NA into the moved ``model.py`` in place, the same inode. The restore is
+    ``write.path_outside`` and the moved file keeps NA: benchhand never removes a file it can't tell from an
+    editor's (bead bhn-5trm5, review r1 P0)."""
+    from benchhand_core.storage import atomic
+
+    real = atomic.rename_new_at
+    moved = tmp_path / "moved"
+
+    def editor_after(*arguments: Any) -> Any:
+        published = real(*arguments)
+        if published and arguments[3] == "model.py" and not moved.exists():
+            (project.folder / A).parent.rename(moved)
+            with (moved / "model.py").open("r+b") as saved:  # in place, the inode kept
+                saved.write(NA)
+                saved.truncate()
+        return published
+
+    monkeypatch.setattr(atomic, "rename_new_at", editor_after)
+
+    outcome = project.restore()
+
+    assert ("write.path_outside", A) in codes(outcome)
+    assert (moved / "model.py").read_bytes() == NA

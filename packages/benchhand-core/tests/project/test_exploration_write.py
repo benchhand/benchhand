@@ -790,11 +790,12 @@ def test_an_exploration_folder_moved_out_as_the_round_is_staged_gets_neither_the
     assert sorted(os.listdir(moved)) == ["exploration.toml"]
 
 
-def test_an_exploration_folder_moved_out_once_the_round_is_published_keeps_no_round_of_the_install(
+def test_an_exploration_folder_moved_out_once_the_round_is_published_keeps_the_round_where_it_is(
     project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The folder moves out right after the rename that published the round: the install takes its own file back
-    out of the moved folder, so nothing it wrote stays outside the project."""
+    """The folder moves out right after the rename that published the round: the call is ``write.path_outside``
+    and the round stays in the moved folder, since benchhand never removes a file an editor may have saved over in
+    place (bead bhn-5trm5, review r1 P0)."""
     _created(project)
     moved = tmp_path / "moved"
     held = _moved_at(monkeypatch, project, moved, "rename_new_at")
@@ -803,7 +804,7 @@ def test_an_exploration_folder_moved_out_once_the_round_is_published_keeps_no_ro
 
     assert (result["status"], codes(result)) == ("refused", ["write.path_outside"])
     assert held == ["exploration.toml", "round-01.toml"]
-    assert sorted(os.listdir(moved)) == ["exploration.toml"]
+    assert sorted(os.listdir(moved)) == ["exploration.toml", "round-01.toml"]
 
 
 def test_a_scale_an_editor_lowers_as_the_round_plan_begins_is_judged_again_and_refuses_the_round(
@@ -895,3 +896,19 @@ def test_a_sketch_name_too_long_to_stage_is_refused_before_anything_is_written(p
     assert (result["status"], codes(result)) == ("refused", ["exploration.sketch_name"])
     assert result["findings"][0]["pointer"] == "/sketches/0/concept"
     assert files_of(project.folder) == before
+
+
+def test_a_sketch_name_that_stages_in_exactly_255_bytes_is_written(project: Project) -> None:
+    """The longest sketch name the plan stages in a file name's 255 bytes, ``.<name>.<16 hex>.tmp``, is written:
+    a 229-character concept and ``.png`` is 233 bytes, 255 staged (bead bhn-5trm5, review r1 P1)."""
+    _created(project)
+    concept = "k" * 229
+    source = _image(project, "render.png", PNG)
+    content = {"title": "Long", "concepts": [{"id": concept, "label": "Knob", "status": "open"}]}
+
+    reply = _ok(_round(project, content, sketches=[{"concept": concept, "from": source}]))
+
+    sketch = f"{FOLDER}/sketches/{concept}.png"
+    assert reply["written"] == [ROUND_1, sketch]
+    assert (project.folder / sketch).read_bytes() == PNG
+    assert _toml(project, ROUND_1)["concepts"][0]["sketch"] == f"sketches/{concept}.png"

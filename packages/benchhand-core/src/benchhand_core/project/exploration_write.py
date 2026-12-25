@@ -148,8 +148,10 @@ _ADDED_MODE = 0o644
 _EXTENSIONS = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"))
 _NAME_MAX = 255
 """The longest file name in bytes the file systems benchhand runs on take."""
-_STAGED = len(".x.0123456789abcdef.kept") - 1
-"""The bytes a staged or kept name of a file adds to its name (:func:`~benchhand_core.storage.atomic.write_new_at`)."""
+_STAGED = len(".x.0123456789abcdef.tmp") - 1
+"""The bytes the staged name of a file the write plan installs adds to its name, ``.<name>.<16 hex>.tmp``
+(:func:`~benchhand_core.storage.atomic.write_new_at`); the plan keeps a link install's second name under its own
+folder by the file's own name (:func:`~benchhand_core.project.slots.retained_goal`), so none longer is made."""
 _ROUND_KEYS = ("round", "title", "date", "stage", "decision", "summary", "criteria", "concepts")
 _NOT_A_ROUND_PLAN = "the stored reply of this op_id is no exploration write's; name a new op_id"
 
