@@ -47,8 +47,9 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   resolved material and the machine (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published
   create-only, its sha256 and size kept as the print files' are.
 
-A part reused from the part cache isn't run: its entry holds the kernel's results alone, so its process checks read
-``check.not_run`` and its print files are ``output.missing``. Nothing here judges a check: the plugins do."""
+A part reused from the part cache isn't run: its entry holds its print files with the kernel's results, and the
+build publishes them from it (:mod:`~benchhand_core.kernel.reuse`), but its process checks read ``check.not_run``.
+Nothing here judges a check: the plugins do."""
 
 from __future__ import annotations
 
@@ -173,6 +174,8 @@ class ProcessRun:
     findings: tuple[Finding, ...] = ()
     published: Mapping[str, tuple[str, int]] = field(default_factory=dict)
     """The sha256 and size of the bytes this run published at each print role: the only bytes there that count."""
+    data: Mapping[str, bytes] = field(default_factory=dict)
+    """The bytes this run published at each print role, which the part's part-cache entry stores."""
 
 
 def resolved_materials(
@@ -239,11 +242,19 @@ def run_stage(
     followed, create-only)."""
     stage = _Stage(processes.kernel, job, given)
     context = BuildContext(stage.measure, stage.produce, given.machines, given.materials)
-    run = run_processes(processes.registry, parts, context, job.folder, plan, publish=_job_publisher(job))
+    kept: dict[str, bytes] = {}
+    run = run_processes(
+        processes.registry, parts, context, job.folder, plan, publish=_job_publisher(job, kept)
+    )
     producers = {role: name for role, name in stage.producers.items() if role in run.published}
     findings = _once((*stage.findings, *run.findings))
     results = tuple(held(each, run.published) for each in run.results)
-    return ProcessRun(results, run.unplanned, producers, findings, dict(run.published))
+    data = {
+        role: kept[role]
+        for role, (sha256, _) in run.published.items()
+        if role in kept and hashlib.sha256(kept[role]).hexdigest() == sha256
+    }
+    return ProcessRun(results, run.unplanned, producers, findings, dict(run.published), data)
 
 
 def _once(findings: Sequence[Finding]) -> tuple[Finding, ...]:
@@ -257,9 +268,12 @@ def _once(findings: Sequence[Finding]) -> tuple[Finding, ...]:
     return tuple(kept)
 
 
-def _job_publisher(job: Job) -> Callable[[str, bytes], Finding | None]:
+def _job_publisher(job: Job, kept: dict[str, bytes]) -> Callable[[str, bytes], Finding | None]:
     def publish(role: str, data: bytes) -> Finding | None:
-        return _publish(job, role, data)
+        refused = _publish(job, role, data)
+        if refused is None:
+            kept[role] = data
+        return refused
 
     return publish
 

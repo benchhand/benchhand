@@ -81,8 +81,9 @@ bhn-ni4ib.8).
    manufactured state and its installed STEP otherwise, and ``print/hints.json`` is published for a build of every
    part. A print role, and the hints, count only as the bytes this build published there; a plugin's results count
    only while its part is still built when the outputs are measured, and a ``fdm.print_readback`` pass only while
-   both of its part's print roles still hold those bytes. A reused part isn't run, so its process checks
-   read ``check.not_run`` and its print files are ``output.missing``.
+   both of its part's print roles still hold those bytes. A reused part isn't run, so its process checks read
+   ``check.not_run``, ``fdm.print_readback`` among them; its print files are its entry's, published from it, and
+   count as this build's bytes (:mod:`~benchhand_core.kernel.reuse`).
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
    ``DocumentExport`` (``model.build`` gives its host kernel) of every part, of a version with an assembly, plans the
    role ``cad/<project>.FCStd`` before any stage is sent, ``<project>`` being the last segment of the project path the
@@ -261,6 +262,8 @@ from benchhand_core.kernel.reuse import (
     header_refusal,
     part_reuse,
     place,
+    plugin_roles,
+    process_unpinned,
     producer_of,
     source_changed,
     stored,
@@ -383,7 +386,11 @@ class _Rows:
     fea: dict[str, list[CheckResult]] | None = None
     """The FEA checks' results of each part, once the build ran its analysis; None when it dispatched none."""
     pending: dict[str, tuple[PartKeyDocument, Mapping[str, VerifiedArtifact]]] = field(default_factory=dict)
-    """Each part with load cases that its kernel built with a key, stored once its solves have run."""
+    """Each part its kernel built with a key whose entry waits for a later stage: its process plugin's files, stored
+    once the plugin ran, or its solves, once they have run."""
+    printed: dict[str, tuple[str, int]] = field(default_factory=dict)
+    """The sha256 and size of each print file a reused part's entry gave, by its role, as this build published
+    it: the only bytes there that count."""
     cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
     """The solves of each part reused with load cases, from its entry."""
     solver_runtime: str | None = None
@@ -556,6 +563,9 @@ def build_version(
     _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
     keyed_solver = _keyed_solver(solver, keys, built, record)
     built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
+    if built.reuse is not None:  # each served part is keyed with its plugin and the roles the plan gives it
+        served = {part.pn: plugin for plugin, part in registry.served(record.parts)}
+        built.reuse = replace(built.reuse, plugins=served, planned=plan)
     built.findings.extend(unkeyed)
     if call.document is not None:
         _plan_document(call, built)
@@ -576,6 +586,7 @@ def build_version(
         (record, DispatchPlan(expected_set(built.checks, record, flow), plan)),
         (planned, materials),
     )
+    _store_printed(built)
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
     if solver is not None:
@@ -674,6 +685,33 @@ def _densities(record: Record, materials: Mapping[str, Any], pns: Sequence[str])
 def _cross(point: str) -> None:
     fault_point(point)
     pause(point)
+
+
+def _store_printed(built: _Rows) -> None:
+    """Store each part its kernel built with a key that holds a process plugin, once the plugin's run published its
+    files: the entry holds every role the key lists, so a part with a planned file the run didn't publish is stored
+    under none (:func:`~benchhand_core.kernel.reuse.stored`). A part with load cases waits for its solves too."""
+    if built.reuse is None:
+        return
+    made_by = (str(built.job.version_commit), built.job.job_id)
+    for pn, (document, files) in sorted(built.pending.items()):
+        if not document.processes:
+            continue
+        printed = dict(files)
+        for role in plugin_roles(document):
+            data = built.process.data.get(role)
+            if data is not None:
+                sha256 = hashlib.sha256(data).hexdigest()
+                printed[role] = VerifiedArtifact(
+                    role, "application/octet-stream", role, len(data), sha256, data
+                )
+        if document.solver is not None:
+            built.pending[pn] = (document, printed)
+            continue
+        del built.pending[pn]
+        failed = stored(built.reuse.cache, document, printed, made_by)
+        if failed is not None:
+            built.findings.append(failed)
 
 
 def _evict_stored(built: _Rows) -> None:
@@ -869,44 +907,66 @@ def _run_stage(kernel: PartsKernel, name: KernelName, stage: KernelBuildPartsInp
         _ask_stage(kernel, name, (out_dir, asked), built, documents)
 
 
+@dataclass(frozen=True)
+class _Staged:
+    """A part sent to its kernel with a key document read from the staged source: its request, that document and
+    whether the part is keyed by it. Its source is checked against it again once its kernel built it, keyed or
+    not; only a keyed part's build is stored under it and names it in the receipt."""
+
+    request: KernelPartRequest
+    document: PartKeyDocument
+    keyed: bool
+
+
 def _reused(
     name: KernelName, out_dir: Path, stage: KernelBuildPartsInput, built: _Rows
-) -> dict[str, tuple[KernelPartRequest, PartKeyDocument]]:
+) -> dict[str, _Staged]:
     """Reuse each part of ``stage`` whose key's part-cache entry verifies, its files published where its request
     names them, and give the request and key document of each other part with a key, which its build is stored
     under. A keyed part whose inline header the provider's environment doesn't satisfy is refused, hit or miss; one
-    whose staged ``part.toml`` selects another model than its request sends is built with no key, as pinned."""
-    documents: dict[str, tuple[KernelPartRequest, PartKeyDocument]] = {}
+    whose staged ``part.toml`` selects another model than its request sends is built with no key, as pinned. One
+    whose key doesn't hold the pinned inputs (:func:`_unpinned_key`) is built with no key, neither looked up nor
+    stored, but its key document is kept, so its staged source is still checked again once it is built."""
+    documents: dict[str, _Staged] = {}
     if built.reuse is None:
         return documents
     for request in stage.parts:
         document = built.reuse.document(built.job.source, request)
-        if isinstance(document, PartKeyDocument):
-            document = _pinned_key(document, built)
         if isinstance(document, Finding):
             built.findings.append(document)
         if not isinstance(document, PartKeyDocument):
+            continue
+        unpinned = _unpinned_key(document, built)
+        if unpinned is not None:
+            built.findings.append(unpinned)
+            documents[request.pn] = _Staged(request, document, keyed=False)
             continue
         _cross(f"staged({request.pn})")
         refused = header_refusal(request, built.reuse.environments.get(name))
         if refused is not None:
             built.fail(request.pn, refused.code, refused.message)
         elif not _reuse_one((name, out_dir), request, document, built):
-            documents[request.pn] = (request, document)
+            documents[request.pn] = _Staged(request, document, keyed=True)
     return documents
 
 
-def _pinned_key(document: PartKeyDocument, built: _Rows) -> PartKeyDocument | Finding:
-    """``document``, when the load cases and the material it keys are the pinned record's, which the part's solves
-    are made from; the ``kernel.reuse_unkeyed`` of :func:`~benchhand_core.kernel.reuse.analysis_unpinned`
-    otherwise."""
+def _unpinned_key(document: PartKeyDocument, built: _Rows) -> Finding | None:
+    """None when the inputs ``document`` keys are the pinned record's, which the kernel builds the part from, its
+    process plugin exports its print files from and its solves are made from: the record's part, its hints among
+    them, its material entry and, for a part a plugin serves, the machine the build read before any part ran
+    (:func:`~benchhand_core.kernel.reuse.process_unpinned`), and its load cases
+    (:func:`~benchhand_core.kernel.reuse.analysis_unpinned`). Their ``kernel.reuse_unkeyed`` otherwise, so a
+    staged source edited after the record was pinned is neither looked up nor stored under a key it doesn't give."""
     pinned = built.pinned
     part = pinned.parts.get(document.pn)
     model = None if part is None else part.model
     materials = pinned.materials.model.root if pinned.materials.model is not None else {}
     entry = None if model is None or model.material is None else materials.get(model.material)
-    unpinned = analysis_unpinned(document, model, entry)
-    return document if unpinned is None else unpinned
+    plugin = None if built.reuse is None else built.reuse.plugins.get(document.pn)
+    machine = None if plugin is None else built.machines.get(plugin.id)
+    return analysis_unpinned(document, model, entry) or process_unpinned(
+        document, model, materials, (plugin, machine)
+    )
 
 
 def _reuse_one(
@@ -952,9 +1012,12 @@ def _record_reused(
     built.kernels.add(name)
     _analysis_inputs(pn, reused.files, built)
     measured = built.steps[pn][0]
+    printed = set(plugin_roles(document))
     for role, path in reused.paths.items():
         built.producers[path] = producer
-        if path != measured:
+        if role in printed:  # a planned output, measured with the plan: it counts as the bytes published here
+            built.printed[path] = (reused.files[role].sha256, reused.files[role].size)
+        elif path != measured:
             built.reused[path] = (pn, reused.files[role].sha256)
     if (record := reused.files.get(RECORD_ROLE)) is not None:
         built.records[pn] = record.data
@@ -982,32 +1045,32 @@ def _dumped(document: PartKeyDocument) -> dict[str, Any]:
     return document.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-def _record_built(
-    pn: str,
-    outcome: StageOutcome,
-    document: tuple[KernelPartRequest, PartKeyDocument] | None,
-    built: _Rows,
-) -> None:
+def _record_built(pn: str, outcome: StageOutcome, staged: _Staged | None, built: _Rows) -> None:
     """The receipt row of ``pn``, built by its kernel, and its store in the part cache when it has a key and its
     staged inputs still give that key: one changed while the kernel built it is stored under none and fails with
-    ``build.source_changed``, since its kernel may have built other source than the version's."""
+    ``build.source_changed``, since its kernel may have built other source than the version's. A part built with
+    no key because its key doesn't hold the pinned inputs is checked again the same way, so a model edited while
+    its kernel built it is never the version's build; it is stored under no key and its row names none."""
     files = outcome.files.get(pn, {})
     record = files.get(RECORD_ROLE)
     row: dict[str, Any] = {"pn": pn, "source": "built"}
     if record is not None:
         row["measurements_sha256"] = record.sha256
         built.records[pn] = record.data
-    if document is not None and built.reuse is not None:
-        request, keyed = document
-        changed = source_changed(built.reuse, built.job.source, request, keyed)
+    if staged is not None and built.reuse is not None:
+        keyed = staged.document
+        changed = source_changed(built.reuse, built.job.source, staged.request, keyed)
         if changed is not None:
             built.findings.append(changed)
             built.fail(pn, SOURCE_CHANGED, f"{changed.message}, and it isn't the version's build")
             return
+        if not staged.keyed:
+            built.parts[pn] = row
+            return
         row["key"] = part_key(keyed)
         row["key_document"] = _dumped(keyed)
         made_by = (str(built.job.version_commit), built.job.job_id)
-        if keyed.solver is not None:  # its entry holds its solves, so it is stored once they have run
+        if keyed.solver is not None or keyed.processes:  # its entry holds its solves or its plugin's files
             built.pending[pn] = (keyed, files)
         else:
             failed = stored(built.reuse.cache, keyed, files, made_by)
@@ -1034,7 +1097,7 @@ def _ask_stage(
     name: KernelName,
     asked: tuple[Path, KernelBuildPartsInput],
     built: _Rows,
-    documents: Mapping[str, tuple[KernelPartRequest, PartKeyDocument]],
+    documents: Mapping[str, _Staged],
 ) -> None:
     out_dir, stage = asked
     pns = [each.pn for each in stage.parts]
@@ -1785,8 +1848,9 @@ def _plugin_role(output: PlannedOutput) -> bool:
 
 
 def _process_published(built: _Rows) -> dict[str, tuple[str, int]]:
-    """The sha256 and size of each print file and of ``print/hints.json`` this build's run published."""
-    published = dict(built.process.published)
+    """The sha256 and size of each print file and of ``print/hints.json`` this build published: the run's, and
+    those a reused part's entry gave."""
+    published = dict(built.process.published) | built.printed
     if built.hints is not None:
         published[SHARED_ROLES["fdm"]] = built.hints
     return published

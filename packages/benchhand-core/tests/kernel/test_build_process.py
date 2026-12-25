@@ -33,17 +33,22 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildAssembleInput,
     KernelBuildPartsInput,
     KernelName,
+    KernelPartRequest,
 )
+from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
+from benchhand_core.kernel.build_evidence import build_evidence
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.build_stage import KernelParts
+from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.process_stage import Processes
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR, read_snapshot
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.job import Job
+from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
@@ -109,6 +114,12 @@ def _inspected(asked: dict[str, Any], coverage: str, extents: Mapping[str, float
     )
 
 
+def _label(fmt: str, pn: str, rotation: Mapping[str, Any] | None) -> str:
+    """The name an oriented :class:`ProcessFake` export writes into its mesh: the format, the part and the
+    rotation it was asked in, so files of two orientations differ."""
+    return f"{fmt} of {pn}, {'as modelled' if rotation is None else json.dumps(rotation, sort_keys=True)}"
+
+
 @dataclass
 class ProcessFake(Kernel):
     """:class:`Kernel` with ``kernel/inspect`` and ``kernel/export``, recording each request. ``unknown`` names
@@ -118,7 +129,8 @@ class ProcessFake(Kernel):
     passes, unless ``coverage`` gives its coverage. ``at_parts`` runs on the job directory as a
     ``parts`` reply returns, ``at_assemble`` as an ``assemble`` stage is sent and ``at_export`` once, as the first
     export reply returns its verified artifact; ``contradict`` may change an export reply's output. A part exported
-    in both formats is read back as ``readback`` gives its row by part number, else as a pass."""
+    in both formats is read back as ``readback`` gives its row by part number, else as a pass. With ``oriented``,
+    each export's bytes name the rotation it was asked in (:func:`_label`)."""
 
     unknown: frozenset[str] = frozenset()
     open: frozenset[str] = frozenset()
@@ -131,6 +143,7 @@ class ProcessFake(Kernel):
     contradict: Callable[[dict[str, Any]], None] | None = None
     readback: Mapping[str, dict[str, Any]] = field(default_factory=dict)
     requests: list[tuple[str, Path, dict[str, Any], str]] = field(default_factory=list)
+    oriented: bool = False
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         reply = super().build_parts(kernel, out_dir, stage)
@@ -153,9 +166,10 @@ class ProcessFake(Kernel):
             return _inspected(asked, coverage, self.extents)
         assert hook == "kernel/export"
         files, checks, artifacts = [], [], []
+        rotations = {each["pn"]: each.get("rotation") for each in asked["parts"]}
         for each in asked["outputs"]:
             fmt, pn, path = each["format"], each["pn"], Path(each["path"])
-            data = mesh_bytes(fmt, f"{fmt} of {pn}")
+            data = mesh_bytes(fmt, _label(fmt, pn, rotations[pn]) if self.oriented else f"{fmt} of {pn}")
             path.write_bytes(data)
             sha256 = hashlib.sha256(data).hexdigest()
             name_in = path.relative_to(out_dir).as_posix()
@@ -741,23 +755,216 @@ def test_a_print_file_counts_only_as_the_bytes_this_build_published(
     )
 
 
-def test_a_print_file_planted_for_a_part_reused_from_the_cache_counts_for_nothing(tmp_path: Path) -> None:
-    """A reused part isn't run, so a file planted at its print role is no output of this build: it is kept, its
-    role is missing and the receipt doesn't list it. The first build, which ran the plugin, published its own."""
+def test_a_print_file_replaced_after_a_reused_part_s_entry_published_it_counts_for_nothing(
+    tmp_path: Path,
+) -> None:
+    """A reused part's print file is published from its entry; one replaced after that is no output of this build:
+    it is kept, its role is missing and the receipt doesn't list it."""
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp")).version
     first = _built(project, version, ProcessFake(), keys=Accessor())
     assert "print/LMP-0001.stl" not in _missing_roles(first)
     role = "print/LMP-0001.stl"
+    replaced: list[bytes] = []
 
-    done = _built(project, version, ProcessFake(at_assemble=_plant(role)), keys=Accessor())
+    def replace(job: Path) -> None:
+        replaced.append((job / role).read_bytes())  # raises unless the entry published a file there
+        _replace(role)(job)
+
+    done = _built(project, version, ProcessFake(at_assemble=replace), keys=Accessor())
 
     assert {row["pn"]: row["source"] for row in _json(done.job.folder / "receipt.json")["parts"]}[
         "LMP-0001"
     ] == ("reused")
+    assert replaced == [(first.job.folder / role).read_bytes()]
     assert (done.job.folder / role).read_bytes() == FOREIGN
     assert role in _missing_roles(done)
     assert role not in {row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]}
+
+
+def _cache(project: World) -> Path:
+    store = find_store(project.folder)
+    assert isinstance(store, Store)
+    return project_store_dir(store, project.open().project_id) / "part-cache"
+
+
+def _credit(project: World, done: BuildDone) -> Finding | None:
+    return build_evidence(project.folder, done.job_id, {"payload": done.payload()})
+
+
+def test_a_second_build_with_every_part_reused_publishes_each_print_file_from_its_entry(
+    tmp_path: Path,
+) -> None:
+    """Once a build stored lamp-fdm's parts with their print files, a second build reuses every part and sends no
+    export: each 3MF and STL is the first build's, listed with its part's entry as its producer, outputs_present
+    misses no print role, only ``env/lock.txt``, which no build writes yet, as the first build's does, and the
+    receipt credits. The plugin runs over no reused part, so each of its checks of one, ``fdm.print_readback``
+    among them, reads ``unknown`` with ``check.not_run``: a reused file is never read back as a pass."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    kernel = ProcessFake()
+
+    done = _built(project, version, kernel, keys=Accessor())
+
+    receipt = _json(done.job.folder / "receipt.json")
+    entries = {row["pn"]: row.get("entry") for row in receipt["parts"]}
+    assert {row["source"] for row in receipt["parts"]} == {"reused"}
+    assert [hook for *_, hook in kernel.requests if hook == "kernel/export"] == []
+    listed = {row["role"]: row for row in receipt["outputs"]}
+    for role in PRINTS:
+        pn = role.removeprefix("print/").rsplit(".", 1)[0]
+        stored = hashlib.sha256((first.job.folder / role).read_bytes()).hexdigest()
+        assert (listed[role]["producer"], listed[role]["sha256"]) == (entries[pn], stored)
+    assert _missing_roles(done) == _missing_roles(first) == ["env/lock.txt"]  # no build writes the lock yet
+    fdm = _fdm(done)
+    assert {pn for _, pn in fdm} == set(MADE)
+    exempt = {key: fdm.pop(key) for key in [key for key in fdm if key[0] == "fdm.enclosure"]}
+    assert set(exempt.values()) == {("not_applicable", "enclosure.not_required")}  # planned, not run
+    assert set(fdm.values()) == {("unknown", "check.not_run")}
+    assert {fdm[("fdm.print_readback", pn)] for pn in MADE} == {("unknown", "check.not_run")}
+    assert _credit(project, done) is None
+
+
+def test_an_entry_whose_stored_print_file_was_altered_is_never_reused(tmp_path: Path) -> None:
+    """An entry whose stored STL isn't the bytes it recorded is damaged: the part is built and exported again,
+    and the altered bytes are in no output of the build."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    key = {row["pn"]: row["key"] for row in _json(first.job.folder / "receipt.json")["parts"]}["LMP-0001"]
+    stl = _cache(project) / key / "outputs" / "LMP-0001.stl"
+    original = stl.read_bytes()
+    altered = original[:-1] + bytes([original[-1] ^ 0xFF])
+    stl.write_bytes(altered)
+
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+
+    rows = {row["pn"]: row for row in _json(done.job.folder / "receipt.json")["parts"]}
+    assert (rows["LMP-0001"]["source"], rows["LMP-0004"]["source"]) == ("built", "reused")
+    damaged = [each for each in done.findings if each.code == "cache.entry_damaged"]
+    assert [(each.subject, each.path) for each in damaged] == [("LMP-0001", f"part-cache/{key}")]
+    published = (done.job.folder / "print/LMP-0001.stl").read_bytes()
+    assert published == (first.job.folder / "print/LMP-0001.stl").read_bytes() != altered
+    listed = {row["role"]: row for row in _json(done.job.folder / "receipt.json")["outputs"]}
+    assert listed["print/LMP-0001.stl"]["producer"] == PRINTER
+    assert hashlib.sha256(altered).hexdigest() not in {row["sha256"] for row in listed.values()}
+
+
+TURNED = {"axis": [1.0, 0.0, 0.0], "deg": 180.0}
+"""LMP-0004's orientation in the second version of :func:`test_an_orientation_edited_after_the_record_was_pinned_never_poisons_the_cache`."""
+
+
+def _turned_after_pinning(project: World, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    """Versions A and B of ``project``, which differ only in LMP-0004's orientation, as modelled against turned
+    180° about x, with the next build's staged part.toml edited to B's just after it pinned its record, once."""
+    first = saved(project.save("as modelled")).version
+    path, old, new = EDITS[0]
+    (project.folder / path).write_text((project.folder / path).read_text().replace(old, new))
+    second = saved(project.save("turned")).version
+    bound = build_job._bound_record
+
+    def edited(job: Job) -> Any:
+        found = bound(job)
+        monkeypatch.setattr(build_job, "_bound_record", bound)  # once: the next build's staging is untouched
+        staged = job.source / path
+        staged.chmod(0o644)
+        staged.write_text(staged.read_text().replace(old, new))
+        return found
+
+    monkeypatch.setattr(build_job, "_bound_record", edited)
+    return first, second
+
+
+def test_an_orientation_edited_after_the_record_was_pinned_never_poisons_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Versions A and B differ only in LMP-0004's orientation, as modelled against turned 180° about x. A build of
+    A whose staged part.toml is edited to B's just after the build pinned A's record exports A's orientation, so it
+    keys LMP-0004 with nothing: the key it read is B's. A later clean build of B, on the same cache, builds
+    LMP-0004 and lists both its freshly exported, turned print files; it never reuses A's files under B's key."""
+    project = world(tmp_path, lamp=True)
+    first, second = _turned_after_pinning(project, monkeypatch)
+    racy = _run(project, first, ProcessFake(oriented=True), keys=Accessor())
+    assert isinstance(racy, BuildDone), racy
+    assert ("kernel.reuse_unkeyed", "LMP-0004") in {(each.code, each.subject) for each in racy.findings}
+    kernel = ProcessFake(oriented=True)
+
+    done = _built(project, second, kernel, keys=Accessor())
+
+    receipt = _json(done.job.folder / "receipt.json")
+    rows = {row["pn"]: row for row in receipt["parts"]}
+    assert rows["LMP-0004"]["source"] == "built"
+    exported = [asked["parts"] for _, _, asked, hook in kernel.requests if hook == "kernel/export"]
+    assert exported == [[{"pn": "LMP-0004", "rotation": TURNED}]]  # one export of the print pair
+    listed = {row["role"]: row for row in receipt["outputs"]}
+    for fmt in ("3mf", "stl"):
+        role = f"print/LMP-0004.{fmt}"
+        data = (done.job.folder / role).read_bytes()
+        assert data == mesh_bytes(fmt, _label(fmt, "LMP-0004", TURNED))
+        sha256 = hashlib.sha256(data).hexdigest()
+        assert (listed[role]["producer"], listed[role]["sha256"]) == (PRINTER, sha256)
+    assert _credit(project, done) is None
+
+
+def _edit_model(part: KernelPartRequest) -> None:
+    """Append a line to LMP-0004's staged model.py just before the kernel reads it; other parts are untouched."""
+    if part.pn != "LMP-0004":
+        return
+    model = Path(part.model)
+    model.chmod(0o644)
+    model.write_text(model.read_text() + "\nCHANGED = True\n")
+
+
+def test_a_model_edited_while_a_part_with_an_unpinned_key_builds_is_never_credited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1297 review round 2 (P0): the build of A whose staged part.toml is turned to B's just after it pinned A's
+    record keys LMP-0004 with nothing. Its staged model.py is then edited just before the kernel reads it, so the
+    kernel builds the edit. The part's source is still checked again after its build, as a keyed part's is:
+    LMP-0004 fails with ``build.source_changed``, the build has no receipt, and it is never credited as A's."""
+    project = world(tmp_path, lamp=True)
+    first, _ = _turned_after_pinning(project, monkeypatch)
+
+    racy = _run(project, first, ProcessFake(oriented=True, before=_edit_model), keys=Accessor())
+
+    assert isinstance(racy, BuildDone), racy
+    assert ("kernel.reuse_unkeyed", "LMP-0004") in {(each.code, each.subject) for each in racy.findings}
+    assert [each.subject for each in racy.findings if each.code == "cache.source_changed"] == ["LMP-0004"]
+    rows = {row["pn"]: row for row in racy.rows}
+    assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
+        "failed",
+        "build.source_changed",
+    )
+    assert not (racy.job.folder / "receipt.json").exists()
+    assert _credit(project, racy) is not None
+
+
+def _other_plugin_version(receipt: dict[str, Any]) -> None:
+    """LMP-0001's reused row keyed with another FDM plugin version, its key, entry and outputs made to agree."""
+    (row,) = [each for each in receipt["parts"] if each["pn"] == "LMP-0001"]
+    row["key_document"]["processes"] = {"fdm": "9.9.9"}
+    key = part_key(PartKeyDocument.model_validate(row["key_document"]))
+    old, row["key"], row["entry"] = row["entry"], key, f"part-cache/{key}"
+    for output in receipt["outputs"]:
+        if output["producer"] == old:
+            output["producer"] = row["entry"]
+
+
+def test_a_part_row_keyed_with_a_plugin_the_core_doesn_t_ship_binds_nothing(tmp_path: Path) -> None:
+    """A reused row whose key holds another version of the FDM plugin than the core's, its key and producers
+    consistent, is ``build.reuse_unbound``: no binding recomputes a key over a plugin it doesn't run."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    _built(project, version, ProcessFake(), keys=Accessor())
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+    assert _credit(project, done) is None
+    path = done.job.folder / "receipt.json"
+    receipt = _json(path)
+    _other_plugin_version(receipt)
+    path.write_bytes(json.dumps(receipt).encode())
+
+    assert getattr(_credit(project, done), "code", None) == "build.reuse_unbound"
 
 
 def _no_files(output: dict[str, Any]) -> None:
