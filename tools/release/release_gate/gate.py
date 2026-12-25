@@ -4,8 +4,9 @@
 
 """The release-readiness gate (docs/release/readiness-gate.md).
 
-Exit 0 when every item passes, 1 when an item fails, 2 when an item could not run: a tool is missing, or the
-tracker output is empty or malformed. An exit of 2 is never a pass.
+Exit 0 when every item passes, 1 when an item fails, 2 when an item could not run: a tool is missing, the
+tracker output is empty or malformed, or a command reports that this runner can't observe what it checks
+(UNKNOWN_EXIT). An exit of 2 is never a pass.
 
 Command-only mode (CI) checks that every pinned command is configured as trusted, checks the tag against the
 configured candidates, and runs the commands. Full mode, the default, adds the tracker items, which need `bd`,
@@ -16,6 +17,8 @@ the release run found it, read with `gh`.
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import tomllib
@@ -47,7 +50,10 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
     "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
-}
+}  # fmt: skip
+# The sandboxed doctor check (`pytest -m doctor_sandbox`, tests/test_release_doctor_sandbox.py) is not an item: a
+# hosted runner has no unprivileged user namespaces or strace, and the gate has no waiver. It runs by hand on a
+# provisioned host (bead bhn-goo6z).
 
 # Each owner scenario runs one trusted argv too, pinned the same way. A scenario runs the milestone gate on the
 # owner's own record, which is private and never in this repository, so only the full gate runs it, on the lead's
@@ -57,6 +63,33 @@ TRUSTED_SCENARIOS: dict[str, tuple[str, ...]] = {
     "gate-m1": ("uv", "run", "--locked", "pytest", "-m", "m1_gate", "-p", "no:cacheprovider"),
     "gate-m2": ("uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovider"),
 }
+
+REQUIRED_PASSES: dict[str, tuple[str, ...]] = {}
+"""The tests a command's exit of 0 must show as passed (pytest's `-rA` lines), by command id, so that an inherited
+selection can't pass the item with some other test. No item needs one today."""
+UNSET_ENV: dict[tuple[str, ...], tuple[str, ...]] = {}
+"""What a trusted command's environment drops, so that an inherited selection or plugin doesn't change its run."""
+
+# A command that can't observe what it checks on this runner exits UNKNOWN_EXIT and names one of these reasons in
+# its output as `release-gate unknown: <code>: <detail>`. The gate reports it incomplete, never a pass. An exit of
+# UNKNOWN_EXIT that names no registered reason is a failure. A command that exits 0 without a test that passed, every
+# test skipped or no summary to say, is incomplete with NONE_PASSED; one whose output doesn't show each of its
+# REQUIRED_PASSES passed is incomplete with REQUIRED_NOT_PASSED.
+UNKNOWN_EXIT = 77
+UNKNOWN_MARK = "release-gate unknown: "
+NONE_PASSED = "pytest.none_passed"
+REQUIRED_NOT_PASSED = "pytest.required_not_passed"
+UNKNOWN_REASONS: dict[str, str] = {
+    NONE_PASSED: "pytest exited 0, but its summary shows no test that passed: every test skipped, or no summary",
+    REQUIRED_NOT_PASSED: "pytest exited 0, but its output doesn't show each of the command's required tests passed",
+    "doctor.sandbox.unavailable": "the runner can't set up the doctor sandbox (unshare with user, network and mount "
+    "namespaces on Linux)",
+    "doctor.sandbox.untraced": "the runner has no process tracer (strace on Linux) that follows doctor and its "
+    "children in the sandbox",
+}
+_SUMMARY = re.compile(r"^=*\s*(?P<counts>\d+ [a-z]+(?:, \d+ [a-z]+)*) in [\d.]+s\b", re.MULTILINE)
+"""pytest's last line, `6 passed, 2 skipped in 3.10s`, with or without the `=` around it."""
+_UNKNOWN_LINE = re.compile(re.escape(UNKNOWN_MARK) + r"([a-z][a-z_.]*): (.*?)(?: !+)?$", re.MULTILINE)
 
 _ISSUE_KEYS: dict[str, type] = {"id": str, "status": str, "labels": list}
 _SIGN_OFF_KEYS = {"candidate", "approver", "date", "evidence"}
@@ -81,8 +114,11 @@ class Candidate:
 
 
 def run_process(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    """Run a gate command from the repository root, whatever the caller's directory."""
-    return subprocess.run(argv, capture_output=True, text=True, check=False, cwd=REPO_ROOT)
+    """Run a gate command from the repository root, whatever the caller's directory, without the variables
+    UNSET_ENV drops for it."""
+    unset = UNSET_ENV.get(tuple(argv), ())
+    env = {key: value for key, value in os.environ.items() if key not in unset}
+    return subprocess.run(argv, capture_output=True, text=True, check=False, cwd=REPO_ROOT, env=env)
 
 
 # --- configuration -----------------------------------------------------------------------------------------
@@ -263,8 +299,62 @@ def check_candidate(config: dict, tag_name: str | None) -> Result:
 # --- commands ----------------------------------------------------------------------------------------------
 
 
+def _unknown_reason(output: str) -> str | None:
+    """The registered reason an UNKNOWN_EXIT run names, as `<code>: <detail>`, or None."""
+    for code, detail in _UNKNOWN_LINE.findall(output):
+        if code in UNKNOWN_REASONS:
+            return f"{code}: {detail.strip()}"
+    return None
+
+
+def _none_passed(output: str) -> str | None:
+    """Why a pytest run that exited 0 isn't a pass, as `<code>: <detail>`, or None when a test passed."""
+    summaries = _SUMMARY.findall(output)
+    if not summaries:
+        return f"{NONE_PASSED}: no pytest summary in the output"
+    counts = summaries[-1]
+    return None if re.search(r"\b[1-9]\d* passed\b", counts) else f"{NONE_PASSED}: {counts}"
+
+
+def _short_summary(output: str) -> str:
+    """The text after pytest's last `short test summary info` header, where `-rA` lists each test it ran, or ''.
+    A test's own captured output, which `-rA` prints earlier, is not in it."""
+    _, header, section = output.rpartition("short test summary info")
+    return section if header else ""
+
+
+def _passed_count(output: str) -> int:
+    """The number pytest's last summary line reports as passed, or 0."""
+    summaries = _SUMMARY.findall(output)
+    found = re.search(r"\b(\d+) passed\b", summaries[-1]) if summaries else None
+    return int(found[1]) if found else 0
+
+
+def _required_not_passed(command_id: str, output: str) -> str | None:
+    """Which of the command's REQUIRED_PASSES the short summary of its `-rA` output doesn't list as
+    `PASSED <test>`, or None. A summary line that reports fewer passes than there are required tests contradicts
+    the list, so it is the same incomplete."""
+    required = REQUIRED_PASSES.get(command_id, ())
+    passed = set(re.findall(r"^PASSED (\S+)", _short_summary(output), re.MULTILINE))
+    missing = [test.rsplit("::", 1)[-1] for test in required if test not in passed]
+    if missing:
+        return f"{REQUIRED_NOT_PASSED}: not shown passed: {', '.join(missing)}"
+    count = _passed_count(output)
+    if count < len(required):
+        return f"{REQUIRED_NOT_PASSED}: the summary reports {count} passed, fewer than the {len(required)} required"
+    return None
+
+
+def _vacuous(command_id: str, argv: Sequence[str], output: str) -> str | None:
+    """Why a pytest command's exit of 0 isn't a pass, or None."""
+    if "pytest" not in argv:
+        return None
+    return _none_passed(output) or _required_not_passed(command_id, output)
+
+
 def check_command(runner: Runner, entry: dict) -> Result:
-    """Run one trusted command; a missing program is incomplete."""
+    """Run one trusted command; a missing program, an unknown exit with a registered reason, or an exit of 0 where
+    no test passed or a required test isn't shown passed, is incomplete."""
     argv: list[str] = entry["run"]
     title = str(entry.get("title") or entry["id"])
     if shutil.which(argv[0]) is None:
@@ -272,7 +362,13 @@ def check_command(runner: Runner, entry: dict) -> Result:
     done = runner(argv)
     command = f"`{' '.join(argv)}` exit {done.returncode}"
     if done.returncode == 0:
+        vacuous = _vacuous(entry["id"], argv, done.stdout)
+        if vacuous is not None:
+            return Result(entry["id"], title, INCOMPLETE, f"{command}: unknown, {vacuous}")
         return Result(entry["id"], title, PASS, command)
+    reason = _unknown_reason(f"{done.stdout}\n{done.stderr}") if done.returncode == UNKNOWN_EXIT else None
+    if reason is not None:
+        return Result(entry["id"], title, INCOMPLETE, f"{command}: unknown, {reason}")
     tail = (done.stdout + done.stderr).strip().splitlines()[-3:]
     return Result(entry["id"], title, FAIL, f"{command}: {' / '.join(tail)}")
 

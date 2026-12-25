@@ -268,6 +268,11 @@ bead = "M1.4"
 reason = "every committed decision file and example validates through the reader; v8 decisions are TOML front matter, so the reader is M1.4's loader and the set is found the same way"
 
 [[module]]
+path = "tests/test_doctor_trace.py"
+disposition = "keep"
+reason = "new v8 test module (bhn-goo6z): the strace reader of the doctor-sandbox release item names each call, descriptor, path and child that the allowlist doesn't permit, and a trace that is missing, empty or unfinished"
+
+[[module]]
 path = "tests/test_env_contracts.py"
 disposition = "keep"
 reason = "env/doctor contracts; env/ is kept (§13)"
@@ -596,6 +601,11 @@ reason = "function map from prototype; not in §13"
 path = "tests/test_release_dist.py"
 disposition = "keep"
 reason = "release tooling"
+
+[[module]]
+path = "tests/test_release_doctor_sandbox.py"
+disposition = "keep"
+reason = "new v8 test module (bhn-goo6z): the packaged CLI's doctor in an unshare sandbox with strace writes only its audit entry and uses no network, and the sandbox refuses a write and a connect (spec 009 R13); exits 77, which the release gate reports incomplete, where the runner can't observe the run"
 
 [[module]]
 path = "tests/test_release_providers.py"

@@ -39,7 +39,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
@@ -51,6 +51,7 @@ from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_contracts.models.record.recheck_stamp_schema import (
     RecheckStamp,
 )
+from benchhand_core.codes import CODES
 from benchhand_core.recheck.git import GitRefusal, RecheckGit
 from benchhand_core.recheck.stamp import (
     assessment_sha256,
@@ -566,25 +567,52 @@ def never_passes(envelope: Mapping[str, Any] | None, prepared: Prepared) -> Orac
 @dataclass(frozen=True)
 class ExpectedOutcome:
     """The literal result a call must give: the envelope's status, the codes of its findings in order, its public
-    verdict, and the path of its first finding when it names one."""
+    verdict, and the path of its first finding when it names one. ``environment_prefix`` names findings the host's
+    environment decides (``doctor.`` for ``env.doctor``, one for each check that isn't ``pass`` or ``skip``): those
+    are left out of ``codes`` and judged by ``environment_problem`` instead."""
 
     status: str
     codes: tuple[str, ...]
     verdict: str | None = None
     path: str | None = None
+    environment_prefix: str | None = None
 
 
 Expect = Callable[[Any, str, str], ExpectedOutcome]
 """The result a tool must give for an example: the example, the tool and its arguments as JSON text."""
+
+_ENVIRONMENT_STATUSES = ("fail", "warn", "unknown")
+
+
+def environment_problem(found: Sequence[Mapping[str, Any]], verdict: object, prefix: str) -> str | None:
+    """How the findings the host's environment decides, those whose code starts with ``prefix``, break their rule,
+    None when they don't. Which ones there are depends on the machine, so the rule is structural: each code is a
+    registered ``<prefix><check>.<status>`` with a status that isn't ``pass`` or ``skip``; a failed required check is
+    the one error, and the verdict is ``fail`` exactly when there is one, so a damage can't turn it to a pass over an
+    error or a fail over none."""
+    for item in found:
+        code = str(item.get("code"))
+        if code not in CODES or code.rsplit(".", 1)[-1] not in _ENVIRONMENT_STATUSES:
+            return f"{code} is not a registered {prefix}<check>.<fail|warn|unknown> code"
+    failed = any(item.get("severity") == "error" for item in found)
+    if failed != (verdict == "fail"):
+        return f"verdict {verdict} with{'' if failed else ' no'} error finding"
+    return None
 
 
 def outcome_problem(expected: ExpectedOutcome, envelope: Mapping[str, Any]) -> str | None:
     """How ``envelope`` differs from ``expected``, None when it doesn't."""
     findings = envelope.get("findings")
     found = [item for item in findings if isinstance(item, Mapping)] if isinstance(findings, list) else []
+    prefix = expected.environment_prefix
+    environment = [item for item in found if prefix and str(item.get("code")).startswith(prefix)]
+    found = [item for item in found if item not in environment]
+    if prefix and (problem := environment_problem(environment, envelope.get("verdict"), prefix)):
+        return problem
     codes = tuple(str(item.get("code")) for item in found)
     path = found[0].get("path") if found else None
-    got = (envelope.get("status"), codes, envelope.get("verdict"), path if expected.path else None)
+    verdict = None if prefix else envelope.get("verdict")
+    got = (envelope.get("status"), codes, verdict, path if expected.path else None)
     if got != (expected.status, expected.codes, expected.verdict, expected.path):
         return f"expected {expected}, got status {got[0]}, codes {list(codes)}, verdict {got[2]}, path {path}"
     return None

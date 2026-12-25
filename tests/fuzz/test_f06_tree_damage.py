@@ -121,9 +121,11 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     # The seed's handle names no saved result in a fresh worker, whatever is damaged.
     "result.retrieve": ExpectedOutcome("refused", ("envelope.handle_unknown",)),
     # env.doctor reads only design/product.yaml of the project (its FEA check), which no damage touches, and takes no
-    # lock. The debug worker's host passes no environment, so uv isn't found (a required fail) and the render provider
-    # isn't installed (a required unknown): the report fails with no findings, as F01's seed states.
-    "env.doctor": ExpectedOutcome("ok", (), verdict="fail"),
+    # lock. It gives one `doctor.<check>.<status>` finding for each check that isn't pass or skip, and which ones there
+    # are depends on the host (the debug worker's passes no environment, so uv is a required fail and the render
+    # provider a required unknown), so they are judged by rule, not listed: each is a registered code, and the verdict
+    # is `fail` exactly when a required check failed, an error finding. Any other finding fails the example.
+    "env.doctor": ExpectedOutcome("ok", (), environment_prefix="doctor."),
     # provider.cli reads only the provider host's discovery inputs, never the stamp or a part file, and takes no lock.
     # The host finds the packaged solver-calculix but has no uv to build its environment, so the seed is
     # infra.provider.environment_failed and nothing starts, as F01's seed states.
