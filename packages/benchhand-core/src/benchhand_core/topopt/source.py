@@ -18,9 +18,9 @@ commit holds in git, and no id names every case of it. The material is the part'
 caller, so the record's version commit, part, digests, cases and material name what was meshed, loaded and run.
 
 A build that doesn't hold is ``build.evidence_missing``. A features document that isn't the part's, a case id the
-saved part doesn't hold, or a part with no case, is ``topopt.source_invalid``. A part whose material states no
-``e_mpa`` and ``nu`` the density run accepts is ``topopt.material_missing``. Each stops the run before
-``solver/mesh``."""
+saved part doesn't hold or holds more than once, or a part with no case, is ``topopt.source_invalid``. A part whose
+material states no ``e_mpa`` and ``nu`` the density run accepts is ``topopt.material_missing``. Each stops the run
+before ``solver/mesh``."""
 
 from __future__ import annotations
 
@@ -95,9 +95,11 @@ def _saved_part(text: str, source: BuildSource) -> PartFile:
 
 
 def _saved_cases(part: PartFile, source: BuildSource, ids: Sequence[str]) -> tuple[LoadCase, ...]:
-    """The part's ``[[load_case]]`` tables of ``ids``, in that order, or all of them when ``ids`` is empty."""
+    """The part's ``[[load_case]]`` tables of ``ids``, in that order, or all of them when ``ids`` is empty. An id
+    the part holds more than once names no one case (the save checks' ``part.load_case_duplicate``), so a run that
+    takes it is refused, never given one of them."""
     where = _where(source, part_file(source.part))
-    saved = {each.id: each for each in part.load_case or ()}
+    saved, repeated = _by_id(part.load_case or ())
     if not ids:
         if not saved:
             raise Stopped.source_invalid(f"{where} holds no [[load_case]] table, so nothing loads the part")
@@ -111,8 +113,24 @@ def _saved_cases(part: PartFile, source: BuildSource, ids: Sequence[str]) -> tup
             raise Stopped.source_invalid(
                 f"the load case {identifier} isn't one of the [[load_case]] tables of {where}"
             )
+        if identifier in repeated:
+            raise Stopped.source_invalid(
+                f"{where} holds more than one [[load_case]] table of the id {identifier}, so which one to run is "
+                "unknown; give each case its own id, then save and build the part again"
+            )
         found.append(case)
     return tuple(found)
+
+
+def _by_id(cases: Sequence[LoadCase]) -> tuple[dict[str, LoadCase], set[str]]:
+    """The first case of each id, in the order of ``cases``, and the ids ``cases`` holds more than once."""
+    first: dict[str, LoadCase] = {}
+    repeated: set[str] = set()
+    for each in cases:
+        if each.id in first:
+            repeated.add(each.id)
+        first.setdefault(each.id, each)
+    return first, repeated
 
 
 def _material(part: PartFile, text: str | None, source: BuildSource) -> SolverElasticMaterial:

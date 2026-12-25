@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -33,6 +34,8 @@ from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Surface
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.discovery import discover
+from benchhand_core.tools.thread_work import ThreadWork
+from benchhand_core.topopt import run as run_module
 from git_support import git
 from kernel.test_build_job import FakeKernel
 from middleware.test_build import SHIPPED_FLAGS, build_chain
@@ -304,3 +307,44 @@ def test_a_version_the_project_didnt_save_is_refused_before_any_job_starts(
     assert answer["status"] == "error"
     assert [each["code"] for each in answer["findings"]] == ["build.version_unknown"]
     assert "job" not in answer
+
+
+def test_a_cancel_accepted_after_the_density_reply_ends_the_job_cancelled_and_publishes_nothing(
+    server: Server, built: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2 regression (PR #1269 review r1): the job is held once both providers answered and the field was checked,
+    past the last wait that asks the cancel. ``jobs.cancel`` is accepted there, and the job goes on: it ends
+    ``cancelled``, and no run folder is published in the topology cache. About a second, two provider processes: PR
+    tier because a job that reads cancelled must not leave its field, and only the job service shows the race."""
+    reached, accepted = threading.Event(), threading.Event()
+    record = run_module.build_record
+
+    def held(*args: Any) -> Any:
+        reached.set()
+        assert accepted.wait(WAIT_SECONDS)
+        return record(*args)
+
+    accept = ThreadWork.accept_cancel
+
+    def accept_then_go_on(work: ThreadWork) -> bool:
+        taken = accept(work)
+        if taken:
+            accepted.set()
+        return taken
+
+    monkeypatch.setattr(run_module, "build_record", held)
+    monkeypatch.setattr(ThreadWork, "accept_cancel", accept_then_go_on)
+    started = server.call(TOOL, built.arguments())
+    assert started["status"] == "pending", started
+    job_id = started["job"]["job_id"]
+    assert reached.wait(WAIT_SECONDS)
+
+    cancelled = server.call("jobs.cancel", {"job_id": job_id})
+
+    assert accepted.is_set(), cancelled
+    assert poll(
+        lambda: server.call("jobs.status", {"job_id": job_id})["payload"]["status"] == "cancelled",
+        WAIT_SECONDS,
+    )
+    cache = built.folder / CACHE / "topopt"
+    assert not cache.exists() or [each.name for each in cache.iterdir()] == []

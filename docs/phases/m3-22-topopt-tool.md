@@ -46,8 +46,24 @@ The tool tests run the shipped registry, wiring and chain on the `mcp` surface. 
 - **The next action lives in the payload.** A job's kept result holds its payload and findings only, so the typed next action is the payload's `next_action`, of the envelope's own `EnvelopeNextAction` shape.
 - **`analysis/topopt` isn't an `OwnToolJobKind`.** `jobs.start` refuses it all the same: no `JobKinds` registers it. Adding it to the union would be a breaking change to `jobs/job`, which this bead doesn't need.
 
+## Review round 1 (PR #1269)
+
+Each regression below fails on 40b0a09f and passes here.
+
+| Finding | Fix | Regression |
+| --- | --- | --- |
+| P1: a project moved while a job ran, with a link or another folder put at its old path, got the field there | A run takes the project folder's device and inode as it starts. Publication opens the folder with no link followed and refuses another one with `topopt.write_failed` (`topopt/publish.py`) | `test_run.py::test_a_project_moved_while_the_run_ran_publishes_nothing_at_its_old_path[link]`, `[folder]` |
+| P2: a part with two load cases of one id ran the last of them | Such an id is `topopt.source_invalid` before `solver/mesh`, named or not (`topopt/source.py`) | `test_run.py::test_a_version_whose_part_holds_two_load_cases_of_one_id_is_refused_before_solver_mesh[named]`, `[every-case]` |
+| P2: a cancel accepted after the density reply still published a field | The run asks the job's commit point, `ThreadWork.settle`, just before it publishes. A cancel accepted first is `topopt.cancelled`, and nothing is published (`topopt/run.py`, `Cancel`) | `test_tool.py::test_a_cancel_accepted_after_the_density_reply_ends_the_job_cancelled_and_publishes_nothing` |
+| P2: a server whose session `project.open` bound after its start stamped no provider | Its provenance step asks the hosts the session made (`SessionHosts.provider_use`; `cli/edge.py`, `_stamp_host`) | `packages/benchhand/tests/api/test_server_build.py::test_a_topopt_job_after_the_open_that_binds_the_session_is_stamped_with_both_solver_providers` |
+
+The blank line at the end of `ui/shared/contracts/analysis/topopt.validate.js` is the generator's: `task contracts` writes it again, and each of the 161 generated validators ends the same way. A hand edit would fail `contracts-check`.
+
+The F06 matrix's family list (`tests/fuzz/test_f06_tree_damage.py`) now names `analysis`, so its 126 cells match `task test-fuzz-matrix`, which failed on 40b0a09f.
+
 ## Known gaps
 
 - **The remodel isn't traced from a field produced on this host.** The host has no gmsh, so the truss follows the load paths a 0.4 field of a tip-loaded cantilever shows, not a field written here. Its real-tool build, with gmsh and ccx, isn't run either. `test_build_fea_ccx.py` covers `fea-beam` and `fea-ear` only.
 - **The real-tool run of the tool.** `host_tests/test_topopt_run.py` runs the core's run with the real providers, not `analysis.topopt` through a server.
 - **No stamp of the build's files.** The job's report names the two solver providers. It doesn't name the receipt, STEP or features document the run read from the job directory.
+- **A linked `.benchhand/logs/jobs`.** The job service opens each job's log and kept result through that folder, and a link there takes those writes outside the project. This is the shared jobs service's known gap (`jobs/service_lifecycle.py`), not this tool's, and it is left to a hardening bead.

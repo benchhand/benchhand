@@ -368,6 +368,7 @@ def assert_clean(cell: FuzzCell, round_dir: Path) -> None:
 
 def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> None:
     assert FAMILIES == [
+        "analysis",
         "config",
         "contracts",
         "env",
@@ -397,7 +398,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "stale_lock",
         "half_written_temporary",
     ]
-    assert len(MATRIX_CASES) == 120
+    assert len(MATRIX_CASES) == 126
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 

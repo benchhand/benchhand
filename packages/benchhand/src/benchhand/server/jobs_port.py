@@ -37,6 +37,7 @@ from benchhand_core.middleware import (
     JobServiceShuttingDown,
     JobServiceUnavailable,
     ProjectSession,
+    RegisteredProvider,
 )
 from benchhand_core.providers import ProviderHost
 
@@ -131,7 +132,10 @@ class SessionJobs:
 
 
 class SessionHosts:
-    """The provider host of the bound project, made once by ``make`` when the start had none for it."""
+    """The provider host of the bound project, made once by ``make`` when the start had none for it. It is the
+    provenance step's port to those hosts too (``provider_use``): a call that ran on a host made here, such as an
+    ``analysis.topopt`` or ``model.build`` job after the ``project.open`` that bound the session, is stamped with the
+    providers it used on that host."""
 
     def __init__(self, make: Callable[[Path], ProviderHost | None]) -> None:
         self._make = make
@@ -143,6 +147,18 @@ class SessionHosts:
             if root not in self._hosts:
                 self._hosts[root] = self._make(root)
             return self._hosts[root]
+
+    def provider_use(self, call_id: str, name: str) -> RegisteredProvider | None:
+        """The provider ``name`` as the call ``call_id`` used it, on the host made here that recorded the call's use
+        of it, or None when none did. A host keeps each use under its call's id, so another host's call is never
+        taken for this one's."""
+        with self._lock:
+            hosts = [host for host in self._hosts.values() if host is not None]
+        for host in hosts:
+            found = host.provider_use(call_id, name)
+            if found is not None:
+                return found
+        return None
 
     def close(self) -> None:
         with self._lock:

@@ -58,3 +58,8 @@ class Stopped(Exception):
     def write_failed(cls, message: str) -> Stopped:
         """A field or record that couldn't be written to its destination."""
         return cls(error("topopt.write_failed", SUBJECT, message, subject=SUBJECT))
+
+    @classmethod
+    def cancelled(cls, message: str) -> Stopped:
+        """A run whose job accepted a cancel before the run published its field."""
+        return cls(error("topopt.cancelled", SUBJECT, message, subject=SUBJECT))

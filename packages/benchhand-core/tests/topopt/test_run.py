@@ -21,9 +21,10 @@ import errno
 import hashlib
 import json
 import os
+import shutil
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -32,10 +33,13 @@ from api.host_support import call_report
 from api.test_provider_discovery import listed, write_manifest
 from benchhand_contracts import violations
 from benchhand_core.config.load import ConfigPaths, load_config
+from benchhand_core.kernel.build_evidence import BuiltPart
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.topopt import BuildSource, TopoptOutcome, TopoptRequest, run_topopt
+from benchhand_core.topopt import run as run_module
+from benchhand_core.topopt import source as source_module
 from kernel.test_build_job import FakeKernel
 from project.save_support import BRACKET, World, saved, world
 from topopt_support import MESH, vtu
@@ -653,3 +657,72 @@ def test_a_run_folder_name_that_isnt_a_ulid_is_refused_before_anything_runs(make
 
     assert outcome.finding is not None and outcome.finding.code == "topopt.write_failed"
     assert run.log() == []
+
+
+@pytest.mark.parametrize("replacement", ["link", "folder"])
+def test_a_project_moved_while_the_run_ran_publishes_nothing_at_its_old_path(
+    make: Any, built: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacement: str
+) -> None:
+    """P1 regression (PR #1269 review r1): once the density reply is checked, the project folder is renamed and a
+    link to an empty sibling, or a new empty folder, is put at its path. The run is ``topopt.write_failed``, and
+    the sibling or the new folder stays empty. About a second, two provider processes: PR tier because it guards
+    the one write of the tool, which must never land outside the project (ADR-0026 containment)."""
+    folder = built.world.folder
+    moved = folder.with_name(f"{folder.name}.moved")
+    sibling = tmp_path / "sibling"
+    sibling.mkdir()
+    record = run_module.build_record
+
+    def then_moved(*args: Any) -> Any:
+        built_record = record(*args)
+        folder.rename(moved)
+        if replacement == "link":
+            folder.symlink_to(sibling, target_is_directory=True)
+        else:
+            folder.mkdir()
+        return built_record
+
+    monkeypatch.setattr(run_module, "build_record", then_moved)
+    run: Run = make()
+    before = _runs(built)
+    try:
+        outcome = run.run()
+    finally:
+        if folder.is_symlink():
+            folder.unlink()
+        elif moved.exists():
+            shutil.rmtree(folder)
+        moved.rename(folder)
+
+    assert outcome.finding is not None and outcome.finding.code == "topopt.write_failed", outcome.finding
+    assert "moved or replaced" in outcome.finding.message
+    assert [each["hook"] for each in run.log()] == ["mesh", "density"]  # the run got as far as publication
+    assert list(sibling.iterdir()) == []
+    assert _runs(built) == before
+
+
+@pytest.mark.parametrize("cases", [["tip"], []], ids=["named", "every-case"])
+def test_a_version_whose_part_holds_two_load_cases_of_one_id_is_refused_before_solver_mesh(
+    make: Any, built: Built, monkeypatch: pytest.MonkeyPatch, cases: list[str]
+) -> None:
+    """P2 regression (PR #1269 review r1): the part.toml the version commit holds has two ``tip`` cases, at -100 N
+    and -300 N, as a commit made outside ``version.save`` may (a save refuses it). A run that names ``tip``, and
+    one that names no case and so runs every case, are each ``topopt.source_invalid`` before any provider is
+    called, never a field of one of the two."""
+    copy = source_module.copy_built_part
+
+    def twice(*args: Any) -> Any:
+        found = copy(*args)
+        assert isinstance(found, BuiltPart), found
+        return replace(found, part_file=found.part_file + load_case(-300))
+
+    monkeypatch.setattr(source_module, "copy_built_part", twice)
+    run: Run = make()
+    before = _runs(built)
+
+    outcome = run.run(cases=cases)
+
+    assert outcome.finding is not None and outcome.finding.code == "topopt.source_invalid", outcome.finding
+    assert "more than one [[load_case]] table of the id tip" in outcome.finding.message
+    assert run.log() == []
+    assert _runs(built) == before

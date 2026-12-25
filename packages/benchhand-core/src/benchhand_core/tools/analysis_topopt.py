@@ -18,7 +18,9 @@ A run that publishes a field ends ``succeeded``: its payload names the field and
 ``model.build``: the field is a suggestion to model a part from by hand, and that part's own build, with its
 ``fea.strength`` and ``fea.stiffness``, is what judges it. Nothing here writes the record, a version, a ref, a build
 or its ``checks.json``. Any other end is a failure report of the run's finding, such as ``build.evidence_missing``,
-``topopt.material_missing`` or ``topopt.density_refused``.
+``topopt.material_missing`` or ``topopt.density_refused``. A cancel the job service accepts before the run publishes,
+one after the density reply included, ends the job ``cancelled`` with no field: the run asks the work's commit point,
+``ThreadWork.settle``, just before it publishes.
 
 A run with no job service refuses the call with ``topopt.job_unavailable``; a call with no provider host for the
 project is ``provider.unselected``, and no job starts."""
@@ -53,7 +55,7 @@ from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import error
 from benchhand_core.tools.jobs_tools import refused_envelope
 from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
-from benchhand_core.topopt import BuildSource, TopoptOutcome, TopoptRequest, run_topopt
+from benchhand_core.topopt import BuildSource, Cancel, TopoptOutcome, TopoptRequest, run_topopt
 
 __all__ = ["JOB_KIND", "JOB_UNAVAILABLE", "NEXT_TOOL", "TOOL", "analysis_topopt_body"]
 
@@ -90,9 +92,8 @@ class _Running:
         """The job's output and exit status; the job's report is frozen however the run ends."""
         try:
             with tempfile.TemporaryDirectory(prefix="benchhand-topopt-") as scratch:
-                outcome = run_topopt(
-                    self._host, self._report, self._request, Path(scratch), work.cancel.is_set
-                )
+                stop = Cancel(asked=work.cancel.is_set, settle=work.settle)
+                outcome = run_topopt(self._host, self._report, self._request, Path(scratch), stop)
         finally:
             self._report.freeze()
         if outcome.finding is not None or outcome.record is None:

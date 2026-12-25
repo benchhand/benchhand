@@ -8,6 +8,6 @@ and the record published with the field."""
 
 from __future__ import annotations
 
-from benchhand_core.topopt.run import BuildSource, TopoptOutcome, TopoptRequest, run_topopt
+from benchhand_core.topopt.run import BuildSource, Cancel, TopoptOutcome, TopoptRequest, run_topopt
 
-__all__ = ["BuildSource", "TopoptOutcome", "TopoptRequest", "run_topopt"]
+__all__ = ["BuildSource", "Cancel", "TopoptOutcome", "TopoptRequest", "run_topopt"]

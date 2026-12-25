@@ -20,7 +20,7 @@ import sqlite3
 import sys
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -101,17 +101,18 @@ def _install_the_kernel(site: Path) -> None:
 
 @dataclass
 class World:
-    """A copy of lamp-fdm and the folders of a host whose user lists the fixture kernel, and the site-packages
-    folders its discovery searches."""
+    """A copy of lamp-fdm and the folders of a host whose user lists the fixture kernel, the site-packages folders
+    its discovery searches, and its built-in providers' folder, the shipped one unless ``builtin`` names another."""
 
     tmp_path: Path
     lamp: Path
     flags: Path
     sites: tuple[Path, ...] = ()
+    builtin: Path | None = None
 
     def host(self, cwd: Path) -> Host:
         found = host(cwd, self.tmp_path)
-        return Host(
+        made = Host(
             cwd=found.cwd,
             user_config_dir=found.user_config_dir,
             home=found.home,
@@ -120,6 +121,7 @@ class World:
             environ=found.environ,
             provider_dirs=self.sites,
         )
+        return made if self.builtin is None else replace(made, builtin_dir=self.builtin)
 
 
 @pytest.fixture
@@ -343,3 +345,101 @@ def test_a_flow_condition_over_build_reads_the_build_the_server_s_own_job_servic
 
     assert before[0] == "unknown" and ("warning", "detail") in before[1], before
     assert _build_condition(server)[0] == "fail"
+
+
+FAKE_SOLVER = FAKE_KERNEL.with_name("fake_solver_provider.py")
+SOLVERS = (("solver-calculix", "mesh"), ("topopt-scikit", "density"))
+BLOCK = "BLOCK-0001"
+CANTILEVER = {
+    "benchhand.toml": (
+        '[project]\ntitle = "Topology cantilever"\nunits = "mm"\n\n[machines]\nfdm = "h2d"\n\n'
+        '[build]\nkernel = "cadquery"\n'
+    ),
+    "materials.toml": '[petg]\nname = "PETG"\ndensity_g_cm3 = 1.27\n\n[petg.mechanical]\ne_mpa = 2000\nnu = 0.35\n',
+    "spec.md": "A cantilever's design space.\n",
+    f"parts/{BLOCK}/part.toml": (
+        'title = "Design space"\nsupply = "make"\nmaterial = "petg"\nprocess = "fdm"\nmodel = "model.py"\n\n'
+        '[[load_case]]\nid = "tip"\nfixed = ["fixed_end"]\nforces = [{ feature = "load_strip", n = [0, -100, 0] }]\n'
+    ),
+    f"parts/{BLOCK}/model.py": "# the block's model: 120 x 40 x 10 mm\n",
+}
+"""``topopt-cantilever`` as a project, as ``benchhand-core``'s ``topopt/test_tool.py`` holds it, built by
+``kernel-cadquery``."""
+
+
+def _list_the_kernel_and_the_solvers(user_config: Path, log: Path) -> None:
+    """The fixture kernel, whose features documents hold the planes a topology run names, and the two fixture
+    solver providers, which log their calls to ``log``, each listed by the user's ``benchhand.toml``."""
+    kernel = _manifest().replace(
+        json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER]),
+        json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER, "topopt"]),
+    )
+    (user_config / "kernel" / "benchhand-provider.toml").write_text(kernel)
+    for name, hook in SOLVERS:
+        command = json.dumps([sys.executable, str(FAKE_SOLVER), name, "ok", str(log)])
+        lines = [f'name = "{name}"', 'version = "1.0.0"', 'kinds = ["solver"]', f"command = {command}"]
+        lines += ["resident = false", "", "[protocol]", "min = 1", "max = 1", ""]
+        lines += [
+            "[[hooks]]",
+            'kind = "solver"',
+            f'id = "{hook}"',
+            "",
+            "[environment]",
+            'kind = "system"',
+            "",
+        ]
+        lines += ["[needs]", "freecad = false", "chromium = false", "network = false", ""]
+        (user_config / name).mkdir()
+        (user_config / name / "benchhand-provider.toml").write_text("\n".join(lines))
+    manifests = [
+        "kernel/benchhand-provider.toml",
+        *(f"{name}/benchhand-provider.toml" for name, _ in SOLVERS),
+    ]
+    (user_config / "benchhand.toml").write_text(f"[providers]\nmanifests = {json.dumps(manifests)}\n")
+
+
+def test_a_topopt_job_after_the_open_that_binds_the_session_is_stamped_with_both_solver_providers(
+    world: World, served: list[Served]
+) -> None:
+    """PR #1269 review r1 (P2): a server started outside the project, so with no provider host at its start, binds
+    the cantilever with project.open, builds its saved version and runs analysis.topopt on the host the bound
+    project's open made. The kept result's provenance names both solver providers, never an empty list.
+
+    Over 1 s: two servers and three provider processes. PR tier because it is the one run of a provider job's
+    stamp on the shipped server's late-bound host, which a provenance reader trusts."""
+    world.lamp = world.tmp_path / "cantilever"
+    for path, text in CANTILEVER.items():
+        (world.lamp / path).parent.mkdir(parents=True, exist_ok=True)
+        (world.lamp / path).write_text(text, encoding="utf-8")
+    world.lamp = world.lamp.resolve()
+    world.builtin = world.tmp_path / "builtin"  # no shipped solver-calculix or topopt-scikit, which would win
+    world.builtin.mkdir()
+    _list_the_kernel_and_the_solvers(world.tmp_path / "user-config", world.tmp_path / "solvers.log")
+    _initialised(world, served)
+    work = world.tmp_path / "work"
+    work.mkdir()
+    server = _serve(world, work, served)
+    _ok(server.call("project.open", {"folder": str(world.lamp)}))
+    version = _save(server)
+    built = server.call("model.build", {"version": version})
+    assert built["status"] == "pending", built
+    build_job = built["job"]["jobId"]
+    assert _finished(server, build_job)["status"] == "succeeded"
+
+    arguments = {
+        "version": version,
+        "build_job": build_job,
+        "part": BLOCK,
+        "cases": ["tip"],
+        "keep": ["top_pad"],
+    }
+    figures = {"size_mm": 5.0, "volume_fraction": 0.4, "filter_radius_mm": 7.5}
+    started = server.call("analysis.topopt", {**arguments, **figures})
+    assert started["status"] == "pending", started
+    job_id = started["job"]["jobId"]
+    handle = _finished(server, job_id)
+    kept = _ok(server.call("jobs.result", {"job_id": job_id}))["result"]
+
+    assert (handle["status"], kept["status"]) == ("succeeded", "ok"), kept.get("findings")
+    assert [each["name"] for each in kept["provenance"]["providers"]] == ["solver-calculix", "topopt-scikit"]
+    assert "chain.provenance.field_invalid" not in {each["code"] for each in kept.get("findings", [])}
