@@ -55,7 +55,7 @@ from benchhand_core.middleware.logs_zone import (
     PROJECT_LOGS,
     InsideRefusedError,
     RedirectedError,
-    make_dirs,
+    open_zone,
 )
 from benchhand_core.middleware.step import CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Severity
@@ -73,7 +73,6 @@ ROTATE_BYTES_CEILING = ENTRIES["audit.rotate_bytes"].ceiling
 
 _AUDIT_FILE = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?:\.(?P<part>[1-9][0-9]*))?\.jsonl\Z")
 _SECONDS_PER_DAY = 86_400
-_FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 MAX_PARTS_PER_DAY = 1000
 """The most files one UTC day may hold. It bounds the audit folder whatever ``rotate_bytes`` says."""
@@ -134,28 +133,32 @@ class AuditStep:
 
     def _append(self, call: CallState, day: str, line: bytes) -> None:
         """Append ``line`` to the audit file of the UTC ``day``: the day's latest file while the line fits the
-        rotation size, else the day's next file, after removing the files past retention."""
-        folder = make_dirs(call.context, AUDIT_FOLDER, refused=call.refused_folder)
+        rotation size, else the day's next file, after removing the files past retention. All of it goes through
+        the audit folder's held descriptor."""
+        with open_zone(call.context, AUDIT_FOLDER, refused=call.refused_folder) as zone:
+            self._append_at(call, zone.path, zone.descriptor, day, line)
+
+    def _append_at(self, call: CallState, folder: Path, descriptor: int, day: str, line: bytes) -> None:
         first_visit = folder not in self._pruned
         if first_visit:
             self._pruned.add(folder)
-            self._prune(call, folder)
+            self._prune(call, descriptor)
         if len(line) > self._rotate_bytes:
             raise _NotWritten(_TOO_LARGE)
-        files = [file for file in _audit_files(folder) if file.day == day]
-        if files and _append_line(folder / files[-1].name, line, self._rotate_bytes, new=False):
+        files = [file for file in _audit_files_at(descriptor) if file.day == day]
+        if files and _append_line(descriptor, files[-1].name, line, self._rotate_bytes, new=False):
             return
         if len(files) >= MAX_PARTS_PER_DAY:
             raise _NotWritten(_TOO_MANY_PARTS)
         if not first_visit:
-            self._prune(call, folder)
+            self._prune(call, descriptor)
         name = f"{day}.jsonl" if not files else f"{day}.{files[-1].part + 1}.jsonl"
-        _append_line(folder / name, line, self._rotate_bytes, new=True)
+        _append_line(descriptor, name, line, self._rotate_bytes, new=True)
 
-    def _prune(self, call: CallState, folder: Path) -> None:
+    def _prune(self, call: CallState, descriptor: int) -> None:
         """Remove the files past retention; a failure adds the warning, and the append goes ahead."""
         try:
-            prune(folder, self._retention_days)
+            prune(descriptor, self._retention_days)
         except OSError as failed:
             call.add_finding(_not_written(f"old audit files could not be removed ({_errno_name(failed)})"))
 
@@ -171,18 +174,9 @@ class _AuditFile:
     changed: float
 
 
-def _audit_files(folder: Path) -> list[_AuditFile]:
-    """The regular files in ``folder`` named by a UTC day and part, oldest first by day and then part as numbers.
-    A file that goes meanwhile is left out; raises ``OSError`` when the folder can't be read or is a link."""
-    descriptor = os.open(folder, _FOLDER_FLAGS)
-    try:
-        return _audit_files_at(descriptor)
-    finally:
-        os.close(descriptor)
-
-
 def _audit_files_at(descriptor: int) -> list[_AuditFile]:
-    """The audit files of the folder open at ``descriptor``, as ``_audit_files`` has them."""
+    """The regular files in the folder open at ``descriptor`` named by a UTC day and part, oldest first by day and
+    then part as numbers. A file that goes meanwhile is left out; raises ``OSError`` when the folder can't be read."""
     found: list[_AuditFile] = []
     with os.scandir(descriptor) as entries:
         for entry in entries:
@@ -198,36 +192,33 @@ def _audit_files_at(descriptor: int) -> list[_AuditFile]:
     return sorted(found, key=lambda file: (file.day, file.part))
 
 
-def prune(folder: Path, retention_days: int) -> None:
-    """Remove each audit file in ``folder`` last changed more than ``retention_days`` ago. Only regular files
-    named by a UTC day, directly in the folder itself, are removed: a ``folder`` that is a link removes nothing.
-    Raises the first ``OSError`` from opening or reading the folder or removing a file, after trying the others."""
+def prune(descriptor: int, retention_days: int) -> None:
+    """Remove each audit file in the folder open at ``descriptor`` last changed more than ``retention_days`` ago.
+    Only regular files named by a UTC day, directly in that folder, are removed. Raises the first ``OSError`` from
+    reading the folder or removing a file, after trying the others."""
     cutoff = time.time() - retention_days * _SECONDS_PER_DAY
     failure: OSError | None = None
-    descriptor = os.open(folder, _FOLDER_FLAGS)
-    try:
-        for file in _audit_files_at(descriptor):
-            if file.changed < cutoff:
-                try:
-                    os.unlink(file.name, dir_fd=descriptor)
-                except FileNotFoundError:
-                    continue
-                except OSError as failed:
-                    failure = failure or failed
-    finally:
-        os.close(descriptor)
+    for file in _audit_files_at(descriptor):
+        if file.changed < cutoff:
+            try:
+                os.unlink(file.name, dir_fd=descriptor)
+            except FileNotFoundError:
+                continue
+            except OSError as failed:
+                failure = failure or failed
     if failure is not None:
         raise failure
 
 
-def _append_line(path: Path, line: bytes, rotate_bytes: int, *, new: bool) -> bool:
-    """Append ``line`` to ``path`` under an exclusive lock taken without waiting; False, with nothing written,
-    when the file would then be larger than ``rotate_bytes``. A ``new`` part is created exclusively, and an
-    existing file is not created again. Starts a new line first when the file's last byte isn't one, and counts
-    that byte, and writes the line in one call. Closing the descriptor lets go of the lock."""
-    flags = os.O_RDWR | os.O_APPEND | os.O_NONBLOCK | os.O_CLOEXEC
+def _append_line(folder: int, name: str, line: bytes, rotate_bytes: int, *, new: bool) -> bool:
+    """Append ``line`` to the file ``name`` in the folder open at ``folder``, under an exclusive lock taken without
+    waiting; False, with nothing written, when the file would then be larger than ``rotate_bytes``. A ``new`` part
+    is created exclusively, and an existing file is not created again; a link in the file's place is not followed.
+    Starts a new line first when the file's last byte isn't one, and counts that byte, and writes the line in one
+    call. Closing the descriptor lets go of the lock."""
+    flags = os.O_RDWR | os.O_APPEND | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
-        log = os.open(path, flags | os.O_CREAT | os.O_EXCL if new else flags, 0o666)
+        log = os.open(name, flags | os.O_CREAT | os.O_EXCL if new else flags, 0o666, dir_fd=folder)
     except FileExistsError:
         raise _NotWritten(_NAME_TAKEN) from None
     try:
