@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The dynamics-mujoco provider: its own uv project, outside the root workspace, so MuJoCo stays out of every other
+# environment. `task provider-dynamics-mujoco` runs its tests. It needs mujoco-core, the simulator and its Python
+# bindings, and not the mujoco meta-package, which adds the GLFW viewer, PyOpenGL and MuJoCo Studio.
+[project]
+name = "benchhand-dynamics-mujoco"
+version = "1.0.0"
+license = "MPL-2.0"
+license-files = ["NOTICE"]
+description = "The dynamics provider: dynamics/hold with MuJoCo (mujoco-core), pinned exactly."
+requires-python = ">=3.12"
+dependencies = ["benchhand-provider", "mujoco-core==4.2.0"]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-timeout==2.4.0", "pytest-xdist==3.8.0"]
+
+[tool.uv.sources]
+benchhand-provider = { path = "../../packages/benchhand-provider" }
+benchhand-contracts = { path = "../../packages/benchhand-contracts" }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/benchhand_dynamics_mujoco"]
+
+# pytest-timeout fails any test after 120 s, as the root's settings do.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests", "."]
+timeout = 120
+
+# An editor's type checker reads this project's own environment, which holds numpy and mujoco.
+[tool.pyright]
+venvPath = "."
+venv = ".venv"

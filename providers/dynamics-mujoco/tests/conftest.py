@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The provider as the host starts it, ``python -m benchhand_dynamics_mujoco``, driven by the conformance kit, and
+the single pendulum the tests run: a point mass on a horizontal arm, about a hinge along y, under gravity down z."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_provider.conformance import load_manifest
+from benchhand_provider.conformance.cases import Kit
+from benchhand_provider.conformance.session import provider_environment
+from lock import MANIFEST
+
+FOLDER = Path(__file__).resolve().parents[1]
+METHOD = "dynamics/hold"
+IDENTITY = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
+
+
+def launch_command(manifest: dict[str, Any]) -> list[str]:
+    """The manifest's own ``command``, with this interpreter, which has the provider installed, for ``python``."""
+    command = list(manifest["command"])
+    if command[0] == "python":
+        command[0] = sys.executable
+    return command
+
+
+COMMAND = launch_command(load_manifest(MANIFEST))
+
+
+@pytest.fixture
+def kit(tmp_path: Path) -> Kit:
+    scratch = tmp_path / "kit"
+    scratch.mkdir()
+    return Kit(
+        command=COMMAND, scratch=scratch, env=provider_environment([]), manifest=load_manifest(MANIFEST)
+    )
+
+
+def pendulum(
+    *,
+    mass_g: float = 1000.0,
+    arm_mm: float = 100.0,
+    friction_nm: float = 0.5,
+    duration_s: float = 0.05,
+    start: float = 0.0,
+    **joint: Any,
+) -> dict[str, Any]:
+    """A ``DynamicsHoldInput`` of one hinge, ``j-001`` along y at the origin, held with ``friction_nm``: the arm
+    ``arm`` is a point of ``mass_g`` at ``arm_mm`` along x, so gravity's torque about the hinge is m g L."""
+    return {
+        "case": "pendulum",
+        "joints": [
+            {
+                "joint": "j-001",
+                "type": "revolute",
+                "parent": "base",
+                "child": "arm",
+                "axis": [0, 1, 0],
+                "origin": [0, 0, 0],
+                "nominal": 0,
+                "range": [-90, 90],
+                "start": start,
+                "held": True,
+                "friction_nm": friction_nm,
+                **joint,
+            }
+        ],
+        "gravity_m_s2": [0, 0, -9.81],
+        "duration_s": duration_s,
+        "payloads": [],
+        "bodies": [
+            {"occurrence": "base", "placement": IDENTITY, "mass_g": 500.0, "centre_mm": [0, 0, -10]},
+            {"occurrence": "arm", "placement": IDENTITY, "mass_g": mass_g, "centre_mm": [arm_mm, 0, 0]},
+        ],
+    }
+
+
+def call(kit: Kit, hold_input: dict[str, Any]) -> dict[str, Any]:
+    """One ``dynamics/hold`` call on a fresh provider: its reply message, checked by the kit."""
+    with kit.ready() as (session, _):
+        params = kit.hook_params(session, METHOD)
+        params["input"] = hold_input
+        return kit.checked_call(session, METHOD, params).message
+
+
+def result_of(message: dict[str, Any]) -> dict[str, Any]:
+    assert "error" not in message, message
+    return message["result"]
+
+
+def error_of(message: dict[str, Any]) -> tuple[str, str]:
+    return message["error"]["data"]["code"], message["error"]["message"]

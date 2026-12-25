@@ -157,6 +157,7 @@ from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
+from benchhand_core.checks import motion
 from benchhand_core.checks import sweep as sweeping
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
 from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
@@ -224,6 +225,7 @@ from benchhand_core.kernel.fea_stage import (
     tools_changed_results,
 )
 from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
+from benchhand_core.kernel.motion_stage import MotionScene, Requests, motion_results
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
@@ -460,8 +462,9 @@ class BuildCall:
     """What one build job builds: the saved ``version``, the job's id ``job_id``, which names its job directory and
     which the payload names, the ``parts`` asked in their order, None for every part, the ``kernel`` the request
     names, ``cancelled``, which the job asks between stages, ``settle``, the job's commit gate, asked just
-    before the receipt: False when a cancel was accepted first, and ``document``, the FreeCAD document's exporter:
-    with none, the build plans no document."""
+    before the receipt: False when a cancel was accepted first, ``document``, the FreeCAD document's exporter:
+    with none, the build plans no document, and ``dynamics``, the port a motion case's masses and hold are sent
+    through (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``."""
 
     version: str
     job_id: str
@@ -470,6 +473,7 @@ class BuildCall:
     kernel: KernelName | None = None
     settle: Callable[[], bool] = lambda: True
     document: DocumentExport | None = None
+    dynamics: Requests | None = None
 
 
 def build_version(
@@ -527,6 +531,7 @@ def build_version(
         _run_stage(kernel, name, stage, built)
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
+    expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
     if solver is not None:
         _analyse(solver, built, record, call)
     if call.document is not None:
@@ -1059,6 +1064,56 @@ def _swept(
         return expected, []
     joints = record.assembly.joint or {}
     return ran, _sweep(kernel, built, call, (joints, interfaces))
+
+
+def _moved(
+    port: Requests | None,
+    built: _Rows,
+    call: BuildCall,
+    record: Record,
+    checked: tuple[ExpectedSet, list[CheckResult]],
+) -> tuple[ExpectedSet, list[CheckResult]]:
+    """The expected set and the results of the sweep, with the ``motion.hold`` results of each motion case added:
+    as they are, with nothing asked of any provider, when the version has no case to run."""
+    expected, swept = checked
+    cases = (record.assembly.motion_case or []) if record.assembly is not None else []
+    ran = expected.built(motion.CHECK)
+    if not cases or not any(pair.check == motion.CHECK for pair in ran.to_dispatch):
+        return expected, swept
+    found = motion_results(
+        cases,
+        _motion_scene(built, call, record),
+        port,
+        lambda relative: make_new_job_folder(built.job, relative),
+    )
+    return ran, [*swept, *found]
+
+
+def _motion_scene(built: _Rows, call: BuildCall, record: Record) -> MotionScene | str:
+    """What the motion cases run over, from the record the build pinned and the geometry it verified, or why they
+    can't run."""
+    if built.assembly != "built" or built.scene is None:
+        return "the build has no assembly built from every part, so it has no scene to run"
+    if call.cancelled():
+        return "the build was cancelled before its motion cases"
+    materials = built.pinned.materials.model
+    densities = materials.root if materials is not None else {}
+    density = {}
+    for pn, part in record.parts.items():
+        entry = densities.get(part.material or "")
+        if entry is not None:
+            density[pn] = entry.density_g_cm3
+    geometry = {
+        pn: {
+            "pn": pn,
+            "step": {"path": str(files.step), "sha256": files.step_sha256},
+            "glb": {"path": str(files.glb), "sha256": files.glb_sha256},
+            "source": files.source,
+        }
+        for pn, files in built.geometry.items()
+    }
+    joints = (record.assembly.joint or {}) if record.assembly is not None else {}
+    return MotionScene(joints, built.pinned.requirements.model, built.scene.instances, geometry, density)
 
 
 def _sweep(

@@ -115,6 +115,7 @@ class _Building:
             kernel=arguments.kernel,
             settle=work.settle,
             document=kernel,
+            dynamics=kernel,
         )
         return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
 

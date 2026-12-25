@@ -22,11 +22,13 @@ degrees for a revolute joint and mm for a prismatic one. Each held joint is one 
   single value of a time or a mass, is ``unknown`` with ``motion.case_invalid``, and is never sent either;
 - a case the provider didn't answer with a usable output is ``unknown`` with ``motion.not_run``, and a reply that
   contradicts the request (another case, a joint left out or added, a unit that isn't the joint's, a drift that is no
-  finite number) is ``unknown`` with ``motion.reply_inconsistent``. Nothing is credited from either.
+  finite number) is ``unknown`` with ``motion.reply_inconsistent``. Nothing is credited from either;
+- a case whose run passed its bound of time, the provider's own (a ``fail`` whose reason starts ``motion.timeout``)
+  or the host's hook deadline, is ``unknown`` with ``motion.timeout``.
 
 A drift is simulated motion and never clearance evidence: no collision check reads this module. :func:`hold_input`
-builds the request, with the record's quantities in the wire's seconds and grams, and :func:`hold_of` reads the hook's
-reply; the build's dispatch of a case is M6.9b's."""
+builds the request, with the record's quantities in the wire's seconds and grams and the built scene's bodies, and
+:func:`hold_of` reads the hook's reply. A build dispatches each case (:mod:`benchhand_core.kernel.motion_stage`)."""
 
 from __future__ import annotations
 
@@ -64,6 +66,7 @@ from benchhand_core.checks.mass import LIMIT_MISSING
 from benchhand_core.kernel.scene import Instance
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
+from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT
 
 __all__ = [
     "CASE_INVALID",
@@ -73,11 +76,13 @@ __all__ = [
     "NOT_RUN",
     "QUANTITY",
     "REPLY_INCONSISTENT",
+    "TIMEOUT",
     "Blocked",
     "DynamicsHold",
     "hold_input",
     "hold_of",
     "hold_results",
+    "not_run",
     "unsendable",
 ]
 
@@ -88,6 +93,7 @@ FRICTION_MISSING: Final = "motion.friction_missing"
 CASE_INVALID: Final = "motion.case_invalid"
 NOT_RUN: Final = "motion.not_run"
 REPLY_INCONSISTENT: Final = "motion.reply_inconsistent"
+TIMEOUT: Final = "motion.timeout"
 
 _UNITS: Final = {ProjectJointType.revolute: Units.deg, ProjectJointType.prismatic: Units.mm}
 _OUTPUT: Final = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldOutput"
@@ -101,11 +107,12 @@ Limit = ProjectRequirementLimit1 | ProjectRequirementLimit2
 @dataclass(frozen=True)
 class DynamicsHold:
     """What a ``dynamics/hold`` call came to: the ``provider`` asked, and the validated ``output``, or ``why`` the
-    call gave none."""
+    call gave none, with ``code``, :data:`TIMEOUT` for a run past its bound and :data:`NOT_RUN` for any other."""
 
     provider: str
     output: DynamicsHoldOutput | None = None
     why: str | None = None
+    code: str = NOT_RUN
 
 
 @dataclass(frozen=True)
@@ -202,11 +209,16 @@ def _start(own: ProjectMotionJoint | None, joint: ProjectJoint) -> float:
     return own.start if own is not None and own.start is not None else joint.nominal
 
 
-def hold_input(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> dict[str, Any]:
+def hold_input(
+    case: ProjectMotionCase,
+    joints: Mapping[str, ProjectJoint],
+    bodies: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     """The ``dynamics/hold`` request, as JSON, for ``case`` over the record's ``joints``: every joint, a fixed one
     too, at its start pose, the case's start where it gives one and the joint's nominal where it doesn't. Only a
     case :func:`unsendable` passes is sent; the caller validates the request against the contract. The record's
-    duration goes as seconds and each payload's mass as grams, the wire's ``duration_s`` and ``mass_g``."""
+    duration goes as seconds and each payload's mass as grams, the wire's ``duration_s`` and ``mass_g``. ``bodies``,
+    each part occurrence of the built scene with its mass (``DynamicsBody``), goes as they are."""
     figures = case.joint or {}
     rows = []
     for name, joint in joints.items():
@@ -224,13 +236,16 @@ def hold_input(case: ProjectMotionCase, joints: Mapping[str, ProjectJoint]) -> d
         if own is not None and own.damping is not None:
             row["damping"] = own.damping.value
         rows.append(row)
-    return {
+    request = {
         "case": case.id,
         "joints": rows,
         "gravity_m_s2": list(case.gravity_m_s2),
         "duration_s": _in(case.duration, _SECONDS),
         "payloads": [_payload(payload) for payload in case.payload or []],
     }
+    if bodies is not None:
+        request["bodies"] = [dict(body) for body in bodies]
+    return request
 
 
 def _payload(payload: ProjectMotionPayload) -> dict[str, Any]:
@@ -242,9 +257,12 @@ def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:
     generated JSON Schema before the model reads it, and an output whose coverage isn't ``pass`` is no output."""
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
     if hooked.failure is not None:
-        return DynamicsHold(name, why=f"{name} failed: {hooked.failure.message}")
+        code = TIMEOUT if hooked.failure.diagnostic == PROVIDER_TIMEOUT else NOT_RUN
+        return DynamicsHold(name, why=f"{name} failed: {hooked.failure.message}", code=code)
     if hooked.coverage != "pass":
-        return DynamicsHold(name, why=f"{name} gave {hooked.coverage}: {hooked.reason or 'no reason'}")
+        reason = hooked.reason or "no reason"
+        code = TIMEOUT if hooked.coverage == "fail" and reason.startswith(TIMEOUT) else NOT_RUN
+        return DynamicsHold(name, why=f"{name} gave {hooked.coverage}: {reason}", code=code)
     raw = (hooked.result or {}).get("output")
     found = violations(_OUTPUT, raw) if raw is not None else None
     if raw is None or found:
@@ -269,7 +287,8 @@ def hold_results(
         return _unknown_all(case, blocked.code, blocked.message)
     if hold is None or hold.output is None:
         why = "no dynamics provider was asked" if hold is None else hold.why or "it gave no output"
-        return _unknown_all(case, NOT_RUN, f"motion case {case.id} wasn't run: {why}")
+        code = NOT_RUN if hold is None else hold.code
+        return _unknown_all(case, code, f"motion case {case.id} wasn't run: {why}")
     problem = _contradiction(case, joints, hold.output)
     if problem is not None:
         message = f"the {HOLD_HOOK} reply of {hold.provider} contradicts the request: {problem}, so nothing is credited"
@@ -279,6 +298,11 @@ def hold_results(
         _judged(case.id, drifts[held], _limits(requirements, hold_subject(case.id, held)))
         for held in case.held
     ]
+
+
+def not_run(case: ProjectMotionCase, why: str) -> list[CheckResult]:
+    """``unknown`` with ``motion.not_run`` for every held joint of ``case``, which wasn't sent because ``why``."""
+    return _unknown_all(case, NOT_RUN, f"motion case {case.id} wasn't run: {why}")
 
 
 def _unknown_all(case: ProjectMotionCase, code: str, message: str) -> list[CheckResult]:
