@@ -1597,7 +1597,7 @@ def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
             _schema(f"{contract}.schema.json")["x-version"],
             _schema(f"{contract}.schema.json")["x-status"],
         ) == (
-            "0.3.0" if contract == "model/build" else "0.2.0",
+            "0.3.0" if contract in ("model/build", "model/export", "model/inspect") else "0.2.0",
             "provisional",
         )
     assert "`model/build.schema.json` moves from 0.2.0 to 0.3.0" in doc

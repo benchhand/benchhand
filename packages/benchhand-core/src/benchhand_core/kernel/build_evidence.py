@@ -47,10 +47,16 @@ part's STEP and features document out of the job directory: the receipt's one ro
 read once, with no link followed, within a cap the caller sets, into a new file, and held to the row's sha256 and
 size. It gives the part's ``part.toml`` too, as the version commit holds it in git, never the job's staged copy, so
 a reader holds what it was asked to the saved part, such as a topology run's load cases. A topology run reads a
-part's design space so (design-v8.7 §6 Topology optimisation; M3.21), and never from a path it was handed."""
+part's design space so (design-v8.7 §6 Topology optimisation; M3.21), and never from a path it was handed.
+
+:func:`built_version` makes the same check of a build with its kept result, as ``jobs.result`` does, and gives each
+part's STEP and GLB in the job directory and the saved version as git holds it, which a ``model.*`` tool reads the
+version's own files from, never the job's staged ``source`` (M3.1b). :func:`receipts_of` lists the job directories
+whose receipt names a version commit, newest first, with the parts each receipt has a row for."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -77,21 +83,30 @@ from benchhand_core.kernel.part_plan import StagedFile
 from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.middleware.digest import file_sha256
+from benchhand_core.project.committed import CommittedVersion, committed_version
 from benchhand_core.project.job import SOURCE_DIR
 from benchhand_core.project.manifest import MANIFEST_FILE
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.project.store import Store, find_store
+from benchhand_core.project.ulid import is_ulid
 from benchhand_core.project.versions import read_manifest, tree_prefix
 from benchhand_core.record.finding import error
 
 __all__ = [
     "EVIDENCE_MISSING",
+    "GLB_MAX_BYTES",
     "REUSE_UNBOUND",
+    "SCAN_LIMIT",
     "BuiltFile",
     "BuiltPart",
+    "BuiltPartFiles",
+    "BuiltVersion",
     "build_evidence",
+    "built_version",
     "copy_built_part",
     "credited_checks",
+    "no_credit",
+    "receipts_of",
 ]
 
 EVIDENCE_MISSING = "build.evidence_missing"
@@ -101,6 +116,10 @@ DOCUMENT_MAX_BYTES = RECEIPT_MAX_BYTES
 """The most bytes of a receipt or ``checks.json`` read: 64 MiB, the most a build's receipt writer publishes."""
 DONE = frozenset({"built", "reused"})
 """The part states a kept payload reports a part's outputs with, each of which the receipt has a row for."""
+GLB_MAX_BYTES = 1 << 28
+"""The most bytes of a part's GLB :func:`built_version` hashes: 256 MiB."""
+SCAN_LIMIT = 64
+"""The most job directories :func:`receipts_of` looks at, newest first."""
 READ_FILES = ("benchhand.toml", "materials.toml")
 """The project files a part's binding reads besides its own: the settings its request is planned from, and the
 material its key holds."""
@@ -144,12 +163,13 @@ class BuiltPart:
 @dataclass(frozen=True)
 class _Held:
     """A job directory whose build holds: its open descriptor, which the caller closes, its receipt, its checks
-    document and the project's id."""
+    document, the project's id and the sha256 of the receipt's bytes that were parsed."""
 
     folder: int
     receipt: dict[str, Any]
     checks: dict[str, Any]
     project_id: str
+    receipt_sha256: str
 
 
 class _Missing(Exception):
@@ -223,6 +243,143 @@ def copy_built_part(
         return _missing_finding(job_id, missing)
 
 
+@dataclass(frozen=True)
+class BuiltPartFiles:
+    """One credited part's geometry in a job directory: its STEP, the receipt's row of it (the published
+    ``step/<pn>.step`` of a made part, else the one in its kernel's folder), and its GLB, ``part.glb`` beside the
+    kernel's ``features.json``, hashed as it is now. Each ``path`` is absolute, below the job directory."""
+
+    step: Path
+    step_sha256: str
+    glb: Path
+    glb_sha256: str
+    glb_size: int
+
+
+@dataclass(frozen=True)
+class BuiltVersion:
+    """A build the job directory ``folder`` credits: the saved ``version`` it built, as git holds it, each part with
+    a row in its receipt, and the ``receipt`` file, which a call that read the build reports as read, with the sha256
+    of the very bytes the credit check parsed."""
+
+    job_id: str
+    version: CommittedVersion
+    folder: Path
+    parts: Mapping[str, BuiltPartFiles]
+    receipt: tuple[str, str]
+
+
+def built_version(root: Path | None, job_id: str, kept: Mapping[str, Any] | None) -> BuiltVersion | Finding:
+    """The build ``job_id`` of the project at ``root``, once its job directory holds the whole build its kept result
+    ``kept`` reports (the module's rules, as ``jobs.result`` credits a build), with the saved version at the version
+    commit its payload names, as git holds it (:func:`~benchhand_core.project.committed.committed_version`). It
+    gives each part the receipt has a row for, with its STEP as the receipt lists it and its GLB, and a part whose
+    files can't be read is ``build.evidence_missing``, not left out. Else ``build.evidence_missing`` or
+    ``build.reuse_unbound``. The caller checks that the job succeeded: a kept result is one only a finished job has."""
+    try:
+        payload = _payload(kept, job_id)
+        commit = _reported_commit(payload)
+        held = _verified_folder(root, (job_id, commit), payload)
+        try:
+            assert root is not None  # _verified_folder refuses no root
+            folder = root / JOB_DIRS / f"{JOB_DIR_PREFIX}{job_id}"
+            parts = {row["pn"]: _built_part(held, folder, row["pn"]) for row in held.receipt["parts"]}
+        finally:
+            os.close(held.folder)
+        version = committed_version(root, commit)
+        if version is None:
+            raise _Missing(f"the repository holds no saved version of this project at {commit}")
+    except _Missing as missing:
+        return _missing_finding(job_id, missing)
+    return BuiltVersion(job_id, version, folder, parts, (RECEIPT_FILE, held.receipt_sha256))
+
+
+def receipts_of(root: Path | None, commit: str) -> list[tuple[str, frozenset[str]]]:
+    """The job id of each of the at most :data:`SCAN_LIMIT` newest job directories below ``root`` whose receipt is a
+    regular file of its contract that names the version commit ``commit``, newest first, with the parts its receipt
+    has a row for. Nothing else of a build is judged: :func:`built_version` judges the one a reader takes."""
+    found: list[tuple[str, frozenset[str]]] = []
+    for job_id in _job_ids(root)[:SCAN_LIMIT]:
+        try:
+            named, rows = _receipt_named(root, job_id)
+        except _Missing:
+            continue
+        if named == commit:
+            found.append((job_id, rows))
+    return found
+
+
+def no_credit(job_id: str, why: str) -> Finding:
+    """``build.evidence_missing`` for the build job ``job_id``: ``why`` says why it is credited with no build."""
+    return _missing_finding(job_id, _Missing(why))
+
+
+def _job_ids(root: Path | None) -> list[str]:
+    """The ids of the ``job-<ulid>`` folders of ``.benchhand/tmp``, newest first (a ULID sorts by its time); none
+    when the folder can't be opened without following a link."""
+    if root is None:
+        return []
+    try:
+        fd = os.open(root, _ROOT)
+    except OSError:
+        return []
+    try:
+        for name in JOB_DIRS.split("/"):
+            child = os.open(name, _FOLDER, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        names = os.listdir(fd)
+    except OSError:
+        return []
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+    ids = (name.removeprefix(JOB_DIR_PREFIX) for name in names if name.startswith(JOB_DIR_PREFIX))
+    return sorted((each for each in ids if is_ulid(each)), reverse=True)
+
+
+def _receipt_named(root: Path | None, job_id: str) -> tuple[str, frozenset[str]]:
+    """The version commit the receipt of the job directory of ``job_id`` names and the parts it has a row for, once
+    the receipt is a regular file of its contract; ``_Missing`` otherwise. Nothing else of the build is judged."""
+    if root is None:
+        raise _Missing("the call names no open project to read its job directory in")
+    folder = _job_folder(root, job_id)
+    try:
+        receipt = _document(_read(folder, RECEIPT_FILE), _RECEIPT, RECEIPT_FILE)
+    finally:
+        os.close(folder)
+    return str(receipt["recipe"]["version_commit"]), frozenset(row["pn"] for row in receipt["parts"])
+
+
+def _built_part(held: _Held, folder: Path, pn: str) -> BuiltPartFiles:
+    """The files of the part ``pn``: its STEP row, and the GLB beside its kernel's ``features.json``, read once,
+    within :data:`GLB_MAX_BYTES`, with no link followed."""
+    step, features = _part_rows(held.receipt["outputs"], pn)
+    role = features["role"].removesuffix("features.json") + "part.glb"
+    try:
+        fd = _open_role(held.folder, role)
+    except OSError:
+        raise _Missing(f"its output {role} is gone, a link or can't be opened") from None
+    try:
+        digest, size = _hash_into(fd, GLB_MAX_BYTES)
+    except OSError as failure:
+        raise _Missing(f"its output {role} can't be read: {failure.strerror}") from None
+    finally:
+        os.close(fd)
+    if size > GLB_MAX_BYTES:
+        raise _Missing(f"its output {role} is over {GLB_MAX_BYTES} bytes")
+    return BuiltPartFiles(folder / step["role"], step["sha256"], folder / role, digest, size)
+
+
+def _hash_into(source: int, cap: int) -> tuple[str, int]:
+    """The sha256 of ``source`` and the count of its bytes, at most ``cap`` plus one are read."""
+    digest, count = hashlib.sha256(), 0
+    while count <= cap and (chunk := os.read(source, min(_CHUNK, cap + 1 - count))):
+        digest.update(chunk)
+        count += len(chunk)
+    return digest.hexdigest(), count
+
+
 def _missing_finding(job_id: str, missing: _Missing) -> Finding:
     named = _JOB_ID.fullmatch(job_id) is not None
     shown = f"{JOB_DIRS}/{JOB_DIR_PREFIX}{job_id}" if named else JOB_DIRS
@@ -243,7 +400,7 @@ def _verified_folder(root: Path | None, build: tuple[str, str], payload: Mapping
     folder = _job_folder(root, job_id)
     try:
         assembled = payload is not None and payload.get("assembly") == "built"
-        receipt, checks = _check_folder(folder, (job_id, project_id, commit), assembled=assembled)
+        receipt, checks, digest = _check_folder(folder, (job_id, project_id, commit), assembled=assembled)
         if payload is not None:
             _check_states(receipt["parts"], payload)
         _check_rows(receipt)
@@ -255,7 +412,7 @@ def _verified_folder(root: Path | None, build: tuple[str, str], payload: Mapping
     except BaseException:
         os.close(folder)
         raise
-    return _Held(folder, receipt, checks, project_id)
+    return _Held(folder, receipt, checks, project_id, digest)
 
 
 def _payload(kept: Mapping[str, Any] | None, job_id: str) -> Mapping[str, Any]:
@@ -344,12 +501,13 @@ def _document(data: bytes, schema: str, name: str) -> dict[str, Any]:
 
 def _check_folder(
     folder: int, expected: tuple[str, str, str], *, assembled: bool
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The receipt and the checks document of the open job directory ``folder``, once its receipt, its checks and
-    its outputs hold against the job's id, the project's and the reported version commit; a build ``assembled``
-    needs a row for each document too."""
+) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """The receipt and the checks document of the open job directory ``folder``, with the sha256 of the receipt's
+    bytes read once, once its receipt, its checks and its outputs hold against the job's id, the project's and the
+    reported version commit; a build ``assembled`` needs a row for each document too."""
     job_id, project_id, commit = expected
-    receipt = _document(_read(folder, RECEIPT_FILE), _RECEIPT, RECEIPT_FILE)
+    data = _read(folder, RECEIPT_FILE)
+    receipt = _document(data, _RECEIPT, RECEIPT_FILE)
     named = (receipt["job_id"], receipt["project_id"], receipt["recipe"]["version_commit"])
     if named != expected:
         raise _Missing(
@@ -364,7 +522,7 @@ def _check_folder(
         raise _Missing(f"its {CHECKS_FILE} names another version commit")
     _check_documents(receipt["outputs"], assembled=assembled)
     _check_outputs(folder, receipt["outputs"])
-    return receipt, document
+    return receipt, document, hashlib.sha256(data).hexdigest()
 
 
 def _check_rows(receipt: Mapping[str, Any]) -> None:

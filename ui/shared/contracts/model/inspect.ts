@@ -195,7 +195,7 @@ export interface KernelStepDistanceValue {
  */
 export interface MeasureInput {
   /**
-   * The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+   * The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
    */
   version: string | StagedBuildRef;
   /**
@@ -241,7 +241,7 @@ export interface KernelPointRef {
  */
 export interface SectionInput {
   /**
-   * The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+   * The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
    */
   version: string | StagedBuildRef;
   plane: SectionPlane;
@@ -275,7 +275,7 @@ export interface SectionPlane {
  */
 export interface MassPropsInput {
   /**
-   * The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+   * The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
    */
   version: string | StagedBuildRef;
   /**
@@ -293,7 +293,7 @@ export interface MassPropsInput {
  */
 export interface InterferenceInput {
   /**
-   * The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+   * The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
    */
   version: string | StagedBuildRef;
   /**
@@ -317,7 +317,7 @@ export interface OccurrencePair {
 }
 export interface InspectInput1 {
   /**
-   * The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+   * The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
    */
   version?: string | StagedBuildRef;
   /**

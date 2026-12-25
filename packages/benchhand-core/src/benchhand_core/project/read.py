@@ -87,7 +87,7 @@ def read_resolved(file: Path, relative: str, *, cap: int = TOML_CAP_BYTES) -> by
     try:
         data = read_regular(file, cap)
     except FileNotFoundError:
-        return Refused(error("record.missing", relative, f"{relative} doesn't exist"))
+        return Refused(missing_finding(relative))
     except FileOverCapError as refusal:
         return Refused(too_large_finding(relative, cap), refusal.size)
     except NotRegularFileError:
@@ -104,6 +104,11 @@ def _unreadable(relative: str, refusal: OSError) -> Refused:
     """``record.unreadable`` for ``relative``: the operating system refused the read."""
     message = f"{relative} can't be read: {refusal.strerror or 'refused'}"
     return Refused(error("record.unreadable", relative, message))
+
+
+def missing_finding(relative: str) -> Finding:
+    """``record.missing`` for the project file ``relative``: there is no file there."""
+    return error("record.missing", relative, f"{relative} doesn't exist")
 
 
 def empty_finding(relative: str) -> Finding:

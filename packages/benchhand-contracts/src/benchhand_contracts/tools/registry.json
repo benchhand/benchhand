@@ -727,12 +727,13 @@
       "descriptor": {
         "name": "model.export",
         "title": "Export meshes",
-        "description": "Exports each part of a sealed version, or of a staged build by its job id, as STL, 3MF or both, with the part's colour and material from that version's record. Writes the checked files under `.benchhand/exports/<version>/`, never into the record, staging or `.benchhand/sealed/`. Each file is named with its sha256, beside its mesh check: closed, wound outward and free of cracks. Refuses a version that doesn't exist and a part it doesn't hold.",
+        "description": "Exports each part of a sealed version, a saved version of a v8 project such as 0.1.0 (read from the job directory of its build), or of a staged build by its job id, as STL, 3MF or both, with the part's colour and material from that version's record. Writes the checked files under `.benchhand/exports/<version>/`, never into the record, staging or `.benchhand/sealed/`. Each file is named with its sha256, beside its mesh check: closed, wound outward and free of cracks. Refuses a version that doesn't exist and a part it doesn't hold.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync-or-job",
         "phase": 4,
         "flag": "kernel-tools",
+        "v8_layout": true,
         "annotations": {
           "read_only": false,
           "destructive": false,
@@ -742,11 +743,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/export.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/export.schema.json#/$defs/ExportPayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "model.export.input.schema.json",
       "output_schema": "model.export.output.schema.json"
@@ -761,6 +762,7 @@
         "execution_mode": "sync-or-job",
         "phase": 4,
         "flag": "kernel-tools",
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -770,11 +772,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InspectInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InspectPartsPayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "model.inspect.input.schema.json",
       "output_schema": "model.inspect.output.schema.json"
@@ -789,6 +791,7 @@
         "execution_mode": "sync-or-job",
         "phase": 4,
         "flag": "kernel-tools",
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -798,11 +801,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InterferenceInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InterferencePayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "model.interference.input.schema.json",
       "output_schema": "model.interference.output.schema.json"
@@ -817,6 +820,7 @@
         "execution_mode": "sync",
         "phase": 4,
         "flag": "kernel-tools",
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -826,11 +830,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MassPropsInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MassPropsPayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "model.mass_props.input.schema.json",
       "output_schema": "model.mass_props.output.schema.json"
@@ -845,6 +849,7 @@
         "execution_mode": "sync",
         "phase": 4,
         "flag": "kernel-tools",
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -854,11 +859,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MeasureInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MeasurePayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "model.measure.input.schema.json",
       "output_schema": "model.measure.output.schema.json"
@@ -873,6 +878,7 @@
         "execution_mode": "sync-or-job",
         "phase": 4,
         "flag": "kernel-tools",
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -882,11 +888,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/SectionInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/SectionPayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "model.section.input.schema.json",
       "output_schema": "model.section.output.schema.json"

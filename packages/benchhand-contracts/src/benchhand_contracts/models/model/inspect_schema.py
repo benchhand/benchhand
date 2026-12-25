@@ -9,6 +9,7 @@ from benchhand_contracts.base import ContractModel
 from ..record import common_schema
 from ..provider import protocol_schema
 from . import export_schema
+from ..store import manifest_schema
 
 
 class SectionPlane(ContractModel):
@@ -200,9 +201,9 @@ class MeasureInput(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    version: common_schema.Version | export_schema.StagedBuildRef
+    version: common_schema.Version | manifest_schema.ManifestSemver | export_schema.StagedBuildRef
     """
-    The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+    The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
     """
     from_: Annotated[
         protocol_schema.KernelPartRef | protocol_schema.KernelFaceRef | protocol_schema.KernelPointRef,
@@ -226,9 +227,9 @@ class SectionInput(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    version: common_schema.Version | export_schema.StagedBuildRef
+    version: common_schema.Version | manifest_schema.ManifestSemver | export_schema.StagedBuildRef
     """
-    The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+    The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
     """
     plane: SectionPlane
     parts: Annotated[
@@ -249,9 +250,9 @@ class MassPropsInput(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    version: common_schema.Version | export_schema.StagedBuildRef
+    version: common_schema.Version | manifest_schema.ManifestSemver | export_schema.StagedBuildRef
     """
-    The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+    The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
     """
     parts: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]] | None,
@@ -271,9 +272,9 @@ class InterferenceInput(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    version: common_schema.Version | export_schema.StagedBuildRef
+    version: common_schema.Version | manifest_schema.ManifestSemver | export_schema.StagedBuildRef
     """
-    The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+    The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
     """
     pairs: Annotated[list[OccurrencePair] | None, Field(max_length=10000, min_length=1)] = None
 
@@ -400,9 +401,9 @@ class InspectInput1(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    version: common_schema.Version | export_schema.StagedBuildRef
+    version: common_schema.Version | manifest_schema.ManifestSemver | export_schema.StagedBuildRef
     """
-    The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+    The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
     """
     parts: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]] | None,
@@ -436,9 +437,11 @@ class InspectInput2(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    version: common_schema.Version | export_schema.StagedBuildRef | None = None
+    version: common_schema.Version | manifest_schema.ManifestSemver | export_schema.StagedBuildRef | None = (
+        None
+    )
     """
-    The version a kernel tool reads: a sealed version by its label, or a staged build by its job id (FR-065). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
+    The version a kernel tool reads: a sealed version by its label, a v8 project's saved version by its name, or a staged build by its job id (FR-065, C-27). The host resolves it once per call and sends the provider that version's verified geometry; no provider resolves a label
     """
     parts: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]] | None,

@@ -920,3 +920,15 @@ def test_a_3mf_package_as_the_kernel_providers_writer_writes_it_is_kept_byte_for
 
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
     assert (project / EXPORTS / "v1" / "LMP-0001.3mf").read_bytes() == data
+
+
+def test_a_saved_version_s_name_is_no_sealed_version_of_the_old_layout(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kernel = FakeKernel()
+
+    result = call_tool(project, "model.inspect", {"version": "0.1.0"}, kernel, monkeypatch)
+
+    assert result.status is EnvelopeStatus.error
+    assert [finding.code for finding in result.findings] == ["kernel.version_unknown"]
+    assert kernel.requests == []

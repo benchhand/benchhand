@@ -164,6 +164,24 @@ def write_atomic(path: Path, data: bytes, *, before_replace: Callable[[], None] 
     _sync_published(path.parent)
 
 
+def write_atomic_at(folder_fd: int, name: str, data: bytes) -> None:
+    """`write_atomic` of `name` through the open folder `folder_fd`, which holds it: the temporary file, its rename
+    over `name` and the folder's sync all go through the descriptor, so a folder of the path swapped for a link
+    after the caller opened it sends nothing elsewhere. A link at `name` is replaced, never followed; a new file
+    gets the user's default mode. A failure of the folder sync after the rename raises `PublishedSyncError`."""
+    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
+    _synced_temporary_at(folder_fd, temporary, data, None)
+    try:
+        os.replace(temporary, name, src_dir_fd=folder_fd, dst_dir_fd=folder_fd)
+    except BaseException:
+        _unlink_at(folder_fd, temporary)  # never published: benchhand's own name
+        raise
+    try:
+        _sync(folder_fd)
+    except OSError as error:
+        raise PublishedSyncError(error.errno, error.strerror) from error
+
+
 @functools.cache
 def _load_rename_new() -> _Rename | None:
     """The platform's no-replace rename, bound to its flag, or None where libc has neither call."""

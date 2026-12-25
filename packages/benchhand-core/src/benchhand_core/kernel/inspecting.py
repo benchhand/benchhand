@@ -69,7 +69,15 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from pydantic import BaseModel
 
 from benchhand_core.envelope.builder import LeftOut, ResultParts, build
-from benchhand_core.kernel.common import error_envelope, geometry_of, no_project, resolved, selector_of
+from benchhand_core.kernel.common import (
+    VersionReader,
+    error_envelope,
+    geometry_of,
+    no_project,
+    publish_export,
+    resolved,
+    selector_of,
+)
 from benchhand_core.kernel.estimate import (
     hash_seconds,
     interference_seconds,
@@ -86,12 +94,11 @@ from benchhand_core.kernel.staging import (
     prepare_destinations,
 )
 from benchhand_core.kernel.trees import TreeRefusedError, assembly_tree
-from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, Preflight, ResolvedVersion
+from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, Preflight, ResolvedVersion, SceneTree
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.evidence.obligations import PROCESS_CHECKS
 from benchhand_core.record.finding import Severity
-from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
@@ -213,11 +220,19 @@ def _occurrences(version: ResolvedVersion) -> tuple[list[ExportTreeLeaf], list[s
     placements = version.placements
     if isinstance(placements, Finding):
         raise RequestRefused(placements)
+    if isinstance(placements, SceneTree):  # a v8 version's occurrences are its scene tree's (design-v8.7 §2)
+        leaves = list(_leaves(placements.tree.scene))
+        return _kept_leaves(leaves, version)
     try:
         tree = assembly_tree(_TREE_MODEL, placements.assembly, placements.parts)
     except TreeRefusedError as refused:
         raise _refuse(refused.code, version.key, str(refused)) from None
-    leaves = list(_leaves(tree.product))
+    return _kept_leaves(list(_leaves(tree.product)), version)
+
+
+def _kept_leaves(
+    leaves: list[ExportTreeLeaf], version: ResolvedVersion
+) -> tuple[list[ExportTreeLeaf], list[str]]:
     kept = [leaf for leaf in leaves if leaf.pn in version.geometry]
     return kept, [leaf.occurrence for leaf in leaves if leaf.pn not in version.geometry]
 
@@ -381,21 +396,19 @@ def _finish(
     findings = [*(version.findings if version else ()), *answer.findings]
     if answer.output is None:
         return error_envelope(findings, reply.uses)
+    artifacts: list[Artifact] = []
+    relative: str | None = None
     try:
         saved = _drawing(plan, out_dir, reply)
+        if saved is not None and version is not None:
+            root = call.context.project_root
+            assert root is not None
+            relative = publish_export(root, version, SVG_NAME, saved.data).relative_to(root).as_posix()
+            artifacts.append(_artifact_of(version.exports, saved))
     except KernelStagingError as refused:
         return error_envelope(
             [finding_of(refused.code, Severity.error, tool, refused.message), *findings], reply.uses
         )
-    artifacts: list[Artifact] = []
-    relative: str | None = None
-    if saved is not None and version is not None:
-        root = call.context.project_root
-        assert root is not None
-        make_dirs(version.exports)
-        write_atomic(version.exports / SVG_NAME, saved.data)
-        relative = (version.exports / SVG_NAME).relative_to(root).as_posix()
-        artifacts.append(_artifact_of(version.exports, saved))
     payload = _payload(answer, plan, relative, version)
     return build(
         ResultParts(
@@ -438,14 +451,27 @@ def _preflight(tool: str, named: Any, out_dir: Path) -> Preflight:
     return decide
 
 
-def _planned(call: CallState, tool: str, out_dir: Path) -> tuple[ResolvedVersion | None, Plan] | Envelope:
+def _named_parts(named: Any) -> list[str] | None:
+    """The parts a call names, which it needs geometry of, as its request builder selects them: a measure's parts,
+    or the ``parts`` of the others; None, every part of the version, when it names none."""
+    if isinstance(named, MeasureInput):
+        pns = [each.pn for each in (named.from_, named.to) if not isinstance(each, KernelPointRef)]
+        return pns or None
+    found = getattr(named, "parts", None)
+    return None if found is None else list(found)
+
+
+def _planned(
+    call: CallState, tool: str, out_dir: Path, versions: VersionReader
+) -> tuple[ResolvedVersion | None, Plan] | Envelope:
     """The version of the call, if it names one, and the request to send, or the envelope that ends the call."""
     arguments = call.input
     try:
         if isinstance(arguments, InspectInput) and arguments.root.step is not None:
             return None, _step_plan(call, tool, arguments)
         named = arguments.root if isinstance(arguments, InspectInput) else arguments
-        version = resolved(call, selector_of(named.version), _preflight(tool, named, out_dir))  # type: ignore[attr-defined]
+        selector = selector_of(named.version)  # type: ignore[attr-defined]
+        version = versions(call, selector, _preflight(tool, named, out_dir), _named_parts(named))
         if isinstance(version, Envelope):
             return version
         prepared = _BUILDERS[tool](named, version, out_dir)
@@ -460,8 +486,8 @@ def _planned(call: CallState, tool: str, out_dir: Path) -> tuple[ResolvedVersion
         return error_envelope([finding_of(refused.code, Severity.error, tool, refused.message)])
 
 
-def inspect_body(tool: str, link: KernelLink) -> ToolBody:
-    """The body of the inspect tool ``tool`` over ``link``."""
+def inspect_body(tool: str, link: KernelLink, versions: VersionReader = resolved) -> ToolBody:
+    """The body of the inspect tool ``tool`` over ``link``, reading its version through ``versions``."""
     if tool not in INSPECT_TOOLS:
         raise ValueError(f"{tool} is no inspect tool")
 
@@ -470,7 +496,7 @@ def inspect_body(tool: str, link: KernelLink) -> ToolBody:
         if root is None:
             return no_project()
         with request_root(ProjectLayout(root)) as out_dir:
-            planned = _planned(call, tool, out_dir)
+            planned = _planned(call, tool, out_dir, versions)
             if isinstance(planned, Envelope):
                 return planned
             wire = planned[1].request.model_dump(mode="json", by_alias=True, exclude_none=True)

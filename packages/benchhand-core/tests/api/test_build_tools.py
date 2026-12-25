@@ -826,7 +826,8 @@ def test_a_server_killed_after_the_receipt_and_before_the_journal_s_final_write_
 ) -> None:
     """A server child publishes the build's receipt and is killed with SIGKILL before it writes the job's final
     status. A new server finds the job ``interrupted`` with no result to deliver, and credits nothing from the
-    receipt alone. About 2 s: a child interpreter and a provider process."""
+    receipt alone: ``model.mass_props`` of the saved version and of the build job named reads no build (PR #1295
+    review r1, P1), and sends the provider nothing. About 2 s: a child interpreter and a provider process."""
     project, version = lamp
     child = subprocess.Popen(
         [sys.executable, "-c", KILLED, json.dumps(SEARCH), str(tmp_path), str(project.folder), version],
@@ -850,12 +851,20 @@ def test_a_server_killed_after_the_receipt_and_before_the_journal_s_final_write_
     try:
         status = server.call("jobs.status", {"job_id": job_id})
         result = server.call("jobs.result", {"job_id": job_id})
+        by_name = server.call("model.mass_props", {"version": version})
+        by_job = server.call("model.mass_props", {"version": {"staged": job_id}})
     finally:
         server.close()
 
     assert (server.job_dir(job_id) / "receipt.json").is_file()
     assert (status["status"], status["payload"]["status"]) == ("ok", "interrupted"), status
     assert result["status"] != "ok" and "payload" not in result, result
+    for read in (by_name, by_job):
+        assert (read["status"], _codes(read), read.get("provider_uses")) == (
+            "error",
+            ["build.evidence_missing"],
+            None,
+        ), read
 
 
 # ---- the request's identity (PR #1151 review r1, P1: FR-008 and every requested part) ---------------------------

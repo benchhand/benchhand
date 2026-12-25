@@ -29,7 +29,7 @@ from __future__ import annotations
 import contextlib
 import shutil
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -43,7 +43,15 @@ from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, host_failure
 from benchhand_core.storage.atomic import make_dirs
 from benchhand_core.storage.layout import ProjectLayout
 
-__all__ = ["CLEANUP_RESERVE_S", "KERNEL_PROVIDERS", "HostLink", "KernelLink", "KernelReply", "request_root"]
+__all__ = [
+    "CLEANUP_RESERVE_S",
+    "KERNEL_PROVIDERS",
+    "BoundHostLink",
+    "HostLink",
+    "KernelLink",
+    "KernelReply",
+    "request_root",
+]
 
 KERNEL = "kernel"
 KERNEL_PROVIDERS = ("kernel-build123d", "kernel-cadquery")
@@ -132,3 +140,19 @@ class HostLink:
         for use in pending.uses:
             call.report.provider(use.name)
         return KernelReply(outcome, name, tuple(pending.uses))
+
+
+class BoundHostLink:
+    """The link over the host ``hosts`` makes for the call's project, made once for it: a server whose session
+    ``project.open`` bound after start has no host of the start. A call with no project, or whose project has no
+    host, reaches no kernel provider."""
+
+    def __init__(self, hosts: Callable[[Path], ProviderHost | None]) -> None:
+        self._hosts = hosts
+
+    def send(self, call: CallState, hook_id: str, out_dir: Path, input_value: dict[str, Any]) -> KernelReply:
+        root = call.context.project_root
+        host = None if root is None else self._hosts(root.resolve())
+        if host is None:
+            return KernelReply(missing_hook(KERNEL, hook_id), "")
+        return HostLink(host).send(call, hook_id, out_dir, input_value)

@@ -11,7 +11,9 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
-from benchhand_core.kernel.link import HostLink
+from benchhand_core.kernel.built_version import built_reader
+from benchhand_core.kernel.common import resolved
+from benchhand_core.kernel.link import BoundHostLink, HostLink, KernelLink
 from benchhand_core.kernel.tools import export_body, inspect_body
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
@@ -22,15 +24,24 @@ from benchhand_core.tools.wiring.shared import built_factory, not_built
 
 def _kernel_tool(tool: str) -> BodyFactory:
     """A factory of the body of the kernel tool ``tool`` over the run's provider host, the ``providers`` of the edge's
-    inputs. An edge with no host, such as a run outside a project, binds none, so the tool is neither listed nor
-    dispatched (spec 016, FR-053)."""
+    inputs, or, for a server whose session ``project.open`` bound after start, the host its ``provider_hosts`` makes
+    for that project, as ``model.build`` does. An edge with neither, such as a run outside a project, binds none, so
+    the tool is neither listed nor dispatched (spec 016, FR-053). A session that binds a v8 project reads a version
+    from its build's job directory, credited by the run's job service (``kernel.built_version``, C-27), any other a
+    sealed version or a staged build of the old layout."""
 
     def factory(inputs: RunInputs) -> ToolBody:
         host = getattr(inputs, "providers", None)
-        if not isinstance(host, ProviderHost):
+        hosts: Callable[[Path], ProviderHost | None] | None = getattr(inputs, "provider_hosts", None)
+        link: KernelLink
+        if isinstance(host, ProviderHost):
+            link = HostLink(host)
+        elif hosts is not None:
+            link = BoundHostLink(hosts)
+        else:
             return PlaceholderBody(tool)
-        link = HostLink(host)
-        return export_body(link) if tool == "model.export" else inspect_body(tool, link)
+        versions = built_reader(inputs.jobs) if inputs.session.v8_layout else resolved
+        return export_body(link, versions) if tool == "model.export" else inspect_body(tool, link, versions)
 
     return factory
 
