@@ -11,9 +11,12 @@
 - **Samples.** A pose every 1 deg or 1 mm from ``nominal`` to the range's end, the end itself last. At each sample
   every pair gets the exact overlap components (``measure.overlap_components``). A component that no qualified fit
   explains is an unintended overlap, a collision. FCL only orders the pairs, nearest first; it never clears one.
-- **Between samples.** A sample proves nothing about the poses beside it. Between samples a step apart, every pose is
-  within half a step of one of them, so no point of a moving occurrence is then more than ``r`` times half the step
-  (in radians) from where it was, ``r`` being its distance from the axis, or half the step for a prismatic joint. A
+- **Between samples.** A sample proves nothing about the poses beside it. Between two samples, every pose is within
+  half the motion the kinematic model evaluates between them of one of them: half the difference of the two
+  configurations it is given, in radians or mm, not half the step requested, which the absolute joint value rounds
+  (at a nominal of 2**48 deg half a degree turns 9/1024 rad). So no point of a moving occurrence is then more than
+  ``r`` times that half turn from where it was, ``r`` being its distance from the axis, or that half for a prismatic
+  joint. A
   point where the pair could meet on the interval lies in the other occurrence's bounding box and within that
   distance of the moving one's box at one of the two samples, so ``r`` is at most the farthest corner from the axis
   of what those boxes share, and of the moving occurrence's own box; where they share nothing the pair can't meet.
@@ -154,7 +157,8 @@ WHOLE: Final = (Piece(),)
 @dataclass
 class Pair:
     """A moving occurrence and one that doesn't move with the joint, with the qualified fits that name them. ``rate``
-    is how far, in mm, a point of the moving occurrence travels for one unit of the joint's travel at most.
+    is how far, in mm, a point of the moving occurrence travels for one unit of the joint's configuration, a radian or
+    a mm, at most.
     ``bounds`` holds the pair's clearance bounds, one per fit whose regions were cut (``applied``), or the plain one:
     an interval is certified when every piece of one of them clears it."""
 
@@ -356,8 +360,13 @@ class Joint:
         return "deg" if self.revolute else "mm"
 
     def rate(self, reach: float) -> float:
-        """The most a point ``reach`` mm from the axis travels per unit of travel."""
-        return reach * math.pi / 180 if self.revolute else 1.0
+        """The most a point ``reach`` mm from the axis travels per unit of the configuration: a radian, or a mm."""
+        return reach if self.revolute else 1.0
+
+    def configuration(self, value: float) -> float:
+        """The configuration the kinematic model is given for the joint at ``value``: radians, or mm
+        (``kinematics.Kinematics``)."""
+        return math.radians(value) if self.revolute else value
 
     def reach(self, box: Any) -> float:
         """How far the farthest corner of ``box`` is from the axis."""
@@ -426,10 +435,13 @@ class Side:
         self._apart: dict[tuple[float, str, str, int, int], float] = {}
         self._fcl = collision.CollisionModel(self.scene.shape_of)
 
+    def value(self, travel: float) -> float:
+        """The joint value ``travel`` from nominal on this side."""
+        return self.joint.nominal + self.sign * travel
+
     def pose(self, travel: float) -> Pose:
         if travel not in self._poses:
-            value = self.joint.nominal + self.sign * travel
-            matrices = self.model.placements({self.joint.ident: value})
+            matrices = self.model.placements({self.joint.ident: self.value(travel)})
             self._poses[travel] = Pose(self.scene, travel, {path: matrices[path] for path in self.moving})
         return self._poses[travel]
 
@@ -493,8 +505,11 @@ class Side:
         """The most a point where the pair could meet travels from the nearer of ``start`` and ``end``, or None when
         the pair can't meet between them. Such a point is in the other occurrence's box and, at the nearer end, no
         farther than the moving occurrence's widest travel from its box: its distance from the axis is at most the
-        farthest corner of where those boxes meet."""
-        half = (end - start) / 2
+        farthest corner of where those boxes meet. The motion is half the configurations' difference the model evaluates
+        at ``start`` and ``end``, whatever rounding the absolute joint value takes."""
+        half = (
+            abs(self.joint.configuration(self.value(end)) - self.joint.configuration(self.value(start))) / 2
+        )
         travel = pair.rate * half + CLEAR_SLACK_MM
         (first_low, first_high), (last_low, last_high) = (
             _corners(self.pose(each).box(pair.moving)) for each in (start, end)

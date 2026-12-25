@@ -247,10 +247,10 @@ def _turned(degrees: float) -> list[float]:
 
 
 def _arm_scene(
-    world: World, parts: dict[str, Any], others: list[dict[str, Any]], span: list[int]
+    world: World, parts: dict[str, Any], others: list[dict[str, Any]], span: list[int], nominal: int = 0
 ) -> dict[str, Any]:
     """A request with a fixed ``base``, an ``arm`` (part TST-0002) on a revolute joint about the X axis through the
-    origin, and ``others`` that don't move."""
+    origin at ``nominal``, and ``others`` that don't move."""
     return {
         "operation": "joint_sweep",
         "geometry": [world.part(pn, shape) for pn, shape in parts.items()],
@@ -267,7 +267,7 @@ def _arm_scene(
                 "child": "arm",
                 "axis": [1, 0, 0],
                 "origin": [0, 0, 0],
-                "nominal": 0,
+                "nominal": nominal,
                 "range": span,
             }
         ],
@@ -336,6 +336,50 @@ def test_a_long_arm_turning_0_2_mm_between_the_plates_of_a_fork_is_certified_wit
         "j-001/low": ("pass", 10.0, 11),
         "j-001/high": ("pass", 20.0, 21),
     }
+
+
+def _evaluated(nominal: int, travels: list[float]) -> list[tuple[float, ...]]:
+    """The arm's placement that the kinematic model gives at each of ``travels`` from ``nominal``: the poses a sweep
+    evaluates, rounded through the absolute joint value as the sweep's are."""
+    from benchhand_contracts.models.project.assembly_schema import ProjectJoint
+    from benchhand_kernel.kinematics import Kinematics
+
+    joint = {"type": "revolute", "parent": "base", "child": "arm", "axis": [1, 0, 0], "origin": [0, 0, 0]}
+    joint |= {"nominal": nominal, "range": [nominal, nominal + 1]}
+    model = Kinematics({"j-001": ProjectJoint.model_validate(joint)}, {"base": IDENTITY, "arm": IDENTITY})
+    return [model.placements({"j-001": nominal + each})["arm"] for each in travels]
+
+
+def test_a_huge_nominal_bounds_the_arm_by_the_angle_the_model_evaluates_not_the_step_requested(
+    make_world: Any,
+) -> None:
+    """At a nominal of 2**48 deg the joint values round to 1/16 deg and their radians to 2**-10, so the model turns
+    the arm 9/1024 rad, 0.5036 deg, for each half of the first step of 1 deg. A post 10 mm from the axis sits at that
+    turn; both ends of the step clear it by 0.0878 mm, more than half a degree's travel there, 0.0873 mm. The sweep
+    bounds the step by the turn evaluated, halves it, and fails at the first pose that overlaps."""
+    from benchhand_kernel import measure
+
+    world = make_world()
+    nominal = 2**48
+    arm, post = box((-1, 1, -0.00005), (2, 99, 0.0001)), box((-1, 9.999, -0.00005), (2, 0.002, 0.0001))
+    parts = {"TST-0001": box((100, 100, 100), (1, 1, 1)), "TST-0002": arm, "TST-0003": post}
+    turned = _turned(math.degrees(9 / 1024))
+    placed = {"occurrence": "post", "pn": "TST-0003", "placement": turned}
+    travels = [step * FLOOR for step in range(65)]
+    still = measure.placed(post, turned)
+    exhaustive = [
+        travel
+        for travel, matrix in zip(travels, _evaluated(nominal, travels), strict=True)
+        if measure.overlap_components(measure.placed(arm, matrix), still)
+    ]
+
+    high = _sweep(world, _arm_scene(world, parts, [placed], [nominal, nominal + 1], nominal))["j-001/high"]
+
+    assert exhaustive[0] == 30 * FLOOR
+    assert 1.0 not in exhaustive
+    assert (high["status"], high.get("reason")) == ("fail", "sweep.collision")
+    assert (high["collision"]["b"], high["collision"]["pose"]) == ("post", 30 * FLOOR)
+    assert high["measured"] < 30 * FLOOR
 
 
 def test_a_fit_whose_region_holds_the_whole_post_still_bounds_the_fin_outside_its_own_region(

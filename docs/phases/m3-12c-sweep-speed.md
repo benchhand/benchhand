@@ -42,6 +42,7 @@ In `providers/kernel/tests/kernel/test_joint_sweep.py`:
 - `test_a_thin_post_near_the_axis_of_a_long_arm_fails_where_the_exhaustive_sweep_first_finds_an_overlap`: an exhaustive sweep, with the exact Boolean at every 1/64 deg, first overlaps at 30.15625 deg. The sweep fails there and certifies only to 30.125 deg.
 - `test_a_long_arm_turning_0_2_mm_between_the_plates_of_a_fork_is_certified_without_halving_a_first_step`: the lamp's hinge in small, with one sample a degree, 11 and 21 a side, where the old bound took 81 and 161.
 - `test_in_hinge_sweep_high_fails_with_a_collision_at_the_first_halved_sample_past_60_deg_naming_the_block` now certifies one more 1/64 deg before the touch at 60 deg: `measured` is 60 less 1/64, where it was 60 less 2/64.
+- `test_a_huge_nominal_bounds_the_arm_by_the_angle_the_model_evaluates_not_the_step_requested`: at a nominal of 2\*\*48 deg, the joint value rounds, so half a degree turns the arm 9/1024 rad. The exhaustive Boolean check of the poses the model evaluates first overlaps at 30/64 deg, with both ends clear. The bound now takes the turn the model evaluates, so the sweep fails there. With the requested step it read `pass`.
 
 ## Known gaps
 
