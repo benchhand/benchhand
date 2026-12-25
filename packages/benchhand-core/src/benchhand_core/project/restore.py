@@ -74,6 +74,7 @@ from benchhand_core.project.pending_save import SYNC_FAILED, read_save_result
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, interrupted, run_plan, stored_reply
 from benchhand_core.project.plan_records import RECORD_INVALID, PlanSite, read_result, result_ref
 from benchhand_core.project.refs import RefSyncError
+from benchhand_core.project.retention import RESULT_MAX_AGE_DAYS
 from benchhand_core.project.ulid import is_ulid, ulid_ms
 from benchhand_core.project.versions import read_manifest, saved_versions, tree_prefix
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
@@ -92,8 +93,6 @@ EXPIRED = "op.expired"
 VERSION_UNKNOWN = "restore.version_unknown"
 LINK_UNSUPPORTED = "restore.link_unsupported"
 PATH_UNSUPPORTED = "restore.path_unsupported"
-RESULT_MAX_AGE_DAYS = 30
-"""Days a call's stored result is kept (design-v8.7 §9): an older ``op_id`` with no result is ``op.expired``."""
 _DAY_MS = 86_400_000
 _ADDED_MODE = 0o644
 _ADDED_EXECUTABLE_MODE = 0o755

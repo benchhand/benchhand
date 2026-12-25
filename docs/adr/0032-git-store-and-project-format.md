@@ -8,7 +8,7 @@ At `917f18f70`, a project keeps its authored record in `design/` and its own sto
 
 Most projects already live in a git repo. Git already gives immutable commits, refs that are updated by compare and swap, and push and fetch. The v8 design makes that repo the store and the record a folder of plain TOML and Markdown. The layouts, refs and recovery rules below were reviewed from v4 to v8.3. Experiments against pygit2 1.21.1, libgit2 1.9.8 and git 2.50.1 in scratch repos covered selected behaviours: the `HEAD.lock` and `index.lock` exclusion, branch updates by compare and swap, the per-worktree refs under `gc`, `prune` and `maintenance`, and the index write. The design marks other behaviours untested, and the Consequences list the assumptions the milestones test. The experiments of v8 and v8.1 ran on Linux only, so their macOS behaviour stays unmeasured until CI runs on macOS (M1.7, M2.1).
 
-Prefixes used below: `<P>` = `refs/benchhand/<project-id>`, `<W>` = `<P>/wt/<wtid>` with `<wtid>` the worktree id (decision 20), and `<pfx>` = `[git] tag_prefix`, default `v`.
+Prefixes used below: `<P>` = `refs/benchhand/<project-id>`, `<W>` = `<P>/wt/<wtid>` with `<wtid>` the worktree id (decision 20), `<wt>` = `<wtid>` in `<P>/drafts/<wt>/` and `<P>/results/by-id/<wt>/` (never the worktree's folder name, which two worktrees can share), and `<pfx>` = `[git] tag_prefix`, default `v`. Amended 2026-12-25 (bead `bhn-g6blk`): rc.8 stored results under `<P>/results/<name>/<op_id>`, with `<name>` `main` for the main worktree and git's folder name for a linked one. Two worktrees can share that name, and a removed worktree's name can come back, so nothing shows whose such a result is. A retry or a replay whose `op_id` has no result in the new layout and one under an rc.8 name is refused with `write.result_owner_unknown`: the result is never returned, never deleted, and the call isn't run again, so a retry across an in-place upgrade is refused, not duplicated. The new layout is one segment deeper, so no rc.8 name is a name in it. Retention prunes a save's or a restore's result in the new layout 30 days after its `op_id`'s ULID time, while the worktree has no intent or pending save. It keeps a decision write's, flow move's or exploration round's result, whose retry has no expiry refusal. Results under rc.8 names are never pruned, since each is what refuses a retry of its `op_id`.
 
 ## Decision
 
@@ -79,7 +79,7 @@ Prefixes used below: `<P>` = `refs/benchhand/<project-id>`, `<W>` = `<P>/wt/<wti
     | `refs/tags/release/<pfx><semver>` | annotated tag object → build commit |
     | `<P>/builds/<version-oid>`, `<P>/build-failed/<version-oid>/<ulid>` | build commit, parent = the version commit |
     | `<P>/drafts/<wt>/<ulid>` | draft commit, source only |
-    | `<P>/results/<wt>/<op_id>` | the stored reply of a save, restore, decision write or flow move |
+    | `<P>/results/by-id/<wt>/<op_id>` | the stored reply of a save, restore, decision write or flow move |
     | `<P>/release-pending/<semver>` | the stored approval and the exact `manifest.json` bytes |
     | `<P>/deleted/<tag-object-oid>`, `<P>/retired/<tag-object-oid>` | tombstones and retired tag objects |
     | `<W>/location`, `<W>/head`, `<W>/intent`, `<W>/pending-save` | per-worktree state |
@@ -110,7 +110,7 @@ Prefixes used below: `<P>` = `refs/benchhand/<project-id>`, `<W>` = `<P>/wt/<wti
     4. The version commit C, with parent H0, and the tag object are written, then B1. A pending-save record goes to `<W>/pending-save`, then B2.
     5. The version tag is created, create-only, then B2. **This is the commit point.** Every refusal that promises no version comes before it, releases benchhand's git locks and replies `published: false`.
     6. The branch, the worktree files and the index are updated or skipped (decision 31). The outcome is persisted in the record as its `disposition` before the lock it was decided under is released.
-    7. The reply is stored in `<P>/results/<wt>/<op_id>` for 30 days, `<W>/head` moves to C, the record is deleted, `HEAD.lock` is unlinked, and the build is queued.
+    7. The reply is stored in `<P>/results/by-id/<wt>/<op_id>` for 30 days, `<W>/head` moves to C, the record is deleted, `HEAD.lock` is unlinked, and the build is queued.
 
     A kill at any step is settled by the next open or mutator, judged by the OID the tag ref holds and by the branch's current OID compared with the recorded one. No duration is claimed for the `HEAD.lock` hold until M2.8 measures it from installed wheels on macOS and Linux. A detached `HEAD` saves tag only, and `HEAD`, the index and the worktree are untouched.
 31. **Branch and index.** Benchhand writes the index only under an `index.lock` it has held without a gap since it read the index, while it holds `HEAD.lock` with `HEAD` naming the branch. The tests that follow decide whether it writes:

@@ -26,7 +26,7 @@ from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
 from git_support import git, snapshot
 
-from .plan_support import Child, codes, editor_save, head, intent_exists, site_at
+from .plan_support import Child, as_rc8, codes, editor_save, head, intent_exists, site_at
 from .restore_support import (
     EA,
     EB,
@@ -118,6 +118,31 @@ def test_c18_killed_after_the_result_abort_is_refused_resume_finishes_and_a_retr
 
     assert (retried.to, files(project.folder), head(project.folder)) == (project.t, _TARGET, project.t)
     assert checkout(project.world.root) == before
+
+
+@pytest.mark.parametrize("linked_main", [False, True], ids=["alone", "beside-a-linked-main"])
+def test_c18_killed_by_rc8_after_the_result_every_replay_and_retry_after_the_upgrade_is_refused(
+    project: Restorable, linked_main: bool
+) -> None:
+    """rc.8 kept the result under the worktree's folder name, ``main``, which a linked worktree can share, so
+    nothing shows it is this plan's: ``--abort``, ``--resume`` and a retry are each ``write.result_owner_unknown``.
+    Nothing moves, the intent and the result stay, and no resume runs whose reply a lost response would leave the
+    ``op_id`` unable to give (the review's shared-bucket case)."""
+    op_id = killed_at(project, "result.created")
+    root = project.world.root
+    if linked_main:
+        git(root, "worktree", "add", "-q", "--detach", str(root.parent / "linked" / "main"))
+    legacy = as_rc8(project.folder, op_id)
+    unchanged = snapshot(root)
+
+    outcomes = [replay(site_at(project.folder), ABORT), replay(site_at(project.folder), RESUME)]
+    retried = project.restore(op_id)
+
+    assert [codes(outcome) for outcome in outcomes] == [[("write.result_owner_unknown", None)]] * 2
+    assert isinstance(retried, Finding) and retried.code == "write.result_owner_unknown", retried
+    assert op_id in retried.message and legacy == retried.subject
+    assert snapshot(root) == unchanged
+    assert intent_exists(project.folder)
 
 
 def test_c18_killed_after_the_result_a_retry_before_the_replay_is_interrupted_and_moves_nothing(

@@ -19,6 +19,7 @@ import pytest
 from benchhand_contracts.models.store.intent_schema import PlanKind
 from benchhand_contracts.models.store.result_schema import Direction, Kind, PlanReply, ResultRecord
 from benchhand_core.project import plan_records
+from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.plan import (
     ABORT,
     RESUME,
@@ -32,7 +33,7 @@ from benchhand_core.project.plan import (
 from benchhand_core.project.plan_records import read_result, result_ref, utc_now, write_result
 from benchhand_core.project.refs import update_ref
 from benchhand_core.project.store import new_ulid
-from git_support import plain_git, snapshot
+from git_support import git, plain_git, repository, snapshot
 
 from .plan_support import (
     EA,
@@ -173,3 +174,40 @@ def test_a_record_nested_too_deeply_to_parse_is_record_invalid_and_nothing_moves
         RESUME: invalid,
         ABORT: invalid,
     }
+
+
+def test_a_linked_worktree_named_main_keeps_its_own_results_bucket(tmp_path: Path) -> None:
+    """The primary worktree and a linked one whose folder is ``main`` store the same ``op_id`` apart: each result
+    sits under ``by-id/`` and its worktree's id, and each worktree reads back its own reply."""
+    primary = repository(tmp_path / "project")
+    opened = open_project(primary, init=True)
+    assert isinstance(opened, Opened), opened
+    git(primary, "add", "-A")
+    git(primary, "commit", "-q", "-m", "project")
+    linked = tmp_path / "linked" / "main"
+    git(primary, "worktree", "add", "-q", "--detach", str(linked))
+    other = open_project(linked)
+    assert isinstance(other, Opened), other
+    sites = (site_at(primary), site_at(linked))
+    op_id = new_ulid()
+
+    for site in sites:
+        stored = ResultRecord(
+            format="benchhand.result/1",
+            op_id=op_id,
+            kind=Kind.restore,
+            plan_id=new_ulid(),
+            at=utc_now(),
+            reply=PlanReply(direction=Direction.resume, to="a" * 40, recovered=[], recovered_omitted=0),
+        )
+        assert write_result(site, stored) == stored
+
+    refs = [result_ref(site, op_id) for site in sites]
+    assert refs == [
+        f"refs/benchhand/{opened.project_id}/results/by-id/{opened.worktree_id}/{op_id}",
+        f"refs/benchhand/{opened.project_id}/results/by-id/{other.worktree_id}/{op_id}",
+    ]
+    assert opened.worktree_id != other.worktree_id
+    read = [read_result(site, op_id) for site in sites]
+    assert all(isinstance(found, ResultRecord) for found in read)
+    assert read[0] != read[1]

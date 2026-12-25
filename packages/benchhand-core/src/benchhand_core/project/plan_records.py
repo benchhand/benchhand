@@ -9,8 +9,11 @@ bhn-gp6tx.2).
   plan's ``from`` and ``to``, so both stay reachable while it runs.
 - **Slot and check records**, ``store/slot`` and ``store/slot-check``, are the one-path write's
   (:mod:`~benchhand_core.project.slots`), shared, so ``benchhand recovered list`` reads both.
-- **The result**, ``store/result``: the blob that ``<P>/results/<wt>/<op_id>`` names, created only, where ``<wt>``
-  is the worktree's name, ``main`` for the main worktree (design-v8.7 §3).
+- **The result**, ``store/result``: the blob that ``<P>/results/by-id/<wtid>/<op_id>`` names, created only, keyed
+  by the worktree's id as drafts are, so no folder name can make two worktrees share a bucket (design-v8.7 §3;
+  ADR-0032). rc.8 created it under ``<P>/results/<name>/<op_id>``, ``<name>`` a worktree's folder name, which two
+  worktrees can share, so a result found only there is never taken for this worktree's reply: it is
+  ``write.result_owner_unknown``, kept, and the call isn't run again (:func:`read_result`).
 
 Every reader goes through the format dispatch rule first [C-40]: a record that declares a format this benchhand
 doesn't read gives ``store.format_unknown`` before anything else of it is read, and nothing changes. A record that
@@ -39,6 +42,7 @@ from benchhand_contracts.validation import violations
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.formats import dispatch
 from benchhand_core.project.refs import REF_ROOT, WorktreeState, create_ref
+from benchhand_core.project.retention import results_bucket
 from benchhand_core.project.slots import RECORD_INVALID
 from benchhand_core.project.store import Store
 
@@ -46,6 +50,7 @@ __all__ = [
     "INTENT_FILE",
     "PLAN_TOO_LARGE",
     "RECORD_INVALID",
+    "RESULT_OWNER_UNKNOWN",
     "PlanSite",
     "read_intent",
     "read_result",
@@ -57,8 +62,8 @@ __all__ = [
 ]
 
 PLAN_TOO_LARGE = "write.plan_too_large"
+RESULT_OWNER_UNKNOWN = "write.result_owner_unknown"
 INTENT_FILE = "intent.json"
-MAIN_WORKTREE = "main"
 
 _INTENT = "benchhand.intent/1"
 _RESULT = "benchhand.result/1"
@@ -197,22 +202,41 @@ def read_intent(site: PlanSite) -> tuple[pygit2.Oid, IntentRecord] | Finding | N
 # The result
 
 
-def worktree_name(store: Store) -> str:
-    """``<wt>``: ``main`` for the main worktree, else the name git keeps the linked worktree under."""
-    return MAIN_WORKTREE if store.git_dir == store.common_dir else store.git_dir.name
-
-
 def result_ref(site: PlanSite, op_id: str) -> str:
-    """``<P>/results/<wt>/<op_id>``."""
-    return f"{REF_ROOT}{site.project_id}/results/{worktree_name(site.store)}/{op_id}"
+    """``<P>/results/by-id/<wtid>/<op_id>``, this worktree's result of ``op_id``."""
+    return f"{results_bucket(site.project_id, site.state.worktree_id)}{op_id}"
+
+
+def _rc8_results(site: PlanSite, op_id: str) -> list[str]:
+    """The results of ``op_id`` that rc.8 stored, under ``<P>/results/<name>/<op_id>``, whatever ``<name>``: one
+    segment less below ``results/`` than the worktree id layout, so no name of one is a name of the other."""
+    prefix = f"{REF_ROOT}{site.project_id}/results/"
+    suffix = f"/{op_id}"
+    return sorted(
+        name
+        for name in site.store.repo.references
+        if name.startswith(prefix) and name.endswith(suffix) and "/" not in name[len(prefix) : -len(suffix)]
+    )
+
+
+def _owner_unknown(name: str, op_id: str) -> Finding:
+    message = (
+        f"{name} is a reply an earlier benchhand stored for op_id {op_id} under a worktree's folder name, which two "
+        "worktrees can share, so nothing shows which worktree's reply it is; it is kept, nothing was changed, and "
+        "nothing was written again: retry with a new op_id"
+    )
+    return Finding(code=RESULT_OWNER_UNKNOWN, severity=Severity.error, subject=name, message=message)
 
 
 def read_result(site: PlanSite, op_id: str) -> ResultRecord | Finding | None:
-    """The stored result of ``op_id``, or None when there is none."""
+    """The stored result of ``op_id`` in this worktree (:func:`result_ref`), or None when there is none. When it
+    has none and rc.8 stored one of ``op_id`` under a folder name (:func:`_rc8_results`), nothing shows whose it
+    is: ``write.result_owner_unknown``, and that result is never returned, deleted or written again."""
     name = result_ref(site, op_id)
     reference = site.store.repo.references.get(name)
     if reference is None:
-        return None
+        legacy = _rc8_results(site, op_id)
+        return _owner_unknown(legacy[0], op_id) if legacy else None
     blob = site.store.repo.get(reference.target)
     if not isinstance(blob, pygit2.Blob) or blob.size > _RESULT_CAP:
         return _invalid(name, "it names no result blob")

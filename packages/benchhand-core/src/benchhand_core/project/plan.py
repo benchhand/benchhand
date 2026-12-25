@@ -60,7 +60,7 @@ and the intent stays.
 **Completion**, once no path conflicts: every slot is hashed again and stays; one whose bytes differ from its start
 is named as ``write.recovered``, and each goal name a link install kept as ``write.goal_kept``, read from
 ``.benchhand/recovered/`` whenever a reply is given, so a replay or a retry names them too. Then the result
-``<P>/results/<wt>/<op_id>`` is created, ``<W>/head`` is moved by matching update to the goal commit (``to`` on
+``<P>/results/by-id/<wtid>/<op_id>`` is created, ``<W>/head`` is moved by matching update to the goal commit (``to`` on
 resume; abort leaves it at ``from``), and the intent is deleted. A result, or a ``<W>/head`` already at its commit,
 that a replay finds in place is synced again first, since the run that wrote it may have failed its sync. A
 decision retitle's result holds the decision's reply in the direction the plan finished, read from the blob the

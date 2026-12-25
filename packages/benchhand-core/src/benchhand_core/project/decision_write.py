@@ -26,7 +26,7 @@ Every write runs under the project's store lock, in this order:
 4. **Approve** writes the status the user chose and ``[approval] {by, channel, quote, at, status,
    decision_sha256}``, when ``decision_sha256`` is the digest of the decision as it reads now; otherwise
    ``decision.stale``. It is a one-path write whose start is the sha256 of the bytes it hashed.
-5. Each ends by creating the result ``<P>/results/<wt>/<op_id>`` with the reply, after the pause point
+5. Each ends by creating the result ``<P>/results/by-id/<wtid>/<op_id>`` with the reply, after the pause point
    ``decision.installed``. The reply goes into the write's ``plan.json`` before the install. A kill between the
    install and the result leaves that ``plan.json``; the next open, or the next decision write in any session,
    runs :func:`decision_recovery` on it, which stores the reply the plan holds when the plan's own records show the
