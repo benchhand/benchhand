@@ -47,9 +47,14 @@ jobs:
       tool: mutmut
       mode: release
       root: packages/benchhand-core
-      # The box of the first measured run: the statistics run alone took
-      # 25 minutes on a hosted 4-core runner (see Known gaps of the PR).
-      timeout-minutes: 45
+      # Release mode time-boxes mutmut and scores only finished mutants, in a
+      # fixed order, so a short box scores the same first slice every night.
+      # #1204's run 51647506088: about 24 min of generation and stats, then
+      # about 8.3 mutants/s over about 157k. 345 minutes, under the hosted
+      # 360-minute job limit, should fit the whole project; after the first
+      # dispatched run, set this to about 1.25x its measured time if it
+      # finished (gh-runner-pool supervisor, 2026-12-25).
+      timeout-minutes: 345
       # go, buf and task are in `tools` because the core's CEL tests build
       # the compile tool and the rule scopes with them and run
       # `task cel-bundles-check`, and under CI they fail, not skip, when a
