@@ -176,6 +176,8 @@ def test_an_installed_candidate_builds_freecad_from_the_downloaded_wheelhouse_an
         ["Assembly", "Assembly::AssemblyObject", None],
         ["BOX-0001 Box", "App::Part", None],
         ["BOX-0001 solid", "Part::Feature", "BOX-0001 Box"],
+        ["Grounded box", "App::FeaturePython", "Joints"],
+        ["Joints", "Assembly::JointGroup", "Assembly"],
         ["box", "App::Link", "Assembly"],
     ]
     (document,) = found["saved"]

@@ -38,8 +38,9 @@ The tree is the scene's own and not the kernel's: ``assembly_tree`` (M3.3a) expa
 and composes each placement in the assembly's frame, where the document holds one Assembly for each subassembly and
 each link at its local pose. The two agree on the effective instances, which the FreeCAD tests check, by FreeCAD's
 own composition of each link's placement, against the kernel's instance paths and world placements. The objects are
-sorted by Label, as the readback sorts them. The groups, the joints and the construction frames of later beads
-(M4.19, M4.20) are not in the tree yet. Nothing here imports FreeCAD (FR-034). :func:`measured_solids` gives the counts,
+sorted by Label, as the readback sorts them. The ``Joints`` group in the ``Assembly``, with a joint for each joint
+of the scene and a grounded joint for each occurrence that no joint moves, is :mod:`~benchhand_core.freecad.document_joints`'s
+(M4.19). The groups and the construction frames of M4.20 are not in the tree yet. Nothing here imports FreeCAD (FR-034). :func:`measured_solids` gives the counts,
 poses and boxes of the parts' build records (``PartBuildMetrics.per_solid``), which the kernel measured of each STEP
 it wrote, so a built version's tree checks the geometry with a measurement that isn't FreeCAD's (bead bhn-hdcaj.35).
 """
@@ -59,6 +60,8 @@ from benchhand_contracts.models.provider.protocol_schema import (
     CadAppRotation,
 )
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
+
+from benchhand_core.freecad.document_joints import JointTreeError, joint_object_count, joint_objects
 
 ASSEMBLY_LABEL: Final = "Assembly"
 ASSEMBLY_TYPE: Final = "Assembly::AssemblyObject"
@@ -86,7 +89,9 @@ so a difference of exactly this much is a mismatch."""
 
 class DocumentTreeError(ValueError):
     """A scene that has no expected tree: a rotation about no axis, a reference to a part or subassembly that the
-    scene doesn't list, or boxes that the tree's mode doesn't take. The hook refuses the same scene as ``unknown``."""
+    scene doesn't list, a joint whose axis has no length, whose instance path the scene doesn't hold or that FreeCAD
+    can't hold (``document_joints``), or boxes that the tree's mode doesn't take. The hook refuses the same scene as
+    ``unknown``."""
 
 
 Poses = Mapping[str, Sequence[Sequence[float]]]
@@ -129,7 +134,8 @@ refused before any object is made, as no readback could equal it."""
 def tree_differences(expected: CadAppDocumentExportOutput, found: CadAppDocumentExportOutput) -> list[str]:
     """What differs between two trees, sorted: ``label`` and ``meta`` for the document's own, and the Label of each
     object that only one tree has, or whose type, parent or properties differ. A box is compared by
-    :func:`bound_boxes_agree`, a ``Placement`` by :func:`placements_agree`, every other number within
+    :func:`bound_boxes_agree`, a ``Placement`` by :func:`placements_agree`, a joint's ``Frame1`` and ``Frame2`` by
+    :func:`frames_agree`, and the turn of one about the other by :func:`frame_turns_agree`, every other number within
     ``NUMBER_TOLERANCE`` and all else exactly, so a readback that omits a property the expected tree has, or holds one
     it hasn't, differs. An empty list is the same tree."""
     differing = [name for name in ("label", "meta") if getattr(expected, name) != getattr(found, name)]
@@ -152,7 +158,11 @@ def _same_object(expected: CadAppDocumentObject, found: CadAppDocumentObject) ->
     have = found.properties.model_dump(by_alias=True, exclude_none=True)
     if want.keys() != have.keys():
         return False
-    return all(_same_value(name, want[name], have[name]) for name in want)
+    if not all(_same_value(name, want[name], have[name]) for name in want):
+        return False
+    return not JOINT_FRAMES <= want.keys() or frame_turns_agree(
+        (want["Frame1"], want["Frame2"]), (have["Frame1"], have["Frame2"])
+    )
 
 
 def _same_value(name: str, expected: Any, found: Any) -> bool:
@@ -160,6 +170,8 @@ def _same_value(name: str, expected: Any, found: Any) -> bool:
         return bound_boxes_agree(expected, found)
     if name == "Placement":
         return placements_agree(expected, found)
+    if name in JOINT_FRAMES:
+        return frames_agree(expected, found)
     if isinstance(expected, dict) and isinstance(found, dict):
         return expected.keys() == found.keys() and all(
             _same_value(key, expected[key], found[key]) for key in expected
@@ -183,17 +195,82 @@ def placements_agree(expected: Sequence[float], found: Sequence[float]) -> bool:
     ``PLACEMENT_MM`` apart, the rotation that takes one's 3×3 block to the other's of at most ``PLACEMENT_RAD``, and
     the bottom rows within ``NUMBER_TOLERANCE``. Each block must be a proper rotation to within
     ``ORTHONORMAL_TOLERANCE``, so a matrix that scales or mirrors is never the same pose."""
+    if not _comparable(expected, found):
+        return False
+    return (
+        _origins_agree(expected, found)
+        and rotation_angle(_rotation(expected), _rotation(found)) <= PLACEMENT_RAD
+    )
+
+
+JOINT_FRAMES: Final = frozenset({"Frame1", "Frame2"})
+"""A joint's two frames in world coordinates, which :func:`frames_agree` compares."""
+
+
+def frames_agree(expected: Sequence[float], found: Sequence[float]) -> bool:
+    """Whether two joint frames, 4×4 row-major matrices in mm, put a joint at the same place about the same axis:
+    their origins at most ``PLACEMENT_MM`` apart and their +Z axes at most ``PLACEMENT_RAD`` apart. A joint turns
+    about, or slides along, its +Z, so the turn of a frame about it is free. Each block must be a proper rotation, as
+    for :func:`placements_agree`, and the bottom rows agree within ``NUMBER_TOLERANCE``."""
+    if not _comparable(expected, found):
+        return False
+    left = [float(expected[index]) for index in (2, 6, 10)]
+    right = [float(found[index]) for index in (2, 6, 10)]
+    cross = (
+        left[1] * right[2] - left[2] * right[1],
+        left[2] * right[0] - left[0] * right[2],
+        left[0] * right[1] - left[1] * right[0],
+    )
+    angle = math.atan2(math.hypot(*cross), sum(a * b for a, b in zip(left, right, strict=True)))
+    return _origins_agree(expected, found) and angle <= PLACEMENT_RAD
+
+
+def frame_turns_agree(
+    expected: tuple[Sequence[float], Sequence[float]], found: tuple[Sequence[float], Sequence[float]]
+) -> bool:
+    """Whether a joint's second frame is turned about its first as the expected one is, within ``PLACEMENT_RAD``:
+    the rotation that takes ``found``'s first frame to its second against the one that takes ``expected``'s. FreeCAD
+    measures a revolute joint's angle, and so its limits, between the two frames' X axes, so one frame turned about its
+    own +Z alone moves the joint's zero though each frame still agrees by :func:`frames_agree`, while both turned
+    together leave it. Each block must be a proper rotation, as for :func:`placements_agree`."""
+    frames = (*expected, *found)
+    if not all(len(frame) == len(IDENTITY) for frame in frames):
+        return False
+    if not all(_number(each) and math.isfinite(each) for frame in frames for each in frame):
+        return False
+    blocks = [_rotation(frame) for frame in frames]
+    if not all(_is_rotation(block) for block in blocks):
+        return False
+    want, have = _relative(blocks[0], blocks[1]), _relative(blocks[2], blocks[3])
+    return rotation_angle(want, have) <= PLACEMENT_RAD
+
+
+def _relative(left: Matrix3, right: Matrix3) -> Matrix3:
+    """``leftᵀ·right``: ``right`` in ``left``'s frame."""
+    return cast(
+        "Matrix3",
+        tuple(
+            tuple(sum(left[k][row] * right[k][column] for k in range(3)) for column in range(3))
+            for row in range(3)
+        ),
+    )
+
+
+def _comparable(expected: Sequence[float], found: Sequence[float]) -> bool:
+    """Whether two 4×4 row-major matrices of finite numbers have bottom rows within ``NUMBER_TOLERANCE`` and 3×3
+    blocks that are proper rotations."""
     if not (len(expected) == len(found) == len(IDENTITY)):
         return False
     if not all(_number(each) and math.isfinite(each) for each in (*expected, *found)):
         return False
     if any(abs(expected[index] - found[index]) > NUMBER_TOLERANCE for index in range(12, 16)):
         return False
-    left, right = _rotation(expected), _rotation(found)
-    if not (_is_rotation(left) and _is_rotation(right)):
-        return False
+    return _is_rotation(_rotation(expected)) and _is_rotation(_rotation(found))
+
+
+def _origins_agree(expected: Sequence[float], found: Sequence[float]) -> bool:
     distance = math.dist([expected[3], expected[7], expected[11]], [found[3], found[7], found[11]])
-    return distance <= PLACEMENT_MM and rotation_angle(left, right) <= PLACEMENT_RAD
+    return distance <= PLACEMENT_MM
 
 
 Matrix3 = tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]
@@ -237,9 +314,11 @@ def rotation_angle(left: Matrix3, right: Matrix3) -> float:
 def expected_object_count(scene: CadAppDocumentExportInput, solids: Mapping[str, int]) -> int:
     """How many objects the expected tree of ``scene`` holds for parts of ``solids[pn]`` solids each, counted before
     any is made: the ``Assembly``, one per subassembly, one App::Part per part and one solid per solid of it, and one
-    link per occurrence. A part ``solids`` doesn't name counts one solid, which the tree then refuses."""
+    link per occurrence, and the ``Joints`` group with its joints and grounded joints. A part ``solids`` doesn't name
+    counts one solid, which the tree then refuses."""
     measured = sum(max(1, solids.get(part.pn, 1)) for part in scene.parts)
-    return 1 + len(scene.subassemblies) + len(scene.parts) + measured + len(scene.occurrences)
+    containers = 1 + len(scene.subassemblies) + len(scene.parts)
+    return containers + measured + len(scene.occurrences) + joint_object_count(scene)
 
 
 class MeasuredSolids(NamedTuple):
@@ -310,6 +389,11 @@ def expected_document_tree(
     objects += _subassemblies(scene, sub_labels)
     objects += _parts(scene, part_labels, solids, poses or {}, boxes)
     objects += _links(scene, part_labels, sub_labels)
+    try:
+        placements = {each.id: _matrix(each.at, each.rot, each.id) for each in scene.occurrences}
+        objects += joint_objects(scene, ASSEMBLY_LABEL, sub_labels, placements)
+    except JointTreeError as error:
+        raise DocumentTreeError(str(error)) from error
     meta = CadAppDocumentMeta(
         version=scene.version.name,
         version_commit=scene.version.commit,

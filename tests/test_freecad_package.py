@@ -141,6 +141,7 @@ def test_the_package_is_mpl_2_0_with_pypi_metadata_python_3_11_and_the_document_
         "document.py",
         "document_export.py",
         "document_export_job.py",
+        "document_joints.py",
         "document_readback_job.py",
         "document_scene.py",
     ]
