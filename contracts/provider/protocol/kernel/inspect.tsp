@@ -1871,10 +1871,7 @@ model KernelQueryInvalidOutput {
   }
 );
 
-@@example(
-  KernelWallSkin,
-  #{ lower_face: 2, upper_face: 3, thickness_mm: 0.6 }
-);
+@@example(KernelWallSkin, #{ lower_face: 2, upper_face: 3, thickness_mm: 0.6 });
 
 @@example(
   KernelWallThicknessPart,
