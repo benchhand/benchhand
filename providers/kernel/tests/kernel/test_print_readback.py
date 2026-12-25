@@ -21,11 +21,12 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import math
 import os
 import platform
 import sys
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,17 @@ from benchhand_core.process.fdm import readback as fdm_readback
 from benchhand_core.process.plugin import Part
 from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
 from benchhand_core.providers.manifests import load_manifest
-from benchhand_kernel import export, glb, mesh, print_readback, print_shapes, rotation, step, threemf
+from benchhand_kernel import (
+    export,
+    glb,
+    mesh,
+    print_bodies,
+    print_readback,
+    print_shapes,
+    rotation,
+    step,
+    threemf,
+)
 from OCP.BRep import BRep_Builder
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
@@ -540,6 +551,116 @@ def test_a_reference_past_its_budget_from_more_faces_than_the_readback_measures_
     monkeypatch.setattr(print_shapes, "MAX_EXACT_FACES", 0)
     found = print_readback.read_back(PN, stl, package, expected(filleted_cylinder(60.0, 1.2)))
     assert found == {**PASS, "status": "unknown", "reason": "readback.not_compared"}
+
+
+Vertices = list[tuple[float, float, float]]
+Triangles = list[tuple[int, int, int]]
+
+
+def _corner(vertices: Vertices, point: Sequence[float]) -> int:
+    """The index of a new corner at ``point``, at the six decimals the export writes."""
+    x, y, z = (round(each, 6) for each in point)
+    vertices.append((x, y, z))
+    return len(vertices) - 1
+
+
+def _centre(vertices: Vertices, triangle: tuple[int, int, int]) -> list[float]:
+    return [sum(vertices[each][axis] for each in triangle) / 3 for axis in range(3)]
+
+
+def _thirds(vertices: Vertices, triangle: tuple[int, int, int]) -> Triangles:
+    """``triangle`` split at its centre into three, wound as it is."""
+    a, b, c = triangle
+    m = _corner(vertices, _centre(vertices, triangle))
+    return [(a, b, m), (b, c, m), (c, a, m)]
+
+
+def _pocketed(vertices: Vertices, triangle: tuple[int, int, int], radius: float, depth: float) -> Triangles:
+    """``triangle`` of a flat top, with a pocket ``depth`` deep in a patch about its centre whose corners lie
+    ``radius`` from it. The patch's three triangles meet at a corner below it, and six join the patch to the
+    triangle's edges, so the mesh stays closed and wound as it was."""
+    a, b, c = triangle
+    centre = _centre(vertices, triangle)
+    far = max(math.dist(vertices[each], centre) for each in triangle)
+    p, q, r = (
+        _corner(
+            vertices,
+            [centre[axis] + radius / far * (vertices[each][axis] - centre[axis]) for axis in range(3)],
+        )
+        for each in triangle
+    )
+    s = _corner(vertices, (centre[0], centre[1], centre[2] - depth))
+    ring = [(a, b, q), (a, q, p), (b, c, r), (b, r, q), (c, a, p), (c, p, r)]
+    return [*ring, (p, q, s), (q, r, s), (r, p, s)]
+
+
+@needs_oracle
+def test_a_pocket_in_a_face_the_files_spread_points_miss_fails_and_is_never_a_pass() -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet, whose reference lies past its budget from the torus, so it is measured on
+    the B-rep. Both files hold a pocket 0.3 mm deep in a 0.02 mm patch near the centre of the flat top, more than
+    twice the 0.136 mm reach, and the bottom split into triangles at every place the points spread over the file
+    fall. The pair stays closed, the same in both files, and within every figure. None of the spread points lies on
+    the top, the fillet or the side, so the pocket's face is otherwise unsampled. The points sampled at each face find
+    the pocket's deepest corner: both files fail on their bodies, and never pass, as the spread points alone let
+    them."""
+    shape = filleted_cylinder(60.0, 1.2)
+    found_vertices, found_triangles = export.tessellate(shape)
+    vertices, triangles = list(found_vertices), list(found_triangles)
+    top, bottom = (level(z for _, _, z in vertices) for level in (max, min))
+    tops = [each for each in triangles if all(vertices[corner][2] == top for corner in each)]
+    middle = min(
+        tops, key=lambda each: sum(abs(vertices[corner][0]) + abs(vertices[corner][1]) for corner in each)
+    )
+    bottoms = [each for each in triangles if all(vertices[corner][2] == bottom for corner in each)]
+    split = [
+        third for each in bottoms for half in _thirds(vertices, each) for third in _thirds(vertices, half)
+    ]
+    rest = [each for each in triangles if each != middle and each not in bottoms]
+    rest += _pocketed(vertices, middle, 0.01, 0.3)
+    count = len(rest) + len(split)
+    sampled = {int(each) for each in print_shapes._chosen([(0, count)])}
+    assert len(sampled) <= len(split)
+    placed, others = iter(split), iter(rest + split[len(sampled) :])
+    pocketed = [next(placed) if index in sampled else next(others) for index in range(count)]
+    stl = export.stl_bytes(vertices, pocketed)
+    package = threemf.dumps(vertices, pocketed, name=PN)
+    found = print_readback.read_back(PN, stl, package, expected(shape, None))
+    assert (found["status"], [each["field"] for each in found["failures"]]) == (
+        "fail",
+        ["3mf.bodies", "stl.bodies"],
+    )
+
+
+@needs_oracle
+def test_a_reference_the_exports_own_mesh_cant_be_compared_on_is_unknown_and_never_a_pass(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet and its files, unchanged, with ``MAX_WORK`` at what the comparison of a
+    file, or of the export's own mesh, takes. With that mesh, the reference is vouched for and the files pass. With
+    the mesh's triangles each split into three, the same geometry past the work, the mesh can't be compared, so
+    nothing vouches for the reference, and the files read unknown, never a pass."""
+    import numpy  # noqa: PLC0415
+
+    shape = filleted_cylinder(60.0, 1.2)
+    stl, package, _ = exporter(shape)
+    deflection = glb.deflection_mm(shape)
+    bodies = print_bodies.step_bodies(shape)
+    references = print_shapes.references(shape, deflection)
+    vertices, triangles = export.tessellate(shape)
+    corners = numpy.zeros((max(len(mesh.read_stl(stl)[1]), len(triangles)), 3, 3))
+    monkeypatch.setattr(
+        print_shapes, "MAX_WORK", print_shapes._work(print_shapes.Pair(bodies[0], references[0], corners))
+    )
+    split = list(vertices)
+    thirds = [third for each in triangles for third in _thirds(split, each)]
+    for own, status in (
+        ((vertices, triangles), PASS),
+        ((split, thirds), {**PASS, "status": "unknown", "reason": "readback.not_compared"}),
+    ):
+        arrays = (numpy.array(own[0], dtype=float), numpy.array(own[1], dtype=int))
+        vouched = print_readback.vouched(bodies, references, arrays, deflection)
+        stated = print_readback.Expected(rotation.rounded(matrix(TURNED)), bodies, vouched, deflection)
+        assert print_readback.read_back(PN, stl, package, stated) == status
 
 
 @needs_oracle

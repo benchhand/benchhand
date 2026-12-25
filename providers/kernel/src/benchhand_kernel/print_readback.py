@@ -387,6 +387,16 @@ def _row(pn: str, found: Sequence[Failure]) -> dict[str, Any]:
     return row
 
 
+def _vouch(pair: print_shapes.Pair, deflection_mm: float) -> str | None:
+    """Why the export's own mesh can't vouch for the pair's reference: a doubt the reference has, the comparison
+    the mesh fails, or why the mesh can't be compared; None when it passes."""
+    try:
+        apart = print_shapes.apart([pair], deflection_mm, slack=False)
+    except print_shapes.NotCompared as doubt:
+        return pair.reference.doubt or f"the export's own mesh of the STEP can't be compared: {doubt}"
+    return None if apart is None else f"the export's own mesh of the STEP fails its comparison: {apart}"
+
+
 def vouched(
     bodies: Sequence[print_bodies.Body],
     references: Sequence[print_shapes.Reference],
@@ -396,8 +406,10 @@ def vouched(
 ) -> tuple[print_shapes.Reference, ...]:
     """The ``references``, each that the export's own mesh of the STEP (``own``, its corners and faces, unrounded)
     doesn't pass against given the doubt why. A file holds that mesh to the files' precision, so where the mesh
-    fails the bare reach, as the mesher can on a small fillet, a correct file could fail too: such a shell is
-    ``NotCompared``, never a fail, and never a pass. When the mesh doesn't pair with the shells, none is vouched."""
+    fails the bare reach, as the mesher can on a small fillet, a correct file could fail too; and where the mesh
+    can't be compared, nothing shows a correct file would pass. Such a shell is ``NotCompared``, never a fail, and
+    never a pass. When the mesh doesn't pair with the shells, or comparing it takes more than the one
+    ``print_shapes.MAX_WORK`` allowance over all the shells, none is vouched."""
     pieces = print_bodies.mesh_bodies(*own, limits.bodies)
     if isinstance(pieces, int):
         difference, pairs = f"it holds {pieces} bodies", []
@@ -406,18 +418,19 @@ def vouched(
     if difference is not None or isinstance(pieces, int):
         doubt = f"the export's own mesh of the STEP doesn't pair with its shells: {difference}"
         return tuple(replace(each, doubt=each.doubt or doubt) for each in references)
-    found = list(references)
-    for shell, piece in pairs:
-        held = print_shapes.Pair(bodies[shell], references[shell], pieces.corners_of(piece))
-        try:
-            apart = print_shapes.apart([held], deflection_mm, slack=False)
-        except print_shapes.NotCompared:
-            continue  # the shell is not compared for a file either
-        if apart is not None:
-            found[shell] = replace(
-                references[shell], doubt=f"the export's own mesh of the STEP fails its comparison: {apart}"
-            )
-    return tuple(found)
+    held = {
+        shell: print_shapes.Pair(bodies[shell], references[shell], pieces.corners_of(piece))
+        for shell, piece in pairs
+    }
+    try:
+        print_shapes.within_work(list(held.values()))
+    except print_shapes.NotCompared as past:
+        doubt = f"the export's own mesh of the STEP can't be compared: {past}"
+        return tuple(replace(each, doubt=each.doubt or doubt) for each in references)
+    return tuple(
+        replace(each, doubt=_vouch(held[shell], deflection_mm)) if shell in held else each
+        for shell, each in enumerate(references)
+    )
 
 
 def missing(pn: str) -> dict[str, Any]:

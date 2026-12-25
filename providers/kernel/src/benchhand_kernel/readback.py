@@ -125,10 +125,12 @@ def _deviation(copy: Any, mesh: glb.FaceMesh, budget_mm: float) -> str | None:
     return None
 
 
-def face_deviations(copy: Any, mesh: glb.FaceMesh) -> list[tuple[float, int, str]]:
-    """How far ``mesh``, the mesh of ``copy``, lies from each curved face's surface other than a plane, a cylinder
-    or a cone, as measured at the centres of its ``PER_FACE`` largest triangles: the distance, the face's index in
-    the mesh's groups and its surface's kind."""
+def face_deviations(
+    copy: Any, mesh: glb.FaceMesh, skipped: tuple[str, ...] = SKIPPED_SURFACES
+) -> list[tuple[float, int, str]]:
+    """How far ``mesh``, the mesh of ``copy``, lies from each face's surface other than those of a ``skipped`` kind
+    (a plane, a cylinder or a cone by default), as measured at the centres of its ``PER_FACE`` largest triangles: the
+    distance, the face's index in the mesh's groups and its surface's kind."""
     import numpy as np  # noqa: PLC0415
     from OCP.BRep import BRep_Tool  # noqa: PLC0415
     from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf  # noqa: PLC0415
@@ -139,7 +141,7 @@ def face_deviations(copy: Any, mesh: glb.FaceMesh) -> list[tuple[float, int, str
         kind = _surface_name(face)
         start, end = mesh.groups[number]
         corners = mesh.points[mesh.triangles[start:end]]
-        if kind in SKIPPED_SURFACES or not len(corners):
+        if kind in skipped or not len(corners):
             continue
         cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         largest = np.argsort(-np.linalg.norm(cross, axis=1), kind="stable")[:PER_FACE]
@@ -181,15 +183,22 @@ def farthest(points: Any, mesh: glb.FaceMesh) -> float:
 
 def nearest(points: Any, mesh: glb.FaceMesh) -> Any:
     """The distance from each of ``points`` to the nearest triangle of ``mesh``; infinite for a mesh of none, or for
-    a point that isn't finite. Each triangle lies within a sphere about its centre, as far as its farthest corner, so
-    a triangle whose sphere is farther from a point than the nearest centre can't be the nearest, and only the others
-    are measured."""
+    a point that isn't finite (``closest``)."""
+    return closest(points, mesh)[0]
+
+
+def closest(points: Any, mesh: glb.FaceMesh) -> tuple[Any, Any]:
+    """The distance from each of ``points`` to the nearest triangle of ``mesh``, and that triangle's index: infinite
+    and -1 for a mesh of none, or for a point that isn't finite. Each triangle lies within a sphere about its centre,
+    as far as its farthest corner, so a triangle whose sphere is farther from a point than the nearest centre can't be
+    the nearest, and only the others are measured."""
     import numpy as np  # noqa: PLC0415
 
     corners = mesh.points[mesh.triangles]
     found = np.full(len(points), np.inf)
+    which = np.full(len(points), -1, dtype=np.int64)
     if not len(corners):
-        return found
+        return found, which
     centres = corners.mean(axis=1)
     radii = np.sqrt(((corners - centres[:, None, :]) ** 2).sum(axis=2).max(axis=1))
     for index, point in enumerate(points):
@@ -197,8 +206,10 @@ def nearest(points: Any, mesh: glb.FaceMesh) -> Any:
         near = np.flatnonzero(away - radii <= away.min() + EPS_MM)  # NaN is never within it
         if len(near):
             a, b, c = (corners[near, each][None, :, :] for each in range(3))
-            found[index] = _triangle_distance(point[None, None, :], a, b, c).min()
-    return found
+            distances = _triangle_distance(point[None, None, :], a, b, c)[0]
+            found[index] = distances.min()
+            which[index] = near[int(distances.argmin())]
+    return found, which
 
 
 def _triangle_distance(p: Any, a: Any, b: Any, c: Any) -> Any:
