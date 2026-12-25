@@ -175,6 +175,7 @@ from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
+    ENV_LOCK_ROLE,
     OUTPUT_MISSING,
     SHARED_ROLES,
     Measured,
@@ -203,6 +204,7 @@ from benchhand_core.kernel.assemble_stage import (
     assembling_kernel,
 )
 from benchhand_core.kernel.build_documents import DocumentInputs, Documents, publish_documents
+from benchhand_core.kernel.build_lock import publish_lock
 from benchhand_core.kernel.build_stage import (
     FEATURES_ROLE,
     GLB_ROLE,
@@ -415,6 +417,13 @@ class _Rows:
     the verified sha256: what its process plugin measures and prints, never the installed STEP."""
     hints: tuple[str, int] | None = None
     """The sha256 and size of the ``print/hints.json`` this build published, once it did."""
+    keys: EnvironmentKeys | None = None
+    """The preflight accessor ``env/lock.txt`` is made from, or None when the build has none."""
+    served: set[str] = field(default_factory=set)
+    """The providers whose reply the build credited outside its part stages and its process run: the assembly's, the
+    sweep's and the FreeCAD document's."""
+    lock: tuple[str, int] | None = None
+    """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
 
     @property
     def document_credited(self) -> bool:
@@ -546,7 +555,7 @@ def build_version(
     plan = planned_outputs(registry, record.parts)  # every output is planned before any stage is sent
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     sources = _assembly_bytes(job, bound)
-    built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings))
+    built = _Rows(job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings), keys=keys)
     built.checks = registry.check_registry(materials)
     _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
     keyed_solver = _keyed_solver(solver, keys, built, record)
@@ -1181,6 +1190,7 @@ def _assembly_reply(
         built.producers[role] = reply.provider
         built.assembled[role] = files[key].sha256
     built.product_glb = files["productGlb"].data
+    built.served.add(reply.provider)
     for key, role in KEPT.items():
         built.producers[role] = reply.provider
         built.assembled[role] = files[key].sha256
@@ -1239,6 +1249,7 @@ def _sweep(
         if reply.deadline_s is not None:
             return _past_deadline(joints, reply.provider, reply.deadline_s, why, finding.code)
         return sweeping.not_run(joints, why, {"code": finding.code})
+    built.served.add(reply.provider)
     return sweeping.sweep_results(joints, reply.output.values.subjects, request.fits or ())
 
 
@@ -1324,6 +1335,7 @@ def _document(document: DocumentExport, built: _Rows, call: BuildCall) -> None:
         built.document_error = published
         return
     built.producers[role] = DOCUMENT_PROVIDER
+    built.served.add(DOCUMENT_PROVIDER)
     built.fcstd = (found.sha256, found.size)
 
 
@@ -1404,6 +1416,7 @@ def _finish(
     if built.fea is not None:
         expected = expected.built(STRENGTH).built(STIFFNESS)
     _documents(call, built, expected, swept)
+    _lock(built)
     extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
     taken = _measured(job, (*plan, *extra))
     if isinstance(taken, Finding):
@@ -1436,6 +1449,29 @@ def _finish(
         or built.document_error is not None
     )
     return BuildDone(job, call.job_id, rows, matched.results, tuple(findings), errors, failed, built.assembly)
+
+
+def _used(built: _Rows) -> set[str]:
+    """The providers this build credited a reply of: each kernel a part was built or reused on, the assembly's, the
+    sweep's and the document's, each process plugin's, and the solver's when its probe answered."""
+    used = (
+        {provider_of(kernel) for kernel in built.kernels}
+        | built.served
+        | set(built.process.producers.values())
+    )
+    if built.solver_tools is not None:
+        used.add(SOLVER)
+    return used
+
+
+def _lock(built: _Rows) -> None:
+    """Publish ``env/lock.txt`` of the providers the build used, in every build and never from a cache; the
+    finding of a lock that can't be made is kept, and its role stays ``output.missing``."""
+    published = publish_lock(built.job, built.keys, _used(built))
+    if isinstance(published, Finding):
+        built.findings.append(published)
+    else:
+        built.lock = published
 
 
 def _credited_process(built: _Rows) -> list[CheckResult]:
@@ -1676,13 +1712,15 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
     verified = {role: sha256 for role, sha256 in (*built.steps.values(), *built.features.values())}
     verified |= built.assembled
     published = dict(built.documents.published) if built.documents_credited else {}
-    documents: set[str] = set(DOCUMENT_ROLES)
+    documents: set[str] = {*DOCUMENT_ROLES, ENV_LOCK_ROLE}
     if built.document_role is not None:
         documents.add(built.document_role)
         if built.document_credited and built.fcstd is not None:
             published[built.document_role] = built.fcstd
     documents |= {each.output.role for each in measured if _plugin_role(each.output)}
     published |= _process_published(built)
+    if built.lock is not None:
+        published[ENV_LOCK_ROLE] = built.lock
     return tuple(
         Measured(each.output, None)
         if each.found is not None and not _holds(each.found, verified, (documents, published))

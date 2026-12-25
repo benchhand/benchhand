@@ -585,7 +585,7 @@ def _replace(role: str) -> Callable[[Path], None]:
 
 def _missing_roles(done: BuildDone) -> list[str]:
     checks = _json(done.job.folder / "checks.json")["checks"]
-    return next(each for each in checks if each["check"] == "outputs_present")["report"]["missing"]
+    return next(each for each in checks if each["check"] == "outputs_present")["report"].get("missing", [])
 
 
 @pytest.mark.parametrize(
