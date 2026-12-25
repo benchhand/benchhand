@@ -16,7 +16,7 @@ Bead bhn-ni4ib.21. Design-v8.7 §6 (FDM), §14 M3.20, C-12, C-22, C-57. The read
 - **Print files from the same bytes.** Each `export` output request for the part gets the kept bytes of its format from that pair. No second export runs. A request for another orientation than the pair's gets no bytes.
 - **Evidence in the record.** The result in `checks.json` reports `files`, the sha256 of the 3MF and STL read back, and `fields` on a failure.
 - **A pass counts only for the bytes the build holds.** `readback.held` turns a pass into `unknown` with `readback.missing` when the part's two print roles don't both hold the bytes this build published. It runs twice: after the run, against the roles it published (a refused publish), and in the final checks, against the roles the final measurement still finds (a file replaced since).
-- **The wheel test.** `tests/test_release_providers.py::test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_viewer_report_and_print_files` asserts that each of lamp-fdm's made parts has its print files from kernel-build123d and an `fdm.print_readback` result with both files in its evidence. LMP-0001's passes. LMP-0004's is `unknown` with `readback.not_compared` (Known gaps). On Linux arm64 both are `unknown` with `readback.oracle_missing`.
+- **The wheel test.** `tests/test_release_providers.py::test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_viewer_report_and_print_files` asserts that each of lamp-fdm's made parts has its print files from kernel-build123d and an `fdm.print_readback` result with both files in its evidence. Both pass since M3.20b; before it, LMP-0004's was `unknown` with `readback.not_compared` (Known gaps). On Linux arm64 both are `unknown` with `readback.oracle_missing`.
 
 ## Acceptance
 
@@ -40,6 +40,6 @@ Bead bhn-ni4ib.21. Design-v8.7 §6 (FDM), §14 M3.20, C-12, C-22, C-57. The read
 
 ## Known gaps
 
-- **LMP-0004's readback is `unknown` with `readback.not_compared` on the real kernel, so the first acceptance item is only partly met.** Its STEP has a 1.2 mm fillet round a 44.85 mm torus. At half the export's 0.05 mm, OCC's mesher lays the readback's reference mesh 0.0784 mm from that face, past its 0.0625 mm budget, so the kernel can't judge the pair. A trial that meshed the reference again at half the deflection, up to twice, made LMP-0004 pass. But on similar shapes (a Ø60 to Ø90 mm cylinder with a 0.8 to 1.2 mm top fillet) it turned `unknown` into a false `fail`: the export's own mesh lies 0.160 mm from the fillet, past the 0.155 mm reach. The trial is not in this branch. A fix belongs to the kernel's mesher or the readback's tolerance model (M3.20a), not to the build.
+- **LMP-0004's readback was `unknown` with `readback.not_compared` on the real kernel, so the first acceptance item was only partly met.** M3.20b (bhn-g8glc, `m3-20b-print-readback-fillets.md`) closes it: the face is measured on the B-rep, and LMP-0004 passes.
 - `release.prepare` listing the arm64 `unknown` is M4.5's (C-57).
 - A reused part still isn't run through its plugin (M3.7e), so its `fdm.print_readback` reads `check.not_run`.

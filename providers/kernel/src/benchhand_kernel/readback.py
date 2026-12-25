@@ -41,7 +41,6 @@ BUDGET_FACTOR = 1.25
 MAX_SAMPLES = 600
 MAX_WORK = 400_000_000
 """The most sample-by-triangle distances one comparison computes; past it the verdict is unknown."""
-CHUNK = 250_000
 PER_FACE = 4
 SKIPPED_SURFACES = ("Plane", "Cylinder", "Cone")
 
@@ -83,6 +82,12 @@ def reach_mm(deflection_mm: float) -> float:
 def reference_mesh(shape: Any, linear_mm: float, budget_mm: float) -> tuple[glb.FaceMesh, str | None]:
     """The reference mesh of ``shape`` at ``linear_mm``, in mm, and the reason it lies beyond ``budget_mm`` from the
     surface of a face, or None."""
+    copy, mesh = remeshed(shape, linear_mm)
+    return mesh, _deviation(copy, mesh, budget_mm)
+
+
+def remeshed(shape: Any, linear_mm: float) -> tuple[Any, glb.FaceMesh]:
+    """A copy of ``shape`` meshed at ``linear_mm``, and that mesh in mm, one group a face of the copy."""
     import numpy as np  # noqa: PLC0415
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy  # noqa: PLC0415
 
@@ -100,8 +105,7 @@ def reference_mesh(shape: Any, linear_mm: float, budget_mm: float) -> tuple[glb.
         groups.append((count, count + len(indices)))
         offset += len(local)
         count += len(indices)
-    mesh = glb.FaceMesh(np.concatenate(points), np.concatenate(triangles), groups, linear_mm)
-    return mesh, _deviation(copy, mesh, budget_mm)
+    return copy, glb.FaceMesh(np.concatenate(points), np.concatenate(triangles), groups, linear_mm)
 
 
 def _surface_name(face: Any) -> str:
@@ -112,33 +116,44 @@ def _surface_name(face: Any) -> str:
 
 def _deviation(copy: Any, mesh: glb.FaceMesh, budget_mm: float) -> str | None:
     """The reason the reference ``mesh`` of ``copy`` lies beyond ``budget_mm`` from the surface of a face, or None."""
-    import numpy as np  # noqa: PLC0415
-    from OCP.BRep import BRep_Tool  # noqa: PLC0415
-    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf  # noqa: PLC0415
-    from OCP.gp import gp_Pnt  # noqa: PLC0415
-
-    worst: tuple[float, int, str] | None = None
-    for number, face in enumerate(glb.sub_shapes(copy, "Face")):
-        kind = _surface_name(face)
-        if kind in SKIPPED_SURFACES:
-            continue
-        start, end = mesh.groups[number]
-        corners = mesh.points[mesh.triangles[start:end]]
-        if not len(corners):
-            continue
-        cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-        largest = np.argsort(-np.linalg.norm(cross, axis=1), kind="stable")[:PER_FACE]
-        surface = BRep_Tool.Surface_s(face)
-        for centre in corners[largest].mean(axis=1):
-            projection = GeomAPI_ProjectPointOnSurf(gp_Pnt(*[float(each) for each in centre]), surface)
-            if projection.NbPoints() and (worst is None or projection.LowerDistance() > worst[0]):
-                worst = (float(projection.LowerDistance()), number, kind)
+    worst = max(face_deviations(copy, mesh), default=None)
     if worst is not None and worst[0] > budget_mm:
         return (
             f"the reference mesh lies {worst[0]:.4f} mm from face {worst[1] + 1} ({worst[2]}), "
             f"beyond its {budget_mm:.4f} mm budget"
         )
     return None
+
+
+def face_deviations(
+    copy: Any, mesh: glb.FaceMesh, skipped: tuple[str, ...] = SKIPPED_SURFACES
+) -> list[tuple[float, int, str]]:
+    """How far ``mesh``, the mesh of ``copy``, lies from each face's surface other than those of a ``skipped`` kind
+    (a plane, a cylinder or a cone by default), as measured at the centres of its ``PER_FACE`` largest triangles: the
+    distance, the face's index in the mesh's groups and its surface's kind."""
+    import numpy as np  # noqa: PLC0415
+    from OCP.BRep import BRep_Tool  # noqa: PLC0415
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+
+    found: list[tuple[float, int, str]] = []
+    for number, face in enumerate(glb.sub_shapes(copy, "Face")):
+        kind = _surface_name(face)
+        start, end = mesh.groups[number]
+        corners = mesh.points[mesh.triangles[start:end]]
+        if kind in skipped or not len(corners):
+            continue
+        cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        largest = np.argsort(-np.linalg.norm(cross, axis=1), kind="stable")[:PER_FACE]
+        surface = BRep_Tool.Surface_s(face)
+        distances = []
+        for centre in corners[largest].mean(axis=1):
+            projection = GeomAPI_ProjectPointOnSurf(gp_Pnt(*[float(each) for each in centre]), surface)
+            if projection.NbPoints():
+                distances.append(float(projection.LowerDistance()))
+        if distances:
+            found.append((max(distances), number, kind))
+    return found
 
 
 def _samples(mesh: glb.FaceMesh) -> Any:
@@ -163,15 +178,38 @@ def _samples(mesh: glb.FaceMesh) -> Any:
 
 def farthest(points: Any, mesh: glb.FaceMesh) -> float:
     """The largest, over ``points``, of the distance to the nearest triangle of ``mesh``."""
+    return float(nearest(points, mesh).max())
+
+
+def nearest(points: Any, mesh: glb.FaceMesh) -> Any:
+    """The distance from each of ``points`` to the nearest triangle of ``mesh``; infinite for a mesh of none, or for
+    a point that isn't finite (``closest``)."""
+    return closest(points, mesh)[0]
+
+
+def closest(points: Any, mesh: glb.FaceMesh) -> tuple[Any, Any]:
+    """The distance from each of ``points`` to the nearest triangle of ``mesh``, and that triangle's index: infinite
+    and -1 for a mesh of none, or for a point that isn't finite. Each triangle lies within a sphere about its centre,
+    as far as its farthest corner, so a triangle whose sphere is farther from a point than the nearest centre can't be
+    the nearest, and only the others are measured."""
     import numpy as np  # noqa: PLC0415
 
     corners = mesh.points[mesh.triangles]
-    nearest = np.full(len(points), np.inf)
-    step_size = max(1, CHUNK // len(points))
-    for start in range(0, len(corners), step_size):
-        a, b, c = (corners[start : start + step_size, index][None, :, :] for index in range(3))
-        nearest = np.minimum(nearest, _triangle_distance(points[:, None, :], a, b, c).min(axis=1))
-    return float(nearest.max())
+    found = np.full(len(points), np.inf)
+    which = np.full(len(points), -1, dtype=np.int64)
+    if not len(corners):
+        return found, which
+    centres = corners.mean(axis=1)
+    radii = np.sqrt(((corners - centres[:, None, :]) ** 2).sum(axis=2).max(axis=1))
+    for index, point in enumerate(points):
+        away = np.sqrt(((centres - point) ** 2).sum(axis=1))
+        near = np.flatnonzero(away - radii <= away.min() + EPS_MM)  # NaN is never within it
+        if len(near):
+            a, b, c = (corners[near, each][None, :, :] for each in range(3))
+            distances = _triangle_distance(point[None, None, :], a, b, c)[0]
+            found[index] = distances.min()
+            which[index] = near[int(distances.argmin())]
+    return found, which
 
 
 def _triangle_distance(p: Any, a: Any, b: Any, c: Any) -> Any:

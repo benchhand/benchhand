@@ -21,11 +21,12 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import math
 import os
 import platform
 import sys
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,10 +38,24 @@ from benchhand_core.process.fdm import readback as fdm_readback
 from benchhand_core.process.plugin import Part
 from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
 from benchhand_core.providers.manifests import load_manifest
-from benchhand_kernel import export, mesh, print_readback, print_shapes, rotation, step, threemf
+from benchhand_kernel import (
+    export,
+    glb,
+    mesh,
+    print_bodies,
+    print_readback,
+    print_shapes,
+    readback,
+    rotation,
+    step,
+    threemf,
+)
 from OCP.BRep import BRep_Builder
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex, BRepBuilderAPI_Transform
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
 from OCP.TopoDS import TopoDS_Compound
@@ -66,6 +81,17 @@ def box(size: tuple[float, float, float] = SIZE, at: tuple[float, float, float] 
 
 def cylinder(radius: float, height: float, at: tuple[float, float, float] = (0, 0, 0)) -> Any:
     return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*at), gp_Dir(0, 0, 1)), radius, height).Shape()
+
+
+def filleted_cylinder(diameter: float, fillet: float, height: float = 20.0) -> Any:
+    """A cylinder ``diameter`` across and ``height`` high with its top edge rounded by ``fillet``: a torus face."""
+    solid = cylinder(diameter / 2, height)
+    rounded = BRepFilletAPI_MakeFillet(solid)
+    for edge in glb.sub_shapes(solid, "Edge"):
+        curve = BRepAdaptor_Curve(edge)
+        if abs(curve.Value(curve.FirstParameter()).Z() - height) < 1e-9:
+            rounded.Add(fillet, edge)
+    return rounded.Shape()
 
 
 def moved(shape: Any, trsf: gp_Trsf) -> Any:
@@ -472,6 +498,256 @@ def test_a_pair_the_bounded_comparison_cant_judge_is_unknown_with_not_compared_a
     assert found == {"pn": PN, "status": "unknown", "failures": [], "reason": "readback.not_compared"}
     result = fdm_readback.print_readback(PN, [KernelPrintReadback.model_validate(found)])
     assert (result.status.value, result.reason) == ("unknown", "readback.not_compared")
+
+
+FILLETED = {
+    (60.0, 0.8): "pass",
+    (60.0, 1.0): "pass",
+    (60.0, 1.2): "pass",
+    (75.0, 0.8): "unknown",
+    (75.0, 1.0): "unknown",
+    (75.0, 1.2): "pass",
+    (90.0, 0.8): "unknown",
+    (90.0, 1.0): "unknown",
+    (90.0, 1.2): "unknown",
+}
+"""Each cylinder 60 to 90 mm across with a 0.8 to 1.2 mm top fillet, and its readback. The reference mesh of each
+lies past its budget from the fillet's torus, by 0.056 to 0.108 mm, so the readback measures that face on the B-rep.
+The export's own mesh lies up to 0.21 mm from it, so where it fails the 0.155 mm reach at the sampled points the
+readback is unknown: a reference fine enough to see that made those false fails (M3.20, Known gaps)."""
+
+
+@needs_oracle
+@pytest.mark.parametrize("case", sorted(FILLETED))
+def test_a_filleted_cylinder_reads_back_as_a_pass_or_unknown_and_never_a_false_fail(
+    case: tuple[float, float], exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]]
+) -> None:
+    _, _, result = exporter(filleted_cylinder(*case))
+    (found,) = result["output"]["readback"]
+    status = FILLETED[case]
+    assert found == (
+        PASS if status == "pass" else {**PASS, "status": status, "reason": "readback.not_compared"}
+    )
+
+
+@needs_oracle
+def test_a_fillet_left_off_fails_on_its_bodies_where_the_reference_lies_past_its_budget(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """The plain cylinder's top edge lies 0.497 mm outside the 1.2 mm fillet's torus, and within the volume
+    allowance; the readback finds it on the torus itself, where the reference mesh lies past its budget."""
+    stl, package, _ = exporter(cylinder(30.0, 20.0))
+    found = print_readback.read_back(PN, stl, package, expected(filleted_cylinder(60.0, 1.2)))
+    assert found["status"] == "fail"
+    assert [each["field"] for each in found["failures"]] == ["3mf.bodies", "stl.bodies"]
+
+
+@needs_oracle
+def test_a_reference_past_its_budget_from_more_faces_than_the_readback_measures_is_unknown(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The files pass while the fillet's torus is measured on the B-rep; with no face measured there, it can't be
+    judged, so they read unknown."""
+    stl, package, _ = exporter(filleted_cylinder(60.0, 1.2))
+    assert print_readback.read_back(PN, stl, package, expected(filleted_cylinder(60.0, 1.2))) == PASS
+    monkeypatch.setattr(print_shapes, "MAX_EXACT_FACES", 0)
+    found = print_readback.read_back(PN, stl, package, expected(filleted_cylinder(60.0, 1.2)))
+    assert found == {**PASS, "status": "unknown", "reason": "readback.not_compared"}
+
+
+Vertices = list[tuple[float, float, float]]
+Triangles = list[tuple[int, int, int]]
+
+
+def _corner(vertices: Vertices, point: Sequence[float]) -> int:
+    """The index of a new corner at ``point``, at the six decimals the export writes."""
+    x, y, z = (round(each, 6) for each in point)
+    vertices.append((x, y, z))
+    return len(vertices) - 1
+
+
+def _centre(vertices: Vertices, triangle: tuple[int, int, int]) -> list[float]:
+    return [sum(vertices[each][axis] for each in triangle) / 3 for axis in range(3)]
+
+
+def _thirds(vertices: Vertices, triangle: tuple[int, int, int]) -> Triangles:
+    """``triangle`` split at its centre into three, wound as it is."""
+    a, b, c = triangle
+    m = _corner(vertices, _centre(vertices, triangle))
+    return [(a, b, m), (b, c, m), (c, a, m)]
+
+
+def _pocketed(vertices: Vertices, triangle: tuple[int, int, int], radius: float, depth: float) -> Triangles:
+    """``triangle`` of a flat top, with a pocket ``depth`` deep in a patch about its centre whose corners lie
+    ``radius`` from it. The patch's three triangles meet at a corner below it, and six join the patch to the
+    triangle's edges, so the mesh stays closed and wound as it was."""
+    a, b, c = triangle
+    centre = _centre(vertices, triangle)
+    far = max(math.dist(vertices[each], centre) for each in triangle)
+    p, q, r = (
+        _corner(
+            vertices,
+            [centre[axis] + radius / far * (vertices[each][axis] - centre[axis]) for axis in range(3)],
+        )
+        for each in triangle
+    )
+    s = _corner(vertices, (centre[0], centre[1], centre[2] - depth))
+    ring = [(a, b, q), (a, q, p), (b, c, r), (b, r, q), (c, a, p), (c, p, r)]
+    return [*ring, (p, q, s), (q, r, s), (r, p, s)]
+
+
+@needs_oracle
+def test_a_pocket_in_a_face_the_files_spread_points_miss_fails_and_is_never_a_pass() -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet, whose reference lies past its budget from the torus, so it is measured on
+    the B-rep. Both files hold a pocket 0.3 mm deep in a 0.02 mm patch near the centre of the flat top, more than
+    twice the 0.136 mm reach, and the bottom split into triangles at every place the points spread over the file
+    fall. The pair stays closed, the same in both files, and within every figure. None of the spread points lies on
+    the top, the fillet or the side, so the pocket's face is otherwise unsampled. The points sampled at each face find
+    the pocket's deepest corner: both files fail on their bodies, and never pass, as the spread points alone let
+    them."""
+    shape = filleted_cylinder(60.0, 1.2)
+    found_vertices, found_triangles = export.tessellate(shape)
+    vertices, triangles = list(found_vertices), list(found_triangles)
+    top, bottom = (level(z for _, _, z in vertices) for level in (max, min))
+    tops = [each for each in triangles if all(vertices[corner][2] == top for corner in each)]
+    middle = min(
+        tops, key=lambda each: sum(abs(vertices[corner][0]) + abs(vertices[corner][1]) for corner in each)
+    )
+    bottoms = [each for each in triangles if all(vertices[corner][2] == bottom for corner in each)]
+    split = [
+        third for each in bottoms for half in _thirds(vertices, each) for third in _thirds(vertices, half)
+    ]
+    rest = [each for each in triangles if each != middle and each not in bottoms]
+    rest += _pocketed(vertices, middle, 0.01, 0.3)
+    count = len(rest) + len(split)
+    sampled = {int(each) for each in print_shapes._chosen([(0, count)])}
+    assert len(sampled) <= len(split)
+    placed, others = iter(split), iter(rest + split[len(sampled) :])
+    pocketed = [next(placed) if index in sampled else next(others) for index in range(count)]
+    stl = export.stl_bytes(vertices, pocketed)
+    package = threemf.dumps(vertices, pocketed, name=PN)
+    found = print_readback.read_back(PN, stl, package, expected(shape, None))
+    assert (found["status"], [each["field"] for each in found["failures"]]) == (
+        "fail",
+        ["3mf.bodies", "stl.bodies"],
+    )
+
+
+@needs_oracle
+def test_a_face_no_triangle_of_the_file_lies_nearest_is_unknown_and_never_a_pass(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet, whose reference lies past its budget from the torus, so it is measured on
+    the B-rep, with a Ø0.1 mm disc of its flat top a face of its own: the same solid. The files are the plain
+    cylinder's, which pass against it. Their triangle over the disc has its centre and its corners millimetres from
+    it, so no triangle of the files goes with that face, and no point of the files samples it. A triangle of another
+    face's would stand for none, so the readback can't judge the pair: unknown, never a pass."""
+    import numpy  # noqa: PLC0415
+
+    plain = filleted_cylinder(60.0, 1.2)
+    stl, package, _ = exporter(plain)
+    vertices, triangles = (numpy.array(each, dtype=float) for each in export.tessellate(plain))
+    corners = vertices[triangles.astype(int)]
+    top = float(vertices[:, 2].max())
+    tops = corners[(corners[:, :, 2] == top).all(axis=1)]
+    largest = tops[
+        numpy.argmax(numpy.linalg.norm(numpy.cross(tops[:, 1] - tops[:, 0], tops[:, 2] - tops[:, 0]), axis=1))
+    ]
+    at = (largest.mean(axis=0) + largest[0]) / 2
+    points = numpy.concatenate([corners.mean(axis=1), vertices])
+    assert (
+        numpy.linalg.norm(points - at, axis=1).min() > 1.0
+    )  # every centre and corner is far outside the disc
+    disc = BRepAlgoAPI_Fuse(plain, cylinder(0.05, 1.0, (float(at[0]), float(at[1]), top - 1.0))).Shape()
+    assert len(glb.sub_shapes(disc, "Face")) == len(glb.sub_shapes(plain, "Face")) + 1
+    assert print_readback.read_back(PN, stl, package, expected(plain)) == PASS
+    found = print_readback.read_back(PN, stl, package, expected(disc))
+    assert found == {**PASS, "status": "unknown", "reason": "readback.not_compared"}
+
+
+@needs_oracle
+def test_a_bore_left_out_where_the_reference_lies_past_its_budget_fails_and_is_never_unknown() -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet, measured on the B-rep, with a Ø2 mm bore, within the volume allowance;
+    the files are the cylinder's without it. No triangle of theirs samples the bore's face, but a point of the
+    STEP's shell on it lies far from them, so they fail, as a face no point samples would otherwise read unknown."""
+    plain = filleted_cylinder(60.0, 1.2)
+    bored = BRepAlgoAPI_Cut(plain, cylinder(1.0, 40.0, (10, 0, -10))).Shape()
+    vertices, triangles = export.tessellate(plain)
+    stl = export.stl_bytes(vertices, triangles)
+    package = threemf.dumps(vertices, triangles, name=PN)
+    found = print_readback.read_back(PN, stl, package, expected(bored, None))
+    assert (found["status"], [each["field"] for each in found["failures"]]) == (
+        "fail",
+        ["3mf.bodies", "stl.bodies"],
+    )
+
+
+@needs_oracle
+def test_a_point_over_a_reference_triangle_past_its_faces_trim_is_never_credited() -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet, measured on the B-rep, with a Ø6 mm bore. The reference's triangles of
+    the flat top reach past the bore's rim, over each chord of it, though the top's plane holds them. A point above
+    such a triangle, at a place inside the rim, lies within reach of the triangle but beyond it from the STEP's
+    shell: from the trimmed top as from every other face. The export's own mesh passes; with a point of the file
+    there, the pair can't be credited: unknown, never a pass."""
+    import numpy  # noqa: PLC0415
+
+    shape = BRepAlgoAPI_Cut(filleted_cylinder(60.0, 1.2), cylinder(3.0, 40.0, (0, 0, -10))).Shape()
+    deflection = glb.deflection_mm(shape)
+    (body,) = print_bodies.step_bodies(shape)
+    (reference,) = print_shapes.references(shape, deflection)
+    assert reference.mesh is not None and reference.exact
+    reach = readback.reach_mm(deflection) + 2 * print_bodies.quantum([body])
+    found = reference.mesh.points[reference.mesh.triangles]
+    top = found[:, :, 2].max()
+    rim = (found[:, :, 2] == top) & (abs(numpy.linalg.norm(found[:, :, :2], axis=2) - 3.0) < 1e-6)
+    chord = found[rim.sum(axis=1) == 2][0]
+    middle = chord[rim[rim.sum(axis=1) == 2][0]].mean(axis=0)
+    sag = 3.0 - numpy.linalg.norm(middle[:2])
+    inside = sag * 0.9  # how far inside the rim, still over the triangle
+    point = middle * numpy.array([(3.0 - inside) / (3.0 - sag)] * 2 + [1.0])
+    point[2] = top + (reach + math.sqrt(reach**2 - inside**2)) / 2
+    to_shell = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(gp_Pnt(*point.tolist())).Vertex(), shape)
+    assert readback.nearest(point[None, :], reference.mesh)[0] < reach < to_shell.Value()
+    vertices, triangles = export.tessellate(shape)
+    own = numpy.array(vertices, dtype=float)[numpy.array(triangles, dtype=int)]
+    assert print_shapes.apart([print_shapes.Pair(body, reference, own)], deflection) is None
+    sampled = print_shapes._chosen([(0, len(own) + 1)])
+    tiny = point + numpy.array([[0, 0, 0], [1e-6, 0, 0], [0, 1e-6, 0]])
+    held = numpy.insert(own, int(sampled[len(sampled) // 2]), tiny, axis=0)
+    with pytest.raises(print_shapes.NotCompared):
+        print_shapes.apart([print_shapes.Pair(body, reference, held)], deflection)
+
+
+@needs_oracle
+def test_a_reference_the_exports_own_mesh_cant_be_compared_on_is_unknown_and_never_a_pass(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Ø60 mm cylinder's 1.2 mm fillet and its files, unchanged, with ``MAX_WORK`` at what the comparison of a
+    file, or of the export's own mesh, takes. With that mesh, the reference is vouched for and the files pass. With
+    the mesh's triangles each split into three, the same geometry past the work, the mesh can't be compared, so
+    nothing vouches for the reference, and the files read unknown, never a pass."""
+    import numpy  # noqa: PLC0415
+
+    shape = filleted_cylinder(60.0, 1.2)
+    stl, package, _ = exporter(shape)
+    deflection = glb.deflection_mm(shape)
+    bodies = print_bodies.step_bodies(shape)
+    references = print_shapes.references(shape, deflection)
+    vertices, triangles = export.tessellate(shape)
+    corners = numpy.zeros((max(len(mesh.read_stl(stl)[1]), len(triangles)), 3, 3))
+    monkeypatch.setattr(
+        print_shapes, "MAX_WORK", print_shapes._work(print_shapes.Pair(bodies[0], references[0], corners))
+    )
+    split = list(vertices)
+    thirds = [third for each in triangles for third in _thirds(split, each)]
+    for own, status in (
+        ((vertices, triangles), PASS),
+        ((split, thirds), {**PASS, "status": "unknown", "reason": "readback.not_compared"}),
+    ):
+        arrays = (numpy.array(own[0], dtype=float), numpy.array(own[1], dtype=int))
+        vouched = print_readback.vouched(bodies, references, arrays, deflection)
+        stated = print_readback.Expected(rotation.rounded(matrix(TURNED)), bodies, vouched, deflection)
+        assert print_readback.read_back(PN, stl, package, stated) == status
 
 
 @needs_oracle
