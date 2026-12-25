@@ -827,11 +827,11 @@ def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> N
         return
     folder = make_new_job_folder(job, f"{FEA_OUT}/probe-after")
     again = None if isinstance(folder, Finding) else solver.environment_key(folder)
-    if built.solver_tools is not None and again is not None and again != built.solver_tools:
+    changed = built.solver_tools is not None and again is not None and again != built.solver_tools
+    if changed:
         for pn in live:
             built.fea[pn] = tools_changed_results(pn, record.parts[pn])
-        return
-    _store_solved(built, record, done.reports, again)
+    _store_solved(built, record, {} if changed else done.reports, again)
 
 
 def _solver_ran(built: _Rows, reports: Mapping[tuple[str, str], AnalysisReport]) -> None:
@@ -895,23 +895,24 @@ def _store_solved(
 ) -> None:
     """Store each part with load cases its kernel built with a key, with its solves, once every case of it reached
     a converged or an unconverged report, and only while the solver's key, with the tools' key ``again`` of the
-    probe after the solves, is still the one its key holds: a part whose case failed, or a solver changed while it
-    ran, is stored under no key."""
+    probe after the solves, is still the one its key holds and the host launched the solver in the environment its
+    key names. Only such a part is bound to its key in the receipt: one whose case failed or has no report, whose
+    solver changed while it ran, or whose solves ran in another environment, which is reported, is bound and stored
+    under no key."""
     if built.reuse is None or not built.pending:
         return
     made_by = (str(built.job.version_commit), built.job.job_id)
     for pn, (document, files) in sorted(built.pending.items()):
+        mismatch = launch_mismatch(pn, SOLVER, built.solver_runtime, _launch_record(built, SOLVER))
+        if mismatch is not None:  # its solves ran in another environment than its key names
+            built.findings.append(mismatch)
+            continue
         cases = [case.id for case in record.parts[pn].load_case or []]
         found = [reports.get((pn, case)) for case in cases]
         whole = all(each is not None and each.status.value in _STORED_STATUSES for each in found)
         if not whole or solver_key(built.solver_runtime, again) != document.solver:
             continue
-        mismatch = launch_mismatch(pn, SOLVER, built.solver_runtime, _launch_record(built, SOLVER))
-        if mismatch is not None:  # its solves ran in another environment than its key names
-            built.findings.append(mismatch)
-            for each in ("key", "key_document"):
-                built.parts[pn].pop(each, None)
-            continue
+        _bind(built.parts[pn], document)
         failed = stored(built.reuse.cache, document, files, made_by, [each for each in found if each])
         if failed is not None:
             built.findings.append(failed)
@@ -1161,12 +1162,19 @@ def _dumped(document: PartKeyDocument) -> dict[str, Any]:
     return document.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
+def _bind(row: dict[str, Any], document: PartKeyDocument) -> None:
+    """Name ``document``'s key, and the document, in the receipt row ``row``."""
+    row["key"] = part_key(document)
+    row["key_document"] = _dumped(document)
+
+
 def _record_built(pn: str, outcome: StageOutcome, staged: _Staged | None, built: _Rows) -> None:
     """The receipt row of ``pn``, built by its kernel, and its store in the part cache when it has a key and its
     staged inputs still give that key: one changed while the kernel built it is stored under none and fails with
     ``build.source_changed``, since its kernel may have built other source than the version's. A part built with
     no key because its key doesn't hold the pinned inputs is checked again the same way, so a model edited while
-    its kernel built it is never the version's build; it is stored under no key and its row names none."""
+    its kernel built it is never the version's build; it is stored under no key and its row names none. A part
+    with load cases is bound to its key only once its solves are judged (:func:`_store_solved`)."""
     files = outcome.files.get(pn, {})
     record = files.get(RECORD_ROLE)
     row: dict[str, Any] = {"pn": pn, "source": "built"}
@@ -1180,19 +1188,28 @@ def _record_built(pn: str, outcome: StageOutcome, staged: _Staged | None, built:
             built.findings.append(changed)
             built.fail(pn, SOURCE_CHANGED, f"{changed.message}, and it isn't the version's build")
             return
-        if not staged.keyed or _launched_elsewhere(pn, staged, built):
-            built.parts[pn] = row
-            return
-        row["key"] = part_key(keyed)
-        row["key_document"] = _dumped(keyed)
-        made_by = (str(built.job.version_commit), built.job.job_id)
-        if keyed.solver is not None or keyed.processes:  # its entry holds its solves or its plugin's files
-            built.pending[pn] = (keyed, files)
-        else:
-            failed = stored(built.reuse.cache, keyed, files, made_by)
-            if failed is not None:
-                built.findings.append(failed)
+        if staged.keyed and not _launched_elsewhere(pn, staged, built):
+            _keep_keyed(pn, (keyed, files), row, built)
     built.parts[pn] = row
+
+
+def _keep_keyed(
+    pn: str, keyed: tuple[PartKeyDocument, Mapping[str, VerifiedArtifact]], row: dict[str, Any], built: _Rows
+) -> None:
+    """Store the keyed part ``pn``'s files under its key, binding its receipt row ``row`` to it, or keep them to
+    store once its plugin's run or its solves are done; a part with load cases is bound once its solves are judged
+    (:func:`_store_solved`), never before."""
+    document, files = keyed
+    if document.solver is None:
+        _bind(row, document)
+    if document.solver is not None or document.processes:  # its entry holds its solves or its plugin's files
+        built.pending[pn] = keyed
+        return
+    assert built.reuse is not None  # a part is keyed only with a part cache
+    made_by = (str(built.job.version_commit), built.job.job_id)
+    failed = stored(built.reuse.cache, document, files, made_by)
+    if failed is not None:
+        built.findings.append(failed)
 
 
 def _launched_elsewhere(pn: str, staged: _Staged, built: _Rows) -> bool:
