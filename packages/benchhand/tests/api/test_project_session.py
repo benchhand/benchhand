@@ -204,26 +204,20 @@ def test_the_project_option_binds_at_start_as_option(tmp_path: Path, clients: li
     assert _opened(client) == (str(lamp), "option")
 
 
-def _wait_for_requests(client: RootsClient, count: int) -> None:
-    """Wait until the server has made ``count`` requests of the client."""
-    deadline = time.monotonic() + WAIT_S
-    while len(client.server_requests) < count:
-        assert time.monotonic() < deadline, client.server_requests
-        time.sleep(0.01)
-
-
 def test_the_server_asks_only_for_roots_and_only_between_calls(
-    tmp_path: Path, clients: list[RootsClient]
+    tmp_path: Path, clients: list[RootsClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """FR-009: over a session, the only request the server makes is ``roots/list``, once after ``initialized`` and
-    once after a roots change, and none while a call is in flight; it sends no elicitation or sampling."""
+    once after a roots change, and none while a call is in flight; it sends no elicitation or sampling. Each call
+    waits until the server took the answer before it, as the request alone may still have its answer on the way."""
     lamp = _lamp(tmp_path, "lamp")
     other = _empty(tmp_path, "other")
+    answered = _answered(monkeypatch)
     client = _start(clients, tmp_path, other, Script(ROOTS, answers=[[], [lamp.as_uri()]]))
-    _wait_for_requests(client, 1)
+    assert answered.get(timeout=WAIT_S) == []
     client.call("flow.guide", {})
     client.send({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"})
-    _wait_for_requests(client, 2)
+    assert answered.get(timeout=WAIT_S) == [lamp.as_uri()]
     opened = client.call("project.open", {"init": True})
     client.call("flow.guide", {})
     assert client.end_input() == 0

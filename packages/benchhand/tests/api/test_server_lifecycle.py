@@ -95,6 +95,12 @@ def _subreaper(on: bool) -> None:
         raise OSError(ctypes.get_errno(), "prctl(PR_SET_CHILD_SUBREAPER)")
 
 
+def _stat(pid: int | str) -> str:
+    """``/proc/<pid>/stat``. Its command name is any bytes another process on the host set, so it decodes leniently;
+    the fields read here follow the name's last ``)``. Raises OSError once the process is gone."""
+    return Path(f"/proc/{pid}/stat").read_bytes().decode(errors="replace")
+
+
 def _table() -> dict[int, tuple[int, str, str]]:
     """Every process by pid: its parent, its state and its command line."""
     found: dict[int, tuple[int, str, str]] = {}
@@ -102,7 +108,7 @@ def _table() -> dict[int, tuple[int, str, str]]:
         if not entry.isdigit():
             continue
         try:
-            stat = Path(f"/proc/{entry}/stat").read_text()
+            stat = _stat(entry)
             command = (
                 Path(f"/proc/{entry}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
             )
@@ -140,7 +146,7 @@ def _remaining(baseline: set[int]) -> list[Live]:
 def _running(pid: int) -> bool:
     """Whether ``pid`` runs: it exists and isn't a zombie."""
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
+        stat = _stat(pid)
     except OSError:
         return False
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
