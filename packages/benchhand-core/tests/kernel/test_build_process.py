@@ -58,7 +58,7 @@ from benchhand_core.providers.host import PinnedDistribution, Preflight
 from project.save_support import H2D_TOML, World, saved, world
 
 from kernel.test_build_job import MADE
-from kernel.test_build_reuse import BUILD123D, KEYS, MANUFACTURED, Accessor, Kernel
+from kernel.test_build_reuse import BUILD123D, KEYS, MANUFACTURED, Accessor, Kernel, _resolved
 
 PROVIDER = "kernel-cadquery"
 """The provider of the kernel the lamp's parts build on, which measures them."""
@@ -133,7 +133,9 @@ class ProcessFake(Kernel):
     ``parts`` reply returns, ``at_assemble`` as an ``assemble`` stage is sent and ``at_export`` once, as the first
     export reply returns its verified artifact; ``contradict`` may change an export reply's output. A part exported
     in both formats is read back as ``readback`` gives its row by part number, else as a pass. With ``oriented``,
-    each export's bytes name the rotation it was asked in (:func:`_label`)."""
+    each export's bytes name the rotation it was asked in (:func:`_label`). ``launch`` is the environment key the
+    host reports it launched the print exporter in, :data:`BUILD123D`'s by default as the preflight gives it, or
+    None for none; an export in another than that one names it in its bytes, so its files differ."""
 
     unknown: frozenset[str] = frozenset()
     open: frozenset[str] = frozenset()
@@ -147,6 +149,10 @@ class ProcessFake(Kernel):
     readback: Mapping[str, dict[str, Any]] = field(default_factory=dict)
     requests: list[tuple[str, Path, dict[str, Any], str]] = field(default_factory=list)
     oriented: bool = False
+    launch: str | None = BUILD123D
+
+    def launched(self, name: str) -> str | None:
+        return self.launch if name == PRINTER else KEYS.get(name)
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         reply = super().build_parts(kernel, out_dir, stage)
@@ -173,6 +179,8 @@ class ProcessFake(Kernel):
         for each in asked["outputs"]:
             fmt, pn, path = each["format"], each["pn"], Path(each["path"])
             data = mesh_bytes(fmt, _label(fmt, pn, rotations[pn]) if self.oriented else f"{fmt} of {pn}")
+            if self.launch != BUILD123D:
+                data = mesh_bytes(fmt, f"{fmt} of {pn}, in {self.launch}")
             path.write_bytes(data)
             sha256 = hashlib.sha256(data).hexdigest()
             name_in = path.relative_to(out_dir).as_posix()
@@ -1000,7 +1008,9 @@ def test_the_print_exporter_s_environment_decides_whether_a_second_build_reuses_
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp")).version
     _built(project, version, ProcessFake(), keys=Accessor())
-    kernel = ProcessFake()
+    kernel = ProcessFake(
+        launch=printer_key
+    )  # the host launches the exporter in the environment its preflight gives
 
     done = _built(project, version, kernel, keys=Accessor(keys={**KEYS, PRINTER: printer_key}))
 
@@ -1074,6 +1084,112 @@ def test_a_build_whose_print_exporter_has_no_key_stores_and_reuses_no_part_with_
     assert _print_producers(done) == dict.fromkeys(PRINTS, PRINTER)
     stored = {_json(path)["key_document"]["pn"] for path in _cache(project).glob("*/entry.json")}
     assert stored == set(every)
+
+
+def _keyed_rows(done: BuildDone) -> dict[str, tuple[str, str | None]]:
+    """Each made FDM part's receipt row: its source and its key, None when it names none."""
+    rows = {row["pn"]: row for row in _json(done.job.folder / "receipt.json")["parts"]}
+    return {pn: (rows[pn]["source"], rows[pn].get("key")) for pn in MADE}
+
+
+@pytest.mark.parametrize(
+    "launch",
+    [pytest.param(OTHER_PRINTER_KEY, id="another environment"), pytest.param(None, id="no launch key")],
+)
+def test_print_files_exported_in_another_environment_than_the_preflight_s_are_never_stored_under_its_key(
+    tmp_path: Path, launch: str | None
+) -> None:
+    """PR-justified: design-v8.7 §9 Part cache, PR #1308 review round 4 (P0): an entry holds print files under the
+    key of the environment that exported them; one stored under a preflight's key from another launch is credited
+    to an environment that never made it, so a PR must catch it before merge.
+
+    The preflight gives build123d's fully pinned key A, but the host launches the first build's exports in B, or
+    reports no environment: their files differ from A's. That build keys no FDM part with print files, reports
+    ``kernel.reuse_unkeyed`` for the exporter and stores none of them. A second build, launched in A, exports
+    each part afresh, with A's bytes, and stores them under A, so a third, unchanged, reuses A's files."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+
+    first = _built(project, version, ProcessFake(launch=launch), keys=Accessor())
+
+    assert _keyed_rows(first) == dict.fromkeys(MADE, ("built", None))
+    assert PRINTER in [each.subject for each in first.findings if each.code == "kernel.reuse_unkeyed"]
+    assert {_json(path)["key_document"]["pn"] for path in _cache(project).glob("*/entry.json")}.isdisjoint(
+        MADE
+    )
+    assert _credit(project, first) is None
+    kernel = ProcessFake()
+    second = _built(project, version, kernel, keys=Accessor())
+    exported = sorted(
+        asked["parts"][0]["pn"] for *_, asked, hook in kernel.requests if hook == "kernel/export"
+    )
+    assert exported == sorted(MADE)
+    assert {pn: source for pn, (source, _) in _keyed_rows(second).items()} == dict.fromkeys(MADE, "built")
+    for role in PRINTS:
+        pn, fmt = role.removeprefix("print/").rsplit(".", 1)
+        assert (second.job.folder / role).read_bytes() == mesh_bytes(fmt, f"{fmt} of {pn}")
+    kernel = ProcessFake()
+
+    third = _built(project, version, kernel, keys=Accessor())
+
+    assert _keyed_rows(third) == {pn: ("reused", key) for pn, (_, key) in _keyed_rows(second).items()}
+    assert [hook for *_, hook in kernel.requests if hook == "kernel/export"] == []
+    for role in PRINTS:
+        assert (third.job.folder / role).read_bytes() == (second.job.folder / role).read_bytes()
+    assert _credit(project, third) is None
+
+
+def test_a_model_edited_while_a_part_with_no_exporter_key_builds_is_never_credited(tmp_path: Path) -> None:
+    """PR-justified: design-v8.7 §9 Part cache, PR #1308 review round 4 (P0): a part with no print-exporter key
+    still has its staged source checked again after its build; without it an edit made while the kernel built is
+    credited to the saved version, so a PR must catch it before merge.
+
+    With CadQuery keyed and build123d not, LMP-0004's staged model.py is edited just before the kernel reads it:
+    LMP-0004 fails with ``build.source_changed``, the build has no receipt, and it is never credited."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    keys = Accessor(keys={PROVIDER: KEYS[PROVIDER]})
+
+    racy = _run(project, version, ProcessFake(before=_edit_model), keys=keys)
+
+    assert isinstance(racy, BuildDone), racy
+    assert [each.subject for each in racy.findings if each.code == "cache.source_changed"] == ["LMP-0004"]
+    rows = {row["pn"]: row for row in racy.rows}
+    assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
+        "failed",
+        "build.source_changed",
+    )
+    assert not (racy.job.folder / "receipt.json").exists()
+    assert _credit(project, racy) is not None
+
+
+def test_a_header_the_kernel_s_environment_doesnt_satisfy_refuses_a_part_with_no_exporter_key(
+    tmp_path: Path,
+) -> None:
+    """PR-justified: design-v8.7 §9 Part cache (FR-072), PR #1308 review round 4 (P0): a header the environment
+    doesn't satisfy is built under pins it never asked for, so a PR must catch a path that skips the check.
+
+    A part with no print-exporter key is still refused by its inline header when
+    the known CadQuery environment doesn't satisfy it: LMP-0004 fails with ``kernel.header_incompatible`` and
+    is never sent to its kernel."""
+    project = world(tmp_path, lamp=True)
+    model = project.folder / "parts/LMP-0004/model.py"
+    header = '# /// script\n# requires-python = ">=3.12,<3.13"\n# dependencies = ["cadquery==2.4.0"]\n# ///\n'
+    model.write_text(header + model.read_text())
+    version = saved(project.save("the lamp")).version
+    kernel = ProcessFake()
+
+    done = _run(
+        project, version, kernel, keys=Accessor(keys={PROVIDER: KEYS[PROVIDER]}, resolved=_resolved("2.8.0"))
+    )
+
+    assert isinstance(done, BuildDone), done
+    assert "LMP-0004" not in [pn for *_, pns in kernel.asked for pn in pns]
+    rows = {row["pn"]: row for row in done.rows}
+    assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
+        "failed",
+        "kernel.header_incompatible",
+    )
 
 
 def _no_exporter(document: dict[str, Any]) -> None:

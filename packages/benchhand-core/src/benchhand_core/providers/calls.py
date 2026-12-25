@@ -56,6 +56,7 @@ from benchhand_core.providers.diagnostics import (
     provider_failure,
 )
 from benchhand_core.providers.environments.freecad import FreeCADInterpreter, is_listed
+from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE
 from benchhand_core.providers.process import Cancellation, ProviderProcess
 
 if TYPE_CHECKING:
@@ -378,6 +379,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
             mcp_log=mcp_log,
             deadlines=deadlines,
             selection=selection,
+            environment_key=(host_variables or {}).get(ENV_KEY_VARIABLE),
         )
         connection.start()
     except BaseException as error:

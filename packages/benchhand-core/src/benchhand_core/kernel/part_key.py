@@ -94,6 +94,7 @@ __all__ = [
     "SHEET_PROCESS",
     "KeyInputs",
     "ModelUnselected",
+    "ProviderUnkeyed",
     "consumed_part",
     "key_document",
     "material_entry",
@@ -168,6 +169,15 @@ class ModelUnselected:
     sent: str
 
 
+@dataclass(frozen=True)
+class ProviderUnkeyed:
+    """The part has no key because a provider that serves it besides its kernel, its solver, its sheet provider or
+    its print exporter, has none. ``document`` is its key document without that provider's key: it keys nothing,
+    is never looked up or stored, and names the staged source the part's build is checked against again."""
+
+    document: PartKeyDocument
+
+
 def key_document(
     source: Path, request: KernelPartRequest, given: KeyInputs, *, digests: dict[Path, str] | None = None
 ) -> PartKeyDocument | None:
@@ -179,10 +189,10 @@ def key_document(
 
 def selected_key_document(
     source: Path, request: KernelPartRequest, given: KeyInputs, *, digests: dict[Path, str] | None = None
-) -> PartKeyDocument | ModelUnselected | None:
+) -> PartKeyDocument | ModelUnselected | ProviderUnkeyed | None:
     """The key document of the part ``request`` builds, read from the job's staged ``source``; :class:`ModelUnselected`
-    when the staged ``part.toml`` it reads selects another model than the request's, and None when the part has no
-    key otherwise. ``digests``, when given, keeps the sha256 of each staged file hashed, by its path, so one pass
+    when the staged ``part.toml`` it reads selects another model than the request's, :class:`ProviderUnkeyed` when a
+    provider that serves it besides its kernel has no key, and None when the part has no key otherwise. ``digests``, when given, keeps the sha256 of each staged file hashed, by its path, so one pass
     over several parts of one source hashes a shared ``lib/`` file once. ``ValueError`` when ``given.plugin`` isn't
     the part's process, or when the roles ``given.planned`` gives the part's plugin aren't the ones that plugin
     plans for the part: the caller's bug."""
@@ -199,9 +209,7 @@ def selected_key_document(
     if plugin is not None and plugin.id != part.process:
         raise ValueError(f"{request.pn} is made by {part.process}, not by the plugin {plugin.id}")
     planned = _planned_roles(request.pn, part, plugin, given.planned)
-    served = _served(part, given, planned)
-    if served is None:
-        return None
+    served, complete = _served(part, given, planned)
     try:
         value: dict[str, Any] = {
             "schema": KEY_SCHEMA,
@@ -222,7 +230,7 @@ def selected_key_document(
         part_key(document)
     except (_NoKey, ValidationError, OSError, ValueError):
         return None
-    return document
+    return document if complete else ProviderUnkeyed(document)
 
 
 def part_key(document: PartKeyDocument) -> str:
@@ -271,20 +279,25 @@ def _present(name: str, value: object) -> dict[str, object]:
     return {} if value is None else {name: value}
 
 
-def _served(part: PartFile, given: KeyInputs, planned: tuple[str, ...]) -> dict[str, object] | None:
+def _served(part: PartFile, given: KeyInputs, planned: tuple[str, ...]) -> tuple[dict[str, object], bool]:
     """The environment keys of the providers besides the kernel that serve ``part``: the solver's for a part with
     load cases, the sheet provider's for a sheet part and, for an FDM part with the print roles ``planned``, its print
-    exporter's name and key. None when one of them serves it but has no key: the part has no key (fail closed)."""
+    exporter's name and key; and whether each that serves it has a key. One that has none is left out, and the part
+    has no key (fail closed), though its document still names its staged source."""
     solver = given.solver if part.load_case else None
     sheet = given.sheet if part.process == SHEET_PROCESS else None
     exported = part.process == PRINT_PROCESS and bool(planned)
     exporter = given.exporter if exported else None
-    if (part.load_case and solver is None) or (part.process == SHEET_PROCESS and sheet is None):
-        return None
-    if exported and (exporter is None or not eligible(exporter) or exporter.key is None):
-        return None
+    if exporter is not None and (not eligible(exporter) or exporter.key is None):
+        exporter = None
+    complete = not (
+        (part.load_case and solver is None)
+        or (part.process == SHEET_PROCESS and sheet is None)
+        or (exported and exporter is None)
+    )
     printed = None if exporter is None else {"provider": exporter.provider, "key": exporter.key}
-    return {**_present("solver", solver), **_present("sheet", sheet), **_present("exporter", printed)}
+    served = {**_present("solver", solver), **_present("sheet", sheet), **_present("exporter", printed)}
+    return served, complete
 
 
 def _request(request: KernelPartRequest) -> dict[str, Any]:

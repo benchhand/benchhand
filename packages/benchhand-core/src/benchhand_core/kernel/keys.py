@@ -135,6 +135,19 @@ def reuse_unkeyed(runtime: Runtime) -> Finding | None:
     )
 
 
+def export_unkeyed(provider: str, pns: Sequence[str]) -> Finding:
+    """The finding a build reports once for the print exporter ``provider`` when it exported the print files of
+    ``pns`` in another environment than the key their key documents hold, or in one the host reported no key of:
+    those parts are neither stored nor keyed."""
+    return Finding(
+        code=REUSE_UNKEYED,
+        severity=Severity.info,
+        subject=provider,
+        message=f"{provider}: the host launched it for the print files of {', '.join(pns)} in another environment "
+        "than the one their key holds, or reported none, so those parts aren't stored or keyed",
+    )
+
+
 def _is_metadata(relative: Path) -> bool:
     parts = relative.parts
     return relative.as_posix() == PART_RECORD or any(

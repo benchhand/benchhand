@@ -38,7 +38,7 @@ from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.jobs import JobService
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS
-from benchhand_core.kernel import assemble_stage, build_documents, build_job
+from benchhand_core.kernel import assemble_stage, build_documents, build_job, build_stage
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Surface
 from benchhand_core.project.open import Opened, open_project
@@ -55,7 +55,7 @@ from benchhand_core.report import ReportRefusedError
 from benchhand_core.tools import model_build, thread_work
 from git_support import git
 from kernel.test_build_job import FakeKernel
-from kernel.test_build_reuse import LAMP_PARTS, Accessor
+from kernel.test_build_reuse import KEYS, LAMP_PARTS, Accessor
 from kernel.test_build_reuse import Kernel as RecordingKernel
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 from project.save_support import World, saved, world
@@ -1182,9 +1182,12 @@ def test_a_build_that_reuses_cached_parts_publishes_its_viewer_and_report_and_jo
     the evidence reader applies both rule sets to one receipt. Over 1 s: a provider process.
 
     The job runs the real build_version with an in-process kernel that writes real build records, under spec
-    010's faked keys, since the workspace's kernel provider has no wheel sha256 to key a runtime by."""
+    010's faked keys, since the workspace's kernel provider has no wheel sha256 to key a runtime by, and with the
+    host's launch of each provider faked to the environment those keys name, which the print files are stored
+    under only when it is the one they were exported in."""
     real = model_build.build_version
     kernel = RecordingKernel()
+    monkeypatch.setattr(build_stage.HostPartsKernel, "launched", lambda _self, name: KEYS.get(name))
     monkeypatch.setattr(
         model_build,
         "build_version",

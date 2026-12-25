@@ -124,12 +124,14 @@ PRINT_KERNEL = KernelName.build123d
 
 @dataclass(frozen=True)
 class _Pair:
-    """A part's exported print pair: the ``rotation`` it was exported in, the ``provider`` that exported it and, by
-    format, the kept bytes of each file or the finding that says why it isn't kept."""
+    """A part's exported print pair: the ``rotation`` it was exported in, the ``provider`` that exported it, by
+    format, the kept bytes of each file or the finding that says why it isn't kept, and the digest of the environment
+    key the host ``launched`` that provider's process in for the export, None when it reports none."""
 
     rotation: dict[str, Any] | None
     provider: str
     files: Mapping[str, bytes | Finding]
+    launched: str | None = None
 
 
 class ProcessKernel(Protocol):
@@ -140,6 +142,11 @@ class ProcessKernel(Protocol):
     ) -> HookOutcome | ProviderFailure:
         """One ``hook`` request of the input ``stage``, as JSON, on the provider ``name``, writing below
         ``out_dir``."""
+        ...
+
+    def launched(self, name: str) -> str | None:
+        """The digest of the environment key the host launched the process of ``name`` in that ran its latest
+        request, or None when the host doesn't report one: the key of what ran it, not of a preflight."""
         ...
 
 
@@ -176,6 +183,9 @@ class ProcessRun:
     """The sha256 and size of the bytes this run published at each print role: the only bytes there that count."""
     data: Mapping[str, bytes] = field(default_factory=dict)
     """The bytes this run published at each print role, which the part's part-cache entry stores."""
+    launched: Mapping[str, str | None] = field(default_factory=dict)
+    """The digest of the environment key each part's print pair was exported in, by part number, None when the host
+    reported none: a part's entry stores its print files only under that key."""
 
 
 def resolved_materials(
@@ -254,7 +264,8 @@ def run_stage(
         for role, (sha256, _) in run.published.items()
         if role in kept and hashlib.sha256(kept[role]).hexdigest() == sha256
     }
-    return ProcessRun(results, run.unplanned, producers, findings, dict(run.published), data)
+    launched = {pn: pair.launched for pn, pair in stage.pairs.items()}
+    return ProcessRun(results, run.unplanned, producers, findings, dict(run.published), data, launched)
 
 
 def _once(findings: Sequence[Finding]) -> tuple[Finding, ...]:
@@ -405,7 +416,7 @@ class _Stage:
             return None
         outcome = self.kernel.request(name, folder, asked, _EXPORT_HOOK)
         files, readback = _exported(name, folder, asked, outcome)
-        self.pairs[pn] = _Pair(rotation, name, files)
+        self.pairs[pn] = _Pair(rotation, name, files, self.kernel.launched(name))
         kept = {fmt: data for fmt, data in files.items() if isinstance(data, bytes)}
         if len(kept) != len(PRINT_FORMATS) and readback is not None:
             readback = _failure_only(pn, readback)

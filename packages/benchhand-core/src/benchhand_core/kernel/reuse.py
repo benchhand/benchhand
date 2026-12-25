@@ -49,10 +49,12 @@ of another.
 The key of an FDM part with print roles also holds the provider that exports its print files, whatever kernel built
 the part (``kernel-build123d``, :data:`~benchhand_core.kernel.process_stage.PRINT_KERNEL`), and its environment key
 (:func:`print_exporter`): the runtime the accessor gives that provider, from the same answer as its kernel runtime
-when the build also builds on it, and the one the export is launched in. An answer that still holds a placeholder
-pin, which the host replaces before it builds the environment it launches, gives no key. A build whose exporter
-has no key reports ``kernel.reuse_unkeyed`` once with its name, and no FDM part with print roles is keyed, reused or
-stored.
+when the build also builds on it. An answer that still holds a placeholder pin, which the host replaces before it
+builds the environment it launches, gives no key. A build whose exporter has no key reports ``kernel.reuse_unkeyed``
+once with its name, and no FDM part with print roles is keyed, reused or stored; its staged source and inline header
+are still checked (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`). A part's print files are stored under
+its key only once the host reports it launched their export in the environment that key names
+(``ProviderUse.environment_key``); else the part is neither stored nor keyed in the receipt.
 
 **Binding.** :func:`bound_key` recomputes a receipt row's key document from the version's staged source and the
 row's key document, with the environment keys the row holds and the process plugin it names, which must be one the
@@ -105,6 +107,7 @@ from benchhand_core.kernel.part_key import (
     MANUFACTURE_ROLE,
     KeyInputs,
     ModelUnselected,
+    ProviderUnkeyed,
     consumed_part,
     key_document,
     material_entry,
@@ -199,8 +202,12 @@ class PartReuse:
     """The runtime of the provider that exports the build's FDM parts' print files (:func:`print_exporter`), or None
     when the build serves none: an FDM part with print roles then has no key."""
 
-    def document(self, source: Path, request: KernelPartRequest) -> PartKeyDocument | Finding | None:
-        """The key document of the part ``request`` builds; ``kernel.reuse_unkeyed`` when its staged ``part.toml``
+    def document(
+        self, source: Path, request: KernelPartRequest
+    ) -> PartKeyDocument | ProviderUnkeyed | Finding | None:
+        """The key document of the part ``request`` builds; :class:`ProviderUnkeyed` when a provider that serves it
+        besides its kernel has no key, so it keys nothing but still names its staged source;
+        ``kernel.reuse_unkeyed`` when its staged ``part.toml``
         selects another model than ``request`` sends, and None when it has no key otherwise, such as one whose
         staged ``part.toml`` names another process than the record the build pinned."""
         found = self.runtimes.get(request.kernel)
@@ -292,9 +299,10 @@ def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:
 
 def print_exporter(reuse: PartReuse, keys: EnvironmentKeys | None) -> tuple[Runtime, Finding | None]:
     """The runtime of the provider that exports every FDM part's print files, :data:`PRINT_KERNEL`'s, and the
-    ``kernel.reuse_unkeyed`` of it when it has no key and the build hasn't reported that already. Its key is the one
-    the accessor gives for the environment the export is launched in: the answer the build already holds for that
-    provider as a kernel, else one asked now. An answer with a placeholder pin gives no key: the host launches the
+    ``kernel.reuse_unkeyed`` of it when it has no key and the build hasn't reported that already. Its key is the
+    preflight's: the answer the build already holds for that provider as a kernel, else one asked now; the build
+    stores a part's print files under it only once the host reports the export ran in that environment. An answer
+    with a placeholder pin gives no key: the host launches the
     provider in another environment, with the pin replaced, than the one that answer resolved."""
     name = provider_of(PRINT_KERNEL)
     answer = reuse.environments.get(PRINT_KERNEL)
@@ -519,6 +527,8 @@ def source_changed(
     function, in the same order, no longer give that key: the kernel may have built from other bytes than the key
     names, so nothing is stored under it. None when they still give it."""
     again = reuse.document(source, request)
+    if isinstance(again, ProviderUnkeyed):
+        again = again.document
     if isinstance(again, PartKeyDocument) and part_key(again) == part_key(document):
         return None
     message = (

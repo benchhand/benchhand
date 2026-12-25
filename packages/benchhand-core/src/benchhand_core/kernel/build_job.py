@@ -239,12 +239,13 @@ from benchhand_core.kernel.fea_stage import (
     solver_key,
     tools_changed_results,
 )
-from benchhand_core.kernel.keys import EnvironmentKeys, runtime_of
+from benchhand_core.kernel.keys import EnvironmentKeys, export_unkeyed, runtime_of
 from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
 from benchhand_core.kernel.part_cache import Hit, lookup
-from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, PRINT_PROCESS, part_key
+from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, PRINT_PROCESS, ProviderUnkeyed, part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
 from benchhand_core.kernel.process_stage import (
+    PRINT_KERNEL,
     Processes,
     ProcessRun,
     StageInputs,
@@ -586,6 +587,7 @@ def build_version(
         (record, DispatchPlan(expected_set(built.checks, record, flow), plan)),
         (planned, materials),
     )
+    _launched_exporter(built)
     _store_printed(built)
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
@@ -705,6 +707,25 @@ def _densities(record: Record, materials: Mapping[str, Any], pns: Sequence[str])
 def _cross(point: str) -> None:
     fault_point(point)
     pause(point)
+
+
+def _launched_exporter(built: _Rows) -> None:
+    """Unkey each part waiting to be stored whose key holds a print exporter its print pair wasn't exported in: the
+    host launched the exporter for it in another environment than the key names, a preflight's, or reported none.
+    Its entry would hold one environment's print files under another's key, so it is neither stored, on this path
+    or once its solves ran, nor named with a key in the receipt; the build reports ``kernel.reuse_unkeyed`` once."""
+    unkeyed: list[str] = []
+    for pn, (document, _) in sorted(built.pending.items()):
+        exporter = document.exporter
+        if exporter is None or built.process.launched.get(pn) == exporter.key:
+            continue
+        del built.pending[pn]
+        row = built.parts.get(pn, {})
+        row.pop("key", None)
+        row.pop("key_document", None)
+        unkeyed.append(pn)
+    if unkeyed:
+        built.findings.append(export_unkeyed(provider_of(PRINT_KERNEL), unkeyed))
 
 
 def _store_printed(built: _Rows) -> None:
@@ -943,31 +964,47 @@ def _reused(
 ) -> dict[str, _Staged]:
     """Reuse each part of ``stage`` whose key's part-cache entry verifies, its files published where its request
     names them, and give the request and key document of each other part with a key, which its build is stored
-    under. A keyed part whose inline header the provider's environment doesn't satisfy is refused, hit or miss; one
-    whose staged ``part.toml`` selects another model than its request sends is built with no key, as pinned. One
-    whose key doesn't hold the pinned inputs (:func:`_unpinned_key`) is built with no key, neither looked up nor
-    stored, but its key document is kept, so its staged source is still checked again once it is built."""
+    under. A part whose inline header the provider's environment doesn't satisfy is refused, hit or miss, keyed or
+    not; one whose staged ``part.toml`` selects another model than its request sends is built with no key, as
+    pinned. One whose key doesn't hold the pinned inputs (:func:`_unpinned_key`) is built with no key, neither looked
+    up nor stored, but its key document is kept, so its staged source is still checked again once it is built, as is
+    that of a part a provider besides its kernel serves with no key
+    (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`)."""
     documents: dict[str, _Staged] = {}
     if built.reuse is None:
         return documents
     for request in stage.parts:
-        document = built.reuse.document(built.job.source, request)
-        if isinstance(document, Finding):
-            built.findings.append(document)
-        if not isinstance(document, PartKeyDocument):
+        found = _staged_document(request, built)
+        if found is None:
             continue
-        unpinned = _unpinned_key(document, built)
-        if unpinned is not None:
-            built.findings.append(unpinned)
-            documents[request.pn] = _Staged(request, document, keyed=False)
-            continue
-        _cross(f"staged({request.pn})")
+        document, keyed = found
+        if keyed:
+            _cross(f"staged({request.pn})")
         refused = header_refusal(request, built.reuse.environments.get(name))
         if refused is not None:
             built.fail(request.pn, refused.code, refused.message)
-        elif not _reuse_one((name, out_dir), request, document, built):
-            documents[request.pn] = _Staged(request, document, keyed=True)
+        elif not keyed or not _reuse_one((name, out_dir), request, document, built):
+            documents[request.pn] = _Staged(request, document, keyed=keyed)
     return documents
+
+
+def _staged_document(request: KernelPartRequest, built: _Rows) -> tuple[PartKeyDocument, bool] | None:
+    """The key document of the part ``request`` builds, read from the staged source, and whether the part is keyed
+    by it; None when it has none. A part a provider besides its kernel serves with no key, or whose key doesn't hold
+    the pinned inputs, is not keyed, but its document names the staged source its build is checked against."""
+    assert built.reuse is not None  # the caller reads documents only with a reuse
+    document = built.reuse.document(built.job.source, request)
+    if isinstance(document, Finding):
+        built.findings.append(document)
+    keyed = isinstance(document, PartKeyDocument)
+    if isinstance(document, ProviderUnkeyed):
+        document = document.document
+    if not isinstance(document, PartKeyDocument):
+        return None
+    unpinned = _unpinned_key(document, built) if keyed else None
+    if unpinned is not None:
+        built.findings.append(unpinned)
+    return document, keyed and unpinned is None
 
 
 def _unpinned_key(document: PartKeyDocument, built: _Rows) -> Finding | None:
