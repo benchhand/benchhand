@@ -2562,6 +2562,40 @@ def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
     assert refused.value.message.startswith("a benchhand.toml changed since discovery read it")
 
 
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_project_id_written_after_discovery_is_adopted_and_the_settings_check_passes(
+    tmp_path: Path, site: Path
+) -> None:
+    """Bead bhn-9v7xw: ``project.open`` with ``init`` writes ``[project] id`` into the file discovery read; a load
+    made after it gives the same providers, so the host takes it and the next call isn't refused."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    project = tmp_path / "project" / "benchhand.toml"
+    project.write_text('[project]\nid = "p-1"\n\n' + project.read_text())
+    refused = host.check_inputs()
+
+    adopted = host.adopt_settings(load(tmp_path))
+
+    assert refused is not None and refused.code == "infra.provider.manifest_changed"
+    assert adopted is True
+    assert host.check_inputs() is None
+    assert (None, "benchhand.toml", sha_of(project)) in named(host.input_files())
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_changed_selection_is_not_adopted_and_stays_refused_until_a_restart(
+    tmp_path: Path, site: Path
+) -> None:
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    project = tmp_path / "project" / "benchhand.toml"
+    project.write_text('[project]\nid = "p-1"\n\n' + selecting("alpha"))
+
+    adopted = host.adopt_settings(load(tmp_path))
+
+    assert adopted is False
+    refused = host.check_inputs()
+    assert refused is not None and refused.code == "infra.provider.manifest_changed"
+
+
 # --- bhn-tiz66: the server keeps what discovery found; an edited or a new manifest takes effect after a restart ---
 
 

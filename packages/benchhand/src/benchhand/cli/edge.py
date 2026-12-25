@@ -331,6 +331,10 @@ class EdgeInputs:
     """For a server started with no project, the provider host of the project ``project.open`` binds, made once;
     None otherwise."""
     builds: QueuedBuilds = field(default_factory=NoQueuedBuilds)
+    settings_written: Callable[[Path], None] | None = None
+    """For a server whose start made a provider host, what ``project.open`` tells once it wrote the bound project's
+    ``benchhand.toml``: the settings are loaded again and the host takes them when its providers and deadlines are
+    unchanged (``ProviderHost.adopt_settings``, bead bhn-9v7xw). None otherwise."""
     client: ClientState = field(default_factory=NoClientState)
     """What the calling client's host reports, which ``project.open`` gives as ``read_only``: for ``benchhand mcp``
     the profile of the client that makes each call (spec 014, FR-029); never read-only for a command."""
@@ -811,6 +815,7 @@ def build_edge(
             _policy_folders(loaded, search, call, target) if call.context.call_id in authorized else ()
         ),
         **_runtime_inputs(runtime, providers, server=server),
+        settings_written=_settings_written(paths, project, providers) if server else None,
     )
     try:
         registry, chain = _chain(
@@ -887,6 +892,23 @@ def _runtime_inputs(
     if providers is None:
         found["provider_hosts"] = runtime.hosts
     return found
+
+
+def _settings_written(
+    paths: ConfigPaths, project: Path | None, providers: ProviderHost | None
+) -> Callable[[Path], None] | None:
+    """What a server's ``project.open`` tells once it wrote ``benchhand.toml`` in ``folder``: for the project bound at
+    start, whose provider host read the file before, the files ``paths`` names are loaded again and offered to the
+    host, which takes them only when its providers and deadlines are unchanged. A server with no start host has
+    nothing to tell: the host of a project bound later is made after the open."""
+    if providers is None or project is None:
+        return None
+
+    def written(folder: Path) -> None:
+        if folder == project:
+            providers.adopt_settings(load_config(paths, limit_paths=REGISTRY.key_paths()))
+
+    return written
 
 
 def _server_fields(server: bool, given: Path | None, host: Host) -> dict[str, Any]:

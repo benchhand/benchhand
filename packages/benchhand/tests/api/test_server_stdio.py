@@ -302,6 +302,41 @@ def test_a_server_started_in_lamp_fdm_is_bound_to_it_and_keeps_it(tmp_path: Path
     assert client.end_input() == 0
 
 
+BUILTIN_MANIFEST_CHECKS = {
+    "provider.manifest.dynamics_mujoco": "pass",
+    "provider.manifest.freecad": "pass",
+    "provider.manifest.sheet_flatmat": "pass",
+    "provider.manifest.solver_calculix": "pass",
+    "provider.manifest.topopt_scikit": "pass",
+}
+"""The doctor's manifest check of each built-in provider, on a server whose settings discovery read still hold."""
+
+
+def test_a_server_bound_to_lamp_fdm_keeps_its_providers_after_its_own_init_rewrites_benchhand_toml(
+    tmp_path: Path, lamp: Path
+) -> None:
+    """Bead bhn-9v7xw: ``--project`` binds the uninitialised copy at start, so the provider host reads its
+    ``benchhand.toml`` before ``project.open`` with ``init`` writes ``[project] id`` into it. The provider call on the
+    same server after that isn't refused as changed settings (``infra.provider.manifest_changed``)."""
+    client = Client(build_edge(lamp, host(tmp_path, tmp_path), server=True))
+
+    opened = client.call("project.open", {"init": True})
+    doctor = client.call("env.doctor", {})
+    assert client.end_input() == 0
+
+    assert (opened["status"], opened["payload"]["source"]) == ("ok", "option")
+    assert f'id = "{opened["payload"]["project_id"]}"' in (lamp / "benchhand.toml").read_text(
+        encoding="utf-8"
+    )
+    checks = [check for check in doctor["payload"]["checks"] if check["id"].startswith("provider.")]
+    manifests = {
+        check["id"]: check["status"] for check in checks if check["id"].startswith("provider.manifest.")
+    }
+    assert manifests == BUILTIN_MANIFEST_CHECKS
+    codes = {fact["value"] for check in checks for fact in check.get("facts", []) if fact["name"] == "code"}
+    assert "infra.provider.manifest_changed" not in codes
+
+
 def test_a_tool_of_the_old_layout_is_an_unknown_tool_and_leaves_a_v8_project_as_it_was(
     tmp_path: Path, lamp: Path
 ) -> None:

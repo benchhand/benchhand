@@ -26,6 +26,10 @@ An open that succeeds hands the versions it queued (``Opened.queued``, design-v8
 ``QueuedBuilds`` once the open returned, so after the project lock is released: the server starts a ``model.build``
 job of each. A run of one command dispatches nothing.
 
+An open that wrote ``benchhand.toml``, an ``init``'s ``[project] id`` or a new repository's ``[git] branch``, tells the
+run so (``settings_written``, with the folder), so a server's provider host that read the file before takes the
+edit it made and keeps its providers usable without a restart (bead bhn-9v7xw).
+
 ``read_only`` is the calling client's sandbox state, which the run's ``ClientState`` gives: for ``benchhand mcp``
 the profile of the client that made the call (spec 014, FR-029), and false for a run of one command. It is reported,
 never enforced: a write tool isn't refused for it."""
@@ -33,6 +37,7 @@ never enforced: a write tool isn't refused for it."""
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -136,12 +141,17 @@ def _folder(
 
 
 def project_open_body(
-    session: ProjectSession, builds: QueuedBuilds | None = None, client: ClientState | None = None
+    session: ProjectSession,
+    builds: QueuedBuilds | None = None,
+    client: ClientState | None = None,
+    settings_written: Callable[[Path], None] | None = None,
 ) -> ToolBody:
     """The body of ``project.open`` over the session's project binding ``session``, handing the versions an open
-    queued to ``builds`` and reporting the calling client's sandbox state from ``client``."""
+    queued to ``builds``, reporting the calling client's sandbox state from ``client`` and the folder of an open that
+    wrote ``benchhand.toml`` to ``settings_written``."""
     runner = builds if builds is not None else NoQueuedBuilds()
     caller = client if client is not None else NoClientState()
+    written = settings_written if settings_written is not None else _unwatched
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -158,11 +168,17 @@ def project_open_body(
         if isinstance(held, Envelope):
             return held
         opened, binding = held
+        if opened.initialised or opened.created_repo:
+            written(opened.folder)
         if opened.queued:
             runner.dispatch(call.context, opened.folder, opened.queued)
         return _payload(binding, opened, read_only=read_only)
 
     return body
+
+
+def _unwatched(_folder: Path) -> None:
+    """A run with nothing that read ``benchhand.toml`` before an open wrote it."""
 
 
 def _held_open(

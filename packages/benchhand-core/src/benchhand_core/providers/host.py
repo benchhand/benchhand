@@ -16,6 +16,9 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
 - ``check_inputs()`` is the lease's input check for a caller with no step interface, the doctor and setup: it reads each settings
   and manifest file again and refuses a change since discovery with ``infra.provider.manifest_changed``.
+- ``adopt_settings(loaded)`` takes a fresh load of the same settings files as the session's when the change gives the
+  same providers and deadlines, so the server's own edit of ``benchhand.toml``, ``project.open`` with ``init``, leaves
+  the providers usable without a restart (bead bhn-9v7xw). Any other change stays refused.
 - ``preflight(name)`` is the preflight accessor (FR-030): the environment key of a runnable provider and the
   distributions it resolves, from its manifest and lock, before the environment is built or the provider starts.
 - ``lease(name).call(method, params, reply_headroom=..., budget_cap=...)`` is the dispatch seam (FR-019): as the
@@ -189,6 +192,25 @@ def _pinned(distribution: ResolvedDistribution) -> PinnedDistribution:
     return PinnedDistribution(distribution.name, distribution.version, distribution.sha256)
 
 
+def _derived(loaded: LoadedConfig[BenchhandConfig]) -> tuple[DeadlinePolicy, float]:
+    """What the host takes from the loaded settings besides discovery's handoff: the deadline policy and the add-on
+    fetch timeout."""
+    limits = resolve_limits(loaded.layers)
+    policy = DeadlinePolicy.from_config(loaded.layers, limits, loaded.unusable)
+    return policy, float(limits.values[ADDON_FETCH_TIMEOUT_LIMIT].value)
+
+
+def _same_providers(held: LoadedConfig[BenchhandConfig], loaded: LoadedConfig[BenchhandConfig]) -> bool:
+    """Whether ``loaded`` read the files ``held`` read, at the same resolved paths, and gives discovery the same
+    handoff and provider settings."""
+    files = [(each.file, each.in_project, each.resolved) for each in held.reads]
+    return (
+        files == [(each.file, each.in_project, each.resolved) for each in loaded.reads]
+        and held.providers == loaded.providers
+        and held.config.providers == loaded.config.providers
+    )
+
+
 class ProviderHost:
     """The discovered providers of one server session, their processes and the environment warmer.
 
@@ -225,9 +247,7 @@ class ProviderHost:
         self._warm_inputs: OpenedInputs | None = None
         self._builtin_root = builtin_root
         self._roots = roots
-        limits = resolve_limits(loaded.layers)
-        self._policy = DeadlinePolicy.from_config(loaded.layers, limits, loaded.unusable)
-        self._addon_fetch_timeout_s = float(limits.values[ADDON_FETCH_TIMEOUT_LIMIT].value)
+        self._policy, self._addon_fetch_timeout_s = _derived(loaded)
         self._lock = threading.Lock()
         self._discovery: Discovery | None = None
         self._managed: dict[str, ManagedProvider] = {}
@@ -453,6 +473,20 @@ class ProviderHost:
         session, so after such a change its inspection no longer shows the settings, and a lease would refuse the
         call: a caller reports nothing from it and builds nothing for it. Starts nothing and reloads nothing."""
         return self._target_refusal() or check_unchanged(self._call_files(None))
+
+    def adopt_settings(self, loaded: LoadedConfig[BenchhandConfig]) -> bool:
+        """Take ``loaded``, a load of the session's settings files made after one of them changed, as the session's
+        settings, so ``check_inputs`` and a lease check the files against its digests: True when it read the same
+        files and gives what discovery and the deadlines read unchanged, the provider locations, selection and
+        settings, the deadline policy and the add-on fetch timeout, as an edit of ``[project] id`` does. Else, or once
+        the host is closed, False, and a changed file stays refused until a restart. Discovery isn't run again."""
+        with self._lock:
+            if self._closed or not _same_providers(self._loaded, loaded):
+                return False
+            if _derived(loaded) != (self._policy, self._addon_fetch_timeout_s):
+                return False
+            self._loaded = loaded
+            return True
 
     def preflight(self, name: str) -> Preflight:
         """The environment key and the pinned distributions of the runnable provider ``name``, from its manifest and

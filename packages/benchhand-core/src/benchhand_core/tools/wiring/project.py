@@ -22,11 +22,13 @@ from benchhand_core.tools.wiring.shared import built_factory
 
 def _project_open(inputs: RunInputs) -> ToolBody:
     """The ``project.open`` body over the run's session, the ``session`` of the edge's inputs, the runner of the
-    versions an open queues, its ``builds`` when it has one, and the calling client's state, its ``client`` when it
-    has one (spec 014, FR-027, FR-029; design-v8.7 §5 Open)."""
+    versions an open queues, its ``builds`` when it has one, the calling client's state, its ``client`` when it
+    has one, and what an open that wrote ``benchhand.toml`` tells, its ``settings_written`` when it has one (spec 014,
+    FR-027, FR-029; design-v8.7 §5 Open; bead bhn-9v7xw)."""
     builds = getattr(inputs, "builds", None)
     client = getattr(inputs, "client", None)
-    return built_factory(lambda: project_open_body(inputs.session, builds, client))(inputs)
+    written = getattr(inputs, "settings_written", None)
+    return built_factory(lambda: project_open_body(inputs.session, builds, client, written))(inputs)
 
 
 _project_questions = built_factory(project_questions_body)
