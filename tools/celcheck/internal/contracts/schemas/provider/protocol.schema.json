@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.14.0",
+  "x-version": "2.15.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -7705,8 +7705,17 @@
       "maxItems": 6,
       "minItems": 6
     },
+    "CadAppDocumentReference": {
+      "description": "What a joint's reference names, as the readback reads it: the Label of the reference's object, the App::Link of the first occurrence of the joint's instance path, then the Label of each object its subname names, in order: the Assembly of each subassembly that no occurrence places and the link of each later occurrence of the path. A reference to an occurrence of the top is its link's Label alone. At most 257 occurrences of a path, with the nesting ceiling of 256, and the 1,000 subassemblies between them",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CadAppObjectLabel"
+      },
+      "maxItems": 1257,
+      "minItems": 1
+    },
     "CadAppDocumentProperties": {
-      "description": "The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are\nthe object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an\nAssembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the\nsolid of a part with a material has `Material`.",
+      "description": "The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are\nthe object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an\nAssembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the\nsolid of a part with a material has `Material`. A joint of the `Joints` group has `JointType`, its references, its\nframes and its eight limit properties, and a grounded joint has `ObjectToGround`.",
       "type": "object",
       "properties": {
         "Visibility": {
@@ -7742,6 +7751,76 @@
         "Material": {
           "description": "A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own",
           "$ref": "#/$defs/CadAppDocumentMaterial"
+        },
+        "JointType": {
+          "description": "A joint's type, as FreeCAD 1.1's Assembly names it: the record's `revolute` is `Revolute`, `prismatic` is `Slider` and `fixed` is `Fixed` (design-v8.7 §22, M4.19). Only a joint of the `Joints` group has it, and so the joint's references, frames and limits below",
+          "enum": [
+            "Fixed",
+            "Revolute",
+            "Cylindrical",
+            "Slider",
+            "Ball",
+            "Distance",
+            "Parallel",
+            "Perpendicular",
+            "Angle",
+            "RackPinion",
+            "Screw",
+            "Gears",
+            "Belt"
+          ]
+        },
+        "Reference1": {
+          "description": "What the joint's first reference names: the joint's `parent` instance. Omitted when a subname of the reference names an element or an object the document lacks, or when its subnames differ",
+          "$ref": "#/$defs/CadAppDocumentReference"
+        },
+        "Reference2": {
+          "description": "What the joint's second reference names: the joint's `child` instance, omitted as `Reference1` is",
+          "$ref": "#/$defs/CadAppDocumentReference"
+        },
+        "Frame1": {
+          "description": "The joint's first coordinate system in world coordinates, as a 4×4 row-major matrix in mm: its `Placement1`, which FreeCAD holds in the frame of `Reference1`'s object, composed with that object's global placement, as FreeCAD's Assembly composes it. The joint turns about, or slides along, its +Z. Omitted when the reference names no object",
+          "$ref": "#/$defs/CadAppMatrix4"
+        },
+        "Frame2": {
+          "description": "The joint's second coordinate system in world coordinates, from `Placement2` and `Reference2`, as `Frame1` is",
+          "$ref": "#/$defs/CadAppMatrix4"
+        },
+        "EnableAngleMin": {
+          "description": "Whether the joint's lower angle limit is enabled",
+          "type": "boolean"
+        },
+        "EnableAngleMax": {
+          "description": "Whether the joint's upper angle limit is enabled",
+          "type": "boolean"
+        },
+        "EnableLengthMin": {
+          "description": "Whether the joint's lower length limit is enabled",
+          "type": "boolean"
+        },
+        "EnableLengthMax": {
+          "description": "Whether the joint's upper length limit is enabled",
+          "type": "boolean"
+        },
+        "AngleMin": {
+          "description": "The joint's lower angle limit, in degrees from the pose the document is built in",
+          "type": "number"
+        },
+        "AngleMax": {
+          "description": "The joint's upper angle limit, in degrees from the pose the document is built in",
+          "type": "number"
+        },
+        "LengthMin": {
+          "description": "The joint's lower length limit, in mm from the pose the document is built in",
+          "type": "number"
+        },
+        "LengthMax": {
+          "description": "The joint's upper length limit, in mm from the pose the document is built in",
+          "type": "number"
+        },
+        "ObjectToGround": {
+          "description": "A grounded joint's object: the Label of the App::Link it grounds",
+          "$ref": "#/$defs/CadAppObjectLabel"
         }
       },
       "required": [
@@ -7854,6 +7933,65 @@
               1
             ],
             "ShapeType": "Solid"
+          }
+        },
+        {
+          "label": "j-003 revolute",
+          "typeId": "App::FeaturePython",
+          "parent": "Joints",
+          "properties": {
+            "Visibility": true,
+            "JointType": "Revolute",
+            "Reference1": [
+              "upper-link"
+            ],
+            "Reference2": [
+              "head"
+            ],
+            "Frame1": [
+              1,
+              0,
+              0,
+              360,
+              0,
+              0,
+              1,
+              0,
+              0,
+              -1,
+              0,
+              40,
+              0,
+              0,
+              0,
+              1
+            ],
+            "Frame2": [
+              1,
+              0,
+              0,
+              360,
+              0,
+              0,
+              1,
+              0,
+              0,
+              -1,
+              0,
+              40,
+              0,
+              0,
+              0,
+              1
+            ],
+            "EnableAngleMin": true,
+            "EnableAngleMax": true,
+            "EnableLengthMin": false,
+            "EnableLengthMax": false,
+            "AngleMin": -45,
+            "AngleMax": 45,
+            "LengthMin": 0,
+            "LengthMax": 0
           }
         }
       ]

@@ -7,7 +7,8 @@
 The schema checks each field of ``CadAppDocumentExportInput``. That every reference names an entity of the input is
 a host rule, which this module doesn't take on trust: a scene it can't build as a document, such as an occurrence of
 a part that the scene doesn't list, a subassembly that holds itself, a scene whose expansion is past M3.3a's bounds
-(nesting, occurrence paths, scene nodes) or a rotation about no axis, is described, and the hook answers ``unknown`` with the description and starts no job. It imports nothing of FreeCAD, so the hook, in
+(nesting, occurrence paths, scene nodes), a rotation about no axis, or a joint whose axis has no length or whose
+instance path the scene doesn't hold (``document_joints``), is described, and the hook answers ``unknown`` with the description and starts no job. It imports nothing of FreeCAD, so the hook, in
 the provider's process, calls it.
 """
 
@@ -20,6 +21,8 @@ from typing import Any, Final
 
 from benchhand_contracts import kernel_tree_limits
 
+from benchhand_cad_app_freecad.hooks.document_joints import joints_problem
+
 MAX_NESTING: Final = 256
 """The ceiling of ``assembly.max_depth``: subassembly instances on one chain. The host's M3.3a expansion holds a
 project to the run's own, lower, limit; the hook holds any scene to the ceiling."""
@@ -31,7 +34,7 @@ _OPEN, _DONE = 1, 2
 
 def scene_problem(scene: dict[str, Any]) -> str | None:
     """Why ``scene`` can't be built as a document, or None: the first of the checks below that it fails."""
-    for check in (_duplicates, _dangling, _axes, _expansion):
+    for check in (_duplicates, _dangling, _axes, _expansion, joints_problem):
         if (problem := check(scene)) is not None:
             return problem
     return None

@@ -14,13 +14,18 @@ its ``Meta`` with the version's name and commit and the status DRAFT, and builds
   occurrence places sits in its parent's Assembly (M3.3a's placement rule, so the scene has the instances the kernel's
   has, and a link's target is never a second instance);
 - an App::Link labelled with its id for each occurrence, in the Assembly of its ``parent``, linked to its part's
-  App::Part or its subassembly's Assembly, at its ``at`` and ``rot``.
+  App::Part or its subassembly's Assembly, at its ``at`` and ``rot``;
+- the ``Joints`` group in the Assembly, with a joint for each joint of the scene and a grounded joint for each
+  occurrence that no joint moves (``document_joints``, M4.19). Each joint's frames are detached, so FreeCAD never
+  recomputes them from geometry: both put the joint at its ``origin`` with +Z along its ``axis`` in world
+  coordinates, each held in the frame of its reference's object, as FreeCAD's Assembly holds a joint's
+  ``Placement1`` and ``Placement2``.
 
 It saves it at the staged file the hook named, which the hook publishes as ``outDir/cad/<project>.FCStd``. A STEP
 that FreeCAD can't read, one that holds no solid, or an object whose Label FreeCAD would change because another
-object has it, makes the result ``unknown`` and nothing is saved. FreeCAD's solver never runs: each link is at its
-nominal pose. The groups, the joints and the construction frames are the document builder's later beads
-(M4.19, M4.20). The result's ``output`` names the saved file and the sha256 of the bytes saved there, read once
+object has it, makes the result ``unknown`` and nothing is saved. FreeCAD's solver never runs, as the job never
+recomputes the document: each link is at its nominal pose. The groups and the construction frames are the document
+builder's later bead (M4.20). The result's ``output`` names the saved file and the sha256 of the bytes saved there, read once
 after the save; the second job, ``document_readback_job.py``, reads back only a file of those bytes.
 """
 
@@ -52,6 +57,17 @@ from benchhand_cad_app_freecad.hooks.document import (
     staged_path,
     subassembly_label,
     unknown,
+)
+from benchhand_cad_app_freecad.hooks.document_joints import (
+    FREECAD_JOINT_TYPES,
+    JOINT_GROUP_TYPE,
+    JOINT_OBJECT_TYPE,
+    JOINTS_LABEL,
+    Paths,
+    grounded,
+    grounded_label,
+    joint_label,
+    limits,
 )
 from benchhand_cad_app_freecad.job_main import main
 
@@ -91,7 +107,11 @@ def build(document: Any, scene: dict[str, Any]) -> str | None:
         if problem is not None:
             return problem
         containers[part["pn"]] = container
-    return add_assemblies(document, scene, containers)
+    placed: dict[str | None, Any] = {}
+    links: dict[str, Any] = {}
+    if (problem := add_assemblies(document, scene, containers, (placed, links))) is not None:
+        return problem
+    return add_joints(placed[None], scene, (placed, links))
 
 
 def stamp(document: Any, version: dict[str, Any]) -> None:
@@ -149,12 +169,20 @@ def set_material(feature: Any, material: dict[str, Any]) -> None:
     )
 
 
-def add_assemblies(document: Any, scene: dict[str, Any], containers: dict[str, Any]) -> str | None:
-    """The Assembly, the subassemblies nested in it, and a link in the Assembly of each occurrence's ``parent``."""
+Made = tuple[dict[str | None, Any], dict[str, Any]]
+"""The Assemblies made, by subassembly id (``None`` for the root's), and the links, by occurrence id."""
+
+
+def add_assemblies(
+    document: Any, scene: dict[str, Any], containers: dict[str, Any], made: Made
+) -> str | None:
+    """The Assembly, the subassemblies nested in it, and a link in the Assembly of each occurrence's ``parent``,
+    each kept in ``made``."""
+    assemblies, links = made
     root = document.addObject(ASSEMBLY_TYPE, "Assembly")
+    assemblies[None] = root
     if (problem := label(root, ASSEMBLY_LABEL)) is not None:
         return problem
-    assemblies: dict[str | None, Any] = {None: root}
     for sub in scene["subassemblies"]:
         assemblies[sub["id"]] = document.addObject(ASSEMBLY_TYPE, "Assembly")
         if (problem := label(assemblies[sub["id"]], subassembly_label(sub["id"], sub["title"]))) is not None:
@@ -170,6 +198,7 @@ def add_assemblies(document: Any, scene: dict[str, Any], containers: dict[str, A
     targets = {**containers, **{key: found for key, found in assemblies.items() if key is not None}}
     for each in scene["occurrences"]:
         found = add_link(document, each, targets[each.get("pn") or each["sub"]])
+        links[each["id"]] = found
         if (problem := label(found, each["id"])) is not None:
             return problem
         assemblies[each.get("parent")].addObject(found)
@@ -188,6 +217,74 @@ def add_link(document: Any, occurrence: dict[str, Any], target: Any) -> Any:
         FreeCAD.Rotation(FreeCAD.Vector(*rotation["axis"]), rotation["deg"]),
     )
     return found
+
+
+def add_joints(root: Any, scene: dict[str, Any], made: Made) -> str | None:
+    """The ``Joints`` group in ``root``, a joint for each joint of ``scene`` and a grounded joint for each
+    occurrence that no joint names as its ``child``, or why one can't be added."""
+    import JointObject  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
+
+    group = root.newObject(JOINT_GROUP_TYPE, "Joints")
+    if (problem := label(group, JOINTS_LABEL)) is not None:
+        return problem
+    paths = Paths(scene)
+    for joint in scene["joints"]:
+        if (problem := add_joint(group, joint, paths, made)) is not None:
+            return problem
+    for ident in grounded(scene):
+        found = group.newObject(JOINT_OBJECT_TYPE, "GroundedJoint")
+        JointObject.GroundedJoint(found, made[1][ident])
+        if (problem := label(found, grounded_label(ident))) is not None:
+            return problem
+    return None
+
+
+def add_joint(group: Any, joint: dict[str, Any], paths: Paths, made: Made) -> str | None:
+    """One joint of the scene in ``group``: its type, its two references with detached frames at its origin and
+    axis, and its limits; or why it can't be added. Nothing here solves the Assembly."""
+    import FreeCAD  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
+    import JointObject  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
+
+    found = group.newObject(JOINT_OBJECT_TYPE, "Joint")
+    JointObject.Joint(found, JointObject.JointTypes.index(FREECAD_JOINT_TYPES[joint["type"]]))
+    if (problem := label(found, joint_label(joint))) is not None:
+        return problem
+    found.Detach1 = True
+    found.Detach2 = True
+    frame = FreeCAD.Placement(
+        FreeCAD.Vector(*joint["origin"]),
+        FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), FreeCAD.Vector(*joint["axis"])),
+    )
+    for number, end in ((1, "parent"), (2, "child")):
+        if (problem := set_reference(found, number, (joint, end), paths, made, frame)) is not None:
+            return problem
+    for name, value in limits(joint).items():
+        setattr(found, name, value)
+    return None
+
+
+def set_reference(  # noqa: PLR0913 - the joint, which end, the scene's paths, the objects and the frame
+    found: Any, number: int, end: tuple[dict[str, Any], str], paths: Paths, made: Made, frame: Any
+) -> str | None:
+    """Point ``found``'s reference ``number`` at the instance of its joint's ``end``, and put the frame of that
+    reference at ``frame`` in world coordinates, held in the frame of the reference's object."""
+    import UtilsAssembly  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
+
+    joint, which = end
+    steps = paths.steps(joint[which])
+    if steps is None:
+        return f"the joint {joint['id']} names {joint[which]}, which isn't an instance of the scene"
+    assemblies, links = made
+    objects = [links[step.ident] if step.kind == "occurrence" else assemblies[step.ident] for step in steps]
+    subname = "".join(f"{each.Name}." for each in objects[1:])
+    reference = [objects[0], [subname]]
+    setattr(found, f"Reference{number}", reference)
+    resolved = UtilsAssembly.getObject(reference)
+    if resolved is None or resolved.Name != objects[-1].Name:
+        return f"FreeCAD doesn't resolve the reference of the joint {joint['id']} to {joint[which]}"
+    placement = UtilsAssembly.getGlobalPlacement(reference).inverse() * frame
+    setattr(found, f"Placement{number}", placement)
+    return None
 
 
 if __name__ in {"__main__", "document_export_job"}:  # freecadcmd runs a script under its file's stem

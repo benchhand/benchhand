@@ -182,3 +182,40 @@ def test_a_scene_whose_unplaced_subassemblies_expand_past_the_node_bound_is_refu
 def test_the_hooks_bounds_are_the_cores() -> None:
     assert MAX_PATHS == MAX_OCCURRENCES
     assert MAX_NESTING == ENTRIES["assembly.max_depth"].ceiling
+
+
+def joint(**fields: Any) -> dict[str, Any]:
+    return {
+        "id": "j-001",
+        "type": "revolute",
+        "parent": "base",
+        "child": "arm/pin",
+        "axis": [0, 0, 1],
+        "origin": [0, 0, 0],
+        "nominal": 0,
+        "range": [-10, 10],
+    } | fields
+
+
+def test_a_joint_into_a_placed_subassembly_through_an_unplaced_one_is_buildable() -> None:
+    """``arm/pin``: ``pin`` sits in ``elbow_sub``, which no occurrence places, in ``arm_sub``, which ``arm`` places."""
+    assert scene_problem(scene(joints=[joint()])) is None
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ({"child": "pin"}, "the joint j-001 names pin, which isn't an instance of the scene"),
+        ({"child": "base/pin"}, "the joint j-001 names base/pin, which isn't an instance of the scene"),
+        ({"parent": "nowhere"}, "the joint j-001 names nowhere, which isn't an instance of the scene"),
+        ({"axis": [0, 0, 0]}, "the axis of the joint j-001 has no length"),
+    ],
+)
+def test_a_joint_the_scene_cant_place_is_described_before_any_job(change: dict[str, Any], says: str) -> None:
+    assert scene_problem(scene(joints=[joint(**change)])) == says
+
+
+def test_two_joints_of_one_id_would_share_a_label() -> None:
+    assert scene_problem(scene(joints=[joint(), joint()])) == (
+        "the scene names the joint j-001 twice, so its objects would share a Label"
+    )

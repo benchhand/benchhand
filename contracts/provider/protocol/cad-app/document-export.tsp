@@ -178,11 +178,17 @@ model CadAppMatrix4 is float64[];
 @maxItems(6)
 model CadAppBounds is float64[];
 
+/** What a joint's reference names, as the readback reads it: the Label of the reference's object, the App::Link of the first occurrence of the joint's instance path, then the Label of each object its subname names, in order: the Assembly of each subassembly that no occurrence places and the link of each later occurrence of the path. A reference to an occurrence of the top is its link's Label alone. At most 257 occurrences of a path, with the nesting ceiling of 256, and the 1,000 subassemblies between them */
+@minItems(1)
+@maxItems(1257)
+model CadAppDocumentReference is CadAppObjectLabel[];
+
 /**
  * The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are
  * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
  * Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the
- * solid of a part with a material has `Material`.
+ * solid of a part with a material has `Material`. A joint of the `Joints` group has `JointType`, its references, its
+ * frames and its eight limit properties, and a grounded joint has `ObjectToGround`.
  */
 model CadAppDocumentProperties {
   /** Whether the object is shown */
@@ -211,6 +217,61 @@ model CadAppDocumentProperties {
 
   /** A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own */
   Material?: CadAppDocumentMaterial;
+
+  /** A joint's type, as FreeCAD 1.1's Assembly names it: the record's `revolute` is `Revolute`, `prismatic` is `Slider` and `fixed` is `Fixed` (design-v8.7 §22, M4.19). Only a joint of the `Joints` group has it, and so the joint's references, frames and limits below */
+  JointType?:
+    | "Fixed"
+    | "Revolute"
+    | "Cylindrical"
+    | "Slider"
+    | "Ball"
+    | "Distance"
+    | "Parallel"
+    | "Perpendicular"
+    | "Angle"
+    | "RackPinion"
+    | "Screw"
+    | "Gears"
+    | "Belt";
+
+  /** What the joint's first reference names: the joint's `parent` instance. Omitted when a subname of the reference names an element or an object the document lacks, or when its subnames differ */
+  Reference1?: CadAppDocumentReference;
+
+  /** What the joint's second reference names: the joint's `child` instance, omitted as `Reference1` is */
+  Reference2?: CadAppDocumentReference;
+
+  /** The joint's first coordinate system in world coordinates, as a 4×4 row-major matrix in mm: its `Placement1`, which FreeCAD holds in the frame of `Reference1`'s object, composed with that object's global placement, as FreeCAD's Assembly composes it. The joint turns about, or slides along, its +Z. Omitted when the reference names no object */
+  Frame1?: CadAppMatrix4;
+
+  /** The joint's second coordinate system in world coordinates, from `Placement2` and `Reference2`, as `Frame1` is */
+  Frame2?: CadAppMatrix4;
+
+  /** Whether the joint's lower angle limit is enabled */
+  EnableAngleMin?: boolean;
+
+  /** Whether the joint's upper angle limit is enabled */
+  EnableAngleMax?: boolean;
+
+  /** Whether the joint's lower length limit is enabled */
+  EnableLengthMin?: boolean;
+
+  /** Whether the joint's upper length limit is enabled */
+  EnableLengthMax?: boolean;
+
+  /** The joint's lower angle limit, in degrees from the pose the document is built in */
+  AngleMin?: float64;
+
+  /** The joint's upper angle limit, in degrees from the pose the document is built in */
+  AngleMax?: float64;
+
+  /** The joint's lower length limit, in mm from the pose the document is built in */
+  LengthMin?: float64;
+
+  /** The joint's upper length limit, in mm from the pose the document is built in */
+  LengthMax?: float64;
+
+  /** A grounded joint's object: the Label of the App::Link it grounds */
+  ObjectToGround?: CadAppObjectLabel;
 }
 
 /**
@@ -336,6 +397,31 @@ model CadAppDocumentExportOutput {
       Visibility: true,
       Placement: #[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
       ShapeType: "Solid",
+    },
+  }
+);
+
+@@example(
+  CadAppDocumentObject,
+  #{
+    label: "j-003 revolute",
+    typeId: "App::FeaturePython",
+    parent: "Joints",
+    properties: #{
+      Visibility: true,
+      JointType: "Revolute",
+      Reference1: #["upper-link"],
+      Reference2: #["head"],
+      Frame1: #[1, 0, 0, 360, 0, 0, 1, 0, 0, -1, 0, 40, 0, 0, 0, 1],
+      Frame2: #[1, 0, 0, 360, 0, 0, 1, 0, 0, -1, 0, 40, 0, 0, 0, 1],
+      EnableAngleMin: true,
+      EnableAngleMax: true,
+      EnableLengthMin: false,
+      EnableLengthMax: false,
+      AngleMin: -45,
+      AngleMax: 45,
+      LengthMin: 0,
+      LengthMax: 0,
     },
   }
 );

@@ -1992,7 +1992,7 @@ The distance from a mount point to one side's placed occurrence: the exact dista
 
 In diagram 19.
 
-The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the solid of a part with a material has `Material`.
+The properties of a read-back object that the readback reports. `Visibility` is every object's. The others are the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the solid of a part with a material has `Material`. A joint of the `Joints` group has `JointType`, its references, its frames and its eight limit properties, and a grounded joint has `ObjectToGround`.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2002,6 +2002,20 @@ The properties of a read-back object that the readback reports. `Visibility` is 
 | `ShapeType` | `enum` | no | A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape |
 | `BoundBox` | `CadAppBounds` | no | A Part::Feature's bounding box, in mm and in the frame of its App::Part: the box of the geometry of the shape the feature holds, without the shape's triangulation and without its tolerance (FreeCAD's `optimalBoundingBox(False, False)`). A translation that is baked into the shape leaves its `Placement`, shape type and volume as they were, and moves this. Omitted when the feature holds no shape or a shape with no extent. A check of the geometry treats an omitted box as a mismatch |
 | `Material` | `CadAppDocumentMaterial` | no | A solid's material: the name and the density that the document holds, as FreeCAD stores no material card of a name of its own |
+| `JointType` | `enum` | no | A joint's type, as FreeCAD 1.1's Assembly names it: the record's `revolute` is `Revolute`, `prismatic` is `Slider` and `fixed` is `Fixed` (design-v8.7 §22, M4.19). Only a joint of the `Joints` group has it, and so the joint's references, frames and limits below |
+| `Reference1` | `CadAppDocumentReference` | no | What the joint's first reference names: the joint's `parent` instance. Omitted when a subname of the reference names an element or an object the document lacks, or when its subnames differ |
+| `Reference2` | `CadAppDocumentReference` | no | What the joint's second reference names: the joint's `child` instance, omitted as `Reference1` is |
+| `Frame1` | `CadAppMatrix4` | no | The joint's first coordinate system in world coordinates, as a 4×4 row-major matrix in mm: its `Placement1`, which FreeCAD holds in the frame of `Reference1`'s object, composed with that object's global placement, as FreeCAD's Assembly composes it. The joint turns about, or slides along, its +Z. Omitted when the reference names no object |
+| `Frame2` | `CadAppMatrix4` | no | The joint's second coordinate system in world coordinates, from `Placement2` and `Reference2`, as `Frame1` is |
+| `EnableAngleMin` | `boolean` | no | Whether the joint's lower angle limit is enabled |
+| `EnableAngleMax` | `boolean` | no | Whether the joint's upper angle limit is enabled |
+| `EnableLengthMin` | `boolean` | no | Whether the joint's lower length limit is enabled |
+| `EnableLengthMax` | `boolean` | no | Whether the joint's upper length limit is enabled |
+| `AngleMin` | `number` | no | The joint's lower angle limit, in degrees from the pose the document is built in |
+| `AngleMax` | `number` | no | The joint's upper angle limit, in degrees from the pose the document is built in |
+| `LengthMin` | `number` | no | The joint's lower length limit, in mm from the pose the document is built in |
+| `LengthMax` | `number` | no | The joint's upper length limit, in mm from the pose the document is built in |
+| `ObjectToGround` | `CadAppObjectLabel` | no | A grounded joint's object: the Label of the App::Link it grounds |
 
 ### `CadAppDocumentMeta`
 
@@ -2641,3 +2655,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
 | `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `joint_sweep`, `mount_distance`, `step_query`, `diff`, `draw_sheet` |  |
 | `CadAppDocumentProperties.ShapeType` | `Null`, `Compound`, `CompSolid`, `Solid`, `Shell`, `Face`, `Wire`, `Edge`, `Vertex` | A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape |
+| `CadAppDocumentProperties.JointType` | `Fixed`, `Revolute`, `Cylindrical`, `Slider`, `Ball`, `Distance`, `Parallel`, `Perpendicular`, `Angle`, `RackPinion`, `Screw`, `Gears`, `Belt` | A joint's type, as FreeCAD 1.1's Assembly names it: the record's `revolute` is `Revolute`, `prismatic` is `Slider` and `fixed` is `Fixed` (design-v8.7 §22, M4.19). Only a joint of the `Joints` group has it, and so the joint's references, frames and limits below |

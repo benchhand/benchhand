@@ -84,21 +84,31 @@ def rows() -> list[tuple[str, str, str | None]]:
     return [(each["label"], each["typeId"], each["parent"]) for each in tree["objects"]]
 
 
-def test_the_tree_holds_the_assembly_the_parts_the_subassemblies_and_a_link_per_occurrence() -> None:
+def test_the_tree_holds_the_assembly_the_parts_the_subassemblies_a_link_per_occurrence_and_the_joints() -> (
+    None
+):
+    """With no joint, every occurrence has a grounded joint (M4.19)."""
     assert rows() == [
         ("Assembly", "Assembly::AssemblyObject", None),
+        ("Joints", "Assembly::JointGroup", "Assembly"),
         ("LMP-0001 Base plate and pivot boss", "App::Part", None),
         ("LMP-0001 solid", "Part::Feature", "LMP-0001 Base plate and pivot boss"),
         ("LMP-0004 Lamp head", "App::Part", None),
         ("LMP-0004 solid", "Part::Feature", "LMP-0004 Lamp head"),
         ("arm", "App::Link", "Assembly"),
+        ("arm grounded", "App::FeaturePython", "Joints"),
         ("arm_sub Arm", "Assembly::AssemblyObject", None),
         ("base", "App::Link", "Assembly"),
+        ("base grounded", "App::FeaturePython", "Joints"),
         ("cap", "App::Link", "elbow_sub Elbow"),
+        ("cap grounded", "App::FeaturePython", "Joints"),
         ("elbow", "App::Link", "arm_sub Arm"),
+        ("elbow grounded", "App::FeaturePython", "Joints"),
         ("elbow_sub Elbow", "Assembly::AssemblyObject", None),
         ("head", "App::Link", "arm_sub Arm"),
+        ("head grounded", "App::FeaturePython", "Joints"),
         ("rail", "App::Link", "rail_sub Rail"),
+        ("rail grounded", "App::FeaturePython", "Joints"),
         ("rail_sub Rail", "Assembly::AssemblyObject", "arm_sub Arm"),
     ]
 

@@ -51,16 +51,26 @@ from benchhand_cad_app_freecad.hooks import document_export
 from benchhand_cad_app_freecad.hooks.document import STAGED_KEY, document_path
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.part_schema import PartFile
-from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput, HookParamsBase
+from benchhand_contracts.models.provider.protocol_schema import (
+    CadAppDocumentExportInput,
+    CadAppDocumentExportOutput,
+    HookParamsBase,
+)
+from benchhand_core.freecad.document_input import document_input
+from benchhand_core.freecad.document_joints import frame_matrix
 from benchhand_core.freecad.document_tree import (
     BOUND_BOX_TOLERANCE_MM,
     DocumentTreeError,
     bound_boxes_agree,
     expected_document_tree,
+    frames_agree,
+    placements_agree,
+    tree_differences,
 )
 from benchhand_core.freecad.environment import FreecadEnvironment, build_freecad_environment
 from benchhand_core.freecad.workspace import checkout_wheels
 from benchhand_core.kernel.scene import build_scene
+from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.freecad import FREECAD_ENVIRONMENT_VARIABLE
 from benchhand_provider import Context
@@ -235,6 +245,12 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
                 "properties": {"Visibility": True, "Placement": IDENTITY, "ShapeType": "Solid"},
             },
             {
+                "label": "Joints",
+                "typeId": "Assembly::JointGroup",
+                "parent": "Assembly",
+                "properties": {"Visibility": True},
+            },
+            {
                 "label": "cube",
                 "typeId": "App::Link",
                 "parent": "Assembly",
@@ -243,6 +259,12 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
                     "LinkedObject": "CUB-0001 Cube",
                     "Placement": IDENTITY,
                 },
+            },
+            {
+                "label": "cube grounded",
+                "typeId": "App::FeaturePython",
+                "parent": "Joints",
+                "properties": {"Visibility": True, "ObjectToGround": "cube"},
             },
         ],
     }
@@ -308,7 +330,9 @@ def test_the_host_builds_the_shipped_lock_and_exports_a_read_back_document(
         ("Assembly", "Assembly::AssemblyObject", None),
         ("CUB-0001 Cube", "App::Part", None),
         ("CUB-0001 solid", "Part::Feature", "CUB-0001 Cube"),
+        ("Joints", "Assembly::JointGroup", "Assembly"),
         ("cube", "App::Link", "Assembly"),
+        ("cube grounded", "App::FeaturePython", "Joints"),
     ]
 
 
@@ -493,6 +517,15 @@ def plain_bounds(shape):
     return [box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax]
 
 
+def joint_placements(document):
+    '''Each joint's Placement1 and Placement2 as FreeCAD holds them, in the frame of its reference's object.'''
+    return {{
+        each.Label: [list(each.Placement1.toMatrix().A), list(each.Placement2.toMatrix().A)]
+        for each in document.Objects
+        if "JointType" in each.PropertiesList
+    }}
+
+
 def measure(document):
     solid = {{}}
     for each in document.Objects:
@@ -503,7 +536,12 @@ def measure(document):
                 "volume": 0.0 if empty else each.Shape.Volume,
                 "plain_box": None if empty else plain_bounds(each.Shape),
             }}
-    return {{"label": document.Label, "solid": solid, "world": world(document)}}
+    return {{
+        "label": document.Label,
+        "solid": solid,
+        "world": world(document),
+        "joints": joint_placements(document),
+    }}
 
 
 def drop_shape(document):
@@ -1419,3 +1457,248 @@ def test_a_staged_document_given_a_bore_between_the_export_and_the_readback_is_n
     assert "isn't the file the export job saved" in (answer.coverage.reason or "")
     assert answer.artifacts == []
     assert not target.exists()
+
+
+# ---- The joints (design-v8.7 §22, M4.19, bead bhn-hdcaj.19) -----------------------------------------------------
+
+FIXTURES = REPO / "tests/fixtures"
+
+
+def fixture_scene(source: Path, step: Path) -> dict[str, Any]:
+    """The scene of a fixture as the build derives it (``document_input``), each part's STEP the cube's."""
+    pns = sorted(path.name for path in (source / "parts").iterdir() if path.is_dir())
+    found = document_input(load_project(source), source.name, ("0.1.0", COMMIT), dict.fromkeys(pns, step))
+    assert isinstance(found, CadAppDocumentExportInput), found
+    return found.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def off_nominal(root: Path) -> Path:
+    """A copy of ``lamp-fdm`` whose ``j-003`` has ``nominal = 10``."""
+    source = Path(shutil.copytree(FIXTURES / "lamp-fdm", root / "lamp-fdm"))
+    head, joint, rest = (source / "assembly.toml").read_text().partition("[joint.j-003]")
+    (source / "assembly.toml").write_text(head + joint + rest.replace("nominal = 0", "nominal = 10", 1))
+    return source
+
+
+def nested_joints(twin: Path) -> dict[str, Any]:
+    """``lamp_scene`` with joints into its placed and turned subassemblies, through the Rail that nothing places."""
+    body = lamp_scene(twin)
+    joint = {"axis": [0, 0, 1], "origin": [0, 0, 0], "nominal": 0, "range": [0, 0]}
+    body["joints"] = [
+        joint
+        | {"id": "j-001", "type": "revolute", "parent": "base", "child": "arm/elbow/pin"}
+        | {"axis": [1, 2, 3], "origin": [10, 20, 30], "nominal": 5, "range": [-30, 60]},
+        joint
+        | {"id": "j-002", "type": "prismatic", "parent": "arm/plate", "child": "arm/rail"}
+        | {"axis": [0, -1, 0], "origin": [160, 0, 45], "nominal": 2, "range": [0, 10]},
+        joint | {"id": "j-003", "type": "fixed", "parent": "twin", "child": "arm2/plate"},
+    ]
+    return body
+
+
+@pytest.fixture(scope="module")
+def jointed(
+    built: tuple[Path, Path], twin_step: Path, tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, dict[str, Any]]:
+    """One export of each jointed scene through the shipped provider: ``lamp-fdm``, its copy off its nominal, the
+    slider of M3.19 and ``nested_joints``, each with its result, its scene, the probe's measures and the core's
+    expected tree."""
+    root = tmp_path_factory.mktemp("jointed")
+    bodies = {
+        "lamp-fdm": fixture_scene(FIXTURES / "lamp-fdm", built[1]),
+        "off-nominal": fixture_scene(off_nominal(root), built[1]),
+        "slider-sweep": fixture_scene(FIXTURES / "slider-sweep", built[1]),
+        "nested": nested_joints(twin_step),
+    }
+    found: dict[str, dict[str, Any]] = {}
+    for name, body in bodies.items():
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv(FREECAD_ENVIRONMENT_VARIABLE, str(built[0]))
+            result, copy = export(root / name / "export", body)
+        steps = {part["pn"]: Path(part["step"]) for part in body["parts"]}
+        measured = measured_by_freecad(root / name, built[0], copy, steps, [])
+        found[name] = {
+            "result": result,
+            "scene": body,
+            "measured": measured,
+            "expected": expected_of(body, measured),
+        }
+    return found
+
+
+def joint_of(jointed: dict[str, dict[str, Any]], scene: str, label: str) -> dict[str, Any]:
+    return objects_of(jointed[scene]["result"])[label]["properties"]
+
+
+NO_LIMITS = {
+    "EnableAngleMin": False,
+    "EnableAngleMax": False,
+    "EnableLengthMin": False,
+    "EnableLengthMax": False,
+    "AngleMin": 0.0,
+    "AngleMax": 0.0,
+    "LengthMin": 0.0,
+    "LengthMax": 0.0,
+}
+
+
+@pytest.mark.parametrize("scene", ["lamp-fdm", "off-nominal", "slider-sweep", "nested"])
+def test_a_jointed_scene_reads_back_as_the_cores_expected_tree(
+    jointed: dict[str, dict[str, Any]], scene: str
+) -> None:
+    found = jointed[scene]
+    expected = CadAppDocumentExportOutput.model_validate(found["expected"])
+    output = CadAppDocumentExportOutput.model_validate(tree_of(found["result"]["output"]))
+
+    assert found["result"]["coverage"] == {"status": "pass"}
+    assert tree_differences(expected, output) == []
+
+
+def test_the_lamps_joints_hold_a_joint_per_joint_of_its_assembly_and_its_grounded_joints_and_nothing_else(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    objects = objects_of(jointed["lamp-fdm"]["result"])
+    joints = tomllib.loads((FIXTURES / "lamp-fdm/assembly.toml").read_text())["joint"]
+
+    assert objects["Joints"]["typeId"] == "Assembly::JointGroup"
+    assert objects["Joints"]["parent"] == "Assembly"
+    assert sorted(label for label, each in objects.items() if each["parent"] == "Joints") == sorted(
+        [f"{ident} {joint['type']}" for ident, joint in joints.items()]
+        + ["base grounded", "upper-link grounded"]
+    )
+
+
+def test_the_lamps_revolute_joint_joins_lmp_0003_to_lmp_0004_at_its_origin_about_its_axis_in_world_coordinates(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    """Each frame within 1e-9 mm and 1e-9 rad of the joint at ``origin`` with +Z along ``axis``: as the readback
+    reports it, and as the kernel's world placement of each reference's instance composed with the document's own
+    ``Placement1`` and ``Placement2``."""
+    found = jointed["lamp-fdm"]
+    objects = objects_of(found["result"])
+    joint = objects["j-003 revolute"]["properties"]
+    want = frame_matrix([360, 0, 40], [0, 1, 0], "j-003")
+    worlds = kernel_instances(found["scene"])
+    held = found["measured"]["document"]["joints"]["j-003 revolute"]
+
+    assert objects["upper-link"]["properties"]["LinkedObject"].startswith("LMP-0003 ")
+    assert objects["head"]["properties"]["LinkedObject"].startswith("LMP-0004 ")
+    assert (joint["JointType"], joint["Reference1"], joint["Reference2"]) == (
+        "Revolute",
+        ["upper-link"],
+        ["head"],
+    )
+    assert {name: joint[name] for name in NO_LIMITS} == NO_LIMITS | {
+        "EnableAngleMin": True,
+        "EnableAngleMax": True,
+        "AngleMin": -45.0,
+        "AngleMax": 45.0,
+    }
+    assert frames_agree(want, joint["Frame1"])
+    assert frames_agree(want, joint["Frame2"])
+    assert frames_agree(want, matrix_product(worlds["upper-link"][1], held[0]))
+    assert frames_agree(want, matrix_product(worlds["head"][1], held[1]))
+
+
+def test_each_fixed_joint_of_the_lamp_is_fixed_and_enables_no_limit(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    for label in ("j-007 fixed", "j-008 fixed", "j-009 fixed"):
+        joint = joint_of(jointed, "lamp-fdm", label)
+        assert joint["JointType"] == "Fixed"
+        assert {name: joint[name] for name in NO_LIMITS} == NO_LIMITS
+
+
+def test_each_occurrence_of_the_lamp_that_no_joint_moves_and_no_other_has_one_grounded_joint(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    objects = objects_of(jointed["lamp-fdm"]["result"])
+    grounded = sorted(
+        each["properties"]["ObjectToGround"]
+        for each in objects.values()
+        if "ObjectToGround" in each["properties"]
+    )
+
+    assert grounded == ["base", "upper-link"]
+    assert objects["base"]["properties"]["LinkedObject"].startswith("LMP-0001 ")
+    assert objects["upper-link"]["properties"]["LinkedObject"].startswith("LMP-0003 ")
+
+
+def test_the_lamps_revolute_joint_off_its_nominal_takes_its_range_less_the_nominal(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    joint = joint_of(jointed, "off-nominal", "j-003 revolute")
+
+    assert (joint["AngleMin"], joint["AngleMax"]) == (-55.0, 35.0)
+    assert (joint["EnableAngleMin"], joint["EnableAngleMax"]) == (True, True)
+
+
+def test_the_sliders_prismatic_joint_is_a_slider_whose_lengths_are_its_range_less_its_nominal(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    joint = joint_of(jointed, "slider-sweep", "j-001 prismatic")
+
+    assert (joint["JointType"], joint["Reference1"], joint["Reference2"]) == (
+        "Slider",
+        ["rail"],
+        ["carriage"],
+    )
+    assert {name: joint[name] for name in NO_LIMITS} == NO_LIMITS | {
+        "EnableLengthMin": True,
+        "EnableLengthMax": True,
+        "LengthMin": -20.0,
+        "LengthMax": 30.0,
+    }
+    assert frames_agree(frame_matrix([0, 0, 0], [1, 0, 0], "j-001"), joint["Frame2"])
+
+
+@pytest.mark.parametrize("scene", ["lamp-fdm", "slider-sweep", "nested"])
+def test_no_link_moves_from_the_pose_of_m4_18_so_the_document_is_not_solved(
+    jointed: dict[str, dict[str, Any]], scene: str
+) -> None:
+    """Each link's Placement is its ``at`` and ``rot``, and each solid's world placement the kernel's, within 1e-9."""
+    found = jointed[scene]
+    occurrences = {each["id"]: each for each in found["scene"]["occurrences"]}
+    expected = {each["label"]: each for each in found["expected"]["objects"]}
+    links = {
+        label: each for label, each in objects_of(found["result"]).items() if each["typeId"] == "App::Link"
+    }
+
+    assert sorted(links) == sorted(occurrences)
+    assert all(
+        placements_agree(expected[label]["properties"]["Placement"], each["properties"]["Placement"])
+        for label, each in links.items()
+    )
+    assert moved_from_kernel(found["scene"], found["measured"], found["measured"]["document"]) == []
+
+
+def test_a_joint_into_placed_and_turned_subassemblies_has_its_frames_at_its_origin_about_its_axis_in_world_coordinates(
+    jointed: dict[str, dict[str, Any]],
+) -> None:
+    """The kernel's world placement of each reference's instance, composed with the document's own ``Placement1``
+    and ``Placement2``, puts each joint where the record does, though no link sits at the identity."""
+    found = jointed["nested"]
+    worlds = kernel_instances(found["scene"])
+    held = found["measured"]["document"]["joints"]
+    references = {}
+    for joint in found["scene"]["joints"]:
+        label = f"{joint['id']} {joint['type']}"
+        want = frame_matrix(joint["origin"], joint["axis"], joint["id"])
+        properties = joint_of(jointed, "nested", label)
+        references[label] = (properties["Reference1"], properties["Reference2"])
+        assert frames_agree(want, matrix_product(worlds[joint["parent"]][1], held[label][0])), label
+        assert frames_agree(want, matrix_product(worlds[joint["child"]][1], held[label][1])), label
+
+    assert references == {
+        "j-001 revolute": (["base"], ["arm", "elbow", "pin"]),
+        "j-002 prismatic": (["arm", "plate"], ["arm", "rail_sub Rail", "rail"]),
+        "j-003 fixed": (["twin"], ["arm2", "plate"]),
+    }
+    assert (
+        joint_of(jointed, "nested", "j-001 revolute")["AngleMin"],
+        joint_of(jointed, "nested", "j-001 revolute")["AngleMax"],
+    ) == (-35.0, 55.0)
+    assert (
+        joint_of(jointed, "nested", "j-002 prismatic")["LengthMin"],
+        joint_of(jointed, "nested", "j-002 prismatic")["LengthMax"],
+    ) == (-2.0, 8.0)

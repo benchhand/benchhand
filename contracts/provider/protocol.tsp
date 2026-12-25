@@ -46,6 +46,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.15.0",
+      note: """
+        `provider/protocol.schema.json` 2.15.0 gives `CadAppDocumentProperties` the joints of a `cad-app/document-export` document (design-v8.7 §22, O26; M4.19, bead `bhn-hdcaj.19`): a joint's `JointType`, `Reference1` and `Reference2`, the Labels of what each reference names, `Frame1` and `Frame2`, its two coordinate systems in world coordinates, its limits `AngleMin`, `AngleMax`, `LengthMin` and `LengthMax` with the four `Enable` flags, and a grounded joint's `ObjectToGround`. Each is optional, so the change is additive. The FreeCAD provider writes a `Joints` group in the Assembly with one joint per record joint and a grounded joint for each occurrence that no joint moves, and reads them back. The schema of the hook bodies is unchanged and the wire protocol version stays 1.
+        Migration note: a result that 2.14.0 accepted still validates; one whose document has no `Joints` group isn't the tree the core expects, so its document isn't credited.
+        """,
+    },
+    #{
       version: "2.14.0",
       note: """
         `provider/protocol.schema.json` 2.14.0 gives `CadAppDocumentExportOutput` the optional `sha256`: the sha256 of the saved file's bytes that the readback job of `cad-app/document-export` opened, which binds the read-back tree to one file (design-v8.7 §22, O26; M4.18, bead `bhn-hdcaj.18`). The FreeCAD provider reads the staged document's bytes once, opens a private copy of them, reports their sha256 and lists the document only when the file it publishes has those bytes. The core credits a document only when its verified artifact's sha256 is the output's. The schema of the hook bodies is unchanged and the wire protocol version stays 1.
@@ -216,7 +223,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.14.0")
+@extension("x-version", "2.15.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
