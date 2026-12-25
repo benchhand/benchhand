@@ -575,6 +575,36 @@ def test_a_provider_folder_moved_during_the_compile_gets_no_entry_and_the_other_
     assert tree(other) == {"kept.txt": b"unrelated"}
 
 
+def test_a_provider_folder_swapped_for_a_link_during_the_version_check_is_refused_with_no_publication(
+    tmp_path: Path, selected: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The destination is captured before the version check runs: a provider folder moved away during the check,
+    and left behind as a link to another tree, is refused, and no bundle is written into either tree."""
+    provider = tmp_path / "site" / "provider"
+    listing(provider, "dispatch.cel.toml")
+    moved = tmp_path / "site" / "moved"
+    other = listing(tmp_path / "other", "dispatch.cel.toml").parent
+    before = tree(other)
+    real_confirm = celcompile._confirm_version
+
+    def confirmed_then_moved(*args: Any) -> None:
+        real_confirm(*args)
+        provider.rename(moved)
+        provider.symlink_to(other)
+
+    monkeypatch.setattr(celcompile, "_confirm_version", confirmed_then_moved)
+
+    envelope = run(provider)
+
+    assert (envelope.status, findings_of(envelope)) == (
+        EnvelopeStatus.error,
+        [("cel.path.outside_root", None, None, None)],
+    )
+    assert bundles_of(envelope) == []
+    assert set(tree(moved)) == {"dispatch.cel.toml"}
+    assert tree(other) == before
+
+
 def test_directory_link_not_followed(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "site" / "provider"
     listing(provider, "dispatch.cel.toml")
