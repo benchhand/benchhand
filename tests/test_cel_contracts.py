@@ -11,7 +11,6 @@ from __future__ import annotations
 import copy
 import json
 import re
-import shutil
 import tomllib
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -19,7 +18,7 @@ from typing import Any, NamedTuple
 import benchhand_contracts
 import pytest
 import yaml
-from ajv_support import ajv_calls
+from ajv_support import VALIDATORS, ajv_calls, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.cel.bundle_schema import (
     CompiledRuleList,
@@ -36,7 +35,6 @@ CONTRACTS = "https://benchhand.dev/contracts/"
 CEL = f"{CONTRACTS}cel/"
 PACKAGE = Path(benchhand_contracts.__file__).parent
 EXAMPLES = PACKAGE / "examples/cel"
-VALIDATORS = Path(__file__).resolve().parents[1] / "ui/shared/contracts"
 DIGEST = "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
 ROOT_MODELS: dict[str, type[BaseModel]] = {
     f"{CEL}scope.schema.json": RuleScopeFile,
@@ -413,7 +411,7 @@ def test_the_bundle_model_refuses_a_rule_list_without_its_source_hash() -> None:
         RulesBundle.model_validate(_without(_bundle(), "rule_list", "source_sha256"))
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validators_agree_with_the_schema() -> None:
     cases = [*ACCEPTED.values(), *REFUSED.values()]
     calls = [

@@ -7,13 +7,11 @@ requirements."""
 
 from __future__ import annotations
 
-import shutil
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import schema_at, violations
-from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
 
 CONTRACTS = "https://benchhand.dev/contracts/"
 POLICY_ID = f"{CONTRACTS}record/policy.schema.json"
@@ -74,10 +72,10 @@ def test_the_policy_has_no_test_only_mode_field() -> None:
 
 
 # The generated Ajv validator is standalone, so node alone runs it.
-POLICY_VALIDATOR = REPO_ROOT / TYPESCRIPT_OUT / "record" / "policy.validate.js"
+POLICY_VALIDATOR = VALIDATORS / "record" / "policy.validate.js"
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_refuses_auto_on_each_commitment_gate_and_accepts_a_cited_default() -> None:
     # The generated fixtures hold no such case: contracts can't declare authored invalid examples.
     refused = [

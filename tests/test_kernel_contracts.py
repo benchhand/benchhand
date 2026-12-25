@@ -12,7 +12,6 @@ from __future__ import annotations
 import copy
 import json
 import re
-import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -22,7 +21,7 @@ from typing import Any
 
 import pytest
 import yaml
-from ajv_support import CALLS, ajv_verdicts, run_ajv
+from ajv_support import CALLS, VALIDATORS, ajv_verdicts, needs_ajv, run_ajv
 from benchhand.flags import FLAGS, FLAGS_FILE
 from benchhand.flags import KERNEL_TOOLS as KERNEL_TOOLS_FLAG
 from benchhand_contracts import Finding, kernel_tree_bounds, violations
@@ -56,7 +55,6 @@ PART_BUILD = f"{CONTRACTS}record/part-build.schema.json"
 SETTINGS = f"{CONTRACTS}kernel/settings.schema.json"
 DIFF = f"{CONTRACTS}model/diff.schema.json"
 ROOT = Path(__file__).resolve().parents[1]
-VALIDATORS = ROOT / "ui/shared/contracts"
 HISTORY_PAGES = ROOT / "docs/contract/generated/versions"
 STANDALONE = ("record/part-build", "kernel/settings", "model/diff")
 
@@ -299,7 +297,7 @@ def _validator_of(schema_id: str) -> tuple[str, str]:
     return module.as_uri(), f"validate{pointer}" if pointer else "validate"
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validators_give_every_generated_fixture_of_the_three_new_contracts_the_same_verdict() -> (
     None
 ):
@@ -516,7 +514,7 @@ def test_a_leafless_assemble_request_is_prohibited() -> None:
     ]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_accepts_a_tree_at_either_bound_and_refuses_a_node_past_its_children_bound() -> (
     None
 ):
@@ -1240,7 +1238,7 @@ def test_a_record_without_a_part_key_is_valid_and_one_with_an_open_report_is_too
 # ---- the generated TypeScript validators agree ----------------------------------------------------------
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validators_agree_with_the_schemas() -> None:
     record = _record()
     disagree = _record()
@@ -2018,7 +2016,7 @@ def test_a_tool_reach_pass_without_its_evidence_is_refused() -> None:
     }
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_refuses_a_tool_reach_pass_without_its_evidence() -> None:
     cases = _reach_pass_mutations()
     verdicts = ajv_verdicts(

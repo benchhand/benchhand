@@ -35,7 +35,7 @@ flowchart LR
   end
 
   ui["ui/ pnpm workspace, TypeScript and React<br/>viewer, concept, gallery, gate card, flow view<br/>Phase 5"]:::planned
-  uiShared["ui/shared/contracts<br/>generated TypeScript types and Ajv validators"]:::impl
+  uiShared["ui/shared/contracts<br/>generated TypeScript types and Ajv validator declarations"]:::impl
   hw[("design/ design record")]:::ext
 
   host -.->|"MCP"| surface
@@ -142,7 +142,7 @@ flowchart LR
   published["Published JSON Schema 2020-12<br/>benchhand_contracts/schemas"]:::impl
   pydantic["pydantic v2 models<br/>datamodel-code-generator"]:::impl
   validator["Runtime validator<br/>benchhand_contracts.validate"]:::impl
-  tsTypes["ui/shared/contracts<br/>json-schema-to-typescript types, Ajv standalone validators"]:::impl
+  tsTypes["ui/shared/contracts<br/>json-schema-to-typescript types, Ajv validator declarations"]:::impl
   fixtures["Conformance fixtures<br/>benchhand_contracts/examples"]:::impl
   docs["Reference pages<br/>docs/contract/generated"]:::impl
   toolSchemas["MCP tool schemas<br/>Phase 3"]:::planned

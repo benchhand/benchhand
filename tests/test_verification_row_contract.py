@@ -9,19 +9,18 @@ waived row with both."""
 from __future__ import annotations
 
 import json
-import shutil
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import ContractRefusal, VerificationRow, violations
 from benchhand_core.record.formats import parse_csv, render_csv
 
 VERIFICATION_ROW_ID = "https://benchhand.dev/contracts/record/verification-row.schema.json"
 REPO = Path(__file__).resolve().parents[1]
-VERIFICATION_ROW_VALIDATOR = REPO / "ui/shared/contracts/record/verification-row.validate.js"
+VERIFICATION_ROW_VALIDATOR = VALIDATORS / "record/verification-row.validate.js"
 SCHEMA = json.loads(
     files("benchhand_contracts")
     .joinpath("schemas/record/verification-row.schema.json")
@@ -118,7 +117,7 @@ def test_a_matrix_with_the_new_columns_reads_a_blank_cell_as_null_and_writes_it_
     assert render_csv(rows, SCHEMA) == text
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees() -> None:
     instances = [
         _row("not_applicable", reason="No mains inlet."),

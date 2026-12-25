@@ -30,6 +30,11 @@ INTERNAL_TOOLS_OUT = f"{PACKAGE_DIR}/internal_tools"
 """The internal tool registry, which only the build coordinator's chain loads and no surface does (spec 016,
 FR-060): a folder of its own beside the public one."""
 TYPESCRIPT_OUT = "ui/shared/contracts"
+VALIDATORS_OUT = "ui/shared/.validators"
+"""The Ajv standalone validators, which the tests generate where they run and git ignores
+(``contracts_gen.validators``). They import Ajv's runtime helpers, so they live below ui/shared/, beside its
+node_modules. Not an output of ``task contracts``, so not in ``OUTPUT_DIRS``: the drift check doesn't compare
+them, only generates them."""
 DOCS_OUT = "docs/contract/generated"
 CEL_OUT = f"{PACKAGE_DIR}/cel"
 GO_OUT = "tools/celcheck/internal/contracts"

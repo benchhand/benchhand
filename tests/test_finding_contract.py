@@ -13,14 +13,12 @@ The published schema, the checked Pydantic ``Finding`` and the generated Ajv val
 from __future__ import annotations
 
 import json
-import shutil
 from importlib import resources
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import ContractRefusal, Finding, violations
-from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
 
 FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
 SCHEMA_PATH = "https://benchhand.dev/contracts/record/common.schema.json#/$defs/pn/pattern"
@@ -135,13 +133,10 @@ def test_the_pydantic_finding_agrees_on_every_location_rule() -> None:
     assert {name: _pydantic_accepts(case) for name, case in INVALID.items()} == dict.fromkeys(INVALID, False)
 
 
-AJV_VALIDATOR = REPO_ROOT / TYPESCRIPT_OUT / "common" / "finding.validate.js"
+AJV_VALIDATOR = VALIDATORS / "common" / "finding.validate.js"
 
 
-@pytest.mark.skipif(
-    shutil.which("node") is None or not (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir(),
-    reason="needs node and `pnpm install` in ui/",
-)
+@needs_ajv
 def test_the_ajv_validator_agrees_on_every_location_rule() -> None:
     """The generated Ajv validator accepts every valid case and refuses every invalid one, as Python does."""
     cases = {"valid": VALID, "invalid": INVALID}

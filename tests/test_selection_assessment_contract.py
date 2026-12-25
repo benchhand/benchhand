@@ -10,22 +10,18 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.selection_assessment_schema import (
     SelectionAssessment,
 )
 
 SELECTION_ASSESSMENT_ID = "https://benchhand.dev/contracts/record/selection-assessment.schema.json"
-SELECTION_ASSESSMENT_VALIDATOR = (
-    Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/selection-assessment.validate.js"
-)
+SELECTION_ASSESSMENT_VALIDATOR = VALIDATORS / "record/selection-assessment.validate.js"
 
 
 def _schema() -> dict[str, Any]:
@@ -99,7 +95,7 @@ def test_an_extra_property_on_an_evaluation_is_refused() -> None:
     assert _pointers(assessment) == {EVALUATION}
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     unknown_outcome = _with_evaluation(
         {"subject": {"kind": "requirement", "id": "REQ-001"}, "outcome": "maybe"}

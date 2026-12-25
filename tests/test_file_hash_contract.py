@@ -15,14 +15,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.common_schema import FileHash
 from pydantic import ValidationError
 
 REPO = Path(__file__).resolve().parents[1]
 LEDGER_ID = "https://benchhand.dev/contracts/record/manufacturing-evidence.schema.json"
-LEDGER_VALIDATOR = REPO / "ui/shared/contracts/record/manufacturing-evidence.validate.js"
+LEDGER_VALIDATOR = VALIDATORS / "record/manufacturing-evidence.validate.js"
 SHA = "b" * 64
 SEALED_RESULT = ".benchhand/sealed/checks/v1/route/result.json"
 

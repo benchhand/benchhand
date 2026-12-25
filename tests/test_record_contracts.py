@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.common_schema import ServiceClass
 from benchhand_contracts.models.record.service_scope_schema import (
@@ -25,9 +23,7 @@ from benchhand_contracts.models.record.service_scope_schema import (
 from pydantic import ValidationError
 
 SERVICE_SCOPE_ID = "https://benchhand.dev/contracts/record/service-scope.schema.json"
-SERVICE_SCOPE_VALIDATOR = (
-    Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/service-scope.validate.js"
-)
+SERVICE_SCOPE_VALIDATOR = VALIDATORS / "record/service-scope.validate.js"
 
 
 def _schema() -> dict[str, Any]:
@@ -119,7 +115,7 @@ def test_trial_and_waivers_are_booleans(field: str) -> None:
     ]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     unknown_key = _table()
     unknown_key["classes"]["unknown"] = unknown_key["classes"]["appearance_concept"]

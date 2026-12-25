@@ -11,13 +11,11 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.label_claim_schema import (
     LabelClaim,
@@ -25,9 +23,7 @@ from benchhand_contracts.models.record.label_claim_schema import (
 from pydantic import ValidationError
 
 LABEL_CLAIM_ID = "https://benchhand.dev/contracts/record/label-claim.schema.json"
-LABEL_CLAIM_VALIDATOR = (
-    Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/label-claim.validate.js"
-)
+LABEL_CLAIM_VALIDATOR = VALIDATORS / "record/label-claim.validate.js"
 REQUIRED = ["version", "manifest_sha256", "build_digest"]
 
 
@@ -102,7 +98,7 @@ def test_the_description_names_the_claim_file_and_keeps_the_two_digests_apart() 
     assert "different values" in description
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     instances = [_claim(), _without("manifest_sha256"), {**_claim(), "build_digest": "g" * 64}]
     assert ajv_verdicts(LABEL_CLAIM_VALIDATOR, instances) == [True, False, False]

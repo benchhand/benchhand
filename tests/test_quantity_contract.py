@@ -11,13 +11,12 @@ import copy
 import json
 import posixpath
 import re
-import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_calls, ajv_verdicts
+from ajv_support import VALIDATORS, ajv_calls, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -70,13 +69,10 @@ def test_record_common_aliases_validate_as_common_quantity(name: str, instance: 
     assert (violations(f"{RECORD_COMMON_ID}#/$defs/{name}", instance) == []) is valid
 
 
-@pytest.mark.skipif(
-    shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
-    reason="needs node and `pnpm install` in ui/",
-)
+@needs_ajv
 def test_record_common_aliases_give_the_same_verdicts_in_ajv() -> None:
     """The generated record/common Ajv validators for the aliases agree with the Python validator."""
-    module = UI_SHARED / "contracts/record/common.validate.js"
+    module = VALIDATORS / "record/common.validate.js"
     calls = [(module, f"validate{name}", instance) for name, instance, _ in ALIAS_CASES]
     assert ajv_calls(calls) == [valid for _, _, valid in ALIAS_CASES]
 
@@ -110,10 +106,7 @@ def _part_with_thickness(units: str) -> dict[str, Any]:
     return part
 
 
-@pytest.mark.skipif(
-    shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
-    reason="needs node and `pnpm install` in ui/",
-)
+@needs_ajv
 def test_a_thickness_in_newtons_is_one_finding_in_python_and_valid_in_ajv() -> None:
     """FR-086, critique C1: the Python validator is the authority for `x-dimension`. The generated Ajv validator
     registers it as an annotation, so a part whose thickness is in N, which validated before the keyword, is still
@@ -124,7 +117,7 @@ def test_a_thickness_in_newtons_is_one_finding_in_python_and_valid_in_ajv() -> N
         for part in (in_newtons, in_mm)
     ]
     assert python == [[("/intent/route/2/purchase/thickness", "x-dimension")], []]
-    module = UI_SHARED / "contracts/record/part.validate.js"
+    module = VALIDATORS / "record/part.validate.js"
     assert ajv_verdicts(module, [in_newtons, in_mm]) == [True, True]
 
 
@@ -819,10 +812,7 @@ def test_a_pinned_unit_spelling_under_an_unrelated_object_is_flagged() -> None:
     }
 
 
-@pytest.mark.skipif(
-    shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
-    reason="needs node and `pnpm install` in ui/",
-)
+@needs_ajv
 def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators() -> None:
     """FR-086: the generated TypeScript validators accept `x-dimension` and don't apply it. A calibration's
     scope thickness in N, a force, is still valid to Ajv; the record service's validator owns the rule."""
@@ -832,7 +822,7 @@ def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators() -> None:
     fixture = json.loads((EXAMPLES / "record/manufacturing-capabilities.examples.json").read_text())
     document = json.loads(json.dumps(fixture["cases"][0]["valid"][1]))
     document["profiles"][0]["calibrations"][0]["scope"]["thickness"] = {"value": 2, "units": "N"}
-    module = UI_SHARED / "contracts/record/manufacturing-capabilities.validate.js"
+    module = VALIDATORS / "record/manufacturing-capabilities.validate.js"
     (verdict,) = ajv_verdicts(module, [document])
     assert verdict is True
 

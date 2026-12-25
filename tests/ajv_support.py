@@ -9,16 +9,37 @@ E2BIG, and a test's cases grow with its contract. The script is a fixed text and
 
 JSON has no NaN or Infinity, so the helper writes each as `{"$nonfinite": "NaN"}` and node reads it back as the
 number: a case may still hold one, as it could when the cases were a JavaScript literal.
+
+The validators aren't committed. Before node runs, the helper generates them into `VALIDATORS` unless they are
+current (`contracts_gen.validators`): one generation per pytest session, none on a rerun with the same inputs.
+`needs_ajv` skips a test locally when node or the ui/ packages are missing; in CI the test runs, and fails.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import math
+import os
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+import pytest
+from contracts_gen.sources import REPO_ROOT, VALIDATORS_OUT
+from contracts_gen.validators import ensure_validators
+
+VALIDATORS = REPO_ROOT / VALIDATORS_OUT
+"""The generated validators: `VALIDATORS / "record/part.validate.js"` for contracts/record/part.tsp."""
+IN_CI = os.environ.get("CI") == "true"
+AJV_READY = shutil.which("node") is not None and (REPO_ROOT / "ui/shared/node_modules/ajv").is_dir()
+needs_ajv = pytest.mark.skipif(
+    not AJV_READY and not IN_CI,
+    reason="needs node and `pnpm install` in ui/ to generate and run the validators",
+)
+"""Skip a test locally when node or Ajv is missing; in CI it runs, and fails without them."""
 
 PRELUDE = """\
 import { readFileSync } from "node:fs";
@@ -58,12 +79,20 @@ def _encoded(value: Any) -> Any:
     return value
 
 
+@functools.cache
+def _validators() -> Path:
+    """The validators, generated once per process (each pytest-xdist worker checks the stamp once)."""
+    return ensure_validators()
+
+
 def run_ajv(body: str, cases: Any) -> Any:
     """Run `body` in node as an ES module with `cases` bound, and return the JSON its one `console.log` wrote.
 
-    `body` may `await import(...)` a generated validator by an absolute file URI. A node failure raises
-    `CalledProcessError`.
+    `body` may `await import(...)` a generated validator by an absolute file URI below `VALIDATORS`, which holds
+    the current validators before node starts. A failed generation raises `TypeScriptGenerationError`, and a
+    node failure `CalledProcessError`.
     """
+    _validators()
     # json.dumps writes ASCII, a lone surrogate as an escape, so the text encodes under any locale.
     run = subprocess.run(
         ["node", "--input-type=module", "-e", PRELUDE + body],

@@ -9,12 +9,11 @@ spec 012 (bead bhn-3go9c)."""
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, DesignDecision, GateDecision
 from benchhand_contracts.models.record.decision_schema import (
@@ -22,7 +21,7 @@ from benchhand_contracts.models.record.decision_schema import (
 )
 
 DECISION_ID = "https://benchhand.dev/contracts/record/decision.schema.json"
-DECISION_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/decision.validate.js"
+DECISION_VALIDATOR = VALIDATORS / "record/decision.validate.js"
 BASIS = "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6"
 OWNER_APPROVAL = {"channel": "chat", "by": "A. Owner", "quote": "Yes, that's the approach."}
 
@@ -240,7 +239,7 @@ def test_a_confirmation_that_names_no_decision_or_one_twice_is_refused(confirms:
     assert violations(DECISION_ID, _design(confirms=confirms)) != []
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_refuses_a_commitment_outside_chat_or_with_a_blank_quote() -> None:
     instances = [
         _commitment(),

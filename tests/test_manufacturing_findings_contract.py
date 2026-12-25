@@ -13,21 +13,20 @@ finding_status as definitions, so flow/activation's finding facts refer to them.
 from __future__ import annotations
 
 import json
-import shutil
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_core.record import documents
 from benchhand_core.record.store import read_document
 
 FINDINGS_ID = "https://benchhand.dev/contracts/record/manufacturing-findings.schema.json"
 REPO = Path(__file__).resolve().parents[1]
-FINDINGS_VALIDATOR = REPO / "ui/shared/contracts/record/manufacturing-findings.validate.js"
+FINDINGS_VALIDATOR = VALIDATORS / "record/manufacturing-findings.validate.js"
 SCHEMA = json.loads(
     files("benchhand_contracts")
     .joinpath("schemas/record/manufacturing-findings.schema.json")
@@ -170,7 +169,7 @@ def test_the_record_store_reads_an_accepted_not_verified_disposition(tmp_path: P
     )
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees() -> None:
     instances = [
         _findings(ACCEPTED),

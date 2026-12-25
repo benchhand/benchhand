@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import AJV_READY, IN_CI, VALIDATORS, ajv_verdicts
 from benchhand_contracts import ProvenanceStamp, violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 
@@ -26,10 +25,7 @@ RUNTIME_REPORT_ID = f"{BASE}/common/runtime.schema.json#/$defs/RuntimeReport"
 RUNTIME_REPORT_REF = "../common/runtime.schema.json#/$defs/RuntimeReport"
 SCHEMAS = files("benchhand_contracts") / "schemas"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PROVENANCE_AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "tool" / "provenance.validate.js"
-AJV_READY = (
-    shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
-)
+PROVENANCE_AJV_VALIDATOR = VALIDATORS / "tool" / "provenance.validate.js"
 
 FREECAD_REPORT: dict[str, Any] = {
     "name": "freecad",
@@ -97,7 +93,7 @@ def test_the_runtime_report_round_trips_on_its_own() -> None:
 
 
 def test_the_ajv_validator_accepts_a_stamp_with_a_runtime_report() -> None:
-    if not AJV_READY:
+    if not (AJV_READY or IN_CI):
         pytest.skip("needs node and `pnpm install` in ui/")
     bad = _stamp()
     bad["providers"][0]["runtime"]["addons"][0]["commit"] = "e1f0d9c"

@@ -19,6 +19,11 @@ build/
 .cad-work/
 .review/
 contracts/tsp-output/
+# The Ajv validators the tests generate (tools/gen/contracts_gen/validators.py), the scratch folders beside them
+# while a generation runs or after one was killed, and the lock that serialises the pytest-xdist workers
+ui/shared/.validators/
+ui/shared/.validators-*/
+ui/shared/.validators.lock
 
 # pi installs project packages here (.pi/settings.json)
 .pi/npm/

@@ -11,13 +11,11 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_contracts.models.record.product_schema import (
@@ -28,7 +26,7 @@ from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 PRODUCT_ID = "https://benchhand.dev/contracts/record/product.schema.json"
-PRODUCT_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/product.validate.js"
+PRODUCT_VALIDATOR = VALIDATORS / "record/product.validate.js"
 
 
 def _product_schema() -> dict[str, Any]:
@@ -123,7 +121,7 @@ def test_the_published_schema_refuses_a_main_line_with_a_trailing_newline() -> N
     assert {violation.pointer for violation in found} == {"/storage/main_line"}
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_refuses_a_main_line_with_a_trailing_newline() -> None:
     instances = [_with_storage(main_line="main"), _with_storage(main_line="main\n")]
     assert ajv_verdicts(PRODUCT_VALIDATOR, instances) == [True, False]

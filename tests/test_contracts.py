@@ -14,14 +14,13 @@ from __future__ import annotations
 import copy
 import json
 import re
-import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
 import regress
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts.models.record.decision_schema import (
     DecisionFrontMatter as DecisionFront,
 )
@@ -182,7 +181,6 @@ def test_a_pattern_the_engines_read_differently_is_outside_the_dialect(pattern: 
 # --- provider/manifest 1.1.0: FreeCAD addon pins and the lock (spec 005, FR-031 to FR-033, FR-082) ----------
 
 MANIFEST = "https://benchhand.dev/contracts/provider/manifest.schema.json"
-VALIDATORS = Path(__file__).resolve().parents[1] / "ui/shared/contracts"
 
 
 def _manifest_examples() -> list[dict[str, Any]]:
@@ -415,7 +413,7 @@ def test_an_environment_lock_without_sha256_is_refused_as_a_missing_field() -> N
     ] == [("", f"{MANIFEST}#/$defs/EnvironmentLock/required")]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_manifest_validator_agrees_with_the_schema() -> None:
     valid = [*_manifest_examples(), *MANIFEST_ACCEPTED.values()]
     instances = [*valid, *(instance for instance, _, _ in MANIFEST_REFUSED.values())]
@@ -755,7 +753,7 @@ def test_a_decision_manifest_hash_that_is_not_a_sha256_is_refused(digest: str) -
     ]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_decision_validator_agrees_on_the_manifest_hash() -> None:
     hashed = _approved_gate(manifest_sha256=MANIFEST_SHA256)
     instances = [
@@ -859,7 +857,7 @@ def test_every_decision_example_still_validates_under_the_one_line_title(decisio
     assert violations(DECISION, _decision_examples()[decision_id]) == []
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the generated Ajv validator")
+@needs_ajv
 def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_person() -> None:
     refused = [_decision_with_title(text) for _, text in TITLE_TEXTS]
     refused += [_decision_with_person(f"A.{char}Owner") for char in LINE_BREAKS]
@@ -1020,7 +1018,7 @@ CALIBRATION_VERDICTS = [
 ]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_capabilities_validator_agrees_on_each_calibration() -> None:
     instances = [_capabilities(calibration) for calibration, _ in CALIBRATION_VERDICTS]
     assert [violations(CAPABILITIES_ID, instance) == [] for instance in instances] == [
@@ -1137,7 +1135,7 @@ def test_the_product_model_reads_the_legal_owner() -> None:
     assert product.identity.legal_owner == "TST Holdings B.V."
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_product_validator_agrees_on_the_legal_owner() -> None:
     valid = [_product(**IDENTITY, legal_owner="TST Holdings B.V."), _product(legal_owner="TST Holdings B.V.")]
     refused = [_product(**IDENTITY, legal_owner=value) for value, _ in LEGAL_OWNER_REFUSED.values()]
@@ -1252,7 +1250,7 @@ def test_every_product_example_published_before_still_validates() -> None:
     assert [_product_violations(product) for product in before] == [[], []]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_product_validator_agrees_on_each_identity() -> None:
     valid = [
         _product(**IDENTITY),

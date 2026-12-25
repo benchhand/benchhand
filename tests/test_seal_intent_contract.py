@@ -12,21 +12,17 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-from ajv_support import ajv_verdicts
+from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import ContractRefusal, SealIntent, violations
 from benchhand_contracts.models.record import seal_intent_schema
 from pydantic import ValidationError
 
 SEAL_INTENT_ID = "https://benchhand.dev/contracts/record/seal-intent.schema.json"
-SEAL_INTENT_VALIDATOR = (
-    Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/seal-intent.validate.js"
-)
+SEAL_INTENT_VALIDATOR = VALIDATORS / "record/seal-intent.validate.js"
 REQUIRED = ["version", "manifest_sha256", "build_digest", "carried"]
 CARRIED_REQUIRED = ["kind", "subject", "staged_manifest_sha256"]
 
@@ -184,7 +180,7 @@ def test_the_description_keeps_the_build_digest_apart_from_the_version_digest() 
     assert "different values" in description
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs_ajv
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     missing_staged_manifest = _intent()
     del missing_staged_manifest["carried"][0]["staged_manifest_sha256"]
