@@ -12,21 +12,27 @@
   every pair gets the exact overlap components (``measure.overlap_components``). A component that no qualified fit
   explains is an unintended overlap, a collision. FCL only orders the pairs, nearest first; it never clears one.
 - **Between samples.** A sample proves nothing about the poses beside it. Between two samples, every pose is within
-  half the motion the kinematic model evaluates between them of one of them: half the difference of the two
-  configurations it is given, in radians or mm, not half the step requested, which the absolute joint value rounds
-  (at a nominal of 2**48 deg half a degree turns 9/1024 rad). So no point of a moving occurrence is then more than
-  ``r`` times that half turn from where it was, ``r`` being its distance from the axis, or that half for a prismatic
-  joint. A
-  point where the pair could meet on the interval lies in the other occurrence's bounding box and within that
-  distance of the moving one's box at one of the two samples, so ``r`` is at most the farthest corner from the axis
-  of what those boxes share, and of the moving occurrence's own box; where they share nothing the pair can't meet.
-  A pair is certified clear on the interval when its exact distance at both samples exceeds that bound. Otherwise
+  half the motion the kinematic model evaluates between them of one of them. That motion is read from the two
+  placements the model gives the moving occurrence, never from the configurations it was given: the displacement of
+  a point is ``(R1 - R0) R0^-1 (p - t0) + (t1 - t0)``, an affine function of where the point is at the first sample,
+  so over a box it is largest at a corner. It is exact for a prismatic joint, whose two rotations are the same, and a
+  chord for a revolute one, whose arc strays from its nearer end by at most half the chord over ``cos(turn / 4)``,
+  ``turn`` being the larger of the turn evaluated and the configurations' difference. ``MOTION_SLACK_MM`` is added
+  for the rounding of that arithmetic. No point of the moving occurrence then travels farther than that from its
+  place at the nearer sample, the largest at a corner of its box. A point where the pair could meet on the interval
+  lies in the other occurrence's bounding box and within that distance of the moving one's box at one of the two
+  samples; its chord is no more than the largest at a corner of what those boxes share, since a rigid motion moves
+  every point as far as the others at its distance from the axis. Where they share nothing the pair can't meet. A
+  pair is certified clear on the interval when its exact distance at both samples exceeds that bound. Otherwise
   the step is halved, only for the pairs not yet certified, down to 1/64 of the first step. At
   the floor an uncertified pair leaves the interval unbounded. The search goes from ``nominal`` outwards: an interval
   is searched, its middle sample and then its earlier half first, before the sample at its end, so the collision a
   side reports is the earliest the search reaches. The distance is the exact one between the boundaries
   (``measure.distance``, spread over OCCT's thread pool, since it is most of a sweep's time), or the gap of the two
   bounding boxes where that already exceeds the bound, which is never more than it.
+- **Magnitudes.** A request whose placements or joint values hold a number beyond ``MAX_MAGNITUDE`` (1e6 mm or
+  deg) in magnitude is refused before anything is posed, as the contract refuses it. At ``2**48`` each evaluated pose
+  rounds by more than the 1/64 a sweep resolves; at 1e6 a float's spacing is about 1e-10.
 - **Fit regions.** A ``fit`` or ``contact`` interface whose regions all contain the joint's origin touches at every
   pose by design. Its regions leave the clearance bound as the sample rule allows and no further: a component the fit
   doesn't explain reaches outside one of its regions' strict interior, so it meets what is left of that region's
@@ -60,6 +66,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from benchhand_contracts import fit_region
+from pydantic import RootModel
 
 from benchhand_kernel import collision, measure, placement
 
@@ -72,6 +79,15 @@ FLOOR: Final = STEP / 64
 """The smallest step the halving reaches."""
 CLEAR_SLACK_MM: Final = 1e-6
 """What a distance must exceed the bound by: the rounding of OCCT's distance and of a pose."""
+MOTION_SLACK_MM: Final = 1e-9
+"""What the motion between two samples is padded by: the rounding of reading it from the two placements, whose
+numbers are at most ``MAX_MAGNITUDE``."""
+MAX_MAGNITUDE: Final = 1e6
+"""The largest magnitude, in mm or deg, of a number of a placement or of a joint's ``axis``, ``origin``, ``nominal``
+or ``range`` that a sweep admits, as ``KernelSweepMagnitude`` bounds it. A float's spacing there is about 1e-10, many
+orders under the 1/64 mm or deg a sweep resolves."""
+MAX_TURN: Final = math.pi / 2
+"""The largest turn between two samples whose arc the chord bounds; a sweep's steps of at most 1 deg never reach it."""
 CUT_INSET_MM: Final = 2 * fit_region.REGION_TOLERANCE_MM
 """How far inside each face of a fit region its cut stops: the band a sample reads as the region's boundary, and as
 much again for the bounds of a component, which may reach that far past the component itself."""
@@ -88,6 +104,28 @@ Point = tuple[float, float, float]
 
 class SweepError(ValueError):
     """A request the sweep can't be answered for: it is refused as a malformed query."""
+
+
+def _numbers(values: Sequence[Any]) -> tuple[float, ...]:
+    """The numbers of a generated list, whose bounded items are root models."""
+    return tuple(float(each.root if isinstance(each, RootModel) else each) for each in values)
+
+
+def _bounded(values: Sequence[float], what: str) -> None:
+    if not all(abs(each) <= MAX_MAGNITUDE for each in values):
+        raise SweepError(
+            f"{what} holds a number beyond {MAX_MAGNITUDE:g} in magnitude, the most a sweep admits"
+        )
+
+
+def _admit(request: Any) -> None:
+    """Refuse a request with a number beyond ``MAX_MAGNITUDE``, which the contract already refuses on the wire."""
+    for each in request.occurrences:
+        _bounded(_numbers(each.placement), f"the placement of {each.occurrence}")
+    for each in request.joints:
+        for name in ("axis", "origin", "range"):
+            _bounded(_numbers(getattr(each, name)), f"the {name} of joint {each.joint}")
+        _bounded((float(each.nominal),), f"the nominal of joint {each.joint}")
 
 
 @dataclass(frozen=True)
@@ -156,15 +194,12 @@ WHOLE: Final = (Piece(),)
 
 @dataclass
 class Pair:
-    """A moving occurrence and one that doesn't move with the joint, with the qualified fits that name them. ``rate``
-    is how far, in mm, a point of the moving occurrence travels for one unit of the joint's configuration, a radian or
-    a mm, at most.
+    """A moving occurrence and one that doesn't move with the joint, with the qualified fits that name them.
     ``bounds`` holds the pair's clearance bounds, one per fit whose regions were cut (``applied``), or the plain one:
     an interval is certified when every piece of one of them clears it."""
 
     moving: str
     other: str
-    rate: float
     fits: tuple[Fit, ...] = ()
     bounds: tuple[tuple[Piece, ...], ...] = (WHOLE,)
     applied: tuple[Fit, ...] = ()
@@ -220,7 +255,7 @@ class Scene:
         for each in request.occurrences:
             if each.occurrence in self.nominal:
                 raise SweepError("the occurrences name an occurrence twice")
-            self.nominal[each.occurrence] = tuple(each.placement)
+            self.nominal[each.occurrence] = _numbers(each.placement)
             self.pn[each.occurrence] = each.pn
         self.shape_of = shape_of
         self._placed: dict[str, Any] = {}
@@ -345,12 +380,11 @@ def _located(component: measure.Component, pair: Pair, pose: Pose) -> tuple[str,
 
 @dataclass(frozen=True)
 class Joint:
-    """A moving joint: its world axis and origin at nominal, its range and how its travel is measured."""
+    """A moving joint: its world origin at nominal, its range and how its travel is measured."""
 
     ident: str
     revolute: bool
     origin: Point
-    axis: Point
     nominal: float
     low: float
     high: float
@@ -359,29 +393,71 @@ class Joint:
     def unit(self) -> str:
         return "deg" if self.revolute else "mm"
 
-    def rate(self, reach: float) -> float:
-        """The most a point ``reach`` mm from the axis travels per unit of the configuration: a radian, or a mm."""
-        return reach if self.revolute else 1.0
-
     def configuration(self, value: float) -> float:
         """The configuration the kinematic model is given for the joint at ``value``: radians, or mm
         (``kinematics.Kinematics``)."""
         return math.radians(value) if self.revolute else value
 
-    def reach(self, box: Any) -> float:
-        """How far the farthest corner of ``box`` is from the axis."""
-        return self.farthest(*_corners(box))
 
-    def farthest(self, low: Sequence[float], high: Sequence[float]) -> float:
-        """How far the farthest corner of the box from ``low`` to ``high`` is from the axis: no point of the box is
-        farther, since the distance from a line is convex."""
+def _inverted(rotation: Sequence[Sequence[float]]) -> list[list[float]]:
+    """The inverse of a 3x3 matrix whose determinant is near 1: its adjugate over its determinant. A placement's
+    rotation is a rotation only within ``placement.TOLERANCE``, so its transpose isn't its inverse."""
+    (a, b, c), (d, e, f), (g, h, i) = rotation
+    adjugate = [
+        [e * i - f * h, c * h - b * i, b * f - c * e],
+        [f * g - d * i, a * i - c * g, c * d - a * f],
+        [d * h - e * g, b * g - a * h, a * e - b * d],
+    ]
+    determinant = a * adjugate[0][0] + b * adjugate[1][0] + c * adjugate[2][0]
+    return [[value / determinant for value in row] for row in adjugate]
+
+
+@dataclass(frozen=True)
+class Motion:
+    """How the kinematic model moves an occurrence between two samples, read from the two placements it gives it: a
+    point at ``p`` at the first is displaced by ``turn (p - start) + shift``. ``reach`` is the most a point strays
+    from the nearer of its two places for a chord of 1 mm: 1/2 for a straight motion, more for an arc, and inf for a
+    turn past ``MAX_TURN``."""
+
+    turn: tuple[Point, Point, Point]
+    start: Point
+    shift: Point
+    reach: float
+
+    @classmethod
+    def between(cls, first: Matrix, last: Matrix, who: str, least_turn: float) -> Motion:
+        """The motion from the placement ``first`` to ``last``; ``least_turn`` is the turn, in radians, the arc takes at
+        least. ``(R1 - R0)`` is taken first, so the two equal rotations of a prismatic joint give a turn of 0."""
+        try:
+            (r0, t0), (r1, t1) = placement.rigid(first, who), placement.rigid(last, who)
+        except placement.PlacementError as failure:
+            raise SweepError(str(failure)) from None
+        back = _inverted(r0)
+        apart = [[r1[row][k] - r0[row][k] for k in range(3)] for row in range(3)]
+        turn = tuple(
+            tuple(sum(apart[row][k] * back[k][column] for k in range(3)) for column in range(3))
+            for row in range(3)
+        )
+        spin = math.hypot(turn[2][1] - turn[1][2], turn[0][2] - turn[2][0], turn[1][0] - turn[0][1]) / 2
+        angle = max(math.atan2(spin, 1 + (turn[0][0] + turn[1][1] + turn[2][2]) / 2), least_turn)
+        reach = 1 / (2 * math.cos(angle / 4)) if angle < MAX_TURN else math.inf
+        shift = tuple(t1[index] - t0[index] for index in range(3))
+        return cls(turn, t0, shift, reach)  # type: ignore[arg-type]
+
+    def chord(self, point: Sequence[float]) -> float:
+        """How far the point at ``point`` at the first sample is from its place at the last."""
+        offset = [point[index] - self.start[index] for index in range(3)]
+        return math.hypot(
+            *(self.shift[row] + sum(self.turn[row][k] * offset[k] for k in range(3)) for row in range(3))
+        )
+
+    def strays(self, low: Sequence[float], high: Sequence[float]) -> float:
+        """The most a point of the box from ``low`` to ``high`` strays from the nearer of its places at the two samples,
+        with ``MOTION_SLACK_MM``: the chord is largest at a corner, since it is the length of an affine function."""
+        if math.isinf(self.reach):
+            return math.inf
         corners = itertools.product(*zip(low, high, strict=True))
-        return max(self._from_axis(corner) for corner in corners)
-
-    def _from_axis(self, corner: Sequence[float]) -> float:
-        offset = [corner[index] - self.origin[index] for index in range(3)]
-        along = sum(offset[index] * self.axis[index] for index in range(3))
-        return math.dist(offset, [along * each for each in self.axis])
+        return self.reach * max(self.chord(corner) for corner in corners) + MOTION_SLACK_MM
 
 
 @dataclass
@@ -433,6 +509,7 @@ class Side:
         self.samples = 0
         self._poses: dict[float, Pose] = {}
         self._apart: dict[tuple[float, str, str, int, int], float] = {}
+        self._motions: dict[tuple[float, float, str], Motion] = {}
         self._fcl = collision.CollisionModel(self.scene.shape_of)
 
     def value(self, travel: float) -> float:
@@ -502,30 +579,36 @@ class Side:
         )
 
     def _bound(self, pair: Pair, start: float, end: float) -> float | None:
-        """The most a point where the pair could meet travels from the nearer of ``start`` and ``end``, or None when
-        the pair can't meet between them. Such a point is in the other occurrence's box and, at the nearer end, no
-        farther than the moving occurrence's widest travel from its box: its distance from the axis is at most the
-        farthest corner of where those boxes meet. The motion is half the configurations' difference the model evaluates
-        at ``start`` and ``end``, whatever rounding the absolute joint value takes."""
-        half = (
-            abs(self.joint.configuration(self.value(end)) - self.joint.configuration(self.value(start))) / 2
-        )
-        travel = pair.rate * half + CLEAR_SLACK_MM
-        (first_low, first_high), (last_low, last_high) = (
-            _corners(self.pose(each).box(pair.moving)) for each in (start, end)
-        )
+        """The most a point where the pair could meet strays from its place at the nearer of ``start`` and ``end``, or
+        None when the pair can't meet between them. Such a point is in the other occurrence's box and, at the nearer
+        end, no farther from the moving occurrence's box than any point of it strays, so its chord is at most the
+        largest at a corner of where those boxes meet, and at most the largest of the moving box's own corners. Both
+        are read from the placements the model evaluates at ``start`` and ``end``."""
+        motion = self._motion(pair.moving, start, end)
+        first, last = (_corners(self.pose(each).box(pair.moving)) for each in (start, end))
+        own = motion.strays(*first)
         other_low, other_high = _corners(self.scene.box(pair.other))
         low = [
-            max(min(one, other) - travel, static)
-            for one, other, static in zip(first_low, last_low, other_low, strict=True)
+            max(min(one, other) - own, static)
+            for one, other, static in zip(first[0], last[0], other_low, strict=True)
         ]
         high = [
-            min(max(one, other) + travel, static)
-            for one, other, static in zip(first_high, last_high, other_high, strict=True)
+            min(max(one, other) + own, static)
+            for one, other, static in zip(first[1], last[1], other_high, strict=True)
         ]
         if any(one > other for one, other in zip(low, high, strict=True)):
             return None
-        return min(pair.rate, self.joint.rate(self.joint.farthest(low, high))) * half
+        return min(own, motion.strays(low, high))
+
+    def _motion(self, path: str, start: float, end: float) -> Motion:
+        """The motion of ``path`` from ``start`` to ``end``, whose turn is at least the configurations' difference."""
+        key = (start, end, path)
+        if key not in self._motions:
+            ends = [self.joint.configuration(self.value(each)) for each in (start, end)]
+            least = abs(ends[1] - ends[0]) if self.joint.revolute else 0.0
+            first, last = (self.pose(each).matrix(path) for each in (start, end))
+            self._motions[key] = Motion.between(first, last, path, least)
+        return self._motions[key]
 
     def certify(self, start: float, end: float, pairs: Sequence[Pair], found: Outcome) -> Hit | None:
         """Certify ``pairs`` clear from ``start`` to ``end``, whose start is a clear sample, halving where a bound is
@@ -584,7 +667,7 @@ def _remainder(scene: Scene, path: str, region: Region) -> Piece:
     return Piece(path, left)
 
 
-def _pair(scene: Scene, moving: str, other: str, rate: float, named: tuple[Fit, ...]) -> Pair:
+def _pair(scene: Scene, moving: str, other: str, named: tuple[Fit, ...]) -> Pair:
     """The pair with a bound for each fit whose regions cut: each region's remainder against the whole of the other
     occurrence. A fit whose cut fails gives no bound and stays out of ``applied``."""
     bounds, applied = [], []
@@ -594,38 +677,35 @@ def _pair(scene: Scene, moving: str, other: str, rate: float, named: tuple[Fit, 
         except measure.MeasureError:
             continue
         applied.append(fit)
-    return Pair(moving, other, rate, named, tuple(bounds) or (WHOLE,), tuple(applied))
+    return Pair(moving, other, named, tuple(bounds) or (WHOLE,), tuple(applied))
 
 
-def _pairs(scene: Scene, joint: Joint, moving: frozenset[str], fits: Sequence[Fit]) -> list[Pair]:
+def _pairs(scene: Scene, moving: frozenset[str], fits: Sequence[Fit]) -> list[Pair]:
     """Each moving occurrence against each occurrence that stays, in order of their paths."""
     pairs = []
     for path in sorted(moving):
-        rate = joint.rate(joint.reach(measure.box(scene.at_nominal(path))))
         for other in sorted(set(scene.nominal) - moving):
             named = tuple(each for each in fits if each.names(path, other))
-            pairs.append(_pair(scene, path, other, rate, named))
+            pairs.append(_pair(scene, path, other, named))
     return pairs
 
 
 def _world_joint(each: Any, scene: Scene) -> Joint:
-    """A moving joint of the request with its axis and origin taken into the world frame at nominal."""
+    """A moving joint of the request with its origin taken into the world frame at nominal."""
     rotation, translation = placement.rigid(scene.nominal[each.parent], each.parent)
-    origin = tuple(
-        translation[row] + sum(rotation[row][column] * each.origin[column] for column in range(3))
+    origin = _numbers(each.origin)
+    world = tuple(
+        translation[row] + sum(rotation[row][column] * origin[column] for column in range(3))
         for row in range(3)
     )
-    axis = [sum(rotation[row][column] * each.axis[column] for column in range(3)) for row in range(3)]
-    length = math.hypot(*axis)
-    unit = tuple(value / length for value in axis)
+    low, high = _numbers(each.range)
     return Joint(
         each.joint,
         each.type.value == "revolute",
-        origin,  # type: ignore[arg-type]
-        unit,  # type: ignore[arg-type]
-        each.nominal,
-        each.range[0],
-        each.range[1],
+        world,  # type: ignore[arg-type]
+        float(each.nominal),
+        low,
+        high,
     )
 
 
@@ -639,17 +719,18 @@ def _kinematics(request: Any, scene: Scene) -> Any:
         raise SweepError("the joints name a joint twice")
     joints = {}
     for each in request.joints:
-        if not each.range[0] <= each.nominal <= each.range[1]:
+        low, high = _numbers(each.range)
+        if not low <= each.nominal <= high:
             raise SweepError(f"the nominal of joint {each.joint} is outside its range")
         joints[each.joint] = ProjectJoint.model_validate(
             {
                 "type": each.type.value,
                 "parent": each.parent,
                 "child": each.child,
-                "axis": each.axis,
-                "origin": each.origin,
+                "axis": list(_numbers(each.axis)),
+                "origin": list(_numbers(each.origin)),
                 "nominal": each.nominal,
-                "range": each.range,
+                "range": [low, high],
             }
         )
     try:
@@ -709,7 +790,7 @@ def _joint_subjects(each: Any, scene: Scene, model: Any, fits: Sequence[Fit]) ->
     joint = _world_joint(each, scene)
     moving = model.moving(joint.ident)
     qualified = _qualified(fits, joint, scene)
-    pairs = _pairs(scene, joint, moving, qualified)
+    pairs = _pairs(scene, moving, qualified)
     used = [each for each in qualified if any(each in pair.applied for pair in pairs)]
     left_out = [fit.raw.model_dump(mode="json", exclude_none=True) for fit in used]
     subjects = []
@@ -721,7 +802,9 @@ def _joint_subjects(each: Any, scene: Scene, model: Any, fits: Sequence[Fit]) ->
 
 def joint_sweep(request: Any, shape_of: Callable[[str], Any]) -> dict[str, Any]:
     """The ``values`` of a ``joint_sweep`` result for ``request``, whose parts' shapes ``shape_of`` gives by part
+    number ``shape_of`` gives by part
     number in their own frame. ``SweepError`` for a request that can't be answered."""
+    _admit(request)
     scene = Scene(request, shape_of)
     model = _kinematics(request, scene)
     fits = _fits(request, scene.nominal)

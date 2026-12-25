@@ -1,6 +1,29 @@
 ...@../../classes
 direction: right
 
+"aggregate__provider_protocol__SolverSolveInput": {
+  class: aggregate
+  label: "SolverSolveInput"
+  "provider_protocol__SolverSolveInput": {
+    class: owned
+    label: "SolverSolveInput  «type»"
+    shape: sql_table
+    "mesh": "AbsPath" { constraint: "req" }
+    "meshSha256": "Sha256" { constraint: "req" }
+    "groupMap": "AbsPath" { constraint: "req" }
+    "material": "SolverElasticMaterial" { constraint: "req" }
+    "held": "SolverGroupId[1..64]" { constraint: "req" }
+    "forces": "SolverSolveForce[1..64]" { constraint: "req" }
+    "excludeMm": "number" { constraint: "req" }
+  }
+  "provider_protocol__SolverSolveForce": {
+    class: owned
+    label: "SolverSolveForce  «type»"
+    shape: sql_table
+    "group": "SolverGroupId" { constraint: "req" }
+    "forceN": "SolverVec3" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__SolverSolveOutput": {
   class: aggregate
   label: "SolverSolveOutput"
@@ -47,14 +70,6 @@ direction: right
     "outDir": "AbsPath" { constraint: "req" }
     "input": "CliRunInput" { constraint: "req" }
   }
-}
-"provider_protocol__HookParamsBase": {
-  class: owned
-  label: "HookParamsBase  «type»"
-  shape: sql_table
-  "projectRoot": "AbsPath" { constraint: "req" }
-  "outDir": "AbsPath" { constraint: "req" }
-  "input": "object" { constraint: "req" }
 }
 "provider_protocol__CancelParams": {
   class: owned
@@ -110,24 +125,19 @@ direction: right
   "samples": "integer" { constraint: "req" }
   "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
 }
-"provider_protocol__SolverDensityOutput": {
-  class: owned
-  label: "SolverDensityOutput  «type»"
-  shape: sql_table
-  "converged": "boolean" { constraint: "req" }
-  "code": "SolverDensityCode = topopt.not_converged|topopt.no_support|…"
-  "iterations": "integer"
-  "compliance": "number[0..200]"
-  "achievedVolumeFraction": "number"
-  "elements": "integer"
-  "libraryVersion": "string" { constraint: "req" }
-}
 "stub__provider_protocol__KernelSweepFit": {
   class: stub
   label: "KernelSweepFit"
-  link: "./kernelmasspropsoutput.svg"
+  link: "./kernelsweepfit.svg"
+}
+"stub__provider_protocol__SolverElasticMaterial": {
+  class: stub
+  label: "SolverElasticMaterial"
+  link: "./solverdensityoutput.svg"
 }
 
 "provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
+"aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."forces" -> "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveForce": "forces [1..64]" { class: composition }
 "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSolveOutput"."forces" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverForceCheck": "forces [1..64]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.13.0",
+  "x-version": "3.0.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -3321,10 +3321,10 @@
           "minItems": 1
         },
         "occurrences": {
-          "description": "The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them",
+          "description": "The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them, each number of a placement at most `1e6` in magnitude",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/KernelInterferenceOccurrence"
+            "$ref": "#/$defs/KernelSweepOccurrence"
           },
           "maxItems": 5000,
           "minItems": 2
@@ -3475,8 +3475,62 @@
         }
       ]
     },
+    "KernelSweepOccurrence": {
+      "description": "One placed occurrence of a sweep's scene, as a `KernelInterferenceOccurrence` is, with each number of its placement at most `1e6` in magnitude",
+      "type": "object",
+      "properties": {
+        "occurrence": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "placement": {
+          "description": "A 4×4 row-major matrix, in mm",
+          "type": "array",
+          "items": {
+            "description": "A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept",
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "maxItems": 16,
+          "minItems": 16
+        }
+      },
+      "required": [
+        "occurrence",
+        "pn",
+        "placement"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "occurrence": "moving",
+          "pn": "HSW-0002",
+          "placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            12.5,
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
     "KernelSweepJoint": {
-      "description": "One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm",
+      "description": "One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm. Each number is at most `1e6` in magnitude",
       "type": "object",
       "properties": {
         "joint": {
@@ -3494,7 +3548,10 @@
         "axis": {
           "type": "array",
           "items": {
-            "type": "number"
+            "description": "A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept",
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
           },
           "maxItems": 3,
           "minItems": 3
@@ -3502,18 +3559,27 @@
         "origin": {
           "type": "array",
           "items": {
-            "type": "number"
+            "description": "A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept",
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
           },
           "maxItems": 3,
           "minItems": 3
         },
         "nominal": {
-          "type": "number"
+          "description": "A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept",
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
         },
         "range": {
           "type": "array",
           "items": {
-            "type": "number"
+            "description": "A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept",
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
           },
           "maxItems": 2,
           "minItems": 2

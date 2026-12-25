@@ -32,6 +32,7 @@ On fleet (64-core arm64), the lamp's request, from reading the STEP files to the
 | Bound only, under py-spy | 7 | 201 s | 46 |
 | After, under py-spy | 5 | 39 s | 46 |
 | After, 3 runs | 5 to 21 | 36.5 s, 37.4 s, 37.1 s | 46 |
+| After the magnitude bound and the evaluated motion | 20 | 37.7 s | 46 |
 
 Both sides still `pass` with 45 deg.
 
@@ -42,7 +43,14 @@ In `providers/kernel/tests/kernel/test_joint_sweep.py`:
 - `test_a_thin_post_near_the_axis_of_a_long_arm_fails_where_the_exhaustive_sweep_first_finds_an_overlap`: an exhaustive sweep, with the exact Boolean at every 1/64 deg, first overlaps at 30.15625 deg. The sweep fails there and certifies only to 30.125 deg.
 - `test_a_long_arm_turning_0_2_mm_between_the_plates_of_a_fork_is_certified_without_halving_a_first_step`: the lamp's hinge in small, with one sample a degree, 11 and 21 a side, where the old bound took 81 and 161.
 - `test_in_hinge_sweep_high_fails_with_a_collision_at_the_first_halved_sample_past_60_deg_naming_the_block` now certifies one more 1/64 deg before the touch at 60 deg: `measured` is 60 less 1/64, where it was 60 less 2/64.
-- `test_a_huge_nominal_bounds_the_arm_by_the_angle_the_model_evaluates_not_the_step_requested`: at a nominal of 2\*\*48 deg, the joint value rounds, so half a degree turns the arm 9/1024 rad. The exhaustive Boolean check of the poses the model evaluates first overlaps at 30/64 deg, with both ends clear. The bound now takes the turn the model evaluates, so the sweep fails there. With the requested step it read `pass`.
+- `test_a_joint_at_2_48_is_refused_by_the_contract_and_by_the_kernel_and_never_swept`: review r1's revolute case and the delta review's prismatic case, both at 2\*\*48. At that size each evaluated pose rounds by more than the 1/64 a sweep resolves, so the revolute case read `pass` before fix1 and the prismatic one still read `pass` after it. The provider now refuses both with `invalid-params`, and the kernel refuses a request that gets past the contract with `kernel.query_invalid`. Both fail on c59d2721f.
+- `test_past_the_admission_the_bound_of_the_poses_evaluated_at_2_48_mm_still_never_passes_the_slide`: the prismatic case again, with the admission check taken away. The bound now reads the motion from the two placements the model evaluates, so the side fails before the overlap at 21/64 mm. On c59d2721f the same request passed with `measured` 7/16.
+- `test_a_slide_near_1e6_mm_fails_where_the_exhaustive_sweep_first_finds_a_thin_post`: an origin and a nominal near 999,990 mm, in range. A thin post sits between two first-step samples, and the exhaustive check of the evaluated poses every 1/64 mm first overlaps at 3 20/64 mm. The sweep fails there.
+- `packages/benchhand-core/tests/checks/test_sweep.py::test_a_scene_placed_or_jointed_beyond_1e6_is_refused_by_the_contract_before_it_is_swept`: the host's request with a nominal or a placement of 2\*\*48 fails the generated contract, so the host never sends it and the sweep reads `unknown` with `sweep.not_run`. At 1e6 the request validates.
+
+## The magnitude bound
+
+`provider/protocol.schema.json` 3.0.0 bounds each number of a `joint_sweep` placement, and each of a joint's `axis`, `origin`, `nominal` and `range`, at `1e6` in magnitude (`KernelSweepMagnitude`). The kernel checks the same bound, `sweep.MAX_MAGNITUDE`, before it poses anything. A float's spacing at 1e6 is about 1e-10. The bound between two samples now comes from the two evaluated placements: the largest chord at a corner, over `2 cos(turn / 4)` for an arc, plus `MOTION_SLACK_MM` (1e-9 mm). The bump gate classes a tighter bound as breaking, so the schema takes a major version, but the wire protocol stays 1.
 
 ## Known gaps
 

@@ -338,48 +338,136 @@ def test_a_long_arm_turning_0_2_mm_between_the_plates_of_a_fork_is_certified_wit
     }
 
 
-def _evaluated(nominal: int, travels: list[float]) -> list[tuple[float, ...]]:
-    """The arm's placement that the kinematic model gives at each of ``travels`` from ``nominal``: the poses a sweep
-    evaluates, rounded through the absolute joint value as the sweep's are."""
+def _evaluated(joint: dict[str, Any], travels: list[float]) -> list[tuple[float, ...]]:
+    """The placement of the joint's child that the kinematic model gives at each of ``travels`` from its nominal:
+    the poses a sweep evaluates, rounded through the absolute joint value as the sweep's are."""
     from benchhand_contracts.models.project.assembly_schema import ProjectJoint
     from benchhand_kernel.kinematics import Kinematics
 
-    joint = {"type": "revolute", "parent": "base", "child": "arm", "axis": [1, 0, 0], "origin": [0, 0, 0]}
-    joint |= {"nominal": nominal, "range": [nominal, nominal + 1]}
-    model = Kinematics({"j-001": ProjectJoint.model_validate(joint)}, {"base": IDENTITY, "arm": IDENTITY})
-    return [model.placements({"j-001": nominal + each})["arm"] for each in travels]
+    table = {"j-001": ProjectJoint.model_validate({key: joint[key] for key in joint if key != "joint"})}
+    model = Kinematics(table, {joint["parent"]: IDENTITY, joint["child"]: IDENTITY})
+    return [model.placements({"j-001": joint["nominal"] + each})[joint["child"]] for each in travels]
 
 
-def test_a_huge_nominal_bounds_the_arm_by_the_angle_the_model_evaluates_not_the_step_requested(
+HUGE = 2**48
+"""A joint value whose poses round by more than a sweep resolves: to 1/16 deg or mm, and to 2**-10 rad."""
+SLIDE = {"joint": "j-001", "type": "prismatic", "parent": "base", "child": "slide", "axis": [1, 0, 0]}
+THIN = ((-3 / 256, -1, -1), (3 / 128, 2, 2))
+"""A plate 3/128 mm thin along X, centred on its origin."""
+
+
+def _slide_scene(world: World, joint: dict[str, Any], post_at: float) -> dict[str, Any]:
+    """A thin slide (TST-0002) on the prismatic ``joint``, a post as thin ``post_at`` mm along X, and a ``base`` out
+    of the way."""
+    parts = {"TST-0001": box((100, 100, 100), (1, 1, 1)), "TST-0002": box(*THIN), "TST-0003": box(*THIN)}
+    post = IDENTITY.copy()
+    post[3] = post_at
+    return {
+        "operation": "joint_sweep",
+        "geometry": [world.part(pn, shape) for pn, shape in parts.items()],
+        "occurrences": [
+            {"occurrence": "base", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "slide", "pn": "TST-0002", "placement": IDENTITY},
+            {"occurrence": "post", "pn": "TST-0003", "placement": post},
+        ],
+        "joints": [joint],
+    }
+
+
+@pytest.mark.parametrize(
+    "huge",
+    [
+        {"type": "revolute", "child": "arm", "origin": [0, 0, 0], "nominal": HUGE, "range": [HUGE, HUGE + 1]},
+        {"origin": [HUGE + 1 / 16, 0, 0], "nominal": HUGE, "range": [HUGE, HUGE + 7 / 16]},
+    ],
+    ids=["revolute", "prismatic"],
+)
+def test_a_joint_at_2_48_is_refused_by_the_contract_and_by_the_kernel_and_never_swept(
+    make_world: Any, huge: dict[str, Any]
+) -> None:
+    """Review r1's revolute case, where half a degree turned the arm 9/1024 rad, and the delta review's prismatic one,
+    where the model adds the travel to an origin of 2**48 mm, so a pose rounds by 1/16 mm: each strays further than
+    the bound between two samples allowed for. The contract bounds every number that places a sweep at 1e6, so the
+    provider refuses the request, and the kernel refuses one it is given past the contract before it poses anything."""
+    from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
+    from benchhand_kernel import sweep
+
+    world = make_world()
+    request = _slide_scene(world, SLIDE | {"origin": [0, 0, 0], "nominal": 0, "range": [0, 1]}, 3 / 8)
+    request["occurrences"][1]["occurrence"] = request["joints"][0]["child"] = huge.get("child", "slide")
+    joint = request["joints"][0] | huge
+
+    error = world.inspect({**request, "joints": [joint]}).reply["error"]
+    admitted = KernelJointSweepInput.model_validate(request)
+    admitted.joints[0].nominal = HUGE
+    with pytest.raises(sweep.SweepError) as refused:
+        sweep.joint_sweep(admitted, lambda pn: pytest.fail(f"the kernel read {pn}"))
+
+    assert error["data"]["code"] == "invalid-params"
+    assert error["data"]["detail"]["pointer"].startswith("/input/joints/0/")
+    assert "nominal of joint j-001 holds a number beyond 1e+06" in str(refused.value)
+
+
+def test_past_the_admission_the_bound_of_the_poses_evaluated_at_2_48_mm_still_never_passes_the_slide(
+    make_world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delta review's prismatic case with the admission taken away: the model adds each travel to an origin of
+    2**48 + 1/16 mm and the poses round to 1/16 mm, so the ends of [7/32, 7/16] are 13/128 mm from the post, more than
+    half the configurations' difference there, 3/32 mm, while the pose at 21/64 overlaps it. The bound takes the motion the two
+    placements evaluate, not the configurations' difference, so the side never passes nor credits travel through the
+    overlap. Before, it passed with 7/16 mm."""
+    from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
+    from benchhand_kernel import sweep
+
+    world = make_world()
+    request = KernelJointSweepInput.model_validate(
+        _slide_scene(world, SLIDE | {"origin": [0, 0, 0], "nominal": 0, "range": [0, 1]}, 3 / 8)
+    )
+    joint = request.joints[0]
+    joint.origin, joint.nominal, joint.range = [HUGE + 1 / 16, 0, 0], HUGE, [HUGE, HUGE + 7 / 16]  # type: ignore[assignment]
+    shapes = {"TST-0001": box((100, 100, 100), (1, 1, 1)), "TST-0002": box(*THIN), "TST-0003": box(*THIN)}
+    monkeypatch.setattr(sweep, "_admit", lambda _: None)
+
+    high = sweep.joint_sweep(request, shapes.__getitem__)["subjects"][1]
+
+    assert (high["side"], high["status"], high["reason"], high["collision"]["b"]) == (
+        "high",
+        "fail",
+        "sweep.collision",
+        "post",
+    )
+    assert high["measured"] < 21 / 64
+
+
+def test_a_slide_near_1e6_mm_fails_where_the_exhaustive_sweep_first_finds_a_thin_post(
     make_world: Any,
 ) -> None:
-    """At a nominal of 2**48 deg the joint values round to 1/16 deg and their radians to 2**-10, so the model turns
-    the arm 9/1024 rad, 0.5036 deg, for each half of the first step of 1 deg. A post 10 mm from the axis sits at that
-    turn; both ends of the step clear it by 0.0878 mm, more than half a degree's travel there, 0.0873 mm. The sweep
-    bounds the step by the turn evaluated, halves it, and fails at the first pose that overlaps."""
+    """The delta review's prismatic case moved in range: an origin and a nominal near 999,990 mm, so each pose rounds
+    through a joint value near 1e6. A post 3/128 mm thin sits 3 21/64 mm out, between the samples at 3 and 4 mm, so
+    only the halving reaches it. The exhaustive check of the poses the model evaluates, every 1/64 mm, first overlaps
+    at 3 20/64 mm; the sweep fails there. The interval before it ends 1/128 mm from the post, which is no more than
+    half its step, so the sweep certifies no travel past the pose 2/64 mm short of the overlap."""
     from benchhand_kernel import measure
 
     world = make_world()
-    nominal = 2**48
-    arm, post = box((-1, 1, -0.00005), (2, 99, 0.0001)), box((-1, 9.999, -0.00005), (2, 0.002, 0.0001))
-    parts = {"TST-0001": box((100, 100, 100), (1, 1, 1)), "TST-0002": arm, "TST-0003": post}
-    turned = _turned(math.degrees(9 / 1024))
-    placed = {"occurrence": "post", "pn": "TST-0003", "placement": turned}
-    travels = [step * FLOOR for step in range(65)]
-    still = measure.placed(post, turned)
+    nominal = 999_990
+    joint = SLIDE | {"origin": [nominal + 1 / 16, 0, 0], "nominal": nominal, "range": [nominal, nominal + 7]}
+    request = _slide_scene(world, joint, 3 + 21 / 64)
+    still = measure.placed(box(*THIN), request["occurrences"][2]["placement"])
+    travels = [step * FLOOR for step in range(7 * 64 + 1)]
     exhaustive = [
         travel
-        for travel, matrix in zip(travels, _evaluated(nominal, travels), strict=True)
-        if measure.overlap_components(measure.placed(arm, matrix), still)
+        for travel, matrix in zip(travels, _evaluated(joint, travels), strict=True)
+        if measure.overlap_components(measure.placed(box(*THIN), matrix), still)
     ]
 
-    high = _sweep(world, _arm_scene(world, parts, [placed], [nominal, nominal + 1], nominal))["j-001/high"]
+    subjects = _sweep(world, request)
 
-    assert exhaustive[0] == 30 * FLOOR
-    assert 1.0 not in exhaustive
-    assert (high["status"], high.get("reason")) == ("fail", "sweep.collision")
-    assert (high["collision"]["b"], high["collision"]["pose"]) == ("post", 30 * FLOOR)
-    assert high["measured"] < 30 * FLOOR
+    high = subjects["j-001/high"]
+    assert (exhaustive[0], exhaustive[-1]) == (3 + 20 / 64, 3 + 22 / 64)
+    assert (high["status"], high["reason"], high["collision"]["b"]) == ("fail", "sweep.collision", "post")
+    assert (high["collision"]["pose"], high["measured"]) == (exhaustive[0], exhaustive[0] - 2 * FLOOR)
+    assert (subjects["j-001/low"]["status"], subjects["j-001/low"]["measured"]) == ("pass", 0.0)
 
 
 def test_a_fit_whose_region_holds_the_whole_post_still_bounds_the_fin_outside_its_own_region(

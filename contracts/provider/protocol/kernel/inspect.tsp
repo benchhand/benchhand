@@ -154,10 +154,10 @@ model KernelJointSweepInput {
   operation: "joint_sweep";
   ...KernelVersionGeometry;
 
-  /** The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them */
+  /** The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them, each number of a placement at most `1e6` in magnitude */
   @minItems(2)
   @maxItems(5000)
-  occurrences: KernelInterferenceOccurrence[];
+  occurrences: KernelSweepOccurrence[];
 
   /** The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent */
   @minItems(1)
@@ -169,7 +169,24 @@ model KernelJointSweepInput {
   fits?: KernelSweepFit[];
 }
 
-/** One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm */
+/** A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept */
+@extension("x-inline", true)
+@minValue(-1000000)
+@maxValue(1000000)
+scalar KernelSweepMagnitude extends float64;
+
+/** One placed occurrence of a sweep's scene, as a `KernelInterferenceOccurrence` is, with each number of its placement at most `1e6` in magnitude */
+model KernelSweepOccurrence {
+  occurrence: KernelInstancePath;
+  pn: KernelPartNumber;
+
+  /** A 4×4 row-major matrix, in mm */
+  @minItems(16)
+  @maxItems(16)
+  placement: KernelSweepMagnitude[];
+}
+
+/** One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm. Each number is at most `1e6` in magnitude */
 model KernelSweepJoint {
   joint: KernelSlug;
   type: KernelSweepJointType;
@@ -178,17 +195,17 @@ model KernelSweepJoint {
 
   @minItems(3)
   @maxItems(3)
-  axis: float64[];
+  axis: KernelSweepMagnitude[];
 
   @minItems(3)
   @maxItems(3)
-  origin: float64[];
+  origin: KernelSweepMagnitude[];
 
-  nominal: float64;
+  nominal: KernelSweepMagnitude;
 
   @minItems(2)
   @maxItems(2)
-  range: float64[];
+  range: KernelSweepMagnitude[];
 }
 
 /** A joint's kind: revolute, prismatic or fixed */
@@ -1513,6 +1530,32 @@ model KernelQueryInvalidOutput {
         #{ pn: "LMP-0004", status: "indeterminate", samples: 0, coverage: 0.0 }
       ],
     },
+  }
+);
+
+@@example(
+  KernelSweepOccurrence,
+  #{
+    occurrence: "moving",
+    pn: "HSW-0002",
+    placement: #[
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      12.5,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
   }
 );
 

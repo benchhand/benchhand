@@ -85,16 +85,14 @@ Relationships in diagram 4:
 | PartGeometry | composition via `glb` | KernelFileRef | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
 | KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
+| KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
 | KernelInspectInput | inheritance (the source is the parent) | KernelInterferenceInput | — |
 | KernelInspectPartsInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelInspectPartsInput | — |
 | KernelWallThicknessInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelWallThicknessInput | — |
-| KernelJointSweepInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelJointSweepInput | composition via `occurrences` | KernelInterferenceOccurrence | 2..5000 |
-| KernelJointSweepInput | composition via `joints` | KernelSweepJoint | 1..5000 |
-| KernelJointSweepInput | composition via `fits` | KernelSweepFit | 0..10000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelJointSweepInput | — |
 | KernelInspectInput | inheritance (the source is the parent) | KernelStepQueryInput | — |
 | KernelDiffPair | composition via `a` | PartGeometry | 0..1 |
@@ -389,16 +387,19 @@ Relationships in diagram 20:
 | KernelInterferenceInput | composition via `pairs` | KernelInterferenceInput.pairs | 0..10000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelInterferenceInput | — |
 
-### 21. `KernelMassPropsOutput`
+### 21. `KernelJointSweepInput`
 
-![Diagram 21 of provider/protocol, KernelMassPropsOutput: the table below lists its relationships](protocol/kernelmasspropsoutput.svg)
+![Diagram 21 of provider/protocol, KernelJointSweepInput: the table below lists its relationships](protocol/kerneljointsweepinput.svg)
 
 Relationships in diagram 21:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
-| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
+| KernelJointSweepInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelJointSweepInput | composition via `occurrences` | KernelSweepOccurrence | 2..5000 |
+| KernelJointSweepInput | composition via `joints` | KernelSweepJoint | 1..5000 |
+| KernelJointSweepInput | composition via `fits` | KernelSweepFit | 0..10000 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelJointSweepInput | — |
 | KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
 | KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
@@ -409,9 +410,9 @@ Relationships in diagram 21:
 | SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
 | SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
 
-### 22. `KernelPartDiagnostics`
+### 22. `KernelSweepFit`
 
-![Diagram 22 of provider/protocol, KernelPartDiagnostics: the table below lists its relationships](protocol/kernelpartdiagnostics.svg)
+![Diagram 22 of provider/protocol, KernelSweepFit: the table below lists its relationships](protocol/kernelsweepfit.svg)
 
 Relationships in diagram 22:
 
@@ -421,29 +422,28 @@ Relationships in diagram 22:
 | KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
-| KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
+| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
+| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
 | SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..128 |
 | SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
-| SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
-| SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
 
-### 23. `SolverSolveOutput`
+### 23. `SolverSolveInput`
 
-![Diagram 23 of provider/protocol, SolverSolveOutput: the table below lists its relationships](protocol/solversolveoutput.svg)
+![Diagram 23 of provider/protocol, SolverSolveInput: the table below lists its relationships](protocol/solversolveinput.svg)
 
 Relationships in diagram 23:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | KernelSweepRun | composition via `left_out` | KernelSweepFit | 0..10000 |
+| SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
+| SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
 | SolverSolveOutput | composition via `forces` | SolverForceCheck | 1..64 |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 24. `SolverElasticMaterial`
+### 24. `SolverDensityOutput`
 
-![Diagram 24 of provider/protocol, SolverElasticMaterial: the table below lists its relationships](protocol/solverelasticmaterial.svg)
+![Diagram 24 of provider/protocol, SolverDensityOutput: the table below lists its relationships](protocol/solverdensityoutput.svg)
 
 Diagram 24 has no relationships.
 
@@ -829,6 +829,26 @@ What a `kernel/inspect` request carries in `input`: one operation. Each takes th
 |---|---|---|---|
 | `operation` | `discriminator` | yes |  |
 
+### `KernelMassPropsInput`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const mass_props` | yes |  |
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
+| `densities` | `object[0..5000]` | no | Each part's density from its record's material; a part without one gets no mass |
+
+### `KernelMassPropsInput.densities`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `gPerCm3` | `number` | yes |  |
+
 ### `KernelInspectPartsInput`
 
 In diagram 4.
@@ -850,37 +870,6 @@ The sampled wall thickness of each part, measured over its STEP: points sampled 
 | `operation` | `const wall_thickness` | yes |  |
 | `geometry` | `PartGeometry[1..5000]` | yes |  |
 | `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
-
-### `KernelJointSweepInput`
-
-In diagram 4.
-
-The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const joint_sweep` | yes |  |
-| `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `occurrences` | `KernelInterferenceOccurrence[2..5000]` | yes | The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them |
-| `joints` | `KernelSweepJoint[1..5000]` | yes | The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent |
-| `fits` | `KernelSweepFit[0..10000]` | no | The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence |
-
-### `KernelSweepJoint`
-
-In diagram 4.
-
-One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `joint` | `KernelSlug` | yes |  |
-| `type` | `KernelSweepJointType = revolute\|prismatic\|fixed` | yes |  |
-| `parent` | `KernelInstancePath` | yes |  |
-| `child` | `KernelInstancePath` | yes |  |
-| `axis` | `number[3]` | yes |  |
-| `origin` | `number[3]` | yes |  |
-| `nominal` | `number` | yes |  |
-| `range` | `number[2]` | yes |  |
 
 ### `KernelDiffInput`
 
@@ -2171,6 +2160,49 @@ In diagram 20.
 | `a` | `KernelInstancePath` | yes |  |
 | `b` | `KernelInstancePath` | yes |  |
 
+### `KernelJointSweepInput`
+
+In diagram 21.
+
+The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const joint_sweep` | yes |  |
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `occurrences` | `KernelSweepOccurrence[2..5000]` | yes | The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them, each number of a placement at most `1e6` in magnitude |
+| `joints` | `KernelSweepJoint[1..5000]` | yes | The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent |
+| `fits` | `KernelSweepFit[0..10000]` | no | The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence |
+
+### `KernelSweepOccurrence`
+
+In diagram 21.
+
+One placed occurrence of a sweep's scene, as a `KernelInterferenceOccurrence` is, with each number of its placement at most `1e6` in magnitude
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `occurrence` | `KernelInstancePath` | yes |  |
+| `pn` | `KernelPartNumber` | yes |  |
+| `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
+
+### `KernelSweepJoint`
+
+In diagram 21.
+
+One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm. Each number is at most `1e6` in magnitude
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `joint` | `KernelSlug` | yes |  |
+| `type` | `KernelSweepJointType = revolute\|prismatic\|fixed` | yes |  |
+| `parent` | `KernelInstancePath` | yes |  |
+| `child` | `KernelInstancePath` | yes |  |
+| `axis` | `number[3]` | yes |  |
+| `origin` | `number[3]` | yes |  |
+| `nominal` | `number` | yes | A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept |
+| `range` | `number[2]` | yes |  |
+
 ### `KernelMassPropsOutput`
 
 In diagram 21.
@@ -2282,7 +2314,7 @@ A total force on one group of nodes, spread evenly over them
 
 ### `KernelSweepFit`
 
-In diagram 21.
+In diagram 22.
 
 A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
 
@@ -2297,7 +2329,7 @@ A `fit` or `contact` interface between the occurrences `a` and `b`. Where its re
 
 ### `KernelSweepFit.a_region`
 
-In diagram 21.
+In diagram 22.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2306,7 +2338,7 @@ In diagram 21.
 
 ### `KernelSweepFit.b_region`
 
-In diagram 21.
+In diagram 22.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2358,26 +2390,6 @@ In diagram 22.
 |---|---|---|---|
 | `origin` | `number[3]` | yes |  |
 | `normal` | `number[3]` | yes |  |
-
-### `KernelMassPropsInput`
-
-In diagram 22.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const mass_props` | yes |  |
-| `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
-| `densities` | `object[0..5000]` | no | Each part's density from its record's material; a part without one gets no mass |
-
-### `KernelMassPropsInput.densities`
-
-In diagram 22.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `gPerCm3` | `number` | yes |  |
 
 ### `SolverMeshInput`
 
@@ -2432,9 +2444,19 @@ One group: the nodes on its faces, and the volume elements that own a face of it
 | `nodes` | `SolverMeshId[]` | yes |  |
 | `elements` | `SolverMeshId[]` | yes |  |
 
-### `SolverSolveInput`
+### `HookParamsBase`
 
 In diagram 22.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `object` | yes |  |
+
+### `SolverSolveInput`
+
+In diagram 23.
 
 What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that aren't of this deck: of another mesh, material, load, step or increment, with any result block of another increment than the rest, cut short, or with a node twice. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a loaded group whose every node is held.
 
@@ -2450,7 +2472,7 @@ What a `solver/solve` request carries in `input`: one load case on one mesh. The
 
 ### `SolverSolveForce`
 
-In diagram 22.
+In diagram 23.
 
 A total force in N, in the part's frame, spread over one group's faces as a uniform traction
 
@@ -2509,16 +2531,6 @@ In diagram 23.
 | `projectRoot` | `AbsPath` | yes |  |
 | `outDir` | `AbsPath` | yes |  |
 | `input` | `CliRunInput` | yes |  |
-
-### `HookParamsBase`
-
-In diagram 23.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `projectRoot` | `AbsPath` | yes |  |
-| `outDir` | `AbsPath` | yes |  |
-| `input` | `object` | yes |  |
 
 ### `CancelParams`
 
@@ -2590,7 +2602,7 @@ What every swept side records: the joint and side, the unit of its travel, the l
 
 ### `SolverDensityOutput`
 
-In diagram 23.
+In diagram 24.
 
 What a `solver/density` result carries in `output`. A converged run has no code. A run that reached the iteration limit has `topopt.not_converged` and its field. A refusal has `topopt.no_support` or `topopt.cases_unsupported` and no run figures, and no field is written. The host holds one rule the schema can't, because it joins `output` with the artifacts: a run with figures lists a verified artifact at the input's `field` with role `density-field`. The record beside the field, with the version, the part, the load cases and the keep set, is the core's.
 

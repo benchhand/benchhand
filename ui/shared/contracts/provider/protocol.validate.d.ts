@@ -83,6 +83,7 @@ export declare const validateKernelInterferenceInput: ValidateFunction;
 export declare const validateKernelInspectPartsInput: ValidateFunction;
 export declare const validateKernelWallThicknessInput: ValidateFunction;
 export declare const validateKernelJointSweepInput: ValidateFunction;
+export declare const validateKernelSweepOccurrence: ValidateFunction;
 export declare const validateKernelSweepJoint: ValidateFunction;
 export declare const validateKernelSweepJointType: ValidateFunction;
 export declare const validateKernelSweepFit: ValidateFunction;

@@ -1491,12 +1491,12 @@ export interface KernelJointSweepInput {
    */
   geometry: [PartGeometry, ...PartGeometry[]];
   /**
-   * The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them
+   * The scene's occurrences at every joint's `nominal`, placed in the world frame as an interference request has them, each number of a placement at most `1e6` in magnitude
    *
    * @minItems 2
    * @maxItems 5000
    */
-  occurrences: [KernelInterferenceOccurrence, KernelInterferenceOccurrence, ...KernelInterferenceOccurrence[]];
+  occurrences: [KernelSweepOccurrence, KernelSweepOccurrence, ...KernelSweepOccurrence[]];
   /**
    * The joint table, by joint id: every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent
    *
@@ -1512,7 +1512,40 @@ export interface KernelJointSweepInput {
   fits?: KernelSweepFit[];
 }
 /**
- * One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
+ * One placed occurrence of a sweep's scene, as a `KernelInterferenceOccurrence` is, with each number of its placement at most `1e6` in magnitude
+ */
+export interface KernelSweepOccurrence {
+  occurrence: KernelInstancePath;
+  pn: KernelPartNumber;
+  /**
+   * A 4×4 row-major matrix, in mm
+   *
+   * @minItems 16
+   * @maxItems 16
+   *
+   * Items: A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
+   */
+  placement: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number
+  ];
+}
+/**
+ * One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm. Each number is at most `1e6` in magnitude
  */
 export interface KernelSweepJoint {
   joint: KernelSlug;
@@ -1522,17 +1555,26 @@ export interface KernelSweepJoint {
   /**
    * @minItems 3
    * @maxItems 3
+   *
+   * Items: A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
    */
   axis: [number, number, number];
   /**
    * @minItems 3
    * @maxItems 3
+   *
+   * Items: A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
    */
   origin: [number, number, number];
+  /**
+   * A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
+   */
   nominal: number;
   /**
    * @minItems 2
    * @maxItems 2
+   *
+   * Items: A number that places a sweep's scene, in mm or degrees: at most `1e6` in magnitude. A float's spacing there is about 1e-10, far under the sweep's 1/64 mm or degree, so the poses the kinematic model evaluates round by far less than the bound between two samples allows for. A request with a larger number is refused, never swept
    */
   range: [number, number];
 }

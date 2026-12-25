@@ -89,6 +89,7 @@ KERNEL_DEFINITIONS = (
     "KernelInspectPartsInput",
     "KernelWallThicknessInput",
     "KernelJointSweepInput",
+    "KernelSweepOccurrence",
     "KernelSweepJoint",
     "KernelSweepFit",
     "KernelMountDistanceInput",
