@@ -474,49 +474,50 @@ Relationships in diagram 25:
 |---|---|---|---|
 | SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
 | KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
+| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
+| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
+| SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
+| SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
+| SolverSolveOutput | composition via `forces` | SolverForceCheck | 1..64 |
+| SolverSolveOutput | composition via `bands` | SolverZoneBand | 0..128 |
+
+### 26. `KernelSectionInput`
+
+![Diagram 26 of provider/protocol, KernelSectionInput: the table below lists its relationships](protocol/kernelsectioninput.svg)
+
+Relationships in diagram 26:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
 | KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
 | KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
-| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
-| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
-| SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
-| SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
-
-### 26. `KernelReachRun`
-
-![Diagram 26 of provider/protocol, KernelReachRun: the table below lists its relationships](protocol/kernelreachrun.svg)
-
-Relationships in diagram 26:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
 | KernelReachRun | composition via `envelope_mm` | KernelReachRun.envelope_mm | 1 |
 | KernelReachWalk | composition via `envelope_mm` | KernelReachWalk.envelope_mm | 1 |
 | KernelReachWalk | composition via `intervals` | KernelReachInterval | 0..256 |
 | SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..128 |
 | SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
-| SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
-| SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
-| SolverSolveOutput | composition via `forces` | SolverForceCheck | 1..64 |
 
-### 27. `DynamicsHoldOutput`
+### 27. `SolverSolveInput`
 
-![Diagram 27 of provider/protocol, DynamicsHoldOutput: the table below lists its relationships](protocol/dynamicsholdoutput.svg)
+![Diagram 27 of provider/protocol, SolverSolveInput: the table below lists its relationships](protocol/solversolveinput.svg)
 
 Relationships in diagram 27:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | KernelSweepRun | composition via `left_out` | KernelSweepFit | 0..10000 |
+| SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
+| SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
 | DynamicsHoldOutput | composition via `drift` | DynamicsDrift | 1..64 |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 28. `SolverElasticMaterial`
+### 28. `SolverDensityOutput`
 
-![Diagram 28 of provider/protocol, SolverElasticMaterial: the table below lists its relationships](protocol/solverelasticmaterial.svg)
+![Diagram 28 of provider/protocol, SolverDensityOutput: the table below lists its relationships](protocol/solverdensityoutput.svg)
 
 Diagram 28 has no relationships.
 
@@ -2664,6 +2665,51 @@ What a `solver/density` request carries in `input`: the core's own verified copy
 | `maxIterations` | `integer` | yes | The iteration limit, at most 200 |
 | `field` | `AbsPath` | yes | Where the provider writes the density field, a VTU file with one value per element, under `outDir`. Its artifact role is `density-field` |
 
+### `SolverForceCheck`
+
+In diagram 25.
+
+A force against what ccx took of it, all in N: the force of the request, the deck's loads at its group's nodes that aren't held, from every force, and the sum of the forces ccx gives at those nodes
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `group` | `SolverGroupId` | yes |  |
+| `appliedN` | `SolverVec3` | yes |  |
+| `expectedN` | `SolverVec3` | yes | Equals `appliedN` when no node of the group is held or loaded by another group's force |
+| `resultantN` | `SolverVec3` | yes |  |
+
+### `SolverSolveOutput`
+
+In diagram 25.
+
+What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own. The loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's loads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be zero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 % of the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress over the nodes outside the zone when any node lies outside it, with the peak's clearance and the band of each held and loaded group beside it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `ccxVersion` | `string` | yes | The CalculiX version that solved the deck |
+| `solvedSha256` | `Sha256` | no | The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it |
+| `nodes` | `integer` | yes | The nodes of the mesh's volume elements, which the deck holds |
+| `code` | `SolverSolveCode = fea.load_mismatch` | no | Present only when the loads don't check |
+| `forces` | `SolverForceCheck[1..64]` | yes | One check per force, in the request's order |
+| `reactionN` | `SolverVec3` | yes | The sum of the forces ccx gives at the held nodes in N, which balances the deck's loads at the nodes that aren't held when the solve kept its loads |
+| `maxDisplacementMm` | `number` | no | The largest displacement of any node in mm |
+| `maxVonMisesMpa` | `number` | no | The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes |
+| `peakClearanceMm` | `number` | no | A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06) |
+| `nodesOutsideZone` | `integer` | yes | The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`) |
+| `bands` | `SolverZoneBand[1..128]` | no | The band just outside the zone round each held and loaded group, one per group, the held groups first, each in the request's order. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. The core reads them to tell whether a stress rises into a zone, where the part may carry a greater stress than any node it reads (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit |
+
+### `SolverZoneBand`
+
+In diagram 25.
+
+The nodes outside the zone that lie within twice `excludeMm` of one group's faces, and the largest von Mises stress among them. The band is never smaller than the true one: a curved second-order face's flat triangles each widen it by their bound on how far they lie from its surface
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `group` | `SolverGroupId` | yes |  |
+| `nodes` | `integer` | yes | The nodes outside the zone within twice `excludeMm` of the group's faces |
+| `maxVonMisesMpa` | `number` | no | The largest von Mises stress in MPa at those nodes, from ccx's stresses at the nodes. Present only when `nodes` isn't 0 |
+
 ### `KernelSweepFit`
 
 In diagram 25.
@@ -2722,9 +2768,19 @@ In diagram 25.
 | `file` | `string` | no | The file, relative to the project root |
 | `line` | `integer` | no |  |
 
-### `KernelSectionInput`
+### `HookParamsBase`
 
 In diagram 25.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `object` | yes |  |
+
+### `KernelSectionInput`
+
+In diagram 26.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2736,7 +2792,7 @@ In diagram 25.
 
 ### `KernelSectionInput.plane`
 
-In diagram 25.
+In diagram 26.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2745,7 +2801,7 @@ In diagram 25.
 
 ### `KernelMassPropsInput`
 
-In diagram 25.
+In diagram 26.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2757,7 +2813,7 @@ In diagram 25.
 
 ### `KernelMassPropsInput.densities`
 
-In diagram 25.
+In diagram 26.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2863,7 +2919,7 @@ One group: the nodes on its faces, and the volume elements that own a face of it
 
 ### `SolverSolveInput`
 
-In diagram 26.
+In diagram 27.
 
 What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that aren't of this deck: of another mesh, material, load, step or increment, with any result block of another increment than the rest, cut short, or with a node twice. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a loaded group whose every node is held.
 
@@ -2879,7 +2935,7 @@ What a `solver/solve` request carries in `input`: one load case on one mesh. The
 
 ### `SolverSolveForce`
 
-In diagram 26.
+In diagram 27.
 
 A total force in N, in the part's frame, spread over one group's faces as a uniform traction
 
@@ -2887,38 +2943,6 @@ A total force in N, in the part's frame, spread over one group's faces as a unif
 |---|---|---|---|
 | `group` | `SolverGroupId` | yes |  |
 | `forceN` | `SolverVec3` | yes |  |
-
-### `SolverForceCheck`
-
-In diagram 26.
-
-A force against what ccx took of it, all in N: the force of the request, the deck's loads at its group's nodes that aren't held, from every force, and the sum of the forces ccx gives at those nodes
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `group` | `SolverGroupId` | yes |  |
-| `appliedN` | `SolverVec3` | yes |  |
-| `expectedN` | `SolverVec3` | yes | Equals `appliedN` when no node of the group is held or loaded by another group's force |
-| `resultantN` | `SolverVec3` | yes |  |
-
-### `SolverSolveOutput`
-
-In diagram 26.
-
-What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own. The loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's loads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be zero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 % of the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress over the nodes outside the zone when any node lies outside it.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `ccxVersion` | `string` | yes | The CalculiX version that solved the deck |
-| `solvedSha256` | `Sha256` | no | The identity of what the provider solved: the sha256 of the ASCII line `benchhand.solver-solve/1` and a newline, then the 32 bytes of the sha256 of the mesh's bytes as it read them, the 32 bytes of the sha256 of the group map's bytes as it read them, `eMpa` and `nu`, the count of `held` and each held id, the count of `forces` and each force's group and its three components, and `excludeMm`. Each count and id is a 4-byte big-endian unsigned integer, each number an 8-byte big-endian IEEE 754 double, with -0 as 0. The core works it out from its own request and takes nothing from a reply whose identity isn't that one, so no reply stands for another mesh, group map, material, load or zone. A core that gets a reply without it can't tell what it solved, so it credits nothing from it |
-| `nodes` | `integer` | yes | The nodes of the mesh's volume elements, which the deck holds |
-| `code` | `SolverSolveCode = fea.load_mismatch` | no | Present only when the loads don't check |
-| `forces` | `SolverForceCheck[1..64]` | yes | One check per force, in the request's order |
-| `reactionN` | `SolverVec3` | yes | The sum of the forces ccx gives at the held nodes in N, which balances the deck's loads at the nodes that aren't held when the solve kept its loads |
-| `maxDisplacementMm` | `number` | no | The largest displacement of any node in mm |
-| `maxVonMisesMpa` | `number` | no | The largest von Mises stress in MPa over the nodes outside the zone, from ccx's stresses at the nodes |
-| `peakClearanceMm` | `number` | no | A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06) |
-| `nodesOutsideZone` | `integer` | yes | The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`) |
 
 ### `DynamicsHoldOutput`
 
@@ -2961,16 +2985,6 @@ In diagram 27.
 | `projectRoot` | `AbsPath` | yes |  |
 | `outDir` | `AbsPath` | yes |  |
 | `input` | `CliRunInput` | yes |  |
-
-### `HookParamsBase`
-
-In diagram 27.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `projectRoot` | `AbsPath` | yes |  |
-| `outDir` | `AbsPath` | yes |  |
-| `input` | `object` | yes |  |
 
 ### `CancelParams`
 
@@ -3042,7 +3056,7 @@ What every swept side records: the joint and side, the unit of its travel, the l
 
 ### `SolverDensityOutput`
 
-In diagram 27.
+In diagram 28.
 
 What a `solver/density` result carries in `output`. A converged run has no code. A run that reached the iteration limit has `topopt.not_converged` and its field. A refusal has `topopt.no_support` or `topopt.cases_unsupported` and no run figures, and no field is written. The host holds one rule the schema can't, because it joins `output` with the artifacts: a run with figures lists a verified artifact at the input's `field` with role `density-field`. The record beside the field, with the version, the part, the load cases and the keep set, is the core's.
 

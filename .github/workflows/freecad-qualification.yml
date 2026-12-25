@@ -30,8 +30,9 @@ name: freecad-qualification
 #   in the provider's own uv project, with its own JUnit report; M3.15), and solver/solve with that ccx against the
 #   analytic cases (providers/solver-calculix/tests/test_solve_ccx.py, in the same report; M3.16);
 # - runs the core's build job with its static analysis on that provider, with the bundle's gmsh and ccx first on PATH:
-#   the fea-beam's, the fea-ear's and the fea-kirsch's convergence studies and a ccx that exits 1
-#   (packages/benchhand-core/tests/kernel/test_build_fea_ccx.py, with its own JUnit report; M3.17);
+#   the fea-beam's, the fea-ear's, the fea-kirsch's, the fea-beam-span's and the fea-beam-neck's convergence studies
+#   and a ccx that exits 1 (packages/benchhand-core/tests/kernel/test_build_fea_ccx.py, with its own JUnit report;
+#   M3.17);
 # - builds lamp-fdm-fea, the lamp with a load case on its base plate, through an installed candidate's model.build on
 #   that bundle's gmsh and ccx, and checks that each FEA result is evidence of its outcome, `fea.not_converged` after
 #   five levels or converged with each measured value the report's, and that two clean builds give the same numbers

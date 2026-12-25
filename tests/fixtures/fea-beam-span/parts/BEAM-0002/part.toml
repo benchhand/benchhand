@@ -1,0 +1,17 @@
+title = "Beam built in at both ends"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+length = 160.0
+width = 12.0
+height = 16.0
+load_length = 4.0
+
+# Held at both end faces, x = 0 and x = length; 200 N down on the 4 mm strip across the top face at mid-span.
+[[load_case]]
+id = "mid"
+fixed = ["fixed_left", "fixed_right"]
+forces = [{ feature = "load_strip", n = [0.0, 0.0, -200.0] }]
