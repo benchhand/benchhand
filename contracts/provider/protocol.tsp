@@ -46,9 +46,9 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
-      version: "2.15.0",
+      version: "2.16.0",
       note: """
-        `provider/protocol.schema.json` 2.15.0 gives `CadAppDocumentProperties` the joints of a `cad-app/document-export` document (design-v8.7 §22, O26; M4.19, bead `bhn-hdcaj.19`): a joint's `JointType`, `Reference1` and `Reference2`, the Labels of what each reference names, `Frame1` and `Frame2`, its two coordinate systems in world coordinates, its limits `AngleMin`, `AngleMax`, `LengthMin` and `LengthMax` with the four `Enable` flags, and a grounded joint's `ObjectToGround`. Each is optional, so the change is additive. The FreeCAD provider writes a `Joints` group in the Assembly with one joint per record joint and a grounded joint for each occurrence that no joint moves, and reads them back. The schema of the hook bodies is unchanged and the wire protocol version stays 1.
+        `provider/protocol.schema.json` 2.16.0 gives `CadAppDocumentProperties` the joints of a `cad-app/document-export` document (design-v8.7 §22, O26; M4.19, bead `bhn-hdcaj.19`): a joint's `JointType`, `Reference1` and `Reference2`, the Labels of what each reference names, `Frame1` and `Frame2`, its two coordinate systems in world coordinates, its `Suppressed` flag, `Detach1` and `Detach2`, its limits `AngleMin`, `AngleMax`, `LengthMin` and `LengthMax` with the four `Enable` flags, and a grounded joint's `ObjectToGround`. Each is optional, so the change is additive. The FreeCAD provider writes a `Joints` group in the Assembly with one joint per record joint and a grounded joint for each occurrence that no joint moves, and reads them back. The schema of the hook bodies is unchanged and the wire protocol version stays 1.
         Migration note: a result that 2.14.0 accepted still validates; one whose document has no `Joints` group isn't the tree the core expects, so its document isn't credited.
         """,
     },
@@ -223,7 +223,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.15.0")
+@extension("x-version", "2.16.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

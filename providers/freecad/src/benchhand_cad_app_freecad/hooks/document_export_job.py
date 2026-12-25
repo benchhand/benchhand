@@ -17,9 +17,10 @@ its ``Meta`` with the version's name and commit and the status DRAFT, and builds
   App::Part or its subassembly's Assembly, at its ``at`` and ``rot``;
 - the ``Joints`` group in the Assembly, with a joint for each joint of the scene and a grounded joint for each
   occurrence that no joint moves (``document_joints``, M4.19). Each joint's frames are detached, so FreeCAD never
-  recomputes them from geometry: both put the joint at its ``origin`` with +Z along its ``axis`` in world
-  coordinates, each held in the frame of its reference's object, as FreeCAD's Assembly holds a joint's
-  ``Placement1`` and ``Placement2``.
+  recomputes them from geometry. The record gives a joint's ``origin`` and ``axis`` in its ``parent`` instance's
+  frame, so both frames are that frame, composed with the parent's world placement: they coincide at the nominal
+  pose, each held in the frame of its reference's object, as FreeCAD's Assembly holds a joint's ``Placement1`` and
+  ``Placement2``.
 
 It saves it at the staged file the hook named, which the hook publishes as ``outDir/cad/<project>.FCStd``. A STEP
 that FreeCAD can't read, one that holds no solid, or an object whose Label FreeCAD would change because another
@@ -241,9 +242,11 @@ def add_joints(root: Any, scene: dict[str, Any], made: Made) -> str | None:
 
 def add_joint(group: Any, joint: dict[str, Any], paths: Paths, made: Made) -> str | None:
     """One joint of the scene in ``group``: its type, its two references with detached frames at its origin and
-    axis, and its limits; or why it can't be added. Nothing here solves the Assembly."""
+    axis in the frame of its ``parent`` instance, and its limits; or why it can't be added. Nothing here solves the
+    Assembly."""
     import FreeCAD  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
     import JointObject  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
+    import UtilsAssembly  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
 
     found = group.newObject(JOINT_OBJECT_TYPE, "Joint")
     JointObject.Joint(found, JointObject.JointTypes.index(FREECAD_JOINT_TYPES[joint["type"]]))
@@ -251,23 +254,29 @@ def add_joint(group: Any, joint: dict[str, Any], paths: Paths, made: Made) -> st
         return problem
     found.Detach1 = True
     found.Detach2 = True
-    frame = FreeCAD.Placement(
+    references = []
+    for number, end in ((1, "parent"), (2, "child")):
+        reference = set_reference(found, number, (joint, end), paths, made)
+        if isinstance(reference, str):
+            return reference
+        references.append(reference)
+    local = FreeCAD.Placement(
         FreeCAD.Vector(*joint["origin"]),
         FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), FreeCAD.Vector(*joint["axis"])),
     )
-    for number, end in ((1, "parent"), (2, "child")):
-        if (problem := set_reference(found, number, (joint, end), paths, made, frame)) is not None:
-            return problem
+    frame = UtilsAssembly.getGlobalPlacement(references[0]) * local
+    for number, reference in enumerate(references, start=1):
+        setattr(found, f"Placement{number}", UtilsAssembly.getGlobalPlacement(reference).inverse() * frame)
     for name, value in limits(joint).items():
         setattr(found, name, value)
     return None
 
 
-def set_reference(  # noqa: PLR0913 - the joint, which end, the scene's paths, the objects and the frame
-    found: Any, number: int, end: tuple[dict[str, Any], str], paths: Paths, made: Made, frame: Any
-) -> str | None:
-    """Point ``found``'s reference ``number`` at the instance of its joint's ``end``, and put the frame of that
-    reference at ``frame`` in world coordinates, held in the frame of the reference's object."""
+def set_reference(
+    found: Any, number: int, end: tuple[dict[str, Any], str], paths: Paths, made: Made
+) -> list[Any] | str:
+    """Point ``found``'s reference ``number`` at the instance of its joint's ``end`` and give the reference, or say
+    why FreeCAD doesn't resolve it to that instance."""
     import UtilsAssembly  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
 
     joint, which = end
@@ -282,9 +291,7 @@ def set_reference(  # noqa: PLR0913 - the joint, which end, the scene's paths, t
     resolved = UtilsAssembly.getObject(reference)
     if resolved is None or resolved.Name != objects[-1].Name:
         return f"FreeCAD doesn't resolve the reference of the joint {joint['id']} to {joint[which]}"
-    placement = UtilsAssembly.getGlobalPlacement(reference).inverse() * frame
-    setattr(found, f"Placement{number}", placement)
-    return None
+    return reference
 
 
 if __name__ in {"__main__", "document_export_job"}:  # freecadcmd runs a script under its file's stem

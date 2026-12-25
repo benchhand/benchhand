@@ -13,7 +13,7 @@ App::Part's frame, so a solid moved inside its part reads as moved), a Part::Fea
 holds (``Null`` for none) and, for a shape that has an extent, its ``BoundBox`` (of the geometry alone, see
 ``geometry_box``), and a solid with a material its name and density. A joint reports its ``JointType``, the Labels
 its two references name, its two frames in world coordinates, as FreeCAD's Assembly composes each of its
-``Placement`` and its reference, and its eight limit properties; a grounded joint the Label of its
+``Placement`` and its reference, whether it is suppressed and each frame detached, and its eight limit properties; a grounded joint the Label of its
 ``ObjectToGround`` (M4.19). Every document object has ``Visibility``;
 one without it ends the job with no result, so the hook is ``unknown``. It reads what the document holds, solids
 included, and doesn't compare it with the STEP files or the scene: the core compares it with its expected tree. The
@@ -240,7 +240,9 @@ def kind_properties(found: Any) -> dict[str, Any]:
 
 
 def joint_properties(found: Any) -> dict[str, Any]:
-    """A joint's type, what its references name, its frames in world coordinates and its limits. A reference
+    """A joint's type, what its references name, its frames in world coordinates, whether it is suppressed and each
+    frame detached, and its limits. A suppressed joint constrains nothing, and FreeCAD recomputes a frame that isn't
+    detached from the reference's geometry, so each keeps its other values and still differs. A reference
     whose names can't be read, or whose object FreeCAD's Assembly doesn't resolve, is left out, and so is its frame:
     the core's expected tree has both, so the joint then reads as a mismatch."""
     import UtilsAssembly  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
@@ -253,7 +255,7 @@ def joint_properties(found: Any) -> dict[str, Any]:
         if reference is not None and UtilsAssembly.getObject(reference) is not None:
             frame = UtilsAssembly.getJcsGlobalPlc(getattr(found, f"Placement{number}"), reference)
             properties[f"Frame{number}"] = [float(value) for value in frame.toMatrix().A]
-    for flag in ENABLE_FLAGS:
+    for flag in ("Suppressed", "Detach1", "Detach2", *ENABLE_FLAGS):
         properties[flag] = bool(getattr(found, flag))
     for name, unit in LIMIT_UNITS.items():
         properties[name] = float(getattr(found, name).getValueAs(unit).Value)

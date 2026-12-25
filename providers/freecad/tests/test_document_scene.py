@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from benchhand_cad_app_freecad.hooks.document_scene import MAX_NESTING, MAX_PATHS, scene_problem
+from benchhand_cad_app_freecad.runner import RESULT_MAX_BYTES
 from benchhand_contracts import kernel_tree_limits
 from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.rules.assembly import MAX_OCCURRENCES
@@ -188,8 +189,8 @@ def joint(**fields: Any) -> dict[str, Any]:
     return {
         "id": "j-001",
         "type": "revolute",
-        "parent": "base",
-        "child": "arm/pin",
+        "parent": "arm/pin",
+        "child": "base",
         "axis": [0, 0, 1],
         "origin": [0, 0, 0],
         "nominal": 0,
@@ -197,15 +198,64 @@ def joint(**fields: Any) -> dict[str, Any]:
     } | fields
 
 
-def test_a_joint_into_a_placed_subassembly_through_an_unplaced_one_is_buildable() -> None:
+def test_a_joint_from_a_placed_subassembly_through_an_unplaced_one_is_buildable() -> None:
     """``arm/pin``: ``pin`` sits in ``elbow_sub``, which no occurrence places, in ``arm_sub``, which ``arm`` places."""
     assert scene_problem(scene(joints=[joint()])) is None
+
+
+def test_a_joint_whose_two_ends_are_in_one_moving_part_is_refused_before_any_job() -> None:
+    """PR #1263 review r1 (P0): FreeCAD's Assembly moves a reference's first object, ``arm`` for both
+    ``arm/pin`` and ``arm``, so the joint would join that part to itself."""
+    assert scene_problem(scene(joints=[joint(child="arm")])) == (
+        "the joint j-001 joins arm/pin to arm, both in arm, the one part FreeCAD would move for each end"
+    )
+
+
+def test_a_joint_that_moves_an_instance_of_an_occurrence_placed_twice_is_refused_before_any_job() -> None:
+    """PR #1263 review r1 (P0): ``arm_sub`` is placed twice, and only ``arm/pin`` is a joint's child. FreeCAD would
+    move ``arm`` whole, and ``arm2/pin`` would keep no grounding of its own, so the hook refuses the scene."""
+    twice = scene(occurrences=[*scene()["occurrences"], occurrence("arm2", sub="arm_sub")])
+
+    assert scene_problem(twice | {"joints": [joint(parent="base", child="arm/pin")]}) == (
+        "the joint j-001 moves arm/pin, inside arm, which FreeCAD moves and grounds whole: its other instances and "
+        "the rest of it would move with it"
+    )
+    assert scene_problem(twice | {"joints": [joint(parent="arm2/pin", child="base")]}) is None
+
+
+def deep_references(joints: int) -> dict[str, Any]:
+    """``joints`` joints from ``arm/pin``, which runs through 99 unplaced subassemblies of 200-character titles."""
+    ids = [f"s{level}" for level in range(100)]
+    return scene(
+        subassemblies=[
+            {"id": ident, "title": "T" * 200} | ({"parent": ids[level - 1]} if level else {})
+            for level, ident in enumerate(ids)
+        ],
+        occurrences=[
+            occurrence("base", pn="LMP-0001"),
+            occurrence("arm", sub="s0"),
+            occurrence("pin", pn="LMP-0002", parent="s99"),
+        ],
+        joints=[joint(id=f"j-{number:04}") for number in range(joints)],
+    )
+
+
+def test_joints_whose_references_alone_pass_a_jobs_result_are_refused_before_any_job() -> None:
+    """PR #1263 review r1 (P2): 1,000 joints of a path through 99 Assemblies of 205-character Labels read back as
+    over 20 MB of ``Reference1`` alone, past the 16 MiB the runner reads of a job's result."""
+    assert scene_problem(deep_references(100)) is None
+
+    problem = scene_problem(deep_references(1000))
+
+    assert problem is not None
+    assert problem.startswith("the joints' references would read back as at least 20,")
+    assert problem.endswith(f"past the {RESULT_MAX_BYTES:,} bytes of a job's result")
 
 
 @pytest.mark.parametrize(
     ("change", "says"),
     [
-        ({"child": "pin"}, "the joint j-001 names pin, which isn't an instance of the scene"),
+        ({"parent": "pin"}, "the joint j-001 names pin, which isn't an instance of the scene"),
         ({"child": "base/pin"}, "the joint j-001 names base/pin, which isn't an instance of the scene"),
         ({"parent": "nowhere"}, "the joint j-001 names nowhere, which isn't an instance of the scene"),
         ({"axis": [0, 0, 0]}, "the axis of the joint j-001 has no length"),

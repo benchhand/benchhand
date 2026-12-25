@@ -246,6 +246,15 @@ model CadAppDocumentProperties {
   /** The joint's second coordinate system in world coordinates, from `Placement2` and `Reference2`, as `Frame1` is */
   Frame2?: CadAppMatrix4;
 
+  /** Whether the joint is suppressed. A suppressed joint constrains nothing though it keeps every other value, so the document's joints are all `false` */
+  Suppressed?: boolean;
+
+  /** Whether the joint's first coordinate system is detached, so FreeCAD never recomputes `Placement1` from the reference's geometry. The document's joints are all `true` */
+  Detach1?: boolean;
+
+  /** Whether the joint's second coordinate system is detached, as `Detach1` is for the first */
+  Detach2?: boolean;
+
   /** Whether the joint's lower angle limit is enabled */
   EnableAngleMin?: boolean;
 
@@ -414,6 +423,9 @@ model CadAppDocumentExportOutput {
       Reference2: #["head"],
       Frame1: #[1, 0, 0, 360, 0, 0, 1, 0, 0, -1, 0, 40, 0, 0, 0, 1],
       Frame2: #[1, 0, 0, 360, 0, 0, 1, 0, 0, -1, 0, 40, 0, 0, 0, 1],
+      Suppressed: false,
+      Detach1: true,
+      Detach2: true,
       EnableAngleMin: true,
       EnableAngleMax: true,
       EnableLengthMin: false,

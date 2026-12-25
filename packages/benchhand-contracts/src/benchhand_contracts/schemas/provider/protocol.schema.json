@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.15.0",
+  "x-version": "2.16.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -7786,6 +7786,18 @@
           "description": "The joint's second coordinate system in world coordinates, from `Placement2` and `Reference2`, as `Frame1` is",
           "$ref": "#/$defs/CadAppMatrix4"
         },
+        "Suppressed": {
+          "description": "Whether the joint is suppressed. A suppressed joint constrains nothing though it keeps every other value, so the document's joints are all `false`",
+          "type": "boolean"
+        },
+        "Detach1": {
+          "description": "Whether the joint's first coordinate system is detached, so FreeCAD never recomputes `Placement1` from the reference's geometry. The document's joints are all `true`",
+          "type": "boolean"
+        },
+        "Detach2": {
+          "description": "Whether the joint's second coordinate system is detached, as `Detach1` is for the first",
+          "type": "boolean"
+        },
         "EnableAngleMin": {
           "description": "Whether the joint's lower angle limit is enabled",
           "type": "boolean"
@@ -7984,6 +7996,9 @@
               0,
               1
             ],
+            "Suppressed": false,
+            "Detach1": true,
+            "Detach2": true,
             "EnableAngleMin": true,
             "EnableAngleMax": true,
             "EnableLengthMin": false,

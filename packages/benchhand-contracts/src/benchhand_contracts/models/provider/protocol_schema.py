@@ -2384,6 +2384,18 @@ class CadAppDocumentProperties(ContractModel):
     """
     The joint's second coordinate system in world coordinates, from `Placement2` and `Reference2`, as `Frame1` is
     """
+    suppressed: Annotated[bool | None, Field(alias="Suppressed")] = None
+    """
+    Whether the joint is suppressed. A suppressed joint constrains nothing though it keeps every other value, so the document's joints are all `false`
+    """
+    detach1: Annotated[bool | None, Field(alias="Detach1")] = None
+    """
+    Whether the joint's first coordinate system is detached, so FreeCAD never recomputes `Placement1` from the reference's geometry. The document's joints are all `true`
+    """
+    detach2: Annotated[bool | None, Field(alias="Detach2")] = None
+    """
+    Whether the joint's second coordinate system is detached, as `Detach1` is for the first
+    """
     enable_angle_min: Annotated[bool | None, Field(alias="EnableAngleMin")] = None
     """
     Whether the joint's lower angle limit is enabled

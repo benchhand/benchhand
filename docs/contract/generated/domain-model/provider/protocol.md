@@ -2007,6 +2007,9 @@ The properties of a read-back object that the readback reports. `Visibility` is 
 | `Reference2` | `CadAppDocumentReference` | no | What the joint's second reference names: the joint's `child` instance, omitted as `Reference1` is |
 | `Frame1` | `CadAppMatrix4` | no | The joint's first coordinate system in world coordinates, as a 4×4 row-major matrix in mm: its `Placement1`, which FreeCAD holds in the frame of `Reference1`'s object, composed with that object's global placement, as FreeCAD's Assembly composes it. The joint turns about, or slides along, its +Z. Omitted when the reference names no object |
 | `Frame2` | `CadAppMatrix4` | no | The joint's second coordinate system in world coordinates, from `Placement2` and `Reference2`, as `Frame1` is |
+| `Suppressed` | `boolean` | no | Whether the joint is suppressed. A suppressed joint constrains nothing though it keeps every other value, so the document's joints are all `false` |
+| `Detach1` | `boolean` | no | Whether the joint's first coordinate system is detached, so FreeCAD never recomputes `Placement1` from the reference's geometry. The document's joints are all `true` |
+| `Detach2` | `boolean` | no | Whether the joint's second coordinate system is detached, as `Detach1` is for the first |
 | `EnableAngleMin` | `boolean` | no | Whether the joint's lower angle limit is enabled |
 | `EnableAngleMax` | `boolean` | no | Whether the joint's upper angle limit is enabled |
 | `EnableLengthMin` | `boolean` | no | Whether the joint's lower length limit is enabled |

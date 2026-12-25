@@ -21,9 +21,11 @@ from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentExportOutput,
 )
 from benchhand_core.freecad.document_input import document_input
+from benchhand_core.freecad.document_joints import frame_matrix
 from benchhand_core.freecad.document_tree import (
     DocumentTreeError,
     expected_document_tree,
+    frame_turns_agree,
     frames_agree,
     tree_differences,
 )
@@ -83,12 +85,12 @@ def test_the_joints_group_holds_a_joint_per_joint_of_the_assembly_labelled_id_an
         "properties": {"Visibility": True},
     }
     assert sorted(label for label, each in found.items() if each["parent"] == "Joints") == [
-        "base grounded",
+        "Grounded base",
+        "Grounded upper-link",
         "j-003 revolute",
         "j-007 fixed",
         "j-008 fixed",
         "j-009 fixed",
-        "upper-link grounded",
     ]
     assert sorted(f"{ident} {joint['type']}" for ident, joint in joints.items()) == [
         "j-003 revolute",
@@ -118,6 +120,7 @@ def test_the_revolute_joint_joins_lmp_0003_to_lmp_0004_within_its_range_and_at_i
         "AngleMin": -45.0,
         "AngleMax": 45.0,
     }
+    assert (joint["Suppressed"], joint["Detach1"], joint["Detach2"]) == (False, True, True)
     for frame in (joint["Frame1"], joint["Frame2"]):
         assert origin_and_z(frame) == ([360.0, 0.0, 40.0], [0.0, 1.0, 0.0])
 
@@ -141,8 +144,8 @@ def test_every_occurrence_that_no_joint_moves_and_no_other_has_one_grounded_join
 
     assert grounded == ["base", "upper-link"]
     assert found["base"]["properties"]["LinkedObject"].startswith("LMP-0001 ")
-    assert found["base grounded"] == {
-        "label": "base grounded",
+    assert found["Grounded base"] == {
+        "label": "Grounded base",
         "typeId": "App::FeaturePython",
         "parent": "Joints",
         "properties": {"Visibility": True, "ObjectToGround": "base"},
@@ -179,7 +182,11 @@ def test_the_slider_is_a_slider_whose_lengths_are_its_range_less_its_nominal() -
         "LengthMin": -20.0,
         "LengthMax": 30.0,
     }
-    assert origin_and_z(joint["Frame1"]) == ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+    for frame in (joint["Frame1"], joint["Frame2"]):
+        assert origin_and_z(frame) == (
+            [10.0, -20.0, 5.0],
+            [1.0, 0.0, 0.0],
+        )  # the rail's ``at`` and the origin
     grounded = [
         each["properties"]["ObjectToGround"]
         for each in found.values()
@@ -199,9 +206,13 @@ def test_the_joints_move_no_link_from_the_pose_of_the_scene_without_them() -> No
     assert all(with_joints[label] == without[label] for label in links)
 
 
-def nested(**joint: Any) -> CadAppDocumentExportInput:
-    def occurrence(id_: str, **fields: Any) -> dict[str, Any]:
-        return {"id": id_, "at": [0, 0, 0], "rot": {"axis": [0, 0, 1], "deg": 0}, "role": "product"} | fields
+def occurrence(id_: str, **fields: Any) -> dict[str, Any]:
+    return {"id": id_, "at": [0, 0, 0], "rot": {"axis": [0, 0, 1], "deg": 0}, "role": "product"} | fields
+
+
+def nested(extra: tuple[dict[str, Any], ...] = (), **joint: Any) -> CadAppDocumentExportInput:
+    """``arm`` places ``arm_sub`` at [100, 0, 0], which places ``elbow`` and holds the unplaced ``rail_sub``, and the
+    joint ``j-001`` runs from ``arm/elbow/cap`` to ``base``, changed by ``joint``; ``extra`` occurrences are added."""
 
     return CadAppDocumentExportInput.model_validate(
         {
@@ -220,13 +231,14 @@ def nested(**joint: Any) -> CadAppDocumentExportInput:
                 occurrence("elbow", sub="elbow_sub", parent="arm_sub"),
                 occurrence("cap", pn="NST-0001", parent="elbow_sub"),
                 occurrence("rail", pn="NST-0001", parent="rail_sub"),
+                *extra,
             ],
             "joints": [
                 {
                     "id": "j-001",
                     "type": "revolute",
-                    "parent": "base",
-                    "child": "arm/elbow/cap",
+                    "parent": "arm/elbow/cap",
+                    "child": "base",
                     "axis": [0, 0, 2],
                     "origin": [1, 2, 3],
                     "nominal": 0,
@@ -241,22 +253,34 @@ def nested(**joint: Any) -> CadAppDocumentExportInput:
 def test_a_reference_into_a_placed_subassembly_names_each_link_and_each_unplaced_assembly_on_its_way() -> (
     None
 ):
+    """The joint's frames are its origin and axis in the frame of ``arm/elbow/cap``, which ``arm`` puts at
+    [100, 0, 0]."""
     cap = objects(tree_of(nested()))["j-001 revolute"]["properties"]
-    rail = objects(tree_of(nested(child="arm/rail")))["j-001 revolute"]["properties"]
+    rail = objects(tree_of(nested(parent="arm/rail")))["j-001 revolute"]["properties"]
 
-    assert (cap["Reference1"], cap["Reference2"]) == (["base"], ["arm", "elbow", "cap"])
-    assert rail["Reference2"] == ["arm", "rail_sub Rail", "rail"]
-    assert origin_and_z(cap["Frame2"]) == ([1.0, 2.0, 3.0], [0.0, 0.0, 1.0])
+    assert (cap["Reference1"], cap["Reference2"]) == (["arm", "elbow", "cap"], ["base"])
+    assert rail["Reference1"] == ["arm", "rail_sub Rail", "rail"]
+    assert origin_and_z(cap["Frame2"]) == ([101.0, 2.0, 3.0], [0.0, 0.0, 1.0])
 
 
 @pytest.mark.parametrize(
     ("joint", "why"),
     [
-        ({"child": "head"}, "names head, which isn't an instance"),
-        ({"child": "arm/cap"}, "names arm/cap, which isn't an instance"),
+        ({"parent": "head"}, "names head, which isn't an instance"),
+        ({"parent": "arm/cap"}, "names arm/cap, which isn't an instance"),
         ({"child": "base/head"}, "names base/head, which isn't an instance"),
         ({"parent": "nowhere"}, "names nowhere, which isn't an instance"),
         ({"axis": [0, 0, 0]}, "has no length"),
+        (
+            {"parent": "arm/head", "child": "arm/rail"},
+            "joins arm/head to arm/rail, both in arm, the one part FreeCAD would move for each end",
+        ),
+        ({"parent": "base", "child": "base"}, "joins base to base, both in base"),
+        ({"child": "arm"}, "joins arm/elbow/cap to arm, both in arm"),
+        (
+            {"parent": "base", "child": "arm/elbow/cap"},
+            "moves arm/elbow/cap, inside arm, which FreeCAD moves and grounds whole",
+        ),
     ],
 )
 def test_a_joint_the_scene_cant_place_gives_no_tree(joint: dict[str, Any], why: str) -> None:
@@ -298,21 +322,123 @@ def test_a_frame_agrees_turned_about_its_axis_and_within_1e_9_mm_and_1e_9_rad_an
     assert not frames_agree(frame, moved(frame, [1.2e-9 * each for each in diagonal]))
 
 
+def changed_tree(
+    expected: CadAppDocumentExportOutput, label: str, **properties: Any
+) -> CadAppDocumentExportOutput:
+    """``expected`` with the properties of the object ``label`` updated by ``properties``, or one left out where
+    its value is None."""
+    dumped = expected.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    target = next(each for each in dumped["objects"] if each["label"] == label)
+    target["properties"] = {
+        name: value for name, value in (target["properties"] | properties).items() if value is not None
+    }
+    return CadAppDocumentExportOutput.model_validate(dumped)
+
+
 def test_a_readback_whose_joint_frame_or_limit_differs_is_not_the_expected_tree() -> None:
     expected = tree_of(scene_of(LAMP_FDM))
-    dumped = expected.model_dump(mode="json", by_alias=True, exclude_unset=True)
-    joint = next(each for each in dumped["objects"] if each["label"] == "j-003 revolute")["properties"]
-    frame = joint["Frame2"]
+    frame = objects(expected)["j-003 revolute"]["properties"]["Frame2"]
 
-    def changed(**properties: Any) -> CadAppDocumentExportOutput:
-        copy = {**dumped, "objects": [dict(each) for each in dumped["objects"]]}
-        target = next(each for each in copy["objects"] if each["label"] == "j-003 revolute")
-        target["properties"] = target["properties"] | properties
-        return CadAppDocumentExportOutput.model_validate(copy)
+    def changed(**properties: Any) -> list[str]:
+        return tree_differences(expected, changed_tree(expected, "j-003 revolute", **properties))
 
-    assert tree_differences(expected, changed(Frame2=turned(frame, [0.0, 1.0, 0.0], 2.0))) == []
-    assert tree_differences(expected, changed(Frame2=turned(frame, [1.0, 0.0, 0.0], 1e-6))) == [
+    assert changed(Frame2=turned(frame, [1.0, 0.0, 0.0], 1e-6)) == ["j-003 revolute"]
+    assert changed(AngleMax=44.0) == ["j-003 revolute"]
+    assert changed(Reference2=["head-insert"]) == ["j-003 revolute"]
+
+
+def test_a_readback_whose_second_frame_alone_turns_about_its_own_axis_is_not_the_expected_tree() -> None:
+    """PR #1263 review r1 (P1): FreeCAD measures a revolute joint's angle between its frames' X axes, so ``Frame2``
+    turned 30° about its own +Z, the limits unchanged, moves the joint's zero by 30°. Each frame still puts the joint
+    at its origin about its axis. Both frames turned together leave the zero where it was: the control."""
+    expected = tree_of(scene_of(LAMP_FDM))
+    joint = objects(expected)["j-003 revolute"]["properties"]
+    axis = [0.0, 1.0, 0.0]
+    alone = turned(joint["Frame2"], axis, math.radians(30))
+
+    assert origin_and_z(joint["Frame2"])[1] == axis
+    assert frames_agree(joint["Frame2"], alone)
+    assert tree_differences(expected, changed_tree(expected, "j-003 revolute", Frame2=alone)) == [
         "j-003 revolute"
     ]
-    assert tree_differences(expected, changed(AngleMax=44.0)) == ["j-003 revolute"]
-    assert tree_differences(expected, changed(Reference2=["head-insert"])) == ["j-003 revolute"]
+    both = {name: turned(joint[name], axis, math.radians(30)) for name in ("Frame1", "Frame2")}
+    assert tree_differences(expected, changed_tree(expected, "j-003 revolute", **both)) == []
+
+
+def test_frames_turned_apart_by_0_9e_9_rad_agree_and_by_1_4e_9_rad_or_30_degrees_do_not() -> None:
+    frame = lamp()["j-003 revolute"]["properties"]["Frame1"]
+    axis = [0.0, 1.0, 0.0]
+
+    assert frame_turns_agree((frame, frame), (frame, turned(frame, axis, 0.9e-9)))
+    assert not frame_turns_agree((frame, frame), (frame, turned(frame, axis, 1.4e-9)))
+    assert not frame_turns_agree((frame, frame), (frame, turned(frame, axis, math.radians(30))))
+    assert frame_turns_agree((frame, frame), (turned(frame, axis, 1.0), turned(frame, axis, 1.0)))
+
+
+@pytest.mark.parametrize(
+    "properties",
+    [{"Suppressed": True}, {"Detach1": False}, {"Detach2": False}, {"Suppressed": None}, {"Detach2": None}],
+    ids=["suppressed", "frame-1-attached", "frame-2-attached", "no-suppressed", "no-detach-2"],
+)
+def test_a_readback_of_a_suppressed_joint_or_an_attached_frame_is_not_the_expected_tree(
+    properties: dict[str, Any],
+) -> None:
+    """PR #1263 review r1 (P1): a suppressed joint keeps every other value and constrains nothing, and FreeCAD
+    recomputes a frame that isn't detached from the reference's geometry, so each is a mismatch, as is a readback
+    that doesn't say."""
+    expected = tree_of(scene_of(LAMP_FDM))
+
+    assert tree_differences(expected, changed_tree(expected, "j-003 revolute", **properties)) == [
+        "j-003 revolute"
+    ]
+
+
+def moved_parent(root: Path) -> Path:
+    """A copy of ``lamp-fdm`` whose ``upper-link``, ``j-003``'s parent, is at [10, 20, 30] turned +90° about +Z."""
+    source = Path(shutil.copytree(LAMP_FDM, root / "lamp-fdm"))
+    assembly = source / "assembly.toml"
+    text = assembly.read_text()
+    placed = '[occurrence.upper-link]\npn = "LMP-0003"\nparent = "arm_sub"\n'
+    assert placed in text
+    assembly.write_text(
+        text.replace(placed, placed + "at = [10, 20, 30]\nrot = { axis = [0, 0, 1], deg = 90 }\n")
+    )
+    return source
+
+
+def test_a_joints_frames_are_its_origin_and_axis_in_its_parents_frame_composed_with_the_parents_placement(
+    tmp_path: Path,
+) -> None:
+    """PR #1263 review r1 (P0): the record gives ``origin`` and ``axis`` in the parent's frame. With ``upper-link`` at
+    [10, 20, 30] turned +90° about +Z, ``j-003``'s [360, 0, 40] about [0, 1, 0] is [10, 380, 70] about [-1, 0, 0] in
+    the world, and a readback of the frames at the record's raw values isn't the expected tree."""
+    scene = scene_of(moved_parent(tmp_path))
+    expected = tree_of(scene)
+    joint = objects(expected)["j-003 revolute"]["properties"]
+
+    for frame in (joint["Frame1"], joint["Frame2"]):
+        origin, z = origin_and_z(frame)
+        assert math.dist(origin, [10.0, 380.0, 70.0]) < 1e-9
+        assert math.dist(z, [-1.0, 0.0, 0.0]) < 1e-12
+    raw = frame_matrix([360, 0, 40], [0, 1, 0], "j-003")
+    readback = changed_tree(expected, "j-003 revolute", Frame1=raw, Frame2=raw)
+    assert tree_differences(expected, readback) == ["j-003 revolute"]
+
+
+def test_a_joint_that_moves_one_instance_of_an_occurrence_placed_twice_has_no_tree() -> None:
+    """PR #1263 review r1 (P0): with ``arm_sub`` placed by ``arm`` and ``arm2``, a joint whose child is ``arm/head``
+    would leave ``arm2/head`` with no grounding of its own, so the scene has no tree. A joint from ``arm2/head``
+    leaves every instance of ``head`` grounded alike, by its one grounded joint."""
+    arm2 = (occurrence("arm2", sub="arm_sub", at=[0, 50, 0]),)
+
+    with pytest.raises(
+        DocumentTreeError, match="moves arm/head, inside arm, which FreeCAD moves and grounds"
+    ):
+        tree_of(nested(arm2, parent="base", child="arm/head"))
+    found = objects(tree_of(nested(arm2, parent="arm2/head", child="base")))
+    grounded = sorted(
+        each["properties"]["ObjectToGround"]
+        for each in found.values()
+        if "ObjectToGround" in each["properties"]
+    )
+    assert grounded == ["arm", "arm2", "cap", "elbow", "head", "rail"]

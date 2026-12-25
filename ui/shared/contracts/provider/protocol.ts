@@ -4274,6 +4274,18 @@ export interface CadAppDocumentProperties {
   Frame1?: CadAppMatrix42;
   Frame2?: CadAppMatrix43;
   /**
+   * Whether the joint is suppressed. A suppressed joint constrains nothing though it keeps every other value, so the document's joints are all `false`
+   */
+  Suppressed?: boolean;
+  /**
+   * Whether the joint's first coordinate system is detached, so FreeCAD never recomputes `Placement1` from the reference's geometry. The document's joints are all `true`
+   */
+  Detach1?: boolean;
+  /**
+   * Whether the joint's second coordinate system is detached, as `Detach1` is for the first
+   */
+  Detach2?: boolean;
+  /**
    * Whether the joint's lower angle limit is enabled
    */
   EnableAngleMin?: boolean;
