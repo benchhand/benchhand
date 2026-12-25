@@ -441,6 +441,24 @@ export type ProjectRetainingSteps = [string, ...string[]];
  */
 export type ProjectVec36 = [number, number, number];
 /**
+ * A motion case's id: lower case, digits, _ and -, starting with a letter, at most 64 characters, as the dynamics/hold request carries it
+ */
+export type ProjectMotionCaseId = string;
+/**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec37 = [number, number, number];
+/**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec38 = [number, number, number];
+/**
  * What an occurrence is to the product: product is built and ships, kit ships with it, context is checked against and never ships, and tooling is used to build it and never ships (design-v8.3 §2)
  */
 export type ProjectRole = "product" | "kit" | "context" | "tooling";
@@ -477,6 +495,12 @@ export interface AssemblyFile {
    * The assembly operations, in the order of the assembly sequence (ADR-0021). A subassembly file holds its own steps, and the sequence takes each assembly/<sub>.toml in name order, then assembly.toml, so a unit is built before the top installs it
    */
   operation?: ProjectOperation[];
+  /**
+   * The motion cases, each a dynamics run whose held joints must keep their pose under gravity (design-v8.8 M6.9). They live in one assembly file: two files that both hold motion_case collide
+   *
+   * @maxItems 64
+   */
+  motion_case?: ProjectMotionCase[];
 }
 /**
  * A subassembly
@@ -657,6 +681,83 @@ export interface ProjectCure {
     | FactNotApplicable;
 }
 /**
+ * One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed
+ */
+export interface ProjectMotionCase {
+  id: ProjectMotionCaseId;
+  /**
+   * The joints whose drift the case measures, each a revolute or prismatic joint of the assembly
+   *
+   * @minItems 1
+   * @maxItems 64
+   *
+   * Items: The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
+   */
+  held: [string, ...string[]];
+  gravity_m_s2: ProjectVec37;
+  /**
+   * How long the case runs, in seconds
+   */
+  duration_s: number;
+  /**
+   * The masses the case adds to the scene, such as a load the head carries
+   *
+   * @maxItems 64
+   */
+  payload?: ProjectMotionPayload[];
+  /**
+   * The case's figures for each joint, by joint id
+   */
+  joint?: {
+    [k: string]: ProjectMotionJoint;
+  };
+}
+/**
+ * A point mass on an occurrence. The object is closed
+ */
+export interface ProjectMotionPayload {
+  /**
+   * The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent
+   */
+  occurrence: string;
+  /**
+   * The mass in grams
+   */
+  mass_g: number;
+  at: ProjectVec38;
+}
+/**
+ * One joint's figures in a motion case. The object is closed
+ */
+export interface ProjectMotionJoint {
+  /**
+   * The pose the joint starts at: degrees for a revolute joint, project units for a prismatic one. Omitted, its nominal
+   */
+  start?: number;
+  friction_nm?: ProjectSourcedFigure;
+  damping?: ProjectSourcedFigure1;
+}
+/**
+ * The joint's friction: a torque in N m for a revolute joint, a force in N for a prismatic one
+ */
+export interface ProjectSourcedFigure {
+  value: number;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  source: string;
+}
+/**
+ * The joint's viscous damping: N m s/rad for a revolute joint, N s/m for a prismatic one. Omitted, none, which only lets a held joint drift further
+ */
+export interface ProjectSourcedFigure1 {
+  value: number;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  source: string;
+}
+/**
  * The point of a mount, in the parent occurrence's frame
  */
 export interface ProjectMount1 {
@@ -708,4 +809,14 @@ export interface ProjectCure1 {
       })
     | FactUnknown
     | FactNotApplicable;
+}
+/**
+ * A figure and where it comes from, such as a bench measurement or a datasheet. Both are required, and a blank source is none. The object is closed
+ */
+export interface ProjectSourcedFigure2 {
+  value: number;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  source: string;
 }

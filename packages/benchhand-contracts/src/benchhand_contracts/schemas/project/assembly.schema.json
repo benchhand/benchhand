@@ -4,7 +4,7 @@
   "title": "AssemblyFile",
   "description": "Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -54,9 +54,57 @@
       "items": {
         "$ref": "#/$defs/ProjectOperation"
       }
+    },
+    "motion_case": {
+      "description": "The motion cases, each a dynamics run whose held joints must keep their pose under gravity (design-v8.8 M6.9). They live in one assembly file: two files that both hold motion_case collide",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/ProjectMotionCase"
+      }
     }
   },
   "examples": [
+    {
+      "motion_case": [
+        {
+          "id": "head-reach",
+          "held": [
+            "j-003"
+          ],
+          "gravity_m_s2": [
+            0,
+            0,
+            -9.81
+          ],
+          "duration_s": 2,
+          "payload": [
+            {
+              "occurrence": "head",
+              "mass_g": 800,
+              "at": [
+                0,
+                0,
+                30
+              ]
+            }
+          ],
+          "joint": {
+            "j-003": {
+              "start": 90,
+              "friction_nm": {
+                "value": 0.6,
+                "source": "torque gauge on the built joint, 2026-12-20"
+              },
+              "damping": {
+                "value": 0.01,
+                "source": "estimate"
+              }
+            }
+          }
+        }
+      ]
+    },
     {
       "occurrence": {
         "ring-elbow": {
@@ -1106,6 +1154,129 @@
           "fit_head_rings"
         ]
       ]
+    },
+    "ProjectMotionCaseId": {
+      "description": "A motion case's id: lower case, digits, _ and -, starting with a letter, at most 64 characters, as the dynamics/hold request carries it",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "ProjectMotionCase": {
+      "description": "One motion case (design-v8.8 M6.9). The scene starts with each joint at its `start`, and every joint but the `held` ones stays at that pose. Gravity and the payloads act for duration_s, with each joint's friction and damping, and motion.hold measures how far each held joint drifts from its start: degrees for a revolute joint, mm for a prismatic one, on the subject `<case>/<joint>`. A held joint with no friction_nm has no figure to hold it, so its result is unknown with motion.friction_missing. Simulated motion is no clearance evidence: no collision check reads it. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "held",
+        "gravity_m_s2",
+        "duration_s"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ProjectMotionCaseId"
+        },
+        "held": {
+          "description": "The joints whose drift the case measures, each a revolute or prismatic joint of the assembly",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+          }
+        },
+        "gravity_m_s2": {
+          "description": "Gravity [x, y, z] in m/s^2, in the frame of the top assembly",
+          "$ref": "shared.schema.json#/$defs/ProjectVec3"
+        },
+        "duration_s": {
+          "description": "How long the case runs, in seconds",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 3600
+        },
+        "payload": {
+          "description": "The masses the case adds to the scene, such as a load the head carries",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/ProjectMotionPayload"
+          }
+        },
+        "joint": {
+          "description": "The case's figures for each joint, by joint id",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ProjectMotionJoint"
+          }
+        }
+      }
+    },
+    "ProjectMotionPayload": {
+      "description": "A point mass on an occurrence. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "occurrence",
+        "mass_g",
+        "at"
+      ],
+      "properties": {
+        "occurrence": {
+          "description": "The instance path of the part occurrence that carries it. A path no part of the built scene has is motion.case_invalid, and the case isn't sent",
+          "type": "string",
+          "minLength": 1
+        },
+        "mass_g": {
+          "description": "The mass in grams",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "at": {
+          "description": "Where it sits, in the occurrence's frame, in project units",
+          "$ref": "shared.schema.json#/$defs/ProjectVec3"
+        }
+      }
+    },
+    "ProjectMotionJoint": {
+      "description": "One joint's figures in a motion case. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "description": "The pose the joint starts at: degrees for a revolute joint, project units for a prismatic one. Omitted, its nominal",
+          "type": "number"
+        },
+        "friction_nm": {
+          "description": "The joint's friction: a torque in N m for a revolute joint, a force in N for a prismatic one",
+          "$ref": "#/$defs/ProjectSourcedFigure"
+        },
+        "damping": {
+          "description": "The joint's viscous damping: N m s/rad for a revolute joint, N s/m for a prismatic one. Omitted, none, which only lets a held joint drift further",
+          "$ref": "#/$defs/ProjectSourcedFigure"
+        }
+      }
+    },
+    "ProjectSourcedFigure": {
+      "description": "A figure and where it comes from, such as a bench measurement or a datasheet. Both are required, and a blank source is none. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "source"
+      ],
+      "properties": {
+        "value": {
+          "type": "number",
+          "minimum": 0
+        },
+        "source": {
+          "$ref": "../record/common.schema.json#/$defs/nonblank_text"
+        }
+      }
     }
   }
 }

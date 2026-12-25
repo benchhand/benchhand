@@ -397,8 +397,6 @@ Relationships in diagram 21:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
-| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
 | KernelMassPropsOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
 | KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
@@ -408,10 +406,12 @@ Relationships in diagram 21:
 | SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
 | SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
 | SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
+| DynamicsHoldInput | composition via `joints` | DynamicsJoint | 1..5000 |
+| DynamicsHoldInput | composition via `payloads` | DynamicsPayload | 0..64 |
 
-### 22. `KernelPartDiagnostics`
+### 22. `KernelSweepFit`
 
-![Diagram 22 of provider/protocol, KernelPartDiagnostics: the table below lists its relationships](protocol/kernelpartdiagnostics.svg)
+![Diagram 22 of provider/protocol, KernelSweepFit: the table below lists its relationships](protocol/kernelsweepfit.svg)
 
 Relationships in diagram 22:
 
@@ -424,28 +424,34 @@ Relationships in diagram 22:
 | KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
+| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
+| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
 | SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..128 |
-| SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
-| SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
-| SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
 
-### 23. `SolverSolveOutput`
+### 23. `SolverGroupMap`
 
-![Diagram 23 of provider/protocol, SolverSolveOutput: the table below lists its relationships](protocol/solversolveoutput.svg)
+![Diagram 23 of provider/protocol, SolverGroupMap: the table below lists its relationships](protocol/solvergroupmap.svg)
 
 Relationships in diagram 23:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| KernelSweepRun | composition via `left_out` | KernelSweepFit | 0..10000 |
+| SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
+| SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
+| SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
 | SolverSolveOutput | composition via `forces` | SolverForceCheck | 1..64 |
+| DynamicsHoldOutput | composition via `drift` | DynamicsDrift | 1..64 |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 24. `SolverElasticMaterial`
+### 24. `LogParams`
 
-![Diagram 24 of provider/protocol, SolverElasticMaterial: the table below lists its relationships](protocol/solverelasticmaterial.svg)
+![Diagram 24 of provider/protocol, LogParams: the table below lists its relationships](protocol/logparams.svg)
 
-Diagram 24 has no relationships.
+Relationships in diagram 24:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelSweepRun | composition via `left_out` | KernelSweepFit | 0..10000 |
 
 Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md), [`drawing/annotations`](../drawing/annotations.md), [`drawing/sheet`](../drawing/sheet.md), [`model/diff`](../model/diff.md), [`project/drawing`](../project/drawing.md), [`project/shared`](../project/shared.md), [`provider/freecad-job`](freecad-job.md).
 
@@ -2281,9 +2287,56 @@ A total force on one group of nodes, spread evenly over them
 | `group` | `SolverGroupId` | yes |  |
 | `forceN` | `SolverVec3` | yes |  |
 
-### `KernelSweepFit`
+### `DynamicsHoldInput`
 
 In diagram 21.
+
+What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record, as the host reads it from the version's snapshot. The scene starts with each joint at its `start`, and every joint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the provider measures how far each held joint drifts from its start. The provider reads no project file. The host sends a case only when every held joint has a friction figure, and it checks `input` against this definition before it sends it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `case` | `KernelSlug` | yes | The motion case's id, as the record has it |
+| `joints` | `DynamicsJoint[1..5000]` | yes | Every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent |
+| `gravity_m_s2` | `number[3]` | yes | Gravity [x, y, z] in m/s^2, in the frame of the top assembly |
+| `duration_s` | `number` | yes |  |
+| `payloads` | `DynamicsPayload[0..64]` | yes |  |
+
+### `DynamicsJoint`
+
+In diagram 21.
+
+One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint has `friction_nm`: the schema refuses one without it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `joint` | `KernelSlug` | yes |  |
+| `type` | `KernelSweepJointType = revolute\|prismatic\|fixed` | yes |  |
+| `parent` | `KernelInstancePath` | yes |  |
+| `child` | `KernelInstancePath` | yes |  |
+| `axis` | `number[3]` | yes |  |
+| `origin` | `number[3]` | yes |  |
+| `nominal` | `number` | yes |  |
+| `range` | `number[2]` | yes |  |
+| `start` | `number` | yes |  |
+| `held` | `boolean` | yes |  |
+| `friction_nm` | `number` | no | A torque in N m for a revolute joint, a force in N for a prismatic one |
+| `damping` | `number` | no | N m s/rad for a revolute joint, N s/m for a prismatic one |
+
+### `DynamicsPayload`
+
+In diagram 21.
+
+A point mass in grams, at `at` in the frame of the occurrence `occurrence`, in mm
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `occurrence` | `KernelInstancePath` | yes |  |
+| `mass_g` | `number` | yes |  |
+| `at` | `number[3]` | yes |  |
+
+### `KernelSweepFit`
+
+In diagram 22.
 
 A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
 
@@ -2298,7 +2351,7 @@ A `fit` or `contact` interface between the occurrences `a` and `b`. Where its re
 
 ### `KernelSweepFit.a_region`
 
-In diagram 21.
+In diagram 22.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2307,7 +2360,7 @@ In diagram 21.
 
 ### `KernelSweepFit.b_region`
 
-In diagram 21.
+In diagram 22.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2408,9 +2461,19 @@ One group to mark: the faces of one feature, under an id the core chose
 | `role` | `SolverGroupRole = held\|loaded\|keep` | yes |  |
 | `feature` | `SolverFeatureId` | yes |  |
 
-### `SolverGroupMap`
+### `HookParamsBase`
 
 In diagram 22.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `object` | yes |  |
+
+### `SolverGroupMap`
+
+In diagram 23.
 
 The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: which nodes and volume elements belong to each group. The core checks it against the mesh and passes its own copy to `solver/density`. `topopt-scikit` refuses a request with `invalid-params` when a group id of the request isn't in the map, when a node or element id of the map isn't in the mesh, or when the mesh's digest isn't `meshSha256`.
 
@@ -2421,7 +2484,7 @@ The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: w
 
 ### `SolverGroup`
 
-In diagram 22.
+In diagram 23.
 
 One group: the nodes on its faces, and the volume elements that own a face of it
 
@@ -2435,7 +2498,7 @@ One group: the nodes on its faces, and the volume elements that own a face of it
 
 ### `SolverSolveInput`
 
-In diagram 22.
+In diagram 23.
 
 What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that aren't of this deck: of another mesh, material, load, step or increment, with any result block of another increment than the rest, cut short, or with a node twice. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a loaded group whose every node is held.
 
@@ -2451,7 +2514,7 @@ What a `solver/solve` request carries in `input`: one load case on one mesh. The
 
 ### `SolverSolveForce`
 
-In diagram 22.
+In diagram 23.
 
 A total force in N, in the part's frame, spread over one group's faces as a uniform traction
 
@@ -2492,6 +2555,29 @@ What a `solver/solve` result carries in `output`: what one ccx run gave back, wh
 | `peakClearanceMm` | `number` | no | A lower bound in mm on the distance from the node of `maxVonMisesMpa` to the faces of the held and loaded groups: the least distance to the zone's flat triangles less each one's bound, never more than the true distance to the faces. Present only beside `maxVonMisesMpa`. The core reads it to tell a peak at the zone's edge, which a held face's singularity governs, from one inside the part (design-v8.7 §6, C-06) |
 | `nodesOutsideZone` | `integer` | yes | The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`) |
 
+### `DynamicsHoldOutput`
+
+In diagram 23.
+
+What a `dynamics/hold` result carries in `output`: the case it ran and one drift for each held joint, in the request's joint order. A drift is a measurement and never a verdict: the host judges it against the requirement's limit
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `case` | `KernelSlug` | yes |  |
+| `drift` | `DynamicsDrift[1..64]` | yes |  |
+
+### `DynamicsDrift`
+
+In diagram 23.
+
+How far a held joint moved from its start over the case: the largest distance from `start` it reached, in degrees for a revolute joint and mm for a prismatic one
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `joint` | `KernelSlug` | yes |  |
+| `unit` | `KernelSweepUnit = deg\|mm` | yes |  |
+| `value` | `number` | yes |  |
+
 ### `CliRunInput`
 
 In diagram 23.
@@ -2510,16 +2596,6 @@ In diagram 23.
 | `projectRoot` | `AbsPath` | yes |  |
 | `outDir` | `AbsPath` | yes |  |
 | `input` | `CliRunInput` | yes |  |
-
-### `HookParamsBase`
-
-In diagram 23.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `projectRoot` | `AbsPath` | yes |  |
-| `outDir` | `AbsPath` | yes |  |
-| `input` | `object` | yes |  |
 
 ### `CancelParams`
 
@@ -2542,7 +2618,7 @@ In diagram 23.
 
 ### `LogParams`
 
-In diagram 23.
+In diagram 24.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2552,7 +2628,7 @@ In diagram 23.
 
 ### `KernelBuildPart`
 
-In diagram 23.
+In diagram 24.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2565,7 +2641,7 @@ In diagram 23.
 
 ### `KernelBuildPartResult`
 
-In diagram 23.
+In diagram 24.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2576,7 +2652,7 @@ In diagram 23.
 
 ### `KernelSweepRun`
 
-In diagram 23.
+In diagram 24.
 
 What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
 
@@ -2591,7 +2667,7 @@ What every swept side records: the joint and side, the unit of its travel, the l
 
 ### `SolverDensityOutput`
 
-In diagram 23.
+In diagram 24.
 
 What a `solver/density` result carries in `output`. A converged run has no code. A run that reached the iteration limit has `topopt.not_converged` and its field. A refusal has `topopt.no_support` or `topopt.cases_unsupported` and no run figures, and no field is written. The host holds one rule the schema can't, because it joins `output` with the artifacts: a run with figures lists a verified artifact at the input's `field` with role `density-field`. The record beside the field, with the version, the part, the load cases and the keep set, is the core's.
 
@@ -2622,7 +2698,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `HookKind` | `kernel`, `cad-app`, `solver`, `collision`, `renderer`, `viewer`, `process-check`, `store`, `policy`, `cli` |  |
+| `HookKind` | `kernel`, `cad-app`, `solver`, `dynamics`, `collision`, `renderer`, `viewer`, `process-check`, `store`, `policy`, `cli` |  |
 | `KernelName` | `cadquery`, `build123d` | The kernel a part's model.py declares in its inline header (FR-008) |
 | `KernelPartStatus` | `pass`, `fail` | A part's build: pass or fail |
 | `KernelExportFormat` | `stl`, `3mf` | An export format |
@@ -2637,7 +2713,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `SolverGroupRole` | `held`, `loaded`, `keep` | What a group of faces is for. held: fixed in every direction. loaded: carries a force. keep: stays solid in the topology run |
 | `SolverDensityCode` | `topopt.not_converged`, `topopt.no_support`, `topopt.cases_unsupported` | The code of a run that isn't a plain converged run. `topopt.not_converged` keeps its field. The other two are refusals before any iteration |
 | `SolverSolveCode` | `fea.load_mismatch` | fea.load_mismatch: what ccx took of a force or the reaction is off, a force is too small for ccx's printed total to check, or a nonzero force moved nothing |
-| `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `solver/mesh`, `solver/density`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
+| `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `solver/mesh`, `solver/density`, `dynamics/hold`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
 | `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `joint_sweep`, `mount_distance`, `step_query`, `diff`, `draw_sheet` |  |
 | `CadAppDocumentProperties.ShapeType` | `Null`, `Compound`, `CompSolid`, `Solid`, `Shell`, `Face`, `Wire`, `Edge`, `Vertex` | A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape |

@@ -21,6 +21,7 @@ class HookKind(Enum):
     kernel = "kernel"
     cad_app = "cad-app"
     solver = "solver"
+    dynamics = "dynamics"
     collision = "collision"
     renderer = "renderer"
     viewer = "viewer"
@@ -2673,6 +2674,90 @@ class SolverForceCheck(ContractModel):
     """
 
 
+class DynamicsHoldParams(RootModel[HookParamsBase]):
+    root: HookParamsBase
+
+
+class DynamicsHoldResult(RootModel[HookResultBase]):
+    root: HookResultBase
+
+
+class DynamicsJoint(ContractModel):
+    """
+    One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint has `friction_nm`: the schema refuses one without it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    type: KernelSweepJointType
+    parent: Annotated[
+        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    child: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    axis: Annotated[list[float], Field(max_length=3, min_length=3)]
+    origin: Annotated[list[float], Field(max_length=3, min_length=3)]
+    nominal: float
+    range: Annotated[list[float], Field(max_length=2, min_length=2)]
+    start: float
+    held: bool
+    friction_nm: Annotated[float | None, Field(ge=0.0)] = None
+    """
+    A torque in N m for a revolute joint, a force in N for a prismatic one
+    """
+    damping: Annotated[float | None, Field(ge=0.0)] = None
+    """
+    N m s/rad for a revolute joint, N s/m for a prismatic one
+    """
+
+
+class DynamicsPayload(ContractModel):
+    """
+    A point mass in grams, at `at` in the frame of the occurrence `occurrence`, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    occurrence: Annotated[
+        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    mass_g: Annotated[float, Field(gt=0.0)]
+    at: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class DynamicsDrift(ContractModel):
+    """
+    How far a held joint moved from its start over the case: the largest distance from `start` it reached, in degrees for a revolute joint and mm for a prismatic one
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    unit: KernelSweepUnit
+    value: Annotated[float, Field(ge=0.0)]
+
+
 class CollisionCheckParams(RootModel[HookParamsBase]):
     root: HookParamsBase
 
@@ -2823,6 +2908,7 @@ class Method(Enum):
     solver_solve = "solver/solve"
     solver_mesh = "solver/mesh"
     solver_density = "solver/density"
+    dynamics_hold = "dynamics/hold"
     collision_check = "collision/check"
     collision_sweep = "collision/sweep"
     renderer_render = "renderer/render"
@@ -3599,6 +3685,51 @@ class SolverSolveOutput(ContractModel):
     """
     The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)
     """
+
+
+class DynamicsHoldInput(ContractModel):
+    """
+    What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record,
+    as the host reads it from the version's snapshot. The scene starts with each joint at its `start`, and every
+    joint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the provider measures how
+    far each held joint drifts from its start. The provider reads no project file. The host sends a case only when
+    every held joint has a friction figure, and it checks `input` against this definition before it sends it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    case: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    The motion case's id, as the record has it
+    """
+    joints: Annotated[list[DynamicsJoint], Field(max_length=5000, min_length=1)]
+    """
+    Every joint of the scene, a fixed one included, because a fixed joint's child rides on its parent
+    """
+    gravity_m_s2: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Gravity [x, y, z] in m/s^2, in the frame of the top assembly
+    """
+    duration_s: Annotated[float, Field(gt=0.0, le=3600.0)]
+    payloads: Annotated[list[DynamicsPayload], Field(max_length=64)]
+
+
+class DynamicsHoldOutput(ContractModel):
+    """
+    What a `dynamics/hold` result carries in `output`: the case it ran and one drift for each held joint, in the request's joint order. A drift is a measurement and never a verdict: the host judges it against the requirement's limit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    case: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    drift: Annotated[list[DynamicsDrift], Field(max_length=64, min_length=1)]
 
 
 class InitializeResult(ContractModel):

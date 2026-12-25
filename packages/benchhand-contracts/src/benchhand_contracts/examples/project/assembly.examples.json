@@ -5,6 +5,46 @@
       "schema_id": "https://benchhand.dev/contracts/project/assembly.schema.json",
       "valid": [
         {
+          "motion_case": [
+            {
+              "id": "head-reach",
+              "held": [
+                "j-003"
+              ],
+              "gravity_m_s2": [
+                0,
+                0,
+                -9.81
+              ],
+              "duration_s": 2,
+              "payload": [
+                {
+                  "occurrence": "head",
+                  "mass_g": 800,
+                  "at": [
+                    0,
+                    0,
+                    30
+                  ]
+                }
+              ],
+              "joint": {
+                "j-003": {
+                  "start": 90,
+                  "friction_nm": {
+                    "value": 0.6,
+                    "source": "torque gauge on the built joint, 2026-12-20"
+                  },
+                  "damping": {
+                    "value": 0.01,
+                    "source": "estimate"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
           "occurrence": {
             "ring-elbow": {
               "pn": "LMP-0011",
@@ -101,6 +141,62 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
+            "motion_case": [
+              {
+                "id": "head-reach",
+                "held": [
+                  "j-003"
+                ],
+                "gravity_m_s2": [
+                  0,
+                  0,
+                  -9.81
+                ],
+                "duration_s": 2,
+                "payload": [
+                  {
+                    "occurrence": "head",
+                    "mass_g": 800,
+                    "at": [
+                      0,
+                      0,
+                      30
+                    ]
+                  }
+                ],
+                "joint": {
+                  "j-003": {
+                    "start": 90,
+                    "friction_nm": {
+                      "value": 0.6,
+                      "source": "torque gauge on the built joint, 2026-12-20"
+                    },
+                    "damping": {
+                      "value": 0.01,
+                      "source": "estimate"
+                    }
+                  }
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/motion_case",
+          "instance": {
+            "motion_case": {
+              "not": "an-array"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
             "occurrence": {
               "ring-elbow": {
                 "pn": "LMP-0011",
@@ -124,7 +220,7 @@
           }
         },
         {
-          "example": 0,
+          "example": 1,
           "mutation": "wrong-type",
           "pointer": "/occurrence",
           "instance": {
@@ -134,7 +230,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -166,7 +262,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "wrong-type",
           "pointer": "/operation",
           "instance": {
@@ -176,7 +272,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -225,7 +321,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "wrong-type",
           "pointer": "/subassembly",
           "instance": {

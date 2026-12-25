@@ -1,0 +1,6 @@
+# The pin turns in the bushing at every pose: the fit region, in the moving plate's frame, holds their intended
+# overlap and contains the joint's origin (design-v8.7 §6, Pairs the joint turns in).
+[IF-001]
+kind = "fit"
+a = { occ = "moving", feature = "pin", region = { min = [-15, -4.5, -4.5], max = [15, 4.5, 4.5] } }
+b = { occ = "fixed", feature = "bore" }
