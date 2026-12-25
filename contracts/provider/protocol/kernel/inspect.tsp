@@ -25,13 +25,13 @@ union KernelInspectInput {
   KernelInterferenceInput,
   KernelInspectPartsInput,
   KernelWallThicknessInput,
-  KernelSupportMapInput,
   KernelJointSweepInput,
   KernelStepQueryInput,
   KernelDiffInput,
   KernelDrawSheetInput,
   KernelMountDistanceInput,
   KernelToolReachInput,
+  KernelSupportMapInput,
 }
 
 /** The geometry of the version the host resolved (FR-037, FR-065). No inspection names a version: the provider never resolves one */
@@ -468,7 +468,6 @@ union KernelInspectOutput {
   KernelInterferenceOutput,
   KernelInspectPartsOutput,
   KernelWallThicknessOutput,
-  KernelSupportMapOutput,
   KernelJointSweepOutput,
   KernelStepQueryOutput,
   KernelDiffOutput,
@@ -476,6 +475,7 @@ union KernelInspectOutput {
   KernelDrawSheetOutput,
   KernelMountDistanceOutput,
   KernelToolReachOutput,
+  KernelSupportMapOutput,
 }
 
 /** Axis-aligned bounds, in mm */
@@ -719,7 +719,10 @@ union KernelSupportMapStatus {
 }
 
 /** A `protect` feature id with the B-rep faces of the part's STEP that hold its witness points, each once: `faces` when every witness lies on exactly one face whose outward normal there is the witness's, else `unresolved`, which says why, and no face */
-@extension("oneOf", #[#{ required: #["faces"] }, #{ required: #["unresolved"] }])
+@extension(
+  "oneOf",
+  #[#{ required: #["faces"] }, #{ required: #["unresolved"] }]
+)
 model KernelSupportFeature {
   id: Store.Features.FeatureSlug;
 
@@ -2116,7 +2119,12 @@ model KernelQueryInvalidOutput {
           pn: "LMP-0004",
           status: "unmapped",
           reason: "the part holds no valid closed solid",
-          features: #[#{ id: "seat_bore", unresolved: "no face of the part's STEP holds the witness of patch 0" }],
+          features: #[
+            #{
+              id: "seat_bore",
+              unresolved: "no face of the part's STEP holds the witness of patch 0",
+            }
+          ],
         }
       ],
     },

@@ -64,10 +64,6 @@ Relationships in diagram 3:
 | KernelWallThicknessInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelWallThicknessInput | association via `rotation` | ProjectRotation (project/shared) | 0..1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelWallThicknessInput | — |
-| KernelSupportMapInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelSupportMapInput | composition via `features` | KernelFileRef | 1 |
-| KernelSupportMapInput | composition via `orientations` | ProjectRotation (project/shared) | 0..16 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelSupportMapInput | — |
 | KernelJointSweepInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelJointSweepInput | composition via `occurrences` | KernelInterferenceOccurrence | 2..5000 |
 | KernelJointSweepInput | composition via `joints` | KernelSweepJoint | 1..5000 |
@@ -89,6 +85,10 @@ Relationships in diagram 3:
 | KernelMountDistanceInput | composition via `mounts` | KernelMountPoint | 1..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelMountDistanceInput | — |
 | KernelInspectInput | inheritance (the source is the parent) | KernelToolReachInput | — |
+| KernelSupportMapInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelSupportMapInput | composition via `features` | KernelFileRef | 1 |
+| KernelSupportMapInput | composition via `orientations` | ProjectRotation (project/shared) | 0..16 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelSupportMapInput | — |
 
 ### 4. `KernelInspectOutput`
 
@@ -111,7 +111,6 @@ Relationships in diagram 4:
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInterferenceOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelWallThicknessOutput | — |
-| KernelInspectOutput | inheritance (the source is the parent) | KernelSupportMapOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelJointSweepOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
 | KernelDiffOutput | composition via `kernel` | KernelIdentity | 1 |
@@ -125,6 +124,7 @@ Relationships in diagram 4:
 | KernelToolReachOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelToolReachOutput | composition via `values` | KernelToolReachOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelToolReachOutput | — |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelSupportMapOutput | — |
 
 ### 5. `KernelJointSweepOutput`
 
@@ -800,22 +800,6 @@ The sampled wall thickness of each part, measured over its STEP: points sampled 
 | `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
 | `rotation` | `ProjectRotation` | no | The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid` |
 
-### `KernelSupportMapInput`
-
-In diagram 3.
-
-Where a part's FDM supports would go, in each orientation the request names (design-v8.8 §14 M6.5): the faces past `overhang_max_deg` that need support and, by rays cast from them along -z, the faces those supports land on. The provider resolves each `protect` feature id to the faces of the part's STEP that hold its witness points in `features`, as `draw_sheet` does, and decides those faces exactly or names them unclassified. It measures and never judges: which face may take support is the host's
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const support_map` | yes |  |
-| `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
-| `features` | `KernelFileRef` | yes | A features.json (store/features FeaturesDocument) that holds each requested part's entry, with its sha256 |
-| `protect` | `FeatureSlug[1..64]` | yes | The feature ids whose faces the map decides exactly, each once: a part's `[hints.fdm]` protect |
-| `orientations` | `KernelSupportOrientation[1..16]` | yes | The orientations to map, each a part's print orientation, at most 16: the result has one map for each, in this order. A rotation about an axis of no length is refused with `kernel.query_invalid` before any part is read |
-| `overhang_max_deg` | `number` | yes | The steepest overhang that prints without support, in degrees from vertical, over 0 and under 90: a face whose outward normal points down by more than this from horizontal needs support |
-
 ### `KernelJointSweepInput`
 
 In diagram 3.
@@ -926,6 +910,22 @@ One mount: the joint that declares it, the occurrences of its two sides, and its
 | `parent` | `KernelInstancePath` | yes |  |
 | `child` | `KernelInstancePath` | yes |  |
 | `point` | `number[3]` | yes |  |
+
+### `KernelSupportMapInput`
+
+In diagram 3.
+
+Where a part's FDM supports would go, in each orientation the request names (design-v8.8 §14 M6.5): the faces past `overhang_max_deg` that need support and, by rays cast from them along -z, the faces those supports land on. The provider resolves each `protect` feature id to the faces of the part's STEP that hold its witness points in `features`, as `draw_sheet` does, and decides those faces exactly or names them unclassified. It measures and never judges: which face may take support is the host's
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const support_map` | yes |  |
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
+| `features` | `KernelFileRef` | yes | A features.json (store/features FeaturesDocument) that holds each requested part's entry, with its sha256 |
+| `protect` | `FeatureSlug[1..64]` | yes | The feature ids whose faces the map decides exactly, each once: a part's `[hints.fdm]` protect |
+| `orientations` | `KernelSupportOrientation[1..16]` | yes | The orientations to map, each a part's print orientation, at most 16: the result has one map for each, in this order. A rotation about an axis of no length is refused with `kernel.query_invalid` before any part is read |
+| `overhang_max_deg` | `number` | yes | The steepest overhang that prints without support, in degrees from vertical, over 0 and under 90: a face whose outward normal points down by more than this from horizontal needs support |
 
 ### `KernelInspectOutput` «union»
 

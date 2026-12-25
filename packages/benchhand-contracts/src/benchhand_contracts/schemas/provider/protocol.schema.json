@@ -2660,9 +2660,6 @@
           "$ref": "#/$defs/KernelWallThicknessInput"
         },
         {
-          "$ref": "#/$defs/KernelSupportMapInput"
-        },
-        {
           "$ref": "#/$defs/KernelJointSweepInput"
         },
         {
@@ -2679,6 +2676,9 @@
         },
         {
           "$ref": "#/$defs/KernelToolReachInput"
+        },
+        {
+          "$ref": "#/$defs/KernelSupportMapInput"
         }
       ],
       "examples": [
@@ -4756,9 +4756,6 @@
           "$ref": "#/$defs/KernelWallThicknessOutput"
         },
         {
-          "$ref": "#/$defs/KernelSupportMapOutput"
-        },
-        {
           "$ref": "#/$defs/KernelJointSweepOutput"
         },
         {
@@ -4778,6 +4775,9 @@
         },
         {
           "$ref": "#/$defs/KernelToolReachOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelSupportMapOutput"
         }
       ]
     },

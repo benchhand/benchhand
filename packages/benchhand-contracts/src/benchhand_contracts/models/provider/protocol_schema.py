@@ -4979,13 +4979,13 @@ class KernelInspectInput(
         | KernelInterferenceInput
         | KernelInspectPartsInput
         | KernelWallThicknessInput
-        | KernelSupportMapInput
         | KernelJointSweepInput
         | KernelStepQueryInput
         | KernelDiffInput
         | KernelDrawSheetInput
         | KernelMountDistanceInput
         | KernelToolReachInput
+        | KernelSupportMapInput
     ]
 ):
     root: Annotated[
@@ -4995,13 +4995,13 @@ class KernelInspectInput(
         | KernelInterferenceInput
         | KernelInspectPartsInput
         | KernelWallThicknessInput
-        | KernelSupportMapInput
         | KernelJointSweepInput
         | KernelStepQueryInput
         | KernelDiffInput
         | KernelDrawSheetInput
         | KernelMountDistanceInput
-        | KernelToolReachInput,
+        | KernelToolReachInput
+        | KernelSupportMapInput,
         Field(
             discriminator="operation",
             examples=[
@@ -5079,7 +5079,6 @@ class KernelInspectOutput(
         | KernelInterferenceOutput
         | KernelInspectPartsOutput
         | KernelWallThicknessOutput
-        | KernelSupportMapOutput
         | KernelJointSweepOutput
         | KernelStepQueryOutput
         | KernelDiffOutput
@@ -5087,6 +5086,7 @@ class KernelInspectOutput(
         | KernelDrawSheetOutput
         | KernelMountDistanceOutput
         | KernelToolReachOutput
+        | KernelSupportMapOutput
     ]
 ):
     root: (
@@ -5096,7 +5096,6 @@ class KernelInspectOutput(
         | KernelInterferenceOutput
         | KernelInspectPartsOutput
         | KernelWallThicknessOutput
-        | KernelSupportMapOutput
         | KernelJointSweepOutput
         | KernelStepQueryOutput
         | KernelDiffOutput
@@ -5104,6 +5103,7 @@ class KernelInspectOutput(
         | KernelDrawSheetOutput
         | KernelMountDistanceOutput
         | KernelToolReachOutput
+        | KernelSupportMapOutput
     )
     """
     What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
