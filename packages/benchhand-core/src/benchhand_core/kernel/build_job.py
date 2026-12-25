@@ -257,6 +257,7 @@ from benchhand_core.kernel.reuse import (
     header_refusal,
     part_reuse,
     place,
+    plugin_roles,
     producer_of,
     source_changed,
     stored,
@@ -378,7 +379,11 @@ class _Rows:
     fea: dict[str, list[CheckResult]] | None = None
     """The FEA checks' results of each part, once the build ran its analysis; None when it dispatched none."""
     pending: dict[str, tuple[PartKeyDocument, Mapping[str, VerifiedArtifact]]] = field(default_factory=dict)
-    """Each part with load cases that its kernel built with a key, stored once its solves have run."""
+    """Each part its kernel built with a key whose entry waits for a later stage: its process plugin's files, stored
+    once the plugin ran, or its solves, once they have run."""
+    printed: dict[str, tuple[str, int]] = field(default_factory=dict)
+    """The sha256 and size of each print file a reused part's entry gave, by its role, as this build published
+    it: the only bytes there that count."""
     cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
     """The solves of each part reused with load cases, from its entry."""
     solver_runtime: str | None = None
@@ -551,6 +556,9 @@ def build_version(
     _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
     keyed_solver = _keyed_solver(solver, keys, built, record)
     built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
+    if built.reuse is not None:  # each served part is keyed with its plugin and the roles the plan gives it
+        served = {part.pn: plugin for plugin, part in registry.served(record.parts)}
+        built.reuse = replace(built.reuse, plugins=served, planned=plan)
     built.findings.extend(unkeyed)
     if call.document is not None:
         _plan_document(call, built)
@@ -571,6 +579,7 @@ def build_version(
         (record, DispatchPlan(expected_set(built.checks, record, flow), plan)),
         (planned, materials),
     )
+    _store_printed(built)
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
     if solver is not None:
@@ -669,6 +678,33 @@ def _densities(record: Record, materials: Mapping[str, Any], pns: Sequence[str])
 def _cross(point: str) -> None:
     fault_point(point)
     pause(point)
+
+
+def _store_printed(built: _Rows) -> None:
+    """Store each part its kernel built with a key that holds a process plugin, once the plugin's run published its
+    files: the entry holds every role the key lists, so a part with a planned file the run didn't publish is stored
+    under none (:func:`~benchhand_core.kernel.reuse.stored`). A part with load cases waits for its solves too."""
+    if built.reuse is None:
+        return
+    made_by = (str(built.job.version_commit), built.job.job_id)
+    for pn, (document, files) in sorted(built.pending.items()):
+        if not document.processes:
+            continue
+        printed = dict(files)
+        for role in plugin_roles(document):
+            data = built.process.data.get(role)
+            if data is not None:
+                sha256 = hashlib.sha256(data).hexdigest()
+                printed[role] = VerifiedArtifact(
+                    role, "application/octet-stream", role, len(data), sha256, data
+                )
+        if document.solver is not None:
+            built.pending[pn] = (document, printed)
+            continue
+        del built.pending[pn]
+        failed = stored(built.reuse.cache, document, printed, made_by)
+        if failed is not None:
+            built.findings.append(failed)
 
 
 def _evict_stored(built: _Rows) -> None:
@@ -947,9 +983,12 @@ def _record_reused(
     built.kernels.add(name)
     _analysis_inputs(pn, reused.files, built)
     measured = built.steps[pn][0]
+    printed = set(plugin_roles(document))
     for role, path in reused.paths.items():
         built.producers[path] = producer
-        if path != measured:
+        if role in printed:  # a planned output, measured with the plan: it counts as the bytes published here
+            built.printed[path] = (reused.files[role].sha256, reused.files[role].size)
+        elif path != measured:
             built.reused[path] = (pn, reused.files[role].sha256)
     if (record := reused.files.get(RECORD_ROLE)) is not None:
         built.records[pn] = record.data
@@ -1002,7 +1041,7 @@ def _record_built(
         row["key"] = part_key(keyed)
         row["key_document"] = _dumped(keyed)
         made_by = (str(built.job.version_commit), built.job.job_id)
-        if keyed.solver is not None:  # its entry holds its solves, so it is stored once they have run
+        if keyed.solver is not None or keyed.processes:  # its entry holds its solves or its plugin's files
             built.pending[pn] = (keyed, files)
         else:
             failed = stored(built.reuse.cache, keyed, files, made_by)
@@ -1697,8 +1736,9 @@ def _plugin_role(output: PlannedOutput) -> bool:
 
 
 def _process_published(built: _Rows) -> dict[str, tuple[str, int]]:
-    """The sha256 and size of each print file and of ``print/hints.json`` this build's run published."""
-    published = dict(built.process.published)
+    """The sha256 and size of each print file and of ``print/hints.json`` this build published: the run's, and
+    those a reused part's entry gave."""
+    published = dict(built.process.published) | built.printed
     if built.hints is not None:
         published[SHARED_ROLES["fdm"]] = built.hints
     return published

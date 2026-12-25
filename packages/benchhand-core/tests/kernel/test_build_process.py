@@ -34,16 +34,20 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelName,
 )
+from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
+from benchhand_core.kernel.build_evidence import build_evidence
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.build_stage import KernelParts
+from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.process_stage import Processes
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR, read_snapshot
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.job import Job
+from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
@@ -621,9 +625,11 @@ def test_a_print_file_counts_only_as_the_bytes_this_build_published(
     assert role not in {row["role"] for row in receipt["outputs"]}
 
 
-def test_a_print_file_planted_for_a_part_reused_from_the_cache_counts_for_nothing(tmp_path: Path) -> None:
-    """A reused part isn't run, so a file planted at its print role is no output of this build: it is kept, its
-    role is missing and the receipt doesn't list it. The first build, which ran the plugin, published its own."""
+def test_a_print_file_replaced_after_a_reused_part_s_entry_published_it_counts_for_nothing(
+    tmp_path: Path,
+) -> None:
+    """A reused part's print file is published from its entry; one replaced after that is no output of this build:
+    it is kept, its role is missing and the receipt doesn't list it."""
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp")).version
     first = _built(project, version, ProcessFake(), keys=Accessor())
@@ -638,6 +644,95 @@ def test_a_print_file_planted_for_a_part_reused_from_the_cache_counts_for_nothin
     assert (done.job.folder / role).read_bytes() == FOREIGN
     assert role in _missing_roles(done)
     assert role not in {row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]}
+
+
+def _cache(project: World) -> Path:
+    store = find_store(project.folder)
+    assert isinstance(store, Store)
+    return project_store_dir(store, project.open().project_id) / "part-cache"
+
+
+def _credit(project: World, done: BuildDone) -> Finding | None:
+    return build_evidence(project.folder, done.job_id, {"payload": done.payload()})
+
+
+def test_a_second_build_with_every_part_reused_publishes_each_print_file_from_its_entry(
+    tmp_path: Path,
+) -> None:
+    """Once a build stored lamp-fdm's parts with their print files, a second build reuses every part and sends no
+    export: each 3MF and STL is the first build's, listed with its part's entry as its producer, outputs_present
+    misses no print role, only the lock the stand-in kernel never writes, as the first build's does, and the
+    receipt credits."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    kernel = ProcessFake()
+
+    done = _built(project, version, kernel, keys=Accessor())
+
+    receipt = _json(done.job.folder / "receipt.json")
+    entries = {row["pn"]: row.get("entry") for row in receipt["parts"]}
+    assert {row["source"] for row in receipt["parts"]} == {"reused"}
+    assert [hook for *_, hook in kernel.requests if hook == "kernel/export"] == []
+    listed = {row["role"]: row for row in receipt["outputs"]}
+    for role in PRINTS:
+        pn = role.removeprefix("print/").rsplit(".", 1)[0]
+        stored = hashlib.sha256((first.job.folder / role).read_bytes()).hexdigest()
+        assert (listed[role]["producer"], listed[role]["sha256"]) == (entries[pn], stored)
+    assert _missing_roles(done) == _missing_roles(first) == ["env/lock.txt"]  # the fake writes no lock
+    assert _credit(project, done) is None
+
+
+def test_an_entry_whose_stored_print_file_was_altered_is_never_reused(tmp_path: Path) -> None:
+    """An entry whose stored STL isn't the bytes it recorded is damaged: the part is built and exported again,
+    and the altered bytes are in no output of the build."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    key = {row["pn"]: row["key"] for row in _json(first.job.folder / "receipt.json")["parts"]}["LMP-0001"]
+    stl = _cache(project) / key / "outputs" / "LMP-0001.stl"
+    original = stl.read_bytes()
+    altered = original[:-1] + bytes([original[-1] ^ 0xFF])
+    stl.write_bytes(altered)
+
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+
+    rows = {row["pn"]: row for row in _json(done.job.folder / "receipt.json")["parts"]}
+    assert (rows["LMP-0001"]["source"], rows["LMP-0004"]["source"]) == ("built", "reused")
+    damaged = [each for each in done.findings if each.code == "cache.entry_damaged"]
+    assert [(each.subject, each.path) for each in damaged] == [("LMP-0001", f"part-cache/{key}")]
+    published = (done.job.folder / "print/LMP-0001.stl").read_bytes()
+    assert published == (first.job.folder / "print/LMP-0001.stl").read_bytes() != altered
+    listed = {row["role"]: row for row in _json(done.job.folder / "receipt.json")["outputs"]}
+    assert listed["print/LMP-0001.stl"]["producer"] == PROVIDER
+    assert hashlib.sha256(altered).hexdigest() not in {row["sha256"] for row in listed.values()}
+
+
+def _other_plugin_version(receipt: dict[str, Any]) -> None:
+    """LMP-0001's reused row keyed with another FDM plugin version, its key, entry and outputs made to agree."""
+    (row,) = [each for each in receipt["parts"] if each["pn"] == "LMP-0001"]
+    row["key_document"]["processes"] = {"fdm": "9.9.9"}
+    key = part_key(PartKeyDocument.model_validate(row["key_document"]))
+    old, row["key"], row["entry"] = row["entry"], key, f"part-cache/{key}"
+    for output in receipt["outputs"]:
+        if output["producer"] == old:
+            output["producer"] = row["entry"]
+
+
+def test_a_part_row_keyed_with_a_plugin_the_core_doesn_t_ship_binds_nothing(tmp_path: Path) -> None:
+    """A reused row whose key holds another version of the FDM plugin than the core's, its key and producers
+    consistent, is ``build.reuse_unbound``: no binding recomputes a key over a plugin it doesn't run."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    _built(project, version, ProcessFake(), keys=Accessor())
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+    assert _credit(project, done) is None
+    path = done.job.folder / "receipt.json"
+    receipt = _json(path)
+    _other_plugin_version(receipt)
+    path.write_bytes(json.dumps(receipt).encode())
+
+    assert getattr(_credit(project, done), "code", None) == "build.reuse_unbound"
 
 
 def _no_files(output: dict[str, Any]) -> None:
