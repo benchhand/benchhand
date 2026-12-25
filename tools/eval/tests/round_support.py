@@ -25,6 +25,15 @@ SCOPE = ("record-store", "job-service")
 CELL = {"unspent": 0, "incomplete": 0, "replay_incomplete": 0, "budget": 1000, "counted": 1000, "failed": 0}
 CELLS = {f"{target}/cell": CELL for target in REQUIRED_FUZZ_TARGETS}
 """A spent cell of every fuzz target with a budget."""
+SIMPLE_CASE = "tests/test_cli_wide.py::test_a"
+FUZZ_CASE = "tests/fuzz/test_f01.py::test_a"
+FROZEN = {
+    "scope": list(SCOPE),
+    "simple": [SIMPLE_CASE],
+    "fuzz": [FUZZ_CASE],
+    "cells": {name: cell["budget"] for name, cell in CELLS.items()},
+}
+"""The plan the cut froze, which the round writes into its manifest."""
 FOUND = {"freecad": "1.0.2", "kernels": {"cadquery": "2.8.0"}, "hosts": {"claude": "2.0"}}
 
 
@@ -32,7 +41,7 @@ def a_failure(**changes: object) -> Failure:
     fields: dict[str, object] = {
         "oracle": "O1",
         "case_id": "F2-part-0007",
-        "target": "f02_record_files",
+        "target": "F2",
         "severity": "P1",
         "input": {"document": "part: ["},
         "seed": 7,
@@ -48,8 +57,8 @@ class Round:
 
     root: Path
     number: int = 10
-    simple: dict[str, str] = field(default_factory=lambda: {"tests/test_cli_wide.py::test_a": "pass"})
-    fuzz: dict[str, str] = field(default_factory=lambda: {"tests/fuzz/test_f01.py::test_a": "pass"})
+    simple: dict[str, str] = field(default_factory=lambda: {SIMPLE_CASE: "pass"})
+    fuzz: dict[str, str] = field(default_factory=lambda: {FUZZ_CASE: "pass"})
     agents: dict[str, str] = field(default_factory=lambda: {"A01": "pass", "A02": "pass"})
     journeys: dict[str, str] = field(
         default_factory=lambda: {f"journey:{name}": "pass" for name in REQUIRED_JOURNEYS}
@@ -65,6 +74,8 @@ class Round:
     budget: dict[str, Any] | None = field(default_factory=lambda: dict(CELLS))
     found: dict[str, Any] = field(default_factory=lambda: dict(FOUND))
     failures: list[Failure] = field(default_factory=list)
+    frozen: dict[str, Any] | None = field(default_factory=lambda: json.loads(json.dumps(FROZEN)))
+    """The manifest's frozen plan; None for a manifest without one."""
 
     @property
     def folder(self) -> Path:
@@ -83,7 +94,14 @@ class Round:
             "c" * 40,
             "Linux-x86_64",
             self.found,
+            benchhand=str(self.benchhand),
+            frozen=self.frozen,
         )
+
+    @property
+    def benchhand(self) -> Path:
+        """The candidate's executable the manifest names: the one ``Installation(root / "venv", ...)`` gives."""
+        return (self.root / "venv" / "bin" / "benchhand").resolve()
 
     def write(self) -> Round:
         path = write_manifest(self.root, self.manifest())
@@ -140,4 +158,4 @@ class Round:
         for failure in self.failures:
             classes.add(failure)
         for reproducer in classes.write(self.folder / "corpus"):
-            write_finding_draft(self.folder, reproducer, "F2[part]", "an oracle failed")
+            write_finding_draft(self.folder, reproducer, "F2/part", "an oracle failed")

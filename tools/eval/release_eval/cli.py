@@ -126,14 +126,39 @@ def _host_check(profiles: list[HostProfile], benchhand: Path) -> int:
     return 0 if all(check.benchhand_only and check.resume == "delivered" for check in checks) else 1
 
 
+def candidate_problem(manifest: Path, benchhand: Path) -> str | None:
+    """Why ``benchhand`` isn't the candidate executable the round's ``manifest`` names, or None when it is. The
+    round names the one it installed, so a run on another one is refused before it writes anything a report could
+    credit to the candidate (FR-004)."""
+    try:
+        named = json.loads(manifest.read_text(encoding="utf-8")).get("benchhand")
+    except (OSError, ValueError, AttributeError) as error:
+        return f"{manifest} can't be read: {error}"
+    if not isinstance(named, str) or not named:
+        return f"{manifest} names no candidate benchhand; run the agent suite through eval-round"
+    if Path(named).resolve() != benchhand:
+        return f"{benchhand} isn't the candidate's benchhand, {named}, that {manifest} names"
+    return None
+
+
 def _run_suite(
     arguments: argparse.Namespace, profiles: list[HostProfile], benchhand: Path, manifest: Path
 ) -> int:
+    """The suite on ``manifest``: 0 when every task passed, 1 when one didn't, 2 when it can't run, on another
+    executable than the candidate's or into a folder that already holds runs: those runs never ran to their end."""
+    problem = candidate_problem(manifest, benchhand)
+    if problem is not None:
+        print(f"eval-agents: {problem}", file=sys.stderr)
+        return 2
     try:
         tasks = [task for task in load_tasks() if not arguments.tasks or task.id in arguments.tasks]
     except TaskError as error:
         print(f"eval-agents: {error}", file=sys.stderr)
-        return 1
+        return 2
     setup = AgentSetup(benchhand, manifest.parent, dict(os.environ))
-    verdicts = run_suite(manifest, tasks, profiles, setup, arguments.runs)
+    try:
+        verdicts = run_suite(manifest, tasks, profiles, setup, arguments.runs)
+    except FileExistsError as error:
+        print(f"eval-agents: {error}", file=sys.stderr)
+        return 2
     return 0 if all(verdict.status == "pass" for verdict in verdicts) else 1

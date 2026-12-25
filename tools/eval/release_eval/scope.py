@@ -109,7 +109,13 @@ class Prerequisites:
 def release_scope(document: Path) -> tuple[str, ...]:
     """The capability ids under ``## Scope`` of the round document, in order, each once. A missing section or one
     without an id raises, so a round never runs on an empty scope."""
-    lines = document.read_text(encoding="utf-8").splitlines()
+    return scope_of(document.read_text(encoding="utf-8"), str(document))
+
+
+def scope_of(text: str, name: str) -> tuple[str, ...]:
+    """``release_scope`` of the round document ``text``, which ``name`` names in an error."""
+    document = name
+    lines = text.splitlines()
     try:
         start = lines.index("## Scope") + 1
     except ValueError:

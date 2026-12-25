@@ -145,7 +145,7 @@ def test_findings_open_from_rounds_n_2_and_n_1_are_both_carried_forward_and_repl
     tmp_path: Path,
 ) -> None:
     older = build_findings(drafts_of(tmp_path / "a", a_failure()), "rc/v0.3.0-rc.8", "rc8")
-    other = a_failure(oracle="O3", case_id="F1-0001", target="f01_tool_arguments", input={"tool": "x"})
+    other = a_failure(oracle="O3", case_id="F1-0001", target="F1", input={"tool": "x"})
     newer = build_findings(drafts_of(tmp_path / "b", other), "rc/v0.3.0-rc.9", "rc9")
     earlier = [
         findings_document("rc8", "rc/v0.3.0-rc.8", older, clean=False),
@@ -157,8 +157,8 @@ def test_findings_open_from_rounds_n_2_and_n_1_are_both_carried_forward_and_repl
 
     assert sorted(f["class"] for f in findings) == sorted([older[0]["class"], newer[0]["class"]])
     assert open_reproducer_files(earlier, folder) == 2
-    assert [item.case_id for item in load_reproducers(folder, "f02_record_files")] == ["F2-part-0007"]
-    assert [item.input for item in load_reproducers(folder, "f01_tool_arguments")] == [{"tool": "x"}]
+    assert [item.case_id for item in load_reproducers(folder, "F2")] == ["F2-part-0007"]
+    assert [item.input for item in load_reproducers(folder, "F1")] == [{"tool": "x"}]
 
 
 def test_a_closed_finding_is_not_replayed(tmp_path: Path) -> None:
@@ -178,7 +178,7 @@ def test_findings_json_of_a_fixture_round_validates_and_carries_every_fr_037_fie
     (finding,) = document["findings"]
     assert FR_037 <= set(finding)
     assert finding["oracle"] == "O1" and finding["candidate"] == TAG
-    assert finding["reproducer_files"] == [f"corpus/f02_record_files/{finding['class']}.json"]
+    assert finding["reproducer_files"] == [f"corpus/F2/{finding['class']}.json"]
     assert finding["source_refs"] == [{"file": "specs/017-release-eval-fuzz/spec.md", "id": "FR-034"}]
     assert "corpus_path" not in finding
     assert document["clean"] is False

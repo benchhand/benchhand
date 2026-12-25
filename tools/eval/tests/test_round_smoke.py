@@ -65,11 +65,33 @@ def acceptance_argvs() -> list[Any]:
     ]
 
 
-def run_selection(folder: Path, argv: list[str], extra: str) -> int:
+SKIPPED_ON_IMPORT = """
+import pytest
+
+pytestmark = pytest.mark.eval_smoke
+
+pytest.skip("no corpus", allow_module_level=True)
+
+def test_the_corpus_replay():
+    pass
+"""
+OPTIONAL_MODULE = """
+import pytest
+
+pytest.importorskip("a_module_no_runner_has")
+
+def test_an_optional_case():
+    pass
+"""
+
+
+def run_selection(folder: Path, argv: list[str], extra: str, **modules: str) -> int:
     (folder / "pytest.ini").write_text(
         "[pytest]\naddopts = -p benchhand_pytest_env\nmarkers =\n    eval_smoke: the smoke\n"
     )
     (folder / "test_selection.py").write_text(SELECTION.format(extra=extra))
+    for name, text in modules.items():
+        (folder / f"{name}.py").write_text(text)
     environment = {**os.environ, "PYTHONPATH": str(PYTEST_ENV)}
     environment.pop("BENCHHAND_EVAL_INSTALLED", None)
     done = subprocess.run(argv, cwd=folder, env=environment, check=False, capture_output=True)  # noqa: S603
@@ -88,3 +110,17 @@ def test_a_selection_that_passes_whole_passes_both_acceptance_entry_points(
     tmp_path: Path, argv: list[str]
 ) -> None:
     assert run_selection(tmp_path, argv, "") == 0
+
+
+@pytest.mark.parametrize("argv", acceptance_argvs())
+def test_a_smoke_module_that_skips_as_it_is_collected_fails_both_acceptance_entry_points(
+    tmp_path: Path, argv: list[str]
+) -> None:
+    assert run_selection(tmp_path, argv, "", test_replay=SKIPPED_ON_IMPORT) != 0
+
+
+@pytest.mark.parametrize("argv", acceptance_argvs())
+def test_an_optional_module_outside_the_smoke_that_skips_as_it_is_collected_fails_neither(
+    tmp_path: Path, argv: list[str]
+) -> None:
+    assert run_selection(tmp_path, argv, "", test_optional=OPTIONAL_MODULE) == 0

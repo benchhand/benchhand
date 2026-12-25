@@ -5,8 +5,12 @@
 """``task eval-round <tag>``: steps 1 to 4, 6 and 8 of a round (spec 017, plan, How a round runs).
 
 The round makes a scratch directory and checks out the harness there with ``git worktree add`` (the tag, unless a
-later harness commit is named, R4), installs the candidate's verified wheels beside it (``install.py``), writes the
-manifest and the prerequisite check's answer (FR-003, FR-004), and runs each step through the runner's lane: the
+later harness commit is named, R4), and installs the candidate's verified wheels beside it (``install.py``). It reads
+the plan the cut froze from the tag's own tree, never the harness's: the release scope under ``## Scope`` of
+``docs/phases/rcN-eval-fuzz.md`` and the simple cases, the fuzz cases and each fuzz cell's budget from
+``docs/phases/rcN-eval-fuzz.plan.json``. It writes them into the manifest with the candidate's ``benchhand``, so the
+report reconciles every result against the frozen plan, and writes the prerequisite check's answer (FR-003, FR-004).
+It then runs each step through the runner's lane: the
 simple suite, the fuzz targets at the ``round`` profile, and the agent suite. Every step, the agent plan included,
 comes from that worktree, so the harness the manifest names is the one that ran. The inventory is gone (ADR-0031),
 so there is no regeneration or ``cited`` step, and the journeys run on demand, with an agent driving them: the round
@@ -31,11 +35,15 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from jsonschema import Draft202012Validator
 
 from release_eval import findings as findings_module
 from release_eval.agent_tasks import TASKS_FOLDER, load_tasks
 from release_eval.install import (
     CHECKOUT,
+    MANIFEST_SCHEMA,
     Command,
     Installation,
     InstallRefusedError,
@@ -60,7 +68,7 @@ from release_eval.scope import (
     catalogue_facts,
     check_prerequisites,
     probe_installed,
-    release_scope,
+    scope_of,
 )
 
 DEADLINE_SECONDS = 24 * 3600
@@ -71,6 +79,11 @@ AGENTS_MEMORY_CAP_BYTES = 32 << 30
 """The summed memory of each step's process tree: starting values the dry run freezes (FR-050)."""
 COMPLETE_EXIT_CODES = (0, 1)
 """pytest and the agent suite exit 1 when a case failed: the step still ran to its end."""
+ROUND_DOCUMENT = "docs/phases/{round}-eval-fuzz.md"
+ROUND_PLAN = "docs/phases/{round}-eval-fuzz.plan.json"
+"""The round's plan as the cut froze it: the simple cases, the fuzz cases and each cell's budget (plan, The round loop,
+step 1)."""
+PLAN_KEYS = ("simple", "fuzz", "cells")
 
 
 @dataclass(frozen=True)
@@ -200,6 +213,31 @@ def agents_step(installation: Installation, manifest: Path, scratch: Path, workt
     )
 
 
+class PlanError(ValueError):
+    """The tag's tree holds no usable frozen plan, so the round has nothing to reconcile its results against."""
+
+
+def frozen_plan(commit: str, round_id: str, command: Command = run_command) -> dict[str, Any]:
+    """The plan the cut froze in the tree of the tag's ``commit``, never the harness's (spec 017, Release scope;
+    FR-028): the scope of ``ROUND_DOCUMENT`` and the cases and cells of ``ROUND_PLAN``, checked against the
+    manifest schema's ``frozen``. A file the tag lacks stops the round, as does a plan that doesn't match."""
+    document = f"{commit}:{ROUND_DOCUMENT.format(round=round_id)}"
+    scope = scope_of(command(["git", "show", document], CHECKOUT), document)
+    path = f"{commit}:{ROUND_PLAN.format(round=round_id)}"
+    try:
+        plan = json.loads(command(["git", "show", path], CHECKOUT))
+    except ValueError as error:
+        raise PlanError(f"{path} isn't JSON: {error}") from error
+    if not isinstance(plan, dict) or sorted(plan) != sorted(PLAN_KEYS):
+        raise PlanError(f"{path} must hold exactly {', '.join(PLAN_KEYS)}")
+    frozen = {"scope": list(scope), **plan}
+    schema = json.loads(MANIFEST_SCHEMA.read_text(encoding="utf-8"))["properties"]["frozen"]
+    errors = sorted(Draft202012Validator(schema).iter_errors(frozen), key=str)
+    if errors:
+        raise PlanError(f"{path} doesn't match the manifest's frozen plan: {errors[0].message}")
+    return frozen
+
+
 def write_plan(round_dir: Path, worktree: Path) -> None:
     """The agent tasks of the harness worktree, one ``plan.jsonl`` line each: a task the suite never starts is
     ``unrun`` in the report (FR-050)."""
@@ -236,8 +274,12 @@ def run_round(
     try:
         command(["git", "worktree", "add", "--detach", worktree, harness or tag], CHECKOUT)
         installation = install_candidate(tag, scratch, command)
+        frozen = frozen_plan(installation.manifest.commit, installation.manifest.round, command)
         manifest = dataclasses.replace(
-            installation.manifest, harness_revision=command(["git", "rev-parse", "HEAD"], worktree).strip()
+            installation.manifest,
+            harness_revision=command(["git", "rev-parse", "HEAD"], worktree).strip(),
+            benchhand=str(installation.benchhand.resolve()),
+            frozen=frozen,
         )
         root = eval_root(CHECKOUT, command)
         if (root / manifest.round).exists():
@@ -245,7 +287,7 @@ def run_round(
         path = write_manifest(root, manifest)
         digest = manifest_digest(path)
         round_dir = path.parent
-        earlier = _prepare(round_dir, worktree, installation, root, command)
+        earlier = _prepare(round_dir, worktree, installation, frozen["scope"], command)
         steps = [
             simple_step(installation, worktree, round_dir, digest),
             fuzz_step(installation, worktree, round_dir, digest, earlier),
@@ -257,22 +299,21 @@ def run_round(
 
 
 def _prepare(
-    round_dir: Path, worktree: Path, installation: Installation, root: Path, command: Command
+    round_dir: Path, worktree: Path, installation: Installation, scope: Sequence[str], command: Command
 ) -> Path | None:
-    """Write the prerequisite check's answer with the manifest's digest and the agent plan, and the open findings'
-    reproducers for the fuzz step to replay first. Gives the reproducer folder, or None when no earlier finding is
-    open. An earlier ``findings.json`` that can't be read stops the round: its open findings would go unreplayed."""
-    round_id = round_dir.name
-    scope = release_scope(worktree / "docs" / "phases" / f"{round_id}-eval-fuzz.md")
+    """Write the prerequisite check's answer for the frozen ``scope``, with the manifest's digest, and the agent
+    plan, and the open findings' reproducers for the fuzz step to replay first. Gives the reproducer folder, or None
+    when no earlier finding is open. An earlier summary that can't be read, or that is missing while its round has
+    finding drafts, stops the round: its open findings would go unreplayed."""
     facts = catalogue_facts(worktree / "docs" / "architecture" / "capabilities")
     answer = check_prerequisites(scope, facts, probe_installed(installation.python, worktree, command))
     document = answer.document(scope, manifest_digest(round_dir / "manifest.json"))
     (round_dir / "prerequisites.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     write_plan(round_dir, worktree)
-    earlier, unread = findings_module.read_earlier(
-        path / "findings.json" for path in earlier_rounds(root, round_id)
-    )
+    earlier, unread = findings_module.read_earlier_rounds(earlier_rounds(round_dir.parent, round_dir.name))
     if unread:
-        raise findings_module.FindingsError(f"earlier findings can't be read: {', '.join(unread)}")
+        raise findings_module.FindingsError(
+            f"earlier findings can't be read: {', '.join(unread)}; restore each, or run its round's report again"
+        )
     folder = round_dir / "open-reproducers"
     return folder if findings_module.open_reproducer_files(earlier, folder) else None

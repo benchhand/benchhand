@@ -25,7 +25,7 @@ from release_eval.report import (
     write_report,
 )
 from release_eval.results import result_line
-from round_support import CELLS, SCOPE, Round, a_failure
+from round_support import CELLS, FUZZ_CASE, SCOPE, SIMPLE_CASE, Round, a_failure
 
 
 def statuses(report: object) -> dict[str, str]:
@@ -232,7 +232,7 @@ def test_a_round_past_its_deadline_keeps_a_started_case_incomplete_and_a_never_s
     )
     fixture.lines("agent-plan/plan.jsonl", [{"case": "A01", "kind": "agent"}], None)
     failure = a_failure(
-        oracle="O2", exception_type=None, finding_code="timeout", case_id="F1[b]", target="f01_tool_arguments"
+        oracle="O2", exception_type=None, finding_code="timeout", case_id="F1[b]", target="F1"
     )
     fixture.failures.append(failure)
     fixture.write_findings()
@@ -244,6 +244,7 @@ def test_a_round_past_its_deadline_keeps_a_started_case_incomplete_and_a_never_s
         "F1[b]": "incomplete",
         "F1[c]": "unrun",
         "A01": "unrun",
+        FUZZ_CASE: "unrun",
     }
     assert report.verdict.state == "incomplete"
     assert [(f["oracle"], f["class"]) for f in report.findings] == [("O2", failure.crash_class.digest)]
@@ -330,6 +331,20 @@ def test_a_missing_or_unread_prerequisite_answer_never_passes_the_capabilities(
     assert report.verdict.state == "incomplete"
 
 
+def test_a_frozen_scope_id_missing_from_the_answers_scope_and_rows_is_unrun(tmp_path: Path) -> None:
+    fixture = Round(tmp_path, capabilities={"record-store": "ok"}).write()
+
+    report = build_report(fixture.folder)
+
+    assert json.loads((fixture.folder / "prerequisites.json").read_text())["scope"] == ["record-store"]
+    assert (statuses(report)["capability:job-service"], statuses(report)["prerequisites"]) == (
+        "unrun",
+        "fail",
+    )
+    assert report.verdict.conditions["capabilities"] is False
+    assert main(["report", str(fixture.folder)]) != 0
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -373,6 +388,118 @@ def test_a_required_fuzz_target_with_no_cell_fails_the_budgets(tmp_path: Path) -
 
     assert "F5" in REQUIRED_FUZZ_TARGETS
     assert report.verdict.conditions["fuzz_budgets"] is False
+
+
+def test_a_frozen_plan_without_a_cell_of_a_required_target_fails_the_budgets(tmp_path: Path) -> None:
+    cells = {name: cell for name, cell in CELLS.items() if not name.startswith("F5/")}
+    fixture = Round(tmp_path, budget=cells)
+    fixture.frozen["cells"] = {name: cell["budget"] for name, cell in cells.items()}  # type: ignore[index]
+
+    report = build_report(fixture.write().folder)
+
+    assert "F5: no cell in the frozen plan" in report.evidence.budget_problems()
+    assert report.verdict.conditions["fuzz_budgets"] is False
+
+
+F9_CASES = {"tests/fuzz/test_f09_job_kills.py::test_f09_kill_cell[service]": "pass"}
+F9_CHILD = "tests/fuzz/test_f09_job_kills.py::test_f09_kill_cell[child]"
+
+
+def a_round_planning_both_f9_cells(tmp_path: Path) -> Round:
+    """A round whose frozen plan holds F9's service-kill and child-kill cells and cases, and whose budget report,
+    plan and results hold the service kills alone."""
+    cells = {name: cell for name, cell in CELLS.items() if name != "F9/cell"}
+    fixture = Round(tmp_path, fuzz={**F9_CASES}, budget={**cells, "F9/service_kill": spent_cell(200)})
+    fixture.frozen["cells"] = {  # type: ignore[index]
+        **{name: cell["budget"] for name, cell in cells.items()},
+        "F9/service_kill": 200,
+        "F9/child_kill": 50,
+    }
+    fixture.frozen["fuzz"] = [*F9_CASES, F9_CHILD]  # type: ignore[index]
+    return fixture.write()
+
+
+def spent_cell(budget: int) -> dict:
+    return {**CELLS["F1/cell"], "budget": budget, "counted": budget}
+
+
+def test_a_planned_cell_missing_from_the_budget_report_and_the_cases_keeps_the_round_from_clean(
+    tmp_path: Path,
+) -> None:
+    fixture = a_round_planning_both_f9_cells(tmp_path)
+
+    report = build_report(fixture.folder)
+
+    assert "F9/child_kill: no result" in report.evidence.budget_problems()
+    assert statuses(report)[F9_CHILD] == "unrun"
+    assert report.verdict.conditions["fuzz_budgets"] is False
+    assert main(["report", str(fixture.folder)]) != 0
+
+
+@pytest.mark.parametrize(
+    ("cells", "problem"),
+    [
+        ({**CELLS, "F1/cell": spent_cell(10)}, "F1/cell: a budget of 10, not the frozen 1000"),
+        ({**CELLS, "F1/extra": spent_cell(1000)}, "F1/extra: not in the frozen plan"),
+    ],
+    ids=["another budget", "a cell outside the plan"],
+)
+def test_a_budget_report_that_differs_from_the_frozen_cells_fails_the_budgets(
+    tmp_path: Path, cells: dict, problem: str
+) -> None:
+    report = build_report(Round(tmp_path, budget=cells).write().folder)
+
+    assert problem in report.evidence.budget_problems()
+    assert report.verdict.conditions["fuzz_budgets"] is False
+
+
+def test_a_manifest_without_a_frozen_plan_is_never_clean(tmp_path: Path) -> None:
+    report = build_report(Round(tmp_path, frozen=None).write().folder)
+
+    assert statuses(report)["plan"] == "unrun"
+    assert report.evidence.budget_problems() == ["no frozen plan of the cells"]
+    assert report.verdict.state == "incomplete"
+
+
+def test_a_simple_case_of_the_frozen_plan_missing_from_the_plan_and_the_results_is_unrun(
+    tmp_path: Path,
+) -> None:
+    other = "tests/test_surface_catalogue.py::test_b"
+    fixture = Round(tmp_path)
+    fixture.frozen["simple"] = [SIMPLE_CASE, other]  # type: ignore[index]
+    fixture.write()
+
+    report = build_report(fixture.folder)
+
+    assert (statuses(report)[SIMPLE_CASE], statuses(report)[other]) == ("pass", "unrun")
+    assert report.verdict.state == "incomplete"
+    assert main(["report", str(fixture.folder)]) != 0
+
+
+def test_a_required_journey_that_is_not_built_fails(tmp_path: Path) -> None:
+    fixture = Round(tmp_path, journeys=journeys_but("assembly")).write()
+    line = {"case": "journey:assembly", "status": "not-built", "capability": "phase-5-ui", "phase": 5}
+    fixture.append("journeys/results.jsonl", result_line(fixture.digest(), line))
+
+    report = build_report(fixture.folder)
+
+    assert statuses(report)["journey:assembly"] == "fail"
+    assert not report.verdict.clean
+    assert main(["report", str(fixture.folder)]) != 0
+
+
+def test_a_journey_line_in_another_suites_results_is_no_journey(tmp_path: Path) -> None:
+    fixture = Round(tmp_path, journeys=journeys_but("assembly")).write()
+    line = {"case": "journey:assembly", "kind": "journey", "status": "pass"}
+    fixture.lines("agents/A01/claude/run-1/results.jsonl", [line], fixture.digest())
+    fixture.append("fuzz/results.jsonl", result_line(fixture.digest(), line))
+
+    report = build_report(fixture.folder)
+
+    assert [
+        case.status for case in report.cases if case.id == "journey:assembly" and case.kind == "journey"
+    ] == ["unrun"]
+    assert not report.verdict.clean
 
 
 @pytest.mark.parametrize(
@@ -518,36 +645,64 @@ def test_a_p2_closed_with_its_regression_test_no_longer_blocks(tmp_path: Path) -
     assert report.verdict.state == "clean"
 
 
+@pytest.mark.parametrize(
+    "reproducer",
+    [{"case_id": "F2-part-0007", "seed": 7}, {"case_id": "F2-part-0007", "seed": 7, "input": None}],
+    ids=["the input omitted", "a null input"],
+)
 def test_an_open_fuzz_finding_with_a_seed_only_reproducer_leaves_the_replay_incomplete(
-    tmp_path: Path,
+    tmp_path: Path, reproducer: dict
 ) -> None:
-    earlier = an_earlier_round(tmp_path, "P3", reproducers=[{"case_id": "F2-part-0007", "seed": 7}])
+    earlier = an_earlier_round(tmp_path, "P3", reproducers=[reproducer])
 
     report = build_report(Round(tmp_path).write().folder, [earlier.folder])
 
+    assert json.loads((earlier.folder / "findings.json").read_text())["findings"][0]["target"] == "F2"
     assert report.verdict.conditions["no_open_p0_p1"] and report.verdict.conditions["p2_resolved"]
     assert report.verdict.conditions["fuzz_budgets"] is False
+    assert main(["report", str(tmp_path / "rc10")]) != 0
+
+
+def test_an_earlier_round_with_drafts_but_no_summary_keeps_its_findings_unknown(tmp_path: Path) -> None:
+    earlier = an_earlier_round(tmp_path, "P1")
+    (earlier.folder / "findings.json").unlink()
+    fixture = Round(tmp_path).write()
+
+    report = build_report(fixture.folder, [earlier.folder])
+
+    assert report.evidence.earlier_unread == [str(earlier.folder / "findings.json")]
+    assert report.verdict.conditions["no_open_p0_p1"] is False
+    assert main(["report", str(fixture.folder)]) != 0
+
+
+def test_a_p2_closed_with_a_blank_regression_test_keeps_blocking(tmp_path: Path) -> None:
+    earlier = an_earlier_round(tmp_path, "P2", status="closed", regression_test=" ")
+
+    report = build_report(Round(tmp_path).write().folder, [earlier.folder])
+
+    assert [f["status"] for f in report.findings] == ["closed"]
+    assert report.verdict.conditions["p2_resolved"] is False
+    assert main(["report", str(tmp_path / "rc10")]) != 0
 
 
 # A rerun keeps the triage; a publication interrupted, or raced by an edit, leaves the earlier file.
 
 
-def triaged(fixture: Round) -> dict:
+TRIAGE = {"bead": "bhn-abc12", "regression_test": "tests/x.py::test_y", "severity": "P3"}
+
+
+def triaged(fixture: Round, **changes: object) -> dict:
+    """Publish the report, then write the lead's triage of its one finding to ``triage.json``."""
     write_report(fixture.folder)
-    path = fixture.folder / "findings.json"
-    document = json.loads(path.read_text())
-    document["findings"][0] |= {
-        "bead": "bhn-abc12",
-        "regression_test": "tests/x.py::test_y",
-        "severity": "P3",
-    }
-    path.write_text(json.dumps(document, indent=2))
-    return document
+    (finding,) = json.loads((fixture.folder / "findings.json").read_text())["findings"]
+    triage = {finding["class"]: TRIAGE | changes}
+    (fixture.folder / "triage.json").write_text(json.dumps(triage, indent=2))
+    return finding
 
 
 def test_a_rerun_of_the_report_keeps_the_leads_bead_and_regression_test(tmp_path: Path) -> None:
     fixture = Round(tmp_path, failures=[a_failure()]).write()
-    edited = triaged(fixture)
+    published = triaged(fixture)
 
     report = write_report(fixture.folder)
 
@@ -557,9 +712,10 @@ def test_a_rerun_of_the_report_keeps_the_leads_bead_and_regression_test(tmp_path
         "tests/x.py::test_y",
         "P3",
     )
-    assert finding["reproducers"] == edited["findings"][0]["reproducers"]
+    assert finding["reproducers"] == published["reproducers"]
     assert "bead bhn-abc12" in (fixture.folder / "report.md").read_text()
     assert report.verdict.conditions["no_open_p0_p1"] is True
+    assert write_report(fixture.folder).findings == report.findings
 
 
 def test_a_publication_interrupted_before_the_replace_leaves_the_earlier_findings(
@@ -587,6 +743,7 @@ def test_an_edit_made_while_the_report_runs_is_refused_not_lost(
 
     fixture = Round(tmp_path, failures=[a_failure()]).write()
     triaged(fixture)
+    write_report(fixture.folder)
     path = fixture.folder / "findings.json"
     build = report_module.build_report
 
@@ -627,6 +784,100 @@ def test_a_reproducer_that_arrives_after_the_triage_reopens_the_finding_at_its_h
     assert (finding["severity"], finding["status"], finding["bead"]) == ("P1", "open", "bhn-abc12")
     assert [item["case_id"] for item in finding["reproducers"]] == ["F2-part-0007", "F2-part-0300"]
     assert report.verdict.conditions["no_open_p0_p1"] is False
+    assert [(f["severity"], f["status"]) for f in write_report(fixture.folder).findings] == [("P1", "open")]
+
+
+def test_a_changed_triage_confirms_it_for_the_evidence_that_arrived_after_it(tmp_path: Path) -> None:
+    fixture = Round(tmp_path, failures=[a_failure()]).write()
+    (published,) = [triaged(fixture)]
+    fixture.failures.append(a_failure(case_id="F2-part-0300", input={"document": "part: <"}, seed=300))
+    fixture.write_findings()
+    write_report(fixture.folder)
+    triage = {published["class"]: TRIAGE | {"note": "Both inputs hit the same parse refusal."}}
+    (fixture.folder / "triage.json").write_text(json.dumps(triage))
+
+    (finding,) = write_report(fixture.folder).findings
+
+    assert (finding["severity"], finding["bead"]) == ("P3", "bhn-abc12")
+
+
+def an_upgrade_by_triage(earlier: Round, digest: str) -> None:
+    (earlier.folder / "triage.json").write_text(json.dumps({digest: {"severity": "P1"}}))
+    write_report(earlier.folder)
+
+
+def an_upgrade_by_hand(earlier: Round, digest: str) -> None:
+    path = earlier.folder / "findings.json"
+    document = json.loads(path.read_text())
+    document["findings"][0]["severity"] = "P1"
+    path.write_text(json.dumps(document))
+
+
+@pytest.mark.parametrize(
+    "upgrade", [an_upgrade_by_triage, an_upgrade_by_hand], ids=["by its triage", "by hand"]
+)
+def test_an_earlier_finding_upgraded_to_p1_after_a_later_round_published_it_is_never_hidden(
+    tmp_path: Path, upgrade: object
+) -> None:
+    earlier = Round(tmp_path, number=9, failures=[a_failure(severity="P3")]).write()
+    write_report(earlier.folder)
+    fixture = Round(tmp_path).write()
+    (carried,) = write_report(fixture.folder, [earlier.folder]).findings
+    upgrade(earlier, carried["class"])  # type: ignore[operator]
+
+    report = write_report(fixture.folder, [earlier.folder])
+
+    assert carried["severity"] == "P3"
+    assert [(f["severity"], f["status"]) for f in report.findings] == [("P1", "open")]
+    assert report.verdict.conditions["no_open_p0_p1"] is False
+    assert main(["report", str(fixture.folder)]) != 0
+
+
+def test_an_earlier_summary_whose_triage_changed_after_it_was_written_is_unread(tmp_path: Path) -> None:
+    earlier = Round(tmp_path, number=9, failures=[a_failure(severity="P3")]).write()
+    (finding,) = write_report(earlier.folder).findings
+    (earlier.folder / "triage.json").write_text(json.dumps({finding["class"]: {"severity": "P1"}}))
+
+    report = build_report(Round(tmp_path).write().folder, [earlier.folder])
+
+    assert report.evidence.earlier_unread == [str(earlier.folder / "findings.json")]
+    assert not report.verdict.clean
+
+
+def test_an_editor_save_of_the_triage_after_the_last_check_and_before_the_rename_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import benchhand_core.storage.atomic as atomic
+
+    fixture = Round(tmp_path, failures=[a_failure()]).write()
+    published = triaged(fixture)
+    triage = fixture.folder / "triage.json"
+    replace = atomic.os.replace
+
+    def save_then_replace(source: object, target: object) -> None:
+        if Path(str(target)).name == "findings.json":
+            triage.write_text(json.dumps({published["class"]: TRIAGE | {"bead": "bhn-def34"}}))
+        replace(source, target)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(atomic.os, "replace", save_then_replace)
+    write_report(fixture.folder)
+    monkeypatch.setattr(atomic.os, "replace", replace)
+
+    assert json.loads(triage.read_text())[published["class"]]["bead"] == "bhn-def34"
+    assert [f["bead"] for f in write_report(fixture.folder).findings] == ["bhn-def34"]
+
+
+def test_a_findings_json_edited_by_hand_is_refused_not_replaced(tmp_path: Path) -> None:
+    fixture = Round(tmp_path, failures=[a_failure()]).write()
+    write_report(fixture.folder)
+    path = fixture.folder / "findings.json"
+    path.write_text(path.read_text().replace('"bead": null', '"bead": "bhn-def34"'))
+    edited = path.read_text()
+
+    with pytest.raises(ReportRefusedError, match="triage.json"):
+        write_report(fixture.folder)
+
+    assert "bhn-def34" in edited and path.read_text() == edited
 
 
 def test_a_findings_json_of_another_round_in_the_folder_is_refused(tmp_path: Path) -> None:

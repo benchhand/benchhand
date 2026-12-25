@@ -5,12 +5,13 @@
   "description": "One round's findings.json (spec 017 FR-037, FR-038): the drafts grouped by crash class, with the open findings of earlier rounds carried forward. A dev-tool format beside its tool, as research R7 places the eval's formats. A draft holds the reproducer itself, the input or the seed and case id, and has no corpus path until its reviewed fix promotes it (FR-030).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["round", "tag", "clean", "findings"],
+  "required": ["round", "tag", "clean", "findings", "digest"],
   "properties": {
     "round": {"type": "string", "pattern": "^rc[1-9][0-9]*$"},
     "tag": {"type": "string", "pattern": "^rc/v[0-9]+\\.[0-9]+\\.[0-9]+-rc\\.[1-9][0-9]*$"},
     "clean": {"description": "Whether the round's verdict is clean (FR-038)", "type": "boolean"},
-    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+    "digest": {"description": "The SHA-256 of the rest of the document as sorted JSON: the report refuses to replace a findings.json edited by hand, whose edit belongs in triage.json", "type": "string", "pattern": "^[0-9a-f]{64}$"}
   },
   "$defs": {
     "finding": {
@@ -75,7 +76,19 @@
         "found_in": {"description": "The rounds that found it, oldest first", "type": "array", "items": {"type": "string", "pattern": "^rc[1-9][0-9]*$"}},
         "bead": {"type": ["string", "null"]},
         "regression_test": {"type": ["string", "null"]},
-        "corpus_path": {"description": "Set only when the reviewed fix promotes the reproducer", "type": "string"}
+        "corpus_path": {"description": "Set only when the reviewed fix promotes the reproducer", "type": "string"},
+        "draft_severity": {"description": "The severity the drafts and the earlier rounds give, before this round's triage", "enum": ["P0", "P1", "P2", "P3"]},
+        "triaged_against": {
+          "description": "The round's triage.json entry the report applied, with the evidence it judged: a reproducer or a higher draft severity beyond it reopens the finding until the entry changes",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["triage", "draft_severity", "reproducers"],
+          "properties": {
+            "triage": {"type": "object"},
+            "draft_severity": {"enum": ["P0", "P1", "P2", "P3"]},
+            "reproducers": {"type": "integer", "minimum": 0}
+          }
+        }
       }
     }
   }

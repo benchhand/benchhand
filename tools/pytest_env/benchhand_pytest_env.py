@@ -79,13 +79,47 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
-class RefuseSkips:
-    """Fails a session that pytest would pass when a test skipped (an xfail too) or no test passed: a skip is
-    never an acceptance."""
+_MARKER = re.compile(r"(?<![\w.])(not\s+)?([A-Za-z_]\w*)")
 
-    def __init__(self) -> None:
+
+def selected_markers(expression: str) -> frozenset[str]:
+    """The markers a ``-m`` expression selects on: every name in it but ``and``, ``or``, ``not`` and one ``not``
+    negates."""
+    return frozenset(
+        name
+        for negated, name in _MARKER.findall(expression)
+        if not negated and name not in ("and", "or", "not")
+    )
+
+
+def selects_module(path: Path, markers: frozenset[str]) -> bool:
+    """Whether the module at ``path`` may hold a selected test: it names a selected marker as ``mark.<name>``, or
+    no marker selects, or it can't be read. A module that names none, an optional one that skips on import where
+    its extra is missing, holds no selected test."""
+    if not markers:
+        return True
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return True
+    return any(re.search(rf"\bmark\.{re.escape(name)}\b", text) for name in markers)
+
+
+class RefuseSkips:
+    """Fails a session that pytest would pass when a test skipped (an xfail too), a module that may hold a
+    selected test skipped while it was collected, or no test passed: a skip is never an acceptance."""
+
+    def __init__(self, root: Path | None = None, markers: frozenset[str] = frozenset()) -> None:
         self.skipped: list[str] = []
         self.passed = 0
+        self.root = root or Path.cwd()
+        self.markers = markers
+
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        """A module that skipped as it was collected, ``pytest.skip(allow_module_level=True)`` or a failed
+        ``importorskip``, counts as a skip when it may hold a selected test."""
+        if report.skipped and selects_module(self.root / report.fspath, self.markers):
+            self.skipped.append(report.nodeid)
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if report.skipped:
@@ -111,7 +145,8 @@ class RefuseSkips:
 
 def pytest_configure(config: pytest.Config) -> None:
     if config.getoption("refuse_skips", default=False):
-        config.pluginmanager.register(RefuseSkips(), "benchhand-refuse-skips")
+        markers = selected_markers(config.getoption("markexpr", default="") or "")
+        config.pluginmanager.register(RefuseSkips(config.rootpath, markers), "benchhand-refuse-skips")
 
 
 @pytest.fixture(scope="session")

@@ -16,13 +16,16 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from release_eval.install import CHECKOUT, Installation
+from release_eval.cli import main
+from release_eval.install import CHECKOUT, CommandFailedError, Installation
 from release_eval.report import build_report
 from release_eval.round import (
+    PlanError,
     Step,
     agents_step,
     clean_up,
     earlier_rounds,
+    frozen_plan,
     fuzz_step,
     run_steps,
     simple_step,
@@ -395,3 +398,88 @@ def test_the_simple_step_runs_the_simple_suite_from_the_worktree_on_the_candidat
         "d" * 64,
     )
     assert built.placement.cwd == worktree
+
+
+PLAN = {
+    "simple": ["tests/test_cli_wide.py::test_a"],
+    "fuzz": ["tests/fuzz/test_f09.py::test_a"],
+    "cells": {"F9/a": 1},
+}
+
+
+def a_tag_tree(files: dict[str, str], shown: list[str]) -> object:
+    """``git show <commit>:<path>`` on a tree of ``files``, each object it shows appended to ``shown``."""
+
+    def command(argv: Sequence[str | Path], cwd: Path) -> str:
+        assert [str(part) for part in argv[:2]] == ["git", "show"]
+        shown.append(str(argv[2]))
+        path = str(argv[2]).partition(":")[2]
+        if path not in files:
+            raise CommandFailedError(f"{path} isn't in the tree")
+        return files[path]
+
+    return command
+
+
+def test_the_frozen_plan_is_the_tags_scope_and_plan_files(tmp_path: Path) -> None:
+    shown: list[str] = []
+    files = {
+        "docs/phases/rc10-eval-fuzz.md": DOCUMENT,
+        "docs/phases/rc10-eval-fuzz.plan.json": json.dumps(PLAN),
+    }
+
+    frozen = frozen_plan("a" * 40, "rc10", a_tag_tree(files, shown))  # type: ignore[arg-type]
+
+    assert frozen == {"scope": ["record-store", "job-service", "mcp-server"], **PLAN}
+    assert shown == [
+        f"{'a' * 40}:docs/phases/rc10-eval-fuzz.md",
+        f"{'a' * 40}:docs/phases/rc10-eval-fuzz.plan.json",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("plan", "error"),
+    [
+        (None, CommandFailedError),
+        ("{not json", PlanError),
+        (json.dumps({"simple": PLAN["simple"], "cells": PLAN["cells"]}), PlanError),
+        (json.dumps(PLAN | {"simple": []}), PlanError),
+        (json.dumps(PLAN | {"cells": {"F9/a": True}}), PlanError),
+    ],
+    ids=["no plan file", "not JSON", "no fuzz cases", "no simple case", "a bool as a budget"],
+)
+def test_a_tag_without_a_usable_frozen_plan_stops_the_round(plan: str | None, error: type) -> None:
+    files = {"docs/phases/rc10-eval-fuzz.md": DOCUMENT}
+    if plan is not None:
+        files["docs/phases/rc10-eval-fuzz.plan.json"] = plan
+
+    with pytest.raises(error):
+        frozen_plan("a" * 40, "rc10", a_tag_tree(files, []))  # type: ignore[arg-type]
+
+
+def test_a_standalone_agent_run_on_another_benchhand_is_refused_before_it_writes(tmp_path: Path) -> None:
+    fixture = Round(tmp_path).write()
+    for path in sorted((fixture.folder / "agents").rglob("*"), reverse=True):
+        path.unlink() if path.is_file() else path.rmdir()
+    (fixture.folder / "agents").rmdir()
+    other = tmp_path / "other" / "benchhand"
+
+    code = main(
+        ["agents", str(fixture.folder / "manifest.json"), "--benchhand", str(other), "--task", "none"]
+    )
+
+    assert code == 2
+    assert not (fixture.folder / "agents").exists()
+
+
+def test_the_rounds_agent_step_over_agent_output_already_there_does_not_complete(tmp_path: Path) -> None:
+    fixture = Round(tmp_path, steps={"simple": "complete", "fuzz": "complete"}).write()
+    installation = Installation(tmp_path / "venv", tmp_path / "suite", fixture.manifest())
+    built = agents_step(installation, fixture.folder / "manifest.json", tmp_path, CHECKOUT)
+
+    states = run_steps([built], fixture.folder, fixture.digest())
+
+    assert states == {"agents": "failed"}
+    report = build_report(fixture.folder)
+    assert report.steps["agents"] == "failed"
+    assert not report.verdict.clean
