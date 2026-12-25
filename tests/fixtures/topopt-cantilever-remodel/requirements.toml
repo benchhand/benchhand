@@ -1,0 +1,13 @@
+[REQ-001]
+text = "The truss's tip moves at most 5 mm under 100 N."
+priority = "must"
+quantity = "displacement"
+limit = { max = 5, unit = "mm" }
+verified_by = [{ check = "fea.stiffness", subject = "TRUSS-0001/tip" }]
+
+[REQ-002]
+text = "The truss carries 100 N at its tip with a safety factor of at least 2."
+priority = "must"
+quantity = "safety_factor"
+limit = { min = 2, unit = "dimensionless" }
+verified_by = [{ check = "fea.strength", subject = "TRUSS-0001/tip" }]

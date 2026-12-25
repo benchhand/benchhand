@@ -93,6 +93,7 @@ from benchhand_core.middleware import (
     build_chain,
 )
 from benchhand_core.middleware.parse import ArgumentBounds, ArgumentsRefused, parse_arguments
+from benchhand_core.middleware.provenance import ProviderHost as StampHost
 from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.project.job_service import project_job_service
@@ -803,7 +804,9 @@ def build_edge(
         **_runtime_inputs(runtime, providers),
     )
     try:
-        registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
+        registry, chain = _chain(
+            inputs, host.registry_folder, _slots(limits, _stamp_host(providers, runtime))
+        )
     except EdgeFailed:
         if runtime is not None:
             runtime.close()
@@ -1115,7 +1118,16 @@ def _state_dir(environ: Mapping[str, str]) -> Path | None:
         raise EdgeFailed([refused.finding], "the user state directory is refused") from None
 
 
-def _slots(limits: ResolvedLimits, providers: ProviderHost | None = None) -> ChainSlots:
+def _stamp_host(providers: ProviderHost | None, runtime: ServerRuntime | None) -> StampHost | None:
+    """The host the provenance step asks for the providers a call used: the start's, or, for a server that made none
+    at start, the hosts its session makes for the project ``project.open`` binds, so a job that ran on one of them,
+    such as ``analysis.topopt``, is stamped with its providers (PR #1269 review r1, P2)."""
+    if providers is not None or runtime is None:
+        return providers
+    return runtime.hosts
+
+
+def _slots(limits: ResolvedLimits, providers: StampHost | None = None) -> ChainSlots:
     """The chain's limits in force: the bounds on a call's arguments, the audit's retention and rotation, and the
     bound on a result the MCP surface sends (spec 008 FR-037), and the provider host the provenance step asks for
     the providers a call used (spec 010, FR-066)."""

@@ -37,6 +37,9 @@ ESTABLISHES = {
 ESTABLISHES_NOTHING = frozenset(
     {"readback", "features_present", "drawing.sheet", "cad.document", "sheet.unfold"}
 )
+# A topology field's name, alone or as the prefix of a dotted one: a field is never a check, so no requirement is
+# verified by one.
+TOPOPT = "topopt"
 # The scalar quantities, with the dimensions their limit's unit may have. The others are predicates: the check's own
 # pass is the criterion, and a limit has nothing to bound.
 SCALAR_DIMENSIONS = {
@@ -70,13 +73,20 @@ def _at(req_id: str, *steps: str | int) -> FindingFields:
 
 
 def _pair_issues(req_id: str, requirement: ProjectRequirement) -> list[Issue]:
-    """A pair whose check has no declared quantity is ``unknown``, with or without the requirement's quantity. A pair
-    whose check doesn't establish the requirement's quantity is a mismatch; with no quantity there is nothing to
-    mismatch, and nothing measured either."""
+    """A pair that names a topology field is a ``fail``: a field is a suggestion, never a check (design-v8.7 §6
+    Topology optimisation). A pair whose check has no declared quantity is ``unknown``, with or without the
+    requirement's quantity. A pair whose check doesn't establish the requirement's quantity is a mismatch; with no
+    quantity there is nothing to mismatch, and nothing measured either."""
     found: list[Issue] = []
     for index, pair in enumerate(requirement.verified_by or []):
         at = _at(req_id, "verified_by", index)
-        if pair.check not in ESTABLISHES_NOTHING and pair.check not in ESTABLISHES:
+        if pair.check == TOPOPT or pair.check.startswith(f"{TOPOPT}."):
+            message = (
+                f"{req_id}: {pair.check} names a topology field, which is a suggestion to model from and never "
+                "verifies a requirement; verify the part modelled from it with its own checks, such as fea.strength"
+            )
+            found.append(issue(FAIL, "requirement.field_not_check", REQUIREMENTS_FILE, message, **at))
+        elif pair.check not in ESTABLISHES_NOTHING and pair.check not in ESTABLISHES:
             wanted = requirement.quantity or "the requirement"
             message = f"{req_id}: no declared quantity for {pair.check}, so its link to {wanted} is unproven"
             found.append(issue(UNKNOWN, "requirement.check_unknown", REQUIREMENTS_FILE, message, **at))

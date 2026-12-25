@@ -74,5 +74,4 @@ The task runs `uv run --project providers/topopt-scikit --locked pytest`, then `
 
 ## Not built yet
 
-- The MCP tool `analysis.topopt` and the remodel loop (M3.22). The core's run, `benchhand_core.topopt.run_topopt`, has no caller yet.
 - A release's licence evidence: the exact-version licence of every distribution in the lock, bundled native libraries included.

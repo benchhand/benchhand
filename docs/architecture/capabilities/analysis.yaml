@@ -305,6 +305,23 @@ tools:
       ref: stop_reaction.py
     replaces:
       - stop_reaction.py
+  - name: analysis.topopt
+    capability: fea-analysis
+    access: read
+    input: analysis/topopt.schema.json
+    output: analysis/topopt.schema.json#/$defs/AnalysisTopoptPayload
+    envelope: job
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/analysis/topopt.tsp#AnalysisTopoptTool
+    note: 'Runs the core topology run (M3.21) on a made part of a build of a
+      saved version, with its load cases and material from that version, and
+      publishes the density field and its record in .benchhand/cache/topopt/;
+      the next action names model.build. A field is never a check (bead
+      bhn-ni4ib.23, M3.22).'
   - name: motion.pose
     capability: motion-analysis
     access: write

@@ -78,6 +78,12 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 
 ## Contracts
 
+### `analysis`
+
+| Contract |
+|---|
+| [`analysis/topopt`](analysis/topopt.md) |
+
 ### `cel`
 
 | Contract |

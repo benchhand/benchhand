@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 127 (72 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built, 12 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 128 (73 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built, 12 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -115,7 +115,7 @@ MCP tools: 127 (72 planned, 49 proposed, 6 dropped). CLI commands: 38 (12 built,
 | [process-checks](#process-checks) | Process and form checks | providers | `containers.md:checks` | planned | baseline | `providers/checks-process` | 1 | 0 |
 | [check-orchestration](#check-orchestration) | Running a version's checks | core | `containers.md:evidence` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [fits-calculators](#fits-calculators) | Fits and stack-ups | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
-| [fea-analysis](#fea-analysis) | Structural analysis | providers | `containers.md:solver` | planned | baseline | `providers/solver-calculix`, `providers/freecad` | 3 | 0 |
+| [fea-analysis](#fea-analysis) | Structural analysis | providers | `containers.md:solver` | planned | baseline | `providers/solver-calculix`, `providers/freecad` | 4 | 0 |
 | [motion-analysis](#motion-analysis) | Motion, sweeps and access | providers | `containers.md:collision` | planned | baseline | `packages/benchhand-core`, `providers/kernel`, `providers/freecad` | 9 | 0 |
 | [render-output](#render-output) | Product renders | providers | `containers.md:renderer` | planned | baseline | `providers/render-chromium` | 2 | 0 |
 | [drawings](#drawings) | Part and assembly drawings | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 5 | 0 |
@@ -511,6 +511,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 
 | Tool | Capability | Access | Input | Output | Envelope | Gate | Phase | Status | Source | Replaces |
 |---|---|---|---|---|---|---|---|---|---|---|
+| `analysis.topopt` | [fea-analysis](#fea-analysis) | read | `analysis/topopt.schema.json` | `analysis/topopt.schema.json#/$defs/AnalysisTopoptPayload` | job | none | P4 | planned | contract: `contracts/analysis/topopt.tsp#AnalysisTopoptTool` | – |
 | `bom.rollup` | [bom](#bom) | write | not yet defined | `record/bom-row.schema.json` | sync-or-job | none | P4 | proposed | catalogue: `bom.py, under the plan's bom.*` | `bom.py` |
 | `checks.form` | [process-checks](#process-checks) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `form_check.py` | `form_check.py` |
 | `checks.run` | [check-orchestration](#check-orchestration) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `evidence.py` | `evidence.py run` |
@@ -2041,7 +2042,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P4, planned, baseline
 - Owner: `providers/solver-calculix`, `providers/freecad`
 - Contracts: `provider/protocol.schema.json#/$defs/SolverSolveParams`, `provider/protocol.schema.json#/$defs/CadAppFemParams`
-- MCP tools: `fea.case_from_requirement`, `fea.static`, `fea.stop_reaction`
+- MCP tools: `fea.case_from_requirement`, `fea.static`, `fea.stop_reaction`, `analysis.topopt`
 - CLI: –
 - Depends on: [freecad-runtime](#freecad-runtime), [job-service](#job-service), [model-build](#model-build)
 - ADRs: ADR-0006, ADR-0007

@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/analysis/topopt.schema.json",
+  "title": "analysis.topopt arguments, provisional",
+  "description": "Provisional: the arguments of analysis.topopt, a topology run on the made part part of the build build_job of the saved version version. The load cases and the material come from that version",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "build_job",
+    "part",
+    "size_mm",
+    "volume_fraction",
+    "filter_radius_mm"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version whose build gives the design space, such as 0.1.0",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "build_job": {
+      "description": "The job id of a model.build of version, whose job directory holds the part's STEP and features",
+      "$ref": "../jobs/job.schema.json#/$defs/JobId"
+    },
+    "part": {
+      "description": "The made part whose solid is the design space",
+      "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+    },
+    "cases": {
+      "description": "The saved part's load cases to optimise for, by id, 1 to 16, each once; absent runs every case",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../project/part.schema.json#/$defs/LoadCaseId"
+      }
+    },
+    "keep": {
+      "description": "The features left solid at density 1, each once",
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../project/part.schema.json#/$defs/LoadCaseFeature"
+      }
+    },
+    "size_mm": {
+      "description": "The mesh's element size in mm",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "volume_fraction": {
+      "description": "The share of the design space's volume the field may keep",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "filter_radius_mm": {
+      "description": "The density filter's radius in mm",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "max_iterations": {
+      "description": "The iteration limit",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 200
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0",
+      "build_job": "01JDQ4ZK8E3W5V6X7Y8Z9A0B1C",
+      "part": "BLOCK-0001",
+      "size_mm": 5,
+      "volume_fraction": 0.4,
+      "filter_radius_mm": 7.5
+    },
+    {
+      "version": "0.2.0",
+      "build_job": "01JDQ4ZK8E3W5V6X7Y8Z9A0B1C",
+      "part": "BLOCK-0001",
+      "cases": [
+        "tip"
+      ],
+      "keep": [
+        "top_pad"
+      ],
+      "size_mm": 5,
+      "volume_fraction": 0.4,
+      "filter_radius_mm": 7.5,
+      "max_iterations": 100
+    }
+  ],
+  "$defs": {
+    "AnalysisTopoptPayload": {
+      "description": "The result of a topology run: the build it ran on, the field and the record it published together in a new folder of the topology cache, and the next action of the remodel loop. The field is a suggestion, never a check",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "build_job",
+        "version",
+        "version_commit",
+        "part",
+        "field",
+        "record_path",
+        "record",
+        "next_action"
+      ],
+      "properties": {
+        "build_job": {
+          "description": "The build job the design space came from",
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "version": {
+          "description": "The saved version that was built",
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "version_commit": {
+          "description": "The version's commit, the build's identity",
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        },
+        "part": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "field": {
+          "description": "The field, a VTU with one density per volume element, below .benchhand/cache/topopt/",
+          "$ref": "../common/finding.schema.json#/$defs/ProjectPath"
+        },
+        "record_path": {
+          "description": "The record beside the field",
+          "$ref": "../common/finding.schema.json#/$defs/ProjectPath"
+        },
+        "record": {
+          "$ref": "../solver/topopt.schema.json"
+        },
+        "next_action": {
+          "description": "The remodel loop's next call: model the part from the field, save a version and build it with model.build",
+          "$ref": "../envelope/envelope.schema.json#/$defs/EnvelopeNextAction"
+        }
+      }
+    }
+  }
+}

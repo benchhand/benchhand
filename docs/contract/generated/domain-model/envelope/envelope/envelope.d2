@@ -4,6 +4,15 @@ direction: right
 "aggregate__envelope_envelope": {
   class: aggregate
   label: "envelope"
+  "envelope_envelope__EnvelopeNextAction": {
+    class: owned
+    label: "EnvelopeNextAction  «type»"
+    shape: sql_table
+    "tool": "ToolName" { constraint: "req" }
+    "arguments": "object"
+    "reason": "string" { constraint: "req" }
+    "needs_user": "boolean" { constraint: "req" }
+  }
   "envelope_envelope": {
     class: document
     label: "envelope  «document»"
@@ -21,15 +30,6 @@ direction: right
     "job": "JobHandle"
     "provenance": "provenance"
     "truncated": "EnvelopeTruncation"
-  }
-  "envelope_envelope__EnvelopeNextAction": {
-    class: owned
-    label: "EnvelopeNextAction  «type»"
-    shape: sql_table
-    "tool": "ToolName" { constraint: "req" }
-    "arguments": "object"
-    "reason": "string" { constraint: "req" }
-    "needs_user": "boolean" { constraint: "req" }
   }
   "envelope_envelope__EnvelopeTruncation": {
     class: owned

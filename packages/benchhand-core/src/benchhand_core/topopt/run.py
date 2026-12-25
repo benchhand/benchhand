@@ -17,8 +17,10 @@ one that is there.
 
 A run that converged, and one that reached its iteration limit (``topopt.not_converged``), have a field and a record.
 Every other end, a build that doesn't hold, a refusal or a failure of either provider, a reply the core can't use or a
-run folder that can't be published, has a finding and publishes nothing. A field is a suggestion: nothing here is a
-check or a pass."""
+run folder that can't be published, has a finding and publishes nothing. So does a run whose job accepted a cancel
+before the run reached publication, a cancel after the density reply included (``topopt.cancelled``): the run asks
+the job's commit point immediately before it publishes (:class:`Cancel`), and a cancel that comes after it leaves the
+job its field. A field is a suggestion: nothing here is a check or a pass."""
 
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ from benchhand_contracts.models.solver.topopt_schema import TopoptRecord
 
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.providers import ProviderFailure, ProviderHost
+from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderUse
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome, PendingCall
 from benchhand_core.providers.findings import failure_finding
@@ -45,7 +47,7 @@ from benchhand_core.topopt.field import FieldError, read_field
 from benchhand_core.topopt.figures import check_field, check_figures
 from benchhand_core.topopt.mesh import CoreMesh, keep_mesh
 from benchhand_core.topopt.plan import GroupPlan, plan_groups
-from benchhand_core.topopt.publish import FIELD_NAME, RECORD_NAME, publish
+from benchhand_core.topopt.publish import FIELD_NAME, RECORD_NAME, project_identity, publish
 from benchhand_core.topopt.record import FieldFile, build_record, record_bytes
 from benchhand_core.topopt.request import BuildSource, TopoptRequest
 from benchhand_core.topopt.source import StagedSource, stage_source
@@ -54,7 +56,9 @@ __all__ = [
     "DENSITY_PROVIDER",
     "FIELD_ROLE",
     "MESH_PROVIDER",
+    "NO_CANCEL",
     "BuildSource",
+    "Cancel",
     "TopoptOutcome",
     "TopoptRequest",
     "run_topopt",
@@ -67,6 +71,22 @@ _DENSITY_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json
 _POLL_S = 0.25
 _RUN = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 """A run folder's name: a ULID."""
+
+
+@dataclass(frozen=True)
+class Cancel:
+    """How a run's job cancels it. ``asked`` is true once a cancel was asked, which cancels the provider request the
+    run waits for. ``settle`` is the job's commit point (:meth:`~benchhand_core.tools.thread_work.ThreadWork.settle`),
+    asked immediately before publication: False when the job accepted a cancel first, such as one that came after
+    the density reply, and the run then publishes nothing (``topopt.cancelled``); True settles the job, which no cancel
+    changes from then on."""
+
+    asked: Callable[[], bool] = lambda: False
+    settle: Callable[[], bool] = lambda: True
+
+
+NO_CANCEL = Cancel()
+"""A run no job cancels."""
 
 
 @dataclass(frozen=True)
@@ -84,12 +104,15 @@ class TopoptOutcome:
 
 class _Hooks:
     """The hooks of the solver providers, each as one lease and one request, over the job's ``report``, waited for
-    until the reply, or until ``cancelled`` is true, which cancels the request."""
+    until the reply, or until ``cancelled`` is true, which cancels the request. The host holds the uses of every hook
+    the run called under the report's call, the mesh provider's beside the density provider's, so the stamp names
+    both."""
 
     def __init__(self, host: ProviderHost, report: ToolReport, cancelled: Callable[[], bool]) -> None:
         self._host = host
         self._report = report
         self._cancelled = cancelled
+        self._uses: dict[str, ProviderUse] = {}
 
     def call(self, provider: str, hook: str, out_dir: Path, body: Mapping[str, Any]) -> HookOutcome:
         """``solver/<hook>`` on ``provider`` writing below ``out_dir``. Raises :class:`Stopped` when the call failed."""
@@ -108,7 +131,8 @@ class _Hooks:
             }
             pending = lease.call(f"solver/{hook}", params)
             outcome = self._wait(pending)
-        self._host.record_uses(self._report.context.call_id, pending.uses)
+        self._uses.update((use.name, use) for use in pending.uses)
+        self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
         for use in pending.uses:
             self._report.provider(use.name)
         if outcome.failure is not None:
@@ -134,24 +158,27 @@ def run_topopt(
     report: ToolReport,
     request: TopoptRequest,
     work: Path,
-    cancelled: Callable[[], bool] = lambda: False,
+    cancel: Cancel = NO_CANCEL,
 ) -> TopoptOutcome:
     """Run ``request`` on the providers of ``host``, whose project folder holds the build of its source and the
     topology cache. ``work`` is an existing folder for the run's scratch: the run makes one folder of its own in it
-    and removes that folder when it ends."""
+    and removes that folder when it ends. ``cancel`` is how the run's job cancels it."""
     run = new_ulid() if request.run is None else request.run
     if not _RUN.fullmatch(run):
         stopped = Stopped.write_failed(f"the run folder's name {run[:64]!r} isn't a ULID")
         return TopoptOutcome(finding=stopped.finding)
-    hooks = _Hooks(host, report, cancelled)
-    plan = plan_groups(request.cases, request.keep)
+    hooks = _Hooks(host, report, cancel.asked)
     folder = Path(tempfile.mkdtemp(prefix="topopt-", dir=work))
     try:
+        identity = project_identity(host.project_root)
         source = stage_source(host.project_root, request.source, folder / "source", request.cases)
+        plan = plan_groups(source.cases, request.keep)
         mesh = _mesh(hooks, (request, source), plan, folder)
-        output, field = _density(hooks, request, plan, mesh, folder)
+        output, field = _density(hooks, (request, source), plan, mesh, folder)
         record = build_record(request, (source, plan, mesh), output, field)
-        published = publish(host.project_root, run, (field.data, record_bytes(record)))
+        if not cancel.settle():
+            raise Stopped.cancelled("the run was cancelled before its field was published, so none was")
+        published = publish(host.project_root, run, (field.data, record_bytes(record)), identity)
     except Stopped as stopped:
         return TopoptOutcome(finding=stopped.finding, reason=stopped.reason)
     finally:
@@ -182,9 +209,11 @@ def _mesh(
 
 
 def _density(
-    hooks: _Hooks, request: TopoptRequest, plan: GroupPlan, mesh: CoreMesh, folder: Path
+    hooks: _Hooks, asked: tuple[TopoptRequest, StagedSource], plan: GroupPlan, mesh: CoreMesh, folder: Path
 ) -> tuple[SolverDensityOutput, FieldFile]:
-    """The run on the core's copy of ``mesh``: the provider's output and the field the core read, each checked."""
+    """The run on the core's copy of ``mesh``, with the saved part's material: the provider's output and the field
+    the core read, each checked."""
+    request, source = asked
     out = folder / "density"
     out.mkdir()
     name = FIELD_NAME
@@ -192,7 +221,7 @@ def _density(
         "mesh": str(mesh.mesh),
         "meshSha256": mesh.mesh_sha256,
         "groupMap": str(mesh.group_map),
-        "material": request.material.model_dump(mode="json", by_alias=True),
+        "material": source.material.model_dump(mode="json", by_alias=True),
         "cases": list(plan.cases),
         "keep": list(plan.keep),
         "volumeFraction": request.volume_fraction,

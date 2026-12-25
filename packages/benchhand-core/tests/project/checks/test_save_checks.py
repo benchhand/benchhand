@@ -156,6 +156,22 @@ def test_a_pair_whose_check_has_no_declared_quantity_is_unknown_when_the_require
     assert findings(result) == [("unknown", "requirement.check_unknown", "REQ-004")]
 
 
+@pytest.mark.parametrize("check", ["topopt", "topopt.density"])
+def test_a_verified_by_entry_naming_topopt_gives_references_fail(tmp_path: Path, check: str) -> None:
+    """A topology field is a suggestion to model from, never a check (design-v8.7 §6; M3.22): a requirement verified
+    by it fails the references check, with or without a quantity, where another undeclared check is unknown."""
+    root = orderable_lamp(tmp_path)
+    bind(
+        root,
+        "REQ-004",
+        f'quantity = "safety_factor"\nlimit = {{ min = 2, unit = "dimensionless" }}\n'
+        f'verified_by = [{{ check = "{check}", subject = "LMP-0004" }}]\n',
+    )
+    result = save_checks(root)["references"]
+    assert (result.status.value, result.reason) == ("fail", "requirement.field_not_check")
+    assert findings(result) == [("fail", "requirement.field_not_check", "REQ-004")]
+
+
 def test_a_declared_check_on_a_requirement_with_no_quantity_is_no_mismatch(tmp_path: Path) -> None:
     root = orderable_lamp(tmp_path)
     bind(root, "REQ-004", 'verified_by = [{ check = "readback", subject = "LMP-0004" }]\n')

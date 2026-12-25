@@ -33,6 +33,19 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 
 ## Types
 
+### `EnvelopeNextAction`
+
+In diagram 1.
+
+A tool call the agent can make next. arguments holds the arguments the server already knows; the agent supplies the rest. needs_user is true when the call must wait for the user, such as recording a human-gate decision
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `tool` | `ToolName` | yes | The MCP tool name, such as flow.guide |
+| `arguments` | `object` | no |  |
+| `reason` | `string` | yes |  |
+| `needs_user` | `boolean` | yes |  |
+
 ### `envelope`
 
 In diagram 1.
@@ -52,19 +65,6 @@ In diagram 1.
 | `job` | `JobHandle` | no | The job that carries a long call's work, for a pending result |
 | `provenance` | `provenance` | no | What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead |
 | `truncated` | `EnvelopeTruncation` | no | Present only on a result cut short to fit the result bound: what the part shown leaves out, and the handle of the next part (spec 008, FR-037 to FR-039) |
-
-### `EnvelopeNextAction`
-
-In diagram 1.
-
-A tool call the agent can make next. arguments holds the arguments the server already knows; the agent supplies the rest. needs_user is true when the call must wait for the user, such as recording a human-gate decision
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `tool` | `ToolName` | yes | The MCP tool name, such as flow.guide |
-| `arguments` | `object` | no |  |
-| `reason` | `string` | yes |  |
-| `needs_user` | `boolean` | yes |  |
 
 ### `EnvelopeTruncation`
 
