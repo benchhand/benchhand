@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.middleware import CallContext, InputNotReserved, InputOutsideRoots, Surface, ToolReport
+from benchhand_core.middleware import step as step_module
 from benchhand_core.storage.inside import FileOverCapError, read_regular, sha256_regular
 from benchhand_core.storage.served import serving
 
@@ -156,10 +157,21 @@ def test_a_reserved_absolute_spelling_of_a_directory_names_no_path_in_the_refusa
     assert refused.value.finding.path is None
 
 
-def test_the_reserved_open_still_opens_the_checked_path(project: Path) -> None:
+def test_the_reserved_open_still_opens_the_checked_path(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (project / "link.txt").symlink_to("reported.txt")
     report = report_of(project)
     report.reserve_input("link.txt")
+    lookup = step_module.contained_place
+
+    def lookup_then_retarget(path: object, context: CallContext) -> object:
+        found = lookup(path, context)  # type: ignore[arg-type]
+        (project / "link.txt").unlink()
+        (project / "link.txt").symlink_to("other.txt")
+        return found
+
+    monkeypatch.setattr(step_module, "contained_place", lookup_then_retarget)
 
     with report.open_reserved("link.txt") as handle:
         assert handle.read() == BYTES
