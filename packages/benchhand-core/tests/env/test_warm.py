@@ -48,14 +48,13 @@ from benchhand_core.providers.discovery import DiscoveredProvider
 from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder, ResolvedBuild
 from benchhand_core.providers.environments.warmer import POOL_SIZE, QUEUE_KEYS
 from benchhand_core.providers.inputs import InputRoots
+from repo_support import CHECKOUT
 
 from env.provider_support import SYSTEM, UV, Session, manifest_text, session, write_provider
 
 WAIT = 30.0
 
-FLAGS_FILE = (
-    Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
-)
+FLAGS_FILE = CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
 
 
 @dataclass(frozen=True)
