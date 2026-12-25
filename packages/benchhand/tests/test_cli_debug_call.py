@@ -128,11 +128,13 @@ def _stdin(monkeypatch: pytest.MonkeyPatch, data: bytes) -> None:
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
 
 
-def _replace_body(monkeypatch: pytest.MonkeyPatch, body: Callable[[], Envelope]) -> None:
+def _replace_body(
+    monkeypatch: pytest.MonkeyPatch, body: Callable[[], Envelope], tool: str = CHECK_TOOL
+) -> None:
     def factory(_inputs: RunInputs) -> ToolBody:
         return lambda _call: body()
 
-    monkeypatch.setattr(wiring, "BODIES", MappingProxyType({**wiring.BODIES, CHECK_TOOL: factory}))
+    monkeypatch.setattr(wiring, "BODIES", MappingProxyType({**wiring.BODIES, tool: factory}))
 
 
 def _codes(envelope: dict[str, Any]) -> list[str]:
@@ -348,11 +350,12 @@ def test_job_completed_prints_final_result(
     assert err.splitlines()[1:] == ["debug call: ok"]
 
 
-def test_job_interrupted_prints_interrupted_result(
+def test_job_interrupted_wait_says_the_wait_was_interrupted_and_names_the_job(
     lamp_build: tuple[World, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """FR-048: an interrupt of the wait prints spec 004's interrupted result on stdout: ``refused`` with
-    ``jobs.not_finalised`` and the call that started the job as the next action; exit 1 by FR-006."""
+    """FR-048: an interrupt of the wait prints a ``refused`` ``jobs.not_finalised`` on stdout that says the wait was
+    interrupted, not that the job was, names the job id and gives ``jobs.result`` of the job as the next action;
+    exit 1 by FR-006."""
     _world, version = lamp_build
 
     def interrupt() -> None:
@@ -363,14 +366,47 @@ def test_job_interrupted_prints_interrupted_result(
         ["debug", "call", "model.build", json.dumps({"version": version}), "--json"], capsys
     )
     final = json.loads(out)
-    assert json.loads(err.splitlines()[0])["status"] == "pending"
+    job_id = json.loads(err.splitlines()[0])["job"]["jobId"]
     assert (code, final["status"], [each["code"] for each in final["findings"]]) == (
         1,
         "refused",
         ["jobs.not_finalised"],
     )
+    assert final["findings"][0]["message"].startswith(
+        f"the wait for job {job_id} was interrupted, so its result"
+    )
+    assert "was interrupted and has no result" not in final["reason"]
     assert [(each["tool"], each["arguments"]) for each in final["next_actions"]] == [
-        ("model.build", {"version": version})
+        ("jobs.result", {"job_id": job_id})
+    ]
+
+
+def test_job_wait_past_its_bound_is_refused_with_wait_timed_out(
+    lamp_build: tuple[World, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A job that is still running when the wait's bound passes, as a keyed retry's attached job of another process
+    can be, ends the wait with a ``refused`` ``jobs.wait_timed_out`` that names the job, with ``jobs.status`` of it as
+    the next action; exit 1. The long hook deadline in force is 3600 s, so the bound is 3660 s."""
+    _world, _version = lamp_build
+    running = _envelope("pending", job=True)
+    handle = running.job
+    assert handle is not None
+    _replace_body(monkeypatch, lambda: running, "version.list")
+    monkeypatch.setattr(debug, "job_status", lambda _service, _job_id: debug.Answered(handle))
+    clock = [0.0]
+    monkeypatch.setattr(debug, "_now", lambda: clock[0])
+    monkeypatch.setattr(debug, "_pause", lambda: clock.__setitem__(0, clock[0] + 1000.0))
+    code, out, err = _run(["debug", "call", "version.list", "--json"], capsys)
+    final = json.loads(out)
+    assert json.loads(err.splitlines()[0])["job"]["jobId"] == "job-1"
+    assert (code, final["status"], [each["code"] for each in final["findings"]]) == (
+        1,
+        "refused",
+        ["jobs.wait_timed_out"],
+    )
+    assert final["findings"][0]["message"].startswith("job job-1 was still not over after 3660 s")
+    assert [(each["tool"], each["arguments"]) for each in final["next_actions"]] == [
+        ("jobs.status", {"job_id": "job-1"})
     ]
 
 
