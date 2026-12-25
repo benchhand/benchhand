@@ -20,6 +20,7 @@ direction: right
     "runtime_key": "Sha256" { constraint: "req" }
     "solver": "Sha256"
     "sheet": "Sha256"
+    "exporter": "PartKeyExporter"
     "processes": "PluginVersion by key" { constraint: "req" }
     "benchhand_version": "PluginVersion" { constraint: "req" }
   }
@@ -30,6 +31,14 @@ direction: right
     "name": "string" { constraint: "req" }
     "sha256": "Sha256" { constraint: "req" }
   }
+  "store_part_key__PartKeyExporter": {
+    class: owned
+    label: "PartKeyExporter  «type»"
+    shape: sql_table
+    "provider": "ProviderName" { constraint: "req" }
+    "key": "Sha256" { constraint: "req" }
+  }
 }
 
 "aggregate__store_part_key"."store_part_key"."inputs" -> "aggregate__store_part_key"."store_part_key__PartKeyInput": "inputs [0..1000]" { class: composition }
+"aggregate__store_part_key"."store_part_key"."exporter" -> "aggregate__store_part_key"."store_part_key__PartKeyExporter": "exporter [0..1]" { class: composition }

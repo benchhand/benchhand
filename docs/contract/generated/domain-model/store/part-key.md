@@ -15,6 +15,7 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | part-key | composition via `inputs` | PartKeyInput | 0..1000 |
+| part-key | composition via `exporter` | PartKeyExporter | 0..1 |
 
 ## Types
 
@@ -34,6 +35,7 @@ Relationships in diagram 1:
 | `runtime_key` | `Sha256` | yes | The environment key of the kernel provider that builds the part, which covers its code |
 | `solver` | `Sha256` | no | The environment key of solver-calculix, for a part with load cases |
 | `sheet` | `Sha256` | no | The environment key of sheet-flatmat, for a sheet part |
+| `exporter` | `PartKeyExporter` | no | The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files |
 | `processes` | `PluginVersion by key` | yes | The version of the part's process plugin, by its id |
 | `benchhand_version` | `PluginVersion` | yes | The version of benchhand that wrote the request and converts the results |
 
@@ -45,3 +47,12 @@ One bound input of a part: the file name of the copy the model gets and the sha2
 |---|---|---|---|
 | `name` | `string` | yes | The copy's file name, which the model sees: the staged file's name, no separator |
 | `sha256` | `Sha256` | yes |  |
+
+### `PartKeyExporter`
+
+The print exporter of a part: the provider that exports its print files and that provider's environment key, which covers its code. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `provider` | `ProviderName` | yes |  |
+| `key` | `Sha256` | yes |  |

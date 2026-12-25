@@ -133,6 +133,13 @@ class HostPartsKernel:
         self._report = report
         self._cancelled = cancelled
         self._uses: dict[str, ProviderUse] = {}
+        self._launched: dict[str, str | None] = {}
+
+    def launched(self, name: str) -> str | None:
+        """The digest of the environment key the host launched the process of ``name`` in that ran its latest
+        request, as the lease's use of it reports it: None before one ran, for one that wasn't dispatched, or when
+        the host launched it in no environment it built."""
+        return self._launched.get(name)
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         name = provider_of(kernel)
@@ -170,6 +177,7 @@ class HostPartsKernel:
         has them; None, with nothing sent, when it gives none. A call the lease completed without dispatching it,
         as for a provider that doesn't declare ``method``, gives its failure, so a caller tells a request that
         wasn't sent from a reply (``PendingCall.dispatched``)."""
+        self._launched.pop(name, None)
         try:
             opened = self._host.open_inputs(self._report, [name])
         except ProviderFailure as failure:
@@ -189,6 +197,9 @@ class HostPartsKernel:
             pending = lease.call(hook, params)
             outcome = self._wait(pending)
         self._uses.update((use.name, use) for use in pending.uses)
+        if pending.dispatched:
+            ran = [use.environment_key for use in pending.uses if use.name == name]
+            self._launched[name] = ran[0] if len(ran) == 1 else None
         self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
         for use in pending.uses:
             self._report.provider(use.name)

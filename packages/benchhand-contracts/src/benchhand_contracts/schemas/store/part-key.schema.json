@@ -4,7 +4,7 @@
   "title": "PartKeyDocument",
   "description": "Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as [\"l\", items], each integer as [\"i\", its decimal digits] and each other number as [\"f\", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -84,6 +84,10 @@
       "description": "The environment key of sheet-flatmat, for a sheet part",
       "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
     },
+    "exporter": {
+      "description": "The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files",
+      "$ref": "#/$defs/PartKeyExporter"
+    },
     "processes": {
       "description": "The version of the part's process plugin, by its id",
       "type": "object",
@@ -158,6 +162,10 @@
         ]
       },
       "runtime_key": "00000000000000000000000000000000000000000000000000000000000000b2",
+      "exporter": {
+        "provider": "kernel-build123d",
+        "key": "00000000000000000000000000000000000000000000000000000000000000b3"
+      },
       "processes": {
         "fdm": "0.1.0"
       },
@@ -182,6 +190,23 @@
           "pattern": "^[^/\\u0000]+$"
         },
         "sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        }
+      }
+    },
+    "PartKeyExporter": {
+      "description": "The print exporter of a part: the provider that exports its print files and that provider's environment key, which covers its code. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "key"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "../provider/manifest.schema.json#/$defs/ProviderName"
+        },
+        "key": {
           "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
         }
       }

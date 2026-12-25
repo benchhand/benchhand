@@ -418,6 +418,7 @@ def test_enabling_drawing_features_cannot_hit_a_features_disabled_entry(tmp_path
         planned=(),
         solver=None,
         sheet=None,
+        exporter=None,
     )
     stored = key_document(source, off, given)
     wanted = key_document(source, on, given)
@@ -469,6 +470,7 @@ def test_the_same_part_with_80_and_80_point_0_has_two_keys_and_neither_hits_the_
         planned=(),
         solver=None,
         sheet=None,
+        exporter=None,
     )
     documents = {}
     for label, text in (("integer", "80"), ("float", "80.0")):

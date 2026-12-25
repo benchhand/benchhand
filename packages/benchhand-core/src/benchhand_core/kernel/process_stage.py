@@ -47,8 +47,9 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   resolved material and the machine (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published
   create-only, its sha256 and size kept as the print files' are.
 
-A part reused from the part cache isn't run: its entry holds the kernel's results alone, so its process checks read
-``check.not_run`` and its print files are ``output.missing``. Nothing here judges a check: the plugins do."""
+A part reused from the part cache isn't run: its entry holds its print files with the kernel's results, and the
+build publishes them from it (:mod:`~benchhand_core.kernel.reuse`), but its process checks read ``check.not_run``.
+Nothing here judges a check: the plugins do."""
 
 from __future__ import annotations
 
@@ -123,12 +124,14 @@ PRINT_KERNEL = KernelName.build123d
 
 @dataclass(frozen=True)
 class _Pair:
-    """A part's exported print pair: the ``rotation`` it was exported in, the ``provider`` that exported it and, by
-    format, the kept bytes of each file or the finding that says why it isn't kept."""
+    """A part's exported print pair: the ``rotation`` it was exported in, the ``provider`` that exported it, by
+    format, the kept bytes of each file or the finding that says why it isn't kept, and the digest of the environment
+    key the host ``launched`` that provider's process in for the export, None when it reports none."""
 
     rotation: dict[str, Any] | None
     provider: str
     files: Mapping[str, bytes | Finding]
+    launched: str | None = None
 
 
 class ProcessKernel(Protocol):
@@ -139,6 +142,11 @@ class ProcessKernel(Protocol):
     ) -> HookOutcome | ProviderFailure:
         """One ``hook`` request of the input ``stage``, as JSON, on the provider ``name``, writing below
         ``out_dir``."""
+        ...
+
+    def launched(self, name: str) -> str | None:
+        """The digest of the environment key the host launched the process of ``name`` in that ran its latest
+        request, or None when the host doesn't report one: the key of what ran it, not of a preflight."""
         ...
 
 
@@ -173,6 +181,11 @@ class ProcessRun:
     findings: tuple[Finding, ...] = ()
     published: Mapping[str, tuple[str, int]] = field(default_factory=dict)
     """The sha256 and size of the bytes this run published at each print role: the only bytes there that count."""
+    data: Mapping[str, bytes] = field(default_factory=dict)
+    """The bytes this run published at each print role, which the part's part-cache entry stores."""
+    launched: Mapping[str, str | None] = field(default_factory=dict)
+    """The digest of the environment key each part's print pair was exported in, by part number, None when the host
+    reported none: a part's entry stores its print files only under that key."""
 
 
 def resolved_materials(
@@ -239,11 +252,20 @@ def run_stage(
     followed, create-only)."""
     stage = _Stage(processes.kernel, job, given)
     context = BuildContext(stage.measure, stage.produce, given.machines, given.materials)
-    run = run_processes(processes.registry, parts, context, job.folder, plan, publish=_job_publisher(job))
+    kept: dict[str, bytes] = {}
+    run = run_processes(
+        processes.registry, parts, context, job.folder, plan, publish=_job_publisher(job, kept)
+    )
     producers = {role: name for role, name in stage.producers.items() if role in run.published}
     findings = _once((*stage.findings, *run.findings))
     results = tuple(held(each, run.published) for each in run.results)
-    return ProcessRun(results, run.unplanned, producers, findings, dict(run.published))
+    data = {
+        role: kept[role]
+        for role, (sha256, _) in run.published.items()
+        if role in kept and hashlib.sha256(kept[role]).hexdigest() == sha256
+    }
+    launched = {pn: pair.launched for pn, pair in stage.pairs.items()}
+    return ProcessRun(results, run.unplanned, producers, findings, dict(run.published), data, launched)
 
 
 def _once(findings: Sequence[Finding]) -> tuple[Finding, ...]:
@@ -257,9 +279,12 @@ def _once(findings: Sequence[Finding]) -> tuple[Finding, ...]:
     return tuple(kept)
 
 
-def _job_publisher(job: Job) -> Callable[[str, bytes], Finding | None]:
+def _job_publisher(job: Job, kept: dict[str, bytes]) -> Callable[[str, bytes], Finding | None]:
     def publish(role: str, data: bytes) -> Finding | None:
-        return _publish(job, role, data)
+        refused = _publish(job, role, data)
+        if refused is None:
+            kept[role] = data
+        return refused
 
     return publish
 
@@ -391,7 +416,7 @@ class _Stage:
             return None
         outcome = self.kernel.request(name, folder, asked, _EXPORT_HOOK)
         files, readback = _exported(name, folder, asked, outcome)
-        self.pairs[pn] = _Pair(rotation, name, files)
+        self.pairs[pn] = _Pair(rotation, name, files, self.kernel.launched(name))
         kept = {fmt: data for fmt, data in files.items() if isinstance(data, bytes)}
         if len(kept) != len(PRINT_FORMATS) and readback is not None:
             readback = _failure_only(pn, readback)

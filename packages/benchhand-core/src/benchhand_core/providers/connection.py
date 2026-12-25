@@ -192,10 +192,12 @@ class Connection:
         mcp_log: McpLogSink | None = None,
         deadlines: Deadlines | None = None,
         selection: FreeCADInterpreter | None = None,
+        environment_key: str | None = None,
     ) -> None:
         self._process = process
         self._manifest = manifest
         self._selection = selection
+        self._environment_key = environment_key
         self._project_root = project_root
         self._initialize_seconds = initialize_seconds
         self._owns_deadlines = deadlines is None  # one of its own, closed at the end of close()
@@ -250,6 +252,12 @@ class Connection:
         """The FreeCAD selection this process was started under, or None. Whether the process is a FreeCAD one is
         `environment_kind`'s to say: a `freecad` process without a selection is unlisted (FR-077)."""
         return self._selection
+
+    @property
+    def environment_key(self) -> str | None:
+        """The digest of the environment key of the environment the host launched this process in, or None when it
+        launched it in none it built: what a call on it ran under (FR-030)."""
+        return self._environment_key
 
     @property
     def environment_kind(self) -> str:

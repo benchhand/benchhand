@@ -94,13 +94,16 @@ class Starter(Protocol):
 class ProviderUse:
     """A provider that a call used (FR-066). `name` and `version` are the registered manifest's; `code_digest` is the
     provider's own report, or None; `runtime` is the runtime report the provider's process sent in `initialize`, or
-    None (spec 015, FR-033); `started` is whether the provider process started for this call."""
+    None (spec 015, FR-033); `started` is whether the provider process started for this call; `environment_key` is
+    the digest of the environment key of the environment the host launched that process in, or None when the host
+    launched it in none it built (FR-030): the key of what ran the call, not of a preflight."""
 
     name: str
     version: str
     code_digest: str | None
     started: bool
     runtime: RuntimeReport | None = None
+    environment_key: str | None = None
 
 
 class LeasedCall(PendingCall):
@@ -426,6 +429,7 @@ class ManagedProvider:
             connection.negotiated.code_digest,
             started,
             connection.negotiated.runtime,
+            connection.environment_key,
         )
 
     def request_begins(self, process: _Process) -> None:

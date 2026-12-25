@@ -31,18 +31,36 @@ doesn't satisfy, or can't be shown to, refuses the part, hit or miss. Then
   than the version's. Once every stage ran, :func:`evicted` evicts the entries of each part number the build
   stored past the newest five (design-v8.7 §9 Eviction).
 
-The key holds no process plugin and no plugin role, and an entry holds the kernel's results alone: a build runs its
-plugins over the parts its kernels built, never over a reused one (:mod:`~benchhand_core.kernel.process_stage`). A
-part of the ``sheet`` process has no key, as no sheet provider runs in a build. A part with a
+The key holds the part's process plugin, its version and the roles the build's plan gives that plugin for the part,
+such as ``print/<PN>.3mf`` and ``print/<PN>.stl``, when the build runs one for it (``PartReuse.plugins``), and the
+entry then holds those files too: the build stores a part its plugin serves once the plugin's run published every
+file it planned for it (:func:`plugin_roles`), and a hit publishes them at their roles in the build tree, each
+naming the entry as its producer. The plugin's checks still run only over the parts its kernels built, never over a
+reused one (:mod:`~benchhand_core.kernel.process_stage`). A part of the ``sheet`` process has no key, as no sheet
+provider runs in a build. A part with a
 ``[[load_case]]`` has a key only when the build has the solver's key (``PartReuse.solver``, M3.17), and its entry
 then holds its solves too: the build stores it once every case has run, with its reports (:func:`stored`), and a hit
 gives them back, so no solver runs for it. Its solves are made from the record the build pinned, so a key whose load
-cases or material aren't that record's gives the part no key (:func:`analysis_unpinned`).
+cases or material aren't that record's gives the part no key (:func:`analysis_unpinned`). So does a key whose part
+fields, hints among them, material entry or, with a plugin, machine aren't the ones the build pinned and passes to
+its kernel and plugin (:func:`process_unpinned`): its entry would hold print files of one orientation under the key
+of another.
+
+The key of an FDM part with print roles also holds the provider that exports its print files, whatever kernel built
+the part (``kernel-build123d``, :data:`~benchhand_core.kernel.process_stage.PRINT_KERNEL`), and its environment key
+(:func:`print_exporter`): the runtime the accessor gives that provider, from the same answer as its kernel runtime
+when the build also builds on it. An answer that still holds a placeholder pin, which the host replaces before it
+builds the environment it launches, gives no key. A build whose exporter has no key reports ``kernel.reuse_unkeyed``
+once with its name, and no FDM part with print roles is keyed, reused or stored; its staged source and inline header
+are still checked (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`). A part's print files are stored under
+its key only once the host reports it launched their export in the environment that key names
+(``ProviderUse.environment_key``); else the part is neither stored nor keyed in the receipt.
 
 **Binding.** :func:`bound_key` recomputes a receipt row's key document from the version's staged source and the
-row's key document, with the environment keys the row holds, so it needs no entry and no provider: a row whose key
-the source no longer gives is no evidence of the part. Its caller checks the staged files that document reads
-against the version commit."""
+row's key document, with the environment keys the row holds and the process plugin it names, which must be one the
+core ships at the version the row records (:data:`BOUND_PLUGINS`), so it needs no entry and no provider: a row
+whose key the source no longer gives is no evidence of the part. Its caller checks the staged files that document
+reads against the version commit."""
 
 from __future__ import annotations
 
@@ -63,10 +81,20 @@ from benchhand_contracts.models.provider.protocol_schema import KernelName, Kern
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from pydantic import BaseModel
 
+from benchhand_core.checks.outputs import PlannedOutput
+from benchhand_core.freecad.lock import PLACEHOLDER_VERSION, UNPUBLISHED_SHA256
 from benchhand_core.kernel import header
 from benchhand_core.kernel.build_stage import provider_of
-from benchhand_core.kernel.keys import REUSE_UNKEYED, EnvironmentKeys, Runtime, reuse_unkeyed, runtime_of
+from benchhand_core.kernel.keys import (
+    REUSE_UNKEYED,
+    EnvironmentKeys,
+    Runtime,
+    eligible,
+    reuse_unkeyed,
+    runtime_of,
+)
 from benchhand_core.kernel.part_cache import (
     CachedOutput,
     Hit,
@@ -79,11 +107,18 @@ from benchhand_core.kernel.part_key import (
     MANUFACTURE_ROLE,
     KeyInputs,
     ModelUnselected,
+    ProviderUnkeyed,
+    consumed_part,
     key_document,
+    material_entry,
     part_key,
     selected_key_document,
 )
 from benchhand_core.kernel.part_plan import StagedFile, part_stages
+from benchhand_core.kernel.process_stage import PRINT_KERNEL
+from benchhand_core.process.fdm.plugin import FdmPlugin
+from benchhand_core.process.plugin import ProcessPlugin
+from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.job import Job, publish_in_job
 from benchhand_core.project.store import Store
 from benchhand_core.providers.artifacts import VerifiedArtifact
@@ -93,6 +128,7 @@ from benchhand_core.record.finding import error, info, warning
 from benchhand_core.storage.lock import StorageBusyError
 
 __all__ = [
+    "BOUND_PLUGINS",
     "CODE_DISTRIBUTION",
     "EVICT_FAILED",
     "RECORD_ROLE",
@@ -108,6 +144,9 @@ __all__ = [
     "model_unselected",
     "part_reuse",
     "place",
+    "plugin_roles",
+    "print_exporter",
+    "process_unpinned",
     "producer_of",
     "reused_paths",
     "source_changed",
@@ -131,7 +170,11 @@ _DESTINATIONS: Final = {
     "features": "features",
     RECORD_ROLE: "record",
 }
-"""The field of a request's ``outputs``, by its JSON name, that names where each role's file goes."""
+"""The field of a request's ``outputs``, by its JSON name, that names where each role's file goes. Any other role of
+a key document is one the build's plan gives the part's process plugin: a path in the build tree."""
+BOUND_PLUGINS: Final = ProcessRegistry.of(FdmPlugin())
+"""The process plugins a build runs, whose key a binding recomputes a part row's with: a row naming another plugin,
+or another version of one, is bound to nothing."""
 _RECORD_PATHS: Final = {"step": "{pn}.step", "glb": "{pn}.glb", MANUFACTURE_ROLE: "{pn}.manufacture.step"}
 """The path below ``parts/`` a build record lists each geometry role at, as the kernel writes it."""
 _PART_BUILD: Final = "https://benchhand.dev/contracts/record/part-build.schema.json"
@@ -151,14 +194,35 @@ class PartReuse:
     environments: Mapping[KernelName, Preflight] = field(default_factory=dict)
     solver: str | None = None
     """The environment key of the solver provider and its tools, for a part with load cases, or None."""
+    plugins: Mapping[str, ProcessPlugin] = field(default_factory=dict)
+    """The process plugin the build runs for each made part it serves, by part number, from the record it pinned."""
+    planned: Sequence[PlannedOutput] = ()
+    """The outputs the build planned before dispatch, which give each served part its plugin's roles."""
+    exporter: Runtime | None = None
+    """The runtime of the provider that exports the build's FDM parts' print files (:func:`print_exporter`), or None
+    when the build serves none: an FDM part with print roles then has no key."""
 
-    def document(self, source: Path, request: KernelPartRequest) -> PartKeyDocument | Finding | None:
-        """The key document of the part ``request`` builds; ``kernel.reuse_unkeyed`` when its staged ``part.toml``
-        selects another model than ``request`` sends, and None when it has no key otherwise."""
+    def document(
+        self, source: Path, request: KernelPartRequest
+    ) -> PartKeyDocument | ProviderUnkeyed | Finding | None:
+        """The key document of the part ``request`` builds; :class:`ProviderUnkeyed` when a provider that serves it
+        besides its kernel has no key, so it keys nothing but still names its staged source;
+        ``kernel.reuse_unkeyed`` when its staged ``part.toml``
+        selects another model than ``request`` sends, and None when it has no key otherwise, such as one whose
+        staged ``part.toml`` names another process than the record the build pinned."""
         found = self.runtimes.get(request.kernel)
         if found is None:
             return None
-        keyed = selected_key_document(source, request, _inputs(found, self.benchhand_version, self.solver))
+        given = _inputs(
+            found,
+            self.benchhand_version,
+            (self.solver, self.exporter),
+            (self.plugins.get(request.pn), self.planned),
+        )
+        try:
+            keyed = selected_key_document(source, request, given)
+        except ValueError:  # the staged part.toml no longer names the pinned process, or its plugin's roles
+            return None
         return model_unselected(keyed) if isinstance(keyed, ModelUnselected) else keyed
 
 
@@ -172,9 +236,22 @@ class Reused:
     paths: Mapping[str, str]
 
 
-def _inputs(found: Runtime, benchhand_version: str, solver: str | None) -> KeyInputs:
+def _inputs(
+    found: Runtime,
+    benchhand_version: str,
+    providers: tuple[str | None, Runtime | None],
+    process: tuple[ProcessPlugin | None, Sequence[PlannedOutput]] = (None, ()),
+) -> KeyInputs:
+    solver, exporter = providers
+    plugin, planned = process
     return KeyInputs(
-        runtime=found, benchhand_version=benchhand_version, plugin=None, planned=(), solver=solver, sheet=None
+        runtime=found,
+        benchhand_version=benchhand_version,
+        plugin=plugin,
+        planned=planned if plugin is not None else (),
+        solver=solver,
+        sheet=None,
+        exporter=exporter,
     )
 
 
@@ -220,6 +297,32 @@ def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:
         return None
 
 
+def print_exporter(reuse: PartReuse, keys: EnvironmentKeys | None) -> tuple[Runtime, Finding | None]:
+    """The runtime of the provider that exports every FDM part's print files, :data:`PRINT_KERNEL`'s, and the
+    ``kernel.reuse_unkeyed`` of it when it has no key and the build hasn't reported that already. Its key is the
+    preflight's: the answer the build already holds for that provider as a kernel, else one asked now; the build
+    stores a part's print files under it only once the host reports the export ran in that environment. An answer
+    with a placeholder pin gives no key: the host launches the
+    provider in another environment, with the pin replaced, than the one that answer resolved."""
+    name = provider_of(PRINT_KERNEL)
+    answer = reuse.environments.get(PRINT_KERNEL)
+    if answer is None:
+        answer = _preflight(keys, name)
+    found = runtime_of(name, CODE_DISTRIBUTION, None if _placeholder(answer) else answer)
+    known = reuse.runtimes.get(PRINT_KERNEL)
+    reported = known is not None and not eligible(known)
+    return found, None if reported else reuse_unkeyed(found)
+
+
+def _placeholder(answer: Preflight | None) -> bool:
+    """Whether ``answer`` pins a distribution at the unpublished placeholder, its version ``0.0.0`` or the empty
+    file's sha256, which the host fills with a workspace's or a release's wheel before it builds the environment."""
+    return answer is not None and any(
+        each.version == PLACEHOLDER_VERSION or UNPUBLISHED_SHA256 in each.sha256
+        for each in answer.distributions
+    )
+
+
 def _core_version() -> str | None:
     try:
         return metadata.version(CORE_DISTRIBUTION)
@@ -259,6 +362,44 @@ def analysis_unpinned(
     message = (
         f"{document.pn}: its staged part.toml or materials.toml no longer holds the load cases and the material the "
         "build pinned and solves, so it has no part-cache key: it is built again and its result isn't stored"
+    )
+    return info(REUSE_UNKEYED, f"parts/{document.pn}", message, subject=document.pn)
+
+
+def process_unpinned(
+    document: PartKeyDocument,
+    part: PartFile | None,
+    materials: Mapping[str, ProjectMaterial],
+    process: tuple[ProcessPlugin | None, BaseModel | None],
+) -> Finding | None:
+    """The ``kernel.reuse_unkeyed`` of a part whose key, read from the staged source, doesn't hold the inputs the
+    build pinned and passes to its kernel and its process plugin: the record's ``part``, its orientation and other
+    hints among its fields, the part's entry of the record's ``materials``, or the plugin's built-in material, and,
+    for a key that holds a plugin, the machine the build read for it, ``process`` being that plugin and machine.
+    The plugin exports from the pinned record, so an entry stored under such a key would hold one orientation's
+    print files under another's key, and a later build of the other would reuse them: nothing is reused or stored
+    for it. None when they agree. A key whose plugin isn't the pinned record's is never made
+    (:meth:`PartReuse.document`)."""
+    plugin, machine = process
+    keyed = document.model_dump(mode="json", by_alias=True, exclude_none=True)
+    pinned = (
+        None
+        if part is None
+        else (
+            consumed_part(part),
+            material_entry(part, materials, plugin),
+            machine.model_dump(mode="json", by_alias=True, exclude_none=True)
+            if machine is not None and document.processes
+            else None,
+        )
+    )
+    held = (keyed.get("part"), keyed.get("material"), keyed.get("machine") if document.processes else None)
+    if pinned == held:
+        return None
+    message = (
+        f"{document.pn}: its staged part.toml, materials.toml or machine snapshot no longer holds the inputs the "
+        "build pinned and gives its kernel and process plugin, so it has no part-cache key: it is built again and "
+        "its result isn't stored"
     )
     return info(REUSE_UNKEYED, f"parts/{document.pn}", message, subject=document.pn)
 
@@ -311,17 +452,25 @@ def _model_bytes(path: Path) -> bytes:
     return data
 
 
+def plugin_roles(document: PartKeyDocument) -> tuple[str, ...]:
+    """The roles of ``document``'s outputs the build's plan gives the part's process plugin, such as
+    ``print/<PN>.3mf``: each a path in the build tree, where a reused part's file of it is published."""
+    return tuple(role for role in document.outputs if role not in _DESTINATIONS)
+
+
 def reused_paths(document: PartKeyDocument) -> dict[str, str] | None:
     """Where a build publishes each file of the reused part of ``document`` below its job directory, by role: each
-    role of the document and its build record, in the part's folder of its kernel's stage,
-    ``kernel/<kernel>/parts/<pn>/``, at the file name its request keys. None when the document names no such
-    file for a role."""
+    kernel role of the document and its build record, in the part's folder of its kernel's stage,
+    ``kernel/<kernel>/parts/<pn>/``, at the file name its request keys, and each of its plugin's roles at that
+    role. None when the document names no such file for a kernel role."""
     outputs = document.request.get("outputs")
     kernel = document.request.get("kernel")
     if not isinstance(outputs, Mapping) or not isinstance(kernel, str):
         return None
-    found: dict[str, str] = {}
+    found: dict[str, str] = {role: role for role in plugin_roles(document)}
     for role in (*document.outputs, RECORD_ROLE):
+        if role in found:
+            continue
         name = outputs.get(_DESTINATIONS.get(role, ""))
         if not isinstance(name, str):
             return None
@@ -329,24 +478,33 @@ def reused_paths(document: PartKeyDocument) -> dict[str, str] | None:
     return found
 
 
+def _destination(job: Job, named: Mapping[str, Any], role: str) -> str | None:
+    """Where below the job directory a reused file of ``role`` goes: the destination ``named``, the request's
+    outputs, gives a kernel role, or a plugin's role itself. None for a kernel role the request names none for."""
+    field_name = _DESTINATIONS.get(role)
+    if field_name is None:
+        return role
+    destination = named.get(field_name)
+    return None if destination is None else Path(destination).relative_to(job.folder).as_posix()
+
+
 def place(job: Job, out_dir: Path, request: KernelPartRequest, hit: Hit) -> Reused | Finding | None:
-    """Publish the entry ``hit`` of ``request``'s part at the destinations its request names below ``out_dir``:
-    exactly the bytes the lookup hashed, each create-only. None when the request names no destination for a role
-    of the entry, so the part is built instead; the finding of a write the job's folder refused."""
+    """Publish the entry ``hit`` of ``request``'s part at the destinations its request names below ``out_dir``,
+    and each file of its plugin's roles at that role in the job directory: exactly the bytes the lookup hashed,
+    each create-only. None when the request names no destination for a kernel role of the entry, so the part is
+    built instead; the finding of a write the job's folder refused."""
     named = request.outputs.model_dump(by_alias=True)
     rows: list[tuple[str, bytes]] = [(row.role, data) for row, data in hit.outputs]
     rows.append((RECORD_ROLE, hit.measurements))
-    planned: list[tuple[str, Path, bytes]] = []
+    planned: list[tuple[str, str, bytes]] = []
     for role, data in rows:
-        name = _DESTINATIONS.get(role)
-        destination = None if name is None else named.get(name)
-        if destination is None:
+        relative = _destination(job, named, role)
+        if relative is None:
             return None
-        planned.append((role, Path(destination), data))
+        planned.append((role, relative, data))
     files: dict[str, VerifiedArtifact] = {}
     paths: dict[str, str] = {}
-    for role, destination, data in planned:
-        relative = destination.relative_to(job.folder).as_posix()
+    for role, relative, data in planned:
         try:
             published = publish_in_job(job, relative, data)
         except FileExistsError:
@@ -356,7 +514,7 @@ def place(job: Job, out_dir: Path, request: KernelPartRequest, hit: Hit) -> Reus
             return error("build.path_refused", relative, message, subject=request.pn)
         if isinstance(published, Finding):
             return published
-        name = destination.relative_to(out_dir).as_posix()
+        name = (job.folder / relative).relative_to(out_dir).as_posix() if role in _DESTINATIONS else relative
         files[role] = VerifiedArtifact(name, _MEDIA, role, len(data), hashlib.sha256(data).hexdigest(), data)
         paths[role] = relative
     return Reused(hit.entry.key, files, paths)
@@ -369,6 +527,8 @@ def source_changed(
     function, in the same order, no longer give that key: the kernel may have built from other bytes than the key
     names, so nothing is stored under it. None when they still give it."""
     again = reuse.document(source, request)
+    if isinstance(again, ProviderUnkeyed):
+        again = again.document
     if isinstance(again, PartKeyDocument) and part_key(again) == part_key(document):
         return None
     message = (
@@ -463,6 +623,32 @@ def _record_holds(data: bytes, document: PartKeyDocument, files: Mapping[str, Ve
     return listed == wanted and len(record.outputs) == len(wanted)
 
 
+def _bound_plugin(recorded: PartKeyDocument) -> tuple[bool, ProcessPlugin | None]:
+    """Whether the process plugin ``recorded`` names is known, and that plugin: none for a document that names
+    none, else the one of :data:`BOUND_PLUGINS` with its id and the version it records. Another id or version is
+    unknown, so the row binds nothing."""
+    if not recorded.processes:
+        return True, None
+    if len(recorded.processes) != 1:
+        return False, None
+    ((name, version),) = recorded.processes.items()
+    plugin = BOUND_PLUGINS.plugins.get(name)
+    if plugin is None or plugin.version != version:
+        return False, None
+    return True, plugin
+
+
+def _bound_exporter(recorded: PartKeyDocument) -> tuple[bool, Runtime | None]:
+    """Whether the print exporter ``recorded`` holds is known, and its runtime: none for a document that holds
+    none. One that names another provider than :data:`PRINT_KERNEL`'s, which no build exports with, is unknown, so
+    the row binds nothing."""
+    if recorded.exporter is None:
+        return True, None
+    if recorded.exporter.provider != provider_of(PRINT_KERNEL):
+        return False, None
+    return True, Runtime(recorded.exporter.provider, recorded.exporter.key)
+
+
 def bound_key(
     source: Path,
     row: Mapping[str, Any],
@@ -489,13 +675,23 @@ def bound_key(
         return None
     (request,) = requests
     found = Runtime(provider_of(request.kernel), recorded.runtime_key)
+    known, plugin = _bound_plugin(recorded)
+    exported, exporter = _bound_exporter(recorded)
+    if not known or not exported:
+        return None
+    planned = (
+        ()
+        if plugin is None
+        else tuple(PlannedOutput(role, pn, process=plugin.id) for role in plugin_roles(recorded))
+    )
     given = KeyInputs(
         runtime=found,
         benchhand_version=recorded.benchhand_version,
-        plugin=None,
-        planned=(),
+        plugin=plugin,
+        planned=planned,
         solver=recorded.solver,
         sheet=recorded.sheet,
+        exporter=exporter,
     )
     try:
         document = key_document(source, request, given, digests=digests)

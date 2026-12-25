@@ -326,6 +326,7 @@ export interface PartKeyDocument {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   sheet?: string;
+  exporter?: PartKeyExporter;
   /**
    * The version of the part's process plugin, by its id
    */
@@ -358,6 +359,19 @@ export interface PartKeyInput {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   sha256: string;
+}
+/**
+ * The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files
+ */
+export interface PartKeyExporter {
+  /**
+   * A provider's name, which its `cli` entries are mounted under
+   */
+  provider: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  key: string;
 }
 /**
  * One output of an entry: the role the kernel listed it under, its file name in the entry's folder, and the sha256 and size of its bytes. The object is closed
