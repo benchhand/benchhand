@@ -214,9 +214,10 @@ def test_spec_010s_built_in_discovery_lists_the_manifest_and_imports_nothing_of_
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == (
-        '{"providers": ["freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit", "kernel-build123d", '
-        '"kernel-cadquery"], "findings": [], '
-        '"kinds": ["cli", "cad-app", "cad-app", "solver", "cli", "solver", "kernel", "kernel"], "imported": []}'
+        '{"providers": ["dynamics-mujoco", "freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit", '
+        '"kernel-build123d", "kernel-cadquery"], "findings": [], '
+        '"kinds": ["dynamics", "cli", "cad-app", "cad-app", "solver", "cli", "solver", "kernel", "kernel"], '
+        '"imported": []}'
     )
 
 
@@ -555,6 +556,7 @@ def test_discovery_from_installed_wheels_lists_the_manifest_without_importing_th
     out = _run(python, "-c", script, REPO, tmp_path, cwd=tmp_path, env=env)
     assert (
         out.strip()
-        == '[["freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit"], "builtin", ["cli", "cad-app"], '
+        == '[["dynamics-mujoco", "freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit"], "builtin", '
+        '["cli", "cad-app"], '
         '"freecad", true, false, ["probe"], [], []]'
     )

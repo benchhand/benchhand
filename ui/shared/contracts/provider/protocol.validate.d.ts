@@ -233,6 +233,7 @@ export declare const validateSolverSolveCode: ValidateFunction;
 export declare const validateDynamicsHoldParams: ValidateFunction;
 export declare const validateDynamicsHoldResult: ValidateFunction;
 export declare const validateDynamicsHoldInput: ValidateFunction;
+export declare const validateDynamicsBody: ValidateFunction;
 export declare const validateDynamicsJoint: ValidateFunction;
 export declare const validateDynamicsPayload: ValidateFunction;
 export declare const validateDynamicsHoldOutput: ValidateFunction;

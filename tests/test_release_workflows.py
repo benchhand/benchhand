@@ -1112,6 +1112,7 @@ def test_the_build_makes_every_pypi_project_the_tree_has_a_package_of(tmp_path: 
         "providers/sheet-flatmat",
         "providers/solver-calculix",
         "providers/topopt-scikit",
+        "providers/dynamics-mujoco",
     ]
     built = sorted(p.name for p in (tree / "dist").iterdir())
     assert built == sorted(name.rsplit("/", 1)[1] for name in release_files(STABLE_VERSION))

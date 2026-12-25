@@ -1487,6 +1487,10 @@ export interface KernelMassPropsInput {
     pn: KernelPartNumber;
     gPerCm3: number;
   }[];
+  /**
+   * When true, each part with a density also gets its inertia tensor, `inertia_g_mm2`, for a dynamics scene (provider protocol 2.18.0). Absent or false, no part gets one
+   */
+  inertia?: boolean;
 }
 export interface KernelInterferenceInput {
   operation: "interference";
@@ -2239,6 +2243,13 @@ export interface KernelMassPropsOutput {
        * @maxItems 3
        */
       centre_mm: [number, number, number];
+      /**
+       * The inertia tensor about `centre_mm`, in the part's frame, in g mm^2, for a part with a density when the request asks for `inertia`: the entries `[xx, yy, zz, xy, xz, yz]` of OCCT's matrix of inertia, an off-diagonal one the negated product of inertia, times the density
+       *
+       * @minItems 6
+       * @maxItems 6
+       */
+      inertia_g_mm2?: [number, number, number, number, number, number];
     }[];
   };
 }
@@ -5395,10 +5406,11 @@ export interface SolverSolveOutput {
 }
 /**
  * What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record,
- * as the host reads it from the version's snapshot. The scene starts with each joint at its `start`, and every
- * joint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the provider measures how
- * far each held joint drifts from its start. The provider reads no project file. The host sends a case only when
- * every held joint has a friction figure, and it checks `input` against this definition before it sends it
+ * as the host reads it from the version's snapshot, with the built scene's `bodies`. The scene starts with each joint at
+ * its `start`, and every joint but the held ones stays there. Gravity and the payloads act for `duration_s`, and the
+ * provider measures how far each held joint drifts from its start. The provider reads no project file. The host sends
+ * a case only when every held joint has a friction figure and every part occurrence has a mass, and it checks `input`
+ * against this definition before it sends it
  */
 export interface DynamicsHoldInput {
   /**
@@ -5424,6 +5436,13 @@ export interface DynamicsHoldInput {
    * @maxItems 64
    */
   payloads: DynamicsPayload[];
+  /**
+   * Every part occurrence of the built scene, with its mass and inertia (provider protocol 2.18.0, M6.9b). Optional in the schema only so that a 2.15.0 request still validates: the core always sends it, and a provider refuses a request without it, since it can't run a case without the masses
+   *
+   * @minItems 1
+   * @maxItems 5000
+   */
+  bodies?: [DynamicsBody, ...DynamicsBody[]];
 }
 /**
  * One joint of the scene, as the record's joint table has it, with the case's figures for it: its `start` pose, in the joint's unit, whether the case holds it, and its friction and damping when the case gives them. A held joint has `friction_nm`: the schema refuses one without it
@@ -5471,6 +5490,47 @@ export interface DynamicsPayload {
    * @maxItems 3
    */
   at: [number, number, number];
+}
+/**
+ * One part occurrence of the built scene: its world `placement` with every joint at `nominal`, a 4×4 row-major matrix in mm, its mass in grams at `centre_mm`, in the occurrence's frame, and its inertia tensor about that centre, as the kernel's `mass_props` gives them from the part's verified STEP and its material's density. A joint's `parent` and `child` each name one, and so does a payload's `occurrence`
+ */
+export interface DynamicsBody {
+  occurrence: KernelInstancePath;
+  /**
+   * @minItems 16
+   * @maxItems 16
+   */
+  placement: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number
+  ];
+  mass_g: number;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  centre_mm: [number, number, number];
+  /**
+   * The inertia tensor about `centre_mm`, in the occurrence's frame, in g mm^2: its entries `[xx, yy, zz, xy, xz, yz]`, an off-diagonal one the negated product of inertia, as the kernel's `mass_props` gives it. Optional in the schema only so that a body without it still validates: the core always sends it, and a provider refuses a body without it, since a body's own inertia sets how fast it turns (provider protocol 2.18.0)
+   *
+   * @minItems 6
+   * @maxItems 6
+   */
+  inertia_g_mm2?: [number, number, number, number, number, number];
 }
 /**
  * What a `dynamics/hold` result carries in `output`: the case it ran and one drift for each held joint, in the request's joint order. A drift is a measurement and never a verdict: the host judges it against the requirement's limit

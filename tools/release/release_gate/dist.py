@@ -16,8 +16,8 @@ reproducible, so ``uv build --all-packages`` gives the same bytes, and ``check_f
 ``benchhand-core`` wheel's manifest and lock agree with the built wheels.
 
 The built-in manifests and locks of the providers whose code is a uv project of its own (``OWN_PROVIDERS``:
-sheet-flatmat, design-v8.7 §6 Sheet metal, C-15; solver-calculix and topopt-scikit, bhn-mlgww) are stamped too. Each
-one's distribution, such as ``benchhand-flatmat``, lies outside the workspace, at a version of its own that the stamp
+sheet-flatmat, design-v8.7 §6 Sheet metal, C-15; solver-calculix and topopt-scikit, bhn-mlgww; dynamics-mujoco,
+M6.9b) are stamped too. Each one's distribution, such as ``benchhand-flatmat``, lies outside the workspace, at a version of its own that the stamp
 leaves as it is; the lock's pins of ``benchhand-contracts`` and ``benchhand-provider`` are set to the release version,
 and each of the three pins to the sha256 of its wheel. ``check_own_dist`` checks the built ``benchhand-core`` wheel's
 manifest and lock of each against the built wheels, and ``check_dist`` takes each distribution's wheel and sdist at
@@ -103,6 +103,7 @@ OWN_PROVIDERS = (
     FLATMAT,
     OwnProvider("solver-calculix", "benchhand-solver-calculix", Path("providers/solver-calculix")),
     OwnProvider("topopt-scikit", "benchhand-topopt-scikit", Path("providers/topopt-scikit")),
+    OwnProvider("dynamics-mujoco", "benchhand-dynamics-mujoco", Path("providers/dynamics-mujoco")),
 )
 """Each built-in provider the stamp pins in its lock with the wheel of its own folder and the two it needs."""
 KERNEL_MANIFESTS = Path("providers/kernel/manifests")

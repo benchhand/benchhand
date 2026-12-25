@@ -31,7 +31,7 @@ from benchhand_contracts.models.project.requirements_schema import RequirementsF
 from benchhand_contracts.models.provider.protocol_schema import DynamicsHoldOutput
 from benchhand_core.checks.expected import CheckRegistry, Record, expected_set
 from benchhand_core.checks.matching import match
-from benchhand_core.checks.motion import DynamicsHold, hold_input, hold_of, hold_results, unsendable
+from benchhand_core.checks.motion import DynamicsHold, hold_input, hold_of, hold_results, moving, unsendable
 from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.kernel.scene import Built, Instance, load_scene
 from benchhand_core.project.assembly import load_assembly
@@ -357,3 +357,40 @@ def test_each_held_joint_of_a_motion_case_is_one_expected_pair_unknown_not_built
     assert [(each.subject, each.status.value, each.reason) for each in matched] == [
         (SUBJECT, "unknown", "check.not_built")
     ]
+
+
+def _joint(parent: str, child: str, kind: str = "revolute") -> ProjectJoint:
+    return ProjectJoint.model_validate(
+        {
+            "type": kind,
+            "parent": parent,
+            "child": child,
+            "axis": [0, 1, 0],
+            "origin": [0, 0, 0],
+            "nominal": 0,
+            "range": [0, 0] if kind == "fixed" else [-90, 90],
+        }
+    )
+
+
+def test_what_moves_with_a_held_joint_follows_fixed_joints_and_never_the_world_or_a_parent() -> None:
+    """The arm rides j-001, and its ring rides it through the fixed j-002 and as a path below arm; the base and a
+    part fixed to it stay, and so does the upper link j-003 swings from without j-003 being held. A table that loops
+    counts as moving, so no mass is hidden by it."""
+    joints = {
+        "j-001": _joint("base", "arm"),
+        "j-002": _joint("arm", "ring", "fixed"),
+        "j-003": _joint("arm", "tip"),
+        "j-004": _joint("base", "foot", "fixed"),
+    }
+    held = case(held=["j-001"], joint={"j-001": {"friction_nm": {"value": 1.0, "source": "test"}}})
+    paths = ["base", "foot", "arm", "arm/screw", "ring", "tip"]
+
+    assert moving(held, joints, paths) == {"arm", "arm/screw", "ring", "tip"}
+    assert moving(
+        case(held=["j-003"], joint={"j-003": {"friction_nm": {"value": 1.0, "source": "test"}}}),
+        joints,
+        paths,
+    ) == {"tip"}
+    looped = {"j-005": _joint("b", "a", "fixed"), "j-006": _joint("a", "b", "fixed")}
+    assert moving(held, looped, ["a"]) == {"a"}
