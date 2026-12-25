@@ -42,6 +42,7 @@ from benchhand_core.checks.matching import passed, result
 
 __all__ = [
     "DOCUMENT_ROLES",
+    "ENV_LOCK_ROLE",
     "OUTPUT_MAX_BYTES",
     "OUTPUT_MISSING",
     "OUTPUT_UNPLANNED",
@@ -67,12 +68,15 @@ DOCUMENT_ROLES = (
 )
 """The roles the core renders itself for a build with an assembly: the viewer's page and the report's files, the
 BOM CSV among them (design-v8.7 §3 Build tree, [C-30])."""
+ENV_LOCK_ROLE = "env/lock.txt"
+"""The role of the environment lock: the locked requirements of each provider environment the build ran in, which the
+core writes in every build (design-v8.7 §2 Required outputs, §9)."""
 _PRODUCT_ROLES = (
     "step/product.step",
     DOCUMENT_ROLES[0],
     "viewer/product.glb",
     *DOCUMENT_ROLES[1:],
-    "env/lock.txt",
+    ENV_LOCK_ROLE,
 )
 
 # The roles the build plans once for every made part of a process, each such part giving one row (design-v8.7 §6

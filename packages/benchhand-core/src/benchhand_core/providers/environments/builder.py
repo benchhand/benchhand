@@ -60,6 +60,7 @@ once, checks it and gives its text.
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import logging
 import os
@@ -82,8 +83,10 @@ from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, ProviderFailure
 from benchhand_core.providers.environments.downloads import DownloadFailed, DownloadOverCap, download_pinned
 from benchhand_core.providers.environments.key import (
+    NO_SOURCE,
     EnvironmentKey,
     FreecadKeyInputs,
+    LaunchedEnvironment,
     PinnedFileRef,
     ResolvedDistribution,
     environment_key,
@@ -196,6 +199,15 @@ class BuiltEnvironment:
     path: Path
     built: bool
     changed_from: EnvironmentKey | None = None
+    distributions: tuple[ResolvedDistribution, ...] = ()
+    """The resolved set the folder was built from: the lock's, after any replacement of its placeholder pins."""
+    target: tuple[str, str] | None = None
+    """The interpreter's exact version and the platform tag the key holds; None for an environment with none."""
+
+    def launched(self) -> LaunchedEnvironment:
+        """What a process launched in this environment ran in, each entry's source blanked (``NO_SOURCE``)."""
+        resolved = tuple(dataclasses.replace(each, source=NO_SOURCE) for each in self.distributions)
+        return LaunchedEnvironment(self.key, resolved, self.target)
 
 
 @dataclass(frozen=True)
@@ -251,8 +263,9 @@ class ResolvedBuild:
     """The files the steps write at the environment's root, with their exact bytes: a folder whose file differs
     isn't reused."""
     target: tuple[str, str] | None = None
-    """The interpreter's exact version and the platform tag the probe reported, which the key holds; None for an
-    environment with no interpreter."""
+    """The interpreter's exact version and the platform tag the probe reported, which the key holds; for a
+    ``freecad`` environment, FreeCAD's version with its Python's ABI tag, such as ``FreeCAD 1.1.4 (cp311)``, and
+    the wheel platform its key holds; None for an environment with no interpreter."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -356,7 +369,14 @@ class EnvironmentBuilder:
                 path, built = self._ensure(resolved, call, envs)
         except ToolStopped as stopped:
             raise _stopped(stopped, call) from None
-        return BuiltEnvironment(resolved.key, path, built, self._note_key(resolved.request, resolved.key))
+        return BuiltEnvironment(
+            resolved.key,
+            path,
+            built,
+            self._note_key(resolved.request, resolved.key),
+            resolved.distributions,
+            resolved.target,
+        )
 
     @staticmethod
     def resolve_files_only(request: BuildRequest) -> ResolvedBuild:
@@ -384,8 +404,8 @@ class EnvironmentBuilder:
     ) -> ResolvedBuild:
         """The key and steps of a ``freecad`` environment of spec 015: spec 010's key over FreeCAD's version and
         platform, the lock's packages and the pinned files, with ``inputs`` added (FR-024, FR-059). ``layout``
-        names the folders the steps make, which a found folder must hold to be reused. It runs no process. Raises
-        ``EnvironmentBuildFailure``."""
+        names the folders the steps make, which a found folder must hold to be reused. Its target is FreeCAD's
+        version with ``inputs``' ABI tag, and ``platform``. It runs no process. Raises ``EnvironmentBuildFailure``."""
         _refuse_aliases(request.files)
         try:
             key = environment_key(freecad_version, platform, packages, request.file_refs(), freecad=inputs)
@@ -393,8 +413,18 @@ class EnvironmentBuilder:
             raise EnvironmentBuildFailure(
                 f"the environment can't be keyed: {error}", state="finished"
             ) from None
+        target = (f"FreeCAD {freecad_version} ({inputs.abi})", platform)
         return ResolvedBuild(
-            request, key, "", "", packages, request.files, files_only=True, steps=steps, layout=layout
+            request,
+            key,
+            "",
+            "",
+            packages,
+            request.files,
+            files_only=True,
+            steps=steps,
+            layout=layout,
+            target=target,
         )
 
     def found(self, resolved: ResolvedBuild) -> BuiltEnvironment | None:
@@ -410,7 +440,12 @@ class EnvironmentBuilder:
         if ready is None:
             return None
         return BuiltEnvironment(
-            resolved.key, ready.path, False, self._note_key(resolved.request, resolved.key)
+            resolved.key,
+            ready.path,
+            False,
+            self._note_key(resolved.request, resolved.key),
+            resolved.distributions,
+            resolved.target,
         )
 
     def _begin(self, progress: ProgressCallback | None, cancel: threading.Event | None) -> tuple[_Call, Path]:

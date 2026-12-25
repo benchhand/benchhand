@@ -422,6 +422,7 @@ def test_the_key_is_spec_010s_canonical_key_with_the_freecad_inputs_added(world:
         },
     }
     assert built.key.digest == canonical_sha256(payload)
+    assert built.launched().target == ("FreeCAD 1.1.4 (cp311)", "manylinux_2_35_x86_64")  # env/lock.txt
 
 
 def test_the_same_inputs_find_the_ready_environment_and_build_nothing(world: World) -> None:

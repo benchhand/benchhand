@@ -39,7 +39,7 @@ from benchhand_core.providers import PinnedDistribution, Preflight
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import HOOK_MISSING, PROVIDER_TIMEOUT, ProviderFailure, host_failure
-from benchhand_core.providers.environments.key import EnvironmentKey
+from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEnvironment
 from benchhand_provider import contract
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
@@ -439,6 +439,50 @@ def test_a_build_without_a_solver_leaves_both_checks_not_built(tmp_path: Path) -
     assert found == {"fea.strength": "check.not_built", "fea.stiffness": "check.not_built"}
 
 
+class LaunchingBeam(BeamKernel):
+    """:class:`BeamKernel` with a launch record, as the host's kernel port keeps one: each kernel provider it was sent
+    a stage for, launched in the environment of its key in ``KEYS``. The solver isn't reached through it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dispatched: list[str] = []
+
+    def launched(self) -> dict[str, tuple[LaunchedEnvironment | None, ...]]:
+        return {
+            name: (LaunchedEnvironment(EnvironmentKey(KEYS[name]), (), LINUX),) for name in self.dispatched
+        }
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        self.dispatched.append(f"kernel-{kernel.value}")
+        return super().build_parts(kernel, out_dir, stage)
+
+
+def test_a_solver_that_solved_with_no_tools_key_is_still_in_the_lock_so_with_no_environment_there_is_none(
+    tmp_path: Path,
+) -> None:
+    """PR #1300 review: the solver's probe gives no tools' key and the accessor has no solver environment, yet mesh
+    and solve ran and their levels are judged. A lock of the kernel alone would leave out a provider whose results
+    the build credits, so no ``env/lock.txt`` is published and the error names the solver."""
+    project, version = beam(tmp_path)
+    solver = FakeSolver(CONVERGING, key=None)
+    call = BuildCall(version, new_ulid())
+
+    done = build_version(project.open(), LaunchingBeam(), call, Accessor(dict(KEYS)), solver)
+
+    assert isinstance(done, BuildDone), done
+    assert solver.solves() == 3
+    assert {each.check: each.status.value for each in done.checks if each.subject == SUBJECT} == {
+        "fea.strength": "pass",
+        "fea.stiffness": "pass",
+    }
+    assert not (done.job.folder / "env" / "lock.txt").exists()
+    present = next(each for each in done.checks if each.check == "outputs_present")
+    assert "env/lock.txt" in (present.report or {})["missing"]
+    (unlocked,) = [each for each in done.findings if each.code == "build.environment_unlocked"]
+    assert "solver-calculix: " in unlocked.message
+    assert "kernel-cadquery" not in unlocked.message
+
+
 class SolverAccessor(Accessor):
     """The reuse suite's accessor, which also keys ``solver-calculix`` over its own wheel."""
 
@@ -721,6 +765,54 @@ def test_tools_that_change_while_the_build_solves_give_no_live_credit_and_store_
     again = FakeSolver(CONVERGING, key="tools-1")
     later, _ = _cached_build(project, _spec_only(project), again)
     assert (_states(later), again.solves()) == (["built"], 3)
+
+
+@dataclass
+class SolverElsewhere(Kernel):
+    """The reuse suite's kernel with a launch record, as the host's kernel port keeps one: each kernel provider it
+    was sent a stage for, in the environment of its key in ``KEYS``, and the solver in ``6…6``, never the ``5…5``
+    :class:`SolverAccessor`'s preflight keys it in."""
+
+    dispatched: list[str] = field(default_factory=list)
+
+    def launched(self) -> dict[str, tuple[LaunchedEnvironment | None, ...]]:
+        kernels = {
+            name: (LaunchedEnvironment(EnvironmentKey(KEYS[name]), (), LINUX),) for name in self.dispatched
+        }
+        return {**kernels, "solver-calculix": (LaunchedEnvironment(EnvironmentKey("6" * 64), (), LINUX),)}
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        self.dispatched.append(f"kernel-{kernel.value}")
+        return super().build_parts(kernel, out_dir, stage)
+
+
+@pytest.mark.parametrize(
+    ("mechanical", "solving"),
+    [
+        (None, lambda: FakeSolver(CONVERGING, key="tools-1", later_key="tools-2")),
+        (None, lambda: FakeSolver(["fea.timeout: ccx passed its bound"], key="tools-1")),
+        ("strength_mpa = 40\n", lambda: FakeSolver(CONVERGING, key="tools-1")),
+    ],
+    ids=["tools-changed-after-the-solves", "solve-failed", "no-report"],
+)
+def test_a_part_whose_solver_launched_in_another_environment_is_bound_to_no_key_whatever_its_solves_gave(
+    tmp_path: Path, mechanical: str | None, solving: Callable[[], FakeSolver]
+) -> None:
+    """PR #1358 review: the receipt bound a part with load cases to its key before its solves were judged, and the
+    solver's launch was checked only on the branch that stores it. A part solved in another environment than the
+    preflight's, whose post-solve probe changed, whose solve failed or which has no report, named the preflight's
+    solver key in the receipt. Now it names none, the build says why, and the next build solves it again."""
+    project, version = beam(tmp_path) if mechanical is None else beam(tmp_path, mechanical)
+    first, _ = _cached_build(project, version, solving(), SolverElsewhere())
+
+    (row,) = json.loads((first.job.folder / "receipt.json").read_bytes())["parts"]
+    assert (row["source"], "key" in row, "key_document" in row) == ("built", False, False)
+    (elsewhere,) = [each for each in first.findings if each.code == "cache.store_failed"]
+    assert (elsewhere.subject, "solver-calculix" in elsewhere.message) == ("BEAM-0001", True)
+
+    again = FakeSolver(CONVERGING, key="tools-1")
+    later, _ = _cached_build(project, _spec_only(project), again)
+    assert (_states(later), again.solves()) == (["built"], 0 if mechanical else 3)
 
 
 def test_the_largest_load_case_the_record_allows_gives_a_mesh_request_the_protocol_accepts(

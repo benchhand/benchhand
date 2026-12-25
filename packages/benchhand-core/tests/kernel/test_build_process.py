@@ -151,7 +151,7 @@ class ProcessFake(Kernel):
     oriented: bool = False
     launch: str | None = BUILD123D
 
-    def launched(self, name: str) -> str | None:
+    def launch_key(self, name: str) -> str | None:
         return self.launch if name == PRINTER else KEYS.get(name)
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
@@ -583,16 +583,22 @@ def _fit(done: BuildDone) -> set[tuple[str, str | None]]:
 def test_a_snapshot_replaced_as_the_parts_reply_returns_never_turns_the_saved_fit_into_a_pass(
     tmp_path: Path,
 ) -> None:
-    """The version saved a printer too small for the parts. A larger one written over the staged snapshot as the
-    parts reply returns is read by no plugin: the machine was read before any part ran, so the fit fails, as an
-    unchanged build's does."""
+    """The version saved a printer too small for the parts. A larger one written over the staged snapshot once the
+    parts were built and their staged source checked again, as the first print export is sent, is read by no
+    plugin: the machine was read before any part ran, so the fit fails, as an unchanged build's does. One written
+    as the parts reply returns fails each FDM part with ``build.source_changed``, keyed or not (PR #1358 review)."""
     project, version = _project(tmp_path, SMALL_PRINTER)
 
     control = _built(project, version, ProcessFake())
-    replaced = _built(project, version, ProcessFake(at_parts=_larger))
+    replaced = _built(project, version, ProcessFake(at_export=_larger))
+    racy = _built(project, version, ProcessFake(at_parts=_larger))
 
     assert _fit(control) == {("fail", None)}
     assert _fit(replaced) == {("fail", None)}
+    rows = {row["pn"]: row for row in racy.rows}
+    assert {pn: rows[pn].get("error", {}).get("code") for pn in MADE} == dict.fromkeys(
+        MADE, "build.source_changed"
+    )
 
 
 @pytest.mark.parametrize(
@@ -724,7 +730,7 @@ def _replace(role: str) -> Callable[[Path], None]:
 
 def _missing_roles(done: BuildDone) -> list[str]:
     checks = _json(done.job.folder / "checks.json")["checks"]
-    return next(each for each in checks if each["check"] == "outputs_present")["report"]["missing"]
+    return next(each for each in checks if each["check"] == "outputs_present")["report"].get("missing", [])
 
 
 @pytest.mark.parametrize(
@@ -1034,13 +1040,15 @@ def test_the_print_exporter_s_environment_decides_whether_a_second_build_reuses_
 
 @dataclass
 class _PlaceholderPrinter(Accessor):
-    """:class:`Accessor` whose answer for the print exporter pins ``benchhand-kernel`` at the unpublished placeholder
-    version, which the host replaces with a workspace's or a release's wheel before it builds the environment it
-    launches the provider in."""
+    """:class:`Accessor` whose answer for ``placeholder``, the print exporter unless named, pins ``benchhand-kernel``
+    at the unpublished placeholder version, which the host replaces with a workspace's or a release's wheel before
+    it builds the environment it launches the provider in."""
+
+    placeholder: str = PRINTER
 
     def preflight(self, name: str) -> Preflight:
         found = super().preflight(name)
-        if name != PRINTER:
+        if name != self.placeholder:
             return found
         placeholder = PinnedDistribution("benchhand-kernel", PLACEHOLDER_VERSION, ("1" * 64,))
         return dataclasses.replace(found, distributions=(placeholder,))
@@ -1139,18 +1147,28 @@ def test_print_files_exported_in_another_environment_than_the_preflight_s_are_ne
     assert _credit(project, third) is None
 
 
-def test_a_model_edited_while_a_part_with_no_exporter_key_builds_is_never_credited(tmp_path: Path) -> None:
-    """PR-justified: design-v8.7 §9 Part cache, PR #1308 review round 4 (P0): a part with no print-exporter key
-    still has its staged source checked again after its build; without it an edit made while the kernel built is
-    credited to the saved version, so a PR must catch it before merge.
+@pytest.mark.parametrize(
+    "keys",
+    [
+        pytest.param(lambda: Accessor(keys={PROVIDER: KEYS[PROVIDER]}), id="no exporter key"),
+        pytest.param(lambda: _PlaceholderPrinter(placeholder=PROVIDER), id="a placeholder pin on cadquery"),
+    ],
+)
+def test_a_model_edited_while_a_part_with_no_exporter_key_builds_is_never_credited(
+    tmp_path: Path, keys: Callable[[], Accessor]
+) -> None:
+    """PR-justified: design-v8.7 §9 Part cache, PR #1308 review round 4 (P0), PR #1358 review (P0): a part with no
+    print-exporter key, or whose kernel's answer pins a placeholder and so has no key, still has its staged source
+    checked again after its build; without it an edit made while the kernel built is credited to the saved
+    version, so a PR must catch it before merge.
 
-    With CadQuery keyed and build123d not, LMP-0004's staged model.py is edited just before the kernel reads it:
-    LMP-0004 fails with ``build.source_changed``, the build has no receipt, and it is never credited."""
+    With CadQuery keyed and build123d not, or build123d keyed and CadQuery's answer a placeholder, LMP-0004's
+    staged model.py is edited just before the kernel reads it: LMP-0004 fails with ``build.source_changed``, the
+    build has no receipt, and it is never credited."""
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp")).version
-    keys = Accessor(keys={PROVIDER: KEYS[PROVIDER]})
 
-    racy = _run(project, version, ProcessFake(before=_edit_model), keys=keys)
+    racy = _run(project, version, ProcessFake(before=_edit_model), keys=keys())
 
     assert isinstance(racy, BuildDone), racy
     assert [each.subject for each in racy.findings if each.code == "cache.source_changed"] == ["LMP-0004"]
@@ -1163,15 +1181,29 @@ def test_a_model_edited_while_a_part_with_no_exporter_key_builds_is_never_credit
     assert _credit(project, racy) is not None
 
 
+@pytest.mark.parametrize(
+    "keys",
+    [
+        pytest.param(
+            lambda: Accessor(keys={PROVIDER: KEYS[PROVIDER]}, resolved=_resolved("2.8.0")),
+            id="no exporter key",
+        ),
+        pytest.param(
+            lambda: _PlaceholderPrinter(resolved=_resolved("2.8.0"), placeholder=PROVIDER),
+            id="a placeholder pin on cadquery",
+        ),
+    ],
+)
 def test_a_header_the_kernel_s_environment_doesnt_satisfy_refuses_a_part_with_no_exporter_key(
-    tmp_path: Path,
+    tmp_path: Path, keys: Callable[[], Accessor]
 ) -> None:
-    """PR-justified: design-v8.7 §9 Part cache (FR-072), PR #1308 review round 4 (P0): a header the environment
-    doesn't satisfy is built under pins it never asked for, so a PR must catch a path that skips the check.
+    """PR-justified: design-v8.7 §9 Part cache (FR-072), PR #1308 review round 4 (P0), PR #1358 review (P0): a
+    header the environment doesn't satisfy is built under pins it never asked for, so a PR must catch a path that
+    skips the check.
 
-    A part with no print-exporter key is still refused by its inline header when
-    the known CadQuery environment doesn't satisfy it: LMP-0004 fails with ``kernel.header_incompatible`` and
-    is never sent to its kernel."""
+    A part with no print-exporter key, or whose kernel's answer pins a placeholder, is still refused by its inline
+    header when the known CadQuery environment doesn't satisfy it: LMP-0004 fails with
+    ``kernel.header_incompatible`` and is never sent to its kernel."""
     project = world(tmp_path, lamp=True)
     model = project.folder / "parts/LMP-0004/model.py"
     header = '# /// script\n# requires-python = ">=3.12,<3.13"\n# dependencies = ["cadquery==2.4.0"]\n# ///\n'
@@ -1179,9 +1211,7 @@ def test_a_header_the_kernel_s_environment_doesnt_satisfy_refuses_a_part_with_no
     version = saved(project.save("the lamp")).version
     kernel = ProcessFake()
 
-    done = _run(
-        project, version, kernel, keys=Accessor(keys={PROVIDER: KEYS[PROVIDER]}, resolved=_resolved("2.8.0"))
-    )
+    done = _run(project, version, kernel, keys=keys())
 
     assert isinstance(done, BuildDone), done
     assert "LMP-0004" not in [pn for *_, pns in kernel.asked for pn in pns]
@@ -1190,6 +1220,48 @@ def test_a_header_the_kernel_s_environment_doesnt_satisfy_refuses_a_part_with_no
         "failed",
         "kernel.header_incompatible",
     )
+
+
+def test_a_header_saved_just_before_the_staged_source_s_snapshot_is_refused_not_built_under_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-justified: design-v8.7 §9 Part cache (FR-072), PR #1358 review round 3 (P0): a header read before the
+    staged source's snapshot approves a model the kernel never builds, and the post-build check, against that
+    snapshot, passes the replacement, so a PR must catch a header check run before the snapshot.
+
+    LMP-0004 alone is built, with CadQuery 2.8.0 keyed and no print-exporter key. A header requiring
+    ``cadquery==2.4.0`` is saved to its staged model.py just before the snapshot: LMP-0004 fails with
+    ``kernel.header_incompatible``, is never sent to its kernel, and the build has no receipt and no credit."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    staged = build_job._staged_document
+    header = '# /// script\n# requires-python = ">=3.12,<3.13"\n# dependencies = ["cadquery==2.4.0"]\n# ///\n'
+    saves = []
+
+    def saved_first(request: KernelPartRequest, built: Any) -> Any:
+        if request.pn == "LMP-0004" and not saves:
+            model = Path(request.model)
+            model.chmod(0o644)
+            model.write_text(header + model.read_text())
+            saves.append(request.pn)
+        return staged(request, built)
+
+    monkeypatch.setattr(build_job, "_staged_document", saved_first)
+    kernel = ProcessFake()
+    keys = Accessor(keys={PROVIDER: KEYS[PROVIDER]}, resolved=_resolved("2.8.0"))
+
+    done = _run(project, version, kernel, ["LMP-0004"], keys)
+
+    assert isinstance(done, BuildDone), done
+    assert saves == ["LMP-0004"]
+    assert [pns for *_, pns in kernel.asked if "LMP-0004" in pns] == []
+    rows = {row["pn"]: row for row in done.rows}
+    assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
+        "failed",
+        "kernel.header_incompatible",
+    )
+    assert not (done.job.folder / "receipt.json").exists()
+    assert _credit(project, done) is not None
 
 
 def _no_exporter(document: dict[str, Any]) -> None:
