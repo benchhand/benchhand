@@ -796,19 +796,24 @@ def schema_examples(schema: Mapping[str, Any]) -> st.SearchStrategy[Any] | None:
 
 
 def argument_strategies(
-    schema: Mapping[str, Any], fallback: Callable[[Mapping[str, Any]], st.SearchStrategy[Any] | None]
+    schema: Mapping[str, Any],
+    fallback: Callable[[Mapping[str, Any]], st.SearchStrategy[Any] | None],
+    explicit: st.SearchStrategy[Any] | None = None,
 ) -> ArgumentStrategies:
     """The valid strategy ``hypothesis-jsonschema`` builds from ``schema``, else ``fallback``'s, built from the
     same schema, with the gap named; and the invalid strategy over it, which keeps what the schema refuses or
-    can't classify."""
+    can't classify. An ``explicit`` strategy, built by construction for a schema whose conditional unions make
+    ``from_schema`` filter nearly every draw out, replaces both: it is no gap, the schema resolves."""
     gap = None
     refuses = schema_refuses(schema)
-    try:
-        valid: st.SearchStrategy[Any] | None = from_schema(dict(schema))
-        _resolved(valid)
-    except Exception as error:  # noqa: BLE001 - any failure to build or draw is the tool's harness gap
-        gap = f"{type(error).__name__}: {error}"
-        valid = fallback(schema)
+    valid: st.SearchStrategy[Any] | None = explicit
+    if explicit is None:
+        try:
+            valid = from_schema(dict(schema))
+            _resolved(valid)
+        except Exception as error:  # noqa: BLE001 - any failure to build or draw is the tool's harness gap
+            gap = f"{type(error).__name__}: {error}"
+            valid = fallback(schema)
     if valid is None:
         return ArgumentStrategies(None, None, gap, refuses)
     invalid = valid.flatmap(lambda value: st.sampled_from(invalid_variants(schema, value))).filter(
