@@ -18,7 +18,7 @@ it never creates the dynamics provider's environment. For a version with cases:
    that mass, its inertia scaled with it, and counts as known (M6.9c); it still needs a density, since the inertia
    scaled is the kernel's at that density, and its part.toml is read from the version's bytes only. A declared mass
    that is no single mass above 0 sends no case either, and each judged result names every declared mass the run
-   sent, with its source;
+   sent, by part number, which the build's ``checks.json`` lists once with its source;
 3. each case's ``dynamics/hold`` request, with the scene's ``bodies`` (each part occurrence's placement at nominal,
    mass, centre and inertia), is checked against its contract and sent in its own ``motion/<n>/`` folder, in the
    record's order. :func:`~benchhand_core.checks.motion.hold_results` judges the reply. A case where a body that
@@ -156,7 +156,7 @@ def _held(
 ) -> list[CheckResult]:
     """Send ``case`` with the scene's bodies in ``motion/<n>/`` and judge its reply, and, when a part that moves with
     it has an estimated mass and the case fails, once more at the low end of those masses in ``motion/<n>-low/``.
-    Each judged result names the declared mass of each part the run sent at one, with its source."""
+    Each judged result names the declared mass of each part the run sent at one, by part number."""
     bodies, index = sent
     paths = motion.moving(case, scene.joints, [each.path for each in scene.instances])
     flat = _flat(bodies, paths)

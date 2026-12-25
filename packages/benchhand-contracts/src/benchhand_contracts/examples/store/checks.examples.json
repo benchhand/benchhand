@@ -130,6 +130,72 @@
           }
         }
       ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/store/checks.schema.json#/$defs/BuildDeclaredMass",
+      "valid": [
+        {
+          "part": "LMP-0004",
+          "declared": {
+            "value": {
+              "value": 42.5,
+              "units": "g"
+            },
+            "source": "slicer export, PLA draft profile 17"
+          },
+          "mass_g": 42.5
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/part",
+          "instance": {
+            "declared": {
+              "value": {
+                "value": 42.5,
+                "units": "g"
+              },
+              "source": "slicer export, PLA draft profile 17"
+            },
+            "mass_g": 42.5
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "part": "LMP-0004",
+            "declared": {
+              "value": {
+                "value": 42.5,
+                "units": "g"
+              },
+              "source": "slicer export, PLA draft profile 17"
+            },
+            "mass_g": 42.5,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/part",
+          "instance": {
+            "part": 12345,
+            "declared": {
+              "value": {
+                "value": 42.5,
+                "units": "g"
+              },
+              "source": "slicer export, PLA draft profile 17"
+            },
+            "mass_g": 42.5
+          }
+        }
+      ]
     }
   ]
 }

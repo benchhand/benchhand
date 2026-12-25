@@ -91,6 +91,7 @@ __all__ = [
     "hold_input",
     "hold_of",
     "declared_results",
+    "declared_rows",
     "estimated_results",
     "grams",
     "hold_results",
@@ -395,32 +396,47 @@ def declared_results(
 ) -> list[CheckResult]:
     """``results``, each of a case the run judged, a ``pass``, a ``fail`` or one with a drift ``measured``, naming the
     evidence that is not the kernel's: each part of ``declared`` whose part.toml declares the mass it was sent at, by
-    part number, with that mass and its source, in the message and in ``report``'s ``declared_mass`` (PR #1324 review
-    r1, P0). A slicer's figure and a scale's both earn a verdict, so the verdict says which it rests on. Any other
-    result, and every result when ``declared`` is empty, stays as it is."""
+    part number with that mass in the message, and by part number in ``report``'s ``declared_mass`` (PR #1324 review
+    r1, P0). The build's ``checks.json`` lists each of those parts once, with its mass and its source
+    (:func:`declared_rows`), so a scene with many cases repeats no source in every result (bead bhn-vxfcy). A
+    slicer's figure and a scale's both earn a verdict, so the verdict says which it rests on. Any other result, and
+    every result when ``declared`` is empty, stays as it is."""
     if not declared:
         return list(results)
-    rows = [
-        {
-            "part": pn,
-            "mass": mass.value.model_dump(mode="json", exclude_none=True),
-            "mass_g": grams(mass.value),
-            "source": mass.source,
-        }
-        for pn, mass in sorted(declared.items())
-    ]
-    named = "; ".join(
-        f"{pn} at its declared {_shown(mass.value)} ({mass.source})" for pn, mass in sorted(declared.items())
-    )
+    parts = sorted(declared)
+    named = "; ".join(f"{pn} at its declared {_shown(declared[pn].value)}" for pn in parts)
     found: list[CheckResult] = []
     for result in results:
         if result.measured is None and result.status not in (CheckResultStatus.pass_, CheckResultStatus.fail):
             found.append(result)
             continue
         message = f"{result.message}; the run sent {named}"
-        report = {**(result.report or {}), "declared_mass": rows}
+        report = {**(result.report or {}), "declared_mass": parts}
         found.append(result.model_copy(update={"message": message[:_MESSAGE_CAP], "report": report}))
     return found
+
+
+def declared_rows(
+    results: Sequence[CheckResult], declared: Mapping[str, PartDeclaredMass]
+) -> list[dict[str, Any]]:
+    """The ``store/checks`` ``declared_mass`` rows of ``results``: each part a ``motion.hold`` result names in its
+    report's ``declared_mass``, once, in part-number order, with its mass and its source as ``declared`` holds them
+    and the grams it was sent at. ``KeyError`` for a part ``declared`` doesn't hold, since a verdict must never name
+    evidence ``checks.json`` can't show."""
+    named = {
+        pn
+        for result in results
+        if result.check == CHECK and result.report is not None
+        for pn in result.report.get("declared_mass") or ()
+    }
+    return [
+        {
+            "part": pn,
+            "declared": declared[pn].model_dump(mode="json", exclude_none=True),
+            "mass_g": grams(declared[pn].value),
+        }
+        for pn in sorted(named)
+    ]
 
 
 def _failed(result: CheckResult | None) -> bool:

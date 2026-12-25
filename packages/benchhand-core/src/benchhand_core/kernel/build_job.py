@@ -409,6 +409,9 @@ class _Rows:
     motion: list[CheckResult] | None = None
     """The ``motion.hold`` results of the motion cases, once the build ran them; None when it ran none. They reach
     ``checks.json`` only through the final measurement (:func:`_credited_motion`), and the report never."""
+    declared: dict[str, PartDeclaredMass] = field(default_factory=dict)
+    """The declared mass of each part of the scene the motion cases ran over that declares one, by part number:
+    ``checks.json`` lists each one a ``motion.hold`` result names, once (:func:`~benchhand_core.checks.motion.declared_rows`)."""
     pending: dict[str, tuple[PartKeyDocument, Mapping[str, VerifiedArtifact]]] = field(default_factory=dict)
     """Each part its kernel built with a key whose entry waits for a later stage: its process plugin's files, stored
     once the plugin ran, or its solves, once they have run."""
@@ -1409,9 +1412,14 @@ def _moved(
     ran = expected.built(motion.CHECK)
     if not cases or not any(pair.check == motion.CHECK for pair in ran.to_dispatch):
         return expected, swept
+    scene = _motion_scene(built, call, record)
+    if isinstance(scene, MotionScene):
+        built.declared = {
+            each.pn: scene.declared[each.pn] for each in scene.instances if each.pn in scene.declared
+        }
     built.motion = motion_results(
         cases,
-        _motion_scene(built, call, record),
+        scene,
         port,
         lambda relative: make_new_job_folder(built.job, relative),
     )
@@ -1742,7 +1750,7 @@ def _finish(
             *_credited_motion(built),
         ],
     )
-    data = _checks_bytes(job, matched.results)
+    data = _checks_bytes(job, matched.results, built.declared)
     written = publish_in_job(job, CHECKS_FILE, data)
     if isinstance(written, Finding):
         return written
@@ -1765,10 +1773,20 @@ def _finish(
     return BuildDone(job, call.job_id, rows, results, tuple(findings), errors, failed, built.assembly)
 
 
-def _checks_bytes(job: Job, results: Sequence[CheckResult]) -> bytes:
-    checks = BuildChecks.model_validate(
-        {"format": CHECKS_FORMAT, "version_commit": str(job.version_commit), "checks": list(results)}
-    )
+def _checks_bytes(
+    job: Job, results: Sequence[CheckResult], declared: Mapping[str, PartDeclaredMass]
+) -> bytes:
+    """The ``checks.json`` bytes of ``results``, with each declared mass a ``motion.hold`` result names listed once
+    (bead bhn-vxfcy)."""
+    document: dict[str, Any] = {
+        "format": CHECKS_FORMAT,
+        "version_commit": str(job.version_commit),
+        "checks": list(results),
+    }
+    rows = motion.declared_rows(results, declared)
+    if rows:
+        document["declared_mass"] = rows
+    checks = BuildChecks.model_validate(document)
     return canonical_json(checks.model_dump(mode="json", by_alias=True, exclude_none=True))
 
 
@@ -1797,7 +1815,7 @@ def _late_withdrawn(
         "over is credited"
     )
     found = tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
-    written = replace_in_job(job, CHECKS_FILE, _checks_bytes(job, found))
+    written = replace_in_job(job, CHECKS_FILE, _checks_bytes(job, found, built.declared))
     return written if isinstance(written, Finding) else found
 
 

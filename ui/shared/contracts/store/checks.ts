@@ -2,6 +2,61 @@
 // Source: contracts/store/checks.tsp
 
 /**
+ * The mass: a single value, not an interval, above 0. One that isn't sends no motion case
+ */
+export type Quantity = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+
+/**
  * Provisional: the check results of one build, one per expected pair, matched. The object is closed (design-v8.7 §§2, 3)
  */
 export interface BuildChecks {
@@ -16,6 +71,12 @@ export interface BuildChecks {
    * @maxItems 100000
    */
   checks: CheckResult[];
+  /**
+   * Each part the motion cases ran at the mass its part.toml declares, once per build, in part-number order. A judged motion.hold result names the parts it rests on by part number in its report's declared_mass, each listed here (design-v8.8 M6.9c)
+   *
+   * @maxItems 100000
+   */
+  declared_mass?: BuildDeclaredMass[];
 }
 /**
  * Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results)
@@ -122,4 +183,28 @@ export interface CheckResultMeasured {
     | "W_m_K"
     | "um_m_K"
     | "per_K";
+}
+/**
+ * One part the motion cases ran at its declared mass. The object is closed
+ */
+export interface BuildDeclaredMass {
+  /**
+   * A part number, such as LMP-0001
+   */
+  part: string;
+  declared: PartDeclaredMass;
+  /**
+   * The mass in grams the motion cases sent the part at
+   */
+  mass_g: number;
+}
+/**
+ * The mass and its source, as the version's part.toml declares them
+ */
+export interface PartDeclaredMass {
+  value: Quantity;
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  source: string;
 }

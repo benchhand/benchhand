@@ -1,18 +1,38 @@
 ...@../../classes
 direction: right
 
-"store_checks": {
-  class: document
-  label: "checks  «document»"
-  shape: sql_table
-  "format": "const benchhand.checks/1" { constraint: "req" }
-  "version_commit": "CommitId" { constraint: "req" }
-  "checks": "check-result[0..100000]" { constraint: "req" }
+"aggregate__store_checks": {
+  class: aggregate
+  label: "checks"
+  "store_checks": {
+    class: document
+    label: "checks  «document»"
+    shape: sql_table
+    "format": "const benchhand.checks/1" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
+    "checks": "check-result[0..100000]" { constraint: "req" }
+    "declared_mass": "BuildDeclaredMass[0..100000]"
+  }
+  "store_checks__BuildDeclaredMass": {
+    class: owned
+    label: "BuildDeclaredMass  «type»"
+    shape: sql_table
+    "part": "ProjectPartNumber" { constraint: "req" }
+    "declared": "PartDeclaredMass" { constraint: "req" }
+    "mass_g": "number" { constraint: "req" }
+  }
 }
 "stub__process_check_result": {
   class: stub
   label: "check-result\n(process/check-result)"
   link: "../../process/check-result/check-result.svg"
 }
+"stub__project_part__PartDeclaredMass": {
+  class: stub
+  label: "PartDeclaredMass\n(project/part)"
+  link: "../../project/part/part.svg"
+}
 
-"store_checks"."checks" -> "stub__process_check_result": "checks [0..100000]" { class: association }
+"aggregate__store_checks"."store_checks"."checks" -> "stub__process_check_result": "checks [0..100000]" { class: association }
+"aggregate__store_checks"."store_checks__BuildDeclaredMass"."declared" -> "stub__project_part__PartDeclaredMass": "declared [1]" { class: association }
+"aggregate__store_checks"."store_checks"."declared_mass" -> "aggregate__store_checks"."store_checks__BuildDeclaredMass": "declared_mass [0..100000]" { class: composition }

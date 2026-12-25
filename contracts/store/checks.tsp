@@ -8,6 +8,8 @@
 
 import "@typespec/json-schema";
 import "../process/check-result.tsp";
+import "../project/part.tsp";
+import "../project/shared.tsp";
 import "./manifest.tsp";
 
 using TypeSpec.JsonSchema;
@@ -17,6 +19,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.2.0",
+      note: """
+        `store/checks.schema.json` 0.2.0 adds the optional `declared_mass` to `BuildChecks`, each a closed `BuildDeclaredMass` (design-v8.8 M6.9c; bead `bhn-vxfcy`): the `part`, its `declared` mass as its `part.toml` declares it, `project/part`'s `PartDeclaredMass` with its `source`, and `mass_g`, the grams above 0 the motion cases sent it at. A build lists each part once, however many motion cases it ran, and each judged `motion.hold` result names the parts it rests on by part number in its report's `declared_mass`, in place of a copy of every row in every result, which could push a large scene's `checks.json` past the 64 MiB its evidence reader reads. The change is minor, because the field is optional. Migration note: none, because a `0.1.0` file holds no `declared_mass`.
+        """,
+    },
     #{
       version: "0.1.0",
       note: """
@@ -30,7 +38,7 @@ namespace Store.Checks;
 /** Provisional: the check results of one build, one per expected pair, matched. The object is closed (design-v8.7 §§2, 3) */
 @summary("BuildChecks")
 @id("https://benchhand.dev/contracts/store/checks.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model BuildChecks {
   format: "benchhand.checks/1";
@@ -41,7 +49,32 @@ model BuildChecks {
   /** One result per expected pair, in the expected set's order, at most 100,000 */
   @maxItems(100000)
   checks: Process.CheckResult.CheckResult[];
+
+  /** Each part the motion cases ran at the mass its part.toml declares, once per build, in part-number order. A judged motion.hold result names the parts it rests on by part number in its report's declared_mass, each listed here (design-v8.8 M6.9c) */
+  @maxItems(100000)
+  declared_mass?: BuildDeclaredMass[];
 }
+
+/** One part the motion cases ran at its declared mass. The object is closed */
+model BuildDeclaredMass {
+  part: Project.Shared.ProjectPartNumber;
+
+  /** The mass and its source, as the version's part.toml declares them */
+  declared: Project.Part.PartDeclaredMass;
+
+  /** The mass in grams the motion cases sent the part at */
+  @minValueExclusive(0)
+  mass_g: float64;
+}
+
+@@example(
+  BuildDeclaredMass,
+  #{
+    part: "LMP-0004",
+    declared: #{ value: #{ value: 42.5, units: "g" }, source: "slicer export, PLA draft profile 17" },
+    mass_g: 42.5,
+  }
+);
 
 @@example(
   BuildChecks,
