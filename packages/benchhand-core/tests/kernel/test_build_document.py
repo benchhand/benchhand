@@ -524,6 +524,35 @@ def test_a_build_of_some_parts_sends_no_document(lamp: tuple[World, str, pygit2.
     assert ROLE not in missing(done)
 
 
+def test_a_part_titled_so_that_its_app_part_has_its_solids_label_is_a_label_collision_and_sends_no_request(
+    tmp_path: Path,
+) -> None:
+    """C-46: ``LMP-0004`` titled ``solid`` makes its App::Part's Label ``LMP-0004 solid``, its one solid's too. The
+    build sends no request, says so with ``fcstd.label_collision`` naming both objects, and keeps its receipt."""
+    project = world(tmp_path, subfolder="lamp-fdm", lamp=True)
+    part = project.folder / "parts" / "LMP-0004" / "part.toml"
+    part.write_text(part.read_text().replace('title = "Lamp head housing"', 'title = "solid"'))
+    version = saved(project.save("a part titled solid")).version
+    freecad = FakeFreeCAD()
+
+    done = built(project, version, freecad)
+
+    assert freecad.asked == []
+    assert codes(done) == ["fcstd.label_collision", "output.missing"]
+    (collision,) = [finding for finding in done.findings if finding.code == "fcstd.label_collision"]
+    assert (collision.severity.value, collision.message) == (
+        "warning",
+        "the build has no FreeCAD document: the App::Part in 'Make' and the Part::Feature in 'LMP-0004 solid' "
+        "both have the Label 'LMP-0004 solid', which FreeCAD would give one of them with a suffix",
+    )
+    assert not done.failed
+    assert not (done.job.folder / "document").exists()
+    assert not (done.job.folder / ROLE).exists()
+    assert ROLE in missing(done)
+    assert ROLE not in receipt_roles(done)
+    assert {row["state"] for row in done.rows} == {"built"}
+
+
 def test_a_part_whose_record_measures_no_solid_gives_no_document_request(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:

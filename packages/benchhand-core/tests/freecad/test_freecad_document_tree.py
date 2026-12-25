@@ -87,9 +87,12 @@ def rows() -> list[tuple[str, str, str | None]]:
 def test_the_tree_holds_the_assembly_the_parts_the_subassemblies_a_link_per_occurrence_and_the_joints() -> (
     None
 ):
-    """With no joint, every occurrence has a grounded joint (M4.19)."""
+    """With no joint, every occurrence has a grounded joint (M4.19), and ``Construction`` holds nothing (M4.20)."""
     assert rows() == [
         ("Assembly", "Assembly::AssemblyObject", None),
+        ("Buy", "App::DocumentObjectGroup", None),
+        ("Construction", "App::DocumentObjectGroup", None),
+        ("Existing", "App::DocumentObjectGroup", None),
         ("Grounded arm", "App::FeaturePython", "Joints"),
         ("Grounded base", "App::FeaturePython", "Joints"),
         ("Grounded cap", "App::FeaturePython", "Joints"),
@@ -97,10 +100,11 @@ def test_the_tree_holds_the_assembly_the_parts_the_subassemblies_a_link_per_occu
         ("Grounded head", "App::FeaturePython", "Joints"),
         ("Grounded rail", "App::FeaturePython", "Joints"),
         ("Joints", "Assembly::JointGroup", "Assembly"),
-        ("LMP-0001 Base plate and pivot boss", "App::Part", None),
+        ("LMP-0001 Base plate and pivot boss", "App::Part", "Make"),
         ("LMP-0001 solid", "Part::Feature", "LMP-0001 Base plate and pivot boss"),
-        ("LMP-0004 Lamp head", "App::Part", None),
+        ("LMP-0004 Lamp head", "App::Part", "Buy"),
         ("LMP-0004 solid", "Part::Feature", "LMP-0004 Lamp head"),
+        ("Make", "App::DocumentObjectGroup", None),
         ("arm", "App::Link", "Assembly"),
         ("arm_sub Arm", "Assembly::AssemblyObject", None),
         ("base", "App::Link", "Assembly"),

@@ -12,12 +12,13 @@ provider's readback job reports ``CadAppDocumentExportOutput``, and this module 
   creator ``benchhand`` and the comment ``DRAFT, NOT APPROVED`` (a disclaimer, not a claim of approval);
 - one ``Assembly`` at the root, and one ``Assembly::AssemblyObject`` labelled ``<id> <title>`` for each subassembly. A
   subassembly follows M3.3a's placement rule (``benchhand_core.kernel.scene``): one that an occurrence places is a
-  *definition*, hidden at the root as a part's ``App::Part`` is, and appears in the scene once for each such
+  *definition*, hidden at the root, as a part's ``App::Part`` is hidden in its group, and appears in the scene once for each such
   occurrence, through its link, and nowhere else; one that no occurrence places appears once, in its ``parent``'s
   Assembly, or in the ``Assembly`` when it has none, at the pose of the Assembly it sits in. Its ``parent`` says
   nothing once an occurrence places it, so ``a`` defined under ``b``, placed at the top, with ``b`` placed in ``a``,
   is the chain ``root → a → b`` and not a cycle;
-- one hidden ``App::Part`` labelled ``<PN> <title>`` for each part, at the root, with one ``Part::Feature`` for each
+- one hidden ``App::Part`` labelled ``<PN> <title>`` for each part, in the sourcing group its ``supply`` names
+  (``Make``, ``Buy`` or ``Existing``, :mod:`~benchhand_core.freecad.document_groups`), with one ``Part::Feature`` for each
   solid of the part's STEP, which holds a ``Solid`` and the part's material when the record gives it one. The count
   of solids is the caller's, taken from the part's measured ``PartBuildMetrics.solids`` and never from the document:
   one solid is ``<PN> solid``, and several are ``<PN> solid 1`` to ``<PN> solid <n>``. Each solid's ``Placement`` in
@@ -40,7 +41,10 @@ each link at its local pose. The two agree on the effective instances, which the
 own composition of each link's placement, against the kernel's instance paths and world placements. The objects are
 sorted by Label, as the readback sorts them. The ``Joints`` group in the ``Assembly``, with a joint for each joint
 of the scene and a grounded joint for each occurrence that no joint moves, is :mod:`~benchhand_core.freecad.document_joints`'s
-(M4.19). The groups and the construction frames of M4.20 are not in the tree yet. Nothing here imports FreeCAD (FR-034). :func:`measured_solids` gives the counts,
+(M4.19). The sourcing groups, the ``Construction`` group with a frame for each joint, and the rule that no two objects
+share a Label (:class:`LabelCollisionError`) are :mod:`~benchhand_core.freecad.document_groups`'s (M4.20). A
+construction frame's ``Placement`` is compared as a joint's frame is, by :func:`frames_agree`: its turn about +Z is
+free. Nothing here imports FreeCAD (FR-034). :func:`measured_solids` gives the counts,
 poses and boxes of the parts' build records (``PartBuildMetrics.per_solid``), which the kernel measured of each STEP
 it wrote, so a built version's tree checks the geometry with a measurement that isn't FreeCAD's (bead bhn-hdcaj.35).
 """
@@ -61,7 +65,20 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 
-from benchhand_core.freecad.document_joints import JointTreeError, joint_object_count, joint_objects
+from benchhand_core.freecad.document_groups import (
+    FRAME_TYPE,
+    SOURCING_GROUPS,
+    construction_objects,
+    group_object_count,
+    label_collision,
+    sourcing_groups,
+)
+from benchhand_core.freecad.document_joints import (
+    JointTreeError,
+    joint_frame,
+    joint_object_count,
+    joint_objects,
+)
 
 ASSEMBLY_LABEL: Final = "Assembly"
 ASSEMBLY_TYPE: Final = "Assembly::AssemblyObject"
@@ -92,6 +109,11 @@ class DocumentTreeError(ValueError):
     scene doesn't list, a joint whose axis has no length, whose instance path the scene doesn't hold or that FreeCAD
     can't hold (``document_joints``), or boxes that the tree's mode doesn't take. The hook refuses the same scene as
     ``unknown``."""
+
+
+class LabelCollisionError(DocumentTreeError):
+    """A scene whose tree would hold two objects of one Label, which FreeCAD would tell apart with a suffix: the
+    message names the Label and both objects (``document_groups.label_collision``)."""
 
 
 Poses = Mapping[str, Sequence[Sequence[float]]]
@@ -157,6 +179,8 @@ def _same_object(expected: CadAppDocumentObject, found: CadAppDocumentObject) ->
     want = expected.properties.model_dump(by_alias=True, exclude_none=True)
     have = found.properties.model_dump(by_alias=True, exclude_none=True)
     if want.keys() != have.keys():
+        return False
+    if expected.type_id == FRAME_TYPE and not frames_agree(want.pop("Placement"), have.pop("Placement")):
         return False
     if not all(_same_value(name, want[name], have[name]) for name in want):
         return False
@@ -314,11 +338,13 @@ def rotation_angle(left: Matrix3, right: Matrix3) -> float:
 def expected_object_count(scene: CadAppDocumentExportInput, solids: Mapping[str, int]) -> int:
     """How many objects the expected tree of ``scene`` holds for parts of ``solids[pn]`` solids each, counted before
     any is made: the ``Assembly``, one per subassembly, one App::Part per part and one solid per solid of it, and one
-    link per occurrence, and the ``Joints`` group with its joints and grounded joints. A part ``solids`` doesn't name
-    counts one solid, which the tree then refuses."""
+    link per occurrence, the ``Joints`` group with its joints and grounded joints, and the sourcing groups and
+    ``Construction`` with a frame per joint. A part ``solids`` doesn't name counts one solid, which the tree then
+    refuses."""
     measured = sum(max(1, solids.get(part.pn, 1)) for part in scene.parts)
     containers = 1 + len(scene.subassemblies) + len(scene.parts)
-    return containers + measured + len(scene.occurrences) + joint_object_count(scene)
+    links = len(scene.occurrences)
+    return containers + measured + links + joint_object_count(scene) + group_object_count(scene)
 
 
 class MeasuredSolids(NamedTuple):
@@ -376,7 +402,8 @@ def expected_document_tree(
     for each of its solids, and one that doesn't raises ``DocumentTreeError``, as a tree with no box for a solid would
     equal the readback of a document that gave none. A ``structure_only`` tree has no boxes and takes no ``bounds``.
     Raises ``DocumentTreeError`` too for a scene with none, for poses or boxes that don't number the solids, or for a
-    scene whose tree would hold more than ``MAX_TREE_OBJECTS`` objects, counted before any is made."""
+    scene whose tree would hold more than ``MAX_TREE_OBJECTS`` objects, counted before any is made, and its
+    ``LabelCollisionError`` for a tree whose objects would share a Label."""
     counted = expected_object_count(scene, solids)
     if counted > MAX_TREE_OBJECTS:
         raise DocumentTreeError(
@@ -386,6 +413,7 @@ def expected_document_tree(
     sub_labels = {sub.id: f"{sub.id} {sub.title}" for sub in scene.subassemblies}
     boxes = _boxes_of_mode(bounds, structure_only=structure_only)
     objects = [_object(ASSEMBLY_LABEL, ASSEMBLY_TYPE, None, _container(visibility=True))]
+    objects += sourcing_groups()
     objects += _subassemblies(scene, sub_labels)
     objects += _parts(scene, part_labels, solids, poses or {}, boxes)
     objects += _links(scene, part_labels, sub_labels)
@@ -394,6 +422,9 @@ def expected_document_tree(
         objects += joint_objects(scene, ASSEMBLY_LABEL, sub_labels, placements)
     except JointTreeError as error:
         raise DocumentTreeError(str(error)) from error
+    objects += construction_objects(scene, {each.id: joint_frame(each, placements) for each in scene.joints})
+    if (collision := label_collision(objects)) is not None:
+        raise LabelCollisionError(collision)
     meta = CadAppDocumentMeta(
         version=scene.version.name,
         version_commit=scene.version.commit,
@@ -439,11 +470,12 @@ def _parts(
     poses: Poses,
     bounds: Bounds | None,
 ) -> list[CadAppDocumentObject]:
-    """One hidden App::Part for each part, with one Part::Feature for each of its solids, at its pose and, unless the
-    tree is structure-only (``bounds`` is none), in its box."""
+    """One hidden App::Part for each part, in the sourcing group of its ``supply``, with one Part::Feature for each
+    of its solids, at its pose and, unless the tree is structure-only (``bounds`` is none), in its box."""
     found = []
     for part in scene.parts:
-        found.append(_object(labels[part.pn], "App::Part", None, _container(visibility=False)))
+        group = SOURCING_GROUPS[part.supply]
+        found.append(_object(labels[part.pn], "App::Part", group, _container(visibility=False)))
         names = _solid_labels(part.pn, solids.get(part.pn))
         placed = zip(
             names,

@@ -10,11 +10,14 @@ its ``Meta`` with the version's name and commit and the status DRAFT, and builds
 - a hidden App::Part labelled ``<PN> <title>`` for each part, holding each solid of the part's STEP as a Part::Feature
   labelled ``<PN> solid``, with the part's material when the record gives it one;
 - the one ``Assembly::AssemblyObject``, labelled ``Assembly``, and one labelled ``<id> <title>`` for each subassembly.
-  A subassembly that an occurrence places is a definition, hidden at the root as a part's App::Part is; one that no
+  A subassembly that an occurrence places is a definition, hidden at the root, as a part's App::Part is hidden in its group; one that no
   occurrence places sits in its parent's Assembly (M3.3a's placement rule, so the scene has the instances the kernel's
   has, and a link's target is never a second instance);
 - an App::Link labelled with its id for each occurrence, in the Assembly of its ``parent``, linked to its part's
   App::Part or its subassembly's Assembly, at its ``at`` and ``rot``;
+- the ``Make``, ``Buy`` and ``Existing`` groups at the root, each present even when empty, with each part's App::Part
+  in the one its ``supply`` names, and the hidden ``Construction`` group with a hidden ``App::Placement`` labelled
+  ``<joint id> frame`` at each joint's frame in world coordinates, and nothing else (M4.20);
 - the ``Joints`` group in the Assembly, with a joint for each joint of the scene and a grounded joint for each
   occurrence that no joint moves (``document_joints``, M4.19). Each joint's frames are detached, so FreeCAD never
   recomputes them from geometry. The record gives a joint's ``origin`` and ``axis`` in its ``parent`` instance's
@@ -25,8 +28,7 @@ its ``Meta`` with the version's name and commit and the status DRAFT, and builds
 It saves it at the staged file the hook named, which the hook publishes as ``outDir/cad/<project>.FCStd``. A STEP
 that FreeCAD can't read, one that holds no solid, or an object whose Label FreeCAD would change because another
 object has it, makes the result ``unknown`` and nothing is saved. FreeCAD's solver never runs, as the job never
-recomputes the document: each link is at its nominal pose. The groups and the construction frames are the document
-builder's later bead (M4.20). The result's ``output`` names the saved file and the sha256 of the bytes saved there, read once
+recomputes the document: each link is at its nominal pose. The result's ``output`` names the saved file and the sha256 of the bytes saved there, read once
 after the save; the second job, ``document_readback_job.py``, reads back only a file of those bytes.
 """
 
@@ -42,16 +44,21 @@ from benchhand_cad_app_freecad.hooks.document import (
     ASSEMBLY_LABEL,
     ASSEMBLY_TYPE,
     COMMENT,
+    CONSTRUCTION_LABEL,
     CREATED_BY,
     DENSITY_UNIT,
     DOCUMENT_MAX_BYTES,
     DOCUMENT_NAME,
+    FRAME_TYPE,
+    GROUP_TYPE,
     MATERIAL_DENSITY_PROPERTY,
     MATERIAL_NAME_PROPERTY,
     META_COMMIT,
     META_STATUS,
     META_VERSION,
+    SOURCING_GROUPS,
     STATUS,
+    frame_label,
     part_label,
     saved_sha256,
     solid_labels,
@@ -108,11 +115,19 @@ def build(document: Any, scene: dict[str, Any]) -> str | None:
         if problem is not None:
             return problem
         containers[part["pn"]] = container
+    groups: dict[str, Any] = {}
+    for name in (*SOURCING_GROUPS.values(), CONSTRUCTION_LABEL):
+        groups[name] = document.addObject(GROUP_TYPE, "Group")
+        if (problem := label(groups[name], name)) is not None:
+            return problem
+    groups[CONSTRUCTION_LABEL].Visibility = False
+    for part in scene["parts"]:
+        groups[SOURCING_GROUPS[part["supply"]]].addObject(containers[part["pn"]])
     placed: dict[str | None, Any] = {}
     links: dict[str, Any] = {}
     if (problem := add_assemblies(document, scene, containers, (placed, links))) is not None:
         return problem
-    return add_joints(placed[None], scene, (placed, links))
+    return add_joints((placed[None], groups[CONSTRUCTION_LABEL]), scene, (placed, links))
 
 
 def stamp(document: Any, version: dict[str, Any]) -> None:
@@ -220,17 +235,19 @@ def add_link(document: Any, occurrence: dict[str, Any], target: Any) -> Any:
     return found
 
 
-def add_joints(root: Any, scene: dict[str, Any], made: Made) -> str | None:
-    """The ``Joints`` group in ``root``, a joint for each joint of ``scene`` and a grounded joint for each
-    occurrence that no joint names as its ``child``, or why one can't be added."""
+def add_joints(holders: tuple[Any, Any], scene: dict[str, Any], made: Made) -> str | None:
+    """The ``Joints`` group in the root Assembly, the first of ``holders``, a joint for each joint of ``scene`` with
+    its frame in ``Construction``, the second, and a grounded joint for each occurrence that no joint names as its
+    ``child``, or why one can't be added."""
     import JointObject  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
 
+    root, construction = holders
     group = root.newObject(JOINT_GROUP_TYPE, "Joints")
     if (problem := label(group, JOINTS_LABEL)) is not None:
         return problem
     paths = Paths(scene)
     for joint in scene["joints"]:
-        if (problem := add_joint(group, joint, paths, made)) is not None:
+        if (problem := add_joint((group, construction), joint, paths, made)) is not None:
             return problem
     for ident in grounded(scene):
         found = group.newObject(JOINT_OBJECT_TYPE, "GroundedJoint")
@@ -240,14 +257,15 @@ def add_joints(root: Any, scene: dict[str, Any], made: Made) -> str | None:
     return None
 
 
-def add_joint(group: Any, joint: dict[str, Any], paths: Paths, made: Made) -> str | None:
-    """One joint of the scene in ``group``: its type, its two references with detached frames at its origin and
-    axis in the frame of its ``parent`` instance, and its limits; or why it can't be added. Nothing here solves the
-    Assembly."""
+def add_joint(holders: tuple[Any, Any], joint: dict[str, Any], paths: Paths, made: Made) -> str | None:
+    """One joint of the scene in the ``Joints`` group, the first of ``holders``: its type, its two references with
+    detached frames at its origin and axis in the frame of its ``parent`` instance, and its limits, and a hidden
+    frame there in ``Construction``, the second; or why it can't be added. Nothing here solves the Assembly."""
     import FreeCAD  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
     import JointObject  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
     import UtilsAssembly  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
 
+    group, construction = holders
     found = group.newObject(JOINT_OBJECT_TYPE, "Joint")
     JointObject.Joint(found, JointObject.JointTypes.index(FREECAD_JOINT_TYPES[joint["type"]]))
     if (problem := label(found, joint_label(joint))) is not None:
@@ -269,7 +287,10 @@ def add_joint(group: Any, joint: dict[str, Any], paths: Paths, made: Made) -> st
         setattr(found, f"Placement{number}", UtilsAssembly.getGlobalPlacement(reference).inverse() * frame)
     for name, value in limits(joint).items():
         setattr(found, name, value)
-    return None
+    marker = construction.newObject(FRAME_TYPE, "Frame")
+    marker.Placement = frame
+    marker.Visibility = False
+    return label(marker, frame_label(joint["id"]))
 
 
 def set_reference(

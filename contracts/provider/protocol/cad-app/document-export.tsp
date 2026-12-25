@@ -188,7 +188,9 @@ model CadAppDocumentReference is CadAppObjectLabel[];
  * the object kinds' own and are omitted from any other: an App::Link has `LinkedObject` and `Placement`, an
  * Assembly and an App::Part have a `Placement`, a Part::Feature has its `Placement`, its `ShapeType` and, when it holds a shape, its `BoundBox`, and the
  * solid of a part with a material has `Material`. A joint of the `Joints` group has `JointType`, its references, its
- * frames and its eight limit properties, and a grounded joint has `ObjectToGround`.
+ * frames and its eight limit properties, and a grounded joint has `ObjectToGround`. A construction frame, an
+ * `App::Placement` of the `Construction` group, has its `Placement`; a group (`App::DocumentObjectGroup`) has only
+ * `Visibility` (M4.20).
  */
 model CadAppDocumentProperties {
   /** Whether the object is shown */
@@ -197,7 +199,7 @@ model CadAppDocumentProperties {
   /** An App::Link's linked object: its Label */
   LinkedObject?: CadAppObjectLabel;
 
-  /** The Placement of an App::Link, an Assembly, an App::Part or a Part::Feature, as a matrix in its parent's frame: the document's own, so a shifted Assembly, or a solid moved inside its App::Part, reads as shifted */
+  /** The Placement of an App::Link, an Assembly, an App::Part, a Part::Feature or a construction frame, as a matrix in its parent's frame: the document's own, so a shifted Assembly, or a solid moved inside its App::Part, reads as shifted. A construction frame's is its joint's frame in world coordinates, as the `Construction` group sits at the document's root */
   Placement?: CadAppMatrix4;
 
   /** A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape */

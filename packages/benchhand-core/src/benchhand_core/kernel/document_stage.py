@@ -32,6 +32,8 @@ A request the host couldn't send, as with no ``freecad`` provider to lease or on
 ``PendingCall.dispatched``): the build plans the role, so it is ``output.missing``, and the receipt is due. Any reply to a request that was sent
 and that isn't credited is an error, ``build.document_failed`` or ``build.document_mismatch`` for a document whose
 tree isn't the expected one, naming what differs, and the build fails with no receipt (design-v8.7 §22, Refusal).
+A scene whose tree would give two objects one Label is ``fcstd.label_collision``, a warning naming both, and no
+request is sent (M4.20, C-46).
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ from benchhand_core.freecad.document_input import DOCUMENT_REFUSED
 from benchhand_core.freecad.document_tree import (
     MAX_TREE_OBJECTS,
     DocumentTreeError,
+    LabelCollisionError,
     expected_document_tree,
     expected_object_count,
     measured_solids,
@@ -69,6 +72,7 @@ __all__ = [
     "DOCUMENT_MISMATCH",
     "DOCUMENT_OUT",
     "DOCUMENT_PROVIDER",
+    "LABEL_COLLISION",
     "DocumentExport",
     "DocumentRequest",
     "expected_tree",
@@ -77,6 +81,7 @@ __all__ = [
 
 DOCUMENT_FAILED: Final = "build.document_failed"
 DOCUMENT_MISMATCH: Final = "build.document_mismatch"
+LABEL_COLLISION: Final = "fcstd.label_collision"
 DOCUMENT_OUT: Final = "document"
 DOCUMENT_PROVIDER: Final = "freecad"
 DOCUMENT_METHOD: Final = "cad-app/document-export"
@@ -115,7 +120,9 @@ def expected_tree(
     by part number: their solids, poses and boxes as the kernel measured them of each STEP. ``steps`` is the sha256 of
     this build's verified STEP of each part, which the part's record must name. ``build.document_refused`` when a
     part has no record, a record breaks its contract, names no STEP or another one, or measures no solid, the tree
-    would hold more than ``MAX_TREE_OBJECTS`` objects, or the scene has no tree."""
+    would hold more than ``MAX_TREE_OBJECTS`` objects, or the scene has no tree. ``fcstd.label_collision``, naming
+    both objects, when two of its objects would share a Label (C-46). Both are warnings: no request is sent, the
+    role is ``output.missing`` and the build goes on to its receipt."""
     found: dict[str, PartBuildRecord] = {}
     for part in scene.parts:
         raw = records.get(part.pn)
@@ -137,6 +144,9 @@ def expected_tree(
     try:
         measured = measured_solids(found)
         return expected_document_tree(scene, measured.solids, measured.poses, measured.bounds)
+    except LabelCollisionError as collision:
+        message = f"the build has no FreeCAD document: {collision}"
+        return warning(LABEL_COLLISION, DOCUMENT_PROVIDER, message[:_MESSAGE_MAX], subject=_SUBJECT)
     except DocumentTreeError as refused:
         return _refused(str(refused))
 
