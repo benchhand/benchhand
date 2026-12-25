@@ -50,13 +50,10 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
     "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
-    # -n 0 overrides an inherited PYTEST_ADDOPTS=-n N: a pytest-xdist worker can't end the run unknown (exit 77),
-    # so an observer that can't run would only skip. -rA lists each passed test, so the gate can see that the
-    # packaged-doctor cases of REQUIRED_PASSES ran and passed.
-    "doctor-sandbox": (
-        "uv", "run", "--locked", "pytest", "-m", "doctor_sandbox", "-p", "no:cacheprovider", "-n", "0", "-rA",
-    ),
 }  # fmt: skip
+# The sandboxed doctor check (`pytest -m doctor_sandbox`, tests/test_release_doctor_sandbox.py) is not an item: a
+# hosted runner has no unprivileged user namespaces or strace, and the gate has no waiver. It runs by hand on a
+# provisioned host (bead bhn-goo6z).
 
 # Each owner scenario runs one trusted argv too, pinned the same way. A scenario runs the milestone gate on the
 # owner's own record, which is private and never in this repository, so only the full gate runs it, on the lead's
@@ -67,18 +64,10 @@ TRUSTED_SCENARIOS: dict[str, tuple[str, ...]] = {
     "gate-m2": ("uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovider"),
 }
 
-_SANDBOX_TEST = (
-    "tests/test_release_doctor_sandbox.py::"
-    "test_doctor_from_the_packaged_cli_writes_only_its_audit_entry_and_uses_no_network"
-)
-REQUIRED_PASSES: dict[str, tuple[str, ...]] = {
-    "doctor-sandbox": (f"{_SANDBOX_TEST}[fresh]", f"{_SANDBOX_TEST}[seeded]"),
-}
-"""The tests a command's exit of 0 must show as passed (pytest's `-rA` lines), so that an inherited selection can't
-pass the item with some other test."""
-UNSET_ENV: dict[tuple[str, ...], tuple[str, ...]] = {
-    TRUSTED_COMMANDS["doctor-sandbox"]: ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"),
-}
+REQUIRED_PASSES: dict[str, tuple[str, ...]] = {}
+"""The tests a command's exit of 0 must show as passed (pytest's `-rA` lines), by command id, so that an inherited
+selection can't pass the item with some other test. No item needs one today."""
+UNSET_ENV: dict[tuple[str, ...], tuple[str, ...]] = {}
 """What a trusted command's environment drops, so that an inherited selection or plugin doesn't change its run."""
 
 # A command that can't observe what it checks on this runner exits UNKNOWN_EXIT and names one of these reasons in
