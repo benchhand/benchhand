@@ -368,10 +368,12 @@ VOLATILE_POINTERS: tuple[tuple[str, str], ...] = (
     ("schemas/jobs/job.schema.json", "/$defs/JobHandle/properties/startedAt"),
     ("schemas/jobs/job.schema.json", "/$defs/JobHandle/properties/finishedAt"),
     ("tools/env.doctor.output.schema.json", "/$defs/env.doctor.DoctorReport/properties/elapsed_ms"),
+    ("tools/version.save.output.schema.json", "/$defs/version.save.VersionSaved/properties/version_commit"),
+    ("tools/version.save.output.schema.json", "/$defs/version.save.VersionSaved/properties/tag_object"),
 )
 """The per-call id, path, time and duration fields that carry no ``format: date-time``, by the published schema
 and the JSON pointer to the property (research R6). A job's paths hold its id, and its times are UTC timestamps
-with no format."""
+with no format. A saved version's commit and tag object ids are hashes over the commit time."""
 
 
 class VolatileFieldsError(RuntimeError):
