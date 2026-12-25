@@ -243,11 +243,14 @@ def write_new(
 @dataclass(frozen=True)
 class NewFileHooks:
     """What :func:`write_new_at` runs around a publication: ``keep`` makes the second name a link install keeps,
-    where there is no no-replace rename, and ``before`` gets the synced temporary file's name right before the
-    file is published, such as to link a witness of the file the write publishes."""
+    where there is no no-replace rename, ``before`` gets the synced temporary file's name before the file is
+    published, such as to link a witness of the file the write publishes, and ``publishing`` runs right before the
+    rename that publishes it, or the link where there is none, such as to check the folder is still in place. When
+    ``before`` or ``publishing`` raises, nothing is published and benchhand's own names of the file are removed."""
 
     keep: Callable[[], Path] | None = None
     before: Callable[[str], None] | None = None
+    publishing: Callable[[], None] | None = None
 
 
 def write_new_at(
@@ -271,11 +274,13 @@ def write_new_at(
     try:
         if hooks.before is not None:
             hooks.before(temporary)
+        if hooks.publishing is not None:
+            hooks.publishing()
         published = rename_new_at(folder_fd, temporary, folder_fd, name)
     except BaseException:
         _unlink_at(folder_fd, temporary)  # never published: benchhand's own name, and the file's only one
         raise
-    kept = None if published else _link_keeping_at(folder_fd, folder, temporary, name, hooks.keep)
+    kept = None if published else _link_keeping_at(folder_fd, folder, temporary, name, hooks)
     try:
         _sync(folder_fd)
     except OSError as error:
@@ -303,14 +308,13 @@ def _unlink_at(folder_fd: int | None, name: str) -> None:
         os.unlink(name, dir_fd=folder_fd)
 
 
-def _link_keeping_at(
-    folder_fd: int, folder: Path, temporary: str, name: str, keep: Callable[[], Path] | None
-) -> Path:
-    """`_link_keeping` through the folder's descriptor: the kept name first, then the link of `name` to it. The
-    kept name is relative to the descriptor when it is beside the file, and `keep`'s own path otherwise."""
+def _link_keeping_at(folder_fd: int, folder: Path, temporary: str, name: str, hooks: NewFileHooks) -> Path:
+    """`_link_keeping` through the folder's descriptor: the kept name first, then the link of `name` to it, with the
+    `hooks`' `publishing` run right before that link. The kept name is relative to the descriptor when it is beside
+    the file, and `keep`'s own path otherwise."""
     beside = temporary.removesuffix(".tmp") + _KEPT_SUFFIX
-    kept = folder / beside if keep is None else keep()
-    kept_fd, kept_name = (folder_fd, beside) if keep is None else (None, str(kept))
+    kept = folder / beside if hooks.keep is None else hooks.keep()
+    kept_fd, kept_name = (folder_fd, beside) if hooks.keep is None else (None, str(kept))
     try:
         os.link(temporary, kept_name, src_dir_fd=folder_fd, dst_dir_fd=kept_fd, follow_symlinks=False)
     finally:
@@ -322,6 +326,12 @@ def _link_keeping_at(
             _sync(kept_fd)
     except BaseException:
         _unlink_at(kept_fd, kept_name)  # never published, so the kept name is its only one
+        raise
+    try:
+        if hooks.publishing is not None:
+            hooks.publishing()
+    except BaseException:
+        _unlink_at(kept_fd, kept_name)  # never begun, so the file was never published
         raise
     try:
         os.link(kept_name, name, src_dir_fd=kept_fd, dst_dir_fd=folder_fd, follow_symlinks=False)

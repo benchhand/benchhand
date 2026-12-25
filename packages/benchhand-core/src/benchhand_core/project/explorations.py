@@ -57,6 +57,7 @@ SKETCH_MISSING = "exploration.sketch_missing"
 SKETCH_OUTSIDE = "exploration.sketch_outside"
 SKETCH_TYPE = "exploration.sketch_type"
 SKETCH_TOO_LARGE = "exploration.sketch_too_large"
+ROUND_CLOSED = "exploration.round_closed"
 
 _ROUND_FILE = re.compile(r"^round-(?P<number>.*)\.toml$")
 """A round's file name as a capture's ``round-*.toml`` matches it: ``round-.toml`` too, with an empty ``NN``."""
@@ -107,6 +108,14 @@ def folder_named(folder: str) -> bool:
 def round_number(number: str) -> int | None:
     """The round a file name's ``NN`` gives, 1 to 99 in two digits, or ``None`` for any other ``NN``."""
     return int(number) if _ROUND_NUMBER.match(number) else None
+
+
+def numbered_round(relative: str) -> tuple[str, int] | None:
+    """The folder and round number of the project file ``relative`` when it is a ``round-NN.toml`` whose ``NN`` is
+    a round number, else ``None``."""
+    found = exploration_path(relative)
+    number = None if found is None or found[1] is None else round_number(found[1])
+    return None if found is None or number is None else (found[0], number)
 
 
 def round_key(key: str, number: str) -> str:
@@ -321,6 +330,7 @@ __all__ = [
     "EXPLORATION",
     "EXPLORATIONS_DIR",
     "ROUND",
+    "ROUND_CLOSED",
     "SKETCHES_DIR",
     "SKETCH_CAP_BYTES",
     "LoadedExploration",
@@ -336,6 +346,7 @@ __all__ = [
     "is_image",
     "is_sketch_path",
     "load_exploration",
+    "numbered_round",
     "on_disk",
     "repeated",
     "round_key",

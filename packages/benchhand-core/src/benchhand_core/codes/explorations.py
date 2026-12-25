@@ -19,4 +19,5 @@ CODES: Mapping[str, str] = {
     "exploration.round_closed": "a round update names a round that a later round follows, and only the latest round is updated",
     "exploration.rounds_exhausted": "the exploration holds round 99, so no round can follow",
     "exploration.sketch_concept": "a sketch import names a concept the round doesn't have, or a concept twice",
+    "exploration.sketch_name": "a sketch import's concept makes a file name too long to stage, so nothing is written",
 }

@@ -30,12 +30,14 @@ is written (``write.interrupted``).
   (``exploration.sketch_outside``), at most :data:`~benchhand_core.project.explorations.SKETCH_CAP_BYTES` of it
   (``exploration.sketch_too_large``), and judges it by its first bytes, a PNG, JPEG or WebP
   (``exploration.sketch_type``). It goes to ``sketches/<concept>.<ext>``, or ``sketches/<concept>-rNN.<ext>`` when
-  that name is taken, create-only, and the round names it.
+  that name is taken, create-only, and the round names it. A name too long to stage, past 255 bytes with its
+  staged suffix, is ``exploration.sketch_name`` before anything is written.
 
 Every file written is judged by its contract before anything is written, so a call never leaves a file its loader
 refuses, and the exploration as the call would leave it by the save's exploration checks
 (:mod:`~benchhand_core.project.exploration_judge`), so it never leaves a file of it they fail. Right before the
-first install the exploration's rounds are read again: a round an editor added after the one an update replaces is
+intent and the first install the save's exploration checks judge it again, so an edit since, such as of
+``exploration.toml``'s scale, is seen, and the exploration's rounds are read again: a round an editor added after the one an update replaces is
 ``exploration.round_closed``, and any other change, the previous round's included, is ``write.conflict``. A round
 file that isn't UTF-8 is refused, never rewritten. ``explorations/`` or a folder of it that is a link is ``exploration.folder_linked``, as the save's check
 calls it, and nothing is read or written through it. No write removes a file."""
@@ -83,6 +85,7 @@ from benchhand_core.project.explorations import (
     EXPLORATION,
     EXPLORATIONS_DIR,
     ROUND,
+    ROUND_CLOSED,
     SKETCH_CAP_BYTES,
     SKETCH_MISSING,
     SKETCH_OUTSIDE,
@@ -127,13 +130,13 @@ __all__ = [
 ]
 
 REFERENCE = "exploration.reference"
-ROUND_CLOSED = "exploration.round_closed"
 NUMBERS_EXHAUSTED = "exploration.numbers_exhausted"
 ROUNDS_EXHAUSTED = "exploration.rounds_exhausted"
 ID_TAKEN = "exploration.id_taken"
 FATE_MISSING = "exploration.fate_missing"
 FATE_UNKNOWN = "exploration.fate_unknown"
 SKETCH_CONCEPT = "exploration.sketch_concept"
+SKETCH_NAME = "exploration.sketch_name"
 OUTCOME_UNKNOWN = "exploration.outcome_unknown"
 FOLDER_LINKED = "exploration.folder_linked"
 FOLDER_NAME = "exploration.folder_name"
@@ -143,6 +146,10 @@ MAX_NUMBER = 999
 MAX_ROUND = 99
 _ADDED_MODE = 0o644
 _EXTENSIONS = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"))
+_NAME_MAX = 255
+"""The longest file name in bytes the file systems benchhand runs on take."""
+_STAGED = len(".x.0123456789abcdef.kept") - 1
+"""The bytes a staged or kept name of a file adds to its name (:func:`~benchhand_core.storage.atomic.write_new_at`)."""
 _ROUND_KEYS = ("round", "title", "date", "stage", "decision", "summary", "criteria", "concepts")
 _NOT_A_ROUND_PLAN = "the stored reply of this op_id is no exploration write's; name a new op_id"
 
@@ -465,6 +472,9 @@ def _sketches(
         if isinstance(data, Finding):
             return data
         name = _free_name(each.concept, number, _extension(data), taken)
+        if len(name.encode()) + _STAGED > _NAME_MAX:
+            message = f"{each.concept} makes the sketch name {name}, too long a file name to stage; name a shorter concept"
+            return error(SKETCH_NAME, EXPLORATIONS_DIR, message, pointer=f"/sketches/{index}/concept")
         taken.append(name)  # no later import of the call takes it
         found.append(_Sketch(each.concept, f"{EXPLORATIONS_DIR}/{folder.name}/{SKETCHES_DIR}/{name}", data))
     return found
@@ -538,7 +548,9 @@ def _add_round(call: DecisionSite, new: NewRound) -> Written:
     ]
     if (refused := _judged(call, folder, files)) is not None:
         return _refused(refused)
-    return _planned(call, new.op_id, files, partial(_history, call, new.exploration, folder, number))
+    return _planned(
+        call, new.op_id, files, partial(_rechecked, call, (new.exploration, folder, number), files)
+    )
 
 
 def _fated(
@@ -606,7 +618,7 @@ def _update_round(call: DecisionSite, change: RoundChange) -> Written:
     files, sketches = planned
     if (refused := _judged(call, folder, files)) is not None:
         return _refused(refused)
-    history = partial(_history, call, change.exploration, folder, change.number)
+    history = partial(_rechecked, call, (change.exploration, folder, change.number), files)
     if sketches:
         return _planned(call, change.op_id, files, history)
     goal = files[-1].goal
@@ -677,6 +689,15 @@ def _history(call: DecisionSite, exploration: str, folder: _Folder, number: int)
     if again.name == folder.name and again.rounds and again.rounds[-1] > number:
         return _closed(exploration, number, again.rounds[-1], folder.round_path(number))
     return conflict(folder.round_path(number), ())
+
+
+def _rechecked(call: DecisionSite, read: tuple[str, _Folder, int], files: Sequence[_File]) -> Finding | None:
+    """The check right before the install of ``files``: the exploration's rounds as the call read them,
+    ``read`` its id, folder and the round it writes (:func:`_history`), then the save's exploration checks again
+    over the exploration as it is then (:func:`_judged`), so an edit since the call judged it, of
+    ``exploration.toml``'s scale, a decision or a requirement, refuses the write too (bead bhn-5trm5)."""
+    exploration, folder, number = read
+    return _history(call, exploration, folder, number) or _judged(call, folder, files)
 
 
 def _judged(call: DecisionSite, folder: _Folder, files: Sequence[_File]) -> Finding | None:
