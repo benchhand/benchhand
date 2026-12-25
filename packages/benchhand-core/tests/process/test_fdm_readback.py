@@ -14,7 +14,7 @@ import pytest
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import KernelPrintReadback
 from benchhand_core.process.fdm import FdmPlugin
-from benchhand_core.process.fdm.readback import export_rotation, print_readback
+from benchhand_core.process.fdm.readback import export_rotation, held, print_readback
 from benchhand_core.process.plugin import Part
 
 PN = "LMP-0004"
@@ -126,3 +126,43 @@ def test_the_hinted_orientation_is_the_rotation_of_both_print_exports() -> None:
 def test_a_part_with_no_orientation_exports_with_no_rotation() -> None:
     requests = FdmPlugin().outputs(part(), None, None, {})
     assert [export_rotation(each.arguments["orientation"]) for each in requests] == [None, None]
+
+
+def test_the_plugin_asks_for_the_print_pair_in_the_hinted_orientation_and_judges_what_it_read() -> None:
+    """``fdm.print_readback`` is one of the plugin's expected checks; its one measurement is the print pair,
+    exported in the part's hinted orientation from its manufactured state, and the result carries the sha256 of the
+    files read back."""
+    plugin, hinted = FdmPlugin(), part(orientation={"axis": [1, 0, 0], "deg": 90})
+    assert "fdm.print_readback" in plugin.expected(hinted)
+    (pair,) = [each for each in plugin.measurements(hinted, None) if each.operation == "export"]
+    assert (pair.key, pair.provider, dict(pair.arguments)) == (
+        "print",
+        None,
+        {
+            "formats": ["3mf", "stl"],
+            "orientation": {"axis": [1.0, 0.0, 0.0], "deg": 90.0},
+            "state": "manufactured",
+        },
+    )
+    files = {"3mf": "a" * 64, "stl": "b" * 64}
+    measured = {"print": {"readback": [row("fail", "stl.winding").model_dump(mode="json")], "files": files}}
+    (found,) = [
+        each for each in plugin.check(hinted, None, None, measured) if each.check == "fdm.print_readback"
+    ]
+    assert (found.status.value, found.report) == ("fail", {"fields": ["stl.winding"], "files": files})
+    (absent,) = [each for each in plugin.check(hinted, None, None, {}) if each.check == "fdm.print_readback"]
+    assert (absent.status.value, absent.reason) == ("unknown", "readback.missing")
+
+
+def test_a_pass_counts_only_while_both_print_roles_hold_the_published_bytes() -> None:
+    passed = print_readback(PN, [row("pass")])
+    failed = print_readback(PN, [row("fail", "3mf.unit")])
+    both = {"print/LMP-0004.3mf", "print/LMP-0004.stl"}
+    assert held(passed, both) is passed
+    lost = held(passed, {"print/LMP-0004.3mf"})
+    assert (lost.check, lost.status.value, lost.reason) == (
+        "fdm.print_readback",
+        "unknown",
+        "readback.missing",
+    )
+    assert held(failed, set()) is failed

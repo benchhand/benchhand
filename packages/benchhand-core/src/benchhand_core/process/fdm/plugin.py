@@ -4,10 +4,10 @@
 
 """The FDM process plugin (design-v8.7 §6 FDM, §14 M3.6; ADR-0032 37).
 
-It expects the six checks of the machine, the material, the measured bounds and the sampled wall, plans a 3MF and an
-STL per part, asks the core for the part's bounds, wall thickness and mass, and gives BOM columns and a report
-section. ``fdm.print_readback`` (:mod:`benchhand_core.process.fdm.readback`, M3.20a) joins its expected checks in
-M3.20, once a build makes the print files. ``print/hints.json`` belongs to the build, which asks
+It expects the six checks of the machine, the material, the measured bounds and the sampled wall, and
+``fdm.print_readback`` (:mod:`benchhand_core.process.fdm.readback`, M3.20), plans a 3MF and an STL per part, asks the
+core for the part's bounds, wall thickness and mass and for its print pair, exported in its hinted orientation and read
+back, and gives BOM columns and a report section. ``print/hints.json`` belongs to the build, which asks
 :meth:`FdmPlugin.hints_row` for each FDM part's row (C-43)."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.process.fdm_schema import FdmHints, FdmMachine, FdmMaterial
 from pydantic import BaseModel
 
-from benchhand_core.process.fdm import checks, feature, measured
+from benchhand_core.process.fdm import checks, feature, measured, readback
 from benchhand_core.process.fdm.hints import hints_row, orientation_of
 from benchhand_core.process.fdm.inputs import Inputs
 from benchhand_core.process.fdm.materials import BUILTIN_MATERIALS
@@ -36,12 +36,18 @@ _CHECKS = (
     (feature.MIN_FEATURE, feature.min_feature),
     (feature.NOZZLE_LAYER, feature.nozzle_layer),
 )
-_FORMATS = ("3mf", "stl")
+_FORMATS = readback.PRINT_FORMATS
 
 
 def _typed[T](found: BaseModel | None, model: type[T]) -> T | None:
     """``found`` when it is of ``model``; the run has already refused one of another model."""
     return found if isinstance(found, model) else None
+
+
+def _orientation(part: Part) -> str | dict[str, Any]:
+    """The part's hinted print orientation, as its export and its ``print/hints.json`` row give it."""
+    hints = _typed(getattr(part.file.hints, "fdm", None), FdmHints) if part.file.hints is not None else None
+    return orientation_of(hints.orientation if hints is not None else None)
 
 
 @dataclass
@@ -59,7 +65,7 @@ class FdmPlugin:
     )
 
     def expected(self, part: Part) -> Sequence[str]:
-        return [name for name, _ in _CHECKS]
+        return [*(name for name, _ in _CHECKS), readback.PRINT_READBACK]
 
     def inapplicable(self, part: Part, material: BaseModel | None) -> Mapping[str, str]:
         """``fdm.enclosure`` for a part whose resolved material needs no enclosure; nothing else, and nothing for a
@@ -73,21 +79,19 @@ class FdmPlugin:
         return [f"print/{part.pn}.{each}" for each in _FORMATS]
 
     def measurements(self, part: Part, hints: BaseModel | None) -> Sequence[MeasureRequest]:
-        return measured.REQUESTS
+        return [*measured.REQUESTS, readback.print_request(_orientation(part))]
 
     def check(
         self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
     ) -> Sequence[CheckResult]:
         inputs = Inputs(part, _typed(material, FdmMaterial), _typed(machine, FdmMachine), measured)
-        return [run(inputs) for _, run in _CHECKS]
+        found = [run(inputs) for _, run in _CHECKS]
+        return [*found, readback.measured_readback(part.pn, measured.get(readback.PRINT_MEASURE))]
 
     def outputs(
         self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
     ) -> Sequence[OutputRequest]:
-        hints = (
-            _typed(getattr(part.file.hints, "fdm", None), FdmHints) if part.file.hints is not None else None
-        )
-        orientation = orientation_of(hints.orientation if hints is not None else None)
+        orientation = _orientation(part)
         return [
             OutputRequest(
                 f"print/{part.pn}.{each}",

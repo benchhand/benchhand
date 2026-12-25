@@ -69,7 +69,8 @@ SEARCH = [str(TESTS), str(TESTS.parents[2] / "tools" / "pytest_env")]
 """Where a child interpreter finds this module and the test helpers it imports, as pytest's ``pythonpath`` does."""
 PROVIDER = "kernel-cadquery"
 SWEEPER = "kernel-build123d"
-"""The provider the joint sweep goes to, the same fixture: only the build123d environment has python-fcl and pin."""
+"""The provider the joint sweep and the print export go to, the same fixture: only the build123d environment has
+python-fcl and pin, and lib3mf and trimesh."""
 MADE = ("LMP-0001", "LMP-0004")
 SCENE = ("LMP-0003", "LMP-0008", "LMP-0009", "LMP-0010")
 """The lamp's parts with a model that aren't made: each one's STEP stays in its kernel's folder."""
@@ -296,7 +297,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ("viewer/product.glb", PROVIDER),
         *((role, "benchhand") for role in documents),
         ("print/hints.json", "benchhand"),
-        *((role, PROVIDER) for role in PRINTS),
+        *((role, SWEEPER) for role in PRINTS),  # lib3mf and trimesh, which read them back, are build123d's
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
         *((f"kernel/cadquery/parts/{pn}/features.json", PROVIDER) for pn in sorted((*MADE, *SCENE))),
         (f"{SCENE_FILES}/scene.step", PROVIDER),
@@ -318,6 +319,8 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         if each["check"].startswith("fdm.")
     }
     assert {pn: fdm[("fdm.fits_build_volume", pn)] for pn in MADE} == dict.fromkeys(MADE, "pass")  # measured
+    # The fixture's export sends no readback, so the files are kept and the readback is never a pass.
+    assert {pn: fdm[("fdm.print_readback", pn)] for pn in MADE} == dict.fromkeys(MADE, "unknown")
     report = json.loads((job / "report" / "report.json").read_bytes())
     assert violations("https://benchhand.dev/contracts/report/report.schema.json", report) == []
     assert report["version"] == server.version

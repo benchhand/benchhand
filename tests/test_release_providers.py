@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import shutil
 import stat
 import subprocess
@@ -685,8 +686,11 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     """M3.7e (bhn-ni4ib.46): from the installed candidate, ``model.build`` of a saved copy of lamp-fdm, its models
     as the fixture holds them, builds every part and the assembly on kernel-cadquery and publishes the viewer and
     the report, each listed in the receipt. The FDM plugin measures each made part on the same kernel: both fit the
-    printer, and each has its 3MF and STL from kernel-cadquery's export. It builds the kernel environments and six
-    real parts: a ``wheel`` test, never a PR's fast tier."""
+    printer. Each has its 3MF and STL from one kernel-build123d export, whose lib3mf and trimesh read both back
+    (M3.20, bhn-ni4ib.21): LMP-0001's ``fdm.print_readback`` passes. LMP-0004's is ``unknown`` with
+    ``readback.not_compared``, never a pass: the STEP's reference mesh lies 0.0784 mm from a 1.2 mm fillet's torus,
+    past its 0.0625 mm budget (docs/phases/m3-20-print-readback.md, Known gaps). It builds the kernel environments and
+    six real parts: a ``wheel`` test, never a PR's fast tier."""
     result, job = _lamp_build(candidate, tmp_path)
 
     kept = result["result"]
@@ -701,7 +705,7 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     prints = [f"print/{pn}.{fmt}" for pn in LAMP_MADE for fmt in ("3mf", "stl")]
     assert {role: producers.get(role) for role in [*LAMP_DOCUMENTS, *prints]} == {
         **dict.fromkeys(LAMP_DOCUMENTS, "benchhand"),
-        **dict.fromkeys(prints, "kernel-cadquery"),
+        **dict.fromkeys(prints, "kernel-build123d"),
     }
     assert (job / "viewer" / "index.html").stat().st_size > 0
     assert (job / "report" / "report.pdf").read_bytes().startswith(b"%PDF")
@@ -710,3 +714,15 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     checks = json.loads((job / "checks.json").read_bytes())["checks"]
     fits = {each["subject"]: each["status"] for each in checks if each["check"] == "fdm.fits_build_volume"}
     assert fits == dict.fromkeys(LAMP_MADE, "pass")
+    readback = {each["subject"]: each for each in checks if each["check"] == "fdm.print_readback"}
+    # lib3mf has no Linux arm64 wheel, so the readback there is unknown, never a pass.
+    arm64 = sys.platform == "linux" and platform.machine() == "aarch64"
+    read = (
+        dict.fromkeys(LAMP_MADE, ("unknown", "readback.oracle_missing"))
+        if arm64
+        else {"LMP-0001": ("pass", None), "LMP-0004": ("unknown", "readback.not_compared")}
+    )
+    assert {pn: (each["status"], each.get("reason")) for pn, each in readback.items()} == read
+    assert {pn: sorted(each["report"]["files"]) for pn, each in readback.items()} == dict.fromkeys(
+        LAMP_MADE, ["3mf", "stl"]
+    )
