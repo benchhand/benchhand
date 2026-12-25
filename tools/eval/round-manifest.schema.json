@@ -31,15 +31,16 @@
     },
     "benchhand": {"description": "The candidate's benchhand executable, resolved: a standalone agent run on this manifest must name it", "type": "string", "minLength": 1},
     "frozen": {
-      "description": "The round's plan as the cut froze it in the tag's tree: the release scope under `## Scope` of docs/phases/rcN-eval-fuzz.md, and the simple cases, the fuzz cases and each fuzz cell's budget from docs/phases/rcN-eval-fuzz.plan.json. The report reconciles the results against it, never against what a step collected",
+      "description": "The round's plan as the cut froze it in the tag's tree: the release scope under `## Scope` of docs/phases/rcN-eval-fuzz.md, and the simple cases, the fuzz cases and each fuzz cell's budget from docs/phases/rcN-eval-fuzz.plan.json, and the flags the prerequisite check planned to turn on, found by checking that scope on the candidate before any step runs. The report reconciles the results against it, never against what a step collected",
       "type": "object",
       "additionalProperties": false,
-      "required": ["scope", "simple", "fuzz", "cells"],
+      "required": ["scope", "simple", "fuzz", "cells", "flags"],
       "properties": {
         "scope": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"}},
         "simple": {"description": "Each simple case's node id", "type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "fuzz": {"description": "Each fuzz case's node id, the budget cells' and the checks outside a budget alike", "type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-        "cells": {"description": "Each fuzz cell's budget at the round profile, by cell name", "type": "object", "minProperties": 1, "additionalProperties": {"type": "integer", "minimum": 0}}
+        "cells": {"description": "Each fuzz cell's budget at the round profile, by cell name", "type": "object", "minProperties": 1, "additionalProperties": {"type": "integer", "minimum": 0}},
+        "flags": {"description": "Each flag a scope capability needs that is off as shipped, so the round turns it on and the report counts it as on only once a target observed it on. Empty when no scope capability needs one", "type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"}}
       }
     }
   }

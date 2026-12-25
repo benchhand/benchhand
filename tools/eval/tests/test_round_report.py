@@ -369,6 +369,68 @@ def test_each_scope_capability_and_planned_flag_needs_its_observed_result(
     assert not report.verdict.clean
 
 
+def test_a_planned_flag_dropped_from_the_answer_still_has_its_case_and_fails_the_answer(
+    tmp_path: Path,
+) -> None:
+    report = build_report(Round(tmp_path, flags_planned=[], flags_seen={}).write().folder)
+
+    assert (statuses(report)["flag:jobs-start"], statuses(report)["prerequisites"]) == ("unrun", "fail")
+    assert report.verdict.conditions["capabilities"] is False
+    assert not report.verdict.clean
+
+
+def test_a_planned_flag_dropped_from_the_answer_is_not_clean_though_observed_on(tmp_path: Path) -> None:
+    report = build_report(Round(tmp_path, flags_planned=[]).write().folder)
+
+    assert (statuses(report)["flag:jobs-start"], statuses(report)["prerequisites"]) == ("pass", "fail")
+    assert report.verdict.conditions["capabilities"] is False
+
+
+def test_a_flag_in_the_answer_that_the_manifest_never_froze_fails_the_answer(tmp_path: Path) -> None:
+    fixture = Round(
+        tmp_path,
+        flags_planned=["jobs-start", "extra-flag"],
+        flags_seen={"jobs-start": "on", "extra-flag": "on"},
+    )
+
+    report = build_report(fixture.write().folder)
+
+    assert "flag:extra-flag" not in statuses(report)
+    assert statuses(report)["prerequisites"] == "fail"
+    assert report.verdict.conditions["capabilities"] is False
+
+
+def test_the_frozen_flags_get_a_case_each_without_a_prerequisite_answer(tmp_path: Path) -> None:
+    fixture = Round(tmp_path).write()
+    (fixture.folder / "prerequisites.json").unlink()
+
+    report = build_report(fixture.folder)
+
+    assert (statuses(report)["flag:jobs-start"], statuses(report)["prerequisites"]) == ("pass", "unrun")
+    assert report.verdict.conditions["capabilities"] is False
+
+
+def test_a_round_with_no_planned_flag_has_no_flag_case_and_can_be_clean(tmp_path: Path) -> None:
+    fixture = Round(tmp_path, flags_planned=[], flags_seen={})
+    fixture.frozen["flags"] = []  # type: ignore[index]
+
+    report = build_report(fixture.write().folder)
+
+    assert not [case for case in statuses(report) if case.startswith("flag:")]
+    assert report.verdict.conditions["capabilities"] is True
+
+
+def test_a_manifest_whose_frozen_plan_names_no_flags_is_refused(tmp_path: Path) -> None:
+    fixture = Round(tmp_path).write()
+    path = fixture.folder / "manifest.json"
+    manifest = json.loads(path.read_text())
+    del manifest["frozen"]["flags"]
+    path.write_text(json.dumps(manifest))
+
+    with pytest.raises(ReportRefusedError, match="flags"):
+        build_report(fixture.folder)
+
+
 def test_a_flag_observation_of_another_candidate_does_not_turn_the_flag_on(tmp_path: Path) -> None:
     fixture = Round(tmp_path, flags_seen={}).write()
     fixture.folder.joinpath("f10-race-flags.json").write_text(

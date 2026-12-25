@@ -32,6 +32,7 @@ FROZEN = {
     "simple": [SIMPLE_CASE],
     "fuzz": [FUZZ_CASE],
     "cells": {name: cell["budget"] for name, cell in CELLS.items()},
+    "flags": ["jobs-start"],
 }
 """The plan the cut froze, which the round writes into its manifest."""
 FOUND = {"freecad": "1.0.2", "kernels": {"cadquery": "2.8.0"}, "hosts": {"claude": "2.0"}}

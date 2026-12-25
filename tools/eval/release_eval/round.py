@@ -65,10 +65,13 @@ from release_eval.runner import (
     resolve_in_scratch,
 )
 from release_eval.scope import (
+    Prerequisites,
     catalogue_facts,
     check_prerequisites,
+    materialise_folder,
     probe_installed,
     scope_of,
+    tree_files,
 )
 
 DEADLINE_SECONDS = 24 * 3600
@@ -81,6 +84,7 @@ COMPLETE_EXIT_CODES = (0, 1)
 """pytest and the agent suite exit 1 when a case failed: the step still ran to its end."""
 ROUND_DOCUMENT = "docs/phases/{round}-eval-fuzz.md"
 ROUND_PLAN = "docs/phases/{round}-eval-fuzz.plan.json"
+CATALOGUE_FOLDER = "docs/architecture/capabilities"
 """The round's plan as the cut froze it: the simple cases, the fuzz cases and each cell's budget (plan, The round loop,
 step 1)."""
 PLAN_KEYS = ("simple", "fuzz", "cells")
@@ -217,10 +221,16 @@ class PlanError(ValueError):
     """The tag's tree holds no usable frozen plan, so the round has nothing to reconcile its results against."""
 
 
-def frozen_plan(commit: str, round_id: str, command: Command = run_command) -> dict[str, Any]:
+def frozen_plan(
+    commit: str,
+    round_id: str,
+    planned_flags: Callable[[tuple[str, ...]], Sequence[str]],
+    command: Command = run_command,
+) -> dict[str, Any]:
     """The plan the cut froze in the tree of the tag's ``commit``, never the harness's (spec 017, Release scope;
-    FR-028): the scope of ``ROUND_DOCUMENT`` and the cases and cells of ``ROUND_PLAN``, checked against the
-    manifest schema's ``frozen``. A file the tag lacks stops the round, as does a plan that doesn't match."""
+    FR-028): the scope of ``ROUND_DOCUMENT`` and the cases and cells of ``ROUND_PLAN``, with the flags
+    ``planned_flags`` gives for that scope, checked against the manifest schema's ``frozen``. A file the tag lacks
+    stops the round, as does a plan that doesn't match."""
     document = f"{commit}:{ROUND_DOCUMENT.format(round=round_id)}"
     scope = scope_of(command(["git", "show", document], CHECKOUT), document)
     path = f"{commit}:{ROUND_PLAN.format(round=round_id)}"
@@ -230,7 +240,7 @@ def frozen_plan(commit: str, round_id: str, command: Command = run_command) -> d
         raise PlanError(f"{path} isn't JSON: {error}") from error
     if not isinstance(plan, dict) or sorted(plan) != sorted(PLAN_KEYS):
         raise PlanError(f"{path} must hold exactly {', '.join(PLAN_KEYS)}")
-    frozen = {"scope": list(scope), **plan}
+    frozen = {"scope": list(scope), **plan, "flags": sorted(set(planned_flags(scope)))}
     schema = json.loads(MANIFEST_SCHEMA.read_text(encoding="utf-8"))["properties"]["frozen"]
     errors = sorted(Draft202012Validator(schema).iter_errors(frozen), key=str)
     if errors:
@@ -274,7 +284,15 @@ def run_round(
     try:
         command(["git", "worktree", "add", "--detach", worktree, harness or tag], CHECKOUT)
         installation = install_candidate(tag, scratch, command)
-        frozen = frozen_plan(installation.manifest.commit, installation.manifest.round, command)
+        checked: list[Prerequisites] = []
+
+        def planned_flags(scope: tuple[str, ...]) -> list[str]:
+            checked.append(check_candidate(scope, installation, scratch, command))
+            return checked[0].flags_planned
+
+        frozen = frozen_plan(
+            installation.manifest.commit, installation.manifest.round, planned_flags, command
+        )
         manifest = dataclasses.replace(
             installation.manifest,
             harness_revision=command(["git", "rev-parse", "HEAD"], worktree).strip(),
@@ -287,7 +305,7 @@ def run_round(
         path = write_manifest(root, manifest)
         digest = manifest_digest(path)
         round_dir = path.parent
-        earlier = _prepare(round_dir, worktree, installation, frozen["scope"], command)
+        earlier = _prepare(round_dir, worktree, checked[0], frozen["scope"])
         steps = [
             simple_step(installation, worktree, round_dir, digest),
             fuzz_step(installation, worktree, round_dir, digest, earlier),
@@ -298,15 +316,26 @@ def run_round(
         clean_up(scratch, worktree, command)
 
 
-def _prepare(
-    round_dir: Path, worktree: Path, installation: Installation, scope: Sequence[str], command: Command
-) -> Path | None:
-    """Write the prerequisite check's answer for the frozen ``scope``, with the manifest's digest, and the agent
+def check_candidate(
+    scope: Sequence[str], installation: Installation, scratch: Path, command: Command
+) -> Prerequisites:
+    """The prerequisite check of ``scope`` on the installed candidate, against the catalogue and the tree of the
+    tag's commit, read from git: the harness worktree may be a later revision and only runs the suites."""
+    commit = installation.manifest.commit
+    folder = materialise_folder(commit, CATALOGUE_FOLDER, scratch / "catalogue", CHECKOUT, command)
+    files = tree_files(commit, CHECKOUT, command)
+    return check_prerequisites(
+        scope,
+        catalogue_facts(folder),
+        probe_installed(installation.python, scratch, files.__contains__, command),
+    )
+
+
+def _prepare(round_dir: Path, worktree: Path, answer: Prerequisites, scope: Sequence[str]) -> Path | None:
+    """Write the prerequisite check's ``answer`` for the frozen ``scope``, with the manifest's digest, and the agent
     plan, and the open findings' reproducers for the fuzz step to replay first. Gives the reproducer folder, or None
     when no earlier finding is open. An earlier summary that can't be read, or that is missing while its round has
     finding drafts, stops the round: its open findings would go unreplayed."""
-    facts = catalogue_facts(worktree / "docs" / "architecture" / "capabilities")
-    answer = check_prerequisites(scope, facts, probe_installed(installation.python, worktree, command))
     document = answer.document(scope, manifest_digest(round_dir / "manifest.json"))
     (round_dir / "prerequisites.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     write_plan(round_dir, worktree)

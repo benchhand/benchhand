@@ -24,7 +24,7 @@
 Missing or unread evidence is never a pass. A case's status follows its lines (FR-050): a result gives it; a start
 with no result is ``incomplete``, and a planned or required case with no line is ``unrun``. The required cases are
 the frozen plan's simple and fuzz cases, the four journeys of FR-018, each frozen scope capability and each flag the
-round meant to turn on; a required case needs ``pass``, and ``not-built`` is ``fail`` there. Elsewhere
+manifest froze as planned; a required case needs ``pass``, and ``not-built`` is ``fail`` there. Elsewhere
 ``not-built`` stands only for a capability outside the frozen scope that the line names with its phase, else it is
 ``fail`` (FR-003). An acceptance never changes a case's status (FR-040).
 
@@ -338,25 +338,21 @@ def flags_observed(round_dir: Path, digest: str, rejected: list[Rejected]) -> di
 
 def _prerequisite_cases(
     prerequisites: Mapping[str, Any] | None,
-    scope: Sequence[str] | None,
+    frozen: Mapping[str, Any] | None,
     manifest: Mapping[str, Any],
     flags: Mapping[str, str],
 ) -> list[Case]:
-    """A case per capability of the frozen ``scope``, ``pass`` only for an ``ok`` row of the answer and ``unrun``
-    without one (FR-003); a case per planned flag, ``pass`` only when a target observed it on (R11); a ``plan`` case,
-    ``unrun``, when the manifest has no frozen scope; a ``prerequisites`` case, ``unrun`` when the answer is absent,
-    of another candidate or malformed, and ``fail`` when it answers another scope than the frozen one; and a
-    ``blocked`` case per FreeCAD or kernel the runner didn't find."""
-    answer = answer_of(prerequisites)
-    if scope is None:
+    """A case per capability of the frozen scope, ``pass`` only for an ``ok`` row of the answer and ``unrun``
+    without one (FR-003); a case per flag the manifest froze as planned, whatever the answer says, ``pass`` only when
+    a target observed it on (R11); a ``plan`` case, ``unrun``, when the manifest has no frozen plan; a
+    ``prerequisites`` case, ``unrun`` when the answer is absent, of another candidate or malformed, and ``fail``
+    when it answers another scope or other planned flags than the frozen ones; and a ``blocked`` case per FreeCAD
+    or kernel the runner didn't find."""
+    if frozen is None:
         cases = [Case("plan", "prerequisite", "unrun")]
-    elif answer is None:
-        cases = [Case("prerequisites", "prerequisite", "unrun")]
     else:
-        answered, rows, planned = answer
-        cases = [Case(f"capability:{name}", "prerequisite", _row_status(rows.get(name))) for name in scope]
-        cases += [Case("prerequisites", "prerequisite", "fail")] if answered != list(scope) else []
-        cases += [Case(f"flag:{name}", "prerequisite", flags.get(name, "unrun")) for name in planned]
+        cases = _frozen_cases(answer_of(prerequisites), frozen)
+        cases += [Case(f"flag:{name}", "prerequisite", flags.get(name, "unrun")) for name in frozen["flags"]]
     found = manifest["found"]
     missing = [("freecad", found["freecad"])] + [
         (f"kernel:{k}", v) for k, v in sorted(found["kernels"].items())
@@ -364,6 +360,19 @@ def _prerequisite_cases(
     return cases + [
         Case(f"runner:{name}", "prerequisite", "blocked") for name, value in missing if value is None
     ]
+
+
+def _frozen_cases(
+    answer: tuple[list[str], dict[str, Any], list[str]] | None, frozen: Mapping[str, Any]
+) -> list[Case]:
+    """The capability cases and the ``prerequisites`` case of the answer against the frozen scope and flags."""
+    if answer is None:
+        return [Case("prerequisites", "prerequisite", "unrun")]
+    answered, rows, planned = answer
+    scope = frozen["scope"]
+    cases = [Case(f"capability:{name}", "prerequisite", _row_status(rows.get(name))) for name in scope]
+    same = answered == list(scope) and sorted(planned) == sorted(frozen["flags"])
+    return cases if same else [*cases, Case("prerequisites", "prerequisite", "fail")]
 
 
 def _row_text(prerequisites: Mapping[str, Any], case: str) -> str:
@@ -512,7 +521,8 @@ def _manifest(round_dir: Path) -> tuple[dict[str, Any], str]:
     )
     if errors:
         raise ReportRefusedError(
-            f"{round_dir / 'manifest.json'} doesn't match its schema: {errors[0].message}"
+            f"{round_dir / 'manifest.json'} doesn't match its schema: {errors[0].message}; a round written by an"
+            " older runner can't be reported: move its folder aside and run the round again"
         )
     return manifest, manifest_digest(round_dir / "manifest.json")
 
@@ -535,7 +545,7 @@ def build_report(round_dir: Path, earlier_dirs: Sequence[Path] = ()) -> RoundRep
     scope = frozen["scope"] if frozen else None
     flags = flags_observed(round_dir, digest, rejected)
     cases = case_statuses(read_plan(round_dir), lines, scope or (), required) + _prerequisite_cases(
-        prerequisites, scope, manifest, flags
+        prerequisites, frozen, manifest, flags
     )
     earlier, unread = findings_module.read_earlier_rounds(earlier_dirs)
     previous, previous_bytes = _previous_findings(round_dir, manifest)
@@ -629,7 +639,7 @@ def _plan_body(report: RoundReport) -> str:
     ]
     rows += [
         f"- Flag to turn on: {flag}, {'observed on' if statuses.get(f'flag:{flag}') == 'pass' else 'not observed on'}"
-        for flag in report.prerequisites.get("flags_planned", [])
+        for flag in (frozen_of(report.manifest) or {}).get("flags", [])
     ]
     rows += [f"- Step {step}: {report.steps.get(step, 'did not run')}" for step in EXPECTED_STEPS]
     rows += [f"- Journey {name}: {statuses[f'journey:{name}']}" for name in REQUIRED_JOURNEYS]
