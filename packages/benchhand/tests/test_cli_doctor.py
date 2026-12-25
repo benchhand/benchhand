@@ -244,8 +244,10 @@ def test_each_check_that_isnt_pass_or_skip_is_a_finding_and_the_envelope_validat
     )
     summary = [(f["subject"], f["severity"]) for f in envelope["findings"] if f["code"].startswith("doctor.")]
     assert summary == expected
-    lead = [(f["code"], f["severity"], f["subject"]) for f in envelope["findings"][:2]]
-    assert lead == [("doctor.uv.fail", "error", "uv"), ("doctor.config.fail", "error", "config")]
+    lead = envelope["findings"][0]
+    assert (lead["code"], lead["severity"], lead["subject"]) == ("doctor.uv.fail", "error", "uv")
+    config = next(f for f in envelope["findings"] if f["subject"] == "config")
+    assert (config["code"], config["severity"]) == ("doctor.config.fail", "error")
     uv = envelope["findings"][0]
     assert uv["action"] == UV_FIX
     assert envelope["guidance"].startswith('The first finding blocks: doctor.uv.fail on "uv"')

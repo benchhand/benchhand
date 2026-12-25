@@ -70,12 +70,13 @@ from benchhand_core.env import tools as doctor_tools
 from benchhand_core.env.checks import _NO_FIX as CONFIG_FIX_FALLBACK
 from benchhand_core.env.checks import CheckSource, ConfigCheck, OwnerMissingCheck, provider_id_segments
 from benchhand_core.env.providers import (
-    ENVIRONMENT_STEP_PREFIX,
     ProviderEnvironmentCheck,
     ProviderManifestCheck,
 )
 from benchhand_core.env.setup import CONSENT_MISSING, SetupContext, StepDone, StepOutcome
 from benchhand_core.env.steps import StorageSource
+from benchhand_core.freecad import host as freecad_host
+from benchhand_core.freecad import versions as freecad_versions
 from benchhand_core.middleware import Chain
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.project.open import Opened, open_project
@@ -922,14 +923,18 @@ SCENARIOS = {
 }
 
 VERSION_OUTPUT = {"uv": "uv 0.9.7 (0adb44480 2025-10-30)", "git": "git version 2.50.0"}
-"""What a healthy host's program prints for ``--version``, for the programs whose check reads the line. Any other
-program the doctor probes prints ``<program> 1.0.0``: a check that doesn't read it as a version fires on the healthy
-host as well, so it is no difference the scenario makes."""
+"""What a healthy host's program prints for ``--version``, for the programs whose check reads a line of its own
+shape. Any other program the doctor probes prints ``<program> <version>``, with the newest version FreeCAD's shipped
+list supports, which the FreeCAD check reads. The fixture refuses a stub whose check doesn't pass."""
+
+
+def _stub_output(program: str) -> str:
+    return VERSION_OUTPUT.get(program) or f"{program} {freecad_versions.shipped().supported()[0]}"
 
 
 def _program_stub(folder: Path, program: str, *, broken: bool = False) -> None:
     """A ``program`` in ``folder`` that prints its version, or with ``broken`` exits 1 and says nothing."""
-    body = "exit 1" if broken else f"echo '{VERSION_OUTPUT.get(program, f'{program} 1.0.0')}'"
+    body = "exit 1" if broken else f"echo '{_stub_output(program)}'"
     stub = folder / program
     stub.write_text(f"#!/bin/sh\n{body}\n")
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
@@ -937,7 +942,9 @@ def _program_stub(folder: Path, program: str, *, broken: bool = False) -> None:
 
 def _host_folders(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """A home and a data folder of the world's own, and no ``FREECADCMD``, so no FreeCAD of the machine the test runs
-    on (one in ``~/.local/bin``, one the user installed) changes the fixes."""
+    on (one in ``~/.local/bin``, one the user installed, one in ``/Applications`` on a Mac) changes the fixes: the
+    lookup's system folder for ``FreeCAD.app`` is an empty one of the world's own."""
+    monkeypatch.setattr(freecad_host, "_MACOS_APPLICATIONS", (world.root / "Applications",))
     monkeypatch.setenv("HOME", str(world.root / "home"))
     monkeypatch.setenv("XDG_DATA_HOME", str(world.root / "data"))
     monkeypatch.delenv("FREECADCMD", raising=False)
@@ -947,9 +954,11 @@ def _controlled_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, with_host_tools: bool = True
 ) -> Path:
     """Make the ``PATH`` a folder of the test's own: the host's ``uv`` and ``git`` linked into it, unless
-    ``with_host_tools`` is false, and nothing else, so no FreeCAD on the host's ``PATH`` is found. Returns the folder."""
+    ``with_host_tools`` is false, and nothing else, so no FreeCAD on the host's ``PATH`` is found, nor one in
+    ``/Applications`` (the lookup's system folder is an empty one of ``tmp_path``). Returns the folder."""
     tools = tmp_path / "bare"
     tools.mkdir()
+    monkeypatch.setattr(freecad_host, "_MACOS_APPLICATIONS", (tmp_path / "Applications",))
     host_path = os.environ["PATH"]
     monkeypatch.setenv("PATH", str(tools))
     if with_host_tools:
@@ -1080,7 +1089,22 @@ def healthy(tmp_path_factory: pytest.TempPathFactory) -> Healthy:
             for program in programs:
                 _program_stub(folder, program, broken=broken)
         patch.setenv("PATH", str(tools.working))
-        return Healthy(tools, _run_recording_doctor(("doctor",)))
+        baseline = _run_recording_doctor(("doctor",))
+    refused = {
+        program: check["status"]
+        for program in programs
+        for source in baseline.sources
+        if source.probe is not None and source.probe.program == program
+        for check in baseline.checks
+        if check["id"] == source.id and check["status"] != "pass"
+    }
+    if refused:
+        pytest.fail(
+            "the healthy host's stub is not accepted by the check that probes it: "
+            + ", ".join(f"{program} ({status})" for program, status in refused.items()),
+            pytrace=False,
+        )
+    return Healthy(tools, baseline)
 
 
 def _observe(  # noqa: PLR0913  (the fixtures of one run)
@@ -1209,18 +1233,17 @@ def _shape_problems(run: Run) -> list[str]:
     problems += [
         f"the registered check {each} is not in the report" for each in registered if each not in ids
     ]
-    segments = provider_id_segments(run.provider_names)
-    problems += [
-        f"the provider {name} has no environment check"
-        for name, segment in segments.items()
-        if not isinstance(registered.get(f"{ENVIRONMENT_STEP_PREFIX}{segment}"), ProviderEnvironmentCheck)
-    ]
-    problems += [
-        f"the provider check {each} is for no provider the doctor found"
-        for each, source in registered.items()
-        if isinstance(source, ProviderEnvironmentCheck | ProviderManifestCheck)
-        and each not in _provider_of(run)
-    ]
+    provider_of = _provider_of(run)
+    for kind, label in ((ProviderManifestCheck, "manifest"), (ProviderEnvironmentCheck, "environment")):
+        held = Counter(provider_of.get(source.id) for source in run.sources if isinstance(source, kind))
+        problems += [
+            f"the provider {name} has {held[name]} {label} checks"
+            for name in run.provider_names
+            if held[name] != 1
+        ]
+        problems += [
+            f"{held[None]} {label} checks are for no provider the doctor found" for _ in [0] if held[None]
+        ]
     for check in run.checks:
         fix = check.get("fix")
         if check["status"] == "pass" and fix:
