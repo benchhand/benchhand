@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The FreeCAD provider from a release candidate's own artifacts, installed outside this checkout, under the real
-FreeCAD 1.1.4 (spec 015, FR-060; bead bhn-rz58t; docs/release/candidates.md, Install a candidate).
+FreeCAD of ``FREECAD_VERSION`` (spec 015, FR-060; bead bhn-rz58t; docs/release/candidates.md, Install a candidate).
 
 A copy of the checkout is stamped and built as release-candidate.yml does it: ``release_gate stamp`` and ``uv build
 --all-packages``. The stamp pins benchhand-contracts, benchhand-freecad and benchhand-provider in the FreeCAD lock at
@@ -17,7 +17,7 @@ installs the lock into ``site/`` with FreeCAD's own installer, and calls ``cad-a
 - with it naming the downloaded wheel folder, the installer takes the pins from there by their sha256, the hook
   passes and its document is a readable ``.FCStd`` that FreeCAD read back.
 
-It needs FreeCAD 1.1.4's ``freecadcmd``, which ``FREECADCMD`` or ``PATH`` names, and skips without it, as the other
+It needs the ``freecadcmd`` of that FreeCAD, which ``FREECADCMD`` or ``PATH`` names, and skips without it, as the other
 real-FreeCAD tests do; freecad-qualification.yml runs it on each platform. The builds and the installs make it a
 ``wheel`` test.
 """
@@ -25,20 +25,19 @@ real-FreeCAD tests do; freecad-qualification.yml runs it on each platform. The b
 from __future__ import annotations
 
 import json
-import os
 import shutil
-import subprocess
 import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 from _rc_wheels import UV, copy_sources, install_host, ok_in, outside_env, stamp_and_build
+from freecad_real import real_freecadcmd, wanted_version
 from release_gate.dist import FREECAD_PINS, check_freecad_dist
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.3.0rc1"
-FREECAD_VERSION = "FreeCAD 1.1.4"
+FREECAD_VERSION = wanted_version()
 BOX = ROOT / "providers" / "kernel" / "conformance" / "geometry" / "box.step"
 """A box STEP the kernel provider exported: the one part of the scene the hook exports."""
 MARKER = "benchhand-environment.json"
@@ -93,24 +92,13 @@ print(json.dumps({
 call's opened inputs, and one document export, printed as JSON, with each artifact's bytes saved in ``argv[1]``."""
 
 
-def real_freecadcmd() -> Path | None:
-    """The FreeCAD 1.1.4 ``freecadcmd`` that ``FREECADCMD`` or ``PATH`` names, or None."""
-    named = os.environ.get("FREECADCMD") or shutil.which("freecadcmd")
-    if not named:
-        return None
-    try:
-        printed = subprocess.run(
-            [named, "--version"], capture_output=True, text=True, timeout=60, check=False
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return Path(named).resolve() if printed.startswith(FREECAD_VERSION) else None
-
-
-FREECADCMD = real_freecadcmd()
+_FOUND = real_freecadcmd(FREECAD_VERSION)
+FREECADCMD = _FOUND.resolve() if _FOUND else None
 pytestmark = [
     pytest.mark.wheel,
-    pytest.mark.skipif(FREECADCMD is None, reason="needs FreeCAD 1.1.4's freecadcmd"),
+    pytest.mark.skipif(
+        FREECADCMD is None, reason=f"needs the freecadcmd of FreeCAD {FREECAD_VERSION or 'FREECAD_VERSION'}"
+    ),
     pytest.mark.skipif(UV is None, reason="needs uv"),
 ]
 
