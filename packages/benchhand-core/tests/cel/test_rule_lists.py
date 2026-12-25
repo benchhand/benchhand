@@ -10,6 +10,7 @@ the compile tool wrote for ``dispatch.cel.toml`` beside it, with one field chang
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -1014,6 +1015,24 @@ class TestCompile:
         assert hashlib.sha256(project.bundle.read_bytes()).hexdigest() == b.sha256
         published = json.loads(project.bundle.read_text(encoding="utf-8"))
         assert published["rule_list"]["source_sha256"] == hashlib.sha256(newer).hexdigest()
+
+    def test_a_publication_that_fails_leaves_no_rules_cache_folder(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        """bhn-hm9mn: a write failure (a full disk) while the bundle is published refuses the compile and leaves no
+        ``.benchhand/rules`` folder behind, in a project that had none: the bundle is published beside its list in
+        the folder the list is in, so no folder of the cache is made before it is written."""
+        shutil.rmtree(project.root / ".benchhand")
+
+        def full_disk(point: str) -> None:
+            if point == "classified":
+                raise OSError(errno.ENOSPC, "no space left on device")
+
+        with fault_hook(full_disk), pytest.raises(OSError, match="no space left"):
+            load_bundle(host, project.source, compiler=CountingCompiler())
+
+        assert not (project.root / ".benchhand" / "rules").exists()
+        assert not project.bundle.exists()
 
     def test_an_opened_projects_compile_publishes_under_its_store_lock(
         self, tmp_path: Path, host: CelHost, selected: Path, monkeypatch: pytest.MonkeyPatch
