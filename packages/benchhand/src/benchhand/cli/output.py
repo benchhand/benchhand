@@ -14,6 +14,7 @@ The output table of FR-064:
 |                                              | whose first finding is ``infra.``        |                           |             |
 | input that doesn't parse, a refusal          | the envelope, or its text                | nothing more              | by FR-006   |
 | a tool result (``ok`` or ``pending``)        | the envelope, or its text                | a one-line status         | by FR-006   |
+| a command's second result (``--json``)       | nothing: the first result is the one     | the envelope, a status    | by FR-006   |
 
 A usage error is Click's, or the edge's own for a malformed ``--limit`` (``print_usage_failure``), which prints on
 stderr alone in both modes. ``print_envelope`` prints the envelope on stdout and
@@ -123,15 +124,27 @@ def status_line(envelope: Envelope, command: str) -> str:
     return f"{command}: {outcome}"
 
 
-def print_envelope(
-    envelope: Envelope, *, command: str, as_json: bool, home: Path | None, show: PayloadText | None = None
+def print_envelope(  # noqa: PLR0913 - the envelope, then each keyword of how it prints
+    envelope: Envelope,
+    *,
+    command: str,
+    as_json: bool,
+    home: Path | None,
+    show: PayloadText | None = None,
+    secondary: bool = False,
 ) -> int:
     """Print ``envelope`` as the table says and return its exit code (FR-006). Stdout gets the envelope, as JSON or
     as text with ``show``'s lines for an ``ok`` payload, and is flushed whole before stderr gets the status line of
     a tool result, so the two never mix. A refusal and an error print nothing on stderr. ``home`` is the host's
     home, ``Edge.home``, which the text shows as ``~``; it is required so that no caller leaves it out, and the
-    JSON is never changed by it."""
-    typer.echo(render_json(envelope) if as_json else render_text(envelope, home, show), nl=as_json)
+    JSON is never changed by it. With ``secondary`` the envelope is a command's second result, such as the warm-up
+    of ``doctor --warm``: in JSON mode stdout already holds the command's one envelope (FR-008), so it goes to stderr
+    instead; the text goes on to stdout as ever."""
+    typer.echo(
+        render_json(envelope) if as_json else render_text(envelope, home, show),
+        nl=as_json,
+        err=secondary and as_json,
+    )
     if envelope.status in _PRINTED_STATUSES:
         typer.echo(_under_home(status_line(envelope, command), home), err=True)
     return exit_code(envelope)

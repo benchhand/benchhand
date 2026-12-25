@@ -18,7 +18,9 @@ FR-037, FR-074, FR-075; research R12; critique C5; security review S1 and S6).
 - ``start`` warms the runnable providers of a discovery, the authorized and selected ones (FR-074), and returns at
   once. Its thread feeds one job per provider into the build queue as space opens; its end is signalled once every
   job has ended. A start while a warm-up runs reuses that one, and says which providers it covers (``WarmStart``).
-  ``state`` starts nothing.
+  A start that reuses a warm-up changes nothing of it: only the start that is accepted runs its ``accepted`` callback,
+  under the lock, so what the caller binds to the warm-up (``ProviderHost`` keeps the lock bytes the call opened)
+  is the accepted call's, from before the first provider is asked for to the warm-up's end. ``state`` starts nothing.
 - ``close`` refuses later callers, wakes every lease's wait with the closed failure, fails the queued jobs, cancels
   the running ones, and gives and logs the threads still running at its deadline. A job that ends after the close
   reads ``stopped``, even on a found folder. A stopped build removes its partial folder.
@@ -198,9 +200,12 @@ class EnvironmentWarmer:
 
     # ---- the warm-up
 
-    def start(self, discovery: Discovery) -> WarmStart:
+    def start(self, discovery: Discovery, accepted: Callable[[], None] | None = None) -> WarmStart:
         """Start warming the missing environments of the runnable providers, and return at once. A warm-up that
-        runs is reused, and nothing more starts."""
+        runs is reused, and nothing more starts, ``accepted`` not called. ``accepted`` is called once, under the
+        lock and before the warm-up's thread starts, when this start begins a warm-up: it must not block or call
+        back into the warmer. The providers the start covers are read under the lock, before the warm-up's thread
+        can end and clear them."""
         with self._lock:
             if self._warm_up is not None:
                 return WarmStart(True, self._warm_up, self._warm_names)
@@ -209,10 +214,12 @@ class EnvironmentWarmer:
                 ended.set()
                 return WarmStart(False, ended)
             self._warm_up = ended
-            self._warm_names = frozenset(provider.name for provider in discovery.providers)
-            self._warming = set(self._warm_names)
+            names = self._warm_names = frozenset(provider.name for provider in discovery.providers)
+            self._warming = set(names)
+            if accepted is not None:
+                accepted()
             self._spawn(self._warm, (discovery.providers, ended), "environment-warm-up")
-        return WarmStart(False, ended, self._warm_names)
+            return WarmStart(False, ended, names)
 
     def _warm(self, providers: tuple[DiscoveredProvider, ...], ended: threading.Event) -> None:
         held: list[_Job] = []
@@ -251,6 +258,12 @@ class EnvironmentWarmer:
             return None
         finally:
             self._warming.discard(name)
+
+    def wait(self, timeout: float) -> bool:
+        """True once no warm-up runs, waiting at most ``timeout`` seconds for the one that does. Starts nothing."""
+        with self._lock:
+            running = self._warm_up
+        return True if running is None else running.wait(max(0.0, timeout))
 
     # ---- the preflight
 

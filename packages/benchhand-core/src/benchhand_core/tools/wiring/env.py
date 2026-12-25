@@ -11,10 +11,11 @@ from types import MappingProxyType
 
 from benchhand_core.env.setup_tool import env_setup_body
 from benchhand_core.env.tools import env_doctor_body
+from benchhand_core.env.warm import env_warm_body
 from benchhand_core.middleware.build import BodyFactory, RunInputs
-from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
 from benchhand_core.providers import ProviderHost
-from benchhand_core.tools.wiring.shared import built_factory, not_built
+from benchhand_core.tools.wiring.shared import built_factory
 
 
 def _env_doctor(inputs: RunInputs) -> ToolBody:
@@ -27,6 +28,15 @@ def _env_doctor(inputs: RunInputs) -> ToolBody:
     return env_doctor_body(inputs, providers=host, reserved=getattr(inputs, "reserved_names", frozenset()))
 
 
+def _env_warm(inputs: RunInputs) -> ToolBody:
+    """The body of ``env.warm`` over the run's provider host. An edge with no host, such as a run outside a project,
+    binds none, so the tool is neither listed nor dispatched, as the provider tools are (spec 009, FR-024)."""
+    host = getattr(inputs, "providers", None)
+    if not isinstance(host, ProviderHost):
+        return PlaceholderBody("env.warm")
+    return env_warm_body(host)
+
+
 def _env_setup(inputs: RunInputs) -> ToolBody:
     """Spec 009's ``env.setup`` body, over the run's inputs, with the run's record bound in force."""
     return built_factory(lambda: env_setup_body(inputs))(inputs)
@@ -36,6 +46,6 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "env.doctor": _env_doctor,
         "env.setup": _env_setup,
-        "env.warm": not_built("env.warm"),  # STUB(bhn-mol-rk7c.1)
+        "env.warm": _env_warm,
     }
 )
