@@ -168,13 +168,21 @@ def project_open_body(
         if isinstance(held, Envelope):
             return held
         opened, binding = held
-        if opened.initialised or opened.created_repo:
-            written(opened.folder)
-        if opened.queued:
-            runner.dispatch(call.context, opened.folder, opened.queued)
+        _after_open(call, opened, runner, written)
         return _payload(binding, opened, read_only=read_only)
 
     return body
+
+
+def _after_open(
+    call: CallState, opened: Opened, runner: QueuedBuilds, settings_written: Callable[[Path], None]
+) -> None:
+    """What follows an open that succeeded: the run is told when it wrote ``benchhand.toml``, then the versions it
+    queued go to ``runner``."""
+    if opened.initialised or opened.created_repo:
+        settings_written(opened.folder)
+    if opened.queued:
+        runner.dispatch(call.context, opened.folder, opened.queued)
 
 
 def _unwatched(_folder: Path) -> None:
