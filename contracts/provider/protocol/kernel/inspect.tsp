@@ -10,6 +10,7 @@ import "../../../drawing/annotations.tsp";
 import "../../../drawing/sheet.tsp";
 import "../../../project/drawing.tsp";
 import "../../../project/shared.tsp";
+import "../../../store/features.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -30,6 +31,7 @@ union KernelInspectInput {
   KernelDrawSheetInput,
   KernelMountDistanceInput,
   KernelToolReachInput,
+  KernelSupportMapInput,
 }
 
 /** The geometry of the version the host resolved (FR-037, FR-065). No inspection names a version: the provider never resolves one */
@@ -155,6 +157,38 @@ model KernelWallThicknessInput {
 
   /** The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid` */
   rotation?: Project.Shared.ProjectRotation;
+}
+
+/** Where a part's FDM supports would go, in each orientation the request names (design-v8.8 §14 M6.5): the faces past `overhang_max_deg` that need support and, by rays cast from them along -z, the faces those supports land on. The provider resolves each `protect` feature id to the faces of the part's STEP that hold its witness points in `features`, as `draw_sheet` does, and decides those faces exactly or names them unclassified. It measures and never judges: which face may take support is the host's */
+model KernelSupportMapInput {
+  operation: "support_map";
+  ...KernelVersionGeometry;
+  parts?: KernelPartNumbers;
+
+  /** A features.json (store/features FeaturesDocument) that holds each requested part's entry, with its sha256 */
+  features: KernelFileRef;
+
+  /** The feature ids whose faces the map decides exactly, each once: a part's `[hints.fdm]` protect */
+  @minItems(1)
+  @maxItems(64)
+  @uniqueItems
+  protect: Store.Features.FeatureSlug[];
+
+  /** The orientations to map, each a part's print orientation, at most 16: the result has one map for each, in this order. A rotation about an axis of no length is refused with `kernel.query_invalid` before any part is read */
+  @minItems(1)
+  @maxItems(16)
+  orientations: KernelSupportOrientation[];
+
+  /** The steepest overhang that prints without support, in degrees from vertical, over 0 and under 90: a face whose outward normal points down by more than this from horizontal needs support */
+  @minValueExclusive(0)
+  @maxValueExclusive(90)
+  overhang_max_deg: float64;
+}
+
+/** How a part lies on the bed: as modelled, or turned about the origin by a rotation */
+union KernelSupportOrientation {
+  "as-modelled",
+  Project.Shared.ProjectRotation,
 }
 
 /** The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037) */
@@ -441,6 +475,7 @@ union KernelInspectOutput {
   KernelDrawSheetOutput,
   KernelMountDistanceOutput,
   KernelToolReachOutput,
+  KernelSupportMapOutput,
 }
 
 /** Axis-aligned bounds, in mm */
@@ -644,6 +679,112 @@ model KernelWallThicknessOutput {
     @maxItems(5000)
     parts: KernelWallThicknessPart[];
   };
+}
+
+model KernelSupportMapOutput {
+  operation: "support_map";
+  kernel: KernelIdentity;
+  values: {
+    @maxItems(5000)
+    parts: KernelSupportMapPart[];
+  };
+}
+
+/** One part's support map. `mapped` when the part has at most 2,000 faces and holds a valid closed solid, and every face of its STEP belongs to one, with one `maps` entry for each requested orientation, in the request's order; otherwise `unmapped`, with `reason` and no map, which says nothing about where supports go. `features` resolves each requested `protect` id, and none of an unmapped part */
+@extension(
+  "if",
+  #{ properties: #{ status: #{ `enum`: #["mapped"] } }, required: #["status"] }
+)
+@extension("then", #{ required: #["maps"] })
+@extension("else", #{ required: #["reason"], not: #{ required: #["maps"] } })
+model KernelSupportMapPart {
+  pn: KernelPartNumber;
+  status: KernelSupportMapStatus;
+
+  @minLength(1)
+  @maxLength(4000)
+  reason?: string;
+
+  @maxItems(64)
+  features: KernelSupportFeature[];
+
+  @maxItems(16)
+  maps?: KernelSupportMap[];
+}
+
+/** Whether a part is mapped */
+union KernelSupportMapStatus {
+  "mapped",
+  "unmapped",
+}
+
+/** A `protect` feature id with the B-rep faces of the part's STEP that hold its witness points, each once: `faces` when every witness lies on exactly one face whose outward normal there is the witness's, else `unresolved`, which says why, and no face */
+@extension(
+  "oneOf",
+  #[#{ required: #["faces"] }, #{ required: #["unresolved"] }]
+)
+model KernelSupportFeature {
+  id: Store.Features.FeatureSlug;
+
+  @minItems(1)
+  @maxItems(4096)
+  faces?: KernelFaceIndex[];
+
+  @minLength(1)
+  @maxLength(4000)
+  unresolved?: string;
+}
+
+/** A face's B-rep index in the part's STEP, counted from 0 as a KernelFaceRef counts */
+@minValue(0)
+scalar KernelFaceIndex extends integer;
+
+/** Where supports go with the part in `orientation`, turned about the origin and resting on the bed, the plane of its lowest point. `overhangs` lists each face that needs support: a planar face whose outward normal points down past the threshold, or a curved face where a sample point's normal does, either off the bed. `landings` lists each face a ray cast along the print files' -z from an overhang's sample points first meets, entering the material from above, with the overhangs whose rays met it. `unclassified` lists each face the provider can't decide: a curved face no sample shows to need support and no exact rule clears, a face a ray met on its boundary or from inside, a face whose normal or height lies within numerical error of the threshold or the bed, or that the print files' precision (the 3MF's six decimals and the agreement its export check allows with the STL) could tilt across the threshold, and a resolved protected face that lies under an overhang or an undecided face, by the exact projection of that face along -z, where no ray was seen to land. A face is out of reach of the projections only when every normal of it, bounded over the whole face, points down by more than that precision can tilt it. No tolerance clears a face, and the map decides the part as the print files' six-decimal matrix places it: turned by that matrix when it is a rotation, else read through the linear map from the exact rotation to it, with a vertical cylinder's or cone's normal and a height banded by what the rounding can still move. A resolved protected face in none of the three lists needs no support and receives none: exact. Every other face is decided only as far as its samples go. `support_area_mm2` is the summed area of the overhang faces, whole faces, to order orientations by */
+model KernelSupportMap {
+  orientation: KernelSupportOrientation;
+
+  @maxItems(2000)
+  overhangs: KernelSupportOverhang[];
+
+  @maxItems(2000)
+  landings: KernelSupportLanding[];
+
+  @maxItems(2000)
+  unclassified: KernelSupportUnclassified[];
+
+  @minValue(0)
+  support_area_mm2: float64;
+}
+
+/** A face that needs support, and its area */
+model KernelSupportOverhang {
+  face: KernelFaceIndex;
+
+  @minValue(0)
+  area_mm2: float64;
+}
+
+/** A face supports land on, and the overhang faces whose rays landed there, each once */
+model KernelSupportLanding {
+  face: KernelFaceIndex;
+
+  @minItems(1)
+  @maxItems(2000)
+  from: KernelFaceIndex[];
+}
+
+/** A face the provider can't decide, and why: `curved` for a curved face whose need of support no sample or exact rule decides, `boundary` for one a ray met on its edge or from inside, `shadowed` for a protected face under any area of an overhang's or an undecided face's projection where no ray was seen to land, `ambiguous` for a face whose normal lies within numerical error of the threshold, either side, or that the print files' precision could tilt across it, or a downward face whose top lies above the bed by no more than that error, or on it where the print files' matrix isn't a rotation, so the rounding may lift it */
+model KernelSupportUnclassified {
+  face: KernelFaceIndex;
+  reason: KernelSupportUnclassifiedReason;
+}
+
+/** Why a face is unclassified */
+union KernelSupportUnclassifiedReason {
+  "curved",
+  "boundary",
+  "shadowed",
+  "ambiguous",
 }
 
 /** What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps) */
@@ -1917,6 +2058,113 @@ model KernelQueryInvalidOutput {
 );
 
 @@example(KernelWallRaysOutside, #{ across: 0, up: 0 });
+
+@@example(
+  KernelSupportMapPart,
+  #{
+    pn: "LMP-0004",
+    status: "unmapped",
+    reason: "the part holds no valid closed solid",
+    features: #[
+      #{
+        id: "seat_bore",
+        unresolved: "the part isn't mapped: the part holds no valid closed solid",
+      }
+    ],
+  }
+);
+
+@@example(KernelSupportFeature, #{ id: "seat_bore", faces: #[6, 7] });
+
+@@example(
+  KernelSupportMap,
+  #{
+    orientation: "as-modelled",
+    overhangs: #[#{ face: 7, area_mm2: 28.274333882308138 }],
+    landings: #[#{ face: 2, from: #[7] }],
+    unclassified: #[#{ face: 9, reason: "ambiguous" }],
+    support_area_mm2: 28.274333882308138,
+  }
+);
+
+@@example(KernelSupportOverhang, #{ face: 7, area_mm2: 28.274333882308138 });
+
+@@example(KernelSupportLanding, #{ face: 2, from: #[7] });
+
+@@example(KernelSupportUnclassified, #{ face: 9, reason: "shadowed" });
+
+@@example(
+  KernelSupportMapInput,
+  #{
+    operation: "support_map",
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/part.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "built",
+      }
+    ],
+    parts: #["LMP-0003"],
+    features: #{
+      path: "/work/lamp/.benchhand/jobs/01J/kernel/build123d/parts/LMP-0003/features.json",
+      sha256: "4444444444444444444444444444444444444444444444444444444444444444",
+    },
+    protect: #["seat_bore"],
+    orientations: #[#{ axis: #[1, 0, 0], deg: 180 }, "as-modelled"],
+    overhang_max_deg: 45,
+  }
+);
+
+@@example(
+  KernelSupportMapOutput,
+  #{
+    operation: "support_map",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    values: #{
+      parts: #[
+        #{
+          pn: "LMP-0003",
+          status: "mapped",
+          features: #[#{ id: "seat_bore", faces: #[6, 7] }],
+          maps: #[
+            #{
+              orientation: #{ axis: #[1, 0, 0], deg: 180 },
+              overhangs: #[#{ face: 7, area_mm2: 28.274333882308138 }],
+              landings: #[],
+              unclassified: #[],
+              support_area_mm2: 28.274333882308138,
+            },
+            #{
+              orientation: "as-modelled",
+              overhangs: #[],
+              landings: #[],
+              unclassified: #[],
+              support_area_mm2: 0,
+            }
+          ],
+        },
+        #{
+          pn: "LMP-0004",
+          status: "unmapped",
+          reason: "the part holds no valid closed solid",
+          features: #[
+            #{
+              id: "seat_bore",
+              unresolved: "the part isn't mapped: the part holds no valid closed solid",
+            }
+          ],
+        }
+      ],
+    },
+  }
+);
 
 @@example(
   KernelWallThicknessPart,

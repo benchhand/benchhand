@@ -67,10 +67,21 @@ direction: right
     "b": "KernelInstancePath" { constraint: "req" }
   }
 }
-"stub__provider_protocol__KernelFileRef": {
-  class: stub
-  label: "KernelFileRef"
-  link: "./kernelbuildoutput.svg"
+"provider_protocol__PartGeometry": {
+  class: owned
+  label: "PartGeometry  «type»"
+  shape: sql_table
+  "pn": "KernelPartNumber" { constraint: "req" }
+  "step": "KernelFileRef" { constraint: "req" }
+  "glb": "KernelFileRef" { constraint: "req" }
+  "source": "enum built|reused" { constraint: "req" }
+}
+"provider_protocol__KernelFileRef": {
+  class: owned
+  label: "KernelFileRef  «type»"
+  shape: sql_table
+  "path": "KernelAbsPath" { constraint: "req" }
+  "sha256": "Sha256" { constraint: "req" }
 }
 "stub__provider_protocol__KernelInspectInput": {
   class: stub
@@ -82,21 +93,17 @@ direction: right
   label: "KernelPartRef"
   link: "./kernelstepqueryinput.svg"
 }
-"stub__provider_protocol__PartGeometry": {
-  class: stub
-  label: "PartGeometry"
-  link: "./kernelinspectinput.svg"
-}
 
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
 "stub__provider_protocol__KernelPartRef" -> "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelope": { class: inheritance }
 "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelopeFile" -> "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelope": { class: inheritance }
 "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelToolReachInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
-"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"provider_protocol__PartGeometry" -> "provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
-"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelToolReachInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelToolReachInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelToolReachInput"."occurrences" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceOccurrence": "occurrences [1..5000]" { class: composition }
-"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelopeFile"."step" -> "stub__provider_protocol__KernelFileRef": "step [1]" { class: composition }
+"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelopeFile"."step" -> "provider_protocol__KernelFileRef": "step [1]" { class: composition }
 "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReach"."envelope" -> "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelope": "envelope [1]" { class: composition }
 "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelToolReachInput"."reaches" -> "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReach": "reaches [1..2000]" { class: composition }

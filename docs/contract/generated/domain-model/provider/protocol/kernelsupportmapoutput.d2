@@ -1,0 +1,96 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelSupportMapOutput": {
+  class: aggregate
+  label: "KernelSupportMapOutput"
+  "provider_protocol__KernelSupportMapOutput": {
+    class: owned
+    label: "KernelSupportMapOutput  «type»"
+    shape: sql_table
+    "operation": "const support_map" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelSupportMapOutput__values": {
+    class: owned
+    label: "KernelSupportMapOutput.values  «type»"
+    shape: sql_table
+    "parts": "KernelSupportMapPart[0..5000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelSupportMapPart": {
+    class: owned
+    label: "KernelSupportMapPart  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "status": "KernelSupportMapStatus = mapped|unmapped" { constraint: "req" }
+    "reason": "string"
+    "features": "KernelSupportFeature[0..64]" { constraint: "req" }
+    "maps": "KernelSupportMap[0..16]"
+  }
+  "provider_protocol__KernelSupportFeature": {
+    class: owned
+    label: "KernelSupportFeature  «type»"
+    shape: sql_table
+    "id": "FeatureSlug" { constraint: "req" }
+    "faces": "KernelFaceIndex[1..4096]"
+    "unresolved": "string"
+  }
+  "provider_protocol__KernelSupportMap": {
+    class: owned
+    label: "KernelSupportMap  «type»"
+    shape: sql_table
+    "orientation": "KernelSupportOrientation" { constraint: "req" }
+    "overhangs": "KernelSupportOverhang[0..2000]" { constraint: "req" }
+    "landings": "KernelSupportLanding[0..2000]" { constraint: "req" }
+    "unclassified": "KernelSupportUnclassified[0..2000]" { constraint: "req" }
+    "support_area_mm2": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelSupportOverhang": {
+    class: owned
+    label: "KernelSupportOverhang  «type»"
+    shape: sql_table
+    "face": "KernelFaceIndex" { constraint: "req" }
+    "area_mm2": "number" { constraint: "req" }
+  }
+  "provider_protocol__KernelSupportLanding": {
+    class: owned
+    label: "KernelSupportLanding  «type»"
+    shape: sql_table
+    "face": "KernelFaceIndex" { constraint: "req" }
+    "from": "KernelFaceIndex[1..2000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelSupportUnclassified": {
+    class: owned
+    label: "KernelSupportUnclassified  «type»"
+    shape: sql_table
+    "face": "KernelFaceIndex" { constraint: "req" }
+    "reason": "KernelSupportUnclassifiedReason = curved|boundary|shadowed|…" { constraint: "req" }
+  }
+}
+"stub__project_shared__ProjectRotation": {
+  class: stub
+  label: "ProjectRotation\n(project/shared)"
+  link: "../../project/shared/projectrotation.svg"
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity"
+  link: "./kernelbuildoutput.svg"
+}
+"stub__provider_protocol__KernelInspectOutput": {
+  class: stub
+  label: "KernelInspectOutput"
+  link: "./kernelinspectoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMapOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMapOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMapPart"."features" -> "aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportFeature": "features [0..64]" { class: composition }
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMap"."orientation" -> "stub__project_shared__ProjectRotation": "orientation [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMap"."overhangs" -> "aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportOverhang": "overhangs [0..2000]" { class: composition }
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMap"."landings" -> "aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportLanding": "landings [0..2000]" { class: composition }
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMap"."unclassified" -> "aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportUnclassified": "unclassified [0..2000]" { class: composition }
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMapPart"."maps" -> "aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMap": "maps [0..16]" { class: composition }
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMapOutput__values"."parts" -> "aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMapPart": "parts [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMapOutput"."values" -> "aggregate__provider_protocol__KernelSupportMapOutput"."provider_protocol__KernelSupportMapOutput__values": "values [1]" { class: composition }

@@ -1430,6 +1430,65 @@ class KernelWallRaysOutside(ContractModel):
     """
 
 
+class KernelSupportMapStatus(Enum):
+    """
+    Whether a part is mapped
+    """
+
+    mapped = "mapped"
+    unmapped = "unmapped"
+
+
+class KernelFaceIndex(RootModel[int]):
+    root: Annotated[int, Field(ge=0)]
+    """
+    A face's B-rep index in the part's STEP, counted from 0 as a KernelFaceRef counts
+    """
+
+
+class KernelSupportOverhang(ContractModel):
+    """
+    A face that needs support, and its area
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    face: Annotated[int, Field(ge=0)]
+    """
+    A face's B-rep index in the part's STEP, counted from 0 as a KernelFaceRef counts
+    """
+    area_mm2: Annotated[float, Field(ge=0.0)]
+
+
+class KernelSupportLanding(ContractModel):
+    """
+    A face supports land on, and the overhang faces whose rays landed there, each once
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    face: Annotated[int, Field(ge=0)]
+    """
+    A face's B-rep index in the part's STEP, counted from 0 as a KernelFaceRef counts
+    """
+    from_: Annotated[list[KernelFaceIndex], Field(alias="from", max_length=2000, min_length=1)]
+
+
+class KernelSupportUnclassifiedReason(Enum):
+    """
+    Why a face is unclassified
+    """
+
+    curved = "curved"
+    boundary = "boundary"
+    shadowed = "shadowed"
+    ambiguous = "ambiguous"
+
+
 class KernelSweepSide(Enum):
     """
     The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum
@@ -3532,6 +3591,56 @@ class KernelWallThicknessOutput(ContractModel):
     values: Values5
 
 
+class KernelSupportFeature1(ContractModel):
+    """
+    A `protect` feature id with the B-rep faces of the part's STEP that hold its witness points, each once: `faces` when every witness lies on exactly one face whose outward normal there is the witness's, else `unresolved`, which says why, and no face
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+    faces: Annotated[list[KernelFaceIndex], Field(max_length=4096, min_length=1)]
+    unresolved: Annotated[str | None, Field(max_length=4000, min_length=1)] = None
+
+
+class KernelSupportFeature2(ContractModel):
+    """
+    A `protect` feature id with the B-rep faces of the part's STEP that hold its witness points, each once: `faces` when every witness lies on exactly one face whose outward normal there is the witness's, else `unresolved`, which says why, and no face
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+    faces: Annotated[list[KernelFaceIndex] | None, Field(max_length=4096, min_length=1)] = None
+    unresolved: Annotated[str, Field(max_length=4000, min_length=1)]
+
+
+class KernelSupportUnclassified(ContractModel):
+    """
+    A face the provider can't decide, and why: `curved` for a curved face whose need of support no sample or exact rule decides, `boundary` for one a ray met on its edge or from inside, `shadowed` for a protected face under any area of an overhang's or an undecided face's projection where no ray was seen to land, `ambiguous` for a face whose normal lies within numerical error of the threshold, either side, or that the print files' precision could tilt across it, or a downward face whose top lies above the bed by no more than that error, or on it where the print files' matrix isn't a rotation, so the rounding may lift it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    face: Annotated[int, Field(ge=0)]
+    """
+    A face's B-rep index in the part's STEP, counted from 0 as a KernelFaceRef counts
+    """
+    reason: KernelSupportUnclassifiedReason
+
+
 class KernelSweepRun(ContractModel):
     """
     What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
@@ -4299,6 +4408,47 @@ class KernelBuildOutput(RootModel[KernelBuildPartsOutput | KernelBuildAssembleOu
     """
 
 
+class KernelSupportMapInput(ContractModel):
+    """
+    Where a part's FDM supports would go, in each orientation the request names (design-v8.8 §14 M6.5): the faces past `overhang_max_deg` that need support and, by rays cast from them along -z, the faces those supports land on. The provider resolves each `protect` feature id to the faces of the part's STEP that hold its witness points in `features`, as `draw_sheet` does, and decides those faces exactly or names them unclassified. It measures and never judges: which face may take support is the host's
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["support_map"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    parts: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    At most 5,000 part numbers
+    """
+    features: KernelFileRef
+    """
+    A features.json (store/features FeaturesDocument) that holds each requested part's entry, with its sha256
+    """
+    protect: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")]],
+        Field(max_length=64, min_length=1),
+    ]
+    """
+    The feature ids whose faces the map decides exactly, each once: a part's `[hints.fdm]` protect
+    """
+    orientations: Annotated[
+        list[Literal["as-modelled"] | shared_schema.ProjectRotation], Field(max_length=16, min_length=1)
+    ]
+    """
+    The orientations to map, each a part's print orientation, at most 16: the result has one map for each, in this order. A rotation about an axis of no length is refused with `kernel.query_invalid` before any part is read
+    """
+    overhang_max_deg: Annotated[float, Field(gt=0.0, lt=90.0)]
+    """
+    The steepest overhang that prints without support, in degrees from vertical, over 0 and under 90: a face whose outward normal points down by more than this from horizontal needs support
+    """
+
+
 class KernelJointSweepInput(ContractModel):
     """
     The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)
@@ -4438,6 +4588,25 @@ class KernelDrawSheetInput(ContractModel):
     title_block: KernelSheetTitle
 
 
+class KernelSupportMap(ContractModel):
+    """
+    Where supports go with the part in `orientation`, turned about the origin and resting on the bed, the plane of its lowest point. `overhangs` lists each face that needs support: a planar face whose outward normal points down past the threshold, or a curved face where a sample point's normal does, either off the bed. `landings` lists each face a ray cast along the print files' -z from an overhang's sample points first meets, entering the material from above, with the overhangs whose rays met it. `unclassified` lists each face the provider can't decide: a curved face no sample shows to need support and no exact rule clears, a face a ray met on its boundary or from inside, a face whose normal or height lies within numerical error of the threshold or the bed, or that the print files' precision (the 3MF's six decimals and the agreement its export check allows with the STL) could tilt across the threshold, and a resolved protected face that lies under an overhang or an undecided face, by the exact projection of that face along -z, where no ray was seen to land. A face is out of reach of the projections only when every normal of it, bounded over the whole face, points down by more than that precision can tilt it. No tolerance clears a face, and the map decides the part as the print files' six-decimal matrix places it: turned by that matrix when it is a rotation, else read through the linear map from the exact rotation to it, with a vertical cylinder's or cone's normal and a height banded by what the rounding can still move. A resolved protected face in none of the three lists needs no support and receives none: exact. Every other face is decided only as far as its samples go. `support_area_mm2` is the summed area of the overhang faces, whole faces, to order orientations by
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    orientation: Literal["as-modelled"] | shared_schema.ProjectRotation
+    """
+    How a part lies on the bed: as modelled, or turned about the origin by a rotation
+    """
+    overhangs: Annotated[list[KernelSupportOverhang], Field(max_length=2000)]
+    landings: Annotated[list[KernelSupportLanding], Field(max_length=2000)]
+    unclassified: Annotated[list[KernelSupportUnclassified], Field(max_length=2000)]
+    support_area_mm2: Annotated[float, Field(ge=0.0)]
+
+
 class KernelReachWalk(ContractModel):
     """
     What a reach that isn't a pass records beside its `KernelReachRun`: the poses the kernel took for it and what it found of each interval of the travel
@@ -4469,7 +4638,7 @@ class KernelReachWalk(ContractModel):
     """
 
 
-class Values8(ContractModel):
+class Values9(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -4488,7 +4657,7 @@ class KernelMountDistanceOutput(ContractModel):
     )
     operation: Literal["mount_distance"]
     kernel: KernelIdentity
-    values: Values8
+    values: Values9
 
 
 class KernelStepQueryOutput(ContractModel):
@@ -4677,7 +4846,26 @@ class KernelToolReachInput(ContractModel):
     """
 
 
-class Values6(ContractModel):
+class KernelSupportMapPart(ContractModel):
+    """
+    One part's support map. `mapped` when the part has at most 2,000 faces and holds a valid closed solid, and every face of its STEP belongs to one, with one `maps` entry for each requested orientation, in the request's order; otherwise `unmapped`, with `reason` and no map, which says nothing about where supports go. `features` resolves each requested `protect` id, and none of an unmapped part
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    status: KernelSupportMapStatus
+    reason: Annotated[str | None, Field(max_length=4000, min_length=1)] = None
+    features: Annotated[list[KernelSupportFeature1 | KernelSupportFeature2], Field(max_length=64)]
+    maps: Annotated[list[KernelSupportMap] | None, Field(max_length=16)] = None
+
+
+class Values7(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -4699,10 +4887,10 @@ class KernelJointSweepOutput(ContractModel):
     )
     operation: Literal["joint_sweep"]
     kernel: KernelIdentity
-    values: Values6
+    values: Values7
 
 
-class Values7(ContractModel):
+class Values8(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -4733,7 +4921,7 @@ class KernelToolReachOutput(ContractModel):
     )
     operation: Literal["tool_reach"]
     kernel: KernelIdentity
-    values: Values7
+    values: Values8
 
 
 class KernelStepQueryInput(ContractModel):
@@ -4751,6 +4939,24 @@ class KernelStepQueryInput(ContractModel):
     """
     What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
     """
+
+
+class Values6(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    parts: Annotated[list[KernelSupportMapPart], Field(max_length=5000)]
+
+
+class KernelSupportMapOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["support_map"]
+    kernel: KernelIdentity
+    values: Values6
 
 
 class KernelDrawSheetValues1(ContractModel):
@@ -4780,6 +4986,7 @@ class KernelInspectInput(
         | KernelDrawSheetInput
         | KernelMountDistanceInput
         | KernelToolReachInput
+        | KernelSupportMapInput
     ]
 ):
     root: Annotated[
@@ -4794,7 +5001,8 @@ class KernelInspectInput(
         | KernelDiffInput
         | KernelDrawSheetInput
         | KernelMountDistanceInput
-        | KernelToolReachInput,
+        | KernelToolReachInput
+        | KernelSupportMapInput,
         Field(
             discriminator="operation",
             examples=[
@@ -4879,6 +5087,7 @@ class KernelInspectOutput(
         | KernelDrawSheetOutput
         | KernelMountDistanceOutput
         | KernelToolReachOutput
+        | KernelSupportMapOutput
     ]
 ):
     root: (
@@ -4895,6 +5104,7 @@ class KernelInspectOutput(
         | KernelDrawSheetOutput
         | KernelMountDistanceOutput
         | KernelToolReachOutput
+        | KernelSupportMapOutput
     )
     """
     What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)

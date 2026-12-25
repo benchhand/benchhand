@@ -189,7 +189,8 @@ export type KernelInspectInput =
   | KernelDiffInput
   | KernelDrawSheetInput
   | KernelMountDistanceInput
-  | KernelToolReachInput;
+  | KernelToolReachInput
+  | KernelSupportMapInput;
 /**
  * What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
  */
@@ -304,6 +305,10 @@ export type EdgeLimits = [number, number];
  */
 export type KernelReachEnvelope = KernelPartRef | KernelReachEnvelopeFile;
 /**
+ * How a part lies on the bed: as modelled, or turned about the origin by a rotation
+ */
+export type KernelSupportOrientation = "as-modelled" | ProjectRotation2;
+/**
  * OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check
  */
 export type KernelStrictBooleanStatus = "pass" | "fail" | "not_run";
@@ -323,7 +328,8 @@ export type KernelInspectOutput =
   | KernelQueryInvalidOutput
   | KernelDrawSheetOutput
   | KernelMountDistanceOutput
-  | KernelToolReachOutput;
+  | KernelToolReachOutput
+  | KernelSupportMapOutput;
 /**
  * Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
  */
@@ -423,6 +429,36 @@ export type KernelReachSubject = KernelReachPass | KernelReachFail | KernelReach
  * What the kernel found of a stretch of the travel
  */
 export type KernelReachIntervalStatus = "clear" | "unbounded" | "collision";
+/**
+ * Whether a part is mapped
+ */
+export type KernelSupportMapStatus = "mapped" | "unmapped";
+/**
+ * A `protect` feature id with the B-rep faces of the part's STEP that hold its witness points, each once: `faces` when every witness lies on exactly one face whose outward normal there is the witness's, else `unresolved`, which says why, and no face
+ */
+export type KernelSupportFeature = {
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  id: string;
+  /**
+   * @minItems 1
+   * @maxItems 4096
+   */
+  faces?: [KernelFaceIndex, ...KernelFaceIndex[]];
+  unresolved?: string;
+} & KernelSupportFeature1;
+/**
+ * A face's B-rep index in the part's STEP, counted from 0 as a KernelFaceRef counts
+ */
+export type KernelFaceIndex = number;
+export type KernelSupportFeature1 = {
+  [k: string]: unknown;
+};
+/**
+ * Why a face is unclassified
+ */
+export type KernelSupportUnclassifiedReason = "curved" | "boundary" | "shadowed" | "ambiguous";
 export type CadAppUnfoldDfmCode = string;
 /**
  * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
@@ -2211,6 +2247,212 @@ export interface KernelReach {
  */
 export interface KernelReachEnvelopeFile {
   step: KernelFileRef;
+}
+/**
+ * Where a part's FDM supports would go, in each orientation the request names (design-v8.8 §14 M6.5): the faces past `overhang_max_deg` that need support and, by rays cast from them along -z, the faces those supports land on. The provider resolves each `protect` feature id to the faces of the part's STEP that hold its witness points in `features`, as `draw_sheet` does, and decides those faces exactly or names them unclassified. It measures and never judges: which face may take support is the host's
+ */
+export interface KernelSupportMapInput {
+  operation: "support_map";
+  /**
+   * @minItems 1
+   * @maxItems 5000
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * At most 5,000 part numbers
+   *
+   * @maxItems 5000
+   */
+  parts?: KernelPartNumber[];
+  features: KernelFileRef4;
+  /**
+   * The feature ids whose faces the map decides exactly, each once: a part's `[hints.fdm]` protect
+   *
+   * @minItems 1
+   * @maxItems 64
+   *
+   * Items: A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  protect: [string, ...string[]];
+  /**
+   * The orientations to map, each a part's print orientation, at most 16: the result has one map for each, in this order. A rotation about an axis of no length is refused with `kernel.query_invalid` before any part is read
+   *
+   * @minItems 1
+   * @maxItems 16
+   */
+  orientations:
+    | [KernelSupportOrientation]
+    | [KernelSupportOrientation, KernelSupportOrientation]
+    | [KernelSupportOrientation, KernelSupportOrientation, KernelSupportOrientation]
+    | [KernelSupportOrientation, KernelSupportOrientation, KernelSupportOrientation, KernelSupportOrientation]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ]
+    | [
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation,
+        KernelSupportOrientation
+      ];
+  /**
+   * The steepest overhang that prints without support, in degrees from vertical, over 0 and under 90: a face whose outward normal points down by more than this from horizontal needs support
+   */
+  overhang_max_deg: number;
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef4 {
+  path: KernelAbsPath;
+  sha256: Sha256;
+}
+/**
+ * A rotation by deg degrees about axis
+ */
+export interface ProjectRotation2 {
+  axis: ProjectVec3;
+  deg: number;
 }
 export interface KernelMeasureOutput {
   operation: "measure";
@@ -4146,6 +4388,218 @@ export interface KernelReachBudget {
   intervals: KernelReachInterval[];
   status: "unknown";
   reason: "reach.budget_exceeded";
+}
+export interface KernelSupportMapOutput {
+  operation: "support_map";
+  kernel: KernelIdentity;
+  values: {
+    /**
+     * @maxItems 5000
+     */
+    parts: KernelSupportMapPart[];
+  };
+}
+/**
+ * One part's support map. `mapped` when the part has at most 2,000 faces and holds a valid closed solid, and every face of its STEP belongs to one, with one `maps` entry for each requested orientation, in the request's order; otherwise `unmapped`, with `reason` and no map, which says nothing about where supports go. `features` resolves each requested `protect` id, and none of an unmapped part
+ */
+export interface KernelSupportMapPart {
+  pn: KernelPartNumber;
+  status: KernelSupportMapStatus;
+  reason?: string;
+  /**
+   * @maxItems 64
+   */
+  features: KernelSupportFeature[];
+  /**
+   * @maxItems 16
+   */
+  maps?:
+    | []
+    | [KernelSupportMap]
+    | [KernelSupportMap, KernelSupportMap]
+    | [KernelSupportMap, KernelSupportMap, KernelSupportMap]
+    | [KernelSupportMap, KernelSupportMap, KernelSupportMap, KernelSupportMap]
+    | [KernelSupportMap, KernelSupportMap, KernelSupportMap, KernelSupportMap, KernelSupportMap]
+    | [KernelSupportMap, KernelSupportMap, KernelSupportMap, KernelSupportMap, KernelSupportMap, KernelSupportMap]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ]
+    | [
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap,
+        KernelSupportMap
+      ];
+}
+/**
+ * Where supports go with the part in `orientation`, turned about the origin and resting on the bed, the plane of its lowest point. `overhangs` lists each face that needs support: a planar face whose outward normal points down past the threshold, or a curved face where a sample point's normal does, either off the bed. `landings` lists each face a ray cast along the print files' -z from an overhang's sample points first meets, entering the material from above, with the overhangs whose rays met it. `unclassified` lists each face the provider can't decide: a curved face no sample shows to need support and no exact rule clears, a face a ray met on its boundary or from inside, a face whose normal or height lies within numerical error of the threshold or the bed, or that the print files' precision (the 3MF's six decimals and the agreement its export check allows with the STL) could tilt across the threshold, and a resolved protected face that lies under an overhang or an undecided face, by the exact projection of that face along -z, where no ray was seen to land. A face is out of reach of the projections only when every normal of it, bounded over the whole face, points down by more than that precision can tilt it. No tolerance clears a face, and the map decides the part as the print files' six-decimal matrix places it: turned by that matrix when it is a rotation, else read through the linear map from the exact rotation to it, with a vertical cylinder's or cone's normal and a height banded by what the rounding can still move. A resolved protected face in none of the three lists needs no support and receives none: exact. Every other face is decided only as far as its samples go. `support_area_mm2` is the summed area of the overhang faces, whole faces, to order orientations by
+ */
+export interface KernelSupportMap {
+  orientation: KernelSupportOrientation;
+  /**
+   * @maxItems 2000
+   */
+  overhangs: KernelSupportOverhang[];
+  /**
+   * @maxItems 2000
+   */
+  landings: KernelSupportLanding[];
+  /**
+   * @maxItems 2000
+   */
+  unclassified: KernelSupportUnclassified[];
+  support_area_mm2: number;
+}
+/**
+ * A face that needs support, and its area
+ */
+export interface KernelSupportOverhang {
+  face: KernelFaceIndex;
+  area_mm2: number;
+}
+/**
+ * A face supports land on, and the overhang faces whose rays landed there, each once
+ */
+export interface KernelSupportLanding {
+  face: KernelFaceIndex;
+  /**
+   * @minItems 1
+   * @maxItems 2000
+   */
+  from: [KernelFaceIndex, ...KernelFaceIndex[]];
+}
+/**
+ * A face the provider can't decide, and why: `curved` for a curved face whose need of support no sample or exact rule decides, `boundary` for one a ray met on its edge or from inside, `shadowed` for a protected face under any area of an overhang's or an undecided face's projection where no ray was seen to land, `ambiguous` for a face whose normal lies within numerical error of the threshold, either side, or that the print files' precision could tilt across it, or a downward face whose top lies above the bed by no more than that error, or on it where the print files' matrix isn't a rotation, so the rounding may lift it
+ */
+export interface KernelSupportUnclassified {
+  face: KernelFaceIndex;
+  reason: KernelSupportUnclassifiedReason;
 }
 /**
  * The rays of a sampled part, besides each listed skin's own, that lie in no listed skin of their solid, counted by their direction in the orientation the request names. A ray lies in a skin when both its ends are between the skin's two planes and over the region its two faces share in x and y, to 1e-6 mm, and it is at least as long as the skin is thick, so the skin is the thinner way across there: a ray across a plate lies in the plate's skin, and one across an upright wall lies in none

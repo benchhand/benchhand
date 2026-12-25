@@ -48,6 +48,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.21.0",
+      note: """
+        `provider/protocol.schema.json` 2.21.0 adds the `support_map` operation of `kernel/inspect` (design-v8.8 §14 M6.5; bead `bhn-bn3w.9.16`). `KernelSupportMapInput` names the parts' geometry, a `features` file that holds each part's entry, the `protect` feature ids, 1 to 64, the `orientations` to map, 1 to 16 `KernelSupportOrientation`, each `as-modelled` or a `ProjectRotation`, and `overhang_max_deg`, over 0 and under 90. `KernelSupportMapOutput` gives each part a `KernelSupportMapPart`: `mapped`, with one `KernelSupportMap` per orientation in the request's order, or `unmapped` with a `reason` and no map. Each `protect` id is resolved to its faces or `unresolved`. A map lists the `overhangs` that need support, with each face's area, the `landings` that rays cast along -z from them meet, with the overhangs they came from, the `unclassified` faces with why, `curved`, `boundary`, `shadowed` or `ambiguous`, and the `support_area_mm2`. No tolerance clears a face: one within numerical error of the threshold or the bed is `ambiguous`. A part with a face outside its valid closed solids is `unmapped`. A resolved protected face in none of the three lists is exactly clean. The kernel measures and never judges. The operation is new, so the change is additive.
+        Migration note: none: a request or result that 2.20.0 accepted still validates.
+        """,
+    },
+    #{
       version: "2.19.0",
       note: """
         `provider/protocol.schema.json` 2.19.0 lets a `wall_thickness` request of `kernel/inspect` name the part's print orientation and gives a sampled part its horizontal skins (design-v8.8 §14 M6.5; bead `bhn-bn3w.9.15`). `KernelWallThicknessInput` gains the optional `rotation`, a `ProjectRotation` that turns each part about the origin before its skins are listed, and `KernelWallThicknessPart` gains the optional `skins`, at most 1,000 `KernelWallSkin`, thinnest first: the `upper_face` that faces up above a `lower_face` that faces down, each a B-rep face index of the part's STEP, with their exact distance in z, `thickness_mm`, never rounded up. With `skins` come, as information that no consumer gives a wall credit on, `unskinned_min_mm`, the shortest ray that doesn't run between the two faces of a listed skin, and `rays_outside_skins`, a `KernelWallRaysOutside` that counts the other rays that lie in no listed skin, `across` and `up` by their direction. The wall sample is still of the part as modelled. The kernel measures and never judges. Each field is optional, so the change is additive.
@@ -251,7 +258,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.19.0")
+@extension("x-version", "2.21.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

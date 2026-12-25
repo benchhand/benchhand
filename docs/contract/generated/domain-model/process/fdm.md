@@ -146,7 +146,7 @@ A part's [hints.fdm] table in part.toml: how it should be printed. Every field i
 | `infill_pct` | `number` | no | The infill, in percent from 0 to 100 |
 | `orientation` | `FdmOrientation` | no |  |
 | `supports` | `FdmSupports = none\|auto\|tree` | no | The support style: none, auto or tree |
-| `protect` | `FdmFeatureId[1..*]` | no | Feature ids of faces to keep free of supports, or cosmetic. print/hints.json gives them to the person who slices as an instruction, and no check reads them (design-v8.7 §6 Outputs; C-38) |
+| `protect` | `FdmFeatureId[1..*]` | no | Feature ids of faces to keep free of supports, or cosmetic. fdm.protect_supports fails the hinted orientation when one of their faces needs support or receives it, and print/hints.json gives them to the person who slices as an instruction (design-v8.7 §6 Outputs; design-v8.8 §14 M6.5; C-38) |
 | `note` | `string` | no | A note to the person who slices. print/hints.json gives it as an instruction, and no check reads it (design-v8.7 §6 Outputs; C-38) |
 
 ### `FdmCalibration`
@@ -159,6 +159,7 @@ The values a machine's calibration prints measured. Each field is omitted until 
 | `shaft_offset_mm` | `number` | no | The shaft compensation, in millimetres; slicer advice only |
 | `min_feature_mm` | `number` | no | The thinnest feature this machine prints, in millimetres; fdm.min_feature uses it with basis calibrated |
 | `min_skin_layers` | `integer` | no | The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic |
+| `overhang_max_deg` | `number` | no | The steepest overhang this machine prints without support, in degrees from vertical, from its calibration; fdm.protect_supports maps supports past it with basis calibrated, and without it past 45 with basis generic |
 | `xy_accuracy_mm` | `number` | no | The measured accuracy in X and Y, in millimetres |
 | `z_accuracy_mm` | `number` | no | The measured accuracy in Z, in millimetres |
 
