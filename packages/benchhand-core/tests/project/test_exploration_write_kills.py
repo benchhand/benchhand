@@ -432,12 +432,12 @@ def test_an_abort_keeps_a_round_an_editor_saved_with_the_plan_s_target_bytes(pro
     directions = replay_directions(site_at(project.folder))
     abort = replay(site_at(project.folder), ABORT)
 
-    assert _intent_format(project.folder) == "benchhand.intent/2"
     assert directions is not None and directions.possible == (RESUME,), directions
     assert isinstance(abort, Replayed) and not abort.finished, abort
     assert [(each.code, each.path) for each in abort.findings] == [("write.conflict", ROUND_1)]
     assert ((project.folder / ROUND_1).read_bytes(), _identity(project.folder / ROUND_1)) == (planned, before)
     assert slot_bytes(project.folder) == []
+    assert _intent_format(project.folder) == "benchhand.intent/2"
 
 
 def test_an_abort_keeps_a_sketch_an_editor_replaced_with_the_same_bytes_as_it_classified_it(
