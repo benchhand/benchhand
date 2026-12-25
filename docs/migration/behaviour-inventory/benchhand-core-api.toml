@@ -134,7 +134,7 @@ path = "packages/benchhand-core/tests/api/test_build_lock_host.py"
 disposition = "port"
 bead = "M5.7b"
 slice = "M5.7b"
-reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: the env/lock.txt of a lamp-fdm build through the real provider host, its kernels uv providers built from a lock whose placeholder pin the wheelhouse fills (M4.3a, bhn-ne7t2)"
+reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: the env/lock.txt of a lamp-fdm build through the real provider host, its kernels uv providers built from a lock whose placeholder pin the wheelhouse fills, and no part bound, stored or reused under a preflight key of that placeholder (M4.3a, bhn-ne7t2)"
 
 [[module]]
 path = "packages/benchhand-core/tests/api/test_jobs_tools_restart.py"

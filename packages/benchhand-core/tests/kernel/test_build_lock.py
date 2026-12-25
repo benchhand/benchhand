@@ -336,6 +336,28 @@ def _timed_out(_request: KernelJointSweepInput) -> KernelSweep:
     return sweep_of("kernel-build123d", _timeout_of(waiter))
 
 
+def test_a_part_built_in_another_environment_than_its_preflight_key_is_bound_and_stored_under_no_key(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1300 review (P0): the accessor answers key A, and the kernel's process is launched under B. A receipt
+    row or a part-cache entry under A would credit geometry built under B to A, and a later build would reuse it
+    and lock A: each part is stored and bound under no key, with ``cache.store_failed``, the lock names B, and the
+    next build of one part builds it again."""
+    project, version, _ = lamp
+    moved = Launching(environments={**LAUNCHED, "kernel-cadquery": launched("d" * 64)})
+
+    cold = _build(project, version, kernel=moved)
+    again = _build(project, version, kernel=Launching(), parts=["LMP-0001"])
+
+    assert all("key" not in row and "key_document" not in row for row in _receipt_rows(cold))
+    assert {each.subject for each in cold.findings if each.code == "cache.store_failed"} >= {"LMP-0001"}
+    assert (
+        f"# provider: kernel-cadquery\n# environment-key: {'d' * 64}\n"
+        in (cold.job.folder / LOCK).read_text()
+    )
+    assert [row["source"] for row in _receipt_rows(again)] == ["built"]
+
+
 @pytest.mark.parametrize("recorded", [True, False], ids=["in-the-launch-record", "outside-it"])
 def test_a_sweep_that_passed_its_deadline_still_ran_and_without_its_environment_there_is_no_lock(
     lamp: tuple[World, str, pygit2.Oid], recorded: bool

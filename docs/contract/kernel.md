@@ -58,6 +58,15 @@ Each environment comes from what produced the outputs, never from a lookup at th
 
 A provider whose environment can't be established that way leaves the role `output.missing` and gives `build.environment_unlocked`, naming the provider and why. Examples are a `system` provider, one launched in two environments, one launched in another environment than its reused parts are bound to, and one the build credited with no record. A lock without that environment would record less than the build ran in. A build with no launch record, as one run without a provider host, has no lock and no such error. Code: `kernel/build_lock.py`.
 
+A section's interpreter line is the exact Python version of a `uv` environment. For a `freecad` environment built from a lock, it is FreeCAD's version with its Python's ABI tag, such as `FreeCAD 1.1.4 (cp311)`, and the platform is the wheel platform its key holds.
+
+A part is bound and stored only under the key of the environment it was built in. A preflight answer that still holds a placeholder pin (the unpublished sha256 or version a host fills with a workspace or release wheel before it builds) gives no runtime key. So nothing is keyed, stored or reused under that answer, and the build reports `kernel.reuse_unkeyed`. A part whose provider the host launched in another environment than its key's runtime key names is bound and stored under no key, with `cache.store_failed`. Code: `kernel/keys.py`, `kernel/reuse.py`.
+
+Known gaps (M4.3a):
+
+- A build whose lock is withheld fails `outputs_present`, and its receipt doesn't list `env/lock.txt`. `jobs.status`, `jobs.result` and a same-key replay still report the job as completed: their evidence reader checks the files the receipt lists, not that it lists the lock. Under design §2, attach classifies a failed build. Attach must not take a valid receipt alone as proof that a build is complete.
+- A files-only `freecad` environment, one with pinned files and no lock, has no interpreter, so its section has no interpreter or platform line.
+
 ## The per-face GLB
 
 Each part's GLB holds one glTF primitive per B-rep face, plus an edge layer: a second node with one `LINES` primitive per B-rep edge. Every node's mesh exists and has at least one primitive (FR-023; research R7). The part's `PartBuildRecord` names the face count and the edge layer's node index for the viewer. The build checks that each GLB depicts the STEP shape it is placed for (FR-024). A disagreement fails the part with `kernel.glb_disagrees`. An agreement that abstains passes the part with `kernel.agreement_unknown`, and no later step may credit it as agreement.

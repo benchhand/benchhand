@@ -263,8 +263,9 @@ class ResolvedBuild:
     """The files the steps write at the environment's root, with their exact bytes: a folder whose file differs
     isn't reused."""
     target: tuple[str, str] | None = None
-    """The interpreter's exact version and the platform tag the probe reported, which the key holds; None for an
-    environment with no interpreter."""
+    """The interpreter's exact version and the platform tag the probe reported, which the key holds; for a
+    ``freecad`` environment, FreeCAD's version with its Python's ABI tag, such as ``FreeCAD 1.1.4 (cp311)``, and
+    the wheel platform its key holds; None for an environment with no interpreter."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -403,8 +404,8 @@ class EnvironmentBuilder:
     ) -> ResolvedBuild:
         """The key and steps of a ``freecad`` environment of spec 015: spec 010's key over FreeCAD's version and
         platform, the lock's packages and the pinned files, with ``inputs`` added (FR-024, FR-059). ``layout``
-        names the folders the steps make, which a found folder must hold to be reused. It runs no process. Raises
-        ``EnvironmentBuildFailure``."""
+        names the folders the steps make, which a found folder must hold to be reused. Its target is FreeCAD's
+        version with ``inputs``' ABI tag, and ``platform``. It runs no process. Raises ``EnvironmentBuildFailure``."""
         _refuse_aliases(request.files)
         try:
             key = environment_key(freecad_version, platform, packages, request.file_refs(), freecad=inputs)
@@ -412,8 +413,18 @@ class EnvironmentBuilder:
             raise EnvironmentBuildFailure(
                 f"the environment can't be keyed: {error}", state="finished"
             ) from None
+        target = (f"FreeCAD {freecad_version} ({inputs.abi})", platform)
         return ResolvedBuild(
-            request, key, "", "", packages, request.files, files_only=True, steps=steps, layout=layout
+            request,
+            key,
+            "",
+            "",
+            packages,
+            request.files,
+            files_only=True,
+            steps=steps,
+            layout=layout,
+            target=target,
         )
 
     def found(self, resolved: ResolvedBuild) -> BuiltEnvironment | None:

@@ -28,8 +28,10 @@ doesn't satisfy, or can't be shown to, refuses the part, hit or miss. Then
   marked not reusable, and this build uses its own results [C-41]. A part whose
   staged inputs changed while its kernel built it (:func:`source_changed`) is ``cache.source_changed`` (warning) and
   is stored under no key; the build fails it with ``build.source_changed``, as its kernel may have built other source
-  than the version's. Once every stage ran, :func:`evicted` evicts the entries of each part number the build
-  stored past the newest five (design-v8.7 §9 Eviction).
+  than the version's. A part whose provider the host didn't launch in the one environment of its key document's
+  runtime key (:func:`launch_mismatch`) is bound and stored under no key, with ``cache.store_failed``: that key
+  would name an environment its outputs didn't come from. Once every stage ran, :func:`evicted` evicts the entries
+  of each part number the build stored past the newest five (design-v8.7 §9 Eviction).
 
 The key holds no process plugin and no plugin role, and an entry holds the kernel's results alone: a build runs its
 plugins over the parts its kernels built, never over a reused one (:mod:`~benchhand_core.kernel.process_stage`). A
@@ -88,6 +90,7 @@ from benchhand_core.project.job import Job, publish_in_job
 from benchhand_core.project.store import Store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.host import Preflight
 from benchhand_core.record.finding import error, info, warning
 from benchhand_core.storage.lock import StorageBusyError
@@ -105,6 +108,7 @@ __all__ = [
     "bound_key",
     "evicted",
     "header_refusal",
+    "launch_mismatch",
     "model_unselected",
     "part_reuse",
     "place",
@@ -412,6 +416,25 @@ def stored(
         )
         return warning(STORE_CONFLICT, f"part-cache/{part_key(document)}", message, subject=document.pn)
     return None
+
+
+def launch_mismatch(
+    pn: str, provider: str, key: str | None, launched: Sequence[LaunchedEnvironment | None] | None
+) -> Finding | None:
+    """``cache.store_failed`` when ``launched``, the environments this build launched ``provider`` in, isn't the one
+    environment of ``key``, the runtime key ``pn``'s key document holds, so the part is bound and stored under no
+    key; None when it is, or when the build keeps no launch record (``launched`` None)."""
+    if launched is None:
+        return None
+    keys = sorted(each.key.digest if each is not None else "none the host built" for each in launched)
+    if keys == [key]:
+        return None
+    ran = ", ".join(keys) or "no environment this build recorded"
+    message = (
+        f"{pn} built, but its key names the environment {key} of {provider}, and the host launched it in {ran}, "
+        "so it is bound and stored under no key and a later build builds it again"
+    )
+    return warning(STORE_FAILED, "part-cache", message[:1000], subject=pn)
 
 
 def evicted(cache: PartCache, pns: Collection[str]) -> Finding | None:

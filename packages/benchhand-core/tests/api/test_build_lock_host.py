@@ -35,9 +35,10 @@ from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import InputRoots, ProviderHost
-from benchhand_core.providers.discovery import discover
-from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.discovery import DiscoveredProvider, discover
+from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder
 from benchhand_core.providers.environments.store import environments_folder
+from benchhand_core.providers.environments.warmer import EnvironmentWarmer
 from project.save_support import World, saved, world
 
 from api.test_provider_discovery import listed, write_manifest
@@ -85,23 +86,37 @@ def _wheelhouse(root: Path) -> str:
     return digest
 
 
-def _host(
-    tmp_path: Path, folder: Path, builder: EnvironmentBuilder, monkeypatch: pytest.MonkeyPatch
-) -> ProviderHost:
-    """The host of both kernel providers, each a ``uv`` provider whose lock pins ``synthpkg`` and, at the unpublished
-    placeholder, ``benchhand-kernel``, at the manifest its installed distribution ships."""
-    lock = (
+def _placeholder_lock(tmp_path: Path) -> str:
+    """The lock both kernel providers ship: ``synthpkg``, and ``benchhand-kernel`` at the unpublished placeholder."""
+    return (
         lock_for(tmp_path / "wheels", "1.0") + f"benchhand-kernel=={RC} --hash=sha256:{UNPUBLISHED_SHA256}\n"
     )
-    python = f"{sys.version_info.major}.{sys.version_info.minor}"
+
+
+def _python() -> str:
+    return f"=={sys.version_info.major}.{sys.version_info.minor}.*"
+
+
+def _host(
+    tmp_path: Path,
+    folder: Path,
+    builder: EnvironmentBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+    warmer: EnvironmentWarmer | None = None,
+    *mode: str,
+) -> ProviderHost:
+    """The host of both kernel providers, each a ``uv`` provider whose lock pins ``synthpkg`` and, at the unpublished
+    placeholder, ``benchhand-kernel``, at the manifest its installed distribution ships. ``mode`` is the fixture
+    kernel's, such as ``measured`` for whole build records, which the part cache stores."""
+    lock = _placeholder_lock(tmp_path)
     environment = (
-        f'kind = "uv"\nrequires-python = "=={python}.*"\ndependencies = ["synthpkg"]\n'
+        f'kind = "uv"\nrequires-python = "{_python()}"\ndependencies = ["synthpkg"]\n'
         f'[environment.lock]\npath = "{LOCK_PATH}"\nsha256 = "{sha(lock.encode())}"\n'
     )
     wrapper = _wrapper(tmp_path)
     manifests: dict[str, Path] = {}
     for name in KERNELS:
-        command = ("python", str(wrapper), name)
+        command = ("python", str(wrapper), name, *mode)
         manifests[name] = write_manifest(
             tmp_path / "user" / name, name, hooks=HOOKS, command=command, environment=environment
         ).resolve()
@@ -130,6 +145,7 @@ def _host(
         roots=[tmp_path / "site"],
         input_roots=roots,
         builder=builder,
+        warmer=warmer,
     )
 
 
@@ -195,3 +211,68 @@ def test_the_lock_of_a_build_through_the_host_is_the_environment_it_launched_wit
 
 def _receipt_outputs(done: BuildDone) -> list[dict[str, Any]]:
     return json.loads((done.job.folder / "receipt.json").read_bytes())["outputs"]
+
+
+def _receipt_parts(done: BuildDone) -> list[dict[str, Any]]:
+    return json.loads((done.job.folder / "receipt.json").read_bytes())["parts"]
+
+
+def _unfilled_warmer(tmp_path: Path, builder: EnvironmentBuilder) -> EnvironmentWarmer:
+    """A warmer whose preflight resolves each kernel's lock as it ships, the placeholder pin still in it: the key
+    it gives isn't the key of the environment the host builds once the wheelhouse fills that pin."""
+    lock = _placeholder_lock(tmp_path)
+
+    def request_of(provider: DiscoveredProvider) -> BuildRequest:
+        return BuildRequest(provider.name, _python(), ("synthpkg",), lock)
+
+    return EnvironmentWarmer(builder, request_of)
+
+
+def _build(
+    project: World, version: str, host: ProviderHost, report: ToolReport, parts: tuple[str, ...] | None
+) -> BuildDone:
+    kernel = HostKernel(host, report, lambda: False)
+    processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
+    call = BuildCall(version, new_ulid(), parts=parts, processes=processes)
+    done = build_version(project.open(), kernel, call, host, HostSolver(kernel))
+    assert isinstance(done, BuildDone), done
+    return done
+
+
+@pytest.mark.usefixtures("wheels")
+def test_a_part_built_under_a_placeholder_preflight_key_is_never_bound_to_it_nor_reused_under_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds an environment with ``uv`` and runs two builds through the real host. PR-justified: PR
+    #1300 review (P0), design-v8.7 §9 Binding. With a warmer, the preflight key is the placeholder lock's (A), and
+    the host launches under the filled lock's (B): a receipt or cache entry that binds the freshly built part to A,
+    and a later build that reuses it and locks A, credit geometry to an environment that never ran."""
+    uv = shutil.which("uv")
+    assert uv is not None, "the build tests need uv"
+    _wheelhouse(tmp_path / "house")
+    builder = EnvironmentBuilder(uv, tmp_path / "cache", wheelhouse=tmp_path / "house")
+    (tmp_path / "w").mkdir()
+    project: World = world(tmp_path / "w", lamp=True)
+    version = saved(project.save("the lamp")).version
+    host = _host(
+        tmp_path, project.folder, builder, monkeypatch, _unfilled_warmer(tmp_path, builder), "measured"
+    )
+    report = _report(tmp_path, project.folder)
+    try:
+        placeholder = {name: host.preflight(name).key.digest for name in KERNELS}
+        cold = _build(project, version, host, report, None)
+        again = _build(project, version, host, report, ("LMP-0001",))
+    finally:
+        host.close()
+        report.freeze()
+
+    assert not cold.failed, cold.errors
+    launched = {each.name for each in environments_folder(tmp_path / "cache").iterdir() if each.is_dir()}
+    assert not launched & set(placeholder.values())  # the host never launched under the placeholder key
+    for each in (*_receipt_parts(cold), *_receipt_parts(again)):
+        assert each.get("key_document", {}).get("runtime_key") not in placeholder.values(), each
+    assert all(each["source"] != "reused" for each in _receipt_parts(again)), _receipt_parts(again)
+    for done in (cold, again):
+        lock = done.job.folder / "env" / "lock.txt"
+        text = lock.read_text() if lock.exists() else ""
+        assert not any(f"# environment-key: {key}\n" in text for key in placeholder.values())

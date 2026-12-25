@@ -257,6 +257,7 @@ from benchhand_core.kernel.reuse import (
     analysis_unpinned,
     evicted,
     header_refusal,
+    launch_mismatch,
     part_reuse,
     place,
     producer_of,
@@ -292,6 +293,7 @@ from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.deadlines import deadline_advice
 from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.host import Preflight
 from benchhand_core.record.finding import error, warning
 from benchhand_core.report.build import ReportSource
@@ -805,6 +807,12 @@ def _store_solved(
         whole = all(each is not None and each.status.value in _STORED_STATUSES for each in found)
         if not whole or solver_key(built.solver_runtime, again) != document.solver:
             continue
+        mismatch = launch_mismatch(pn, SOLVER, built.solver_runtime, _launch_record(built, SOLVER))
+        if mismatch is not None:  # its solves ran in another environment than its key names
+            built.findings.append(mismatch)
+            for each in ("key", "key_document"):
+                built.parts[pn].pop(each, None)
+            continue
         failed = stored(built.reuse.cache, document, files, made_by, [each for each in found if each])
         if failed is not None:
             built.findings.append(failed)
@@ -1031,6 +1039,12 @@ def _record_built(
             built.findings.append(changed)
             built.fail(pn, SOURCE_CHANGED, f"{changed.message}, and it isn't the version's build")
             return
+        provider = provider_of(request.kernel)
+        mismatch = launch_mismatch(pn, provider, keyed.runtime_key, _launch_record(built, provider))
+        if mismatch is not None:  # its key names another environment than the one it was built in
+            built.findings.append(mismatch)
+            built.parts[pn] = row
+            return
         row["key"] = part_key(keyed)
         row["key_document"] = _dumped(keyed)
         made_by = (str(built.job.version_commit), built.job.job_id)
@@ -1041,6 +1055,14 @@ def _record_built(
             if failed is not None:
                 built.findings.append(failed)
     built.parts[pn] = row
+
+
+def _launch_record(built: _Rows, provider: str) -> Sequence[LaunchedEnvironment | None] | None:
+    """The environments this build launched ``provider`` in, none when it launched it in none yet, or None when
+    the kernel keeps no launch record."""
+    if built.launches is None:
+        return None
+    return built.launches.launched().get(provider, ())
 
 
 def _stage_folder(job: Job, name: KernelName, pns: Sequence[str]) -> Path | Finding:
