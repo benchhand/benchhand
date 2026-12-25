@@ -53,6 +53,9 @@ if TYPE_CHECKING:
 MANIFEST_CHANGED = "manifest-changed"
 """The refusal of a settings or manifest file whose bytes differ from the ones discovery validated:
 ``infra.provider.manifest_changed``. A restart picks up the change."""
+RESTART_ACTION = "Restart the benchhand server to pick up the change."
+"""The finding's ``action`` for ``infra.provider.manifest_changed``: the server keeps what discovery read until a
+restart."""
 INPUTS_UNOPENED = "inputs-unopened"
 """The refusal of a lease whose call didn't open the provider's settings and manifest files through the step
 interface: ``infra.provider.inputs_unopened``."""
@@ -191,6 +194,7 @@ def _changed(file: InputFile, why: str) -> ProviderFailure:
     return host_failure(
         MANIFEST_CHANGED,
         f"{file.subject} {why} since discovery read it, so the call is refused; restart to pick up the change",
+        detail={"fix": RESTART_ACTION},
     )
 
 
@@ -284,6 +288,7 @@ def target_changed(links: Iterable[tuple[Path, Path, str]]) -> ProviderFailure |
                 MANIFEST_CHANGED,
                 f"{subject} leads to another file than the one discovery read, so the call is refused; "
                 "restart to pick up the change",
+                detail={"fix": RESTART_ACTION},
             )
     return None
 

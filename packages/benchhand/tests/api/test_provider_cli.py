@@ -592,6 +592,22 @@ def test_body_a_manifest_changed_after_discovery_is_refused_before_negotiation_a
     assert stamped_providers(result) == []
 
 
+def test_body_a_manifest_changed_after_discovery_gives_a_finding_whose_action_restarts_the_server(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    host = where.host()
+    hosts.append(host)
+    host.discover()
+    manifest = where.providers["probe-prov"]
+    manifest.write_text(manifest.read_text().replace('version = "1.2.3"', 'version = "1.2.4"'))
+    spawns(monkeypatch)
+    result = run(where, host)
+    assert [(each.code, each.action) for each in result.findings] == [
+        ("infra.provider.manifest_changed", "Restart the benchhand server to pick up the change.")
+    ]
+
+
 def test_body_the_lock_of_a_uv_provider_is_reported_as_a_tool_input_when_its_environment_is_missing(
     tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -631,6 +647,7 @@ def test_body_a_settings_link_switched_to_another_file_after_discovery_is_refuse
     assert result.status is EnvelopeStatus.error
     assert finding_codes(result) == ["infra.provider.manifest_changed"]
     assert "a benchhand.toml" in result.findings[0].message
+    assert result.findings[0].action == "Restart the benchhand server to pick up the change."
     assert attempts == []
 
 
