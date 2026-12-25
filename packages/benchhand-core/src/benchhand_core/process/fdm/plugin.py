@@ -4,8 +4,9 @@
 
 """The FDM process plugin (design-v8.7 §6 FDM, §14 M3.6; ADR-0032 37).
 
-It expects the six checks of the machine, the material, the measured bounds and the sampled wall, and
-``fdm.print_readback`` (:mod:`benchhand_core.process.fdm.readback`, M3.20), plans a 3MF and an STL per part, asks the
+It expects the six checks of the machine, the material, the measured bounds and the sampled wall,
+``fdm.protect_supports`` (:mod:`benchhand_core.process.fdm.supports`, M6.5b), whose support map it asks for in a
+second round once the machine is resolved, and ``fdm.print_readback`` (:mod:`benchhand_core.process.fdm.readback`, M3.20), plans a 3MF and an STL per part, asks the
 core for the part's bounds, wall thickness and mass and for its print pair, exported in its hinted orientation and read
 back, and gives BOM columns and a report section. ``print/hints.json`` belongs to the build, which asks
 :meth:`FdmPlugin.hints_row` for each FDM part's row (C-43)."""
@@ -20,7 +21,7 @@ from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.process.fdm_schema import FdmHints, FdmMachine, FdmMaterial
 from pydantic import BaseModel
 
-from benchhand_core.process.fdm import checks, feature, measured, readback
+from benchhand_core.process.fdm import checks, feature, measured, readback, supports
 from benchhand_core.process.fdm.hints import hints_row, orientation_of
 from benchhand_core.process.fdm.inputs import Inputs
 from benchhand_core.process.fdm.materials import BUILTIN_MATERIALS
@@ -35,6 +36,7 @@ _CHECKS = (
     (checks.ENCLOSURE, checks.enclosure),
     (feature.MIN_FEATURE, feature.min_feature),
     (feature.NOZZLE_LAYER, feature.nozzle_layer),
+    (supports.PROTECT_SUPPORTS, supports.protect_supports),
 )
 _FORMATS = readback.PRINT_FORMATS
 
@@ -68,12 +70,17 @@ class FdmPlugin:
         return [*(name for name, _ in _CHECKS), readback.PRINT_READBACK]
 
     def inapplicable(self, part: Part, material: BaseModel | None) -> Mapping[str, str]:
-        """``fdm.enclosure`` for a part whose resolved material needs no enclosure; nothing else, and nothing for a
-        part whose material isn't resolved."""
+        """``fdm.enclosure`` for a part whose resolved material needs no enclosure, with nothing for a part whose
+        material isn't resolved, and ``fdm.protect_supports`` for a part that protects no face."""
+        exempt = (
+            {}
+            if supports.request(Inputs(part, None, None, {}))
+            else {supports.PROTECT_SUPPORTS: supports.PROTECT_NONE}
+        )
         found = _typed(material, FdmMaterial)
         if found is None or checks.enclosure_applies(found):
-            return {}
-        return {checks.ENCLOSURE: checks.ENCLOSURE_NOT_REQUIRED}
+            return exempt
+        return {**exempt, checks.ENCLOSURE: checks.ENCLOSURE_NOT_REQUIRED}
 
     def required_outputs(self, part: Part, hints: BaseModel | None) -> Sequence[str]:
         return [f"print/{part.pn}.{each}" for each in _FORMATS]
@@ -81,6 +88,19 @@ class FdmPlugin:
     def measurements(self, part: Part, hints: BaseModel | None) -> Sequence[MeasureRequest]:
         orientation = _orientation(part)
         return [*measured.requests(orientation), readback.print_request(orientation)]
+
+    def measurements_after(
+        self,
+        part: Part,
+        hints: BaseModel | None,
+        material: BaseModel | None,
+        machine: BaseModel | None,
+        measured: PartMeasurements,
+    ) -> Sequence[MeasureRequest]:
+        """The support map of a part that protects a face, past the machine's overhang threshold: it needs the
+        resolved machine, so it comes after the first round."""
+        found = supports.request(Inputs(part, None, _typed(machine, FdmMachine), measured))
+        return [found] if found is not None else []
 
     def check(
         self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements

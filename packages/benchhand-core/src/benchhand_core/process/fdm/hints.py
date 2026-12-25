@@ -9,8 +9,8 @@ The build plans the file once and each FDM part contributes its row, so the plug
 them, and plans no role of its own for it. A row holds the machine's slicer profile, the part's nozzle, layer height,
 walls, infill, supports and orientation, the nozzle, bed and chamber temperatures (the middle of the material's range,
 capped by the machine's maximum), the calibrated hole and shaft offsets as slicer compensation advice, and the
-``[hints.fdm]`` ``protect`` list and ``note`` as ``instructions``. The instructions are for a person: no check reads
-them. No slicer runs and no G-code is written."""
+``[hints.fdm]`` ``protect`` list and ``note`` as ``instructions``. The instructions are for a person; besides them,
+``fdm.protect_supports`` judges the hinted orientation against ``protect``. No slicer runs and no G-code is written."""
 
 from __future__ import annotations
 

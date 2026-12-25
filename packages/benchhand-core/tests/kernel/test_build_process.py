@@ -71,6 +71,7 @@ FDM_CHECKS = (
     "fdm.min_feature",
     "fdm.nozzle_layer",
     "fdm.print_readback",
+    "fdm.protect_supports",
     "fdm.temperatures",
 )
 PRINTS = [f"print/{pn}.{fmt}" for pn in MADE for fmt in ("3mf", "stl")]
@@ -278,6 +279,7 @@ def test_each_made_fdm_part_gets_the_plugin_s_checks_from_its_measured_geometry(
         "fdm.min_feature": ("unknown", "wall.sampled"),
         "fdm.nozzle_layer": ("unknown", "hint.missing"),
         "fdm.print_readback": ("pass", None),
+        "fdm.protect_supports": ("not_applicable", "protect.none"),
         "fdm.temperatures": ("pass", None),
     }
     assert _fdm(done) == {(check, pn): found for pn in MADE for check, found in expected.items()}
@@ -469,8 +471,8 @@ def test_a_build_of_some_parts_runs_the_plugin_over_them_alone_and_publishes_no_
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
     """A build of LMP-0004 measures and exports only it; LMP-0001's checks read ``check.not_run``, but for the
-    enclosure its material is exempt from before dispatch, and the hints, which describe the whole version, aren't
-    published."""
+    enclosure its material is exempt from and for the supports it protects no face, both before dispatch, and the
+    hints, which describe the whole version, aren't published."""
     project, version, _ = lamp
     kernel = ProcessFake()
 
@@ -485,7 +487,12 @@ def test_a_build_of_some_parts_runs_the_plugin_over_them_alone_and_publishes_no_
     found = _fdm(done)
     assert {check: found[(check, "LMP-0001")] for check in FDM_CHECKS} == {
         "fdm.enclosure": ("not_applicable", "enclosure.not_required"),
-        **{check: ("unknown", "check.not_run") for check in FDM_CHECKS if check != "fdm.enclosure"},
+        "fdm.protect_supports": ("not_applicable", "protect.none"),
+        **{
+            check: ("unknown", "check.not_run")
+            for check in FDM_CHECKS
+            if check not in {"fdm.enclosure", "fdm.protect_supports"}
+        },
     }
     assert sorted(path.name for path in (done.job.folder / "print").iterdir()) == [
         "LMP-0004.3mf",

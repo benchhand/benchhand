@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The FDM plugin through the core's run: the six checks it expects, its 3MF and STL, ``print/hints.json``, its BOM
+"""The FDM plugin through the core's run: the checks it expects, its 3MF and STL, ``print/hints.json``, its BOM
 columns, and the limit source and hints rules ported from the prototype (design-v8.7 §6 FDM, §14 M3.6; INV-6, INV-7;
 C-16, C-38). Each case runs the production plugin through ``run_processes`` with the measurements a build hands it."""
 
@@ -149,6 +149,7 @@ def test_lamp_fdm_gets_one_result_per_expected_pair(tmp_path: Path) -> None:
         "enclosure",
         "min_feature",
         "nozzle_layer",
+        "protect_supports",
         "print_readback",
     ]
     assert sorted(results) == sorted((f"fdm.{name}", pn) for pn in ("LMP-0001", PN) for name in names)
@@ -156,6 +157,7 @@ def test_lamp_fdm_gets_one_result_per_expected_pair(tmp_path: Path) -> None:
     assert sorted(done.bom) == ["LMP-0001", PN]
     settled = matched(parts, measured(), machine(), tmp_path)
     assert [settled[("fdm.enclosure", pn)].status.value for pn in ("LMP-0001", PN)] == ["not_applicable"] * 2
+    assert [settled[("fdm.protect_supports", pn)].reason for pn in ("LMP-0001", PN)] == ["protect.none"] * 2
 
 
 def test_a_lamp_fdm_run_names_no_provider_so_it_leases_no_sheet_flatmat(tmp_path: Path) -> None:
@@ -706,7 +708,7 @@ def test_mass_target_fails_outside_its_tolerance_and_is_unknown_without_a_mass_o
     assert (no_tolerance.measured.value, no_tolerance.measured.unit.value) == (60.0, "g")
 
 
-def test_a_protect_list_and_a_note_appear_in_hints_json_as_instructions_and_no_check_reads_them(
+def test_a_protect_list_and_a_note_appear_in_hints_json_as_instructions_and_only_protect_supports_reads_protect(
     tmp_path: Path,
 ) -> None:
     plain = part_file(nozzle_mm=0.4, layer_height_mm=0.2)
@@ -720,4 +722,7 @@ def test_a_protect_list_and_a_note_appear_in_hints_json_as_instructions_and_no_c
     assert "instructions" not in bare
     with_hints = one(tmp_path, told, measured(wall=thin(0.3)))
     without = one(tmp_path, plain, measured(wall=thin(0.3)))
+    protected, bare_result = with_hints.pop("fdm.protect_supports"), without.pop("fdm.protect_supports")
     assert with_hints == without
+    assert (protected.status.value, protected.reason) == ("unknown", "measurement.missing")
+    assert (bare_result.status.value, bare_result.reason) == ("not_applicable", "protect.none")

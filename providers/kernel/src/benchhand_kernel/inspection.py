@@ -37,6 +37,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import itertools
+import json
 import shutil
 import stat
 import tempfile
@@ -65,14 +66,17 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelStepFace,
     KernelStepFaces,
     KernelStepQueryInput,
+    KernelSupportMapInput,
     KernelToolReachInput,
     KernelWallThicknessInput,
     PartGeometry,
     Status,
 )
+from benchhand_contracts.models.store.features_schema import FeaturesDocument
+from benchhand_contracts.validation import violations
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import collision, measure, mount, reach, skins, step, sweep
+from benchhand_kernel import collision, measure, mount, reach, skins, step, supports, sweep
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -131,6 +135,38 @@ def read_verified(ref: KernelFileRef, what: str) -> bytes:
     if hashlib.sha256(data).hexdigest() != ref.sha256:
         raise Refusal("kernel.geometry_mismatch", f"{what} ({file.name}) differs from its sha256")
     return data
+
+
+FEATURES_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json"
+
+
+def _constant(name: str) -> float:
+    raise ValueError(f"{name} is not JSON")
+
+
+def read_features(ref: KernelFileRef, pn: str) -> dict[str, Any]:
+    """The features of ``pn`` by id, from the features file ``ref`` names; none when the file holds no entry for it.
+    The file's JSON is held to ``store/features`` as it is, so a ``false`` is never read as 0 nor a ``null`` dropped,
+    and a file that breaks it is refused with ``kernel.input_unreadable``."""
+    data = read_verified(ref, "features.json")
+    try:
+        raw = json.loads(data, parse_constant=_constant)
+    except (ValueError, UnicodeDecodeError) as failure:
+        raise Refusal("kernel.input_unreadable", f"features.json is not JSON: {failure}") from None
+    found = violations(FEATURES_SCHEMA, raw)
+    if found:
+        first = found[0]
+        where = first.pointer or "/"
+        raise Refusal(
+            "kernel.input_unreadable",
+            f"features.json breaks store/features at {where}: {first.message}"[:4000],
+        )
+    entry = FeaturesDocument.model_validate(raw).parts.get(pn)
+    if entry is None:
+        return {}
+    return {
+        name: feature.model_dump(mode="json", exclude_none=True) for name, feature in entry.features.items()
+    }
 
 
 @contextmanager
@@ -515,6 +551,34 @@ def op_wall_thickness(request: KernelWallThicknessInput, work: Path) -> Outcome:
     return Outcome({"parts": rows}, reason=reason, status=Status.unknown)
 
 
+def _orientation_turn(orientation: Any) -> Any:
+    """The matrix of one requested orientation, None as modelled; an axis of no length is refused."""
+    if isinstance(orientation, str):
+        return None
+    try:
+        return skins.turn_of(list(orientation.axis), orientation.deg)
+    except ValueError as refused:
+        raise Refusal(QUERY_INVALID, str(refused)) from None
+
+
+def op_support_map(request: KernelSupportMapInput, work: Path) -> Outcome:
+    """Each part's support map in each requested orientation (``benchhand_kernel.supports``), with its ``protect``
+    features resolved on its STEP. Every orientation is checked before any part is read."""
+    turns = [_orientation_turn(each) for each in request.orientations]
+    echoed = [
+        each if isinstance(each, str) else each.model_dump(mode="json") for each in request.orientations
+    ]
+    parts = Parts(request.geometry, work)
+    rows = []
+    for pn in parts.select(request.parts):
+        found = read_features(request.features, pn)
+        row = supports.part_map(
+            parts.shape(pn), found, list(request.protect), turns, request.overhang_max_deg
+        )
+        rows.append({"pn": pn, **row.values(echoed)})
+    return Outcome({"parts": rows})
+
+
 def _step_end(ref: Any, shape: Any) -> Any:
     if isinstance(ref, KernelStepFace):
         return _face(shape, ref.face, "the STEP file")
@@ -539,6 +603,7 @@ OPERATIONS: dict[type, Callable[[Any, Path], Outcome]] = {
     KernelInterferenceInput: op_interference,
     KernelInspectPartsInput: op_inspect,
     KernelWallThicknessInput: op_wall_thickness,
+    KernelSupportMapInput: op_support_map,
     KernelJointSweepInput: op_joint_sweep,
     KernelToolReachInput: op_tool_reach,
     KernelMountDistanceInput: op_mount_distance,

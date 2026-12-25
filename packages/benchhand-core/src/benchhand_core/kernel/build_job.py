@@ -645,6 +645,11 @@ def _processes(
         _densities(record, _materials_of(built.pinned), ran),
         materials,
         built.machines,
+        {
+            pn: (built.job.folder / built.features[pn][0], built.features[pn][1])
+            for pn in ran
+            if pn in built.features
+        },
     )
     if not built.cancelled() and ran:
         built.process = run_stage(processes, built.job, {pn: record.parts[pn] for pn in ran}, plan, given)
