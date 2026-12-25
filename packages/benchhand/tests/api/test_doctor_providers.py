@@ -69,6 +69,11 @@ def report(
     return payload
 
 
+def _check_name(provider: str) -> str:
+    """A provider's name as the doctor spells it in a check id."""
+    return provider.replace("-", "_")
+
+
 def _checks(report: dict[str, Any], prefix: str) -> dict[str, dict[str, Any]]:
     return {check["id"]: check for check in report["checks"] if check["id"].startswith(prefix)}
 
@@ -82,10 +87,7 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
 ) -> None:
     manifests = _checks(report, "provider.manifest.")
     assert list(manifests) == [
-        "provider.manifest.freecad",
-        "provider.manifest.sheet_flatmat",
-        "provider.manifest.solver_calculix",
-        "provider.manifest.topopt_scikit",
+        *(f"provider.manifest.{_check_name(name)}" for name in sorted(builtin_providers.SHIPPED)),
         "provider.manifest.kernel_build123d",
         "provider.manifest.kernel_cadquery",
     ]
@@ -129,10 +131,7 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
 def test_doctor_json_lists_the_environment_state_of_each_built_in_provider(report: dict[str, Any]) -> None:
     environments = _checks(report, "provider.environment.")
     assert list(environments) == [
-        "provider.environment.freecad",
-        "provider.environment.sheet_flatmat",
-        "provider.environment.solver_calculix",
-        "provider.environment.topopt_scikit",
+        *(f"provider.environment.{_check_name(name)}" for name in sorted(builtin_providers.SHIPPED)),
         "provider.environment.kernel_build123d",
         "provider.environment.kernel_cadquery",
     ]

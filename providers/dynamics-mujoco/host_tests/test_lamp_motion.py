@@ -6,7 +6,7 @@
 (design-v8.8 M6.9b; O29 (c); bead bhn-bn3w.9.25).
 
 These run in the root workspace's environment, which has ``benchhand_core`` and not MuJoCo: ``task
-provider-dynamics-mujoco`` runs them after the provider's own suite. The host is the one ``benchhand`` builds from this
+provider-dynamics-mujoco-host`` runs them, in CI's own job, apart from the provider's own suite. The host is the one ``benchhand`` builds from this
 checkout, through its edge (``build_edge`` over ``Host.current()``), given no built-in folder: it finds the shipped
 ``dynamics-mujoco`` manifest built-in and builds its environment from the lock's bytes, with benchhand's own
 distributions and the provider's package as wheels built from this checkout. The kernel providers' locks pin

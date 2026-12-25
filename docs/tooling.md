@@ -170,6 +170,7 @@ The heavy tier (T3 of sjors-agentic/ci-workflows `docs/test-tiers.md`) holds the
 - the line coverage of the six `tests` shards;
 - the generated and random examples of the fuzz targets (`task test-fuzz`);
 - the `provider-conformance` job, with the sheet-flatmat and topopt-scikit suites and the spec 016 kernel suites.
+- the `provider-dynamics-mujoco-host` job, with the lamp's motion case through the real provider host (`task provider-dynamics-mujoco-host`), apart from `provider-conformance` so each stays inside its time budget.
 
 It runs on these triggers:
 

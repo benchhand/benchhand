@@ -787,6 +787,10 @@ FIXES = snapshot(
                 "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
             ),
             (
+                "provider.environment.dynamics_mujoco",
+                "Run benchhand setup to build the environment of dynamics-mujoco, then run benchhand doctor again.",
+            ),
+            (
                 "provider.environment.kernel_build123d",
                 "Run benchhand setup to build the environment of kernel-build123d, then run benchhand doctor again.",
             ),
@@ -822,6 +826,10 @@ FIXES = snapshot(
             (
                 "host",
                 "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
+            ),
+            (
+                "provider.environment.dynamics_mujoco",
+                "Run benchhand setup to build the environment of dynamics-mujoco, then run benchhand doctor again.",
             ),
             (
                 "provider.environment.kernel_build123d",
@@ -893,6 +901,10 @@ FIXES = snapshot(
             (
                 "host",
                 "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
+            ),
+            (
+                "provider.manifest.dynamics_mujoco",
+                "add dynamics-mujoco to providers.select in the project's benchhand.toml",
             ),
             (
                 "provider.manifest.freecad",

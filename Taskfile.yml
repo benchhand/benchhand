@@ -93,7 +93,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck lint-ui test-ui reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck lint-ui test-ui reuse lint spell lint-toml lint-workflows dead-code complexity import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -761,9 +761,15 @@ tasks:
   # environment from its shipped lock and runs the lamp-fdm-motion case through a build (host_tests/, which fetches
   # mujoco-core from the index).
   provider-dynamics-mujoco:
-    desc: The dynamics-mujoco provider's tests, in its own uv project, then the lamp's motion case through the host.
+    desc: The dynamics-mujoco provider's tests, in its own uv project.
     cmds:
       - uv run --project providers/dynamics-mujoco --locked pytest providers/dynamics-mujoco/tests -n 4
+
+  # CI runs this in its own job, `provider-dynamics-mujoco-host`: it builds the kernel and provider environments and
+  # runs for many minutes.
+  provider-dynamics-mujoco-host:
+    desc: The lamp's motion case through the real provider host, with the real kernels and the real dynamics-mujoco.
+    cmds:
       - uv run --locked pytest -c pyproject.toml --rootdir . --timeout=0 providers/dynamics-mujoco/host_tests
 
   # The FreeCAD provider's lock (spec 015, FR-046; providers/freecad/README.md): `uv lock` providers/freecad/lock/,

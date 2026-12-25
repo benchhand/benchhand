@@ -34,6 +34,7 @@ GATED = (
     "verapdf",
     "kernel-lock",
     "provider-conformance",
+    "provider-dynamics-mujoco-host",
     "fuzz",
     "test-ui",
 )
@@ -48,7 +49,7 @@ UI_INPUTS_ON_PR = {"test-ui"}
 # Planned on every event but the nightly one: the merge queue and a release candidate's run have checked it already.
 NOT_NIGHTLY = {"package-contents"}
 # Planned only when the heavy tier runs (docs/tooling.md); every other gated job runs on every event.
-HEAVY_ONLY = {"provider-conformance"}
+HEAVY_ONLY = {"provider-conformance", "provider-dynamics-mujoco-host"}
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
 
 # The org runs 20 jobs at once (GitHub Free). A run's shards, three lint parts and other jobs make 16 to 18 jobs, so the
