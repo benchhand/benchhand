@@ -14,7 +14,11 @@ it never creates the dynamics provider's environment. For a version with cases:
    mass, centre and inertia about that centre from its verified STEP and its density (its own, else its material's), in
    ``motion/mass/``. A part of the scene with no density, or a reply without a usable mass and inertia for every part
    or with two rows for one, sends no case: each is ``motion.not_run``, since a part left out would leave its weight
-   out, and nothing tells which of two rows is the part's;
+   out, and nothing tells which of two rows is the part's. A part whose ``part.toml`` declares its ``mass`` is run at
+   that mass, its inertia scaled with it, and counts as known (M6.9c); it still needs a density, since the inertia
+   scaled is the kernel's at that density, and its part.toml is read from the version's bytes only. A declared mass
+   that is no single mass above 0 sends no case either, and each judged result names every declared mass the run
+   sent, with its source;
 3. each case's ``dynamics/hold`` request, with the scene's ``bodies`` (each part occurrence's placement at nominal,
    mass, centre and inertia), is checked against its contract and sent in its own ``motion/<n>/`` folder, in the
    record's order. :func:`~benchhand_core.checks.motion.hold_results` judges the reply. A case where a body that
@@ -38,6 +42,7 @@ from typing import Any, Final, Protocol
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint, ProjectMotionCase
+from benchhand_contracts.models.project.part_schema import PartDeclaredMass
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.provider.protocol_schema import KernelMassPropsOutput
 
@@ -88,9 +93,11 @@ class Requests(Protocol):
 class MotionScene:
     """What a motion case runs over: the record's ``joints`` and ``requirements``, the built scene's ``instances``,
     each part's verified ``geometry`` entry (``PartGeometry``, as JSON) by part number, each part's ``density`` in
-    g/cm^3 by part number, its own or else its material's, and ``estimated``: for each part whose solid volume times
+    g/cm^3 by part number, its own or else its material's, ``estimated``: for each part whose solid volume times
     density is only an estimate of its mass, by part number, the fraction of that mass it may weigh at least, above 0
-    and below 1 (:func:`low_fraction`)."""
+    and below 1 (:func:`low_fraction`), and ``declared``: each part's ``mass`` as its ``part.toml`` declares it, by
+    part number, which the run uses as known in place of its solid mass (M6.9c). A part that declares a mass is never
+    ``estimated``."""
 
     joints: Mapping[str, ProjectJoint]
     requirements: RequirementsFile | None
@@ -98,6 +105,7 @@ class MotionScene:
     geometry: Mapping[str, Mapping[str, Any]]
     density: Mapping[str, float]
     estimated: Mapping[str, float] = field(default_factory=dict)
+    declared: Mapping[str, PartDeclaredMass] = field(default_factory=dict)
 
 
 def low_fraction(infill_pct: float | None) -> float:
@@ -147,24 +155,26 @@ def _held(
     folder: Callable[[str], Path | Finding],
 ) -> list[CheckResult]:
     """Send ``case`` with the scene's bodies in ``motion/<n>/`` and judge its reply, and, when a part that moves with
-    it has an estimated mass and the case fails, once more at the low end of those masses in ``motion/<n>-low/``."""
+    it has an estimated mass and the case fails, once more at the low end of those masses in ``motion/<n>-low/``.
+    Each judged result names the declared mass of each part the run sent at one, with its source."""
     bodies, index = sent
     paths = motion.moving(case, scene.joints, [each.path for each in scene.instances])
     flat = _flat(bodies, paths)
     if flat is not None:
         return motion.not_run(case, flat)
     nominal = _run(case, scene, (bodies, f"{MOTION_OUT}/{index + 1}"), port, folder)
+    declared = {each.pn: scene.declared[each.pn] for each in scene.instances if each.pn in scene.declared}
     estimated = sorted(
         {each.pn for each in scene.instances if each.path in paths and each.pn in scene.estimated}
     )
     if not estimated:
-        return nominal
+        return motion.declared_results(nominal, declared)
     low = None
     if any(each.status is CheckResultStatus.fail for each in nominal):
         pns = {each.path: each.pn for each in scene.instances}
         lighter = [_lighter(body, scene.estimated.get(pns[body["occurrence"]])) for body in bodies]
         low = _run(case, scene, (lighter, f"{MOTION_OUT}/{index + 1}-low"), port, folder)
-    return motion.estimated_results(nominal, low, estimated)
+    return motion.declared_results(motion.estimated_results(nominal, low, estimated), declared)
 
 
 def _flat(bodies: Sequence[Mapping[str, Any]], paths: set[str]) -> str | None:
@@ -231,6 +241,9 @@ def _bodies(
     light = [pn for pn in pns if pn not in scene.density]
     if light:
         return f"{', '.join(light)} has no material density, so the run would leave its weight out"
+    declared = _declared(scene, pns)
+    if isinstance(declared, str):
+        return declared
     out_dir = folder(f"{MOTION_OUT}/mass")
     if isinstance(out_dir, Finding):
         return out_dir.message
@@ -245,15 +258,44 @@ def _bodies(
     if isinstance(masses, str):
         return masses
     return [
-        {
-            "occurrence": each.path,
-            "placement": list(each.placement),
-            "mass_g": masses[each.pn][0],
-            "centre_mm": list(masses[each.pn][1]),
-            "inertia_g_mm2": list(masses[each.pn][2]),
-        }
+        _known(
+            {
+                "occurrence": each.path,
+                "placement": list(each.placement),
+                "mass_g": masses[each.pn][0],
+                "centre_mm": list(masses[each.pn][1]),
+                "inertia_g_mm2": list(masses[each.pn][2]),
+            },
+            declared.get(each.pn),
+        )
         for each in scene.instances
     ]
+
+
+def _declared(scene: MotionScene, pns: Sequence[str]) -> dict[str, float] | str:
+    """The mass in grams each part of ``pns`` declares, by part number, or why the run can't use one: a declared mass
+    that is an interval, or no single value above 0, gives no figure to run the part at, and its solid mass is not
+    what it declares."""
+    found: dict[str, float] = {}
+    for pn in pns:
+        mass = scene.declared.get(pn)
+        if mass is None:
+            continue
+        value = motion.grams(mass.value)
+        if value is None or not value > 0:
+            return (
+                f"{pn} declares a mass that is no single value of a mass above 0, so the run has none to use"
+            )
+        found[pn] = value
+    return found
+
+
+def _known(body: dict[str, Any], declared_g: float | None) -> dict[str, Any]:
+    """``body`` at the mass its part declares, its inertia scaled with it and its centre kept, since the declared
+    mass is the solid's own spread over the same shape; as it is when the part declares none."""
+    if declared_g is None:
+        return body
+    return _lighter(body, declared_g / body["mass_g"])
 
 
 def _masses(

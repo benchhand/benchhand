@@ -14,6 +14,8 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| PartDeclaredMass | association via `value` | quantity (common/quantity) | 1 |
+| part | composition via `mass` | PartDeclaredMass | 0..1 |
 | part | composition via `sourcing` | PartSourcing | 0..1 |
 | PartFurnished | composition via `ranges` | PartFurnishedRange | 0..* |
 | part | composition via `furnished` | PartFurnished | 0..1 |
@@ -26,7 +28,7 @@ Relationships in diagram 1:
 | LoadCase | composition via `forces` | LoadCaseForce | 1..64 |
 | part | composition via `load_case` | LoadCase | 0..64 |
 
-Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md), [`process/sheet`](../process/sheet.md), [`project/drawing`](drawing.md).
+Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`process/fdm`](../process/fdm.md), [`process/sheet`](../process/sheet.md), [`project/drawing`](drawing.md).
 
 ## Types
 
@@ -44,6 +46,7 @@ Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md), [`
 | `model` | `PartFilePath` | no | The geometry script, relative to the part's folder |
 | `step` | `PartFilePath` | no | The STEP file of an imported part, relative to the part's folder |
 | `density_g_cm3` | `number` | no | The density in g/cm3; omitted, the material's |
+| `mass` | `PartDeclaredMass` | no | The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density, and names it with its source in the verdict. The part still needs a density, its own or its material's: the kernel's inertia at it is scaled to the declared mass (design-v8.8 M6.9c) |
 | `manufacturer` | `string` | no | The manufacturer of a bought part, who owns its mpn |
 | `mpn` | `string` | no | The manufacturer's part number; it needs manufacturer |
 | `supplier` | `string` | no | The supplier the part is bought from, which may be its manufacturer or a distributor. It is independent of manufacturer and mpn, and omitted while no supplier is selected. A supplier's own order number is out of scope in v1 |
@@ -56,6 +59,15 @@ Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md), [`
 | `inputs` | `PartInputName by key` | no | The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml |
 | `hints` | `PartHints` | no |  |
 | `load_case` | `LoadCase[0..64]` | no | The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis). At most 64: each is a solve, and each gives two expected pairs |
+
+### `PartDeclaredMass`
+
+A part's declared mass and where it comes from, such as a scale or a slicer's estimate for the print settings. Both are required, and a blank source is none. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `value` | `quantity` | yes | The mass: a single value, not an interval, above 0. One that isn't sends no motion case |
+| `source` | `nonblank_text` | yes |  |
 
 ### `PartSourcing`
 

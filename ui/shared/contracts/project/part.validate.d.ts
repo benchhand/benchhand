@@ -22,3 +22,4 @@ export declare const validateLoadCaseId: ValidateFunction;
 export declare const validateLoadCaseFeature: ValidateFunction;
 export declare const validateLoadCase: ValidateFunction;
 export declare const validateLoadCaseForce: ValidateFunction;
+export declare const validatePartDeclaredMass: ValidateFunction;

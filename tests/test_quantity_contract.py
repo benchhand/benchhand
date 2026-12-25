@@ -207,11 +207,13 @@ QUANTITY_PROPERTIES = {
     "record/requirements.schema.json": 1,
     "record/selection-assessment.schema.json": 1,
     "project/assembly.schema.json": 9,
+    "project/part.schema.json": 1,
 }
-"""The twelve record contracts and the one project contract that hold a quantity, and how many quantity properties
+"""The twelve record contracts and the two project contracts that hold a quantity, and how many quantity properties
 each declares, a list of quantities or of loads counted once, on its items. Seven of project/assembly's nine are the
 operation's, as record/assembly's are: a step's engagement, torque and duration, a tool's reach, the edge distance's
-distance, and the cure's time and temperature. The other two are a motion case's duration and a payload's mass."""
+distance, and the cure's time and temperature. The other two are a motion case's duration and a payload's mass.
+project/part's one is the part's declared mass."""
 
 LOAD = "record/common.schema.json#/$defs/load"
 """record/common's load: several quantities, each declaring its own dimension."""
@@ -347,7 +349,7 @@ def test_x_dimension_on_every_quantity_property_of_the_contracts_that_hold_one()
 
 
 def test_x_dimension_sits_only_on_a_quantity_property() -> None:
-    """No contract declares `x-dimension` anywhere else, the thirteen contracts' quantity definitions included."""
+    """No contract declares `x-dimension` anywhere else, the fourteen contracts' quantity definitions included."""
     declared = {
         f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
     }
@@ -737,10 +739,26 @@ def _unit_named_fields(document: Any, pinned: set[str]) -> set[str]:
     }
 
 
+PROJECT_UNIT_NAMED_FIELDS = {
+    "project/part.schema.json": {
+        "/properties/mass_target_g",
+        "/properties/density_g_cm3",
+        "/$defs/LoadCase/properties/exclude_mm",
+        "/$defs/PartManufacture/properties/volume_abs_tolerance_mm3",
+    }
+}
+"""The bare-number fields of project/part.toml that were named for a unit before the file held a quantity (its
+declared mass). They are the file's published names, so they are exempt at their published place, as the record
+contracts' 34 pinned names are; a new unit-named field there is still flagged."""
+
+
 def _pinned_at(file: str) -> set[str]:
     """The pointers of the pinned unit-suffixed fields in the published `file`, such as `record/part.schema.json`."""
     name = file.removeprefix("record/")
-    return {pointer for key in UNIT_SUFFIXED_FIELDS for at, _, pointer in [key.partition("#")] if at == name}
+    pinned = {
+        pointer for key in UNIT_SUFFIXED_FIELDS for at, _, pointer in [key.partition("#")] if at == name
+    }
+    return pinned | PROJECT_UNIT_NAMED_FIELDS.get(file, set())
 
 
 CONDITIONAL_FIELDS = {

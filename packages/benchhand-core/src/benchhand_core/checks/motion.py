@@ -30,7 +30,8 @@ degrees for a revolute joint and mm for a prismatic one. Each held joint is one 
   ``pass``: it is ``unknown`` with ``motion.mass_estimated``, its drift kept in ``measured`` as information. Opposing
   loads mean a heavier part doesn't bound the drift, so a lighter one can move a joint the estimate holds. A ``fail``
   stays one only when the case fails at the low end of every estimated mass too; otherwise it is ``unknown`` the same
-  way.
+  way. A part whose ``part.toml`` declares its ``mass``, weighed or a slicer's figure for the print settings, has a
+  known mass, and the run uses it (M6.9c).
 
 A drift is simulated motion and never clearance evidence: no collision check reads this module. :func:`hold_input`
 builds the request, with the record's quantities in the wire's seconds and grams and the built scene's bodies, and
@@ -59,6 +60,7 @@ from benchhand_contracts.models.project.assembly_schema import (
     ProjectMotionJoint,
     ProjectMotionPayload,
 )
+from benchhand_contracts.models.project.part_schema import PartDeclaredMass
 from benchhand_contracts.models.project.requirements_schema import (
     ProjectRequirementLimit1,
     ProjectRequirementLimit2,
@@ -88,7 +90,9 @@ __all__ = [
     "DynamicsHold",
     "hold_input",
     "hold_of",
+    "declared_results",
     "estimated_results",
+    "grams",
     "hold_results",
     "moving",
     "not_run",
@@ -195,6 +199,12 @@ def _quantity_problems(case: ProjectMotionCase) -> Iterable[str]:
     for payload in case.payload or []:
         if _in(payload.mass, _GRAMS) is None:
             yield f"its payload on {payload.occurrence} has the mass {_shown(payload.mass)}, no single value of a mass"
+
+
+def grams(figure: Quantity | Quantity4) -> float | None:
+    """``figure``'s value in grams, such as a part's declared mass; None when it is an interval, no mass, or no finite
+    number."""
+    return _in(figure, _GRAMS)
 
 
 def _in(figure: Quantity | Quantity4, unit: str) -> float | None:
@@ -358,7 +368,10 @@ def estimated_results(
     None when no low run was made. Any other result stays as it is."""
     lows = {each.subject: each for each in low or []}
     parts = ", ".join(estimated)
-    why = f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density"
+    why = (
+        f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density; a mass "
+        "its part.toml declares, weighed or reported for the print settings, is known"
+    )
     found: list[CheckResult] = []
     for result in nominal:
         if result.status is CheckResultStatus.fail and _failed(lows.get(result.subject)):
@@ -374,6 +387,39 @@ def estimated_results(
             )
         else:
             found.append(result)
+    return found
+
+
+def declared_results(
+    results: Sequence[CheckResult], declared: Mapping[str, PartDeclaredMass]
+) -> list[CheckResult]:
+    """``results``, each of a case the run judged, a ``pass``, a ``fail`` or one with a drift ``measured``, naming the
+    evidence that is not the kernel's: each part of ``declared`` whose part.toml declares the mass it was sent at, by
+    part number, with that mass and its source, in the message and in ``report``'s ``declared_mass`` (PR #1324 review
+    r1, P0). A slicer's figure and a scale's both earn a verdict, so the verdict says which it rests on. Any other
+    result, and every result when ``declared`` is empty, stays as it is."""
+    if not declared:
+        return list(results)
+    rows = [
+        {
+            "part": pn,
+            "mass": mass.value.model_dump(mode="json", exclude_none=True),
+            "mass_g": grams(mass.value),
+            "source": mass.source,
+        }
+        for pn, mass in sorted(declared.items())
+    ]
+    named = "; ".join(
+        f"{pn} at its declared {_shown(mass.value)} ({mass.source})" for pn, mass in sorted(declared.items())
+    )
+    found: list[CheckResult] = []
+    for result in results:
+        if result.measured is None and result.status not in (CheckResultStatus.pass_, CheckResultStatus.fail):
+            found.append(result)
+            continue
+        message = f"{result.message}; the run sent {named}"
+        report = {**(result.report or {}), "declared_mass": rows}
+        found.append(result.model_copy(update={"message": message[:_MESSAGE_CAP], "report": report}))
     return found
 
 
