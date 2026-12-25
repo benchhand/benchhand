@@ -131,3 +131,38 @@ def test_served_reads_go_through_the_opener_and_a_read_past_the_cap_is_refused(p
     assert read_regular(project / "other.txt", 100) == b"not reported\n", (
         "the block ended: reads open the file"
     )
+
+
+def test_a_reserved_directory_is_refused_with_the_path_as_it_was_written(project: Path) -> None:
+    (project / "design").mkdir()
+    report = report_of(project)
+    report.reserve_input("design")
+
+    with pytest.raises(InputOutsideRoots) as refused:
+        report.open_reserved("design")
+
+    assert refused.value.finding.path == "design"
+    assert [finding.path for finding in report.refusals] == ["design"]
+
+
+def test_a_reserved_absolute_spelling_of_a_directory_names_no_path_in_the_refusal(project: Path) -> None:
+    (project / "design").mkdir()
+    report = report_of(project)
+    report.reserve_input(project / "design")
+
+    with pytest.raises(InputOutsideRoots) as refused:
+        report.open_reserved(project / "design")
+
+    assert refused.value.finding.path is None
+
+
+def test_the_reserved_open_still_opens_the_checked_path(project: Path) -> None:
+    (project / "link.txt").symlink_to("reported.txt")
+    report = report_of(project)
+    report.reserve_input("link.txt")
+
+    with report.open_reserved("link.txt") as handle:
+        assert handle.read() == BYTES
+
+    [stamped] = report.inputs
+    assert (stamped.root, stamped.path) == (None, "reported.txt")
