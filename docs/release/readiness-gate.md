@@ -12,7 +12,7 @@ PYTHONPATH=tools/release uv run python -m release_gate gate --json --commands-on
 | --- | --- |
 | 0 | Every item passed. |
 | 1 | At least one item failed. |
-| 2 | An item could not run: a program such as `uv`, `bd` or `gh` is missing, the tracker output is empty or malformed, or the repository's rulesets can't be read. This is never a pass. |
+| 2 | An item could not run: a program such as `uv`, `bd` or `gh` is missing, the tracker output is empty or malformed, the repository's rulesets can't be read, or a command reports that this runner can't observe what it checks. This is never a pass. |
 
 A failed item and an item that could not run together exit 1.
 
@@ -24,7 +24,7 @@ The gate checks stable tags as well as candidates. A `vX.Y.Z` tag starts `releas
 | --- | --- | --- |
 | Every pinned command is configured as trusted | Both | Each `[[command]]` in `release-gate.toml` equals its argv in `TRUSTED_COMMANDS` in `gate.py`, each `[[scenario]]` its argv in `TRUSTED_SCENARIOS`, and nothing else is listed. See [Pinned commands](#pinned-commands). |
 | The tag's candidate is configured | Both | See [The tag of a run](#the-tag-of-a-run). |
-| Each pinned command | Both | It runs from the repository root and passes on exit 0. A missing program makes it incomplete. |
+| Each pinned command | Both | It runs from the repository root and passes on exit 0. A missing program makes it incomplete. So does exit 77 (`UNKNOWN_EXIT`) with a `release-gate unknown: <code>: <detail>` line whose code is one of `UNKNOWN_REASONS` in `gate.py`; exit 77 without one fails. |
 | All rc.N beads closed but the cut bead | Full, on `rc/vX.Y.Z-rc.N` | No bead labelled `release:X.Y.Z` and `rc.N` is open, except the candidate's `cut` bead and the ids in `[beads] allowed_open`. |
 | All `release:X.Y.Z` beads closed | Full, on `vX.Y.Z` | No bead labelled `release:X.Y.Z` is open, except the ids in `allowed_open`. |
 | No open stub bead in the release | Full | On a stable tag, no open bead carries both `stub` and `release:X.Y.Z`. On a candidate the row lists them and passes. |
@@ -60,7 +60,7 @@ The release workflows check that the tag still points at the commit they validat
 
 ## Pinned commands
 
-Each command item runs one trusted argv. The `run` array of its entry in `release-gate.toml` must equal the argv in `TRUSTED_COMMANDS`, word for word. The gate runs a command only when its argv matches, so an edit to the TOML file alone can't swap in another program, a looser selection or a no-op.
+Each command item runs one trusted argv, and passes only when it exits 0 and pytest's summary shows a test that passed: an exit of 0 where every test skipped, or with no summary, is incomplete with `pytest.none_passed`. The `run` array of its entry in `release-gate.toml` must equal the argv in `TRUSTED_COMMANDS`, word for word. The gate runs a command only when its argv matches, so an edit to the TOML file alone can't swap in another program, a looser selection or a no-op.
 
 | Item id | Command | What it runs |
 | --- | --- | --- |
@@ -70,6 +70,8 @@ Each command item runs one trusted argv. The `run` array of its entry in `releas
 | `acceptance-rc4` | `uv run --locked pytest -m rc4 -p no:cacheprovider` | `tests/test_acceptance_rc4.py`, from installed wheels, on a `design/` copy of the reference lamp-arm record, with every tool call through `benchhand debug call --json`: `record.read` and `record.validate` pass, and a broken document gives `record.unreadable`. A joint with an unknown child gives `assembly.joint_reference` and a ring step on a part not yet installed gives `assembly.into_absent`. `project.check_profile` fails on the unasked storage question and passes once `project.record_profile` records the defaults that `project.questions` lists. The seal service seals a staged build as `v1`, `version.verify` passes on it, and a changed snapshot file gives `version.file_changed`. Every envelope and audit line passes its contract. |
 | `acceptance-rc5` | `uv run --locked pytest -m rc5 -p no:cacheprovider` | `tests/test_acceptance_rc5.py`, from installed wheels: a scripted stdio client starts the venv's `benchhand mcp` outside the checkout. `initialize` gives the bootstrap instructions and `tools/list` the v8 `mcp` view, generated from the installed registry, with the installed contracts' bundled schemas. On a copy of `lamp-fdm`, `project.open` is refused with `project.not_found` and its `init` action, `project.open` with `init` binds the session and writes the project id, `flow.guide` names `env.doctor` at the stage `ground`, `record.read` returns a part's `part.toml` as written and `env.doctor` reports. `record.write_decision`, a tool of the old layout, is an unknown tool and writes no `design/`. End of input exits 0, with nothing but replies on stdout. This is M1.7's smoke test; the M1 gate is the `gate-m1` scenario. |
 | `acceptance-rc6` | `uv run --locked pytest -m rc6 -p no:cacheprovider` | `tests/test_acceptance_rc6.py`, from installed wheels, through tests/_rc_m2.py's flow over `benchhand mcp` on a copy of `lamp-fdm`. `machine.new` is refused with the missing fields, then creates the printer from their examples. `version.save` saves 0.1.0. `record.edit` changes LMP-0004's `knuckle_r` and `machine.edit` the printer's `hotend_max_c`, and `version.save` saves 0.1.1. `version.list` lists both. `version.diff` compares the two, and 0.1.1 with `@working` after an unsaved edit. `record.write_decision` writes a decision. `version.restore` to 0.1.0 keeps the unsaved edit and the decision under `.benchhand/recovered/`. A restore is killed with SIGKILL after it displaced the part. The next open warns `write.interrupted`, `flow.guide` names `write.replay` with `resume`, and a save is refused. The resume finishes at 0.1.1. A restore killed after the install is gone back on by `write.replay` with `abort`, which puts 0.1.1's bytes back, and a retry of its op_id is `restore.aborted`. Then `record.read` and `flow.guide`; end of input exits 0. This is M2.R's smoke test; the M2 gate is the `gate-m2` scenario. |
+
+The sandboxed doctor check, `pytest -m doctor_sandbox` (`tests/test_release_doctor_sandbox.py`), is not a gate item and runs by hand until a runner has user namespaces and strace (bead bhn-goo6z).
 
 ### Owner scenarios
 
