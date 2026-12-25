@@ -51,7 +51,8 @@ UI_INPUTS_ON_PR = {"test-ui"}
 NOT_NIGHTLY = {"package-contents"}
 # Planned only when the heavy tier runs (docs/tooling.md); every other gated job runs on every event.
 HEAVY_ONLY = {"provider-conformance", "provider-dynamics-mujoco-host"}
-# Planned on a pull request that changes a provider's folder, and on every merge group (bead bhn-ewa00); the diff-less
+# Planned on a pull request that changes a provider's folder or what all of them depend on, and on every merge group unless
+# the heavy tier runs (bead bhn-ewa00); the diff-less
 # runs here change none.
 PROVIDER_UNIT_TESTS = {"provider-unit-tests"}
 # The providers with a uv project of their own, in the order the plan lists them.
@@ -119,6 +120,7 @@ def run_plan_step(
         "VERAPDF": step["env"]["VERAPDF"],
         "KERNEL_LOCK": step["env"]["KERNEL_LOCK"],
         "PROVIDERS": step["env"]["PROVIDERS"],
+        "PROVIDER_DEPS": step["env"]["PROVIDER_DEPS"],
         "UI_TESTS": step["env"]["UI_TESTS"],
         "EVENT": event,
         "HEAVY": heavy,
@@ -180,7 +182,7 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
         elif job in PR_INPUTS_ONLY:
             expected = event == "merge_group"
         elif job in PROVIDER_UNIT_TESTS:
-            expected = event == "merge_group"
+            expected = event == "merge_group" and not heavy
         elif job in UI_INPUTS_ON_PR:
             expected = event != "pull_request"
         else:
@@ -326,8 +328,18 @@ def test_a_merge_group_plans_verapdf_and_kernel_lock_even_for_a_listable_diff_th
         (("providers/sheet-flatmat-extra/a.py",), []),
         (("providers/sheet-flatmat",), []),
         (("docs/providers/sheet-flatmat/README.md",), []),
-        (("packages/benchhand-provider/src/benchhand_provider/__init__.py",), []),
-        ((".github/workflows/ci.yml",), []),
+        (("packages/benchhand-sdk/src/benchhand_sdk/__init__.py",), []),
+        (("packages/benchhand-provider-extra/a.py",), []),
+        # Every provider project depends by path on benchhand-provider and benchhand-contracts, and the files that
+        # define how the job runs: a change to any of them plans all four.
+        (("packages/benchhand-provider/src/benchhand_provider/__init__.py",), OWN_PROJECT_PROVIDERS),
+        (("packages/benchhand-provider/pyproject.toml",), OWN_PROJECT_PROVIDERS),
+        (("packages/benchhand-contracts/src/benchhand_contracts/__init__.py",), OWN_PROJECT_PROVIDERS),
+        ((".github/workflows/ci.yml",), OWN_PROJECT_PROVIDERS),
+        (("Taskfile.yml",), OWN_PROJECT_PROVIDERS),
+        ((".github/actions/setup-ci/action.yml",), OWN_PROJECT_PROVIDERS),
+        (("pyproject.toml",), OWN_PROJECT_PROVIDERS),
+        (("uv.lock",), OWN_PROJECT_PROVIDERS),
     ],
 )
 def test_a_pull_request_runs_the_unit_tests_of_the_own_project_providers_whose_folder_it_changes(
@@ -349,14 +361,23 @@ def test_a_pull_request_that_renames_a_provider_file_away_runs_that_providers_un
     assert json.loads(outputs["plan"])["provider-unit-tests"] is True
 
 
-@pytest.mark.parametrize("heavy", ["true", "false"])
-def test_a_merge_group_runs_every_own_project_providers_unit_tests_whatever_the_diff(
-    tmp_path: Path, heavy: str
-) -> None:
-    outputs = run_plan(tmp_path, "merge_group", heavy, changed=("docs/a.md",))
+def test_a_merge_group_runs_every_own_project_providers_unit_tests_whatever_the_diff(tmp_path: Path) -> None:
+    outputs = run_plan(tmp_path, "merge_group", "false", changed=("docs/a.md",))
 
     assert json.loads(outputs["providers"]) == OWN_PROJECT_PROVIDERS
     assert json.loads(outputs["plan"])["provider-unit-tests"] is True
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+def test_a_heavy_tier_run_plans_no_provider_unit_tests_because_provider_conformance_runs_them(
+    tmp_path: Path, event: str
+) -> None:
+    outputs = run_plan(tmp_path, event, "true", changed=("providers/sheet-flatmat/a.py", "uv.lock"))
+    plan = json.loads(outputs["plan"])
+
+    assert json.loads(outputs["providers"]) == []
+    assert plan["provider-unit-tests"] is False
+    assert plan["provider-conformance"] is True
 
 
 @pytest.mark.parametrize("event", ["schedule", "workflow_dispatch", "push"])
@@ -381,22 +402,72 @@ def test_the_plan_lists_every_provider_that_has_a_uv_project_of_its_own() -> Non
     assert plan_step()["env"]["PROVIDERS"].split() == OWN_PROJECT_PROVIDERS
 
 
-def test_the_provider_unit_tests_run_each_providers_tests_in_its_own_project_and_leave_the_host_tests_heavy() -> (
+def test_the_provider_unit_tests_run_every_planned_provider_serially_in_one_job_and_leave_the_host_tests_heavy() -> (
     None
 ):
     job = JOBS["provider-unit-tests"]
     (test_step,) = [step for step in job["steps"] if "pytest" in step.get("run", "")]
+    (egl_step,) = [step for step in job["steps"] if "libegl" in step.get("run", "")]
 
-    assert job["strategy"]["matrix"]["provider"] == "${{ fromJSON(needs.changes.outputs.providers) }}"
+    assert "strategy" not in job
+    assert job["timeout-minutes"] == 15
     assert JOBS["changes"]["outputs"]["providers"] == "${{ steps.plan.outputs.providers }}"
-    assert job["strategy"]["fail-fast"] is False
-    assert test_step["env"] == {"PROVIDER": "${{ matrix.provider }}"}
-    assert test_step["run"] == (
-        'uv run --project "providers/$PROVIDER" --locked pytest "providers/$PROVIDER/tests" -n 4 --dist loadgroup'
+    assert test_step["env"] == {"PROVIDERS": "${{ join(fromJSON(needs.changes.outputs.providers), ' ') }}"}
+    assert "for provider in $PROVIDERS; do" in test_step["run"]
+    assert (
+        'uv run --project "providers/$provider" --locked pytest "providers/$provider/tests" -n 4 --dist loadgroup'
+        in test_step["run"]
     )
+    # One failure doesn't stop the rest, and the job still fails at the end.
+    assert "failed+=(" in test_step["run"]
+    assert "exit 1" in test_step["run"]
+    assert test_step["run"].index("done") < test_step["run"].index("exit 1")
+    # Mesa's EGL only when solver-calculix is in the list.
+    assert egl_step["if"] == "${{ contains(fromJSON(needs.changes.outputs.providers), 'solver-calculix') }}"
     assert "host_tests" not in "\n".join(run_scripts(job))
     assert "retry" not in str(job).lower()
     assert "provider-unit-tests" in JOBS["check"]["needs"]
+
+
+def test_the_provider_unit_tests_job_runs_every_provider_and_fails_at_the_end_if_one_failed(
+    tmp_path: Path,
+) -> None:
+    """Run the job's loop with a stub `uv`: the second of three providers fails, and all three still run."""
+    (test_step,) = [step for step in JOBS["provider-unit-tests"]["steps"] if "pytest" in step.get("run", "")]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "uv.log"
+    stub = bin_dir / "uv"
+    stub.write_text(
+        f'#!/usr/bin/env bash\necho "$3" >> "{log}"\n[ "$3" != providers/solver-calculix ]\n',
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "PROVIDERS": "sheet-flatmat solver-calculix topopt-scikit",
+    }
+
+    failed = subprocess.run(
+        ["bash", "-e", "-c", test_step["run"]], env=env, capture_output=True, text=True, check=False
+    )
+    passed = subprocess.run(
+        ["bash", "-e", "-c", test_step["run"]],
+        env={**env, "PROVIDERS": "sheet-flatmat topopt-scikit"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert failed.returncode == 1
+    assert "the unit tests failed for: solver-calculix" in failed.stdout
+    assert log.read_text(encoding="utf-8").splitlines()[:3] == [
+        "providers/sheet-flatmat",
+        "providers/solver-calculix",
+        "providers/topopt-scikit",
+    ]
+    assert passed.returncode == 0, passed.stdout + passed.stderr
 
 
 @pytest.mark.parametrize(
