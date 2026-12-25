@@ -46,6 +46,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.14.0",
+      note: """
+        `provider/protocol.schema.json` 2.14.0 adds the `tool_reach` operation of `kernel/inspect`, which both kernels serve (design-v8.8 §14 M6.7; bead `bhn-bn3w.9.20`). `KernelToolReachInput` carries the `geometry`, the scene's placed `occurrences`, the `reaches` to check and an optional `budget` of samples, 20,000 at most and by default. Each `KernelReach` has the host's `id`, the operated `base`, the `unit` that moves with it, the occurrences `in_place` at the step's state, the `receiving` occurrence whose frame `approach` is in, `reach_mm`, and the `envelope`, a part number of the geometry or a sourced STEP file (`KernelReachEnvelope`). `KernelToolReachOutput` holds one `KernelReachSubject` for each reach, in the request's order, with the obstacle sets built, the samples taken and the budget in force. A subject records the base's world placement, the envelope's world bounds at the engaged pose, its samples and its `intervals`, each `clear`, `unbounded` or `collision`, and is `pass`, `fail` with `reach.collision`, or `unknown` with `reach.clearance_unbounded` or `reach.budget_exceeded`. A `KernelReachPass` has two samples at least, positive `measured` travel and one interval at least, each `clear` and naming no obstacle. The hook's coverage is `unknown`, with a reason that counts them, when a subject is `unknown`. The intervals of a request list at most 1 MiB of obstacle paths, and an interval counts the rest in `obstacles_omitted`. The kernel measures and never judges. `KernelQueryInvalidOutput` may name `tool_reach` as its operation. A new operation is a minor change.
+        Migration note: none: a request or result that 2.13.0 accepted still validates.
+        """,
+    },
+    #{
       version: "2.13.0",
       note: """
         `provider/protocol.schema.json` 2.13.0 adds `peakClearanceMm` to `SolverSolveOutput` (design-v8.7 §6 Strength eligibility, C-06; M3.17, bead `bhn-ni4ib.18`): a lower bound on the distance in mm from the node of the largest von Mises stress outside the zone to the faces of the held and loaded groups, which the core's eligibility rule reads to tell a peak at the zone's edge from one inside the part. It is present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks, not the schema, so the change is additive. A core that gets a stress without it can't rule out a peak at the zone's edge, so it gives the stress no strength credit. It also raises the most groups of `SolverMeshInput`, `SolverMeshOutput` and `SolverGroupMap` from 64 to 128, so every load case `project/part` accepts, with 64 held features and 64 forces, reaches gmsh. It adds `solvedSha256` to `SolverSolveOutput`, the identity of what the provider solved: a digest over the bytes of the mesh and the group map it read, the material, the held groups, the forces and `excludeMm`. The core works it out from its own request and credits no level whose reply names another, so a reply replayed for another mesh or another load case is never a level. It is optional in the schema, so the change is additive; a core that gets a solve without it credits nothing from it.
@@ -209,7 +216,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.13.0")
+@extension("x-version", "2.14.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

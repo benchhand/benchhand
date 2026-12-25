@@ -188,10 +188,10 @@ A tool that must reach the step
 |---|---|---|---|
 | `tool` | `string` | yes |  |
 | `capability` | `profile_id` | no |  |
-| `approach` | `ProjectVec3` | no | The direction the tool approaches along, in the receiving part's model frame |
-| `reach` | `quantity_fact` | no |  |
-| `envelope` | `text_fact` | no | The tool's envelope geometry file, in the operated part's model frame at the engaged pose |
-| `envelope_part` | `ProjectPartNumber` | no | The part number of a project part whose built geometry is the tool's envelope, in place of envelope |
+| `approach` | `ProjectVec3` | no | The direction the tool travels along to the engaged pose, in the receiving part's model frame: the step's `into` |
+| `reach` | `quantity_fact` | no | How far the tool travels along `approach` to the engaged pose: the envelope is backed out along it by this far, against the parts in place at the step's state |
+| `envelope` | `text_fact` | no | The tool's envelope geometry file, in the operated part's model frame at the engaged pose. The operated part is the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. Only that part's composed placement moves the envelope into the assembly frame, and the rest of the unit moves with it |
+| `envelope_part` | `ProjectPartNumber` | no | The part number of a project part whose built geometry is the tool's envelope, in place of envelope, in the same frame: the operated part's model frame at the engaged pose |
 
 ### `ProjectEdgeDistance`
 

@@ -97,6 +97,11 @@ direction: right
   label: "KernelInspectInput"
   link: "./kernelinspectinput.svg"
 }
+"stub__provider_protocol__KernelReachEnvelope": {
+  class: stub
+  label: "KernelReachEnvelope"
+  link: "./kerneltoolreachinput.svg"
+}
 "stub__provider_protocol__PartGeometry": {
   class: stub
   label: "PartGeometry"
@@ -113,6 +118,7 @@ direction: right
 "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepDistance" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepSelect": { class: inheritance }
 "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepQueryInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPartRef" -> "stub__provider_protocol__KernelReachEnvelope": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepDistance" -> "aggregate__provider_protocol__KernelStepQueryInput"."provider_protocol__KernelStepEndpoint": "from, to [1]" { class: composition }
 "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": "from, to [1]" { class: composition }

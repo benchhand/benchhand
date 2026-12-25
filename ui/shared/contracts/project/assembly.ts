@@ -565,6 +565,9 @@ export interface ProjectToolAccess {
    */
   capability?: string;
   approach?: ProjectVec35;
+  /**
+   * How far the tool travels along `approach` to the engaged pose: the envelope is backed out along it by this far, against the parts in place at the step's state
+   */
   reach?:
     | (FactKnown & {
         value?: Quantity;
@@ -573,7 +576,7 @@ export interface ProjectToolAccess {
     | FactUnknown
     | FactNotApplicable;
   /**
-   * The tool's envelope geometry file, in the operated part's model frame at the engaged pose
+   * The tool's envelope geometry file, in the operated part's model frame at the engaged pose. The operated part is the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. Only that part's composed placement moves the envelope into the assembly frame, and the rest of the unit moves with it
    */
   envelope?:
     | (FactKnown & {

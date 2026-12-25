@@ -1,0 +1,33 @@
+...@../../classes
+direction: right
+
+"provider_protocol__SolverDensityOutput": {
+  class: owned
+  label: "SolverDensityOutput  «type»"
+  shape: sql_table
+  "converged": "boolean" { constraint: "req" }
+  "code": "SolverDensityCode = topopt.not_converged|topopt.no_support|…"
+  "iterations": "integer"
+  "compliance": "number[0..200]"
+  "achievedVolumeFraction": "number"
+  "elements": "integer"
+  "libraryVersion": "string" { constraint: "req" }
+}
+"provider_protocol__SolverElasticMaterial": {
+  class: owned
+  label: "SolverElasticMaterial  «type»"
+  shape: sql_table
+  "eMpa": "number" { constraint: "req" }
+  "nu": "number" { constraint: "req" }
+}
+"provider_protocol__KernelReachInterval": {
+  class: owned
+  label: "KernelReachInterval  «type»"
+  shape: sql_table
+  "from": "number" { constraint: "req" }
+  "to": "number" { constraint: "req" }
+  "status": "KernelReachIntervalStatus = clear|unbounded|collision" { constraint: "req" }
+  "obstacles": "KernelInstancePath[0..5000]" { constraint: "req" }
+  "obstacles_omitted": "integer"
+}
+

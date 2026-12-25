@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.13.0",
+  "x-version": "2.14.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -2672,6 +2672,9 @@
         },
         {
           "$ref": "#/$defs/KernelMountDistanceInput"
+        },
+        {
+          "$ref": "#/$defs/KernelToolReachInput"
         }
       ],
       "examples": [
@@ -3669,6 +3672,305 @@
         "contact"
       ]
     },
+    "KernelToolReachInput": {
+      "description": "The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state that don't move with the operated part. It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037)",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "tool_reach"
+        },
+        "geometry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartGeometry"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "occurrences": {
+          "description": "The scene's occurrences, each placed in the world frame at its engaged pose, as an interference request has them: every occurrence a reach names",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelInterferenceOccurrence"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "reaches": {
+          "description": "The tool accesses to check, each in the state of its step",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelReach"
+          },
+          "maxItems": 2000,
+          "minItems": 1
+        },
+        "budget": {
+          "description": "The most poses the kernel samples over the whole request, the halved ones included. The reach the budget runs out on, and every reach after it, is `unknown` with `reach.budget_exceeded`. Absent, it is 20,000",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000
+        }
+      },
+      "required": [
+        "operation",
+        "geometry",
+        "occurrences",
+        "reaches"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "tool_reach",
+          "geometry": [
+            {
+              "pn": "TST-0104",
+              "step": {
+                "path": "/work/housing/.benchhand/objects/2c/2c26.step",
+                "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+              },
+              "glb": {
+                "path": "/work/housing/.benchhand/objects/fc/fcde.glb",
+                "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9"
+              },
+              "source": "built"
+            },
+            {
+              "pn": "TST-0105",
+              "step": {
+                "path": "/work/housing/.benchhand/objects/ba/baa5.step",
+                "sha256": "baa5a0964d3320fbc0c6a922140453c8513ea24ab8fd0577034804a967248096"
+              },
+              "glb": {
+                "path": "/work/housing/.benchhand/objects/e3/e3b0.glb",
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              "source": "reused"
+            }
+          ],
+          "occurrences": [
+            {
+              "occurrence": "screw",
+              "pn": "TST-0104",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "occurrence": "bracket",
+              "pn": "TST-0105",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "reaches": [
+            {
+              "id": "fasten-cover/0",
+              "base": "screw",
+              "unit": [
+                "screw"
+              ],
+              "in_place": [
+                "screw",
+                "bracket"
+              ],
+              "receiving": "screw",
+              "approach": [
+                0,
+                0,
+                -1
+              ],
+              "reach_mm": 50,
+              "envelope": {
+                "step": {
+                  "path": "/work/housing/.benchhand/sources/socket.step",
+                  "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+                }
+              }
+            }
+          ],
+          "budget": 5000
+        }
+      ]
+    },
+    "KernelReach": {
+      "description": "One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`, so none of it is an obstacle: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` outside `unit` is an obstacle",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The host's id of the tool access, such as its step's id and the entry's index, which the result repeats",
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "base": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "unit": {
+          "description": "The occurrences that move with `base`, `base` among them",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "in_place": {
+          "description": "The occurrences in place at the step's state",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          }
+        },
+        "receiving": {
+          "description": "The occurrence whose model frame `approach` is in: the step's `into`",
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "approach": {
+          "description": "The direction the tool travels along to the engaged pose, in `receiving`'s model frame, of any length but 0",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "reach_mm": {
+          "description": "How far the envelope is backed out along `approach` from the engaged pose, in mm: the tool access's `reach`",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10000
+        },
+        "envelope": {
+          "$ref": "#/$defs/KernelReachEnvelope"
+        }
+      },
+      "required": [
+        "id",
+        "base",
+        "unit",
+        "in_place",
+        "receiving",
+        "approach",
+        "reach_mm",
+        "envelope"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fasten-cover/0",
+          "base": "screw",
+          "unit": [
+            "screw"
+          ],
+          "in_place": [
+            "housing",
+            "bearing",
+            "cover",
+            "screw",
+            "bracket"
+          ],
+          "receiving": "cover",
+          "approach": [
+            0,
+            0,
+            -1
+          ],
+          "reach_mm": 50,
+          "envelope": {
+            "step": {
+              "path": "/work/housing/.benchhand/sources/socket.step",
+              "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+            }
+          }
+        },
+        {
+          "id": "s-body/0",
+          "base": "body",
+          "unit": [
+            "body",
+            "cap"
+          ],
+          "in_place": [
+            "frame",
+            "body",
+            "cap"
+          ],
+          "receiving": "frame",
+          "approach": [
+            0,
+            0,
+            -1
+          ],
+          "reach_mm": 20,
+          "envelope": {
+            "pn": "TST-0209"
+          }
+        }
+      ]
+    },
+    "KernelReachEnvelope": {
+      "description": "The tool's envelope: a project part's built geometry, by its part number among the request's `geometry` (the tool access's `envelope_part`), or a sourced STEP file with its sha256 (its `envelope`). It holds at least one solid",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KernelPartRef"
+        },
+        {
+          "$ref": "#/$defs/KernelReachEnvelopeFile"
+        }
+      ]
+    },
+    "KernelReachEnvelopeFile": {
+      "description": "An envelope from a sourced STEP file, read from its verified bytes as a part's STEP is",
+      "type": "object",
+      "properties": {
+        "step": {
+          "$ref": "#/$defs/KernelFileRef"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "step": {
+            "path": "/work/housing/.benchhand/sources/socket.step",
+            "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+          }
+        }
+      ]
+    },
     "KernelMountDistanceInput": {
       "description": "The mount distance of a scene's fixed joints (design-v8.7 §2 Assembly operations, §14 M4.22a; O28): for each declared mount, the exact distance from the mount point to the boundary of the parent's solid and to the boundary of the child's, each placed as the request places it. The boundary is the solid's faces, so a point inside a solid isn't on it. The kernel measures and never judges: whether the point lies on both within 0.01 mm is the host's. The provider reads no project file: the occurrences and mounts are the host's, from the version's snapshot (FR-037)",
       "type": "object",
@@ -4342,6 +4644,9 @@
         },
         {
           "$ref": "#/$defs/KernelMountDistanceOutput"
+        },
+        {
+          "$ref": "#/$defs/KernelToolReachOutput"
         }
       ]
     },
@@ -5333,7 +5638,7 @@
           "side": "high",
           "unit": "deg",
           "deflection_mm": 0.05,
-          "samples": 62,
+          "samples": 52,
           "left_out": [
             {
               "id": "IF-001",
@@ -5675,6 +5980,993 @@
           "joint": "j-002",
           "status": "not_applicable",
           "reason": "fixed_joint"
+        }
+      ]
+    },
+    "KernelToolReachOutput": {
+      "description": "What a `tool_reach` result carries in `values`: one subject for each reach, in the request's order, the obstacle sets the kernel built, the poses it sampled and the budget in force. A subject is a measurement of the tool's path and never a verdict over the record: the host reads it. The hook's coverage is `pass` only when every subject is `pass` or `fail`; a subject left `unknown` makes it `unknown`, with a reason that counts them. The result's size is bounded: the intervals of the whole request list at most 1 MiB of obstacle paths, each path's bytes and 3 for its quotes and comma, and an interval past that lists the rest only as `obstacles_omitted`; a subject lists no more intervals than its samples, besides its collision, so the budget bounds the intervals too. Besides those, a subject repeats only its reach's `id` and the one obstacle of its collision, each named in the request",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "tool_reach"
+        },
+        "kernel": {
+          "$ref": "#/$defs/KernelIdentity"
+        },
+        "values": {
+          "type": "object",
+          "properties": {
+            "reaches": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KernelReachSubject"
+              },
+              "maxItems": 2000,
+              "minItems": 1
+            },
+            "obstacle_sets": {
+              "description": "The distinct obstacle sets the kernel built: the reaches whose obstacles are the same occurrences share one",
+              "type": "integer",
+              "minimum": 0
+            },
+            "samples": {
+              "description": "The poses the kernel sampled over the request, the halved ones included",
+              "type": "integer",
+              "minimum": 0
+            },
+            "budget": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20000
+            }
+          },
+          "required": [
+            "reaches",
+            "obstacle_sets",
+            "samples",
+            "budget"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "kernel",
+        "values"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "operation": "tool_reach",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.14.0"
+          },
+          "values": {
+            "reaches": [
+              {
+                "id": "fasten-cover/0",
+                "base_placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "envelope_mm": {
+                  "min": [
+                    15.5,
+                    -4.5,
+                    24.5
+                  ],
+                  "max": [
+                    24.5,
+                    4.5,
+                    30
+                  ]
+                },
+                "samples": 52,
+                "intervals": [
+                  {
+                    "from": 0,
+                    "to": 50,
+                    "status": "clear",
+                    "obstacles": []
+                  }
+                ],
+                "status": "pass",
+                "measured": 50
+              }
+            ],
+            "obstacle_sets": 1,
+            "samples": 52,
+            "budget": 20000
+          }
+        }
+      ]
+    },
+    "KernelReachSubject": {
+      "description": "One reach: `pass` when every interval from the engaged pose to `reach_mm` is certified clear, `fail` with `reach.collision` at a pose where the envelope overlaps an obstacle, `unknown` with `reach.clearance_unbounded` when the halving reached its floor with neither a collision nor a clear bound, and `unknown` with `reach.budget_exceeded` when the request's budget ran out before the reach was answered. The schema can't hold a pass's intervals against the request, so the host checks that they run from 0 to the reach's `reach_mm` without a gap",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KernelReachPass"
+        },
+        {
+          "$ref": "#/$defs/KernelReachFail"
+        },
+        {
+          "$ref": "#/$defs/KernelReachUnbounded"
+        },
+        {
+          "$ref": "#/$defs/KernelReachBudget"
+        }
+      ]
+    },
+    "KernelReachRun": {
+      "description": "What every reach records: its id, `base_placement`, the world placement of the reach's `base` as the request places it, which places the envelope at the engaged pose, and `envelope_mm`, the bounds in the world frame of the envelope placed there, in mm",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "base_placement": {
+          "description": "A 4×4 row-major matrix, in mm",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 16
+        },
+        "envelope_mm": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "base_placement",
+        "envelope_mm"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fasten-cover/0",
+          "base_placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24.5
+            ],
+            "max": [
+              24.5,
+              4.5,
+              30
+            ]
+          }
+        }
+      ]
+    },
+    "KernelReachWalk": {
+      "description": "What a reach that isn't a pass records beside its `KernelReachRun`: the poses the kernel took for it and what it found of each interval of the travel",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "base_placement": {
+          "description": "A 4×4 row-major matrix, in mm",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 16
+        },
+        "envelope_mm": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        "samples": {
+          "description": "The poses whose overlap the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 0
+        },
+        "intervals": {
+          "description": "The travel from the engaged pose, nearest first, at most 256 entries: each interval certified clear or left unbounded, adjacent ones of a status joined, and last the collision of a failed reach. The walk stops at the first collision, so the travel past it isn't listed",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/KernelReachInterval"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "base_placement",
+        "envelope_mm",
+        "samples",
+        "intervals"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fasten-cover/0",
+          "base_placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24.5
+            ],
+            "max": [
+              24.5,
+              4.5,
+              30
+            ]
+          },
+          "samples": 3,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 2,
+              "status": "clear",
+              "obstacles": []
+            }
+          ]
+        }
+      ]
+    },
+    "KernelReachInterval": {
+      "description": "A stretch of the travel from the engaged pose, in mm: `clear` when every pose in it is certified clear of every obstacle, `unbounded` when no clearance bound covers it for `obstacles`, and `collision` for the pose, `from` and `to` both, where the envelope overlaps the one obstacle `obstacles` names",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "number",
+          "minimum": 0
+        },
+        "to": {
+          "type": "number",
+          "minimum": 0
+        },
+        "status": {
+          "$ref": "#/$defs/KernelReachIntervalStatus"
+        },
+        "obstacles": {
+          "description": "The obstacles the interval concerns, in order of their paths: none for a clear one",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          }
+        },
+        "obstacles_omitted": {
+          "description": "How many more obstacles the interval concerns, past the paths the request's result lists (`KernelToolReachOutput`). Absent when `obstacles` lists every one",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5000
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "status",
+        "obstacles"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "from": 0,
+          "to": 9.984375,
+          "status": "clear",
+          "obstacles": []
+        },
+        {
+          "from": 9.984375,
+          "to": 10.015625,
+          "status": "unbounded",
+          "obstacles": [
+            "bracket"
+          ]
+        },
+        {
+          "from": 10.015625,
+          "to": 10.015625,
+          "status": "collision",
+          "obstacles": [
+            "bracket"
+          ]
+        },
+        {
+          "from": 9.984375,
+          "to": 10.015625,
+          "status": "unbounded",
+          "obstacles": [
+            "bracket"
+          ],
+          "obstacles_omitted": 2
+        }
+      ]
+    },
+    "KernelReachIntervalStatus": {
+      "description": "What the kernel found of a stretch of the travel",
+      "enum": [
+        "clear",
+        "unbounded",
+        "collision"
+      ]
+    },
+    "KernelReachClearInterval": {
+      "description": "A stretch of a passing reach's travel, certified clear of every obstacle: it names none",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "number",
+          "minimum": 0
+        },
+        "to": {
+          "type": "number",
+          "minimum": 0
+        },
+        "status": {
+          "const": "clear"
+        },
+        "obstacles": {
+          "type": "array",
+          "maxItems": 0,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          }
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "status",
+        "obstacles"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "from": 0,
+          "to": 50,
+          "status": "clear",
+          "obstacles": []
+        }
+      ]
+    },
+    "KernelReachPass": {
+      "description": "A reach whose every interval is certified clear: a sample at the engaged pose and one at the end at least, and intervals that are all clear",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "base_placement": {
+          "description": "A 4×4 row-major matrix, in mm",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 16
+        },
+        "envelope_mm": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        "samples": {
+          "description": "The poses whose overlap the kernel took, the halved ones included: the engaged pose and the end at least",
+          "type": "integer",
+          "minimum": 2
+        },
+        "intervals": {
+          "description": "The travel from the engaged pose to `reach_mm`, nearest first, at most 256 entries, adjacent ones joined: each certified clear",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelReachClearInterval"
+          },
+          "maxItems": 256,
+          "minItems": 1
+        },
+        "status": {
+          "const": "pass"
+        },
+        "measured": {
+          "description": "The travel certified clear: the whole of `reach_mm`",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "base_placement",
+        "envelope_mm",
+        "samples",
+        "intervals",
+        "status",
+        "measured"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fasten-cover/0",
+          "base_placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24.5
+            ],
+            "max": [
+              24.5,
+              4.5,
+              30
+            ]
+          },
+          "samples": 52,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 50,
+              "status": "clear",
+              "obstacles": []
+            }
+          ],
+          "status": "pass",
+          "measured": 50
+        }
+      ]
+    },
+    "KernelReachFail": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "base_placement": {
+          "description": "A 4×4 row-major matrix, in mm",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 16
+        },
+        "envelope_mm": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        "samples": {
+          "description": "The poses whose overlap the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 0
+        },
+        "intervals": {
+          "description": "The travel from the engaged pose, nearest first, at most 256 entries: each interval certified clear or left unbounded, adjacent ones of a status joined, and last the collision of a failed reach. The walk stops at the first collision, so the travel past it isn't listed",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/KernelReachInterval"
+          }
+        },
+        "status": {
+          "const": "fail"
+        },
+        "reason": {
+          "const": "reach.collision"
+        },
+        "measured": {
+          "description": "The travel from the engaged pose up to which every interval is certified clear",
+          "type": "number",
+          "minimum": 0
+        },
+        "collision": {
+          "type": "object",
+          "properties": {
+            "pose": {
+              "description": "The travel, from the engaged pose, of the earliest pose the search reached where the envelope overlaps an obstacle",
+              "type": "number",
+              "minimum": 0
+            },
+            "obstacle": {
+              "$ref": "#/$defs/KernelInstancePath"
+            },
+            "overlap_mm3": {
+              "description": "The volume of the envelope's overlap with the obstacle",
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "pose",
+            "obstacle",
+            "overlap_mm3"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "base_placement",
+        "envelope_mm",
+        "samples",
+        "intervals",
+        "status",
+        "reason",
+        "measured",
+        "collision"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fasten-cover/0",
+          "base_placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24.5
+            ],
+            "max": [
+              24.5,
+              4.5,
+              30
+            ]
+          },
+          "samples": 24,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 9.984375,
+              "status": "clear",
+              "obstacles": []
+            },
+            {
+              "from": 9.984375,
+              "to": 10.015625,
+              "status": "unbounded",
+              "obstacles": [
+                "bracket"
+              ]
+            },
+            {
+              "from": 10.015625,
+              "to": 10.015625,
+              "status": "collision",
+              "obstacles": [
+                "bracket"
+              ]
+            }
+          ],
+          "status": "fail",
+          "reason": "reach.collision",
+          "measured": 9.984375,
+          "collision": {
+            "pose": 10.015625,
+            "obstacle": "bracket",
+            "overlap_mm3": 0.3927
+          }
+        }
+      ]
+    },
+    "KernelReachUnbounded": {
+      "description": "A reach with no collision and an interval no clearance bound covers. No `measured` is set",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "base_placement": {
+          "description": "A 4×4 row-major matrix, in mm",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 16
+        },
+        "envelope_mm": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        "samples": {
+          "description": "The poses whose overlap the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 0
+        },
+        "intervals": {
+          "description": "The travel from the engaged pose, nearest first, at most 256 entries: each interval certified clear or left unbounded, adjacent ones of a status joined, and last the collision of a failed reach. The walk stops at the first collision, so the travel past it isn't listed",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/KernelReachInterval"
+          }
+        },
+        "status": {
+          "const": "unknown"
+        },
+        "reason": {
+          "const": "reach.clearance_unbounded"
+        }
+      },
+      "required": [
+        "id",
+        "base_placement",
+        "envelope_mm",
+        "samples",
+        "intervals",
+        "status",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fasten-cover/0",
+          "base_placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24
+            ],
+            "max": [
+              24.5,
+              4.5,
+              29.5
+            ]
+          },
+          "samples": 9,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 0.015625,
+              "status": "unbounded",
+              "obstacles": [
+                "cover"
+              ]
+            },
+            {
+              "from": 0.015625,
+              "to": 50,
+              "status": "clear",
+              "obstacles": []
+            }
+          ],
+          "status": "unknown",
+          "reason": "reach.clearance_unbounded"
+        }
+      ]
+    },
+    "KernelReachBudget": {
+      "description": "A reach the request's budget ran out on, or that came after it ran out: what it had found is listed and no `measured` is set",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "base_placement": {
+          "description": "A 4×4 row-major matrix, in mm",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "minItems": 16
+        },
+        "envelope_mm": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        "samples": {
+          "description": "The poses whose overlap the kernel took, the halved ones included",
+          "type": "integer",
+          "minimum": 0
+        },
+        "intervals": {
+          "description": "The travel from the engaged pose, nearest first, at most 256 entries: each interval certified clear or left unbounded, adjacent ones of a status joined, and last the collision of a failed reach. The walk stops at the first collision, so the travel past it isn't listed",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/KernelReachInterval"
+          }
+        },
+        "status": {
+          "const": "unknown"
+        },
+        "reason": {
+          "const": "reach.budget_exceeded"
+        }
+      },
+      "required": [
+        "id",
+        "base_placement",
+        "envelope_mm",
+        "samples",
+        "intervals",
+        "status",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fasten-cover/0",
+          "base_placement": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "envelope_mm": {
+            "min": [
+              15.5,
+              -4.5,
+              24.5
+            ],
+            "max": [
+              24.5,
+              4.5,
+              30
+            ]
+          },
+          "samples": 3,
+          "intervals": [
+            {
+              "from": 0,
+              "to": 2,
+              "status": "clear",
+              "obstacles": []
+            }
+          ],
+          "status": "unknown",
+          "reason": "reach.budget_exceeded"
         }
       ]
     },
@@ -6207,7 +7499,8 @@
             "mount_distance",
             "step_query",
             "diff",
-            "draw_sheet"
+            "draw_sheet",
+            "tool_reach"
           ]
         },
         "kernel": {

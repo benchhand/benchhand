@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.1",
+      note: """
+        `project/assembly.schema.json` 0.3.1 documents the frames of a `tool_access` entry, as `kernel/inspect`'s `tool_reach` uses them (design-v8.8 §14 M6.7; bead `bhn-bn3w.9.20`). `approach` is in the receiving part's model frame, the step's `into`, and the tool travels along it to the engaged pose. `reach` is how far the envelope is backed out along `approach` from that pose. `envelope` and `envelope_part` are in the operated part's model frame at the engaged pose: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. Only that part's composed placement moves the envelope into the assembly frame, and the rest of the unit moves with it. Only descriptions change, so a file that 0.3.0 accepted is still accepted. Migration note: none.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `project/assembly.schema.json` 0.3.0 lets a step's `part` name one placement of a sub-build's unit, `unit@placement-id`, a `ProjectUnitPlacementRef` (design-v8.7 §2, Assembly operations; owner decision of 2026-12-24; bead `bhn-la0f7`). The unit is a subassembly id and the placement the id of an occurrence that places it, so a design that places one sub-build twice at one level, two arms on one base, installs each arm in its own step, as an `@` and an occurrence id names one placed part. A bare subassembly id still names the unit, and the `assembly_operations` save check still refuses it when the step's build holds the unit more than once. The new branch of `part` is additive: a value that 0.2.0 accepted is still accepted, and none of them holds `@` after its first character. Migration note: none.
@@ -46,7 +52,7 @@ namespace Project.Assembly;
 /** Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2) */
 @summary("AssemblyFile")
 @id("https://benchhand.dev/contracts/project/assembly.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 model AssemblyFile {
   /** The subassemblies, by id */
@@ -424,16 +430,17 @@ model ProjectToolAccess {
 
   capability?: Records.Common.profile_id;
 
-  /** The direction the tool approaches along, in the receiving part's model frame */
+  /** The direction the tool travels along to the engaged pose, in the receiving part's model frame: the step's `into` */
   approach?: Project.Shared.ProjectVec3;
 
+  /** How far the tool travels along `approach` to the engaged pose: the envelope is backed out along it by this far, against the parts in place at the step's state */
   @extension("x-dimension", "length")
   reach?: Records.Common.quantity_fact;
 
-  /** The tool's envelope geometry file, in the operated part's model frame at the engaged pose */
+  /** The tool's envelope geometry file, in the operated part's model frame at the engaged pose. The operated part is the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. Only that part's composed placement moves the envelope into the assembly frame, and the rest of the unit moves with it */
   envelope?: Records.Common.text_fact;
 
-  /** The part number of a project part whose built geometry is the tool's envelope, in place of envelope */
+  /** The part number of a project part whose built geometry is the tool's envelope, in place of envelope, in the same frame: the operated part's model frame at the engaged pose */
   envelope_part?: Project.Shared.ProjectPartNumber;
 }
 

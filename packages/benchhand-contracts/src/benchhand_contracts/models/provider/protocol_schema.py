@@ -1048,6 +1048,18 @@ class KernelSweepFitKind(Enum):
     contact = "contact"
 
 
+class KernelReachEnvelopeFile(ContractModel):
+    """
+    An envelope from a sourced STEP file, read from its verified bytes as a part's STEP is
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    step: KernelFileRef
+
+
 class KernelMountPoint(ContractModel):
     """
     One mount: the joint that declares it, the occurrences of its two sides, and its point in the frame of the parent's placement, in mm
@@ -1531,6 +1543,134 @@ class KernelSweepFixed(ContractModel):
     reason: Literal["fixed_joint"]
 
 
+class EnvelopeMm(ContractModel):
+    """
+    Axis-aligned bounds, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    min: Annotated[list[float], Field(max_length=3, min_length=3)]
+    max: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class KernelReachRun(ContractModel):
+    """
+    What every reach records: its id, `base_placement`, the world placement of the reach's `base` as the request places it, which places the envelope at the engaged pose, and `envelope_mm`, the bounds in the world frame of the envelope placed there, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    base_placement: Annotated[list[float], Field(max_length=16, min_length=16)]
+    """
+    A 4×4 row-major matrix, in mm
+    """
+    envelope_mm: EnvelopeMm
+    """
+    Axis-aligned bounds, in mm
+    """
+
+
+class KernelReachIntervalStatus(Enum):
+    """
+    What the kernel found of a stretch of the travel
+    """
+
+    clear = "clear"
+    unbounded = "unbounded"
+    collision = "collision"
+
+
+class KernelReachClearInterval(ContractModel):
+    """
+    A stretch of a passing reach's travel, certified clear of every obstacle: it names none
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_: Annotated[float, Field(alias="from", ge=0.0)]
+    to: Annotated[float, Field(ge=0.0)]
+    status: Literal["clear"]
+    obstacles: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ],
+        Field(max_length=0),
+    ]
+
+
+class KernelReachPass(ContractModel):
+    """
+    A reach whose every interval is certified clear: a sample at the engaged pose and one at the end at least, and intervals that are all clear
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    base_placement: Annotated[list[float], Field(max_length=16, min_length=16)]
+    """
+    A 4×4 row-major matrix, in mm
+    """
+    envelope_mm: EnvelopeMm
+    """
+    Axis-aligned bounds, in mm
+    """
+    samples: Annotated[int, Field(ge=2)]
+    """
+    The poses whose overlap the kernel took, the halved ones included: the engaged pose and the end at least
+    """
+    intervals: Annotated[list[KernelReachClearInterval], Field(max_length=256, min_length=1)]
+    """
+    The travel from the engaged pose to `reach_mm`, nearest first, at most 256 entries, adjacent ones joined: each certified clear
+    """
+    status: Literal["pass"]
+    measured: Annotated[float, Field(gt=0.0)]
+    """
+    The travel certified clear: the whole of `reach_mm`
+    """
+
+
+class Collision1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pose: Annotated[float, Field(ge=0.0)]
+    """
+    The travel, from the engaged pose, of the earliest pose the search reached where the envelope overlaps an obstacle
+    """
+    obstacle: Annotated[
+        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    overlap_mm3: Annotated[float, Field(ge=0.0)]
+    """
+    The volume of the envelope's overlap with the obstacle
+    """
+
+
 class KernelMountSide(ContractModel):
     """
     The distance from a mount point to one side's placed occurrence: the exact distance to its nearest face, 0 where the point lies on a face, and positive both for a point in the open and for one inside the solid, which no face holds
@@ -1604,6 +1744,7 @@ class Operation(Enum):
     step_query = "step_query"
     diff = "diff"
     draw_sheet = "draw_sheet"
+    tool_reach = "tool_reach"
 
 
 class Invalid(ContractModel):
@@ -3252,6 +3393,138 @@ class KernelSweepBoundary(ContractModel):
     """
 
 
+class KernelReachInterval(ContractModel):
+    """
+    A stretch of the travel from the engaged pose, in mm: `clear` when every pose in it is certified clear of every obstacle, `unbounded` when no clearance bound covers it for `obstacles`, and `collision` for the pose, `from` and `to` both, where the envelope overlaps the one obstacle `obstacles` names
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_: Annotated[float, Field(alias="from", ge=0.0)]
+    to: Annotated[float, Field(ge=0.0)]
+    status: KernelReachIntervalStatus
+    obstacles: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ],
+        Field(max_length=5000),
+    ]
+    """
+    The obstacles the interval concerns, in order of their paths: none for a clear one
+    """
+    obstacles_omitted: Annotated[int | None, Field(ge=1, le=5000)] = None
+    """
+    How many more obstacles the interval concerns, past the paths the request's result lists (`KernelToolReachOutput`). Absent when `obstacles` lists every one
+    """
+
+
+class KernelReachFail(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    base_placement: Annotated[list[float], Field(max_length=16, min_length=16)]
+    """
+    A 4×4 row-major matrix, in mm
+    """
+    envelope_mm: EnvelopeMm
+    """
+    Axis-aligned bounds, in mm
+    """
+    samples: Annotated[int, Field(ge=0)]
+    """
+    The poses whose overlap the kernel took, the halved ones included
+    """
+    intervals: Annotated[list[KernelReachInterval], Field(max_length=256)]
+    """
+    The travel from the engaged pose, nearest first, at most 256 entries: each interval certified clear or left unbounded, adjacent ones of a status joined, and last the collision of a failed reach. The walk stops at the first collision, so the travel past it isn't listed
+    """
+    status: Literal["fail"]
+    reason: Literal["reach.collision"]
+    measured: Annotated[float, Field(ge=0.0)]
+    """
+    The travel from the engaged pose up to which every interval is certified clear
+    """
+    collision: Collision1
+
+
+class KernelReachUnbounded(ContractModel):
+    """
+    A reach with no collision and an interval no clearance bound covers. No `measured` is set
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    base_placement: Annotated[list[float], Field(max_length=16, min_length=16)]
+    """
+    A 4×4 row-major matrix, in mm
+    """
+    envelope_mm: EnvelopeMm
+    """
+    Axis-aligned bounds, in mm
+    """
+    samples: Annotated[int, Field(ge=0)]
+    """
+    The poses whose overlap the kernel took, the halved ones included
+    """
+    intervals: Annotated[list[KernelReachInterval], Field(max_length=256)]
+    """
+    The travel from the engaged pose, nearest first, at most 256 entries: each interval certified clear or left unbounded, adjacent ones of a status joined, and last the collision of a failed reach. The walk stops at the first collision, so the travel past it isn't listed
+    """
+    status: Literal["unknown"]
+    reason: Literal["reach.clearance_unbounded"]
+
+
+class KernelReachBudget(ContractModel):
+    """
+    A reach the request's budget ran out on, or that came after it ran out: what it had found is listed and no `measured` is set
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    base_placement: Annotated[list[float], Field(max_length=16, min_length=16)]
+    """
+    A 4×4 row-major matrix, in mm
+    """
+    envelope_mm: EnvelopeMm
+    """
+    Axis-aligned bounds, in mm
+    """
+    samples: Annotated[int, Field(ge=0)]
+    """
+    The poses whose overlap the kernel took, the halved ones included
+    """
+    intervals: Annotated[list[KernelReachInterval], Field(max_length=256)]
+    """
+    The travel from the engaged pose, nearest first, at most 256 entries: each interval certified clear or left unbounded, adjacent ones of a status joined, and last the collision of a failed reach. The walk stops at the first collision, so the travel past it isn't listed
+    """
+    status: Literal["unknown"]
+    reason: Literal["reach.budget_exceeded"]
+
+
 class KernelMountMeasure(ContractModel):
     """
     One mount's measurement: the point in the world frame, and its distance to each side
@@ -3731,6 +4004,71 @@ class KernelJointSweepInput(ContractModel):
     """
 
 
+class KernelReach(ContractModel):
+    """
+    One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`, so none of it is an obstacle: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` outside `unit` is an obstacle
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    The host's id of the tool access, such as its step's id and the entry's index, which the result repeats
+    """
+    base: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    unit: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ],
+        Field(max_length=5000, min_length=1),
+    ]
+    """
+    The occurrences that move with `base`, `base` among them
+    """
+    in_place: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ],
+        Field(max_length=5000),
+    ]
+    """
+    The occurrences in place at the step's state
+    """
+    receiving: Annotated[
+        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The occurrence whose model frame `approach` is in: the step's `into`
+    """
+    approach: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    The direction the tool travels along to the engaged pose, in `receiving`'s model frame, of any length but 0
+    """
+    reach_mm: Annotated[float, Field(gt=0.0, le=10000.0)]
+    """
+    How far the envelope is backed out along `approach` from the engaged pose, in mm: the tool access's `reach`
+    """
+    envelope: KernelPartRef | KernelReachEnvelopeFile
+    """
+    The tool's envelope: a project part's built geometry, by its part number among the request's `geometry` (the tool access's `envelope_part`), or a sourced STEP file with its sha256 (its `envelope`). It holds at least one solid
+    """
+
+
 class KernelStepDistance(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -3780,7 +4118,38 @@ class KernelDrawSheetInput(ContractModel):
     title_block: KernelSheetTitle
 
 
-class Values7(ContractModel):
+class KernelReachWalk(ContractModel):
+    """
+    What a reach that isn't a pass records beside its `KernelReachRun`: the poses the kernel took for it and what it found of each interval of the travel
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    base_placement: Annotated[list[float], Field(max_length=16, min_length=16)]
+    """
+    A 4×4 row-major matrix, in mm
+    """
+    envelope_mm: EnvelopeMm
+    """
+    Axis-aligned bounds, in mm
+    """
+    samples: Annotated[int, Field(ge=0)]
+    """
+    The poses whose overlap the kernel took, the halved ones included
+    """
+    intervals: Annotated[list[KernelReachInterval], Field(max_length=256)]
+    """
+    The travel from the engaged pose, nearest first, at most 256 entries: each interval certified clear or left unbounded, adjacent ones of a status joined, and last the collision of a failed reach. The walk stops at the first collision, so the travel past it isn't listed
+    """
+
+
+class Values8(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -3799,7 +4168,7 @@ class KernelMountDistanceOutput(ContractModel):
     )
     operation: Literal["mount_distance"]
     kernel: KernelIdentity
-    values: Values7
+    values: Values8
 
 
 class KernelStepQueryOutput(ContractModel):
@@ -3963,6 +4332,31 @@ class KernelBuildPartsInput(ContractModel):
     """
 
 
+class KernelToolReachInput(ContractModel):
+    """
+    The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state that don't move with the operated part. It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["tool_reach"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    occurrences: Annotated[list[KernelInterferenceOccurrence], Field(max_length=5000, min_length=1)]
+    """
+    The scene's occurrences, each placed in the world frame at its engaged pose, as an interference request has them: every occurrence a reach names
+    """
+    reaches: Annotated[list[KernelReach], Field(max_length=2000, min_length=1)]
+    """
+    The tool accesses to check, each in the state of its step
+    """
+    budget: Annotated[int | None, Field(ge=1, le=20000)] = None
+    """
+    The most poses the kernel samples over the whole request, the halved ones included. The reach the budget runs out on, and every reach after it, is `unknown` with `reach.budget_exceeded`. Absent, it is 20,000
+    """
+
+
 class Values6(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -3986,6 +4380,40 @@ class KernelJointSweepOutput(ContractModel):
     operation: Literal["joint_sweep"]
     kernel: KernelIdentity
     values: Values6
+
+
+class Values7(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    reaches: Annotated[
+        list[KernelReachPass | KernelReachFail | KernelReachUnbounded | KernelReachBudget],
+        Field(max_length=2000, min_length=1),
+    ]
+    obstacle_sets: Annotated[int, Field(ge=0)]
+    """
+    The distinct obstacle sets the kernel built: the reaches whose obstacles are the same occurrences share one
+    """
+    samples: Annotated[int, Field(ge=0)]
+    """
+    The poses the kernel sampled over the request, the halved ones included
+    """
+    budget: Annotated[int, Field(ge=1, le=20000)]
+
+
+class KernelToolReachOutput(ContractModel):
+    """
+    What a `tool_reach` result carries in `values`: one subject for each reach, in the request's order, the obstacle sets the kernel built, the poses it sampled and the budget in force. A subject is a measurement of the tool's path and never a verdict over the record: the host reads it. The hook's coverage is `pass` only when every subject is `pass` or `fail`; a subject left `unknown` makes it `unknown`, with a reason that counts them. The result's size is bounded: the intervals of the whole request list at most 1 MiB of obstacle paths, each path's bytes and 3 for its quotes and comma, and an interval past that lists the rest only as `obstacles_omitted`; a subject lists no more intervals than its samples, besides its collision, so the budget bounds the intervals too. Besides those, a subject repeats only its reach's `id` and the one obstacle of its collision, each named in the request
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["tool_reach"]
+    kernel: KernelIdentity
+    values: Values7
 
 
 class KernelStepQueryInput(ContractModel):
@@ -4031,6 +4459,7 @@ class KernelInspectInput(
         | KernelDiffInput
         | KernelDrawSheetInput
         | KernelMountDistanceInput
+        | KernelToolReachInput
     ]
 ):
     root: Annotated[
@@ -4044,7 +4473,8 @@ class KernelInspectInput(
         | KernelStepQueryInput
         | KernelDiffInput
         | KernelDrawSheetInput
-        | KernelMountDistanceInput,
+        | KernelMountDistanceInput
+        | KernelToolReachInput,
         Field(
             discriminator="operation",
             examples=[
@@ -4128,6 +4558,7 @@ class KernelInspectOutput(
         | KernelQueryInvalidOutput
         | KernelDrawSheetOutput
         | KernelMountDistanceOutput
+        | KernelToolReachOutput
     ]
 ):
     root: (
@@ -4143,6 +4574,7 @@ class KernelInspectOutput(
         | KernelQueryInvalidOutput
         | KernelDrawSheetOutput
         | KernelMountDistanceOutput
+        | KernelToolReachOutput
     )
     """
     What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
