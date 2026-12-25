@@ -15,6 +15,9 @@ failed them. They read the version here instead:
 - Under CI (``CI`` is ``true``), a ``freecadcmd`` with no ``FREECAD_VERSION`` is an error, not a skip: a leg that lost
   its version would otherwise skip every case, and it is the evidence step that must see the failure.
 
+- ``bundled_tools`` names the gmsh and CalculiX versions that version's bundle ships. ``freecad-versions.toml`` doesn't
+  record them, so a table here does, keyed by FreeCAD version. A version with no row is an error, never a guess.
+
 A host with no ``freecadcmd``, or one of another version than wanted, still skips, as the pull request runners do.
 """
 
@@ -37,10 +40,31 @@ COMMAND_VARIABLE = "FREECADCMD"
 REPORTED = re.compile(r"^FreeCAD (\d+(?:\.\d+)*)")
 """The first words of ``freecadcmd --version``: ``FreeCAD 1.1.4, Libs: 1.1.4R39000``."""
 TRUE = ("1", "true")
+BUNDLED_TOOLS: dict[str, dict[str, str]] = {
+    "1.1.4": {"gmsh": "4.15.0", "ccx": "2.23"},
+}
+"""The version of each tool that a FreeCAD's bundle ships beside its ``freecadcmd``, on every platform it ships for.
+A matrix row with another FreeCAD adds its row here, from what that bundle reports."""
 
 
 class MissingVersionError(RuntimeError):
     """A CI run has a ``freecadcmd`` and no ``FREECAD_VERSION``."""
+
+
+class UnknownBundleError(RuntimeError):
+    """A FreeCAD version whose bundled gmsh and ccx versions ``BUNDLED_TOOLS`` doesn't record."""
+
+
+def bundled_tools(version: str) -> dict[str, str]:
+    """The gmsh and ccx versions the bundle of FreeCAD ``version`` ships.
+
+    Raises ``UnknownBundleError`` for a version with no row, so a new matrix row fails its real tests until its
+    row is added, and never passes them against another version's numbers."""
+    try:
+        return dict(BUNDLED_TOOLS[version])
+    except KeyError:
+        message = f"BUNDLED_TOOLS in tools/ci/freecad_real.py has no row for FreeCAD {version!r}: add its gmsh and ccx versions"
+        raise UnknownBundleError(message) from None
 
 
 def _named(environ: Mapping[str, str]) -> str | None:
