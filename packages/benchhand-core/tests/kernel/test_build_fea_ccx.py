@@ -56,6 +56,14 @@ SOLVED = ROOT / "providers/solver-calculix/tests/fixtures"
 FIXTURES = ROOT / "tests/fixtures"
 TIP_DEFLECTION_MM = 2.0
 """Euler-Bernoulli's tip deflection of the beam, F L³ / (3 E I) = 10 × 100³ / (3 × 2000 × 833.3) mm."""
+MID_SPAN_DEFLECTION_MM = 0.5854
+"""The deflection at mid-span of ``fea-beam-span``, 160 × 12 × 16 mm, built in at both ends, with 200 N on a 4 mm strip.
+Euler-Bernoulli's bending, F L³ / (192 E I) = 200 × 160³ / (192 × 2000 × 4096) = 0.5208 mm, and Timoshenko's shear,
+F L / (4 κ G A) = 200 × 160 / (4 × 0.871 × 740.7 × 192) = 0.0646 mm, with Cowper's κ = 5 (1 + ν) / (6 + 5 ν) for ν = 0.35.
+At 160 / 16 = 10 the shear is 12 % of the whole."""
+MID_SPAN_STRESS_MPA = 7.619
+"""The bending stress at the beam's mid-span, M / Z with Z = 12 × 16² / 6 = 512 mm³. The strip's moment is
+F L / 8 less F a / 8 plus F a² / (24 L) = 4000 - 100 + 0.83 = 3900.8 N mm, for the strip's a = 4 mm."""
 
 pytestmark = [
     pytest.mark.skipif(
@@ -237,3 +245,51 @@ def test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed(tm
             None,
         )
     assert (found["fea.stiffness"].report or {})["status"] == "failed"
+
+
+SPAN = FixtureKernel(name="fea-beam-span", bounds=([0.0, -6.0, -8.0], [160.0, 6.0, 8.0]))
+"""BEAM-0002 of ``tests/fixtures/fea-beam-span``: a beam built in at both ends with a 4 mm load strip at mid-span, whose
+largest stress lies at mid-span, 16 mm from the strip, beyond the zone and a coarse element (5 mm + 8.06 mm)."""
+
+
+@pytest.fixture(scope="module")
+def span_checks(tmp_path_factory: pytest.TempPathFactory) -> dict[str, CheckResult]:
+    """One build of the fea-beam-span on the real tools, which the cases below read."""
+    return _build(tmp_path_factory.mktemp("span"), SPAN)
+
+
+def test_the_beam_built_in_at_both_ends_converges_to_the_analytic_mid_span_deflection(
+    span_checks: dict[str, CheckResult],
+) -> None:
+    stiffness = span_checks["fea.stiffness"]
+    report = stiffness.report or {}
+    assert report["status"] == "converged", report
+    assert 2 <= len(report["levels"]) <= 5
+    assert stiffness.status.value == "pass"
+    assert stiffness.measured is not None
+    assert abs(stiffness.measured.value - MID_SPAN_DEFLECTION_MM) / MID_SPAN_DEFLECTION_MM < 0.03
+
+
+def test_the_largest_stress_of_the_beam_built_in_at_both_ends_lies_at_mid_span_away_from_every_held_and_loaded_face(
+    span_checks: dict[str, CheckResult],
+) -> None:
+    """The stress outside the zone is the bending stress at mid-span, and its peak lies farther from the held ends and
+    the load strip than the zone and one coarse element: the stress counts as strength evidence (C-06)."""
+    report = span_checks["fea.strength"].report or {}
+    finest = report["levels"][-1]
+    assert report["eligibility"]["eligible"] is True, report["eligibility"]
+    assert abs(finest["max_von_mises_mpa"] - MID_SPAN_STRESS_MPA) / MID_SPAN_STRESS_MPA < 0.05
+    assert report["zone"]["features"] == ["fixed_left", "fixed_right", "load_strip"]
+
+
+def test_the_strength_of_the_beam_built_in_at_both_ends_is_measured_and_met_with_its_safety_factor_credited(
+    span_checks: dict[str, CheckResult],
+) -> None:
+    strength = span_checks["fea.strength"]
+    report = strength.report or {}
+    assert (strength.status.value, strength.reason) == ("pass", None)
+    assert strength.measured is not None
+    assert (strength.measured.quantity, strength.measured.unit.value) == ("safety_factor", "dimensionless")
+    assert strength.measured.value == pytest.approx(40 / report["levels"][-1]["max_von_mises_mpa"])
+    assert abs(strength.measured.value - 40 / MID_SPAN_STRESS_MPA) / (40 / MID_SPAN_STRESS_MPA) < 0.05
+    assert strength.measured.value >= 2, "the fixture's requirement: a safety factor of at least 2"

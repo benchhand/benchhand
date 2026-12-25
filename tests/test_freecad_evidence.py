@@ -102,6 +102,18 @@ ANALYSIS = [
         "test_the_fea_ear_wholly_inside_the_zone_gives_strength_ineligible_and_keeps_its_stiffness",
     ),
     ("test_build_fea_ccx", "test_a_ccx_that_exits_1_leaves_both_checks_unknown_with_fea_solver_failed"),
+    (
+        "test_build_fea_ccx",
+        "test_the_beam_built_in_at_both_ends_converges_to_the_analytic_mid_span_deflection",
+    ),
+    (
+        "test_build_fea_ccx",
+        "test_the_largest_stress_of_the_beam_built_in_at_both_ends_lies_at_mid_span_away_from_every_held_and_loaded_face",
+    ),
+    (
+        "test_build_fea_ccx",
+        "test_the_strength_of_the_beam_built_in_at_both_ends_is_measured_and_met_with_its_safety_factor_credited",
+    ),
 ]
 """The build job's static analysis with the bundle's gmsh and ccx, from its own report."""
 MESH_MODULE = "test_mesh_gmsh"
