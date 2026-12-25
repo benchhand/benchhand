@@ -29,6 +29,7 @@ import pytest
 from benchhand.cli import main
 from benchhand_core.env.solvers import pinned_installs
 from benchhand_core.freecad.host import Host
+from freecad_real import bundled_tools, wanted_version
 
 
 def _stand_in(folder: Path, name: str, output: str) -> None:
@@ -101,15 +102,19 @@ def test_the_checkout_cli_starts_the_provider_from_its_shipped_manifest_and_lock
 def test_the_checkout_cli_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_of_the_managed_freecad(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """FreeCAD 1.1.4's own gmsh 4.15.0 and ccx 2.23: whatever PATH holds, the provider takes them first, from beside
-    the install's ``freecadcmd``, with no library path set, since each finds the bundle's libraries through its
+    """The gmsh and ccx that the bundle of the FreeCAD ``FREECAD_VERSION`` names ships (``freecad_real.BUNDLED_TOOLS``):
+    whatever PATH holds, the provider takes them first, from beside the install's ``freecadcmd``, with no library path set, since each finds the bundle's libraries through its
     RPATH. ``freecad-qualification.yml`` runs it on each platform, after it installs FreeCAD to the managed folder
     (the ``wheel`` mark keeps it out of the pull request)."""
+    version = wanted_version()
+    if not version:
+        pytest.skip("needs FREECAD_VERSION, or a freecadcmd that reports a version the list pins")
+    bundled = bundled_tools(version)
     managed = Host.current().managed_root  # before _user moves HOME
     _user(tmp_path, monkeypatch, managed)
     seen = _probe(capsys)["payload"]["output"]["tools"]
     assert {name: (tool["reportedVersion"], tool["place"]) for name, tool in seen.items()} == {
-        "gmsh": ("4.15.0", "freecad"),
-        "ccx": ("2.23", "freecad"),
+        "gmsh": (bundled["gmsh"], "freecad"),
+        "ccx": (bundled["ccx"], "freecad"),
     }
     assert all(Path(tool["path"]).is_relative_to(managed) for tool in seen.values())

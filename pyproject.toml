@@ -350,6 +350,7 @@ ignore_names = [
   "missing_ok",                    # a test's stand-in for Path.unlink keeps its signature
   "wanted_version",                # tools/ci/freecad_real.py: the real-FreeCAD tests (providers/freecad/tests, tests/) call both, and vulture reads neither folder
   "real_freecadcmd",
+  "bundled_tools",
   "form_class",                    # a pydantic field a test assigns
   "inferred",                      # a field of docs/architecture/reference-map.yaml entries, which tools/map reads by name
   "remove_by",                     # a feature flag's removal date (benchhand/flags.py), for its owner and the cleanup chore

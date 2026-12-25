@@ -11,7 +11,15 @@ import stat
 from pathlib import Path
 
 import pytest
-from freecad_real import MissingVersionError, real_freecadcmd, wanted_version
+from benchhand_core.freecad.versions import shipped
+from freecad_real import (
+    BUNDLED_TOOLS,
+    MissingVersionError,
+    UnknownBundleError,
+    bundled_tools,
+    real_freecadcmd,
+    wanted_version,
+)
 
 
 def stand_in(folder: Path, printed: str) -> Path:
@@ -80,3 +88,24 @@ def test_under_ci_a_host_with_no_freecadcmd_still_skips(tmp_path: Path) -> None:
 def test_under_ci_the_variable_names_the_version(tmp_path: Path) -> None:
     host = environ(tmp_path, "FreeCAD 1.2.0", CI="true", FREECAD_VERSION="1.2.0")
     assert wanted_version(host) == "1.2.0"
+
+
+def test_the_bundle_of_1_1_4_ships_gmsh_4_15_0_and_ccx_2_23() -> None:
+    assert bundled_tools("1.1.4") == {"gmsh": "4.15.0", "ccx": "2.23"}
+
+
+def test_a_version_with_no_row_is_an_error_not_another_versions_numbers() -> None:
+    with pytest.raises(UnknownBundleError, match="no row for FreeCAD '1.2.0'"):
+        bundled_tools("1.2.0")
+
+
+def test_a_row_is_a_copy_so_a_caller_cannot_change_the_table() -> None:
+    bundled_tools("1.1.4")["gmsh"] = "0"
+    assert bundled_tools("1.1.4")["gmsh"] == "4.15.0"
+
+
+def test_every_version_the_list_has_that_is_not_removed_has_a_row() -> None:
+    listed = shipped().versions
+    assert listed is not None
+    wanted = {entry.version for entry in listed.versions if entry.status.value != "removed"}
+    assert wanted - BUNDLED_TOOLS.keys() == set()
