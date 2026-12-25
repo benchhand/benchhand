@@ -405,6 +405,72 @@ def test_an_explicit_unlisted_freecadcmd_is_selected_under_allow_unsupported(
     )
 
 
+def test_an_explicit_removed_freecadcmd_is_refused_with_and_without_allow_unsupported_and_never_falls_back(
+    tmp_path: Path, listed: VersionList
+) -> None:
+    """FR-006, FR-009: the option lets an explicit unlisted build through, never a removed one, and a supported
+    FreeCAD on PATH is not the answer to either."""
+    stand_in(tmp_path / "bin" / "freecadcmd", "1.1.4")
+    old = stand_in(tmp_path / "old" / "freecadcmd", "0.21.2")
+    host = machine(tmp_path, FREECADCMD=str(old))
+    for allow in (False, True):
+        result = lookup(host, versions=listed, allow_unsupported=allow)
+        assert isinstance(result, Refused)
+        assert (result.candidate.executable, result.candidate.source, result.candidate.version) == (
+            old,
+            SOURCE.environment,
+            "0.21.2",
+        )
+        assert result.status == "removed"
+
+
+def test_an_explicit_freecadcmd_that_gives_no_version_is_refused_and_under_allow_unsupported_selected_as_unlisted(
+    tmp_path: Path, listed: VersionList
+) -> None:
+    """FR-009's "unreadable": a FreeCAD that runs and prints no version is usable under the option, as an explicit
+    FREECADCMD, with no fallback to the supported one on PATH."""
+    stand_in(tmp_path / "bin" / "freecadcmd", "1.1.4")
+    mute = stand_in(tmp_path / "mine" / "freecadcmd", None)
+    host = machine(tmp_path, FREECADCMD=str(mute))
+    refused = lookup(host, versions=listed)
+    assert isinstance(refused, Refused)
+    assert (refused.candidate.executable, refused.candidate.version, refused.status) == (
+        mute,
+        None,
+        "unlisted",
+    )
+    result = lookup(host, versions=listed, allow_unsupported=True)
+    assert isinstance(result, Selected)
+    assert (result.executable, result.source, result.version, result.status) == (
+        mute,
+        SOURCE.environment,
+        None,
+        FreecadListedStatus.unlisted,
+    )
+
+
+def test_with_several_unsupported_candidates_allow_unsupported_selects_the_first_unlisted_one_in_search_order(
+    tmp_path: Path, listed: VersionList
+) -> None:
+    """The tie-break of the lookup table: managed, then PATH, then the macOS bundle, then the user AppImage link. A
+    removed candidate ahead of them is skipped, and without the option the first one found is the one refused."""
+    host = machine(tmp_path, system="macos")
+    install(host.managed_root, "0.21.2")
+    path_one = stand_in(tmp_path / "bin" / "freecadcmd", "0.19.4")
+    stand_in(host.home / "Applications" / "FreeCAD.app/Contents/Resources/bin/freecadcmd", "0.20.0")
+    stand_in(host.home / ".local" / "bin" / "freecadcmd", "0.18.0")
+    refused = lookup(host, versions=listed)
+    assert isinstance(refused, Refused)
+    assert (refused.candidate.source, refused.candidate.version) == (SOURCE.managed, "0.21.2")
+    result = lookup(host, versions=listed, allow_unsupported=True)
+    assert isinstance(result, Selected)
+    assert (result.source, result.executable, result.version) == (SOURCE.path, path_one, "0.19.4")
+    path_one.unlink()
+    again = lookup(host, versions=listed, allow_unsupported=True)
+    assert isinstance(again, Selected)
+    assert (again.source, again.version) == (SOURCE.macos_app, "0.20.0")
+
+
 def test_deprecated_selection_warns(tmp_path: Path, listed: VersionList) -> None:
     host = machine(tmp_path)
     command = stand_in(tmp_path / "bin" / "freecadcmd", "1.0.0")
