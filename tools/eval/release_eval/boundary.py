@@ -207,7 +207,7 @@ def _never_refuses(_value: Any) -> bool | None:
 def _as_on(envelope: Any, twin: Path, work: Path) -> Any:
     """The twin call's ``envelope`` as if it had run on ``work``. The folder of a project is where the cell put it,
     so a result that names it, such as the ``project.open`` next action that carries the folder, differs between
-    the two copies without the tool being undeterministic."""
+    the two copies without the tool giving two answers."""
     if envelope is None:
         return None
     return json.loads(json.dumps(envelope).replace(json.dumps(str(twin))[1:-1], json.dumps(str(work))[1:-1]))
