@@ -2922,6 +2922,29 @@ class SolverForceCheck(ContractModel):
     """
 
 
+class SolverZoneBand(ContractModel):
+    """
+    The nodes outside the zone that lie within twice `excludeMm` of one group's faces, and the largest von Mises stress among them. The band is never smaller than the true one: a curved second-order face's flat triangles each widen it by their bound on how far they lie from its surface
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    group: Annotated[int, Field(ge=1, le=2147483647)]
+    """
+    A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
+    """
+    nodes: Annotated[int, Field(ge=0)]
+    """
+    The nodes outside the zone within twice `excludeMm` of the group's faces
+    """
+    max_von_mises_mpa: Annotated[float | None, Field(alias="maxVonMisesMpa", ge=0.0)] = None
+    """
+    The largest von Mises stress in MPa at those nodes, from ccx's stresses at the nodes. Present only when `nodes` isn't 0
+    """
+
+
 class DynamicsHoldParams(RootModel[HookParamsBase]):
     root: HookParamsBase
 
@@ -4042,7 +4065,7 @@ class SolverSolveOutput(ContractModel):
     printed digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that
     gives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code
     `fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress
-    over the nodes outside the zone when any node lies outside it.
+    over the nodes outside the zone when any node lies outside it, with the peak's clearance and the band of each held and loaded group beside it.
     """
 
     model_config = ConfigDict(
@@ -4088,6 +4111,10 @@ class SolverSolveOutput(ContractModel):
     nodes_outside_zone: Annotated[int, Field(alias="nodesOutsideZone", ge=0)]
     """
     The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)
+    """
+    bands: Annotated[list[SolverZoneBand] | None, Field(max_length=128, min_length=1)] = None
+    """
+    The band just outside the zone round each held and loaded group, one per group, the held groups first, each in the request's order. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. The core reads them to tell whether a stress rises into a zone, where the part may carry a greater stress than any node it reads (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit
     """
 
 

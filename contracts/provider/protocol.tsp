@@ -48,6 +48,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.19.0",
+      note: """
+        `provider/protocol.schema.json` 2.19.0 adds `bands` to `SolverSolveOutput` (design-v8.7 §6 Strength eligibility, C-06; beads `bhn-vagwp` and `bhn-mvteh`): one `SolverZoneBand` for each held and loaded group, the held groups first, each in the request's order, with the nodes outside the zone that lie within twice `excludeMm` of the group's faces and the largest von Mises stress among them. The core withholds whole-part strength credit unless every band's stress is at most a stated share of the peak, so a stress that rises into a zone, where the part may carry more than any node it reads, gets no credit. `bands` is present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks, not the schema, so the change is additive. The wire protocol version stays 1.
+        Migration note: a result that 2.18.0 accepted still validates; a core that gets a stress without `bands` credits no strength from it.
+        """,
+    },
+    #{
       version: "2.18.0",
       note: """
         `provider/protocol.schema.json` 2.18.0 gives `DynamicsHoldInput` the optional `bodies`: every part occurrence of the built scene as a `DynamicsBody`, with its world placement at nominal, its mass in grams, its centre of mass in its own frame and, from this version, its inertia tensor about that centre, `inertia_g_mm2`, from the kernel's `mass_props` (design-v8.8 M6.9b; bead `bhn-bn3w.9.25`). `KernelMassPropsInput` gains the optional `inertia`: when true, each part with a density gets its `inertia_g_mm2` in `KernelMassPropsOutput`, the six entries `[xx, yy, zz, xy, xz, yz]` of its inertia tensor about its centre of mass, in its own frame, in g mm^2. A dynamics provider can't run a case without the masses and inertias, and 2.15.0's input carried neither, so a provider refuses a request without `bodies`, or a body without `inertia_g_mm2`, with `invalid-params`; the schema keeps both optional so that the change is a minor one. Migration note: a 2.15.0 request still validates, and a `mass_props` request without `inertia` gets the reply it got before; the core sends `bodies` with their inertias from this version on, and `dynamics-mujoco`, the first shipped provider of `dynamics/hold`, refuses a request without them.
@@ -244,7 +251,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.18.0")
+@extension("x-version", "2.19.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

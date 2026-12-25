@@ -1,6 +1,27 @@
 ...@../../classes
 direction: right
 
+"aggregate__provider_protocol__SolverGroupMap": {
+  class: aggregate
+  label: "SolverGroupMap"
+  "provider_protocol__SolverGroupMap": {
+    class: owned
+    label: "SolverGroupMap  «type»"
+    shape: sql_table
+    "meshSha256": "Sha256" { constraint: "req" }
+    "groups": "SolverGroup[1..128]" { constraint: "req" }
+  }
+  "provider_protocol__SolverGroup": {
+    class: owned
+    label: "SolverGroup  «type»"
+    shape: sql_table
+    "id": "SolverGroupId" { constraint: "req" }
+    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
+    "feature": "SolverFeatureId" { constraint: "req" }
+    "nodes": "SolverMeshId[]" { constraint: "req" }
+    "elements": "SolverMeshId[]" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__SolverSolveInput": {
   class: aggregate
   label: "SolverSolveInput"
@@ -22,34 +43,6 @@ direction: right
     shape: sql_table
     "group": "SolverGroupId" { constraint: "req" }
     "forceN": "SolverVec3" { constraint: "req" }
-  }
-}
-"aggregate__provider_protocol__SolverSolveOutput": {
-  class: aggregate
-  label: "SolverSolveOutput"
-  "provider_protocol__SolverForceCheck": {
-    class: owned
-    label: "SolverForceCheck  «type»"
-    shape: sql_table
-    "group": "SolverGroupId" { constraint: "req" }
-    "appliedN": "SolverVec3" { constraint: "req" }
-    "expectedN": "SolverVec3" { constraint: "req" }
-    "resultantN": "SolverVec3" { constraint: "req" }
-  }
-  "provider_protocol__SolverSolveOutput": {
-    class: owned
-    label: "SolverSolveOutput  «type»"
-    shape: sql_table
-    "ccxVersion": "string" { constraint: "req" }
-    "solvedSha256": "Sha256"
-    "nodes": "integer" { constraint: "req" }
-    "code": "SolverSolveCode = fea.load_mismatch"
-    "forces": "SolverForceCheck[1..64]" { constraint: "req" }
-    "reactionN": "SolverVec3" { constraint: "req" }
-    "maxDisplacementMm": "number"
-    "maxVonMisesMpa": "number"
-    "peakClearanceMm": "number"
-    "nodesOutsideZone": "integer" { constraint: "req" }
   }
 }
 "aggregate__provider_protocol__DynamicsHoldOutput": {
@@ -90,6 +83,14 @@ direction: right
     "input": "CliRunInput" { constraint: "req" }
   }
 }
+"provider_protocol__HookParamsBase": {
+  class: owned
+  label: "HookParamsBase  «type»"
+  shape: sql_table
+  "projectRoot": "AbsPath" { constraint: "req" }
+  "outDir": "AbsPath" { constraint: "req" }
+  "input": "object" { constraint: "req" }
+}
 "provider_protocol__CancelParams": {
   class: owned
   label: "CancelParams  «type»"
@@ -113,25 +114,14 @@ direction: right
   "message": "string" { constraint: "req" }
   "data": "any"
 }
-"provider_protocol__KernelBuildPart": {
-  class: owned
-  label: "KernelBuildPart  «type»"
-  shape: sql_table
-  "pn": "string" { constraint: "req" }
-  "name": "string"
-  "model": "AbsPath" { constraint: "req" }
-  "modelFrame": "string"
-  "step": "AbsPath" { constraint: "req" }
-  "manufactureStep": "AbsPath"
-}
 "stub__provider_protocol__SolverElasticMaterial": {
   class: stub
   label: "SolverElasticMaterial"
-  link: "./kernelbuildpartresult.svg"
+  link: "./kernelbuildpart.svg"
 }
 
+"aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..128]" { class: composition }
 "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
 "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveInput"."forces" -> "aggregate__provider_protocol__SolverSolveInput"."provider_protocol__SolverSolveForce": "forces [1..64]" { class: composition }
-"aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverSolveOutput"."forces" -> "aggregate__provider_protocol__SolverSolveOutput"."provider_protocol__SolverForceCheck": "forces [1..64]" { class: composition }
 "aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsHoldOutput"."drift" -> "aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsDrift": "drift [1..64]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

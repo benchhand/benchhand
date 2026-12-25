@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.18.0",
+  "x-version": "2.19.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -10378,7 +10378,7 @@
       ]
     },
     "SolverSolveOutput": {
-      "description": "What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.\nThe loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's\nloads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be\nzero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 %\nof the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven\nprinted digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that\ngives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code\n`fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress\nover the nodes outside the zone when any node lies outside it.",
+      "description": "What a `solver/solve` result carries in `output`: what one ccx run gave back, which judges nothing on its own.\nThe loads check first (design-v8.7 §6, C-05), each force on its own. A loaded group's resultant less the deck's\nloads of the other forces at the same nodes must lie within 0.1 % of its own force's loads there, and never be\nzero under a nonzero force; the reaction must balance the deck's loads at the nodes that aren't held within 0.1 %\nof the sum of the forces' magnitudes. A solve that fails either check, or with a force whose 0.1 % ccx's seven\nprinted digits of its group's total can't resolve, as when a far larger force shares the group's nodes, or that\ngives no displacement or no stress under a nonzero force, as a solver that drops the loads does, has the code\n`fea.load_mismatch` and neither value, so no check can take a measured value from it. Any other solve has the largest displacement, and the largest von Mises stress\nover the nodes outside the zone when any node lies outside it, with the peak's clearance and the band of each held and loaded group beside it.",
       "type": "object",
       "properties": {
         "ccxVersion": {
@@ -10432,6 +10432,15 @@
           "description": "The nodes outside the zone: each node farther than `excludeMm` from every face of the held and loaded groups, and any the zone's flat triangles of a curved face leave out short of that (`excludeMm`)",
           "type": "integer",
           "minimum": 0
+        },
+        "bands": {
+          "description": "The band just outside the zone round each held and loaded group, one per group, the held groups first, each in the request's order. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. The core reads them to tell whether a stress rises into a zone, where the part may carry a greater stress than any node it reads (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolverZoneBand"
+          },
+          "maxItems": 128,
+          "minItems": 1
         }
       },
       "required": [
@@ -10533,7 +10542,19 @@
           "maxDisplacementMm": 2.0023,
           "maxVonMisesMpa": 4.8004,
           "peakClearanceMm": 20.01,
-          "nodesOutsideZone": 44109
+          "nodesOutsideZone": 44109,
+          "bands": [
+            {
+              "group": 1,
+              "nodes": 3120,
+              "maxVonMisesMpa": 4.79
+            },
+            {
+              "group": 2,
+              "nodes": 2210,
+              "maxVonMisesMpa": 0.61
+            }
+          ]
         },
         {
           "ccxVersion": "2.23",
@@ -10566,6 +10587,37 @@
             0
           ],
           "nodesOutsideZone": 44109
+        }
+      ]
+    },
+    "SolverZoneBand": {
+      "description": "The nodes outside the zone that lie within twice `excludeMm` of one group's faces, and the largest von Mises stress among them. The band is never smaller than the true one: a curved second-order face's flat triangles each widen it by their bound on how far they lie from its surface",
+      "type": "object",
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/SolverGroupId"
+        },
+        "nodes": {
+          "description": "The nodes outside the zone within twice `excludeMm` of the group's faces",
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxVonMisesMpa": {
+          "description": "The largest von Mises stress in MPa at those nodes, from ccx's stresses at the nodes. Present only when `nodes` isn't 0",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "group",
+        "nodes"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "group": 1,
+          "nodes": 3120,
+          "maxVonMisesMpa": 4.79
         }
       ]
     },

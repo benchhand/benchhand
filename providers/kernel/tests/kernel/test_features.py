@@ -34,6 +34,7 @@ if SUITE not in adapters.KERNELS:
 FIXTURES = Path(__file__).resolve().parents[4] / "tests" / "fixtures"
 LAMP_LINK = FIXTURES / "lamp-link" / "parts" / "LMP-0002" / "model.py"
 FEA_BEAM = FIXTURES / "fea-beam" / "parts" / "BEAM-0001"
+SOLVER_FIXTURES = FIXTURES.parent.parent / "providers" / "solver-calculix" / "tests" / "fixtures"
 LAMP_HEAD = FIXTURES / "lamp-fdm" / "parts" / "LMP-0004"
 
 BEAM = {
@@ -304,6 +305,41 @@ def test_the_fea_beam_s_load_case_features_resolve_to_one_face_each_of_its_writt
         "load_end": [1],
     }
     assert faces["fixed_end"] != faces["load_end"]
+
+
+@pytest.mark.skipif(SUITE != "cadquery", reason="the FEA fixtures' beams are CadQuery models")
+@pytest.mark.parametrize(
+    ("fixture", "pn", "named"),
+    [
+        ("fea-beam-span", "BEAM-0002", ["fixed_left", "fixed_right", "load_strip"]),
+        ("fea-beam-neck", "BEAM-0003", ["fixed_root", "couple_down", "couple_up"]),
+    ],
+)
+def test_an_fea_fixture_s_load_case_features_resolve_to_one_face_each_and_are_the_ones_the_solver_fixture_holds(
+    tmp_path: Path, fixture: str, pn: str, named: list[str]
+) -> None:
+    """The bead bhn-mvteh fixtures' own models at their part.toml's parameters: each held and loaded feature has a
+    witness on exactly one face of the written STEP, a face of its own, and the features file is the one the solver
+    provider's fixture (``providers/solver-calculix/tests/fixtures/<fixture>``) holds."""
+    folder = FIXTURES / fixture / "parts" / pn
+    record = tomllib.loads((folder / "part.toml").read_text(encoding="utf-8"))
+    source = (folder / "model.py").read_text(encoding="utf-8")
+
+    out, built = run(tmp_path, source, pn=pn, parameters=record["parameters"])
+
+    assert built.parts[0]["status"] == "pass", built.parts[0]
+    written = (out / f"parts/{pn}/features.json").read_text(encoding="utf-8")
+    assert json.loads(written) == json.loads(
+        (SOLVER_FIXTURES / fixture / "features.json").read_text(encoding="utf-8")
+    )
+    [case] = record["load_case"]
+    assert [*case["fixed"], *(force["feature"] for force in case["forces"])] == named
+    features = json.loads(written)["parts"][pn]["features"]
+    faces = resolved(out, pn, {name: features[name] for name in named})
+    assert {name: [len(face) for face in patches] for name, patches in faces.items()} == {
+        name: [1] for name in named
+    }
+    assert len({face for patches in faces.values() for [face] in patches}) == 3
 
 
 @pytest.mark.skipif(SUITE != "cadquery", reason="the rim is revolved with CadQuery")

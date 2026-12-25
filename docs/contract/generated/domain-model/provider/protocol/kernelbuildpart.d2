@@ -1,6 +1,17 @@
 ...@../../classes
 direction: right
 
+"provider_protocol__KernelBuildPart": {
+  class: owned
+  label: "KernelBuildPart  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "name": "string"
+  "model": "AbsPath" { constraint: "req" }
+  "modelFrame": "string"
+  "step": "AbsPath" { constraint: "req" }
+  "manufactureStep": "AbsPath"
+}
 "provider_protocol__KernelBuildPartResult": {
   class: owned
   label: "KernelBuildPartResult  «type»"
