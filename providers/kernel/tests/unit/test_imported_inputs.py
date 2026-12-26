@@ -173,3 +173,24 @@ def test_an_imported_step_that_is_a_link_to_a_saved_sibling_is_refused_and_the_s
 
     assert refused.value.code == inputs.INPUT_UNREADABLE
     assert "through a link" in str(refused.value)
+
+
+def test_a_failed_part_keeps_an_output_destination_saved_after_the_vacancy_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1412 review r2, P0: a file saved at a requested output after the vacancy check, by anything but the part,
+    is not the part's to remove when it fails before writing a byte."""
+    request, scratch = _imported(tmp_path)
+    monkeypatch.chdir(scratch)
+
+    def saved_then_failed(_request: dict[str, Any], _scratch: Path) -> Path:
+        Path(request["glb"]).write_bytes(b"saved meanwhile")
+        raise inputs.InputError(sources.SOURCE_CHANGED, "the source changed")
+
+    monkeypatch.setattr(sources, "staged_model", saved_then_failed)
+
+    result = build_part(request)
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == sources.SOURCE_CHANGED
+    assert Path(request["glb"]).read_bytes() == b"saved meanwhile"

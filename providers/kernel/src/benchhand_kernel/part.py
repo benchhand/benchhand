@@ -41,7 +41,7 @@ the verified copy of its sources, and runs no hook: steps 3 and 6 are the same, 
 It returns a JSON value, ``{"ok", "record" or "error", "warnings", "logs"}``. A failure is a value, not an exception,
 so the pool's own error, which names the innermost frame of any file, stays for a worker's own faults: the error
 here carries the model file, relative to the project root, and the innermost line in that file. A failed part leaves
-no output behind.
+none of its own outputs behind, and never removes a file it didn't make.
 
 The GLB (``benchhand_kernel.glb``) is written from the shape the STEP file reads back as, and checked against it
 (``benchhand_kernel.readback``): a GLB that disagrees fails the part with ``kernel.glb_disagrees``; one the check
@@ -296,7 +296,7 @@ def _aliases(request: dict[str, Any]) -> list[str]:
     return [*(request.get("inputs") or {}), *([fonts.FONT_PARAM] if binds_font else [])]
 
 
-def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any]:
+def _build(request: dict[str, Any], logs: list[dict[str, str]], made: destinations.Made) -> dict[str, Any]:
     """Build the part and write its files. ``logs`` takes the OCCT messages of the model's own run, and then those
     of a warning or an error level from the STEP write and read and the GLB: the writer's own banners are no news."""
     refused = request.get("font_refused")
@@ -312,16 +312,17 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
         shape, made_shape, found = _shapes(request, model_path, adapter, params, font)
     finally:
         logs += quiet.drain()
-    step_path, name = Path(request["step"]), request["name"]
-    glb_path = Path(request["glb"])
+    name = request["name"]
+    step_path = made.claim(request["step"])
     try:
         step.write_step(shape, name, step_path)
         read = step.read_step(step_path)
         if read.name != name:
             raise step.StepError(f"the product name reads back as {read.name!r}, not {name!r}")
         readback.check_solids(read, request["expected_solids"])
-        layout, verdict = _depict(read, glb_path)
+        layout, verdict = _depict(read, made.claim(request["glb"]))
         if made_shape is not None:
+            made.claim(request["manufacture_step"])
             _manufactured(request, read, made_shape)
         if found:
             features.located(found, read.shape)
@@ -330,8 +331,8 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
         quiet.drain()
     record = _record(request, read, layout, verdict, params.unused(request.get("parameters") or {}))
     if found is not None:
-        features.write(Path(request["features"]), request["pn"], found)
-    Path(request["record"]).write_bytes(
+        features.write(made.claim(request["features"]), request["pn"], found)
+    made.claim(request["record"]).write_bytes(
         (json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
     )
     return record
@@ -352,11 +353,12 @@ def build_part(request: dict[str, Any]) -> dict[str, Any]:
     except inputs.InputError as refused:
         error = failure(refused, Path(request["model"]), request["project_root"])
         return {"ok": False, "error": error, "warnings": [], "logs": logs}
+    made = destinations.Made()
     try:
         with sources.isolated(request, Path.cwd()):
-            record = _build(request, logs)
+            record = _build(request, logs, made)
     except Exception as error:  # noqa: BLE001 - a failing part fails alone, whatever its model raised
-        destinations.remove(request)
+        made.remove()
         return {
             "ok": False,
             "error": failure(

@@ -11,7 +11,7 @@ write over the vendor's file, and the cleanup of a failed part would remove it. 
 whose output resolves outside ``outDir``, is one of the files it reads (its model or STEP file, a bound input or a
 source file), is another of its outputs, or already holds something, with ``kernel.destination_refused``. The
 provider asks it of each part before it dispatches the part, and the worker again before it reads or writes a byte,
-so every file a failed part removes is one it made. A guard against an honest mistake or an ordinary concurrent
+so a failed part removes only the files its own writers made (:class:`Made`). A guard against an honest mistake or an ordinary concurrent
 edit (ADR-0026)."""
 
 from __future__ import annotations
@@ -75,10 +75,26 @@ def refuse(request: Mapping[str, Any]) -> None:
         raise inputs.InputError(DESTINATION_REFUSED, why)
 
 
-def remove(request: Mapping[str, Any]) -> None:
-    """Remove each output of a failed part, all of which :func:`refuse` found free before the part ran, so each is
-    one the worker made; one that is a file the part reads is left alone whatever happened since."""
-    read = {os.path.realpath(each) for each in _read(request)}
-    for path in outputs(request):
-        if os.path.realpath(path) not in read:
-            Path(path).unlink(missing_ok=True)
+class Made:
+    """The output files a part's own writers made. A writer :meth:`claim`s its path just before it writes it, which
+    refuses a path that holds something by then, so a failed part's :meth:`remove` unlinks only files it created and
+    never a requested destination it didn't write, such as a file saved there since :func:`refuse` looked (PR #1412
+    review r2, P0)."""
+
+    def __init__(self) -> None:
+        self._paths: list[Path] = []
+
+    def claim(self, path: str | Path) -> Path:
+        """``path`` to write, recorded as made. ``InputError`` with ``kernel.destination_refused`` when it already
+        holds a file."""
+        if os.path.lexists(path):
+            raise inputs.InputError(
+                DESTINATION_REFUSED, f"the output {path} already holds a file, which is never written over"
+            )
+        self._paths.append(Path(path))
+        return Path(path)
+
+    def remove(self) -> None:
+        """Unlink each claimed file the part's writers left."""
+        for path in self._paths:
+            path.unlink(missing_ok=True)
