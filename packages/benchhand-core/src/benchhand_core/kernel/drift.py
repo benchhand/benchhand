@@ -14,28 +14,35 @@ and the result's ``report`` names each part and what was found of it.
   declared inapplicable before matching, so no result credits it.
 - **No base build.** A ``previous`` whose build isn't attached whole is ``unknown`` with
   ``drift.baseline_unavailable``, never a first build.
-- **What is compared.** A part built or reused in this build that the base build holds too, on the same kernel (the
-  stage folder its files are in, ``kernel/<kernel>/parts/<PN>/``), whose source hash in this version's manifest is
-  the base version's: the hash of its files under ``parts/<PN>/`` and ``lib/`` and its bound inputs (§2). The
+- **What is compared.** A part this build asked for whose kernel gave it a STEP, or that the base build holds, is
+  surveyed. One built or reused in this build that the base build holds too, on the same kernel (the stage folder
+  its files are in, ``kernel/<kernel>/parts/<PN>/``), whose source hash in this version's manifest is the base
+  version's, is compared: the hash of its files under ``parts/<PN>/`` and ``lib/`` and its bound inputs (§2). The
   manifest gives it whether or not the part has a key, so a build that reuses nothing compares too. A part the base
-  lacks, or whose source or kernel changed, is not compared: its change is the version's. A part either manifest
-  gives no source hash of, or whose kernel isn't known, is ``unknown`` with ``drift.not_compared``. A part the base
-  build's STEP can't be read of is ``unknown`` with ``drift.baseline_unavailable``.
+  version lacks, or whose source or kernel changed, is not compared: its change is the version's. A part the base
+  version holds with this source but whose row its build lacks is ``unknown`` with ``drift.baseline_unavailable``:
+  the base version's manifest, not the base build's receipt, says which parts exist. A part that otherwise qualifies
+  but that this build holds no verified STEP of, such as one whose STEP was lost before the final measurement, is
+  ``unknown`` with ``drift.not_compared``. A part either manifest gives no source hash of, or whose kernel isn't
+  known, is ``unknown`` with ``drift.not_compared``. A part the base build's STEP can't be read of is ``unknown``
+  with ``drift.baseline_unavailable``.
 - **How.** Two STEP files with the same bytes, or the same data section, show no drift with no kernel. Any other pair
   is measured by the current reader, the provider of the part's kernel: ``inspect`` for its solids and bounds and
   ``mass_props`` for its volume, on both files. Within v4's tolerances (bounds within 1e-3 mm on each axis, volume
   within 1e-6 of its size, solids exact) there is no measured drift, which is not shape equality; outside them the
   part drifts. A part with no usable measurement is ``unknown`` with ``drift.not_compared``, as are parts a cancel
-  came before.
+  came before and a part the current reader marks ``valid: false`` on either side.
 - **The result.** Any unknown part makes it ``unknown``, since a pass beside an unknown is never a pass (constitution
   V); else a part that drifts makes it ``warn`` with ``drift.measured``; else, with a part compared, ``pass``. With
   none compared and none unknown, the pair is declared inapplicable with ``drift.nothing_comparable``.
-- **A runtime change.** A compared part whose kernel provider's environment key in this build's ``env/lock.txt``
-  isn't the one in the base build's gives the warning ``kernel.runtime_changed``, whatever its geometry shows (§11:
-  each part is then built again and compared). With either lock missing, no runtime is known and none is reported.
+- **A runtime.** A part is compared only when both builds' ``env/lock.txt`` give one environment key of its kernel
+  provider: one section of it, with one 64-hex key. This build's lock is read only as the bytes the build
+  published. Without such a key on either side the part is ``unknown`` with ``drift.not_compared``. A compared
+  part whose key differs gives the warning ``kernel.runtime_changed``, whatever its geometry shows (§11: each part
+  is then built again and compared).
 
 Nothing here writes outside the job directory: the base STEP files are copied below its ``drift/`` folder for the
-kernel to read."""
+kernel to read, and this build's files are read below the job folder with no link followed."""
 
 from __future__ import annotations
 
@@ -64,7 +71,7 @@ from benchhand_core.project.job import Job, make_new_job_folder, publish_in_job
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.record.finding import warning
-from benchhand_core.storage.inside import read_regular
+from benchhand_core.storage.inside import read_regular_below
 
 __all__ = [
     "BASELINE_UNAVAILABLE",
@@ -100,6 +107,7 @@ _INSPECT = "kernel/inspect"
 _DONE = frozenset({"built", "reused"})
 _STAGED = re.compile(r"^kernel/(?P<kernel>[a-z0-9]+)/parts/(?P<pn>[^/]+)/")
 _PROVIDER, _KEY = "# provider: ", "# environment-key: "
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _LOCK_CAP = 1 << 20
 
 
@@ -150,13 +158,15 @@ class Drift:
 @dataclass(frozen=True)
 class BuiltParts:
     """What the build holds of its parts: each part's state, its receipt row, the role and sha256 of its STEP and
-    its verified geometry, by part number."""
+    its verified geometry, by part number, and the sha256 and size of the ``env/lock.txt`` it published, None for
+    none."""
 
     job: Job
     states: Mapping[str, Mapping[str, Any]]
     parts: Mapping[str, Mapping[str, Any]]
     steps: Mapping[str, tuple[str, str]]
     geometry: Mapping[str, PartFiles]
+    lock: tuple[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -280,18 +290,53 @@ def _judged(
 
 
 def _survey(baseline: Baseline, receipt: Mapping[str, Any], built: BuiltParts) -> _Survey:
-    """What each part of this build is against the base: settled, or to measure."""
+    """What each part of this build is against the base: settled, or to measure. A part this build asked for that
+    the base build holds is surveyed whatever its state, so one that lost its STEP is never left out."""
     base_rows = {row["pn"]: row for row in receipt.get("parts", [])}
-    runtimes = (_runtimes(baseline.read(ENV_LOCK_ROLE)), _runtimes(_lock_bytes(built.job)))
+    runtimes = (_runtimes(baseline.read(ENV_LOCK_ROLE)), _runtimes(_lock_bytes(built.job, built.lock)))
     survey = _Survey()
-    for pn in sorted(built.steps):
-        if built.states.get(pn, {}).get("state") not in _DONE:
-            continue
+    for pn in sorted({*built.steps, *(pn for pn in built.states if pn in base_rows)}):
+        done = built.states.get(pn, {}).get("state") in _DONE
         if pn not in base_rows:
-            survey.parts[pn] = _Part("new", f"the base build has no {pn}")
+            if done:
+                survey.parts[pn] = _absent(pn, baseline, built)
+            continue
+        if not done:
+            survey.parts[pn] = _lost(pn, baseline, built)
             continue
         survey.parts[pn] = _part(pn, (receipt, baseline, runtimes), built, survey)
     return survey
+
+
+def _source_changed(pn: str, baseline: Baseline, built: BuiltParts) -> bool | None:
+    """Whether ``pn``'s source hash in this version's manifest isn't the base version's; None when either gives
+    none."""
+    revision = built.job.revisions.get(pn)
+    source = baseline.sources.get(pn)
+    return None if revision is None or source is None else revision.source_sha256 != source
+
+
+def _absent(pn: str, baseline: Baseline, built: BuiltParts) -> _Part:
+    """A part of this build whose row the base build's receipt lacks: ``new`` when the base version's manifest
+    lacks it too, else what its manifest says, never ``new`` on the receipt's word alone."""
+    if pn not in baseline.sources:
+        return _Part("new", f"the base version has no {pn}")
+    changed = _source_changed(pn, baseline, built)
+    if changed:
+        return _Part("changed", f"{pn}'s source or bound inputs changed since the base version")
+    if changed is None:
+        return _Part("unknown", f"the manifest of this version has no source hash of {pn}", NOT_COMPARED)
+    message = f"the base build has no row of {pn}, which the base version holds with the same source"
+    return _Part("unknown", message, BASELINE_UNAVAILABLE)
+
+
+def _lost(pn: str, baseline: Baseline, built: BuiltParts) -> _Part:
+    """A part the base build holds that this build didn't build or reuse, or failed later, such as one whose STEP
+    isn't its kernel's verified bytes at the final measurement."""
+    if _source_changed(pn, baseline, built):
+        return _Part("changed", f"{pn}'s source or bound inputs changed since the base version")
+    state = built.states.get(pn, {}).get("state")
+    return _Part("unknown", f"this build holds no verified STEP of {pn}, which is {state}", NOT_COMPARED)
 
 
 def _part(
@@ -300,7 +345,7 @@ def _part(
     built: BuiltParts,
     survey: _Survey,
 ) -> _Part:
-    receipt, baseline, (was, now) = base
+    receipt, baseline, runtimes = base
     kernel = _kernel_of([row["role"] for row in receipt.get("outputs", []) if row.get("subject") == pn], pn)
     files = built.geometry.get(pn)
     ours = _kernel_of([_relative(files.step, built.job.folder)], pn) if files is not None else None
@@ -308,22 +353,39 @@ def _part(
         return _Part("unknown", f"the kernel of {pn} in this build or the base's isn't known", NOT_COMPARED)
     if kernel != ours:
         return _Part("changed", f"{pn} was built on {kernel} in the base build and on {ours} in this one")
-    revision = built.job.revisions.get(pn)
-    source = baseline.sources.get(pn)
-    if revision is None or source is None:
+    changed = _source_changed(pn, baseline, built)
+    if changed is None:
         return _Part(
             "unknown", f"the manifest of this version or the base's has no source hash of {pn}", NOT_COMPARED
         )
-    if revision.source_sha256 != source:
+    if changed:
         return _Part("changed", f"{pn}'s source or bound inputs changed since the base version")
-    provider = f"kernel-{kernel}"
-    if provider in was and provider in now and was[provider] != now[provider]:
-        survey.runtime.append(_runtime_changed(pn, kernel, (was[provider], now[provider])))
+    unlocked = _runtime(pn, kernel, runtimes, survey)
+    if unlocked is not None:
+        return unlocked
     role = step_role(receipt.get("outputs", []), pn)
     data = baseline.read(role) if role is not None else None
     if data is None:
         return _Part("unknown", f"the base build's STEP of {pn} can't be read", BASELINE_UNAVAILABLE)
     return _settled(pn, kernel, data, built, survey)
+
+
+def _runtime(
+    pn: str, kernel: str, runtimes: tuple[Mapping[str, str], Mapping[str, str]], survey: _Survey
+) -> _Part | None:
+    """None once both locks give one environment key of ``kernel``'s provider, with ``kernel.runtime_changed``
+    kept when they differ; else the part is ``unknown``: no runtime is known, so no pass can stand on it."""
+    provider = f"kernel-{kernel}"
+    was, now = (each.get(provider) for each in runtimes)
+    if was is None or now is None:
+        message = (
+            f"the env/lock.txt of this build or the base's gives no one environment key of {provider}, so the "
+            f"runtime {pn} was built in isn't known"
+        )
+        return _Part("unknown", message, NOT_COMPARED)
+    if was != now:
+        survey.runtime.append(_runtime_changed(pn, kernel, (was, now)))
+    return None
 
 
 def _relative(path: Path, folder: Path) -> str:
@@ -338,28 +400,57 @@ def _kernel_of(roles: Sequence[str], pn: str) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
-def _lock_bytes(job: Job) -> bytes | None:
+def _below(folder: Path, path: Path, cap: int) -> bytes | None:
+    """The bytes of the regular file ``path`` below ``folder``, at most ``cap``, with no link followed; None when
+    it isn't below it or can't be read."""
+    relative = _relative(path, folder)
+    if not relative:
+        return None
     try:
-        return read_regular(job.folder / ENV_LOCK_ROLE, _LOCK_CAP)
+        return read_regular_below(folder, relative.split("/"), cap)
     except (OSError, ValueError):
         return None
 
 
+def _lock_bytes(job: Job, lock: tuple[str, int] | None) -> bytes | None:
+    """This build's ``env/lock.txt``, only as the bytes the build published: None for a build that published
+    none, or for one gone or other than them."""
+    if lock is None:
+        return None
+    data = _below(job.folder, job.folder / ENV_LOCK_ROLE, _LOCK_CAP)
+    if data is None or (hashlib.sha256(data).hexdigest(), len(data)) != lock:
+        return None
+    return data
+
+
 def _runtimes(lock: bytes | None) -> dict[str, str]:
-    """The environment key of each provider section of an ``env/lock.txt``, by provider; none without one."""
-    found: dict[str, str] = {}
+    """The environment key of each provider of an ``env/lock.txt`` that gives exactly one: one section of it, with
+    one key line of 64 hex digits. A provider with two sections, none or two keys, or a blank one is left out, as is
+    every provider of a lock that isn't UTF-8."""
+    try:
+        text = (lock or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        return {}
+    keys: dict[str, list[str]] = {}
+    sections: dict[str, int] = {}
     provider: str | None = None
-    for line in (lock or b"").decode("utf-8", "replace").splitlines():
+    for line in text.splitlines():
         if line.startswith(_PROVIDER):
             provider = line[len(_PROVIDER) :].strip()
+            sections[provider] = sections.get(provider, 0) + 1
+            keys.setdefault(provider, [])
         elif line.startswith(_KEY) and provider is not None:
-            found[provider] = line[len(_KEY) :].strip()
-    return found
+            keys[provider].append(line[len(_KEY) :].strip())
+    return {
+        name: found[0]
+        for name, found in keys.items()
+        if sections[name] == 1 and len(found) == 1 and _DIGEST.fullmatch(found[0])
+    }
 
 
 def _settled(pn: str, kernel: str, base: bytes, built: BuiltParts, survey: _Survey) -> _Part:
     files = built.geometry.get(pn)
-    new = _step_bytes(files.step, built.steps[pn][1]) if files is not None else None
+    new = _step_bytes(built.job.folder, files.step, built.steps[pn][1]) if files is not None else None
     if files is None or new is None:
         return _Part("unknown", f"this build's STEP of {pn} isn't its verified bytes", NOT_COMPARED)
     base_sha = hashlib.sha256(base).hexdigest()
@@ -370,12 +461,9 @@ def _settled(pn: str, kernel: str, base: bytes, built: BuiltParts, survey: _Surv
     return _Part("unknown", f"{pn} wasn't measured", NOT_COMPARED)
 
 
-def _step_bytes(path: Path, sha256: str) -> bytes | None:
-    try:
-        data = read_regular(path, STEP_CAP)
-    except (OSError, ValueError):
-        return None
-    return data if hashlib.sha256(data).hexdigest() == sha256 else None
+def _step_bytes(folder: Path, path: Path, sha256: str) -> bytes | None:
+    data = _below(folder, path, STEP_CAP)
+    return data if data is not None and hashlib.sha256(data).hexdigest() == sha256 else None
 
 
 def _runtime_changed(pn: str, kernel: str, keys: tuple[str, str]) -> Finding:
@@ -485,6 +573,14 @@ def _compared(pn: str, base: Mapping[str, Any] | None, new: Mapping[str, Any] | 
     """v4's comparison of one part's two measurements."""
     if not base or not new:
         return _Part("unknown", f"{pn} has no measurement on one side", NOT_COMPARED)
+    invalid = [
+        side
+        for side, found in (("the base build", base), ("this build", new))
+        if found.get("valid") is not True
+    ]
+    if invalid:
+        message = f"the current reader marks {pn}'s geometry in {' and '.join(invalid)} invalid"
+        return _Part("unknown", message, NOT_COMPARED)
     detail = {
         "base": {key: base[key] for key in ("solids", "bounds_mm", "volume_mm3")},
         "new": {key: new[key] for key in ("solids", "bounds_mm", "volume_mm3")},

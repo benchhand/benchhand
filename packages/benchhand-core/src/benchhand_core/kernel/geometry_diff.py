@@ -13,7 +13,8 @@ The fast path settles what needs no kernel: a part only one side has is ``added`
 STEP files are the same bytes, or whose data sections are (the lines after ``DATA;`` to the first ``ENDSEC;``, so a
 header's name or date never reads as a geometry change), is ``unchanged`` by ``hash``. Every other part is left to
 the kernel's exact partition (:func:`merged_rows`): its row is the one the kernel gave for it, and a part the kernel
-gave no row, two rows or a row of another state is ``unknown`` with ``provider_failed``, never unchanged. With no
+gave no row, two rows, a row of another state, or an ``unchanged`` row by any method but ``exact`` is ``unknown``
+with ``provider_failed``, never unchanged. With no
 budget left, each is ``unknown`` with ``budget`` and nothing is sent."""
 
 from __future__ import annotations
@@ -102,15 +103,21 @@ def merged_rows(
 ) -> list[dict[str, Any]]:
     """Every row in part-number order: the fast path's ``settled`` rows, and for each ``pending`` part the one row
     the kernel ``answered`` for it. A pending part with no such row, two of them, or a presence row, as for a part
-    both sides have, is ``unknown`` with ``provider_failed``; a row for a part that wasn't sent is dropped."""
+    both sides have, is ``unknown`` with ``provider_failed``, and so is an ``unchanged`` row by any method but
+    ``exact``: the part was sent because its hashes differ. A row for a part that wasn't sent is dropped."""
     given: dict[str, list[Mapping[str, Any]]] = {}
     for row in answered or ():
         given.setdefault(str(row.get("pn")), []).append(row)
     rows = dict(settled)
     for pn in pending:
         found = given.get(pn, [])
-        if len(found) == 1 and found[0].get("state") in _DECIDED:
+        if len(found) == 1 and _usable(found[0]):
             rows[pn] = dict(found[0])
         else:
             rows |= unknown_rows([pn], "provider_failed")
     return [rows[pn] for pn in sorted(rows)]
+
+
+def _usable(row: Mapping[str, Any]) -> bool:
+    state = row.get("state")
+    return state in _DECIDED and (state != "unchanged" or row.get("method") == "exact")

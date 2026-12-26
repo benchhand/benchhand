@@ -6,7 +6,9 @@
 M4.4, bead bhn-hdcaj.4).
 
 :func:`drift_of` gives the :class:`~benchhand_core.kernel.drift.Drift` a ``model.build`` job judges drift with. Its
-baseline reads the job's version manifest from the version commit in the folder its tag records, as the job did.
+baseline reads the job's version manifest from the version commit in the folder its tag records, as the job did,
+and the previous version's manifest in the folder that version's own tag records, so a project folder renamed
+between the two saves keeps its base (:func:`~benchhand_core.project.committed.committed_version`).
 A manifest with no ``previous`` is a first build. Otherwise the base is ``<P>/builds/<previous commit>``, read whole
 (:func:`~benchhand_core.kernel.attach.attached_build`): a ref that is missing or names anything but a whole build of
 that version leaves the base unavailable, with why. An output of the base build is read by its role, held to the
@@ -24,6 +26,7 @@ from benchhand_contracts import Finding
 
 from benchhand_core.kernel.attach import AttachedBuild, attached_build, attached_output
 from benchhand_core.kernel.drift import STEP_CAP, Baseline, Drift, Inspecting
+from benchhand_core.project.committed import committed_version
 from benchhand_core.project.job import Job
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.versions import read_manifest
@@ -48,10 +51,13 @@ def baseline_of(opened: Opened, job: Job) -> Baseline:
     if manifest.previous is None:
         return Baseline(None)
     previous = (manifest.previous.version, str(manifest.previous.version_commit))
-    base = read_manifest(store.repo, pygit2.Oid(hex=previous[1]), job.project_path)
+    base = committed_version(opened.folder, previous[1])
     if base is None:
-        return Baseline(previous, why=f"the version commit of {previous[0]} holds no manifest")
-    sources = {pn: part.source_sha256 for pn, part in base.parts.items()}
+        return Baseline(
+            previous,
+            why=f"the version commit of {previous[0]} holds no manifest in the folder its tag records",
+        )
+    sources = {pn: part.source_sha256 for pn, part in base.manifest.parts.items()}
     found = attached_build(store, job.project_id, pygit2.Oid(hex=previous[1]))
     if not isinstance(found, AttachedBuild):
         return Baseline(previous, sources, why=found.message)

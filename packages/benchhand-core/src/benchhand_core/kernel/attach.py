@@ -78,7 +78,7 @@ from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from benchhand_contracts.models.store.large_pointer_schema import LargePointer
 from pydantic import ValidationError
 
-from benchhand_core.checks.outputs import ENV_LOCK_ROLE
+from benchhand_core.checks.outputs import ENV_LOCK_ROLE, OUTPUT_MAX_BYTES
 from benchhand_core.jobs.paths import RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_evidence import credited_receipt
 from benchhand_core.kernel.build_job import BUILD_CANCELLED, CHECKS_FILE, BuildDone
@@ -585,10 +585,10 @@ def attached_build(
     """The whole build ``<P>/builds/<version_commit>`` names (the module's rules), else ``build.wrong_version``
     saying what isn't whole; an absent ref included. Its ``outputs_present`` must find ``env/lock.txt``, which
     every build of every part plans, and each role of ``planned``, the plan of a build of the version. Nothing is
-    written."""
+    written. A failure to read the store is that refusal too, never an exception."""
     try:
         return _attached(store, project_id, version_commit, planned)
-    except _Invalid as invalid:
+    except (_Invalid, _Changed, OSError, pygit2.GitError) as invalid:
         message = f"the build of {version_commit} isn't whole: {invalid}"
         return error(WRONG_VERSION, RECEIPT_FILE, message, subject=str(version_commit))
 
@@ -609,6 +609,11 @@ def _attached(
     if commit.parent_ids != [version_commit]:
         raise _Invalid("its parent isn't the version commit")
     receipt = _committed_receipt(repo, commit.tree, (project_id, version_commit), planned)
+    oversized = [row["role"] for row in receipt["outputs"] if row["size"] > OUTPUT_MAX_BYTES]
+    if oversized:
+        raise _Invalid(
+            f"its receipt lists {oversized[0]} past the bound of one output, {OUTPUT_MAX_BYTES} bytes"
+        )
     _check_inventory(repo, commit.tree, receipt["outputs"])
     with _large_folder(store, project_id, create=False) as large:
         outputs = {
@@ -638,7 +643,7 @@ def attached_output(store: Store, project_id: str, build: AttachedBuild, role: s
             return None
         with _large_folder(store, project_id, create=False) as large:
             data = None if large is None else _read(large, sha256, size)
-    except (_Invalid, _Changed, ValidationError):
+    except (_Invalid, _Changed, ValidationError, OSError, pygit2.GitError):
         return None
     return data if data is not None and hashlib.sha256(data).hexdigest() == sha256 else None
 
@@ -703,14 +708,15 @@ def _check_inventory(repo: pygit2.Repository, tree: pygit2.Tree, rows: Sequence[
 
 
 def _tree_paths(repo: pygit2.Repository, tree: pygit2.Tree, most: int) -> set[str]:
-    """The path of each file of ``tree``, and once there are over ``most``, no more are read."""
+    """The path of each file of ``tree``, and once there are over ``most``, no more are read. Only a folder's
+    object is loaded: a file is named by its entry, never read."""
     found: set[str] = set()
     pending: list[tuple[str, pygit2.Tree]] = [("", tree)]
     while pending and len(found) <= most:
         prefix, each = pending.pop()
         for entry in each:
             path = f"{prefix}{entry.name}"
-            child = repo.get(entry.id)
+            child = repo.get(entry.id) if entry.type_str == "tree" else None
             if isinstance(child, pygit2.Tree):
                 pending.append((f"{path}/", child))
             else:

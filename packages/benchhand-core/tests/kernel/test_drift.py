@@ -16,8 +16,9 @@ the stand-in's ``inspect`` measures a STEP's x extent by its file name."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ import pygit2
 import pytest
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.provider.protocol_schema import KernelPartRequest
+from benchhand_core.kernel import build_job
 from benchhand_core.kernel.attach import attach
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.drift import Baseline, Drift
@@ -34,6 +36,7 @@ from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.job import Job
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.providers.calls import HookOutcome
 from project.save_support import World, saved, world
 
 from kernel import test_build_reuse as reuse
@@ -319,3 +322,116 @@ def test_parts_no_key_names_are_compared_by_their_manifest_source_hash(lamp: Wor
     found = _drift(done)
     assert (found.status.value, found.reason) == ("pass", None)
     assert _outcomes(found) == dict.fromkeys(LAMP, "same")
+
+
+# PR #1408 r1 review: drift never passes on missing or unusable evidence
+
+_CADQUERY = re.compile(r"\n# provider: kernel-cadquery\n.*?(?=\n# provider: |\Z)", re.DOTALL)
+
+
+def _before_measurement(monkeypatch: pytest.MonkeyPatch, *roles: str) -> None:
+    """Remove ``roles`` from the job directory just before the build's final measurement of its outputs."""
+    real = build_job._measured
+
+    def measured(job: Job, plan: Any) -> Any:
+        for role in roles:
+            (job.folder / role).unlink()
+        return real(job, plan)
+
+    monkeypatch.setattr(build_job, "_measured", measured)
+
+
+def test_a_current_lock_removed_before_the_final_measurement_is_unknown_and_never_a_pass(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _attached(lamp, saved(lamp.save("the lamp")).version)
+    version = _second(lamp)
+    _before_measurement(monkeypatch, "env/lock.txt")
+
+    done, _ = _build(lamp, version)
+
+    found = _drift(done)
+    assert (found.status.value, found.reason) == ("unknown", "drift.not_compared")
+    assert _outcomes(found) == dict.fromkeys(LAMP, "unknown")
+    assert "kernel-cadquery" in found.report["parts"]["LMP-0004"]["message"]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda text: _CADQUERY.sub("", text), id="no kernel section"),
+        pytest.param(
+            lambda text: re.sub(r"(# provider: kernel-cadquery\n# environment-key: )[0-9a-f]+", r"\1", text),
+            id="a blank key",
+        ),
+        pytest.param(
+            lambda text: text + "".join(found.group(0) for found in _CADQUERY.finditer(text)),
+            id="the section twice",
+        ),
+    ],
+)
+def test_a_base_lock_without_one_key_of_the_part_s_kernel_is_unknown_and_never_a_pass(
+    lamp: World, change: Callable[[str], str]
+) -> None:
+    _attached(lamp, saved(lamp.save("the lamp")).version)
+    version = _second(lamp)
+
+    def lock(found: Baseline) -> Baseline:
+        real = found.read
+        before = real("env/lock.txt")
+        assert before is not None and _CADQUERY.search(before.decode())
+        after = change(before.decode()).encode()
+        assert after != before
+        return replace(found, read=lambda role: after if role == "env/lock.txt" else real(role))
+
+    done, _ = _build(lamp, version, drift=_baseline(lamp, lock))
+
+    found = _drift(done)
+    assert (found.status.value, found.reason) == ("unknown", "drift.not_compared")
+    assert set(_outcomes(found).values()) == {"unknown"}
+
+
+def test_a_part_whose_step_is_lost_before_the_final_measurement_is_unknown_and_the_build_isn_t_attached(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _attached(lamp, saved(lamp.save("the lamp")).version)
+    version = _second(lamp)
+    _before_measurement(monkeypatch, "step/LMP-0004.step")
+
+    done, _ = _build(lamp, version)
+
+    assert done.failed
+    assert getattr(attach(lamp.open(), done), "outcome", None) != "attached"
+    found = _drift(done)
+    assert (found.status.value, found.reason) == ("unknown", "drift.not_compared")
+    assert _outcomes(found) == {**dict.fromkeys(LAMP, "same"), "LMP-0004": "unknown"}
+    assert "LMP-0004" in found.message
+
+
+@dataclass
+class _InvalidBase(Launching):
+    """:class:`Launching` whose ``inspect`` of the base build's STEP files marks each of them invalid."""
+
+    def request(self, name: str, out_dir: Path, stage: Any, hook: str = "kernel/build") -> HookOutcome:
+        reply = super().request(name, out_dir, stage, hook)
+        if hook == "kernel/inspect" and out_dir.name.endswith("-base-inspect") and reply.result is not None:
+            for row in reply.result["output"]["values"]["parts"]:
+                row["valid"] = False
+        return reply
+
+
+def test_matching_measurements_of_a_base_the_current_reader_marks_invalid_are_unknown_and_never_a_pass(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _attached(lamp, saved(lamp.save("the lamp")).version)
+    version = _second(lamp)
+    _perturbed(monkeypatch, "LMP-0004")
+    kernel = _InvalidBase(environments=_kernel(FAKED).environments)  # every part is built again
+
+    done, _ = _build(lamp, version, FAKED, kernel)
+
+    found = _drift(done)
+    assert (found.status.value, found.reason) == ("unknown", "drift.not_compared")
+    assert _outcomes(found) == {**dict.fromkeys(LAMP, "same"), "LMP-0004": "unknown"}
+    assert "invalid" in found.report["parts"]["LMP-0004"]["message"]  # type: ignore[index]
+    assert len(_drift_requests(kernel)) == 4  # noqa: PLR2004 - both sides were measured

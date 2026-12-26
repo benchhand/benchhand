@@ -1883,7 +1883,9 @@ def _finish(
     _changed_fcstd(taken, built)
     measured = _verified(taken, built)
     drifted = drift_check(
-        call.drift, expected, BuiltParts(job, built.rows, built.parts, built.steps, built.geometry)
+        call.drift,
+        expected,
+        BuiltParts(job, built.rows, built.parts, built.steps, built.geometry, built.lock),
     )
     expected = drifted.expected
     built.findings.extend(drifted.findings)

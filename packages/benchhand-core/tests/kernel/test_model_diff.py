@@ -12,25 +12,40 @@ reads what the host sent and how it merged the reply."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import pygit2
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.model.diff_schema import DiffInput
 from benchhand_core.kernel import diffing
-from benchhand_core.kernel.common import resolved
+from benchhand_core.kernel.attach import build_ref
+from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
+from benchhand_core.kernel.common import VersionReader, resolved
 from benchhand_core.kernel.diffing import diff_body
+from benchhand_core.kernel.geometry_diff import step_role
 from benchhand_core.kernel.link import KernelReply
+from benchhand_core.kernel.process_stage import Processes
+from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, ResolvedVersion
 from benchhand_core.middleware import CallState, Envelope
+from benchhand_core.process.fdm.plugin import FdmPlugin
+from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome, failed
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, host_failure
+from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 
+from kernel.test_attach import _forged, _job_files
+from kernel.test_build_lock import Launching
+from kernel.test_build_reuse import Accessor
 from kernel.test_built_version import context
-from kernel.test_drift import LAMP, _attached, _edit
+from kernel.test_drift import LAMP, _attached, _build, _drift, _edit, _outcomes, _second
 
 Rows = Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
 
@@ -160,6 +175,9 @@ def test_a_provider_that_dies_leaves_the_fast_path_rows_and_an_unknown_row(lamp:
             {"pn": "LMP-0001", "state": "unchanged", "method": "exact"}
         ],  # a part that wasn't sent
         lambda pairs: [{"pn": pairs[0]["pn"], "state": "added"}],  # a presence row for a part both sides have
+        lambda pairs: [
+            {"pn": pairs[0]["pn"], "state": "unchanged", "method": "hash"}
+        ],  # unchanged by hash, for a pair sent because its hashes differ
     ],
 )
 def test_a_reply_without_one_usable_row_for_the_part_sent_reads_unknown_provider_failed(
@@ -187,4 +205,128 @@ def test_a_saved_version_with_no_attached_build_is_refused_and_nothing_is_sent(l
 
     assert found.status is EnvelopeStatus.error
     assert [(each.code, each.subject) for each in found.findings] == [("kernel.geometry_missing", "0.1.2")]
+    assert link.requests == []
+
+
+# PR #1408 r1 review: a v8 diff compares whole attached builds, held to the version's parts
+
+
+@pytest.fixture
+def fresh(tmp_path: Path) -> World:
+    return world(tmp_path, lamp=True)
+
+
+def _partial(project: World, version: str) -> BuildDone:
+    """A build of LMP-0001 alone, which succeeds and is never attached."""
+    kernel = Launching()
+    processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
+    call = BuildCall(version, new_ulid(), parts=["LMP-0001"], processes=processes)
+    done = build_version(project.open(), kernel, call, Accessor())
+    assert isinstance(done, BuildDone) and not done.failed, done
+    return done
+
+
+def _job_reader(jobs: dict[str, BuildDone], asked: list[Any]) -> VersionReader:
+    """A reader that credits a staged build's job directory, whatever parts it built, as the v8 reader of a
+    ``{staged: <job id>}`` does."""
+
+    def read(call: CallState, selector: Any, preflight: Any = None, parts: Any = None) -> ResolvedVersion:
+        asked.append(selector)
+        done = jobs[selector["staged"]]
+        folder = done.job.folder
+        receipt = json.loads((folder / "receipt.json").read_bytes())
+        sha = {row["role"]: row["sha256"] for row in receipt["outputs"]}
+        geometry = {}
+        for row in receipt["parts"]:
+            role = step_role(receipt["outputs"], row["pn"])
+            assert role is not None
+            geometry[row["pn"]] = PartFiles(row["pn"], folder / role, sha[role], folder / role, sha[role])
+        unplaced = error(GEOMETRY_MISSING, "assembly", "no occurrence is placed", subject=done.job_id)
+        return ResolvedVersion(done.job_id, folder, geometry, {}, unplaced)
+
+    return read
+
+
+def test_two_staged_builds_of_some_parts_are_refused_on_a_v8_project_and_nothing_is_read_or_sent(
+    fresh: World,
+) -> None:
+    a = _partial(fresh, saved(fresh.save("the lamp")).version)
+    _edit(fresh, "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.25")
+    b = _partial(fresh, saved(fresh.save("a thicker cap")).version)
+    asked: list[Any] = []
+    link = Link()
+    call = CallState(descriptor=None, context=context(fresh.folder))
+    call.input = DiffInput.model_validate({"a": {"staged": a.job_id}, "b": {"staged": b.job_id}})
+
+    found = diff_body(link, _job_reader({a.job_id: a, b.job_id: b}, asked), v8=True)(call)
+
+    assert found.status is EnvelopeStatus.error
+    assert [(each.code, each.subject) for each in found.findings] == [("kernel.geometry_missing", a.job_id)]
+    assert (asked, link.requests) == ([], [])
+
+
+def _publish_without(project: World, done: BuildDone, pn: str) -> None:
+    """Publish ``builds/<V>`` of ``done``'s version as a commit of the right parent whose tree, receipt and passing
+    ``outputs_present`` leave out ``pn`` and its outputs, with the lock and every other hash still the build's."""
+    files = _job_files(done)
+    receipt = json.loads(files["receipt.json"])
+    dropped = {row["role"] for row in receipt["outputs"] if row.get("subject") == pn}
+    assert "step/LMP-0004.step" in dropped
+    receipt["parts"] = [row for row in receipt["parts"] if row["pn"] != pn]
+    receipt["outputs"] = [row for row in receipt["outputs"] if row["role"] not in dropped]
+    checks = json.loads(files["checks.json"])
+    for each in checks["checks"]:
+        if each["check"] == "outputs_present":
+            assert each["status"] == "pass"
+            each["report"]["outputs"] = [
+                row for row in each["report"]["outputs"] if row["role"] not in dropped
+            ]
+    files["checks.json"] = json.dumps(checks).encode()
+    receipt["checks_sha256"] = hashlib.sha256(files["checks.json"]).hexdigest()
+    files["receipt.json"] = json.dumps(receipt).encode()
+    kept = {role: data for role, data in files.items() if role not in dropped}
+    commit = done.job.version_commit
+    forged = _forged(project, kept, commit)
+    pygit2.Repository(str(project.root)).references.create(
+        build_ref(project.open().project_id, commit), forged
+    )
+
+
+def test_a_build_whose_receipt_leaves_out_a_modelled_part_is_refused_and_the_next_drift_is_unknown_for_it(
+    fresh: World,
+) -> None:
+    first = saved(fresh.save("the lamp")).version
+    done, _ = _build(fresh, first)
+    _publish_without(fresh, done, "LMP-0004")
+    link = Link()
+
+    found = _diff(fresh, link, first, first)
+
+    assert found.status is EnvelopeStatus.error
+    assert [each.code for each in found.findings] == ["kernel.geometry_missing"]
+    assert "LMP-0004" in found.findings[0].message
+    assert link.requests == []
+    drift = _drift(_build(fresh, _second(fresh))[0])
+    assert (drift.status.value, drift.reason) == ("unknown", "drift.baseline_unavailable")
+    assert _outcomes(drift) == {**dict.fromkeys(LAMP, "same"), "LMP-0004": "unknown"}
+
+
+def test_a_build_ref_of_another_version_keeps_build_wrong_version(fresh: World) -> None:
+    first = saved(fresh.save("the lamp")).version
+    _attached(fresh, first)
+    _edit(fresh, "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.25")
+    second = saved(fresh.save("a thicker cap"))
+    _attached(fresh, second.version)
+    repo = pygit2.Repository(str(fresh.root))
+    project_id = fresh.open().project_id
+    ours = next(name for name in repo.references if name.endswith("/builds/" + str(second.version_commit)))
+    other = next(name for name in repo.references if "/builds/" in name and name != ours)
+    repo.references[other].set_target(repo.references[ours].target)  # names the build of the second version
+    assert other == build_ref(project_id, repo.references[other].name.rsplit("/", 1)[1])
+    link = Link()
+
+    found = _diff(fresh, link, first, second.version)
+
+    assert found.status is EnvelopeStatus.error
+    assert [each.code for each in found.findings] == ["build.wrong_version"]
     assert link.requests == []
