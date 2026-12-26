@@ -54,3 +54,9 @@ path = "packages/benchhand-core/tests/kernel/test_attach.py"
 disposition = "port"
 bead = "M4.3"
 reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: a build of every part attached as builds/<V> or recorded under build-failed/<V>/<ulid>, its large outputs under <C>/large/, and each crash point of the attach (M4.3, bhn-hdcaj.3)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_build_sheets.py"
+disposition = "port"
+bead = "M4.12"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: the part sheets a build plans, draws and paints as drawings/<PN>.pdf, and the drawing.sheet result of each (M4.12, bhn-hdcaj.12)"

@@ -59,6 +59,7 @@ from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S
 from benchhand_core.kernel.fea_stage import HostSolver
 from benchhand_core.kernel.jobs import parent_start
 from benchhand_core.kernel.process_stage import Processes
+from benchhand_core.kernel.sheet_stage import Sheets
 from benchhand_core.middleware import (
     CallState,
     Envelope,
@@ -158,6 +159,7 @@ class _Building:
             document=kernel,
             processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel),
             dynamics=kernel,
+            sheets=Sheets(kernel),
         )
         return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
 

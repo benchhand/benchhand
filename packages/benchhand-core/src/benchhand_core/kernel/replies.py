@@ -23,7 +23,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from benchhand_contracts import Finding
-from benchhand_contracts.models.provider.protocol_schema import KernelExportOutput, KernelInspectOutput
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelDrawSheetOutput,
+    KernelExportOutput,
+    KernelInspectOutput,
+    KernelSheetRefused,
+)
 from pydantic import BaseModel, ValidationError
 
 from benchhand_core.kernel.link import KernelReply
@@ -112,9 +117,22 @@ def answer_inspect(reply: KernelReply, subject: str, operation: str) -> Answer:
             {"code": invalid.code, "severity": Severity.error, "subject": subject, "message": invalid.message}
         )
         return Answer(None, (message,), refused=True)
+    refusal = _sheet_refusal(root, subject)
+    if refusal:
+        return Answer(None, refusal, refused=True)
     if reply.outcome.coverage == "fail":
         return _error(REPLY_INVALID, subject, "the reply fails with no finding that names why")
     return Answer(root, _unknown_warning(reply, subject))
+
+
+def _sheet_refusal(root: Any, subject: str) -> tuple[Finding, ...]:
+    """The findings of a ``draw_sheet`` reply that refused its sheet (``KernelSheetRefused``), each an error, else
+    none: a refused sheet names why in its values, not in an ``invalid`` (design-v8.7 §10 Part sheets)."""
+    if not isinstance(root, KernelDrawSheetOutput) or not isinstance(root.values, KernelSheetRefused):
+        return ()
+    return tuple(
+        finding_of(each.code, Severity.error, subject, each.message) for each in root.values.findings
+    )
 
 
 def answer_export(reply: KernelReply, subject: str) -> Answer:

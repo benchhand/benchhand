@@ -292,6 +292,8 @@ from benchhand_core.kernel.reuse import (
 )
 from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
+from benchhand_core.kernel.sheet_stage import CHECK as SHEET_CHECK
+from benchhand_core.kernel.sheet_stage import SheetPart, SheetRun, Sheets, credited, draw_sheets, plan_sheets
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
@@ -506,6 +508,8 @@ class _Rows:
     """The preflight accessor's answer for the solver, which its runtime key was computed from before any part ran."""
     lock: tuple[str, int] | None = None
     """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
+    sheets: SheetRun = field(default_factory=SheetRun)
+    """The part sheets the build planned, drew and published (:mod:`~benchhand_core.kernel.sheet_stage`)."""
 
     @property
     def document_credited(self) -> bool:
@@ -599,7 +603,9 @@ class BuildCall:
     with none, the build plans no document, ``processes``, the process plugins and the kernel that measures their
     parts: with none, no plugin runs and a made part's process pair is ``unknown`` with ``process.unsupported``, and
     ``dynamics``, the port a motion case's masses and hold are sent through
-    (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``."""
+    (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``, and ``sheets``, the
+    part sheets' kernel and painter (:mod:`~benchhand_core.kernel.sheet_stage`): with none, the build plans no sheet
+    and ``drawing.sheet`` reads ``check.not_built``."""
 
     version: str
     job_id: str
@@ -610,6 +616,7 @@ class BuildCall:
     document: DocumentExport | None = None
     processes: Processes | None = None
     dynamics: Requests | None = None
+    sheets: Sheets | None = None
 
 
 def build_version(
@@ -660,7 +667,7 @@ def build_version(
     built.findings.extend(unkeyed)
     if call.document is not None:
         _plan_document(call, built)
-    plan = (*plan, *_document_plan(built))
+    plan = (*plan, *_document_plan(built), *_plan_sheets(call, built, (record, interfaces)))
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
     order = list(call.parts) if call.parts is not None else None
@@ -687,6 +694,7 @@ def build_version(
     _hinted(call, built, record)
     if call.document is not None:
         _document(call.document, built, call)
+    _draw_sheets(call, built)
     _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
     return _finish(call, built, (expected, plan, swept), (record, order))
 
@@ -1745,6 +1753,39 @@ def _sweep_request(
         return f"its request breaks the kernel's contract at {where}: {first['msg']}"
 
 
+def _plan_sheets(
+    call: BuildCall, built: _Rows, recorded: tuple[Record, Mapping[str, ProjectInterface]]
+) -> tuple[PlannedOutput, ...]:
+    """Plan the part sheets before any stage is sent, from the record the build read once, its interfaces among
+    it, when the call draws sheets (:func:`~benchhand_core.kernel.sheet_stage.plan_sheets`)."""
+    if call.sheets is None:
+        return ()
+    job, pinned = built.job, built.pinned
+    product = (pinned.settings.model, _materials_of(pinned))
+    built.sheets = plan_sheets(*recorded, product, (job.tag, job.committed))
+    return built.sheets.outputs
+
+
+def _draw_sheets(call: BuildCall, built: _Rows) -> None:
+    """Draw, paint and publish each planned sheet from its part's published STEP and verified features, built or
+    reused; the providers that answered count as served, and each refusal's findings are the build's."""
+    if call.sheets is None or not built.sheets.planned:
+        return
+    sources = {
+        pn: SheetPart((built.job.folder / built.steps[pn][0], built.steps[pn][1]), _features_of(built, pn))
+        for pn in built.sheets.planned
+        if built.rows.get(pn, {}).get("state") in DONE and pn in built.steps
+    }
+    draw_sheets(call.sheets, built.sheets, built.job, (sources, call.cancelled))
+    built.served |= built.sheets.served
+    built.findings.extend(built.sheets.findings)
+
+
+def _features_of(built: _Rows, pn: str) -> bytes | None:
+    features = built.analysis.get(pn, (None, None, None))[1]
+    return None if features is None else features.data
+
+
 def _plan_document(call: BuildCall, built: _Rows) -> None:
     """Plan the project's FreeCAD document, before any stage is sent, for a build of every part of a version with
     an assembly, as the build read its files: its role is named after the project path the version's manifest
@@ -1866,6 +1907,8 @@ def _finish(
     record, order = recorded
     if built.fea is not None:
         expected = expected.built(STRENGTH).built(STIFFNESS)
+    if built.sheets.ran:
+        expected = expected.built(SHEET_CHECK)
     _documents(call, built, expected, swept)
     _lock(built)
     extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
@@ -1887,6 +1930,7 @@ def _finish(
             *_credited_process(built, measured),
             *_credited_fea(built, record),
             *_credited_motion(built),
+            *credited(built.sheets, measured),
         ],
     )
     data = _checks_bytes(job, matched.results, built.declared)
@@ -2100,7 +2144,7 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
     if held is not None:
         built.assembly_error = held
         return
-    checks = match(expected, [*swept, *_credited_process(built)]).results
+    checks = match(expected, [*swept, *_credited_process(built), *built.sheets.results.values()]).results
     inputs = DocumentInputs(built.scene, built.product_glb, checks, _report_source(built), built.infill)
     built.documents = publish_documents(built.job, inputs)
 
@@ -2279,6 +2323,8 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
             published[built.document_role] = built.fcstd
     documents |= {each.output.role for each in measured if _plugin_role(each.output)}
     published |= _process_published(built)
+    documents |= built.sheets.roles  # a sheet counts only as the PDF this build painted there
+    published |= built.sheets.published
     if built.lock is not None:
         published[ENV_LOCK_ROLE] = built.lock
     return tuple(

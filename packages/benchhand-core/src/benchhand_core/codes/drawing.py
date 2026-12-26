@@ -4,7 +4,8 @@
 
 """The finding codes of drawing: the part sheets of the kernel provider's draw_sheet (design-v8.7 §10 Part sheets, M4.11),
 and the core's painter of them (``benchhand_core.drawing``, M4.12a), whose ``sheet.*`` codes the core emits, and which
-holds a list to the kernel's overlap policy too, so it emits ``overlap.annotation``, ``overlap.line`` and ``overlap.view``.
+holds a list to the kernel's overlap policy too, so it emits ``overlap.annotation``, ``overlap.line`` and ``overlap.view``. The build emits ``drawing.unsupported`` too,
+for a part whose sheet it plans none of before dispatch (M4.12).
 The section codes are M4.13's.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
@@ -23,7 +24,7 @@ CODES: Mapping[str, str] = {
     "drawing.section_undefined": "a section view's cutting plane isn't fixed by its through references and normal_axis: they lie in no one plane, name no axis, or leave it free, a normal_axis names other than one reference, or no view of the sheet shows the plane edge-on, so the sheet is refused",
     "drawing.sheet_too_small": "none of the part sheet's sheet sizes holds its views and annotations, so the sheet is refused",
     "drawing.tolerance_invalid": "a [drawing] tolerance frame is invalid GD&T: a datum on a form tolerance, none on another, a datum label that datum_features doesn't declare, or a tolerance on a basic dimension",
-    "drawing.unsupported": "a [drawing] table asks for a view, field or feature the part-sheet layer doesn't draw, or names two views by one id, so the sheet is refused",
+    "drawing.unsupported": "a [drawing] table asks for a view, field or feature the part-sheet layer doesn't draw, or names two views by one id, so the sheet is refused; or the build plans no sheet, because a size dimension falls on a feature a fit interface names with neither a designation nor limits, or benchhand.toml has no [drawing] table",
     "extension.angle": "an extension line on a part sheet isn't square to its dimension line",
     "extension.detached": "an extension line on a part sheet doesn't start at its feature's edge or axis",
     "extension.gap": "an extension line on a part sheet leaves its feature with a gap other than 1 mm",
@@ -70,7 +71,6 @@ UNEMITTED: frozenset[str] = frozenset(
         "drawing.section_undefined",
         "drawing.sheet_too_small",
         "drawing.tolerance_invalid",
-        "drawing.unsupported",
         "extension.angle",
         "extension.detached",
         "extension.gap",

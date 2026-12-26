@@ -1,0 +1,7 @@
+# The pin in BRK-0001's hole: a fit that states only its clearance, with no ISO 286 designation and no limits, so
+# BRK-0001's sheet can't follow its hole's diameter with the fit (design-v8.7 §10 Part sheets).
+[IF-001]
+kind = "fit"
+a = { occ = "bracket", feature = "hole" }
+b = { occ = "pin", feature = "shank" }
+clearance_mm = 1.0

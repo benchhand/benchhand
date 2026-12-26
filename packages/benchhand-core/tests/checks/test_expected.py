@@ -359,7 +359,7 @@ def test_a_list_naming_fea_on_a_record_with_no_load_case_expects_each_once_on_th
     ]
 
 
-def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_and_no_fea_pair() -> None:
+def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_on_it_and_no_fea_pair() -> None:
     lamp = lamp_record()
     drawn = LaterPart.model_validate(
         {**lamp.parts["LMP-0001"].model_dump(by_alias=True, exclude_none=True), "drawing": {"type": "detail"}}
@@ -367,7 +367,7 @@ def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_and_no_
     found = keys(
         expected_set(fdm_registry(), Record({**lamp.parts, "LMP-0001": drawn}, lamp.assembly), build_list())
     )
-    assert ("drawing.sheet", "project") in found
+    assert [key for key in found if key[0] == "drawing.sheet"] == [("drawing.sheet", "LMP-0001")]
     assert [key for key in found if key[0].startswith("fea.")] == []
 
 

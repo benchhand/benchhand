@@ -16,10 +16,11 @@ A check whose implementation is deferred to a later bead is still expected, so i
 silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the loaded record makes it applicable, as
 §2 Expected set derives it, whatever the lists say: ``no_interference`` for two or more placed solids,
 ``fea.strength`` and ``fea.stiffness`` for each load case of a made part (two pairs per case, on ``<PN>/<case>``),
-``drawing.sheet`` for one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every
+``cad.document`` and the release's own checks for every
 build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
 joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
-joints still expects each one. ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
+joints still expects each one. ``drawing.sheet`` is expanded per made part with a ``[drawing]`` table, on its part
+number (design-v8.7 §10). ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
 joint without one has no pair (design-v8.7 §2, O28). ``motion.hold`` is expanded per held joint of each motion case,
 on ``<case>/<joint>`` (design-v8.8 M6.9a). A list may still add one the record doesn't make applicable, and then it
 stands on :data:`PROJECT`; so does a listed ``joint_sweep`` or ``mount`` of a record with no joint, or no mount. With
@@ -201,15 +202,10 @@ def _placed_solids(record: Record) -> bool:
     return len(placed) >= 2
 
 
-def _made_part_with(table: str) -> Applies:
-    """Whether a made part holds ``table``. The part contract is closed and holds no ``[drawing]`` yet, so no record
-    makes ``drawing.sheet`` applicable today. When its bead adds the table to ``contracts/project/part.tsp``, the
-    generated field answers here with no change."""
-
-    def applies(record: Record) -> bool:
-        return any(getattr(part, table, None) for _, part in made_parts(record.parts))
-
-    return applies
+def _sheet_subjects(record: Record) -> list[str]:
+    """``drawing.sheet`` subjects: each made part whose ``part.toml`` has a ``[drawing]`` table, in part-number order
+    (design-v8.7 §10 Part sheets, M4.12)."""
+    return [pn for pn, part in made_parts(record.parts) if part.drawing is not None]
 
 
 # The subjects a deferred check expands to for the loaded record, one pair each.
@@ -294,7 +290,7 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("no_interference", applies=_placed_solids),
     Deferred("joint_sweep", subjects=_sweep_subjects, inapplicable=_sweep_inapplicable),
     Deferred("mount", subjects=_mount_subjects),
-    Deferred("drawing.sheet", applies=_made_part_with("drawing")),
+    Deferred("drawing.sheet", subjects=_sheet_subjects),
     Deferred("drawing.limit_source"),
     Deferred("fea.strength", subjects=_load_case_subjects),
     Deferred("fea.stiffness", subjects=_load_case_subjects),

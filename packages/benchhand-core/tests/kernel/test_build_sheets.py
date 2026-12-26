@@ -1,0 +1,525 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Part sheets in the build: the plan before dispatch, ``drawing.sheet``, ``draw_sheet`` after each part's STEP, the
+painter and ``drawings/<PN>.pdf`` in the attached build (design-v8.7 §§2, 10 Part sheets; §14 M4.12; bead
+bhn-hdcaj.12).
+
+A saved copy of ``tests/fixtures/bracket-sheet`` (or of ``bracket-sheet-fit``, its overlay on it) is built by the real
+``build_version`` on the in-process kernel of ``kernel/test_build_lock.py``, which keeps a launch record, and attached
+by the real :func:`~benchhand_core.kernel.attach.attach`. The kernel's ``draw_sheet`` stands in for kernel-build123d's
+(M4.11, ``providers/kernel/tests/kernel/test_drawing.py``): it answers with ``tests/drawing/fixtures/BRK-0001.sheet.json``,
+the painted list that the real provider drew for BRK-0001, with the part number, the revision and the date of the
+request painted in. The painter is the real one (M4.12a), in its child process."""
+
+from __future__ import annotations
+
+import copy
+import datetime
+import json
+import re
+import shutil
+import socket
+import zlib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import benchhand_contracts
+import pygit2
+import pytest
+import typst
+from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetInput
+from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
+from benchhand_core.drawing import paint_in_process, paint_sheet, sheet_text
+from benchhand_core.kernel.attach import ATTACHED, FAILED_LOG, Attached, attach, build_ref, failed_refs
+from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
+from benchhand_core.kernel.process_stage import Processes
+from benchhand_core.kernel.sheet_stage import KernelSheet, Sheets, sheet_of
+from benchhand_core.process.fdm.plugin import FdmPlugin
+from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.project.ulid import new_ulid
+from benchhand_core.providers.calls import HookOutcome
+from benchhand_core.record.finding import error
+from project.save_support import World, saved, world
+from repo_support import CHECKOUT
+
+from kernel.test_build_lock import Launching
+from kernel.test_build_reuse import Accessor
+
+FIXTURES = CHECKOUT / "tests" / "fixtures"
+BRACKET = FIXTURES / "bracket-sheet"
+FIT = FIXTURES / "bracket-sheet-fit"
+SHEET = json.loads((Path(__file__).parents[1] / "drawing" / "fixtures" / "BRK-0001.sheet.json").read_text())
+ADVANCE_EM = 1233 / 2048
+"""DejaVu Sans Mono's advance, which the layout's text boxes are built from."""
+_PAINTED = {"pn": "BRK-0001", "revision": "v0.1.0", "date": "2026-12-23"}
+"""What the fixture's title block paints, which :func:`drawn` replaces with the request's."""
+
+
+def drawn(request: KernelDrawSheetInput) -> dict[str, Any]:
+    """The fixture's painted list as a sheet of ``request``: its part number, revision and date painted in, each text
+    box sized to its new text as the layout sizes it."""
+    sheet = copy.deepcopy(SHEET)
+    block = request.title_block
+    swaps = {_PAINTED["pn"]: request.pn, _PAINTED["revision"]: block.revision, _PAINTED["date"]: block.date}
+    sheet["pn"] = request.pn
+    for each in sheet["fields"]:
+        each["value"] = swaps.get(each["value"], each["value"])
+    for item in sheet["items"]:
+        if item["kind"] == "text" and item["text"] in swaps:
+            item["text"] = swaps[item["text"]]
+            box = item["box"]
+            box["x1"] = round(box["x0"] + len(item["text"]) * ADVANCE_EM * item["size_mm"], 4)
+    return sheet
+
+
+@dataclass
+class Drawing(Launching):
+    """:class:`Launching` that also serves ``draw_sheet`` as kernel-build123d, recording each request: by
+    :func:`drawn`, or by ``answer`` when a test gives one."""
+
+    drawings: list[tuple[Path, KernelDrawSheetInput]] = field(default_factory=list)
+    answer: Callable[[KernelDrawSheetInput], KernelSheet] | None = None
+
+    def draw_sheet(self, out_dir: Path, request: KernelDrawSheetInput) -> KernelSheet:
+        self._dispatch("kernel-build123d")
+        self.drawings.append((out_dir, request))
+        if self.answer is not None:
+            return self.answer(request)
+        return KernelSheet("kernel-build123d", sheet=drawn(request))
+
+    @property
+    def drawn_parts(self) -> list[str]:
+        return [request.pn for _, request in self.drawings]
+
+
+def _project(tmp_path: Path, *overlays: Path) -> World:
+    """A repository holding a copy of ``bracket-sheet`` with each of ``overlays`` copied over it."""
+    folder = tmp_path / "source"
+    shutil.copytree(BRACKET, folder, ignore=shutil.ignore_patterns("__pycache__"))
+    for overlay in overlays:
+        shutil.copytree(overlay, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+    return world(tmp_path, source=folder)
+
+
+def _build(
+    project: World, version: str, kernel: Drawing | None = None, paint: Callable[..., bytes] = paint_sheet
+) -> tuple[BuildDone, Drawing]:
+    kernel = kernel or Drawing()
+    processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
+    call = BuildCall(version, new_ulid(), processes=processes, sheets=Sheets(kernel, paint))
+    done = build_version(project.open(), kernel, call, Accessor())
+    assert isinstance(done, BuildDone), done
+    return done, kernel
+
+
+def _attach(project: World, done: BuildDone) -> Attached:
+    attached = attach(project.open(), done)
+    assert isinstance(attached, Attached), attached
+    return attached
+
+
+def _sheets(done: BuildDone) -> dict[str, tuple[str, str | None]]:
+    """Each ``drawing.sheet`` result ``checks.json`` holds, by subject: its status and reason."""
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    return {
+        each["subject"]: (each["status"], each.get("reason"))
+        for each in checks
+        if each["check"] == "drawing.sheet"
+    }
+
+
+def _check(done: BuildDone, name: str) -> dict[str, Any]:
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    (found,) = [each for each in checks if each["check"] == name]
+    return found  # type: ignore[no-any-return]
+
+
+def _tree(project: World, attached: Attached) -> pygit2.Tree:
+    commit = pygit2.Repository(str(project.root)).get(attached.commit)
+    assert isinstance(commit, pygit2.Commit)
+    return commit.tree
+
+
+def _blob(tree: pygit2.Tree, path: str) -> bytes:
+    found = tree[path]
+    assert isinstance(found, pygit2.Blob)
+    return found.data
+
+
+def _attachment(pdf: bytes) -> bytes:
+    """The bytes of the PDF's one embedded file, inflated."""
+    found = re.search(rb"/Length (\d+)/Type/EmbeddedFile/Filter/FlateDecode[^>]*>>>>\nstream\n", pdf)
+    assert found is not None
+    return zlib.decompress(pdf[found.end() : found.end() + int(found.group(1))])
+
+
+def _version(project: World, message: str = "the bracket") -> tuple[str, pygit2.Oid]:
+    found = saved(project.save(message))
+    return found.version, found.version_commit
+
+
+@pytest.fixture(scope="module")
+def bracket(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str, pygit2.Oid]:
+    project = _project(tmp_path_factory.mktemp("bracket"))
+    return project, *_version(project)
+
+
+@pytest.fixture(scope="module")
+def attached(bracket: tuple[World, str, pygit2.Oid]) -> tuple[BuildDone, Drawing, Attached]:
+    project, version, _ = bracket
+    done, kernel = _build(project, version)
+    return done, kernel, _attach(project, done)
+
+
+def test_an_attached_bracket_sheet_build_holds_both_sheets_as_pdf_a_with_their_painted_lists_attached(
+    bracket: tuple[World, str, pygit2.Oid], attached: tuple[BuildDone, Drawing, Attached]
+) -> None:
+    project, _, commit = bracket
+    done, kernel, outcome = attached
+
+    assert not done.failed, done.errors
+    assert (outcome.outcome, outcome.ref) == (ATTACHED, build_ref(project.open().project_id, commit))
+    assert _sheets(done) == {"BRK-0001": ("pass", None), "BRK-0002": ("pass", None)}
+    assert _check(done, "outputs_present")["status"] == "pass"
+    assert {"drawings/BRK-0001.pdf", "drawings/BRK-0002.pdf"} <= set(done.planned)
+    tree = _tree(project, outcome)
+    asked = {request.pn: request for _, request in kernel.drawings}
+    for pn in ("BRK-0001", "BRK-0002"):
+        pdf = _blob(tree, f"drawings/{pn}.pdf")
+        assert pdf == (done.job.folder / "drawings" / f"{pn}.pdf").read_bytes()
+        assert b"<pdfaid:part>3</pdfaid:part>" in pdf
+        assert b"<pdfaid:conformance>A</pdfaid:conformance>" in pdf
+        assert b"<pdfuaid:part>1</pdfuaid:part>" in pdf
+        assert _attachment(pdf).decode() == sheet_text(drawn(asked[pn]))
+    receipt = json.loads(_blob(tree, "receipt.json"))
+    rows = {row["role"]: row for row in receipt["outputs"]}
+    assert rows["drawings/BRK-0001.pdf"]["producer"] == rows["report/report.json"]["producer"]
+
+
+def test_each_sheet_is_asked_for_from_the_part_s_published_step_its_table_and_the_version_s_tag_and_date(
+    bracket: tuple[World, str, pygit2.Oid], attached: tuple[BuildDone, Drawing, Attached]
+) -> None:
+    project, version, commit = bracket
+    done, kernel, _ = attached
+    repo = pygit2.Repository(str(project.root))
+    date = repo.get(commit).peel(pygit2.Commit).commit_time  # type: ignore[union-attr]
+    receipt = json.loads((done.job.folder / "receipt.json").read_bytes())
+    steps = {row["role"]: row["sha256"] for row in receipt["outputs"]}
+
+    assert kernel.drawn_parts == ["BRK-0001", "BRK-0002"]
+    for out_dir, request in kernel.drawings:
+        pn = request.pn
+        assert out_dir == done.job.folder / "sheets" / pn / "out"
+        assert (request.step.path, request.step.sha256) == (
+            str(done.job.folder / "step" / f"{pn}.step"),
+            steps[f"step/{pn}.step"],
+        )
+        assert Path(request.features.path) == done.job.folder / "sheets" / pn / "features.json"
+        block = request.title_block
+        assert (block.revision, block.material) == (f"v{version}", "PETG")
+        assert block.date == datetime.datetime.fromtimestamp(date, datetime.UTC).date().isoformat()
+        table = request.drawing.model_dump(mode="json", by_alias=True, exclude_none=True)
+        assert table["sheet"] == {"sizes": ["A4", "A3"], "orientation": "landscape", "scale": "2:1"}
+
+
+def test_two_clean_builds_give_the_same_sheet_bytes(
+    bracket: tuple[World, str, pygit2.Oid], attached: tuple[BuildDone, Drawing, Attached]
+) -> None:
+    project, version, _ = bracket
+    first, _, _ = attached
+
+    again, _ = _build(project, version)
+
+    for pn in ("BRK-0001", "BRK-0002"):
+        role = Path("drawings") / f"{pn}.pdf"
+        assert (again.job.folder / role).read_bytes() == (first.job.folder / role).read_bytes()
+
+
+def test_the_painter_renders_a_sheet_with_no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every socket refuses, and the sheet is painted as it is with them: the render reads nothing from outside."""
+
+    def refused(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("the network is off for this test")
+
+    monkeypatch.setattr(socket, "socket", refused)
+    monkeypatch.setattr(socket, "create_connection", refused)
+    monkeypatch.setattr(socket, "getaddrinfo", refused)
+
+    assert paint_in_process(SHEET).startswith(b"%PDF-")
+
+
+def _wider(sheet: dict[str, Any]) -> None:
+    text = next(item for item in sheet["items"] if item["kind"] == "text" and not item["rotated"])
+    text["box"]["x1"] += 0.5
+
+
+def _glyph(sheet: dict[str, Any]) -> None:
+    """U+2316, the position symbol, isn't in DejaVu Sans Mono."""
+    box = {"x0": 10.0, "y0": 10.0, "x1": 10.0 + ADVANCE_EM * 3.5, "y1": 13.5}
+    note = {"kind": "text", "role": "note", "owner": "notes", "text": "\u2316", "size_mm": 3.5, "box": box}
+    sheet["items"].append({**note, "rotated": False})
+
+
+def _changed(change: Callable[[dict[str, Any]], None]) -> Callable[[KernelDrawSheetInput], KernelSheet]:
+    def answer(request: KernelDrawSheetInput) -> KernelSheet:
+        sheet = drawn(request)
+        if request.pn == "BRK-0001":
+            change(sheet)
+        return KernelSheet("kernel-build123d", sheet=sheet)
+
+    return answer
+
+
+def _too_small(request: KernelDrawSheetInput) -> KernelSheet:
+    """BRK-0001 as M4.11's provider answers it when its sheet sizes are A4 only."""
+    if request.pn != "BRK-0001":
+        return KernelSheet("kernel-build123d", sheet=drawn(request))
+    message = "none of the sheet sizes A4 holds the views and annotations at 2:1"
+    refused = error("drawing.sheet_too_small", "draw_sheet", message, subject="draw_sheet")
+    return KernelSheet("kernel-build123d", findings=(refused,), refused=True)
+
+
+def _warning() -> Callable[[Mapping[str, Any]], bytes]:
+    """The painter, in process for BRK-0001 with Typst's reply carrying a warning, as no list makes Typst 0.15 warn
+    (M4.12a); the patch lasts only while that sheet is painted, so the build's report is set as ever."""
+    real = typst.Compiler.compile_with_warnings
+
+    def warns(self: typst.Compiler, *args: Any, **kwargs: Any) -> Any:
+        output, _ = real(self, *args, **kwargs)
+        return output, [SimpleNamespace(message="a warning of the test")]
+
+    def paint(sheet: Mapping[str, Any]) -> bytes:
+        if sheet["pn"] != "BRK-0001":
+            return paint_sheet(sheet)
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(typst.Compiler, "compile_with_warnings", warns)
+            return paint_in_process(sheet)
+
+    return paint
+
+
+@pytest.mark.parametrize(
+    ("case", "code"),
+    [
+        ("text", "sheet.text_metrics"),
+        ("glyph", "sheet.glyph_missing"),
+        ("warning", "sheet.typst_warning"),
+        ("a4", "drawing.sheet_too_small"),
+    ],
+)
+def test_a_refused_sheet_fails_its_check_leaves_its_pdf_missing_and_the_build_is_recorded_as_failed(
+    tmp_path: Path, case: str, code: str
+) -> None:
+    project = _project(tmp_path)
+    version, commit = _version(project)
+    answers = {"text": _changed(_wider), "glyph": _changed(_glyph), "a4": _too_small}
+    paint = _warning() if case == "warning" else paint_sheet
+    kernel = Drawing(answer=answers.get(case))
+
+    done, _ = _build(project, version, kernel, paint)
+    outcome = _attach(project, done)
+
+    assert _sheets(done) == {"BRK-0001": ("fail", code), "BRK-0002": ("pass", None)}
+    assert not (done.job.folder / "drawings" / "BRK-0001.pdf").exists()
+    present = _check(done, "outputs_present")
+    assert (present["status"], present["report"]["missing"]) == ("fail", ["drawings/BRK-0001.pdf"])
+    repo = pygit2.Repository(str(project.root))
+    project_id = project.open().project_id
+    assert failed_refs(repo, project_id, commit) == [outcome.ref]
+    assert build_ref(project_id, commit) not in repo.references
+    log = BuildFailedLog.model_validate_json(_blob(_tree(project, outcome), FAILED_LOG))
+    assert {"output.missing", code} <= {each.code for each in log.findings}
+    assert [each.subject for each in log.findings if each.code == code] == ["BRK-0001"]
+
+
+def test_a_sheet_of_another_revision_is_never_painted_or_credited(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    version, _ = _version(project)
+
+    def stale(request: KernelDrawSheetInput) -> KernelSheet:
+        sheet = drawn(
+            request.model_copy(
+                update={"title_block": request.title_block.model_copy(update={"revision": "v9.9.9"})}
+            )
+        )
+        return KernelSheet("kernel-build123d", sheet=sheet)
+
+    done, _ = _build(project, version, Drawing(answer=stale))
+
+    assert _sheets(done) == {
+        "BRK-0001": ("fail", "kernel.reply_invalid"),
+        "BRK-0002": ("fail", "kernel.reply_invalid"),
+    }
+    assert not (done.job.folder / "drawings").exists()
+
+
+def test_a_sheet_replaced_after_the_build_painted_it_is_never_credited(tmp_path: Path) -> None:
+    """While BRK-0002's sheet is painted, BRK-0001's published PDF is rewritten: the measurement doesn't find the
+    bytes the build painted, so the sheet reads ``unknown`` and its role counts as missing."""
+    project = _project(tmp_path)
+    version, _ = _version(project)
+
+    def paint(sheet: Mapping[str, Any]) -> bytes:
+        if sheet["pn"] == "BRK-0002":
+            (published,) = project.folder.glob(".benchhand/tmp/job-*/drawings/BRK-0001.pdf")
+            published.write_bytes(b"%PDF- another writer's file\n")
+        return paint_sheet(sheet)
+
+    done, _ = _build(project, version, paint=paint)
+
+    assert _sheets(done) == {"BRK-0001": ("unknown", "build.output_changed"), "BRK-0002": ("pass", None)}
+    present = _check(done, "outputs_present")
+    assert (present["status"], present["report"]["missing"]) == ("fail", ["drawings/BRK-0001.pdf"])
+
+
+def test_a_size_on_a_fit_that_states_only_its_clearance_plans_no_sheet_and_needs_a_waiver(
+    tmp_path: Path,
+) -> None:
+    """``bracket-sheet-fit``: the pin's fit IF-001 names BRK-0001's hole and states only ``clearance_mm``, so BRK-0001
+    plans no sheet and its ``drawing.sheet`` is ``unknown``; BRK-0002's sheet is drawn and the build is whole."""
+    project = _project(tmp_path, FIT)
+    version, _ = _version(project)
+
+    done, kernel = _build(project, version)
+    outcome = _attach(project, done)
+
+    assert not done.failed, done.errors
+    assert outcome.outcome == ATTACHED
+    assert kernel.drawn_parts == ["BRK-0002"]
+    assert _sheets(done) == {"BRK-0001": ("unknown", "drawing.unsupported"), "BRK-0002": ("pass", None)}
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    (unsupported,) = [
+        each for each in checks if (each["check"], each["subject"]) == ("drawing.sheet", "BRK-0001")
+    ]
+    assert unsupported["report"] == {"interface": "IF-001", "dimension": "hole_diameter", "feature": "hole"}
+    assert "IF-001" in unsupported["message"]
+    assert "drawings/BRK-0001.pdf" not in done.planned
+    assert "drawings/BRK-0001.pdf" not in _tree(project, outcome)
+    assert "drawings/BRK-0002.pdf" in _tree(project, outcome)
+
+
+def test_a_project_with_no_drawing_defaults_plans_no_sheet_and_says_which_table_is_missing(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    config = project.folder / "benchhand.toml"
+    text = config.read_text()
+    config.write_text(text[: text.index("# The part-sheet defaults")])
+    version, _ = _version(project)
+
+    done, kernel = _build(project, version)
+
+    assert kernel.drawings == []
+    assert _sheets(done) == {
+        "BRK-0001": ("unknown", "drawing.unsupported"),
+        "BRK-0002": ("unknown", "drawing.unsupported"),
+    }
+    assert not any(role.startswith("drawings/") for role in done.planned)
+    assert _check(done, "outputs_present")["status"] == "pass"
+
+
+def test_a_fit_with_a_designation_plans_the_sheet(tmp_path: Path) -> None:
+    project = _project(tmp_path, FIT)
+    interfaces = project.folder / "interfaces.toml"
+    interfaces.write_text(
+        interfaces.read_text().replace("clearance_mm = 1.0", 'fit = { hole = "a", designation = "H11/h9" }')
+    )
+    version, _ = _version(project)
+
+    done, kernel = _build(project, version)
+
+    assert kernel.drawn_parts == ["BRK-0001", "BRK-0002"]
+    assert _sheets(done) == {"BRK-0001": ("pass", None), "BRK-0002": ("pass", None)}
+
+
+def test_the_lamp_has_no_drawing_table_and_plans_no_sheet(tmp_path: Path) -> None:
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    kernel = Drawing()
+    processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
+    without = build_version(
+        project.open(), kernel, BuildCall(version, new_ulid(), processes=processes), Accessor()
+    )
+    assert isinstance(without, BuildDone)
+
+    done, kernel = _build(project, version)
+
+    assert kernel.drawings == []
+    assert done.planned == without.planned
+    assert not any(role.startswith("drawings/") for role in done.planned)
+    assert _sheets(done) == {"project": ("unknown", "check.not_built")} == _sheets(without)
+
+
+def test_a_drawing_change_is_a_patch_and_the_next_build_draws_the_new_sheet_with_the_part_reused(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    version, _ = _version(project)
+    _build(project, version)
+    part = project.folder / "parts" / "BRK-0001" / "part.toml"
+    note = "Remove burrs; edges per ISO 13715."
+    part.write_text(part.read_text().replace(note, "Remove all burrs; edges per ISO 13715."))
+
+    patch = saved(project.save("a sheet note reworded"))
+    done, kernel = _build(project, patch.version)
+
+    assert patch.suggestion is not None and patch.suggestion.bump is not None
+    assert (patch.version, patch.suggestion.bump.value) == ("0.1.1", "patch")
+    assert {row["pn"]: row["state"] for row in done.payload()["parts"]}["BRK-0001"] == "reused"
+    asked = {request.pn: request for _, request in kernel.drawings}
+    notes = asked["BRK-0001"].drawing.model_dump(mode="json", by_alias=True, exclude_none=True)["notes"]
+    assert [each["text"] for each in notes] == ["Remove all burrs; edges per ISO 13715."]
+    assert asked["BRK-0001"].title_block.revision == "v0.1.1"
+    assert _sheets(done)["BRK-0001"] == ("pass", None)
+
+
+def test_a_refused_sheet_reply_carries_the_sheet_s_own_findings() -> None:
+    output = {
+        "operation": "draw_sheet",
+        "kernel": {"name": "build123d", "version": "0.14.0"},
+        "values": {"findings": [{"code": "drawing.layout_unplaced", "message": "no room for hole_diameter"}]},
+    }
+    outcome = HookOutcome("fail", "the sheet is refused", result={"output": output})
+
+    found = sheet_of("kernel-build123d", outcome)
+
+    assert (found.sheet, found.refused) == (None, True)
+    assert [(each.code, each.message) for each in found.findings] == [
+        ("drawing.layout_unplaced", "no room for hole_diameter")
+    ]
+
+
+def test_a_drawn_sheet_reply_gives_its_painted_list_as_the_reply_s_json() -> None:
+    """The protocol's example of a drawn ``KernelDrawSheetOutput``: its sheet is the reply's JSON, as written."""
+    (output,) = [each for each in _examples(_DRAW_SHEET_OUTPUT) if "sheet" in each["values"]]
+    outcome = HookOutcome("pass", None, result={"output": output})
+
+    found = sheet_of("kernel-build123d", outcome)
+
+    assert (found.sheet, found.findings, found.refused) == (output["values"]["sheet"], (), False)
+
+
+def test_a_drawn_sheet_whose_coverage_is_not_pass_gives_no_sheet() -> None:
+    (output,) = [each for each in _examples(_DRAW_SHEET_OUTPUT) if "sheet" in each["values"]]
+    outcome = HookOutcome("unknown", "the provider doesn't serve draw_sheet", result={"output": output})
+
+    found = sheet_of("kernel-cadquery", outcome)
+
+    assert found.sheet is None
+    assert found.findings
+
+
+_DRAW_SHEET_OUTPUT = (
+    "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelDrawSheetOutput"
+)
+
+
+def _examples(schema_id: str) -> list[dict[str, Any]]:
+    path = Path(benchhand_contracts.__file__).parent / "examples" / "provider" / "protocol.examples.json"
+    cases = json.loads(path.read_text())["cases"]
+    return [each for case in cases if case["schema_id"] == schema_id for each in case["valid"]]

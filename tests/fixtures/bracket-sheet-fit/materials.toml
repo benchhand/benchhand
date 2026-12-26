@@ -1,0 +1,7 @@
+[petg]
+name = "PETG"
+density_g_cm3 = 1.27
+
+[steel]
+name = "Steel"
+density_g_cm3 = 7.85
