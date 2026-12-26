@@ -111,3 +111,29 @@ def test_an_imported_step_with_a_manufactured_state_fails_with_kernel_manufactur
     ((row,),) = (built.parts,)
     assert (row["status"], row["error"]["code"]) == ("fail", "kernel.manufacture_refused"), row
     assert [each.name for each in folder.iterdir()] == []
+
+
+@pytest.mark.parametrize("digest", ["valid", "bad"])
+def test_an_import_whose_step_output_is_its_own_file_is_refused_and_the_file_keeps_its_bytes(
+    tmp_path: Path, digest: str
+) -> None:
+    """PR #1412 review r1, P0: with ``outputs.step`` set to the imported file, the AP242 writer wrote over it, and
+    with a digest that didn't hold, the failed part's cleanup removed it. Both requests fail with
+    ``kernel.destination_refused`` before anything is read or written, and the file keeps its bytes."""
+    project, out, scratch = tmp_path / "project", tmp_path / "out", tmp_path / "tmp"
+    for folder in (project, scratch):
+        folder.mkdir(parents=True)
+    request = _request(project, out)
+    imported = Path(request["model"])
+    kept = imported.read_bytes()
+    request["outputs"] = request["outputs"] | {"step": str(imported)}
+    if digest == "bad":
+        request["sources"]["files"] = {f"parts/{PN}/part.step": "0" * 64}
+
+    with provider(project, scratch) as host:
+        built = host.build(out, [request], 1)
+
+    ((row,),) = (built.parts,)
+    assert (row["status"], row["error"]["code"]) == ("fail", "kernel.destination_refused"), row
+    assert imported.read_bytes() == kept
+    assert list((out / "parts" / PN).iterdir()) == []

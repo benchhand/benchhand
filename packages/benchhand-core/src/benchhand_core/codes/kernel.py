@@ -79,7 +79,7 @@ CODES: Mapping[str, str] = {
     "kernel.part_stopped": "a part's worker was still running it when the run's deadline passed, so the worker was killed and the part got no result",
     "kernel.part_unreached": "no worker took a part before the run's deadline, so the part never ran",
     "kernel.placements_moved": "a staged build's assembly or a part record its placements come from changed since the build read it, or the build read none, so no occurrence is placed",
-    "kernel.provider_outdated": "a part has an integer parameter and its kernel provider doesn't list integer-parameters, so it would read the integer as a float: the part isn't sent, and upgrading the provider fixes it",
+    "kernel.provider_outdated": "a part has an integer parameter and its kernel provider doesn't list integer-parameters, so it would read the integer as a float, or is imported as STEP and its provider doesn't list step-import, so it would take the STEP file for a model: the part isn't sent, and upgrading the provider fixes it",
     "kernel.query_invalid": "an inspection names a part, occurrence or face the request doesn't hold, or a plane or placement that isn't one, or asks for a measurement the kernel couldn't finish",
     "kernel.reply_invalid": "a kernel hook's reply breaks its contract, answers another operation than the one asked, or fails with no finding that names why",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused, or a part's staged part.toml selects another model than the request its build pinned, or keys other load cases or another material than the record its solves are made from, so that part has no key: it is built again and stored under none",

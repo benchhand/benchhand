@@ -24,8 +24,10 @@ from pathlib import Path
 from typing import Any
 
 import pygit2
+import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.provider.protocol_schema import KernelPartRequest
+from benchhand_core.kernel import build_job
 from benchhand_core.kernel.attach import ATTACHED, Attached, AttachedBuild, attach, attached_build
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.process_stage import Processes
@@ -62,7 +64,7 @@ def _imported_part_toml(text: str) -> str:
     return "\n".join(kept) + "\n"
 
 
-def _lamp(tmp_path: Path, imported: Collection[str]) -> World:
+def imported_lamp(tmp_path: Path, imported: Collection[str]) -> World:
     """The lamp with each part of ``imported`` imported as STEP, committed in its repository."""
     source = tmp_path / "source"
     shutil.copytree(LAMP_FDM, source, ignore=shutil.ignore_patterns("__pycache__"))
@@ -124,7 +126,7 @@ def test_a_version_whose_parts_are_all_imported_as_step_builds_and_attaches_with
 ) -> None:
     """PR-justified: design-v8.7 §2 lets a part be a STEP file, and the M3 gate's record holds only such parts; it is
     the one test that a STEP-only version is built at all, and not refused with build.request_invalid."""
-    project = _lamp(tmp_path, LAMP_PARTS)
+    project = imported_lamp(tmp_path, LAMP_PARTS)
     version = saved(project.save("the imported lamp"))
 
     done, kernel = _build(project, version.version)
@@ -172,7 +174,7 @@ def test_a_version_that_mixes_imported_and_modelled_parts_builds_each_from_its_o
 ) -> None:
     """PR-justified: design-v8.7 §2, a project may mix modelled and imported parts; it is the one test that each kind
     is sent as itself in one build, and a model part sent as STEP would build nothing."""
-    project = _lamp(tmp_path, MIXED)
+    project = imported_lamp(tmp_path, MIXED)
     version = saved(project.save("the mixed lamp"))
 
     done, kernel = _build(project, version.version)
@@ -195,7 +197,7 @@ def test_an_imported_part_is_reused_while_its_step_file_holds_and_built_again_on
 ) -> None:
     """PR-justified: design-v8.7 §9 Part cache, the key covers the part's `step` and its bytes; it is the one test
     that an edited STEP file misses, and a hit on stale bytes is false credit."""
-    project = _lamp(tmp_path, MIXED)
+    project = imported_lamp(tmp_path, MIXED)
     first = saved(project.save("the mixed lamp", version="0.1.0")).version
     _build(project, first)
     again, _ = _build(project, first)
@@ -220,7 +222,7 @@ def test_an_imported_part_its_kernel_couldn_t_read_passes_no_check_on_a_measurem
 ) -> None:
     """PR-justified: constitution V, a check never passes without its evidence; it is the one test that an imported
     part's checks wait on its kernel's read-back, as a modelled part's do."""
-    project = _lamp(tmp_path, LAMP_PARTS)
+    project = imported_lamp(tmp_path, LAMP_PARTS)
     version = saved(project.save("the imported lamp")).version
 
     done, _ = _build(project, version, Launching(failing=("LMP-0004",)))
@@ -237,7 +239,7 @@ def test_a_version_with_neither_a_model_nor_a_step_file_is_still_refused_before_
     tmp_path: Path,
 ) -> None:
     """The refusal of a version with nothing to build names both kinds of geometry it looked for."""
-    project = _lamp(tmp_path, LAMP_PARTS)
+    project = imported_lamp(tmp_path, LAMP_PARTS)
     for pn in LAMP_PARTS:
         toml = project.folder / "parts" / pn / "part.toml"
         toml.write_text(toml.read_text(encoding="utf-8").replace(f'step = "{STEP}"\n', ""), encoding="utf-8")
@@ -250,3 +252,51 @@ def test_a_version_with_neither_a_model_nor_a_step_file_is_still_refused_before_
     assert isinstance(done, Finding), done
     assert (done.code, kernel.asked) == ("build.request_invalid", [])
     assert done.message == f"the version {version} holds no part with a model or a STEP file to build"
+
+
+ALTERNATE = "alternate.step"
+"""A second saved STEP file beside an imported part's declared one, holding another solid."""
+
+
+def _linked_while_planned(monkeypatch: pytest.MonkeyPatch, pn: str) -> None:
+    """Make ``pn``'s declared STEP in the job's staged source a link to its sibling :data:`ALTERNATE` while the build
+    plans its stages, and put its own bytes back before any stage is sent, as an editor that swaps a file and swaps
+    it back would."""
+    planned = build_job.part_stages
+
+    def linked(source: Path, *args: Any, **kwargs: Any) -> Any:
+        declared = source / "parts" / pn / STEP
+        kept = declared.read_bytes()
+        declared.unlink()
+        declared.symlink_to(ALTERNATE)
+        try:
+            return planned(source, *args, **kwargs)
+        finally:
+            declared.unlink()
+            declared.write_bytes(kept)
+
+    monkeypatch.setattr(build_job, "part_stages", linked)
+
+
+def test_an_imported_part_whose_step_is_a_link_while_it_is_planned_never_publishes_the_file_it_links_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1412 review r1, P0: the declared manifest path is the part's identity. Planning once resolved the link and
+    sent its sibling, which the saved version also lists, so the kernel verified and built the other solid and the
+    build published it. The link refuses the part with build.path_refused, and nothing of the sibling is sent,
+    published or credited."""
+    pn = "LMP-0004"
+    project = imported_lamp(tmp_path, MIXED)
+    (project.folder / "parts" / pn / ALTERNATE).write_bytes(_step_bytes(pn, "alternate"))
+    version = saved(project.save("a shell with a spare STEP")).version
+    _linked_while_planned(monkeypatch, pn)
+
+    done, kernel = _build(project, version)
+
+    assert all(Path(each.model).name != ALTERNATE for each in _sent(kernel).values())
+    assert pn not in _sent(kernel)
+    rows = {row["pn"]: row for row in done.payload()["parts"]}
+    assert (rows[pn]["state"], rows[pn]["error"]["code"]) == ("failed", "build.path_refused"), rows[pn]
+    assert done.failed
+    assert not (done.job.folder / "step" / f"{pn}.step").exists()
+    assert not (done.job.folder / "receipt.json").exists()

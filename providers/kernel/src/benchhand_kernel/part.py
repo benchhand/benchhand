@@ -59,6 +59,7 @@ from benchhand_sdk import report, warnings
 
 from benchhand_kernel import (
     adapters,
+    destinations,
     features,
     fonts,
     glb,
@@ -75,8 +76,7 @@ CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
 MAX_WARNINGS = 64
 MAX_TEXT = 4000
-STEP_FORMAT = "step"
-"""The request's ``model_format`` of an imported part, whose ``model`` is its STEP file."""
+STEP_FORMAT = sources.STEP_FORMAT
 
 
 def _relative(model: Path, project_root: str) -> str:
@@ -337,31 +337,26 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
     return record
 
 
-def _remove(request: dict[str, Any]) -> None:
-    for each in (
-        request["step"],
-        request["glb"],
-        request["record"],
-        request.get("manufacture_step"),
-        request.get("features"),
-    ):
-        if each:
-            Path(each).unlink(missing_ok=True)
-
-
 def build_part(request: dict[str, Any]) -> dict[str, Any]:
     """Build one part. ``request`` holds ``pn``, ``name`` (the STEP product name), ``model`` (its ``model.py``),
     ``kernel`` and ``kernel_version``, ``step``, ``glb`` and ``record`` (the output paths), ``features`` (a path or
-    None), ``expected_solids`` and ``project_root``. The part's project imports leave the worker with it
+    None), ``out_dir``, below which every output lies, ``expected_solids`` and ``project_root``. Its outputs are
+    checked before anything is read or written (:func:`benchhand_kernel.destinations.refuse`), so a failed part
+    removes only files it made. The part's project imports leave the worker with it
     (:func:`benchhand_kernel.sources.isolated`)."""
     warnings.clear()
     report.reset()
     logs: list[dict[str, str]] = []
     try:
+        destinations.refuse(request)
+    except inputs.InputError as refused:
+        error = failure(refused, Path(request["model"]), request["project_root"])
+        return {"ok": False, "error": error, "warnings": [], "logs": logs}
+    try:
         with sources.isolated(request, Path.cwd()):
             record = _build(request, logs)
     except Exception as error:  # noqa: BLE001 - a failing part fails alone, whatever its model raised
-        _remove(request)
+        destinations.remove(request)
         return {
             "ok": False,
             "error": failure(

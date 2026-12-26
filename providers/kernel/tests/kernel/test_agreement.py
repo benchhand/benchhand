@@ -194,6 +194,7 @@ def _request(tmp_path: Path, source: str) -> dict[str, Any]:
         "step": str(out / "part.step"),
         "glb": str(out / "part.glb"),
         "record": str(out / "build.json"),
+        "out_dir": str(out),
         "expected_solids": 1,
         "project_root": str(tmp_path / "project"),
     }

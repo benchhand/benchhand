@@ -150,6 +150,7 @@ def test_the_worker_refuses_inputs_whose_names_fold_to_one_before_it_copies_eith
         "model": str(tmp_path / "model.py"),
         "kernel": "cadquery",
         "project_root": str(tmp_path),
+        "out_dir": str(tmp_path),
         **{role: str(tmp_path / f"out.{role}") for role in ("step", "glb", "record")},
         "inputs": {first: ref, second: ref},
     }
