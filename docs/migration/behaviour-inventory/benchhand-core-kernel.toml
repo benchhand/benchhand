@@ -54,3 +54,15 @@ path = "packages/benchhand-core/tests/kernel/test_attach.py"
 disposition = "port"
 bead = "M4.3"
 reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: a build of every part attached as builds/<V> or recorded under build-failed/<V>/<ulid>, its large outputs under <C>/large/, and each crash point of the attach (M4.3, bhn-hdcaj.3)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_drift.py"
+disposition = "port"
+bead = "M4.4"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: drift_accepted against the last kept build, unknown for a missing, blank or unbound environment lock, a lost STEP and invalid geometry (M4.4, bhn-hdcaj.4)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_model_diff.py"
+disposition = "port"
+bead = "M4.4"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: model.diff from builds/<V>, with part coverage held to the pinned manifest, staged selectors refused and only exact unchanged pairs credited (M4.4, bhn-hdcaj.4)"
