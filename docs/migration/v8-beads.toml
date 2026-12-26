@@ -365,6 +365,11 @@ id = "M5.7h"
 title = "Deletion slice (h): dead contracts"
 
 [[bead]]
+id = "M5.10"
+title = "benchhand serve: a standalone loopback preview host for a project kept builds (spec 009 FR-003)"
+ledger = "bhn-dvcjf.10"
+
+[[bead]]
 id = "M6.1"
 title = "Fetch rules; push of version tags and their build refs (§12)"
 
