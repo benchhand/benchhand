@@ -54,3 +54,9 @@ path = "packages/benchhand-core/tests/kernel/test_attach.py"
 disposition = "port"
 bead = "M4.3"
 reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: a build of every part attached as builds/<V> or recorded under build-failed/<V>/<ulid>, its large outputs under <C>/large/, and each crash point of the attach (M4.3, bhn-hdcaj.3)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_build_images.py"
+disposition = "port"
+bead = "M6.8"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: an FEA field picture of each load case planned only once verified, cached with its solve, shown in the report and the receipt, and never published or credited when it is not a decodable PNG (M6.8b, bhn-bn3w.9.23)"
