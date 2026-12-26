@@ -8,8 +8,9 @@ table and the addon fetch's fixed byte cap, resolved through the production load
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+import pytest
 from benchhand_core.config import (
     SETTINGS_LIMIT_OUT_OF_RANGE,
     SETTINGS_UNKNOWN_KEY,
@@ -19,11 +20,13 @@ from benchhand_core.config import (
     LimitValue,
     LoadedConfig,
     ResolvedLimits,
+    in_force,
     limit_refusals,
     load_config,
     resolve_limits,
 )
 from benchhand_core.config import limits as limits_module
+from benchhand_core.freecad import install
 from benchhand_core.freecad import limits as freecad_limits
 
 WAITS = ("freecad.version_read_timeout_s", "freecad.probe_timeout_s", "freecad.addon_fetch_timeout_s")
@@ -106,3 +109,21 @@ def test_addon_fetch_max_bytes_is_not_a_key_of_the_freecad_table(tmp_path: Path)
         (SETTINGS_UNKNOWN_KEY, "/freecad/addon_fetch_max_bytes")
     ]
     assert "freecad.addon_fetch_max_bytes" in loaded.findings[0].message
+
+
+def test_the_install_check_reads_the_version_at_the_version_read_timeout_in_force(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The install's check is a --version read, so FR-040 gives it the version read's wait, never the probe's.
+    seen: list[float] = []
+
+    def run(plan: Any, _deadline: float, _notes: list[Any]) -> Any:
+        seen.append(plan.probe.timeout_s)
+        return None  # nothing installs: the plan is what is asked
+
+    monkeypatch.setattr(install, "_run", run)
+    cli = {"freecad.version_read_timeout_s": 7, "freecad.probe_timeout_s": 100}
+    with in_force.in_force(resolve_limits([], cli)):
+        install._install(cast(Any, None), "1.1.4", cast(Any, None), True, (None, None))
+
+    assert seen == [7]

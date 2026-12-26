@@ -72,14 +72,15 @@ class Lifecycle:
 
     def __init__(
         self,
-        grace_s: float,
+        grace_s: float | Callable[[], float],
         cleanup: Sequence[tuple[str, Callable[[], None]]],
         *,
         stop_intake: Callable[[], None] | None = None,
         exit: Callable[[int], None] | None = None,  # noqa: A002 - the name the process exit goes by
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._grace_s = grace_s
+        self._grace_s = grace_s if callable(grace_s) else lambda: grace_s
+        """The grace, read at the first end signal: a server's is its bound project's, once one bound."""
         self._clock = clock
         self._cleanup = tuple(cleanup)
         self._stop_intake = stop_intake
@@ -154,12 +155,13 @@ class Lifecycle:
     def _run(self) -> None:
         self._events.get()  # the first end signal, of either kind, is T
         began = self._clock()
-        self.exit_deadline = began + self._grace_s + STOP_ALLOWANCE_S
+        grace_s = self._grace_s()
+        self.exit_deadline = began + grace_s + STOP_ALLOWANCE_S
         with self._lock:
             self._stopped = True
         if self._stop_intake is not None:
             self._guarded("intake", self._stop_intake)
-        self._until(began + self._grace_s, self._idle)
+        self._until(began + grace_s, self._idle)
         self._report_abandoned()
         steps = [
             threading.Thread(target=self._guarded, args=step, name=f"{THREAD_NAME}-{step[0]}", daemon=True)

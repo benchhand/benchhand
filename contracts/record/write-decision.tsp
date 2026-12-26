@@ -21,7 +21,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.4.0",
       note: """
-        `record/write-decision.schema.json` 0.4.0 lowers the bound of `body` from 1,048,576 to 1,000,000 characters (bead `bhn-04j49`; the limits re-measure of bead `bhn-3muc.1`, section 1.5). At the defaults the chain refuses a call over 1,048,576 bytes (`chain.max_arguments_bytes`, `chain.validation.arguments_too_large`), and the call's other arguments and its keys take some of them, so a body near the old bound passed the schema and was refused before the tool ran. A body of 1,000,000 ASCII characters, with the longest title and the other arguments, fits with room for JSON escapes. Migration note: a caller that sent a body of more than 1,000,000 characters was refused by the chain at the defaults and now fails the schema.
+        `record/write-decision.schema.json` 0.4.0 lowers the bound of `body` from 1,048,576 to 150,000 characters (bead `bhn-04j49`; the limits re-measure of bead `bhn-3muc.1`, section 1.5). At the defaults the chain refuses a call over 1,048,576 bytes (`chain.max_arguments_bytes`, `chain.validation.arguments_too_large`), and a body near the old bound passed the schema and was refused before the tool ran. The bound is the one that holds for every schema-valid call: sent as UTF-8 JSON that escapes only what JSON requires, a character takes at most 6 bytes (a control character's `\\u` escape), so the longest body, title, slug and lists, with the call's other arguments and keys, fit the default argument bound. A caller that escapes non-ASCII characters as `\\u` pairs can still pass the schema and be refused by the chain, which names its bound. Migration note: a caller that sent a body of more than 150,000 characters now fails the schema; it keeps a longer text in a file of the record that the decision names.
         """,
     },
     #{
@@ -102,8 +102,8 @@ model RecordWriteDecisionArguments {
   @maxLength(500)
   title?: Project.Decision.ProjectNonblankText;
 
-  /** The decision's Markdown body, which replaces the one it has */
-  @maxLength(1000000)
+  /** The decision's Markdown body, which replaces the one it has: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes) when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character */
+  @maxLength(150000)
   body?: string;
 
   /** proposed; accepted and rejected need record.approve_decision */

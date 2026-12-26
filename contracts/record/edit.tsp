@@ -20,7 +20,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `record/edit.schema.json` 0.2.0 lowers the bound of `text` from 4,194,304 to 1,000,000 characters (bead `bhn-04j49`; the limits re-measure of bead `bhn-3muc.1`, section 1.5). At the defaults the chain refuses a call over 1,048,576 bytes (`chain.max_arguments_bytes`, `chain.validation.arguments_too_large`) and the server refuses a request over 2,097,152 bytes (`server.max_request_bytes`), so a text between about 1 MiB and 4 MiB passed the schema and was refused before the tool ran. A text of 1,000,000 ASCII characters, with the longest `path` and its keys, fits the default bound with room for JSON escapes; one with many multi-byte or escaped characters can still pass the schema and be refused by the chain, which names its bound. The tool's own rule, at most 4 MiB as UTF-8, stands. Migration note: a caller that sent a text of more than 1,000,000 characters was refused by the chain at the defaults and now fails the schema; one that raised both limits to write it edits the file with its own editor.
+        `record/edit.schema.json` 0.2.0 lowers the bound of `text` from 4,194,304 to 150,000 characters (bead `bhn-04j49`; the limits re-measure of bead `bhn-3muc.1`, section 1.5). At the defaults the chain refuses a call over 1,048,576 bytes (`chain.max_arguments_bytes`, `chain.validation.arguments_too_large`) and the server refuses a request over 2,097,152 bytes (`server.max_request_bytes`), so a text between about 1 MiB and 4 MiB passed the schema and was refused before the tool ran. The bound is the one that holds for every schema-valid call: sent as UTF-8 JSON that escapes only what JSON requires, a character takes at most 6 bytes (a control character's `\\u` escape), so the longest `text` and the longest `path`, with the call's keys, fit the default argument bound. A caller that escapes non-ASCII characters as `\\u` pairs can still pass the schema and be refused by the chain, which names its bound. The tool's own rule, at most 4 MiB as UTF-8, stands. Migration note: a caller that sent a text of more than 150,000 characters now fails the schema; it edits a larger file with its own editor, or splits the edit.
         """,
     },
     #{
@@ -72,8 +72,8 @@ model RecordEditInput {
   /** The sha256 of the bytes the edit starts from, as record.read returned it */
   start: Records.Common.sha256;
 
-  /** The file's new text, in full: at most 1,000,000 characters, so that a call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes), which bounds the whole call in bytes; the tool's own rule, at most 4 MiB as UTF-8, a project file's bound, stands */
-  @maxLength(1000000)
+  /** The file's new text, in full: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes), which bounds the whole call in bytes, when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character; the tool's own rule, at most 4 MiB as UTF-8, a project file's bound, stands */
+  @maxLength(150000)
   text: string;
 }
 

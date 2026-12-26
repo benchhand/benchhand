@@ -26,6 +26,11 @@ An open that succeeds hands the versions it queued (``Opened.queued``, design-v8
 ``QueuedBuilds`` once the open returned, so after the project lock is released: the server starts a ``model.build``
 job of each. A run of one command dispatches nothing.
 
+A session that binds after start reads the folder's settings as its binding's snapshot (``settle``, spec 014,
+FR-040, FR-056) twice under the hold: before the open's first write, so a folder whose settings can't be applied is
+refused with their findings, nothing written and the session unbound; and once the open wrote, just before it binds,
+so the snapshot holds the bytes the open left. A warning, such as ``settings.retired_key``, binds.
+
 An open that wrote ``benchhand.toml``, an ``init``'s ``[project] id`` or a new repository's ``[git] branch``, tells the
 run so (``settings_written``, with the folder and the digests of the bytes the write started from and installed), so
 a server's provider host that read the file before takes exactly that edit and keeps its providers usable without a
@@ -38,6 +43,7 @@ never enforced: a write tool isn't refused for it."""
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -58,6 +64,7 @@ from benchhand_core.middleware import (
     ProjectSession,
     QueuedBuilds,
     ToolBody,
+    failures,
 )
 from benchhand_core.project.open import Opened, Refused, SettingsWrite, SettingsWritten, open_project
 
@@ -145,11 +152,14 @@ def project_open_body(
     builds: QueuedBuilds | None = None,
     client: ClientState | None = None,
     settings_written: SettingsWritten | None = None,
+    settle: Settle | None = None,
 ) -> ToolBody:
     """The body of ``project.open`` over the session's project binding ``session``, handing the versions an open
     queued to ``builds``, reporting the calling client's sandbox state from ``client`` and the folder and the write of
-    an open that wrote ``benchhand.toml`` to ``settings_written``."""
+    an open that wrote ``benchhand.toml`` to ``settings_written``, and reading a new binding's settings with
+    ``settle``: none for a session that binds nothing after start."""
     runner = builds if builds is not None else NoQueuedBuilds()
+    settled = settle if settle is not None else _settled
     caller = client if client is not None else NoClientState()
     written = settings_written if settings_written is not None else _unwatched
 
@@ -164,7 +174,7 @@ def project_open_body(
             if bound is None and arguments.folder is not None:  # a session that takes no folder refused it
                 call.refused_folder = Path(os.path.realpath(arguments.folder))
             return folder
-        held = _held_open(call, arguments, session, bound, folder)
+        held = _held_open(call, arguments, (session, settled), bound, folder)
         if isinstance(held, Envelope):
             return held
         opened, binding = held
@@ -189,41 +199,73 @@ def _unwatched(_folder: Path, _write: SettingsWrite) -> None:
     """A run with nothing that read ``benchhand.toml`` before an open wrote it."""
 
 
+Settle = Callable[[Path], Sequence[Finding]]
+"""Read a folder's settings as the snapshot its binding publishes: the findings that refuse its binding, or none."""
+
+
+def _settled(_folder: Path) -> Sequence[Finding]:
+    """A session whose binding publishes no settings of its own: nothing refuses it."""
+    return ()
+
+
 def _held_open(
     call: CallState,
     arguments: ProjectOpenInput,
-    session: ProjectSession,
+    over: tuple[ProjectSession, Settle],
     bound: ProjectBinding | None,
     folder: Path,
 ) -> Envelope | tuple[Opened, ProjectBinding]:
     """Open ``folder`` while the session holds its first binding for it (``ProjectSession.reserved``): what it
     opened and the binding, or the envelope of a refusal, which sets ``call.refused_folder`` when the folder was
-    refused, at the reservation or by the open."""
+    refused, at the reservation, by its settings or by the open."""
+    session = over[0]
     try:
         with session.reserved(folder):
-            opened = _opened(arguments, session, bound, folder)
+            opened = _opened(arguments, over, bound, folder)
     except BindRefused:
         call.refused_folder = folder
         return _session_bound(_BOUND_MESSAGE)
     if isinstance(opened, Refused):
         call.refused_folder = folder
         return _refused(opened)
+    if isinstance(opened, _SettingsRefused):
+        call.refused_folder = folder
+        return failures.limits_refused(opened.findings)
     opened, binding = opened
     if isinstance(binding, Envelope):
         return binding
     return opened, binding
 
 
+class _SettingsRefused:
+    """The settings of a folder the session would newly bind can't be applied: ``findings`` say why."""
+
+    def __init__(self, findings: Sequence[Finding]) -> None:
+        self.findings = tuple(findings)
+
+
 def _opened(
-    arguments: ProjectOpenInput, session: ProjectSession, bound: ProjectBinding | None, folder: Path
-) -> Refused | tuple[Opened, ProjectBinding | Envelope]:
+    arguments: ProjectOpenInput,
+    over: tuple[ProjectSession, Settle],
+    bound: ProjectBinding | None,
+    folder: Path,
+) -> Refused | _SettingsRefused | tuple[Opened, ProjectBinding | Envelope]:
     """Open ``folder`` and bind the session to it, while the session holds its first binding for ``folder``: the
-    refusal of the open, or what it opened and the binding, or the envelope of a session that takes no binding."""
+    refusal of the open or of the folder's settings, or what it opened and the binding, or the envelope of a session
+    that takes no binding. A new binding's settings are read before the open writes anything and again just before
+    it binds (``settle``)."""
+    session, settle = over
+    if bound is None and (refusals := settle(folder)):
+        return _SettingsRefused(refusals)
     opened = open_project(
         folder, init=bool(arguments.init), adopt_repository=bool(arguments.adopt_repository)
     )
     if isinstance(opened, Refused):
         return opened
+    if bound is None and (refusals := settle(folder)):
+        return _SettingsRefused(
+            refusals
+        )  # changed under the open: still unbound, and the next open reads it again
     return opened, _bind(session, bound, folder, BoundProject(opened.project_id, opened.worktree_id))
 
 

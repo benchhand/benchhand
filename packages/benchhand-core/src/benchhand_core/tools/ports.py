@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from benchhand_core.jobs.service import JobService
     from benchhand_core.middleware.step import CallContext
@@ -185,6 +185,7 @@ class ServerSession:
 
     def __init__(self, start: ProjectBinding | None = None) -> None:
         self._binding = start
+        self._settle: Callable[[Path], Sequence[object]] | None = None
         self._lock = threading.Lock()
         self._held: dict[Path, int] = {}
         """The folders open calls hold the first binding for, each with the number of calls holding it."""
@@ -195,6 +196,18 @@ class ServerSession:
     def binding(self) -> ProjectBinding | None:
         with self._lock:
             return self._binding
+
+    def settle_with(self, settle: Callable[[Path], Sequence[object]]) -> None:
+        """Have each binding after start read its folder's settings first with ``settle``, which holds them as the
+        snapshot the binding publishes and gives the findings that refuse the folder (spec 014, FR-040, FR-056). Set
+        once, by the edge that holds the snapshots, before the server serves. The ports know no finding's shape
+        (task review T7): a refusal is any finding at all."""
+        self._settle = settle
+
+    def settle(self, folder: Path) -> tuple[object, ...]:
+        """Read ``folder``'s settings as the snapshot of its binding: the findings that keep it from binding, the
+        session left unbound, or none. With no ``settle_with``, none."""
+        return () if self._settle is None else tuple(self._settle(Path(os.path.realpath(folder))))
 
     def bind(
         self, folder: Path, project: BoundProject | None = None, *, source: str = "project_open"
@@ -277,6 +290,8 @@ class ServerSession:
             if not self._current(offer):
                 return
             project = offer.recorded(offer.root)
+            if self.settle(offer.root):
+                return  # a root whose settings can't be applied doesn't bind (FR-040); its first call stays unbound
             with self._lock:
                 if self._binding is not None or offer.answer != self._answer:
                     return

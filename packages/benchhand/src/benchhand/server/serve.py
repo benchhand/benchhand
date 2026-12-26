@@ -50,13 +50,14 @@ import threading
 from collections.abc import Callable
 from dataclasses import replace
 from importlib.metadata import version
+from pathlib import Path
 from typing import Any, BinaryIO
 
 import anyio
 import anyio.to_thread
 from benchhand_contracts import Envelope
 from benchhand_core.guide.bootstrap import SERVER_INSTRUCTIONS
-from benchhand_core.middleware import InputOutsideRoots, ServerSession, Surface, ToolReport
+from benchhand_core.middleware import InputOutsideRoots, LimitsRefused, ServerSession, Surface, ToolReport
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.startup_warm import warm_runnable
 from mcp.server.context import ServerRequestContext
@@ -219,11 +220,41 @@ def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # 
     if runtime is not None:
         cleanup.insert(0, ("job service", runtime.jobs.close))
     return Lifecycle(
-        edge.limits.values[SHUTDOWN_GRACE].value,
+        bound_value(edge, SHUTDOWN_GRACE),
         cleanup,
         stop_intake=None if runtime is None else runtime.jobs.stop_intake,
         exit=exit,
     )
+
+
+def _bound_root(edge: Edge) -> Path | None:
+    binding = edge.session.binding()
+    return None if binding is None else binding.root
+
+
+def bound_value(edge: Edge, name: str) -> Callable[[], int]:
+    """The value of the limit ``name`` for the project bound when it is read, from its binding's snapshot; the
+    start's while none is bound or its settings can't be known (spec 014, FR-040, FR-056)."""
+
+    def value() -> int:
+        if edge.bound_limits is None:
+            return edge.limits.values[name].value
+        try:
+            return edge.bound_limits.bound(_bound_root(edge)).limits.values[name].value
+        except LimitsRefused:
+            return edge.limits.values[name].value
+
+    return value
+
+
+def _request_bound(edge: Edge) -> Callable[[], int]:
+    """The request bound the transport reads the next request under: the bound project's, never above the start's
+    (``ProjectLimits.request_bound``; FR-038, FR-040)."""
+    start = edge.limits.values[REQUEST_BOUND].value
+    limits = edge.bound_limits
+    if limits is None:
+        return lambda: start
+    return lambda: limits.request_bound(_bound_root(edge))
 
 
 def _warm(edge: Edge) -> None:
@@ -273,8 +304,8 @@ def serve(
     ``stdout`` when given. With ``signals``, SIGTERM, SIGINT and SIGHUP are end signals too (main thread only). With
     ``exit``, ``os._exit`` for ``benchhand mcp``, shutdown ends the process through it and this never returns.
     Diagnostics go to stderr, never stdout (FR-005)."""
-    bound = edge.limits.values[REQUEST_BOUND].value
-    timeout = edge.limits.values[DISCOVERY_TIMEOUT].value
+    bound = _request_bound(edge)
+    timeout = edge.limits.values[DISCOVERY_TIMEOUT].value  # discovery runs before any project binds
     lifecycle = _lifecycle(edge, exit)
     lifecycle.start()
     if signals:

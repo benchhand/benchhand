@@ -17,7 +17,7 @@ Type: object
 | `decision_id` | [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | no | The decision to update. Absent writes a new one |
 | `sha256` | [`FileSha256`](../store/one-path-plan.md#filesha256) | no | The sha256 of the decision file's bytes that the update starts from, in lowercase hex |
 | `title` | [`ProjectNonblankText`](../project/decision.md#projectnonblanktext) | no | One line, the title the slug comes from `maxLength: 500`, `not: {"pattern": "[\\n\\r]"}` |
-| `body` | string | no | The decision's Markdown body, which replaces the one it has `maxLength: 1000000` |
+| `body` | string | no | The decision's Markdown body, which replaces the one it has: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes) when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character `maxLength: 150000` |
 | `status` | [`ProjectDecisionStatus`](../project/decision.md#projectdecisionstatus) | no | proposed; accepted and rejected need record.approve_decision |
 | `supersedes` | array of [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | no | The decisions it supersedes `maxItems: 100`, `uniqueItems: true` |
 | `affects` | array of [`ProjectDecisionAffects`](../project/decision.md#projectdecisionaffects) | no | What it affects: part numbers, requirement ids, or flow `maxItems: 100`, `uniqueItems: true` |

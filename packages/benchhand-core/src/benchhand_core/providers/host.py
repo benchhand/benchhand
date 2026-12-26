@@ -81,6 +81,7 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
 from benchhand_core.config.limits import LimitValue, ResolvedLimits, resolve_limits
 from benchhand_core.config.load import LoadedConfig
+from benchhand_core.config.provider_limits import stderr_sizes
 from benchhand_core.providers.calls import platform_refusal, start_provider
 from benchhand_core.providers.connection import Connection
 from benchhand_core.providers.deadlines import DeadlinePolicy, Deadlines
@@ -482,6 +483,7 @@ class ProviderHost:
                 inputs,
                 self._addon_fetch_timeout_s,
                 uv_missing=self._uv_missing,
+                stderr_sizes=stderr_sizes(self._limits),
             )
             start = _starter(provider, self._project_root, preparation)
             if managed is None:
@@ -703,6 +705,9 @@ class _Preparation:
     addon_fetch_timeout_s: float
     uv_missing: bool = False
     """The host has no builder because it has no uv on ``PATH``."""
+    stderr_sizes: tuple[int, int] | None = None
+    """The host's resolved ``providers.stderr_ring_bytes`` and ``providers.stderr_tail_bytes``, which the process it
+    spawns keeps its stderr in; the registry's defaults when None."""
 
 
 @dataclass(frozen=True)
@@ -747,6 +752,7 @@ def _starter(provider: DiscoveredProvider, project_root: Path, preparation: _Pre
             host_variables=prepared.variables,
             selection=prepared.selection,
             environment=prepared.environment,
+            stderr_sizes=preparation.stderr_sizes,
         )
 
     return start

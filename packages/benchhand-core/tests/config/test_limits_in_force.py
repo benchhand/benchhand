@@ -10,16 +10,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.config import in_force
 from benchhand_core.config.limits import REGISTRY, resolve_limits
 from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.envelope.store import HandleRefused, ResultStore
+from benchhand_core.envelope.store import MARKER_BYTES, HandleRefused, ResultStore
 from benchhand_core.middleware.step import CallContext, Surface
 from benchhand_core.providers.deadlines import DeadlinePolicy
 
 NOT_SAVED = "envelope.handle_not_saved"
+EXPIRED = "envelope.handle_expired"
 
 
 def _context() -> CallContext:
@@ -103,3 +105,16 @@ def test_the_stderr_ring_is_never_smaller_than_the_largest_tail() -> None:
     ring, tail = entries["providers.stderr_ring_bytes"], entries["providers.stderr_tail_bytes"]
 
     assert ring.minimum == ring.default == tail.ceiling
+
+
+@pytest.mark.parametrize("limit", [1, MARKER_BYTES - 1, MARKER_BYTES, 4 * MARKER_BYTES])
+def test_a_save_never_leaves_a_session_more_bytes_than_the_session_limit_in_force(limit: int) -> None:
+    # Under one marker's size not even a marker fits: the handle is expired, never a marker kept over the limit.
+    store, context = ResultStore(), _context()
+
+    with in_force.in_force(resolve_limits([], {"envelope.store_max_session_bytes": limit})):
+        handles = [store.save(context, _whole(index)) for index in range(3)]
+
+    assert store.session_bytes(context) <= limit
+    expected = EXPIRED if limit < MARKER_BYTES else NOT_SAVED
+    assert _code(store, context, handles[-1]) == expected

@@ -312,7 +312,7 @@ def _install(
         version,
         download,
         fetch_https if transport is None else transport,
-        probe or ProbeLimits(timeout_s=in_force.value(LIMITS[1]), max_output_bytes=VERSION_READ_MAX_BYTES),
+        probe or ProbeLimits(timeout_s=in_force.value(LIMITS[0]), max_output_bytes=VERSION_READ_MAX_BYTES),
     )
     deadline = time.monotonic() + env_limits.DOWNLOAD_TIMEOUT_S
     notes: list[Finding] = []

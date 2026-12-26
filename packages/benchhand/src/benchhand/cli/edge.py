@@ -25,7 +25,6 @@ import json
 import os
 import re
 import shutil
-import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -51,7 +50,7 @@ from benchhand_core.cel.rules_compile import (
     provider_unreported,
     provider_unstampable,
 )
-from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
+from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED, in_force
 from benchhand_core.config.limits import (
     CLI_DISPLAY,
     REGISTRY,
@@ -77,7 +76,6 @@ from benchhand_core.middleware import (
     InputModelMissing,
     InputOutsideRoots,
     JobServicePort,
-    LimitsRefused,
     NamedRoot,
     NoClientState,
     NoJobService,
@@ -116,6 +114,7 @@ from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
+from benchhand.cli.binding import ProjectLimits
 from benchhand.cli.output import NO_PROVIDER, print_envelope
 from benchhand.cli.read_commands import RETIRED_ON_V8, V8_READ_ONLY_COMMANDS
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
@@ -226,62 +225,6 @@ JsonOption = Annotated[
 parsed value of the command that runs before it builds the edge, as an edge failure before dispatch prints an
 envelope only for a command that has this option and was given it (FR-064); the command passes its value to
 ``print_envelope``. A word spelled ``--json`` that is an option's value or an argument after ``--`` is not it."""
-
-
-class ProjectLimits:
-    """The limits in force for a call by its project (``ChainSlots.limits_for``; spec 009, FR-072; bead bhn-04j49).
-
-    A run that starts on a project, and any command, resolves the limits of the user's file, the project's file and
-    ``--limit`` once at start, and ``start`` holds them. A server that starts with no project resolves a project's
-    limits when its first call after ``project.open`` bound it asks, from the same files, with the same ``--limit``
-    values, and keeps them: the session binds once, so one folder's limits are read once. A project whose file
-    gave no layer, or sets a limit to a value that can't be applied, is refused by the one rule of a command
-    (``limit_refusals``), with the loader's own findings, and read again by the next call, so a fixed file takes
-    effect without a restart."""
-
-    def __init__(
-        self,
-        start: ResolvedLimits,
-        start_root: Path | None,
-        paths: ConfigPaths,
-        cli: Mapping[str, int] | None,
-    ) -> None:
-        self.start = start
-        self._start_root = start_root
-        self._paths = paths
-        self.cli = dict(cli or {})
-        """The ``--limit`` values of the run, by name."""
-        self._lock = threading.Lock()
-        self._held: dict[Path, ResolvedLimits] = {}
-
-    def __call__(self, root: Path | None) -> ResolvedLimits:
-        if root is None or root == self._start_root:
-            return self.start
-        with self._lock:
-            held = self._held.get(root)
-        if held is not None:
-            return held
-        resolved = self._resolve(root)
-        with self._lock:
-            return self._held.setdefault(root, resolved)
-
-    def of(self, root: Path) -> ResolvedLimits | None:
-        """The limits held for ``root`` once a call resolved them, else None."""
-        with self._lock:
-            return self._held.get(root)
-
-    def _resolve(self, root: Path) -> ResolvedLimits:
-        """The limits of ``root``'s file with the user's and ``--limit``'s; raises ``LimitsRefused`` when they
-        can't be known."""
-        paths = ConfigPaths(
-            user_file=self._paths.user_file, project_file=root / CONFIG_FILE, home=self._paths.home
-        )
-        loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
-        resolved = resolve_limits(loaded.layers, self.cli)
-        refusals = (*loaded.unusable[:1], *limit_refusals(loaded.layers, resolved, resolved.values))
-        if refusals:
-            raise LimitsRefused(refusals)
-        return resolved
 
 
 class EdgeFailed(Exception):
@@ -397,6 +340,9 @@ class EdgeInputs:
     client: ClientState = field(default_factory=NoClientState)
     """What the calling client's host reports, which ``project.open`` gives as ``read_only``: for ``benchhand mcp``
     the profile of the client that makes each call (spec 014, FR-029); never read-only for a command."""
+    settle_binding: Callable[[Path], tuple[Finding, ...]] | None = None
+    """For a server, how ``project.open`` reads the settings of a folder it would newly bind as that binding's
+    snapshot (``ProjectLimits.bind``): the findings that refuse the folder, or none. None for a command."""
     reserved_names: frozenset[str] = frozenset()
     """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
     manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
@@ -418,8 +364,9 @@ class EdgeInputs:
         path that name the path the loader resolved and read, with the digest of the bytes it parsed (FR-058). The
         path is never resolved again. A file deleted since the load can't be stamped, so the call keeps running and
         its result carries no stamp, with ``chain.provenance.not_stamped``. One outside the roots raises
-        ``InputOutsideRoots``."""
-        for read in self.config_files:
+        ``InputOutsideRoots``. A call on a project bound after start reports the files its binding's snapshot was read
+        from (``config.in_force.reads``)."""
+        for read in in_force.reads(self.config_files):
             root, path = _place(call.context, read.resolved)
             try:
                 call.report.pre_read_input(root, path, sha256=read.sha256)
@@ -489,6 +436,9 @@ class Edge:
     runtime: ServerRuntime | None = None
     """``benchhand mcp``'s job thread, its provider host of a project bound after start and its build runner, which
     ``close`` ends; None for a command."""
+    bound_limits: ProjectLimits | None = None
+    """The binding snapshot of each project the run's calls are on, which the transport reads the request bound of
+    the bound project from (``ProjectLimits.request_bound``); None for an edge built without them."""
     working_directory: Path | None = None
     """For ``benchhand mcp`` started with no ``--project``, the working directory, which binds once the client's
     roots are known or unavailable and no root holds a record (spec 014, FR-026); None otherwise."""
@@ -841,7 +791,8 @@ def build_edge(
     )
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
     limits = resolve_limits(loaded.layers, cli_limits)
-    bound_limits = ProjectLimits(limits, project, paths, cli_limits)
+    bound_limits = ProjectLimits(loaded, limits, project, paths, cli_limits)
+    settle = _settle_bindings(session, bound_limits)
     package_roots = tuple(
         dict.fromkeys(
             _resolved(each)
@@ -876,6 +827,7 @@ def build_edge(
         ),
         **_runtime_inputs(runtime, providers, server=server),
         settings_written=_settings_written(paths, project, providers) if server else None,
+        settle_binding=settle,
     )
     try:
         registry, chain = _chain(
@@ -904,6 +856,7 @@ def build_edge(
         authorized=authorized,
         project_marker=PROJECT_FILE if v8 else f"{RECORD_FOLDER}/ folder",
         runtime=runtime,
+        bound_limits=bound_limits,
         **_server_fields(server, given, host),
     )
     if server and runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
@@ -912,23 +865,30 @@ def build_edge(
     return edge
 
 
+def _settle_bindings(
+    session: ProjectSession, limits: ProjectLimits
+) -> Callable[[Path], tuple[Finding, ...]] | None:
+    """How a binding after start reads its folder's settings as the snapshot it publishes (``ProjectLimits.bind``;
+    spec 014, FR-040, FR-056): set on a server's session for the root discovery, and given to ``project.open``. None
+    for a command, whose session binds nothing after start."""
+    if not isinstance(session, ServerSession):
+        return None
+    session.settle_with(limits.bind)
+    return limits.bind
+
+
 def _runtime(
     session: ProjectSession, start: tuple[ConfigPaths, InputRoots, Host], limits: ProjectLimits
 ) -> ServerRuntime:
     """``benchhand mcp``'s job port over the session's bound project, the provider host of a project bound after
     start, over that project's configuration, and the runner of the versions an open queues (design-v8.7 §5 Build,
     Open step 5). The job service opens on the first job operation, and the host is made on the first call that asks
-    for it, each with the limits of the project it serves, resolved when it bound (``ProjectLimits``)."""
-    paths, roots, host = start
-
-    def limits_of(root: Path) -> ResolvedLimits:
-        try:
-            return limits(root)
-        except LimitsRefused:
-            return limits.start  # the chain refuses every call on this project, so nothing reads these
+    for it, each from the snapshot its project's binding published (``ProjectLimits``): the chain's own. A project
+    whose settings can't be known gets neither, and each is made again on the next ask (``LimitsRefused``)."""
+    _paths, roots, host = start
 
     def open_service(root: Path) -> JobService:
-        held = limits_of(root)
+        held = limits.bound(root).limits
 
         def value(name: str) -> int:
             return held.values[name].value
@@ -944,9 +904,8 @@ def _runtime(
         )
 
     def make_host(root: Path) -> ProviderHost | None:
-        bound = ConfigPaths(user_file=paths.user_file, project_file=root / CONFIG_FILE, home=paths.home)
-        loaded = load_config(bound, limit_paths=REGISTRY.key_paths())
-        return _provider_host(loaded, replace(roots, project=root), host, limits_of(root), limits.cli)
+        bound = limits.bound(root)
+        return _provider_host(bound.loaded, replace(roots, project=root), host, bound.limits, limits.cli)
 
     return ServerRuntime(SessionJobs(session, open_service), SessionHosts(make_host), ChainBuilds())
 
@@ -1250,7 +1209,7 @@ def _slots(limits: ProjectLimits, providers: StampHost | None = None) -> ChainSl
     the provenance step asks for the providers a call used (spec 010, FR-066)."""
 
     def value(name: str) -> int:
-        return limits.start.values[name].value
+        return limits.start.limits.values[name].value
 
     return ChainSlots(
         arguments=ArgumentBounds(

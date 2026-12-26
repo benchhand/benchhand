@@ -226,8 +226,9 @@ class ResultStore:
         return self._given[0] or in_force.value(RESULT_ENTRY)
 
     def _max_session(self) -> int:
-        """The most bytes one session's saved results and markers hold, at least one marker."""
-        return max(self._given[1] or in_force.value(SESSION_ENTRY), MARKER_BYTES)
+        """The most bytes one session's saved results and markers hold. A limit in force under one marker's size
+        holds no marker either: each result saved under it is expired at once, never kept over the limit."""
+        return self._given[1] or in_force.value(SESSION_ENTRY)
 
     def _max_count(self) -> int:
         """The most results and markers one session holds; an explicit 0 holds none."""
@@ -240,7 +241,7 @@ class ResultStore:
         data = self._kept(whole, serialised)
         with self._lock:
             size = MARKER_BYTES if data is None else len(data)
-            if self._max_count() < 1:
+            if self._max_count() < 1 or size > self._max_session():
                 return self._expired(context)
             session = self._sessions.setdefault(context.session_id, _Session())
             self._admit(session, size, marker=data is None)
@@ -273,6 +274,11 @@ class ResultStore:
             session = self._sessions[entry.session]
             result = entry.result
             size = MARKER_BYTES if data is None else len(data)
+            if (
+                size > self._max_session()
+            ):  # not even its marker fits: the result is dropped, its handles expired
+                self._drop(session, next(key for key, held in session.results.items() if held is result))
+                return
             session.size += size - result.size
             result.data, result.size = data, size
             if data is None:

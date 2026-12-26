@@ -234,6 +234,9 @@ class _Examined:
     settings_present: bool
     stage: str | None
     recovering: bool = False
+    warnings: tuple[Finding, ...] = ()
+    """The warnings of ``benchhand.toml`` that leave it usable, such as ``settings.retired_key``: the open goes on,
+    and its result carries them."""
 
 
 def _finding(code: str, message: str, *, path: str | None = None, subject: str = "project") -> Finding:
@@ -280,13 +283,14 @@ def _examine(folder: Path) -> _Examined | Refused:
         return refused
     present = os.path.lexists(folder / CONFIG_FILE)
     loaded = load_project_settings(folder)
-    if loaded.findings:
+    errors = [each for each in loaded.findings if each.severity == Severity.error]
+    if errors:
         admitted = _admitted(folder, store, project_path)
-        return admitted if admitted is not None else Refused(loaded.findings[0])
+        return admitted if admitted is not None else Refused(errors[0])
     model = loaded.model
     project_id = None if model is None or model.project is None else model.project.id
     stage = None if model is None or model.flow is None else model.flow.stage
-    return _Examined(folder, store, project_id, project_path, present, stage)
+    return _Examined(folder, store, project_id, project_path, present, stage, warnings=loaded.findings)
 
 
 def _admitted(folder: Path, store: Store | None, project_path: str) -> _Examined | None:
@@ -546,6 +550,7 @@ def _open_examined(folder: Path, asked: _Asked, *, adopt_repository: bool) -> Op
     if isinstance(recovered, Refused):
         return recovered
     examined, findings = recovered
+    findings = (*examined.warnings, *findings)
     location = _checked(examined, asked)
     if isinstance(location, Refused):
         return location

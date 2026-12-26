@@ -187,7 +187,8 @@ def env_doctor_body(
         places = Places(call.context.project_root, inputs.home)
         watched = None if providers is None else _Watched(providers)
         provider_sources, names = _providers(watched, reserved, places)
-        config = ConfigCheck(inputs.config_findings, in_force.resolved(inputs.limits))
+        # a project bound after start: its binding's own load, the findings and the files its limits came from
+        config = ConfigCheck(in_force.findings(inputs.config_findings), in_force.resolved(inputs.limits))
         freecad = FreeCADCheck(
             replace(Host.current(), environ=dict(inputs.environ)),
             allow_unsupported=arguments.allow_unsupported,
@@ -210,7 +211,7 @@ def env_doctor_body(
             report = service.run()
         if call.context.project_root is not None:
             _report_reads(call, call.context.project_root, reads)
-        _report_manifests(call, providers, watched, inputs.config_files)
+        _report_manifests(call, providers, watched, in_force.reads(inputs.config_files))
         lead = config.lead
         return _envelope(report, {config.id: lead} if lead is not None else {})
 

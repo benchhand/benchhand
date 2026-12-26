@@ -22,7 +22,7 @@ export interface RecordWriteDecisionArguments {
    */
   title?: string;
   /**
-   * The decision's Markdown body, which replaces the one it has
+   * The decision's Markdown body, which replaces the one it has: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes) when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character
    */
   body?: string;
   /**

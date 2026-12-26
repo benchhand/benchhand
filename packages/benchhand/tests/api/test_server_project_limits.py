@@ -18,13 +18,16 @@ from typing import Any
 
 import pytest
 from benchhand.cli.edge import build_edge
-from test_server_stdio import LAMP_FDM, Client, host
+from benchhand.server.serve import bound_value
+from test_project_session import ROOTS, RootsClient, Script
+from test_server_stdio import LAMP_FDM, Client, host, tree
 
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
 
 PART = "parts/LMP-0001/part.toml"
 TOO_LARGE = "chain.validation.arguments_too_large"
 OUT_OF_RANGE = "settings.limit_out_of_range"
+RETIRED_KEY = "settings.retired_key"
 
 
 def _codes(envelope: dict[str, Any]) -> list[str]:
@@ -116,22 +119,189 @@ def test_a_project_bound_after_start_rotates_its_audit_at_its_own_size(tmp_path:
     assert len(files) > 1, files
 
 
-def test_a_project_whose_limit_is_out_of_range_at_the_bind_has_each_call_refused_until_it_is_fixed(
-    tmp_path: Path,
-) -> None:
+def test_an_edit_after_the_bind_changes_nothing_the_binding_published(tmp_path: Path) -> None:
     lamp = _project(tmp_path, "")
     client = _unbound(tmp_path)
     opened = client.call("project.open", {"folder": str(lamp), "init": True})
     settings = lamp / "benchhand.toml"
     good = settings.read_text(encoding="utf-8")
-    # the file the bound project holds when the first call after the bind resolves its limits
+    # after the bind, before the next call: neither a value that can't be applied nor a lower bound takes effect
     settings.write_text("[chain]\nmax_arguments_bytes = 0\n\n" + good, encoding="utf-8")
-
-    refused = client.call("record.read", {"path": PART})
-    settings.write_text(good, encoding="utf-8")
-    fixed = client.call("record.read", {"path": PART})
+    read = client.call("record.read", {"path": PART})
+    settings.write_text("[chain]\nmax_arguments_bytes = 4096\n\n" + good, encoding="utf-8")
+    edit = _edit(client, 5000)
     client.end_input()
 
     assert opened["status"] == "ok"
+    assert read["status"] == "ok", _codes(read)
+    assert TOO_LARGE not in _codes(edit)
+
+
+def test_an_open_whose_limit_is_out_of_range_binds_nothing_writes_nothing_and_a_valid_project_then_binds(
+    tmp_path: Path,
+) -> None:
+    bad = _project(tmp_path, "[chain]\nmax_arguments_bytes = 16777217\n\n")
+    before = tree(bad)
+    good = _project(tmp_path / "b", "")
+    client = _unbound(tmp_path)
+
+    refused = client.call("project.open", {"folder": str(bad), "init": True})
+    unbound = client.call("project.open", {})
+    opened = client.call("project.open", {"folder": str(good), "init": True})
+    client.end_input()
+
     assert (refused["status"], _codes(refused)) == ("error", [OUT_OF_RANGE])
-    assert fixed["status"] == "ok"
+    assert tree(bad) == before
+    assert not (bad / ".benchhand").exists()
+    assert "root" not in unbound["payload"]
+    assert opened["status"] == "ok", _codes(opened)
+    assert opened["payload"]["root"] == str(good)
+
+
+RETIRED = (
+    "flow.escalate_after_attempts",
+    "flow.max_view_packets",
+    "kernel.diff_time_budget_s",
+    "kernel.diff_reply_headroom_s",
+)
+"""The four keys nothing reads, retired with a warning (bead bhn-04j49)."""
+
+
+def _retired(tmp_path: Path, key: str) -> Path:
+    """A lamp whose benchhand.toml sets ``key`` and, beside it, a lower argument bound that still applies."""
+    table, name = key.split(".")
+    return _project(tmp_path, f"[chain]\nmax_arguments_bytes = 4096\n\n[{table}]\n{name} = 1\n\n")
+
+
+def _retired_finding(envelope: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    pointer = "/" + key.replace(".", "/")
+    return [
+        each
+        for each in envelope.get("findings", [])
+        if each["code"] == RETIRED_KEY and each.get("pointer") == pointer
+    ]
+
+
+@pytest.mark.parametrize("key", RETIRED)
+def test_an_open_of_a_project_with_a_retired_key_binds_with_its_warning_and_keeps_the_other_limits(
+    tmp_path: Path, key: str
+) -> None:
+    lamp = _retired(tmp_path, key)
+    client = _unbound(tmp_path)
+
+    opened = client.call("project.open", {"folder": str(lamp), "init": True})
+    edit = _edit(client, 5000)
+    client.end_input()
+
+    assert opened["status"] == "ok", _codes(opened)
+    assert _retired_finding(opened, key)
+    assert TOO_LARGE in _codes(edit)
+
+
+@pytest.mark.parametrize("key", RETIRED)
+def test_env_doctor_of_a_root_bound_server_reports_the_retired_key_of_the_bound_projects_file(
+    tmp_path: Path, key: str
+) -> None:
+    lamp = _retired(tmp_path, key)
+    work = tmp_path / "work"
+    work.mkdir()
+    edge = build_edge(None, host(work, tmp_path), server=True)
+    client = RootsClient(edge, Script(capabilities=ROOTS, answers=[[lamp.as_uri()]]))
+    try:
+        doctor = client.call("env.doctor", {})
+        edit = client.call("record.edit", {"path": PART, "start": "0" * 64, "text": "x" * 5000})
+    finally:
+        client.end_input()
+        edge.close()
+
+    config = next(check for check in doctor["payload"]["checks"] if check["id"] == "config")
+    facts = {fact["name"]: fact["value"] for fact in config.get("facts", [])}
+    assert config["status"] == "warn"
+    assert (facts.get("code"), facts.get("pointer")) == (RETIRED_KEY, "/" + key.replace(".", "/"))
+    assert facts.get("chain.max_arguments_bytes") == "4096 (project, benchhand.toml)"
+    assert TOO_LARGE in _codes(edit)
+
+
+def test_a_client_root_whose_limit_is_out_of_range_leaves_the_session_unbound(tmp_path: Path) -> None:
+    lamp = _project(tmp_path, "[chain]\nmax_arguments_bytes = 16777217\n\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    edge = build_edge(None, host(work, tmp_path), server=True)
+    client = RootsClient(edge, Script(capabilities=ROOTS, answers=[[lamp.as_uri()]]))
+    try:
+        reported = client.call("project.open", {})
+        refused = client.call("project.open", {"folder": str(lamp), "init": True})
+    finally:
+        client.end_input()
+        edge.close()
+
+    assert "root" not in reported["payload"]
+    assert (refused["status"], _codes(refused)) == ("error", [OUT_OF_RANGE])
+
+
+def _edit_request(client: Client, size: int) -> dict[str, Any]:
+    """The JSON-RPC reply to a ``record.edit`` of ``size`` characters, refused at the transport or answered."""
+    arguments = {"path": PART, "start": "0" * 64, "text": "x" * size}
+    return client.request("tools/call", {"name": "record.edit", "arguments": arguments})
+
+
+def test_a_bound_project_that_lowers_the_request_bound_has_a_larger_request_refused_at_the_transport(
+    tmp_path: Path,
+) -> None:
+    lamp = _project(
+        tmp_path, "[server]\nmax_request_bytes = 1048576\n\n[chain]\nmax_arguments_bytes = 524288\n\n"
+    )
+    client = _unbound(tmp_path)
+
+    opened = client.call("project.open", {"folder": str(lamp), "init": True})
+    over = _edit_request(client, 1_500_000)
+    under = client.call("record.edit", {"path": PART, "start": "0" * 64, "text": "x" * 600_000})
+    client.end_input()
+
+    assert opened["status"] == "ok", _codes(opened)
+    assert over["error"]["data"]["code"] == "server.request_too_large"
+    assert TOO_LARGE in _codes(under)  # between the two bounds: the chain's audited refusal
+
+
+def test_a_bound_project_never_raises_the_request_bound_above_the_start(tmp_path: Path) -> None:
+    lamp = _project(tmp_path, "[server]\nmax_request_bytes = 4194304\n\n")
+    client = _unbound(tmp_path)
+
+    client.call("project.open", {"folder": str(lamp), "init": True})
+    over = _edit_request(client, 3_000_000)
+    client.end_input()
+
+    assert over["error"]["data"]["code"] == "server.request_too_large"
+
+
+def test_a_bound_argument_bound_that_fails_the_cross_check_is_ignored_with_a_warning(tmp_path: Path) -> None:
+    # 2 MiB arguments against the start's 2 MiB request bound: the project value is ignored, the start's 1 MiB kept
+    lamp = _project(tmp_path, "[chain]\nmax_arguments_bytes = 2097152\n\n")
+    client = _unbound(tmp_path)
+
+    opened = client.call("project.open", {"folder": str(lamp), "init": True})
+    doctor = client.call("env.doctor", {})
+    edit = _edit(client, 1_100_000)
+    client.end_input()
+
+    config = next(check for check in doctor["payload"]["checks"] if check["id"] == "config")
+    facts = {fact["name"]: fact["value"] for fact in config.get("facts", [])}
+    assert opened["status"] == "ok", _codes(opened)
+    assert (facts.get("code"), facts.get("pointer")) == (OUT_OF_RANGE, "/chain/max_arguments_bytes")
+    assert TOO_LARGE in _codes(edit)
+
+
+def test_the_shutdown_grace_is_the_bound_projects_once_it_binds(tmp_path: Path) -> None:
+    lamp = _project(tmp_path, "[server]\nshutdown_grace_s = 3\n\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    edge = build_edge(None, host(work, tmp_path), server=True)
+    grace = bound_value(edge, "server.shutdown_grace_s")
+    client = Client(edge)
+
+    before = grace()
+    client.call("project.open", {"folder": str(lamp), "init": True})
+    after = grace()
+    client.end_input()
+
+    assert (before, after) == (10, 3)

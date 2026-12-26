@@ -72,7 +72,7 @@ from benchhand_core.middleware.validation import ContractValidation
 from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
-    from benchhand_core.config.limits import ResolvedLimits
+    from benchhand_core.config.in_force import SettingsInForce
     from benchhand_core.envelope.store import ResultStore
     from benchhand_core.jobs.finalise import ResultFinaliser
     from benchhand_core.middleware.registry import ToolSchemas
@@ -103,9 +103,9 @@ class LimitsRefused(Exception):
         super().__init__("the limits of the call's project can't be known")
 
 
-LimitsFor = Callable[[Path | None], "ResolvedLimits"]
-"""The limits in force for a call on the project at a folder, or on none: ``ChainSlots.limits_for``. Raises
-``LimitsRefused`` when they can't be known."""
+LimitsFor = Callable[[Path | None], "SettingsInForce"]
+"""The settings in force for a call on the project at a folder, or on none, its binding's snapshot:
+``ChainSlots.limits_for``. Raises ``LimitsRefused`` when they can't be known."""
 
 
 @dataclass(frozen=True)
@@ -292,15 +292,16 @@ class Chain:
             self._commit(run)
             return _envelope(call).model_copy(deep=True)
 
-    def _limits_of(self, context: CallContext) -> ResolvedLimits | None:
-        """The limits in force for a call from ``context``, or None when the chain holds none."""
+    def _limits_of(self, context: CallContext) -> SettingsInForce | None:
+        """The settings in force for a call from ``context``, read once as the call is admitted, or None when the
+        chain holds none."""
         return None if self._limits_for is None else self._limits_for(context.project_root)
 
-    def _bounds_of(self, limits: ResolvedLimits | None) -> _Bounds:
-        """The bounds of a call under ``limits``: the run's own with none."""
-        if limits is None:
+    def _bounds_of(self, settings: SettingsInForce | None) -> _Bounds:
+        """The bounds of a call under ``settings``: the run's own with none."""
+        if settings is None:
             return self._bounds
-        values = limits.values
+        values = settings.limits.values
         return _Bounds(
             ArgumentBounds(
                 max_bytes=values["chain.max_arguments_bytes"].value,
