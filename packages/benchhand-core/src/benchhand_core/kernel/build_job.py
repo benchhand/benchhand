@@ -1953,7 +1953,8 @@ def _finish(
     stopped = _settled(call, built, (expected, measured, data))
     if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
         return stopped
-    results = _late_withdrawn(job, built, matched.results, _late_change(stopped, before, built))
+    present = _late_present(built, expected, plan, measured)
+    results = _late_withdrawn(job, built, (matched.results, present), _late_change(stopped, before, built))
     if isinstance(results, Finding):
         return results
     findings = [*built.findings, *_missing(results)]
@@ -2001,16 +2002,24 @@ def _late_change(stopped: Finding | None, before: Finding | None, built: _Rows) 
 
 
 def _late_withdrawn(
-    job: Job, built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
+    job: Job,
+    built: _Rows,
+    checked: tuple[tuple[CheckResult, ...], CheckResult | None],
+    changed: Finding | None,
 ) -> tuple[CheckResult, ...] | Finding:
-    """``results``, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271 delta review,
-    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and each sheet's
-    pass whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) unknown with
-    that code too, and ``checks.json`` rewritten to match, so neither it nor the build's own checks hold a pass from
-    files the build no longer vouches for. The build has withheld its receipt by then, so no receipt names the first
-    bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite can't be
-    made."""
+    """The ``checked`` results, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271
+    delta review, P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, each
+    sheet's pass whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) unknown
+    with that code too, ``outputs_present`` as ``checked`` gives it again with each planned role found so counted as
+    missing (PR #1406 delta review, P0), and ``checks.json`` rewritten to match, so neither it nor the build's own
+    checks hold a pass from files the build no longer vouches for. The build has withheld its receipt by then, so no
+    receipt names the first bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused``
+    when the rewrite can't be made."""
+    results, present = checked
     found = _late_sheets(built, _late_motion(built, results, changed))
+    if present is not None:
+        key = (present.check, present.subject)
+        found = tuple(present if (each.check, each.subject) == key else each for each in found)
     if found == results:
         return results
     data = _checks_bytes(job, found, built.declared)
@@ -2018,6 +2027,23 @@ def _late_withdrawn(
         return data
     written = replace_in_job(job, CHECKS_FILE, data)
     return written if isinstance(written, Finding) else found
+
+
+def _late_present(
+    built: _Rows, expected: ExpectedSet, plan: Sequence[PlannedOutput], measured: Sequence[Measured]
+) -> CheckResult | None:
+    """``outputs_present`` from ``measured`` with each planned role the late recheck found removed or replaced
+    counted as missing, as ``expected`` settles it, or None when it found none of them."""
+    changed = frozenset(built.late_changed)
+    taken = measured[: len(plan)]
+    if not changed.intersection(each.output.role for each in taken):
+        return None
+    lost = [Measured(each.output, None) if each.output.role in changed else each for each in taken]
+    present = outputs_present(plan, None, built.process.unplanned, measured=lost)
+    key = (present.check, present.subject)
+    return next(
+        (each for each in match(expected, [present]).results if (each.check, each.subject) == key), None
+    )
 
 
 def _late_motion(

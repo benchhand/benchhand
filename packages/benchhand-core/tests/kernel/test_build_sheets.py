@@ -22,7 +22,7 @@ import re
 import shutil
 import socket
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -378,12 +378,12 @@ def test_a_sheet_replaced_after_the_build_painted_it_is_never_credited(tmp_path:
     assert (present["status"], present["report"]["missing"]) == ("fail", ["drawings/BRK-0001.pdf"])
 
 
-def _replace_step(project: World) -> Callable[[Mapping[str, Any]], bytes]:
-    """The painter, which rewrites BRK-0001's published STEP while BRK-0002's sheet is painted."""
+def _replace_step(project: World, pn: str = "BRK-0001") -> Callable[[Mapping[str, Any]], bytes]:
+    """The painter, which rewrites part ``pn``'s published STEP while the other bracket's sheet is painted."""
 
     def paint(sheet: Mapping[str, Any]) -> bytes:
-        if sheet["pn"] == "BRK-0002":
-            (step,) = project.folder.glob(".benchhand/tmp/job-*/step/BRK-0001.step")
+        if sheet["pn"] != pn:
+            (step,) = project.folder.glob(f".benchhand/tmp/job-*/step/{pn}.step")
             step.write_bytes(step.read_bytes() + b"\n")
         return paint_sheet(sheet)
 
@@ -403,30 +403,50 @@ def _unlink_after_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(build_job, "publish_in_job", publish)
 
 
-@pytest.mark.parametrize("loss", ["step_replaced", "pdf_unlinked_after_checks"])
+_LOSSES = {
+    "step_replaced": ("BRK-0001", False),
+    "pdf_unlinked_after_checks": (None, True),
+    "pdf_unlinked_with_no_receipt": ("BRK-0002", True),
+}
+"""Each loss of BRK-0001's sheet evidence: the part whose STEP is rewritten while the other bracket's sheet is
+painted, if any, and whether BRK-0001's PDF is removed right after ``checks.json``."""
+
+
+def _present(checks: Sequence[Mapping[str, Any]]) -> tuple[str, str | None, list[str]]:
+    (present,) = [each for each in checks if each["check"] == "outputs_present"]
+    return present["status"], present.get("reason"), present.get("report", {}).get("missing", [])
+
+
+@pytest.mark.parametrize("loss", sorted(_LOSSES))
 def test_a_sheet_whose_pdf_or_part_evidence_is_lost_is_never_credited_in_the_build_or_its_failed_ref(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, loss: str
 ) -> None:
     """BRK-0001's STEP rewritten while BRK-0002's sheet is painted, or its PDF removed right after ``checks.json``:
     BRK-0001's sheet reads ``unknown`` with ``build.output_changed`` in the build's checks and in the failed ref's
-    ``checks.json``, no whole build is attached, and BRK-0002 keeps its pass (PR #1406 review r1, P0)."""
+    ``checks.json``, no whole build is attached, and BRK-0002 keeps its pass (PR #1406 review r1, P0). A PDF so
+    removed is a planned output missing, in both: so it is too when BRK-0002's STEP was rewritten while BRK-0001's
+    sheet was painted, so no receipt is due (PR #1406 delta review, P0)."""
     project = _project(tmp_path)
     version, commit = _version(project)
-    paint = _replace_step(project) if loss == "step_replaced" else paint_sheet
-    if loss == "pdf_unlinked_after_checks":
+    replaced, unlinked = _LOSSES[loss]
+    paint = paint_sheet if replaced is None else _replace_step(project, replaced)
+    if unlinked:
         _unlink_after_checks(monkeypatch)
 
     done, _ = _build(project, version, paint=paint)
     outcome = _attach(project, done)
 
-    expected = {"BRK-0001": ("unknown", "build.output_changed"), "BRK-0002": ("pass", None)}
     own = {
         each.subject: (each.status.value, each.reason)
         for each in done.checks
         if each.check == "drawing.sheet"
     }
-    assert own == expected
-    assert _sheets(done) == expected
+    assert own["BRK-0001"] == ("unknown", "build.output_changed")
+    if replaced != "BRK-0002":
+        assert own["BRK-0002"] == ("pass", None)
+    else:  # BRK-0002 failed, so no receipt was due and no receipt's recheck ran
+        assert {row["pn"]: row["state"] for row in done.rows}["BRK-0002"] == "failed"
+    assert _sheets(done) == own
     project_id = project.open().project_id
     assert outcome.outcome != ATTACHED
     assert build_ref(project_id, commit) not in pygit2.Repository(str(project.root)).references
@@ -435,7 +455,13 @@ def test_a_sheet_whose_pdf_or_part_evidence_is_lost_is_never_credited_in_the_bui
         each["subject"]: (each["status"], each.get("reason"))
         for each in kept
         if each["check"] == "drawing.sheet"
-    } == expected
+    } == own
+    if unlinked:
+        builds = [each.model_dump(mode="json", by_alias=True, exclude_none=True) for each in done.checks]
+        for checks in (builds, kept):
+            status, reason, missing = _present(checks)
+            assert (status, reason) == ("fail", "output.missing")
+            assert "drawings/BRK-0001.pdf" in missing
 
 
 _BASE_END = (
@@ -500,30 +526,63 @@ def test_a_size_on_a_fit_that_states_only_its_clearance_plans_no_sheet_and_needs
     assert "drawings/BRK-0002.pdf" in _tree(project, outcome)
 
 
-def test_an_invalid_pinned_interfaces_file_is_not_taken_as_no_interfaces(tmp_path: Path) -> None:
+@pytest.mark.parametrize("assembly", ["valid", "invalid"])
+def test_an_invalid_pinned_interfaces_file_is_not_taken_as_no_interfaces(
+    tmp_path: Path, assembly: str
+) -> None:
     """A second interface whose ``clearance_mm`` is a boolean breaks ``interfaces.toml``'s contract: the save records
     it, and BRK-0001, which the file's interfaces name, gets no sheet role, draw request or pass; its sheet is
-    ``unknown`` with ``record.schema``, not drawn as if no fit named its hole (PR #1406 review r1, P0)."""
+    ``unknown`` with ``record.schema``, not drawn as if no fit named its hole (PR #1406 review r1, P0). So it is when
+    the assembly is invalid too, so no occurrence the file names resolves to a part (PR #1406 delta review, P0)."""
     project = _project(tmp_path, FIT)
     interfaces = project.folder / "interfaces.toml"
     broken = '\n[IF-002]\nkind = "contact"\na = { occ = "bracket", feature = "base_bottom_face" }\n'
     broken += 'b = { occ = "pin", feature = "shank" }\nclearance_mm = true\n'
     interfaces.write_text(interfaces.read_text() + broken)
+    invalid = {"interfaces.toml"}
+    if assembly == "invalid":
+        placed = project.folder / "assembly.toml"
+        assert "at = [60, 0, 0]" in placed.read_text()
+        placed.write_text(placed.read_text().replace("at = [60, 0, 0]", "at = true"))
+        invalid.add("assembly.toml")
     outcome = saved(project.save("an interface breaks its contract"))
 
     done, kernel = _build(project, outcome.version)
 
-    assert [each.path for each in outcome.findings if each.code == "record.schema"] == ["interfaces.toml"]
-    assert kernel.drawn_parts == ["BRK-0002"]
+    assert {each.path for each in outcome.findings if each.code == "record.schema"} == invalid
+    assert "BRK-0001" not in kernel.drawn_parts
     assert "drawings/BRK-0001.pdf" not in done.planned
     assert not (done.job.folder / "drawings" / "BRK-0001.pdf").exists()
-    assert _sheets(done) == {"BRK-0001": ("unknown", "record.schema"), "BRK-0002": ("pass", None)}
+    sheets = _sheets(done)
+    assert sheets["BRK-0001"] == ("unknown", "record.schema")
+    if assembly == "valid":
+        assert kernel.drawn_parts == ["BRK-0002"]
+        assert sheets["BRK-0002"] == ("pass", None)
     checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
-    (invalid,) = [
+    (invalid_sheet,) = [
         each for each in checks if (each["check"], each["subject"]) == ("drawing.sheet", "BRK-0001")
     ]
-    assert invalid["report"]["file"] == "interfaces.toml"
-    assert {each["code"] for each in invalid["report"]["findings"]} == {"record.schema"}
+    assert invalid_sheet["report"]["file"] == "interfaces.toml"
+    assert {each["code"] for each in invalid_sheet["report"]["findings"]} == {"record.schema"}
+
+
+def test_a_fit_whose_occurrence_an_invalid_assembly_leaves_unresolved_still_holds_back_the_sheet(
+    tmp_path: Path,
+) -> None:
+    """``bracket-sheet-fit`` with an invalid ``assembly.toml``: IF-001's ``bracket`` resolves to no part, so it may
+    name BRK-0001, whose hole it states only a clearance for; BRK-0001 plans no sheet and its ``drawing.sheet`` is
+    ``unknown`` with ``drawing.unsupported`` (PR #1406 delta review, P0)."""
+    project = _project(tmp_path, FIT)
+    placed = project.folder / "assembly.toml"
+    placed.write_text(placed.read_text().replace("at = [60, 0, 0]", "at = true"))
+    outcome = saved(project.save("the assembly breaks its contract"))
+
+    done, kernel = _build(project, outcome.version)
+
+    assert [each.path for each in outcome.findings if each.code == "record.schema"] == ["assembly.toml"]
+    assert "BRK-0001" not in kernel.drawn_parts
+    assert "drawings/BRK-0001.pdf" not in done.planned
+    assert _sheets(done)["BRK-0001"] == ("unknown", "drawing.unsupported")
 
 
 def test_a_project_with_no_drawing_defaults_plans_no_sheet_and_says_which_table_is_missing(

@@ -260,7 +260,8 @@ def _interfaces_invalid(
 
 def _named_parts(document: Mapping[str, Any] | None, record: Record) -> set[str] | None:
     """Each part an end of the parsed ``interfaces.toml`` ``document`` names, or None when an entry or an end isn't
-    a table with an ``occ``, so any part may be named."""
+    a table with an ``occ``, or an ``occ`` resolves to no part, as every one does when the assembly is invalid: any
+    part may be named then (PR #1406 delta review, P0)."""
     if not isinstance(document, Mapping):
         return None
     named: set[str] = set()
@@ -271,8 +272,9 @@ def _named_parts(document: Mapping[str, Any] | None, record: Record) -> set[str]
             if not isinstance(occ, str):
                 return None
             part = _part_of(occ, record)
-            if part is not None:
-                named.add(part)
+            if part is None:
+                return None
+            named.add(part)
     return named
 
 
@@ -310,13 +312,14 @@ def _operation(dimension: Any) -> str:
 
 def _unstated_fits(pn: str, record: Record, interfaces: Mapping[str, ProjectInterface]) -> dict[str, str]:
     """Each feature of part ``pn`` that a ``fit`` interface names with no nonblank designation and no limits for
-    that end, with the first such interface's id, in id order."""
+    that end, with the first such interface's id, in id order. An end whose ``occ`` resolves to no part, as every
+    one does when the assembly is invalid, may name ``pn``, so its feature counts too (PR #1406 delta review, P0)."""
     found: dict[str, str] = {}
     for interface_id, interface in sorted(interfaces.items()):
         if _kind(interface) != "fit":
             continue
         for side, end in (("a", interface.a), ("b", interface.b)):
-            if _part_of(end.occ, record) == pn and not _stated(interface, side):
+            if _part_of(end.occ, record) in (pn, None) and not _stated(interface, side):
                 found.setdefault(end.feature, interface_id)
     return found
 
