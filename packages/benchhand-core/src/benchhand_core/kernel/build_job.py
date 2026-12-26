@@ -2062,9 +2062,28 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
     if held is not None:
         built.assembly_error = held
         return
-    checks = match(expected, [*swept, *_credited_process(built)]).results
-    inputs = DocumentInputs(built.scene, built.product_glb, checks, _report_source(built), built.infill)
+    fea = _made_fea(built)
+    checks = match(expected, [*swept, *_credited_process(built), *fea]).results
+    source = _report_source(built)
+    inputs = DocumentInputs(built.scene, built.product_glb, checks, source, built.infill, _solves(fea))
     built.documents = publish_documents(built.job, inputs)
+
+
+def _made_fea(built: _Rows) -> list[CheckResult]:
+    """The FEA results of each part the build made or reused, for the report."""
+    return [
+        each
+        for pn, results in sorted((built.fea or {}).items())
+        if built.rows.get(pn, {}).get("state") in DONE
+        for each in results
+    ]
+
+
+def _solves(fea: Sequence[CheckResult]) -> list[AnalysisReport]:
+    """The solver report each load case's ``fea.strength`` result holds, once per case."""
+    return [
+        AnalysisReport.model_validate(each.report) for each in fea if each.check == STRENGTH and each.report
+    ]
 
 
 def _report_source(built: _Rows) -> ReportSource:

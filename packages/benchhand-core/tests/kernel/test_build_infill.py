@@ -129,6 +129,24 @@ def test_a_regional_strength_only_gives_no_suggestion(tmp_path: Path, limit: str
     assert strength["report"]["regional_safety_factor"] == pytest.approx(8.0)
 
 
+def test_the_build_report_holds_the_regional_figures_and_the_matched_strength_check(tmp_path: Path) -> None:
+    """The review's P2 (bead bhn-1n1pz, r1): the published report holds each load case's solve, with its regional
+    safety factor and no whole-part one, and the build's own ``fea.strength`` result, not ``check.not_built``."""
+    project, version = _lamp(tmp_path)
+
+    done = _build(project, version, CONVERGED)
+
+    (case,) = [
+        each
+        for each in _json(done, "report/report.json")["analyses"]
+        if (each["part"], each["load_case"]) == ("LMP-0001", "head")
+    ]
+    assert case["solve"]["regional_safety_factor"] == pytest.approx(8.0)
+    assert "safety_factor" not in case["solve"]
+    assert (case["strength"]["status"], case["strength"]["reason"]) == ("unknown", "fea.strength_regional")
+    assert case["stiffness"]["status"] == "pass"
+
+
 def test_a_failing_regional_safety_factor_fails_the_part_and_gives_no_suggestion(tmp_path: Path) -> None:
     project, version = _lamp(tmp_path)
 

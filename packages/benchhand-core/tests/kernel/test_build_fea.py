@@ -541,6 +541,26 @@ def test_a_regional_stress_above_the_strength_fails_the_part_even_where_it_rises
     assert "safety_factor" not in report
 
 
+def test_two_meshes_straddling_the_strength_within_the_convergence_band_give_unknown_not_fail(
+    tmp_path: Path,
+) -> None:
+    """The review's case (bead bhn-1n1pz, r1): peaks of 39.9 and 40.1 MPa on two distinct eligible meshes, the
+    displacement unchanged, a 35 MPa band and a 40 MPa strength. The stress changes by 0.5 %, so the study
+    converges, but the meshes disagree on whether the limit is exceeded: ``unknown``, not ``fail``."""
+    project, version = beam(tmp_path)
+    bands = ((1, 400, 35.0), (2, 300, 3.0))
+    levels = [solved(2.0, 39.9, bands=bands), solved(2.0, 40.1, bands=bands)]
+    strength = built(project, version, FakeSolver(levels))["fea.strength"]
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_regional",
+        None,
+    )
+    assert "convergence band" in strength.message
+    report = strength.report or {}
+    assert report["regional_safety_factor"] == pytest.approx(40 / 40.1)
+
+
 def test_a_cached_report_with_a_whole_part_safety_factor_gets_no_strength_credit() -> None:
     """A part cache entry written before bead bhn-1n1pz holds an eligible report with the whole part's safety factor
     and no regional one: judged again, it credits nothing."""

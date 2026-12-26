@@ -78,6 +78,7 @@ from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
+from benchhand_core.checks.fea import withhold_legacy_pass
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
     Measured,
@@ -211,14 +212,15 @@ def credited_checks(
 ) -> list[dict[str, Any]] | Finding:
     """The check results of the ``checks.json`` of the build ``job_id``, as read once, when its job directory below
     ``root`` holds the whole build its kept result ``kept`` reports (the module's rules); else
-    ``build.evidence_missing`` or ``build.reuse_unbound``, and no check of it counts."""
+    ``build.evidence_missing`` or ``build.reuse_unbound``, and no check of it counts. A whole-part ``fea.strength``
+    ``pass`` an older build published reads as ``unknown`` (:func:`~benchhand_core.checks.fea.withhold_legacy_pass`)."""
     try:
         payload = _payload(kept, job_id)
         held = _verified_folder(root, (job_id, _reported_commit(payload)), payload)
         os.close(held.folder)
     except _Missing as missing:
         return _missing_finding(job_id, missing)
-    return list(held.checks["checks"])
+    return withhold_legacy_pass(held.checks["checks"])
 
 
 def copy_built_part(

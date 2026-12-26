@@ -416,6 +416,48 @@ def _outputs_pass(document: dict[str, Any]) -> None:
             row.pop("findings", None)
 
 
+_LEGACY_STRENGTH = {
+    "milestone": "build",
+    "check": "fea.strength",
+    "subject": "BEAM-0001/tip",
+    "status": "pass",
+    "measured": {"quantity": "safety_factor", "value": 4.0, "unit": "dimensionless"},
+    "message": "BEAM-0001/tip: safety factor 4, 40 MPa over the largest von Mises stress 10 MPa",
+}
+"""The whole-part strength pass a build before bead bhn-1n1pz published."""
+_LEGACY_PASS = (
+    'build.checks.exists(c, c.check == "fea.strength" && c.subject == "BEAM-0001/tip" && c.status == "pass")'
+)
+
+
+def _legacy_strength(document: dict[str, Any]) -> None:
+    document["checks"].append(dict(_LEGACY_STRENGTH))
+
+
+def test_a_whole_part_strength_pass_an_older_build_published_reads_as_unknown_never_pass(
+    server: Server,
+) -> None:
+    """Over 1 s: a build through a provider process. The review's P0 (bead bhn-1n1pz, r1): the newest build's
+    receipted checks hold an old ``fea.strength`` pass of 4.0; the build fact keeps the row, as ``unknown``, and a
+    condition asking for that pass is unmet. The receipted bytes stay as they were."""
+    job_id = _built(server)
+    _rewrite_checks(server, job_id, _legacy_strength)
+    stored = (server.job_dir(job_id) / "checks.json").read_bytes()
+    _at(server, "parts", _LEGACY_PASS)
+
+    assert _guided(server, _LEGACY_PASS) == ("fail", UNMET)
+    opened = open_project(server.folder)
+    assert isinstance(opened, Opened), opened
+    assert server.service is not None
+    facts = read_facts(
+        server.folder, opened.project_id, opened.project_path, "parts", build_reader(Port(server.service))
+    )
+    assert not isinstance(facts, list), facts
+    rows = [each for each in facts.activation["build"]["checks"] if each["subject"] == "BEAM-0001/tip"]
+    assert rows == [{"check": "fea.strength", "subject": "BEAM-0001/tip", "status": "unknown"}]
+    assert (server.job_dir(job_id) / "checks.json").read_bytes() == stored
+
+
 def _made_once(job_id: str) -> Callable[[], str]:
     """The next parent job's id ``job_id``; every later id, its children's, is a real one."""
     real = service_journal.new_ulid

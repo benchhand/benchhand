@@ -32,7 +32,8 @@ core's judgement of the levels a load case was solved at:
 - *Results* (:func:`results`). Only a converged report sets ``measured``: ``fea.stiffness`` passes with its
   ``displacement`` in mm. ``fea.strength`` is never ``pass``. When the stress is eligible and the material states
   ``strength_mpa``, a regional safety factor below 1 is a ``fail`` with it measured, since a region that fails proves
-  the part fails; any other is ``unknown`` with ``fea.strength_regional``, no ``measured``, and the regional figures
+  the part fails, but only when the stress exceeds the strength on both levels compared or at the peak by more than
+  the convergence band (:func:`_exceeds`); any other is ``unknown`` with ``fea.strength_regional``, no ``measured``, and the regional figures
   and the zones in its message and its report. An ineligible stress is ``unknown`` with ``fea.strength_ineligible``.
   Every other report, and a case that never reached a solve, gives both checks ``unknown`` with its code and no
   ``measured``. A requirement's own limit judges each value (§2).
@@ -42,9 +43,9 @@ Each value's message, and the report, carries the model's label [C-31]. The repo
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 from benchhand_contracts.models.common.quantity_schema import Units
 from benchhand_contracts.models.process.check_result_schema import (
@@ -74,6 +75,7 @@ __all__ = [
     "results",
     "rising",
     "unknown_results",
+    "withhold_legacy_pass",
 ]
 
 STRENGTH: Final = "fea.strength"
@@ -339,7 +341,7 @@ def results(report: AnalysisReport, strength_mpa: float | None) -> list[CheckRes
 
 def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) -> CheckResult:
     """``fea.strength`` of a converged report: never ``pass``, since FEA reads no stress inside the zones. A regional
-    safety factor below 1 fails the part; any other eligible stress is ``unknown`` with ``fea.strength_regional``,
+    safety factor below 1 fails the part when the exceedance holds beyond convergence; any other eligible stress is ``unknown`` with ``fea.strength_regional``,
     the region's figures in the message and the report, and no ``measured``."""
     finest = report.levels[-1]
     unknown = CheckResultStatus.unknown
@@ -356,7 +358,7 @@ def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) 
         )
         return _result(STRENGTH, subject, unknown, message, code=INELIGIBLE, report=report)
     factor = report.regional_safety_factor
-    if factor is not None and factor < 1:
+    if factor is not None and factor < 1 and _exceeds(report, strength_mpa):
         message = (
             f"{subject}: regional safety factor {factor:.4g}, {strength_mpa:g} MPa over the largest von Mises "
             f"stress {finest.max_von_mises_mpa:.4g} MPa in {region}: a region that fails fails the part"
@@ -370,11 +372,46 @@ def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) 
         if factor is not None
         else f"largest von Mises stress {finest.max_von_mises_mpa:.4g} MPa, with no regional safety factor"
     )
+    near = (
+        f", which is within the {CRITERION_PCT:g} % convergence band of the strength, so neither pass nor fail"
+        if factor is not None and factor < 1
+        else ""
+    )
     message = (
         f"{subject}: no whole-part safety factor: FEA reads the stress only in {region}, and a stress raiser "
-        f"inside a zone can govern unseen. In that region alone: {figure}{_bands_text(report)} ({LABEL})"
+        f"inside a zone can govern unseen. In that region alone: {figure}{near}{_bands_text(report)} ({LABEL})"
     )
     return _result(STRENGTH, subject, unknown, message, code=REGIONAL, report=report)
+
+
+def _exceeds(report: AnalysisReport, strength_mpa: float) -> bool:
+    """Whether the region's stress exceeds ``strength_mpa`` beyond what convergence resolves: on both levels
+    compared, or at the peak by more than the ``CRITERION_PCT`` convergence band. Two meshes that straddle the
+    limit within that band settle nothing (bead bhn-1n1pz, rev r1)."""
+    compared = [each.max_von_mises_mpa for each in report.levels[-2:]]
+    if len(compared) == 2 and all(each > strength_mpa for each in compared):
+        return True
+    return report.levels[-1].max_von_mises_mpa > strength_mpa * (1 + CRITERION_PCT / 100)
+
+
+def withhold_legacy_pass(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The ``checks.json`` rows a verified build holds, each ``fea.strength`` ``pass`` a build before bead bhn-1n1pz
+    published turned ``unknown`` with ``fea.strength_regional`` and no ``measured``: FEA never credits the whole
+    part's strength, and a stored pass is that credit. The row stays, as a copy; the receipted bytes aren't
+    touched."""
+    return [
+        _withheld(row) if row.get("check") == STRENGTH and row.get("status") == "pass" else row
+        for row in rows
+    ]
+
+
+def _withheld(row: Mapping[str, Any]) -> dict[str, Any]:
+    kept = {key: value for key, value in row.items() if key != "measured"}
+    message = (
+        f"{row.get('subject')}: a build before bead bhn-1n1pz credited the whole part's strength from FEA, which "
+        "reads the stress only outside the zones, so it counts as unknown"
+    )
+    return {**kept, "status": "unknown", "reason": REGIONAL, "message": message}
 
 
 def _region(report: AnalysisReport) -> str:
