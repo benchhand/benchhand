@@ -14,6 +14,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `model/diff.schema.json` moves from 0.3.0 to 0.4.0 (design-v8.7 §8 and §14 M4.4; bead `bhn-hdcaj.4`): the geometry diff from `builds/`. `DiffVersionSelector` gains a third member, `DiffSavedVersion`, a saved version's name such as `0.1.0`, beside the sealed label `v1` and `{staged: <job id>}`, so `a` and `b` of `DiffInput` and of `VersionDiffResult` take it. It is `store/manifest`'s `ManifestSemver` written out, with a bound of 256 characters, because `store/manifest` reaches `model/diff` through `provider/protocol`; `tests/test_kernel_contracts.py` checks that the two accept the same values. On a v8 project `model.diff` reads a saved version from its attached build, `<P>/builds/<V>`, read whole, with a receipt row for each part the version models: each part's STEP is the one the build's receipt lists. A staged build is refused there, since a job directory, such as one of some parts, is no attached build; the old layout still reads it. The descriptor is `v8_layout`, so the server that binds a v8 project lists it. The members are disjoint, a string that starts with `v`, one that starts with a digit, and an object, and every 0.3.0 instance is still valid, so the change widens the schema and raises the minor version. Migration note: none for a caller of the old layout; a v8 caller names `0.1.0` once its build is attached.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `model/diff.schema.json` moves from 0.2.0 to 0.3.0.
@@ -39,19 +45,20 @@ namespace Models.Diff;
 const ModelDiffTool: Tool.Descriptor.ToolDescriptor = #{
   name: "model.diff",
   title: "Compare two versions",
-  description: "Compares two versions part by part, each a sealed version or a staged build by its job id, and returns one row per part in either version. A part whose STEP data sections hash equal is unchanged without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition under the time budget. A part the budget doesn't reach is approximate, with its voxel pitch, or unknown, never unchanged; a part whose comparison fails is an error row, and the diff goes on. Measures only and gives no verdict.",
+  description: "Compares two versions part by part, each a saved version, a sealed version or a staged build by its job id, and returns one row per part in either version. On a v8 project a saved version is read from its attached build, builds/<V>, and a version with no whole attached build is refused. A part whose STEP data sections hash equal is unchanged without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition under the time budget. A part the budget doesn't reach is approximate, with its voxel pitch, or unknown, never unchanged; a part whose comparison fails is an error row, and the diff goes on. Measures only and gives no verdict.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync-or-job",
   phase: 4,
   flag: "kernel-tools",
+  v8_layout: true,
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
 /** Provisional: the version diff result (spec 016, FR-039 to FR-042). It is the payload of model.diff, which the host builds: the kernel/inspect hook's diff operation returns only the rows of the parts the host's fast path didn't settle, and the host merges them with its fast-path rows and adds the version labels, the budget in force and complete. List item 30's edit loop reuses it unchanged. One row per part in either version, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash, without a geometry comparison, and one the exact partition finds equal is unchanged by exact; a changed part gives its shared, A-only and B-only volumes by an exact partition. A part only one version has is added or removed, with no method. A part the budget didn't reach is approximate, with its voxel pitch, or unknown, never unchanged. A part that failed is an error row, and the diff goes on. budget_s is the budget in force: the smaller of kernel.diff_time_budget_s and the host's remaining deadline less kernel.diff_reply_headroom_s, and 0 when nothing was left to run. complete is false exactly when a row is approximate, unknown or an error. The result measures and holds no verdict (IR-201) */
 @summary("benchhand version diff result, provisional")
 @id("https://benchhand.dev/contracts/model/diff.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension(
   "if",
@@ -93,7 +100,7 @@ model VersionDiffResult {
   complete: boolean;
 }
 
-/** The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult */
+/** The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a saved version, a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult */
 @extension("x-tool", ModelDiffTool)
 @extension("x-tool-payload", VersionDiffResult)
 model DiffInput {
@@ -101,12 +108,18 @@ model DiffInput {
   b: DiffVersionSelector;
 }
 
-/** A version model.diff compares: a sealed version by its label, or a staged build by its job id, as model/export's VersionSelector names it (FR-065) */
+/** A version model.diff compares: a sealed version by its label, a saved version by its name, or a staged build by its job id, as model/export's VersionSelector names it (FR-065) */
 @oneOf
 union DiffVersionSelector {
   DiffVersion,
+  DiffSavedVersion,
   DiffStagedBuildRef,
 }
+
+/** A saved version's name, such as 0.1.0: store/manifest's ManifestSemver, written out because store/manifest reaches model/diff through provider/protocol, bounded to 256 characters. tests/test_kernel_contracts.py checks that the two accept the same values */
+@pattern("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$")
+@maxLength(256)
+scalar DiffSavedVersion extends string;
 
 /** A staged build, by the job id that names its folder under .benchhand/staging/. It is model/export's StagedBuildRef, written out because model/diff can't refer to model/export or jobs/job: each reaches model/diff through provider/protocol, and a cycle of contracts breaks the generated models. tests/test_kernel_contracts.py checks that the two accept the same values */
 model DiffStagedBuildRef {
@@ -283,6 +296,7 @@ alias DiffVolumes = {
 
 @@example(DiffInput, #{ a: "v3", b: "v4" });
 @@example(DiffInput, #{ a: "v4", b: #{ staged: "build-01JDQ4" } });
+@@example(DiffInput, #{ a: "0.1.0", b: "0.1.1" });
 
 @@example(
   DiffUnchangedRow,

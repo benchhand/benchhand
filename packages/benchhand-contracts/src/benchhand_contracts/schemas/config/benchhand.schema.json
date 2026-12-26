@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.25.0",
+  "x-version": "0.26.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -121,6 +121,7 @@
       },
       "kernel": {
         "build_workers": 8,
+        "diff_time_budget_s": 60,
         "source_max_files": 2048
       }
     }

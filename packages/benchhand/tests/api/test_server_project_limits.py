@@ -161,10 +161,8 @@ def test_an_open_whose_limit_is_out_of_range_binds_nothing_writes_nothing_and_a_
 RETIRED = (
     "flow.escalate_after_attempts",
     "flow.max_view_packets",
-    "kernel.diff_time_budget_s",
-    "kernel.diff_reply_headroom_s",
 )
-"""The four keys nothing reads, retired with a warning (bead bhn-04j49)."""
+"""The two keys nothing reads, retired with a warning (bead bhn-04j49)."""
 
 
 def _retired(tmp_path: Path, key: str) -> Path:

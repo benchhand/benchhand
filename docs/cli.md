@@ -219,6 +219,8 @@ A limit's value comes from the layers of [Precedence](#precedence), and its sour
 | `jobs.writer_hold_ms` | 004 | 2,000 | 1 | 32,000 | milliseconds |
 | `jobs.writer_wait_ms` | 004 | 5,000 | 1 | 80,000 | milliseconds |
 | `kernel.build_workers` | 016 | 4 | 1 | 64 | entries |
+| `kernel.diff_reply_headroom_s` | 016 | 5 | 1 | 80 | seconds |
+| `kernel.diff_time_budget_s` | 016 | 30 | 1 | 480 | seconds |
 | `kernel.source_max_bytes` | 016 | 268,435,456 | 1 | 4,294,967,296 | bytes |
 | `kernel.source_max_files` | 016 | 4,096 | 1 | 10,000 | entries |
 | `providers.build_lock_wait_s` | 010 | 900 | 1 | 14,400 | seconds |
@@ -242,7 +244,7 @@ A limit's value comes from the layers of [Precedence](#precedence), and its sour
 | `server.roots_discovery_timeout_s` | 014 | 2 | 1 | 32 | seconds |
 | `server.shutdown_grace_s` | 014 | 10 | 1 | 160 | seconds |
 
-Four keys were registry entries that nothing read, and are retired (bead `bhn-04j49`): `flow.escalate_after_attempts` (every open finding that fails or reads unknown asks the owner, with no count of attempts: spec 001, FR-070, amended 2026-12-20; the count is bead `bhn-mol-g7o.25`), `flow.max_view_packets` (no issue view holds packets), and `kernel.diff_time_budget_s` and `kernel.diff_reply_headroom_s` (`model.diff` isn't built). A file that sets one still loads, with `settings.retired_key`. Each returns as a setting with the code that reads it. Every other entry above is read from the limits in force for the call, except `server.max_in_flight_calls` and `server.max_waiting_calls`, which nothing enforces yet (bead `bhn-l4na2`).
+Two keys were registry entries that nothing read, and are retired (bead `bhn-04j49`): `flow.escalate_after_attempts` (every open finding that fails or reads unknown asks the owner, with no count of attempts: spec 001, FR-070, amended 2026-12-20; the count is bead `bhn-mol-g7o.25`) and `flow.max_view_packets` (no issue view holds packets). A file that sets one still loads, with `settings.retired_key`. Each returns as a setting with the code that reads it. Every other entry above is read from the limits in force for the call, except `server.max_in_flight_calls` and `server.max_waiting_calls`, which nothing enforces yet (bead `bhn-l4na2`).
 
 A server that `benchhand mcp` starts with no `--project` resolves a project's limits when `project.open` binds it: the user's file, that project's file and `--limit`, in the order of [Precedence](#precedence). The project's `benchhand.toml` is read once, at the bind, and a call on that project that finds it unreadable, or a limit set to a value that can't be applied, is refused with the loader's own finding until the file is fixed. The limits of the server itself (`server.*`) are those of the start, as the project isn't known when they are read.
 
