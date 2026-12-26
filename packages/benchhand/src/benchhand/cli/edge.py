@@ -185,6 +185,11 @@ exists gave no layer (``require_readable_settings``) or sets a limit to a value 
 (``require_known_limits``), and prints any other finding on stderr and goes on. Each check tells a reporter by
 ``reports_config``, the one rule. Each name is a core command's (``cli.app.CORE_COMMANDS``), which no provider is
 mounted under, so the path names the core command whenever the parser resolves it."""
+OPEN_JUDGES_PROJECT_SETTINGS = frozenset({("serve",)})
+"""The commands whose project ``benchhand.toml`` the open judges, by its command path: one that exists and gave the
+loader no layer is the open's refusal, with the open's finding and exit 1 (FR-003), not the edge's exit 2, and
+isn't printed as a setting that takes its default either (``_left_to_open``). The user's file is still the edge's
+to refuse, and so is every flag (PR #1407 review r1, P1)."""
 LIMIT_OPTION = "--limit"
 LIMIT_USAGE = "--limit takes NAME=VALUE, a limit's name and a whole number, given once per limit"
 """Fixed text of the usage error of a malformed ``--limit`` (FR-064, FR-073); it never quotes the value given."""
@@ -1253,8 +1258,17 @@ def print_config_findings(edge: Edge, command: Sequence[str]) -> None:
     from the system (FR-065)."""
     if reports_config(command):
         return
-    _print_load_findings(edge.loaded.findings)
+    left = _left_to_open(edge, command)
+    _print_load_findings([finding for finding in edge.loaded.findings if finding not in left])
     _print_limit_findings(edge.limits.findings)
+
+
+def _left_to_open(edge: Edge, command: Sequence[str]) -> tuple[Finding, ...]:
+    """The loader's findings of a project file that gave no layer, for a command whose open judges it
+    (``OPEN_JUDGES_PROJECT_SETTINGS``); none for any other command."""
+    if tuple(command) not in OPEN_JUDGES_PROJECT_SETTINGS:
+        return ()
+    return tuple(finding for finding in edge.loaded.unusable if finding.path is not None)
 
 
 _NOTICES = {
@@ -1314,10 +1328,12 @@ def require_readable_settings(edge: Edge, command: Sequence[str]) -> None:
     every setting the file may set unknown, a limit the user lowered there included, so only a missing file gives
     the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). The finding names the file alone, never its
     text. The config reporter, ``doctor``, is exempt when it is the ``command`` that runs (``reports_config``): it
-    reports each finding itself."""
+    reports each finding itself. A project file of a command whose open judges it (``OPEN_JUDGES_PROJECT_SETTINGS``)
+    is left to that open."""
     if reports_config(command):
         return
-    unusable = edge.loaded.unusable
+    left = _left_to_open(edge, command)
+    unusable = [finding for finding in edge.loaded.unusable if finding not in left]
     if unusable:
         raise EdgeFailed(unusable[:1], UNREADABLE_SETTINGS_MESSAGE)
 

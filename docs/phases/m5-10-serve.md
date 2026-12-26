@@ -48,12 +48,37 @@ The wheels of this branch were built with `uv build --all-packages --wheel` and 
 - SIGINT ended it with exit 0 and no traceback. Every file of the repository, `.git` included, had the same mode and sha256 as before the run, the receipt the run itself moved aside and back included.
 - `--port 54709 --open` printed `http://127.0.0.1:54709/`, and the `BROWSER` stand-in received that URL. On a copy of the project in a fresh repository, which no open recorded, `serve` printed `error project.not_opened` and `refused: the preview host didn't start: the project doesn't open`, and exited 1.
 
+## Review r1 (PR #1407)
+
+GPT's review blocked on two P0s, four P1s and some P2s. The lead ruled on each, and this round fixes them:
+
+- **No cache of attached builds (P0).** `KeptBuilds` cached a whole attached build by its build commit, so a large file removed after the first answer, or a second version's ref set to the first version's build commit, still showed and served it. The cache is gone: each answer runs `attached_build` again, which checks the parent, the receipt's version and each large file.
+- **`outputs_present` held to the receipt (P0).** A job directory's build needed only one passing `outputs_present`, so a pass reporting `{"outputs": []}` was shown. `build_evidence.outputs_present_refusal` is now the one rule, below both attach and `held_build`: the pass must find `env/lock.txt`, and every output it found must be a receipt row by role, sha256 and size, each of its type.
+- **The import path (P1).** `tools/version_reads.py` is now `kernel/version_reads.py`, so `kernel.common` no longer reaches `tools`. The import-linter exception is gone, and `tests/test_call_path_imports.py` passes.
+- **Bounded reads of an attached build (P1).** Each tree entry is judged by its mode before any object is loaded. A file must be a regular blob, so a link, an executable or a submodule makes the build not whole. Each blob's type and size come from its object header before its bytes. A receipt row over 1 GiB is refused before any blob or large file is read. Containment of the project root itself is out of scope (ADR-0026, as ruled for #1371).
+- **One scan of the job directories (P1).** `build_evidence.receipts_by_commit` reads the 64 newest receipts once for all versions. When there are more, a version with no build found says that only the newest were looked at, never that it has no build.
+- **The CLI (P1).** A project `benchhand.toml` that gives no settings is left to the open (`edge.OPEN_JUDGES_PROJECT_SETTINGS`), so `serve` refuses it with the open's `settings.parse_error` and exit 1, not the edge's exit 2. A user's file is still the edge's refusal. `--open` starts the browser from a thread once the port listens, so a launcher that waits for its browser never holds the host, and Ctrl-C reaches the serving loop.
+- **Answers (P2).** A large-files folder that is a link, or one that can't be opened, makes a finding, so the answer is 404 rather than a closed connection. Any other `OSError` in an answer is a 404 too. A request target that isn't a path is 400. A `.glb` is always `model/gltf-binary`.
+
+| Regression | Test |
+|---|---|
+| A large file removed after the index was shown: no link, and the intact report is 404 | `test_an_attached_build_whose_large_file_goes_after_the_index_was_shown_is_no_longer_served` |
+| Version B's ref set to A's build commit: B shows no build, its viewer is 404 | `test_a_build_ref_moved_to_another_version_s_build_shows_no_build_of_its_own_version` |
+| A passing `outputs_present` with `{"outputs": []}` and a matching digest: no link, viewer 404 | `test_a_job_directory_whose_outputs_present_finds_no_output_is_never_shown` |
+| 64 newer job directories of another commit: incomplete, not absent; with one gone, the build is shown | `test_more_newer_job_directories_than_the_scan_reads_say_discovery_is_incomplete_never_that_there_is_none` |
+| A link entry in the build tree, and rows over 1 GiB | `test_an_attached_build_whose_tree_holds_a_link_or_a_row_over_the_cap_is_not_whole` |
+| A linked large-files folder is 404, a non-path target is 400, a GLB is `model/gltf-binary` | `test_a_linked_large_folder_and_a_target_that_is_no_path_get_an_answer_and_a_glb_its_type` |
+| A malformed project `benchhand.toml` gives exit 1 with the open's finding, and a user's gives exit 2 | `test_cli_serve.py::test_serve_refuses_a_project_benchhand_toml_that_isn_t_toml_with_the_open_s_finding_and_exits_1` |
+| A browser that fetches the URL before it exits gets the index | `test_cli_serve.py::test_serve_opens_the_browser_only_while_it_serves_so_a_browser_that_waits_loads_the_index` |
+
+Each of these fails on 8dd19655e. Staged-source hashing in keyed-part binding (`part_key`, `middleware.digest`) still reads to EOF: the review lists it under containment, and this round leaves it.
+
 ## Decisions the design left open
 
 - **No jobs journal.** A second process that opens `jobs.sqlite` may write its `-wal` and `-shm` files, and `serve` writes nothing. So "the latest succeeded build" is judged by its evidence instead: a whole build by its receipt, with `outputs_present` passing, as attach requires. The index doesn't claim the job succeeded; it says "job directory …, not attached".
 - **An attached ref that isn't whole wins.** It shows no build with its finding, and no job directory is shown in its place.
 - **404 for every refusal**, including a file that changed since its receipt, with a line of text that says why.
-- **One request at a time**, with a 10 s wait for each request, and each file read within 1 GiB (`OUTPUT_MAX_BYTES`).
+- **One request at a time**, with a 10 s timeout on each read of a connection (not a deadline on the whole request), and each file read within 1 GiB (`OUTPUT_MAX_BYTES`).
 - **The help line** reads "Serve the viewers and reports of the kept builds on 127.0.0.1."
 - **No new contract.** The index is HTML and the refusals use the existing envelope, so nothing goes through `contracts/`. The one new finding code, `cli.port_unavailable`, is registered in `codes/cli.py`.
 

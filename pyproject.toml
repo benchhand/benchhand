@@ -556,11 +556,4 @@ name = "The edge reaches a tool body only through the gate"
 type = "forbidden"
 source_modules = ["benchhand"]
 forbidden_modules = ["benchhand_core.tools"]
-# `benchhand serve` (bead bhn-dvcjf.10) reads kept builds through the kernel's readers (`kernel.attach`,
-# `kernel.build_evidence`), and every route from them to `tools` passes `kernel.common`'s import of
-# `tools.version_reads`, the helper that reports what a call read. The host calls no tool body.
-ignored_imports = [
-  "benchhand_core.middleware -> **",
-  "benchhand_core.middleware.** -> **",
-  "benchhand_core.kernel.common -> benchhand_core.tools.version_reads",
-]
+ignored_imports = ["benchhand_core.middleware -> **", "benchhand_core.middleware.** -> **"]

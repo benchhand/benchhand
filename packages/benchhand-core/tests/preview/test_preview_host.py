@@ -13,19 +13,24 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import json
 import os
 import re
 import shutil
+import socket
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import pygit2
 import pytest
 from benchhand_contracts import Finding
+from benchhand_core.checks.outputs import OUTPUT_MAX_BYTES
+from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS
 from benchhand_core.kernel import attach as attaching
-from benchhand_core.kernel.attach import attach, attached_build
+from benchhand_core.kernel.attach import attach, attached_build, build_ref
+from benchhand_core.kernel.build_evidence import SCAN_LIMIT
 from benchhand_core.kernel.build_job import BuildDone
 from benchhand_core.preview.host import (
     LOOPBACK,
@@ -37,6 +42,7 @@ from benchhand_core.preview.host import (
 )
 from benchhand_core.project.open import NOT_OPENED, Refused
 from benchhand_core.project.store import Store, find_store, project_store_dir
+from benchhand_core.project.ulid import new_ulid
 from kernel.test_attach import _build
 from project.save_support import World, saved, world
 
@@ -319,3 +325,215 @@ def test_a_second_build_s_job_directory_is_never_shown_once_the_version_is_attac
 
     assert f"attached, build commit {str(outcome.commit)[:12]}" in index and "job directory" not in index
     assert served.get(f"/v/{version}/{VIEWER_PAGE}").body == _attached_bytes(project, commit, VIEWER_PAGE)
+
+
+# PR #1407 review r1: each answer judges the build again, and every part of it.
+
+
+def _second_version(project: World) -> tuple[str, pygit2.Oid]:
+    spec = project.folder / "spec.md"
+    spec.write_text(spec.read_text() + "\nA second version.\n")
+    second = saved(project.save("again", version="0.2.0"))
+    return second.version, second.version_commit
+
+
+def _rebuilt(
+    project: World,
+    build: pygit2.Oid,
+    version_commit: pygit2.Oid,
+    edit: Callable[[pygit2.Repository, pygit2.Index], None],
+) -> pygit2.Oid:
+    """A copy of the build commit ``build`` with ``edit`` made to its files, on ``version_commit``, which the build
+    ref of that version then names."""
+    repo = pygit2.Repository(str(project.root))
+    commit = repo.get(build)
+    assert isinstance(commit, pygit2.Commit)
+    index = pygit2.Index()
+    index.read_tree(commit.tree)
+    edit(repo, index)
+    signature = pygit2.Signature("benchhand", "benchhand@localhost")
+    rebuilt = repo.create_commit(
+        None, signature, signature, "edited", index.write_tree(repo), [version_commit]
+    )
+    repo.references.create(build_ref(project.open().project_id, version_commit), rebuilt, force=True)
+    return rebuilt
+
+
+def _raw(port: int, target: str) -> bytes:
+    """The status line of the answer to a request for ``target`` as sent, which ``http.client`` would refuse."""
+    with socket.create_connection((LOOPBACK, port), timeout=10) as connection:
+        connection.sendall(f"GET {target} HTTP/1.0\r\n\r\n".encode())
+        return connection.makefile("rb").readline()
+
+
+def _put(repo: pygit2.Repository, index: pygit2.Index, path: str, data: bytes) -> None:
+    index.add(pygit2.IndexEntry(path, repo.create_blob(data), pygit2.enums.FileMode.BLOB))
+
+
+def test_an_attached_build_whose_large_file_goes_after_the_index_was_shown_is_no_longer_served(
+    lamp: tuple[World, str, pygit2.Oid], serving: Serving, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The index shown once, then the viewer's large file removed: the index links no build of the version any
+    more, and the report, whose own bytes are intact, is 404 too, since the build isn't whole."""
+    project, version, _ = lamp
+    monkeypatch.setattr(attaching, "LARGE_BYTES", 4096)
+    done = _build(project, version)
+    assert not isinstance(attach(project.open(), done), Finding)
+    viewer = (done.job.folder / VIEWER_PAGE).read_bytes()
+    large = project_store_dir(_store(project), project.open().project_id) / "large"
+    served = _serve(project, serving)
+    assert served.links() == [f"/v/{version}/{VIEWER_PAGE}", f"/v/{version}/{REPORT_PAGE}"]
+
+    (large / hashlib.sha256(viewer).hexdigest()).unlink()
+    report = served.get(f"/v/{version}/{REPORT_PAGE}")
+
+    assert served.links() == []
+    assert report.status == 404 and b"isn't whole" in report.body
+
+
+def test_a_build_ref_moved_to_another_version_s_build_shows_no_build_of_its_own_version(
+    lamp: tuple[World, str, pygit2.Oid], serving: Serving
+) -> None:
+    """With version A's attached build shown, version B's build ref set to A's build commit: B has no kept build
+    and its viewer is 404; A is shown as before."""
+    project, version, _ = lamp
+    outcome = attach(project.open(), _build(project, version))
+    assert not isinstance(outcome, Finding) and outcome is not None
+    second, second_commit = _second_version(project)
+    served = _serve(project, serving)
+    assert served.links() == [f"/v/{version}/{VIEWER_PAGE}", f"/v/{version}/{REPORT_PAGE}"]
+
+    repo = pygit2.Repository(str(project.root))
+    repo.references.create(build_ref(project.open().project_id, second_commit), outcome.commit)
+    index = served.get("/").body.decode()
+    viewer = served.get(f"/v/{second}/{VIEWER_PAGE}")
+
+    assert served.links() == [f"/v/{version}/{VIEWER_PAGE}", f"/v/{version}/{REPORT_PAGE}"]
+    assert "its parent isn&#x27;t the version commit" in index
+    assert viewer.status == 404 and b"has no kept build" in viewer.body
+
+
+def test_a_job_directory_whose_outputs_present_finds_no_output_is_never_shown(
+    lamp: tuple[World, str, pygit2.Oid], serving: Serving
+) -> None:
+    """An unattached build whose passing ``outputs_present`` reports ``{"outputs": []}``, its receipt's checks digest
+    updated to match and every output untouched: no build is linked, and the viewer is 404."""
+    project, version, _ = lamp
+    done = _build(project, version)
+    checks_file, receipt_file = done.job.folder / "checks.json", done.job.folder / "receipt.json"
+    checks = json.loads(checks_file.read_bytes())
+    present = [each for each in checks["checks"] if each["check"] == "outputs_present"]
+    assert [each["status"] for each in present] == ["pass"]
+    present[0]["report"] = {"outputs": []}
+    data = json.dumps(checks).encode()
+    checks_file.write_bytes(data)
+    receipt = json.loads(receipt_file.read_bytes())
+    receipt["checks_sha256"] = hashlib.sha256(data).hexdigest()
+    receipt_file.write_bytes(json.dumps(receipt).encode())
+    served = _serve(project, serving)
+
+    index = served.get("/").body.decode()
+    viewer = served.get(f"/v/{version}/{VIEWER_PAGE}")
+
+    assert served.links() == []
+    assert "doesn&#x27;t find the planned output env/lock.txt" in index
+    assert viewer.status == 404 and b"has no kept build" in viewer.body
+
+
+def _fake_jobs(project: World, done: BuildDone, count: int) -> list[Path]:
+    """``count`` job directories newer than ``done``'s, each with only a receipt of its contract, of another commit."""
+    receipt = json.loads((done.job.folder / "receipt.json").read_bytes())
+    receipt["recipe"]["version_commit"] = "0" * 40
+    folders = []
+    for job_id in sorted(new_ulid() for _ in range(count)):
+        folder = project.folder / JOB_DIRS / f"{JOB_DIR_PREFIX}{job_id}"
+        folder.mkdir()
+        (folder / "receipt.json").write_bytes(json.dumps({**receipt, "job_id": job_id}).encode())
+        folders.append(folder)
+    return folders
+
+
+def test_more_newer_job_directories_than_the_scan_reads_say_discovery_is_incomplete_never_that_there_is_none(
+    lamp: tuple[World, str, pygit2.Oid], serving: Serving
+) -> None:
+    """A whole unattached build with :data:`SCAN_LIMIT` newer job directories of another commit: the version says
+    only the newest were looked at, never that it has no build with a receipt; with one of them gone the build is
+    within the scan again, and shown."""
+    project, version, _ = lamp
+    done = _build(project, version)
+    fakes = _fake_jobs(project, done, SCAN_LIMIT)
+    served = _serve(project, serving)
+
+    beyond = served.get("/").body.decode()
+    shutil.rmtree(fakes[0])
+    within = served.get("/").body.decode()
+
+    assert "no build with a receipt yet" not in beyond
+    assert f"only the {SCAN_LIMIT} newest job directories were looked at" in beyond
+    assert served.links() == [f"/v/{version}/{VIEWER_PAGE}", f"/v/{version}/{REPORT_PAGE}"]
+    assert f"job directory {done.job_id}, not attached" in within
+
+
+def test_an_attached_build_whose_tree_holds_a_link_or_a_row_over_the_cap_is_not_whole(
+    lamp: tuple[World, str, pygit2.Oid], serving: Serving
+) -> None:
+    """The build commit's viewer entry made a link to the same bytes: no build, and the viewer is 404, never served
+    as a regular output. Then a receipt and checks that list the viewer at over 1 GiB: refused by its size, before
+    any output's bytes are read."""
+    project, version, commit = lamp
+    outcome = attach(project.open(), _build(project, version))
+    assert not isinstance(outcome, Finding) and outcome is not None
+    served = _serve(project, serving)
+    repo = pygit2.Repository(str(project.root))
+    build = repo.get(outcome.commit)
+    assert isinstance(build, pygit2.Commit)
+
+    def linked(repo: pygit2.Repository, index: pygit2.Index) -> None:
+        index.add(pygit2.IndexEntry(VIEWER_PAGE, build.tree[VIEWER_PAGE].id, pygit2.enums.FileMode.LINK))
+
+    _rebuilt(project, outcome.commit, commit, linked)
+    link = served.get(f"/v/{version}/{VIEWER_PAGE}")
+
+    def over(repo: pygit2.Repository, index: pygit2.Index) -> None:
+        checks = json.loads(build.tree["checks.json"].data)  # type: ignore[attr-defined]
+        receipt = json.loads(build.tree["receipt.json"].data)  # type: ignore[attr-defined]
+        present = next(each for each in checks["checks"] if each["check"] == "outputs_present")
+        for row in (*receipt["outputs"], *present["report"]["outputs"]):
+            if row["role"] == VIEWER_PAGE:
+                row["size"] = OUTPUT_MAX_BYTES + 1
+        data = json.dumps(checks).encode()
+        receipt["checks_sha256"] = hashlib.sha256(data).hexdigest()
+        _put(repo, index, "checks.json", data)
+        _put(repo, index, "receipt.json", json.dumps(receipt).encode())
+
+    _rebuilt(project, outcome.commit, commit, over)
+    index = served.get("/").body.decode()
+
+    assert link.status == 404 and b"viewer/index.html isn't a regular file" in link.body
+    assert served.links() == []
+    assert f"over the {OUTPUT_MAX_BYTES} a build measures" in index
+
+
+def test_a_linked_large_folder_and_a_target_that_is_no_path_get_an_answer_and_a_glb_its_type(
+    lamp: tuple[World, str, pygit2.Oid], serving: Serving, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A GLB of the build is served as ``model/gltf-binary``. ``<C>/large`` swapped for a link to its own copy: the
+    pointer's output is 404 with a reason, not a closed connection. A request target that isn't a path is 400."""
+    project, version, commit = lamp
+    monkeypatch.setattr(attaching, "LARGE_BYTES", 4096)
+    assert not isinstance(attach(project.open(), _build(project, version)), Finding)
+    found = attached_build(_store(project), project.open().project_id, commit)
+    assert not isinstance(found, Finding)
+    glb = next(row["role"] for row in found.receipt["outputs"] if row["role"].endswith(".glb"))
+    served = _serve(project, serving)
+    typed = served.get(f"/v/{version}/{glb}")
+    large = project_store_dir(_store(project), project.open().project_id) / "large"
+    large.rename(large.with_name("large.real"))
+    large.symlink_to(large.with_name("large.real"))
+
+    linked = served.get(f"/v/{version}/{VIEWER_PAGE}")
+    targets = [_raw(served.port, target) for target in ("http://[/", "*")]
+
+    assert (typed.status, typed.kind) == (200, "model/gltf-binary")
+    assert linked.status == 404 and b"a link" in linked.body
+    assert all(each.startswith(b"HTTP/1.0 400 ") for each in targets), targets

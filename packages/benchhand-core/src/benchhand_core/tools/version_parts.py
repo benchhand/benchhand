@@ -32,6 +32,7 @@ from benchhand_contracts.models.version.parts_schema import VersionPartsInput
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
+from benchhand_core.kernel.version_reads import refusal, report_reads, storage_choice
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
@@ -39,7 +40,6 @@ from benchhand_core.record.finding import error
 from benchhand_core.storage.labels import LABEL_COLLISION
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.parts import PartsRefusedError, read_version_parts
-from benchhand_core.tools.version_reads import refusal, report_reads, storage_choice
 
 __all__ = ["READ_FAILED", "TOOL", "version_parts_body"]
 

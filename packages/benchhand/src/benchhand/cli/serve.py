@@ -9,11 +9,14 @@ The command parses its arguments and hands over to :mod:`benchhand_core.preview.
 server's rule, a folder whose ``benchhand.toml`` is a regular file inside it (``edge.SERVER_RULE_COMMANDS``), and
 outside one it is refused with ``cli.project_required``, exit 1. A project that doesn't open, as
 ``inspect_project`` judges it with nothing written, and a port that can't be bound are refused with their finding,
-exit 1. Otherwise it prints the index's URL on stdout, opens it in the default browser with ``--open``, and serves
-until Ctrl-C, then exits 0."""
+exit 1. Otherwise it prints the index's URL on stdout, opens it in the default browser with ``--open`` once the
+socket listens, from a thread of its own so a launcher that waits for its browser never holds the host, and serves
+until Ctrl-C, then exits 0. A project ``benchhand.toml`` that gives no settings is the open's refusal too, exit 1
+(``edge.OPEN_JUDGES_PROJECT_SETTINGS``)."""
 
 from __future__ import annotations
 
+import threading
 import webbrowser
 from pathlib import Path
 from typing import Annotated
@@ -70,10 +73,18 @@ def serve(
     if not isinstance(host, PreviewHost):
         raise typer.Exit(print_envelope(_not_started(host), command=COMMAND, as_json=False, home=edge.home))
     typer.echo(host.url)
-    if open_browser and not webbrowser.open(host.url):
-        typer.echo(f"{COMMAND}: no browser could be opened; open {host.url} yourself", err=True)
+    if open_browser:
+        # The socket listens from ``start`` on, so the browser's request waits in its backlog until ``serve``
+        # answers it. A launcher that waits for its browser to exit runs in a thread of its own, so it never holds
+        # the host, and Ctrl-C reaches ``serve`` (PR #1407 review r1, P1).
+        threading.Thread(target=_open_browser, args=(host.url,), name="serve-open", daemon=True).start()
     host.serve()
     raise typer.Exit(0)
+
+
+def _open_browser(url: str) -> None:
+    if not webbrowser.open(url):
+        typer.echo(f"{COMMAND}: no browser could be opened; open {url} yourself", err=True)
 
 
 def _not_started(why: Refused | Finding) -> Envelope:

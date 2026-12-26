@@ -8,39 +8,45 @@ A saved version is a tag this project's save wrote (:func:`~benchhand_core.proje
 newest first by its semantic version. Its kept build is, in this order:
 
 1. **Attached**: the whole build ``<P>/builds/<V>`` names, as
-   :func:`~benchhand_core.kernel.attach.attached_build` judges it. A ref that names anything but a whole build
-   shows no build, with the finding that says why; no job directory stands in for it.
+   :func:`~benchhand_core.kernel.attach.attached_build` judges it, its large files included. A ref that names
+   anything but a whole build of that version shows no build, with the finding that says why; no job directory
+   stands in for it.
 2. **A job directory**, when the version has no build ref: the newest of the job directories whose receipt names
-   the version commit (:func:`~benchhand_core.kernel.build_evidence.receipts_of`) that holds the whole build its
-   receipt lists (:func:`~benchhand_core.kernel.build_evidence.held_build`) and whose one ``outputs_present``
-   passes, as attach requires of a whole build. A job directory with no receipt yet, as a running build has, is
-   never listed, so a build is shown only as of its receipt. The jobs journal isn't read, since a second process
+   the version commit that holds the whole build its receipt lists, its ``outputs_present`` evidence of it as attach
+   requires (:func:`~benchhand_core.kernel.build_evidence.held_build`). The receipts of the
+   :data:`~benchhand_core.kernel.build_evidence.SCAN_LIMIT` newest job directories are read once for every version
+   (:func:`~benchhand_core.kernel.build_evidence.receipts_by_commit`); when there are more, a version none of them
+   holds a build of says so, never that it has none. A job directory with no receipt yet, as a running build has,
+   is never listed, so a build is shown only as of its receipt. The jobs journal isn't read, since a second process
    that opens it may write its sidecars, so the job's own status isn't shown.
 
-Each file is an output of that build's receipt, by its exact role, read again on each request and held to the
-receipt row's sha256 and size (:func:`~benchhand_core.kernel.attach.attached_output`,
+Each answer judges the build again, nothing is kept from one answer to the next: a large file removed, or a ref
+moved to another build, shows at once (PR #1407 review r1, P0). Each file is an output of that build's receipt, by
+its exact role, read again on each request and held to the receipt row's sha256 and size
+(:func:`~benchhand_core.kernel.attach.attached_output`,
 :func:`~benchhand_core.kernel.build_evidence.read_held_output`), within :data:`READ_MAX_BYTES`. No other file is
 served, so a path outside a build tree has nothing to resolve to. Nothing is written and no lock is taken: the
-repository is opened again for each answer, and an attached build, whose commit can't change, is judged once per
-commit its ref names."""
+repository is opened again for each answer."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
-import pygit2
 from benchhand_contracts import Finding
-from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
 
 from benchhand_core.checks.outputs import OUTPUT_MAX_BYTES
+from benchhand_core.jobs.paths import JOB_DIRS
 from benchhand_core.kernel.attach import AttachedBuild, attached_build, attached_output, build_ref
 from benchhand_core.kernel.build_evidence import (
+    EVIDENCE_MISSING,
+    SCAN_LIMIT,
     HeldBuild,
+    ReceiptScan,
     held_build,
-    no_credit,
     read_held_output,
-    receipts_of,
+    receipts_by_commit,
 )
 from benchhand_core.project.open import Opened
 from benchhand_core.project.store import Store, find_store
@@ -55,6 +61,11 @@ JOB_DIRECTORY: Final = "job directory"
 READ_MAX_BYTES: Final = OUTPUT_MAX_BYTES
 """The most bytes of one file the host reads: the most a build measures of an output (1 GiB)."""
 NO_REPOSITORY: Final = "git.unsupported_repo"
+SCAN_INCOMPLETE: Final = (
+    f"only the {SCAN_LIMIT} newest job directories were looked at, and none of them holds a whole build of it; "
+    "an older one may"
+)
+"""Why a version shows no build of a job directory when there are more job directories than were looked at."""
 
 
 @dataclass(frozen=True)
@@ -85,7 +96,6 @@ class KeptBuilds:
 
     def __init__(self, opened: Opened) -> None:
         self.opened = opened
-        self._attached: dict[str, AttachedBuild] = {}
 
     def versions(self) -> list[SavedVersion] | Finding:
         """Every saved version, newest first, each with its kept build; the finding when the repository can't be
@@ -93,7 +103,9 @@ class KeptBuilds:
         store = self._store()
         if isinstance(store, Finding):
             return store
-        return [self._saved(store, tag) for tag in self._tags(store)]
+        tags = self._tags(store)
+        scan = self._scan(store, tags)
+        return [self._saved(store, tag, scan) for tag in tags]
 
     def version(self, name: str) -> SavedVersion | None:
         """The saved version ``name`` with its kept build, None when the project saved none of that name."""
@@ -101,7 +113,7 @@ class KeptBuilds:
         if isinstance(store, Finding):
             return None
         tag = next((each for each in self._tags(store) if each.version == name), None)
-        return None if tag is None else self._saved(store, tag)
+        return None if tag is None else self._saved(store, tag, self._scan(store, [tag]))
 
     def read(self, build: KeptBuild, role: str) -> bytes | Finding:
         """The bytes of the output ``role`` of ``build``, read again and held to its receipt row."""
@@ -127,12 +139,26 @@ class KeptBuilds:
             tags, key=lambda tag: (semver_core(tag.version) or (-1, -1, -1), tag.version), reverse=True
         )
 
-    def _saved(self, store: Store, tag: VersionTag) -> SavedVersion:
+    def _scan(self, store: Store, tags: Sequence[VersionTag]) -> ReceiptScan:
+        """One look at the newest job directories' receipts for every version of ``tags`` with no build ref."""
+        unattached = {
+            str(tag.commit)
+            for tag in tags
+            if tag.commit is not None and store.repo.references.get(self._ref(tag)) is None
+        }
+        if not unattached:
+            return ReceiptScan({}, complete=True)
+        return receipts_by_commit(self.opened.folder, unattached)
+
+    def _ref(self, tag: VersionTag) -> str:
         assert tag.commit is not None  # _tags keeps only the tags that peel to a commit
-        reference = store.repo.references.get(build_ref(self.opened.project_id, tag.commit))
-        if reference is None:
-            return self._held(tag.version, str(tag.commit))
-        found = self._attached_build(store, str(reference.target), tag.commit)
+        return build_ref(self.opened.project_id, tag.commit)
+
+    def _saved(self, store: Store, tag: VersionTag, scan: ReceiptScan) -> SavedVersion:
+        assert tag.commit is not None  # _tags keeps only the tags that peel to a commit
+        if store.repo.references.get(self._ref(tag)) is None:
+            return self._held(tag.version, str(tag.commit), scan)
+        found = attached_build(store, self.opened.project_id, tag.commit)
         if isinstance(found, Finding):
             return SavedVersion(tag.version, str(tag.commit), None, found)
         roles = tuple(row["role"] for row in found.receipt["outputs"])
@@ -140,30 +166,16 @@ class KeptBuilds:
             tag.version, str(tag.commit), KeptBuild(ATTACHED, str(found.commit), roles, attached=found)
         )
 
-    def _attached_build(self, store: Store, target: str, commit: pygit2.Oid) -> AttachedBuild | Finding:
-        """The whole build the ref names, judged once per commit it names."""
-        cached = self._attached.get(target)
-        if cached is not None:
-            return cached
-        found = attached_build(store, self.opened.project_id, commit)
-        if isinstance(found, AttachedBuild) and str(found.commit) == target:
-            self._attached[target] = found
-        return found
-
-    def _held(self, version: str, commit: str) -> SavedVersion:
-        """The newest job directory of ``commit`` that holds a whole build whose ``outputs_present`` passes."""
+    def _held(self, version: str, commit: str, scan: ReceiptScan) -> SavedVersion:
+        """The newest job directory of ``commit`` that holds a whole build, of those ``scan`` found; when it looked
+        at only the newest of more, a version none of them holds a build of says so."""
         refused: Finding | None = None
-        for job_id, _parts in receipts_of(self.opened.folder, commit):
+        for job_id, _parts in scan.found.get(commit, ()):
             found = held_build(self.opened.folder, (job_id, commit))
-            if isinstance(found, HeldBuild) and _present_passes(found):
+            if isinstance(found, HeldBuild):
                 roles = tuple(row["role"] for row in found.receipt["outputs"])
                 return SavedVersion(version, commit, KeptBuild(JOB_DIRECTORY, job_id, roles, held=found))
-            if isinstance(found, HeldBuild):
-                found = no_credit(job_id, "its outputs_present isn't pass, so it isn't a whole build")
             refused = refused or found
+        if not scan.complete:
+            refused = error(EVIDENCE_MISSING, JOB_DIRS, SCAN_INCOMPLETE, subject="job directories")
         return SavedVersion(version, commit, None, refused)
-
-
-def _present_passes(held: HeldBuild) -> bool:
-    present = [each for each in held.checks["checks"] if each["check"] == "outputs_present"]
-    return len(present) == 1 and present[0]["status"] == CheckResultStatus.pass_.value

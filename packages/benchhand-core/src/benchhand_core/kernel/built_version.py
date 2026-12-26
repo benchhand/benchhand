@@ -47,6 +47,7 @@ from benchhand_core.kernel.build_evidence import BuiltVersion, built_version, no
 from benchhand_core.kernel.common import VersionReader, error_envelope, no_project
 from benchhand_core.kernel.jobs import PARENT_KIND
 from benchhand_core.kernel.scene import Built, scene_of
+from benchhand_core.kernel.version_reads import report_reads
 from benchhand_core.kernel.versions import (
     GEOMETRY_MISSING,
     Declaration,
@@ -67,7 +68,6 @@ from benchhand_core.project.job import VERSION_UNKNOWN, saved_commit
 from benchhand_core.project.load import MATERIALS, MATERIALS_FILE, PART, part_file
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.record.finding import error, warning
-from benchhand_core.tools.version_reads import report_reads
 
 __all__ = ["ASSEMBLY_MODEL", "built_reader"]
 

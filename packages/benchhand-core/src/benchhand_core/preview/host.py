@@ -8,8 +8,9 @@
 (:func:`~benchhand_core.project.open.inspect_project`): a folder that doesn't open is refused with the open's refusal.
 Then it binds the standard library's HTTP server to ``127.0.0.1`` only, on the port given, or on a free one the
 system picks; a port it can't bind is ``cli.port_unavailable``. :meth:`PreviewHost.serve` answers one request at a
-time until a ``KeyboardInterrupt``, Ctrl-C, then closes the socket and returns; each connection waits at most
-:data:`REQUEST_TIMEOUT_S` for its request.
+time until a ``KeyboardInterrupt``, Ctrl-C, then closes the socket and returns. Each read of a connection waits at
+most :data:`REQUEST_TIMEOUT_S`, so a client that stops sending can't hold the host; it is a timeout on each read,
+not on the whole request.
 
 - ``GET /`` (or ``/index.html``) is the index: each saved version, newest first, with its kept build, attached or a
   job directory, and a link to that build's ``viewer/index.html`` and ``report/index.html`` when its receipt lists
@@ -17,11 +18,13 @@ time until a ``KeyboardInterrupt``, Ctrl-C, then closes the socket and returns; 
 - ``GET /v/<version>/<role>`` is the output ``role`` of that version's kept build, its exact bytes, once read again
   and held to its receipt row. The role must be one its receipt lists, exactly, after percent-decoding, so a path
   with ``..``, an absolute path or a link names nothing that is served.
-- Everything else, and a file that doesn't hold, is 404 with a line of text that says why. ``HEAD`` answers as
-  ``GET`` with no body; any other method is the server's 501.
+- Everything else, and a file that doesn't hold or can't be read, is 404 with a line of text that says why. A
+  request target that isn't a path, one that doesn't start with ``/`` or that can't be split, is 400. ``HEAD``
+  answers as ``GET`` with no body; any other method is the server's 501.
 
 Each answer carries ``Cache-Control: no-store``, so a browser shows the build as it is now, and
-``X-Content-Type-Options: nosniff``. The host writes nothing and takes no lock."""
+``X-Content-Type-Options: nosniff``. A file's type is guessed from its name, but a ``.glb`` is always
+``model/gltf-binary``, whatever the system's types say. The host writes nothing and takes no lock."""
 
 from __future__ import annotations
 
@@ -53,7 +56,8 @@ __all__ = [
 LOOPBACK: Final = "127.0.0.1"
 PORT_UNAVAILABLE: Final = "cli.port_unavailable"
 REQUEST_TIMEOUT_S: Final = 10
-"""The most seconds a connection waits for its request line and headers, so one stalled client can't hold the host."""
+"""The most seconds each read of a connection waits, so one stalled client can't hold the host: a timeout on each
+read of the socket, not a deadline on the whole request."""
 VIEWER_PAGE: Final = "viewer/index.html"
 REPORT_PAGE: Final = "report/index.html"
 _VERSIONS: Final = "/v/"
@@ -61,6 +65,8 @@ _INDEX_PATHS: Final = frozenset({"/", "/index.html"})
 _HTML: Final = "text/html; charset=utf-8"
 _TEXT: Final = "text/plain; charset=utf-8"
 _OCTETS: Final = "application/octet-stream"
+_PINNED_TYPES: Final = {".glb": "model/gltf-binary"}
+"""The types the host gives by a file's suffix, before the system's guess: a viewer's GLB loads as glTF everywhere."""
 
 
 class PreviewHost:
@@ -121,7 +127,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._respond(head=True)
 
     def _respond(self, *, head: bool) -> None:
-        status, body, kind = _answer(self.kept, urlsplit(self.path).path)
+        status, body, kind = _answered(self.kept, self.path)
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
@@ -130,6 +136,21 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if not head:
             self.wfile.write(body)
+
+
+def _answered(kept: KeptBuilds, target: str) -> tuple[int, bytes, str]:
+    """The answer to the request target ``target``: 400 for one that isn't a path, and 404 for a file that can't be
+    read, so a request never closes the connection with no answer (PR #1407 review r1, P2)."""
+    try:
+        path = urlsplit(target).path if target.startswith("/") else None
+    except ValueError:
+        path = None
+    if path is None:
+        return HTTPStatus.BAD_REQUEST, b"the request target isn't a path that starts with /\n", _TEXT
+    try:
+        return _answer(kept, path)
+    except OSError as failure:
+        return _not_found(f"the file can't be read: {failure.strerror or failure}")
 
 
 def _answer(kept: KeptBuilds, path: str) -> tuple[int, bytes, str]:
@@ -163,6 +184,9 @@ def _not_found(why: str) -> tuple[int, bytes, str]:
 
 
 def _kind(role: str) -> str:
+    pinned = _PINNED_TYPES.get(Path(role).suffix.lower())
+    if pinned is not None:
+        return pinned
     guessed = mimetypes.guess_type(role, strict=True)[0]
     if guessed == "text/html":
         return _HTML

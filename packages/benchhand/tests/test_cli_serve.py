@@ -19,6 +19,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -204,3 +205,59 @@ def test_serve_refuses_with_the_finding_and_exits_1(
     assert out.splitlines()[0].startswith(f"error {code}")
     assert out.splitlines()[-1].startswith(last)
     assert "http://" not in out
+
+
+def test_serve_opens_the_browser_only_while_it_serves_so_a_browser_that_waits_loads_the_index(
+    tmp_path: Path, runs: list[subprocess.Popen[str]]
+) -> None:
+    """``--open`` with a browser that fetches the URL before it exits, as a launcher that waits for its browser
+    does: the browser gets the index, and Ctrl-C then ends the host with exit 0 (PR #1407 review r1, P1)."""
+    lamp = _lamp(tmp_path)
+    fetched = tmp_path / "fetched.html"
+    browser = tmp_path / "browser.py"
+    browser.write_text(
+        f"#!{sys.executable}\nimport sys, urllib.request\n"
+        f"data = urllib.request.urlopen(sys.argv[1], timeout={WAIT_S}).read()\n"
+        f"open({str(fetched)!r}, 'wb').write(data)\n"
+    )
+    browser.chmod(0o755)
+    environ = {**_environ(tmp_path), "BROWSER": str(browser)}
+
+    run = _serving(["--project", str(lamp), "--open"], environ, runs)
+    deadline = time.monotonic() + WAIT_S
+    while not fetched.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    status = run.get("/")[0]
+    code, _, err = run.interrupt()
+
+    assert fetched.exists(), err
+    assert b"No saved version yet." in fetched.read_bytes()
+    assert (status, code) == (200, 0)
+
+
+def test_serve_refuses_a_project_benchhand_toml_that_isn_t_toml_with_the_open_s_finding_and_exits_1(
+    tmp_path: Path, runs: list[subprocess.Popen[str]]
+) -> None:
+    """A project whose ``benchhand.toml`` isn't valid TOML is the open's refusal, ``settings.parse_error``, exit 1, as
+    FR-003 says of a project that doesn't open, not the edge's exit 2; nothing says the settings take their
+    defaults. A user's file that isn't TOML is still the edge's refusal, exit 2."""
+    lamp = _lamp(tmp_path)
+    settings = lamp / "benchhand.toml"
+    settings.write_text(settings.read_text() + "\n[[[ broken\n")
+
+    project = _popen(["--project", str(lamp)], _environ(tmp_path))
+    runs.append(project)
+    out, err = project.communicate(timeout=WAIT_S)
+    settings.write_text(settings.read_text().replace("\n[[[ broken\n", ""))
+    user = tmp_path / "xdg" / "benchhand" / "benchhand.toml"
+    user.parent.mkdir(parents=True)
+    user.write_text("[[[ broken\n")
+    by_user = _popen(["--project", str(lamp)], _environ(tmp_path))
+    runs.append(by_user)
+    user_out, user_err = by_user.communicate(timeout=WAIT_S)
+
+    assert project.returncode == 1, (out, err)
+    assert out.splitlines()[0].startswith("error settings.parse_error benchhand.toml")
+    assert "takes its default" not in err and "http://" not in out
+    assert by_user.returncode == 2, (user_out, user_err)
+    assert "settings.parse_error" in user_err

@@ -57,9 +57,10 @@ version's own files from, never the job's staged ``source`` (M3.1b). :func:`rece
 whose receipt names a version commit, newest first, with the parts each receipt has a row for.
 
 :func:`held_build` makes the same check as :func:`copy_built_part`, by a job id and version commit with no kept
-payload, and :func:`read_held_output` reads one output of such a build again, held to its receipt row, while the
-receipt is still the one judged: ``benchhand serve`` shows a build of a job directory so (spec 009, FR-003; bead
-bhn-dvcjf.10)."""
+payload, and holds its ``outputs_present`` to the receipt as attach does (:func:`outputs_present_refusal`, the one
+rule of both). :func:`read_held_output` reads one output of such a build again, held to its receipt row, while the
+receipt is still the one judged, and :func:`receipts_by_commit` reads the newest receipts once for several version
+commits: ``benchhand serve`` shows a build of a job directory so (spec 009, FR-003; bead bhn-dvcjf.10)."""
 
 from __future__ import annotations
 
@@ -71,13 +72,14 @@ import os
 import re
 import stat
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pygit2
 from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
 from benchhand_contracts.models.project.part_schema import PartSupply
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
@@ -85,6 +87,7 @@ from pydantic import ValidationError
 
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
+    ENV_LOCK_ROLE,
     Measured,
     PlannedOutput,
     changed_since,
@@ -116,6 +119,7 @@ __all__ = [
     "BuiltPartFiles",
     "BuiltVersion",
     "HeldBuild",
+    "ReceiptScan",
     "build_evidence",
     "built_version",
     "copy_built_part",
@@ -123,7 +127,9 @@ __all__ = [
     "credited_receipt",
     "held_build",
     "no_credit",
+    "outputs_present_refusal",
     "read_held_output",
+    "receipts_by_commit",
     "receipts_of",
 ]
 
@@ -331,15 +337,68 @@ def receipts_of(root: Path | None, commit: str) -> list[tuple[str, frozenset[str
     """The job id of each of the at most :data:`SCAN_LIMIT` newest job directories below ``root`` whose receipt is a
     regular file of its contract that names the version commit ``commit``, newest first, with the parts its receipt
     has a row for. Nothing else of a build is judged: :func:`built_version` judges the one a reader takes."""
-    found: list[tuple[str, frozenset[str]]] = []
-    for job_id in _job_ids(root)[:SCAN_LIMIT]:
+    return list(receipts_by_commit(root, {commit}).found.get(commit, ()))
+
+
+@dataclass(frozen=True)
+class ReceiptScan:
+    """One look at the receipts of the newest job directories: ``found`` gives, for each version commit asked for
+    that one of them names, the job ids newest first with the parts each receipt has a row for. ``complete`` is
+    False when there are more job directories than :data:`SCAN_LIMIT`, so the older ones weren't looked at and a
+    commit with none found may still have one."""
+
+    found: Mapping[str, Sequence[tuple[str, frozenset[str]]]]
+    complete: bool
+
+
+def receipts_by_commit(root: Path | None, commits: Collection[str]) -> ReceiptScan:
+    """:func:`receipts_of` for each version commit of ``commits`` at once: the :data:`SCAN_LIMIT` newest job
+    directories are read once for all of them, so job directories of one commit never use up another's look (PR
+    #1407 review r1, P1). Nothing else of a build is judged."""
+    found: dict[str, list[tuple[str, frozenset[str]]]] = {}
+    job_ids = _job_ids(root)
+    for job_id in job_ids[:SCAN_LIMIT]:
         try:
             named, rows = _receipt_named(root, job_id)
         except _Missing:
             continue
-        if named == commit:
-            found.append((job_id, rows))
-    return found
+        if named in commits:
+            found.setdefault(named, []).append((job_id, rows))
+    return ReceiptScan(found, len(job_ids) <= SCAN_LIMIT)
+
+
+def outputs_present_refusal(
+    checks: Mapping[str, Any], rows: Sequence[Mapping[str, Any]], planned: Collection[str] = ()
+) -> str | None:
+    """Why the one ``outputs_present`` of the checks document ``checks`` is no evidence of the whole build whose
+    receipt lists ``rows``, else None: it must pass, each output its report found must be a row of the receipt, by
+    role, sha256 and size, each of the right type, and it must find ``env/lock.txt``, which every build of every part
+    plans, and each role of ``planned``. A pass that finds fewer outputs than the plan holds, none included, is no
+    evidence of a whole build (PR #1381 delta review, P0; PR #1407 review r1, P0). Attach's reader and
+    :func:`held_build` both judge by it."""
+    present = [each for each in checks["checks"] if each["check"] == "outputs_present"]
+    if len(present) != 1 or present[0]["status"] != CheckResultStatus.pass_.value:
+        return "its outputs_present isn't pass"
+    report = present[0].get("report")
+    found = report.get("outputs") if isinstance(report, Mapping) else None
+    listed = {(row["role"], row["sha256"], row["size"]) for row in rows}
+    typed = [_found_row(each) for each in found] if isinstance(found, list) else [None]
+    if not all(each is not None and each in listed for each in typed):
+        return "its outputs_present found outputs its receipt doesn't list"
+    missing = sorted({ENV_LOCK_ROLE, *planned} - {each[0] for each in typed if each is not None})
+    if missing:
+        return f"its outputs_present doesn't find the planned output {missing[0]}"
+    return None
+
+
+def _found_row(each: object) -> tuple[str, str, int] | None:
+    """An output ``outputs_present`` reports found, as its role, sha256 and size, or None unless each is of its type."""
+    if not isinstance(each, Mapping):
+        return None
+    role, sha256, size = each.get("role"), each.get("sha256"), each.get("size")
+    if isinstance(role, str) and isinstance(sha256, str) and type(size) is int:
+        return role, sha256, size
+    return None
 
 
 def no_credit(job_id: str, why: str) -> Finding:
@@ -362,14 +421,18 @@ class HeldBuild:
 def held_build(root: Path, build: tuple[str, str]) -> HeldBuild | Finding:
     """The build ``build``, its job id and version commit, once its job directory below ``root`` holds the whole
     build its receipt lists: every rule of this module but the kept payload's part states, as
-    :func:`copy_built_part` judges a build. No journal is read, so this says nothing of the job's status. Else
+    :func:`copy_built_part` judges a build, and its one ``outputs_present`` evidence of a whole build, as attach
+    requires (:func:`outputs_present_refusal`). No journal is read, so this says nothing of the job's status. Else
     ``build.evidence_missing`` or ``build.reuse_unbound``. Nothing is written."""
     job_id, commit = build
     try:
         held = _verified_folder(root, (job_id, commit), None)
+        os.close(held.folder)
+        why = outputs_present_refusal(held.checks, held.receipt["outputs"])
+        if why is not None:
+            raise _Missing(f"it isn't a whole build: {why}")
     except _Missing as missing:
         return _missing_finding(job_id, missing)
-    os.close(held.folder)
     return HeldBuild(job_id, commit, held.receipt, held.checks, held.receipt_sha256)
 
 

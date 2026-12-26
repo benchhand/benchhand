@@ -68,6 +68,7 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.envelope.order import order_findings
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.jobs import JobStart, Refused, WorkLaunch, WorkSpec, start_job
+from benchhand_core.kernel.version_reads import refusal, report_reads
 from benchhand_core.middleware import CallState, Envelope, JobServiceUnavailable, ToolBody, ToolReport
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity, error
@@ -86,7 +87,6 @@ from benchhand_core.storage.seal import (
 from benchhand_core.storage.staging import StagingError
 from benchhand_core.tools.ports import JobServicePort
 from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
-from benchhand_core.tools.version_reads import refusal, report_reads
 
 __all__ = [
     "JOB_KIND",

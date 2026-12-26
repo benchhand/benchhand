@@ -25,6 +25,7 @@ from benchhand_contracts.models.provider.protocol_schema import KernelFileRef, P
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.kernel.staging import KernelStagingError
+from benchhand_core.kernel.version_reads import report_reads, storage_choice
 from benchhand_core.kernel.versions import (
     EXPORT_REFUSED,
     VERSION_UNKNOWN,
@@ -42,7 +43,6 @@ from benchhand_core.record.finding import error
 from benchhand_core.storage.atomic import write_atomic_at
 from benchhand_core.storage.inside import open_folder_below
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.tools.version_reads import report_reads, storage_choice
 
 __all__ = [
     "VersionReader",
