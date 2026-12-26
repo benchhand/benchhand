@@ -3,6 +3,12 @@
 # SPDX-License-Identifier: MPL-2.0
 
 [[module]]
+path = "packages/benchhand-core/tests/project/test_decision_settle_moved.py"
+disposition = "keep"
+bead = "M2.12"
+reason = "a decision retitle's live run on a thread stopped at the plan's pause points: a decision an editor moved away settles every path back and frees the op_id, a path that stops keeps the intent, a folder put where a file was goes back and never over a file made there since (C-17, bhn-tw6t2, mutmut no-tests gap 3)"
+
+[[module]]
 path = "packages/benchhand-core/tests/project/test_decision_write.py"
 disposition = "port"
 bead = "M2.12"

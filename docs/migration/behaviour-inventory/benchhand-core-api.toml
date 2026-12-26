@@ -112,6 +112,12 @@ disposition = "retire"
 reason = "the seal, collect and verify path on a copy of the lamp record is replaced by the M5.6 journey; its parts are M2.8, M4.7 and M5.2 tests"
 
 [[module]]
+path = "packages/benchhand-core/tests/api/test_version_store_findings.py"
+disposition = "keep"
+bead = "M2.11"
+reason = "version.list through the shipped chain: a tag of this project whose version holds no manifest, with or without a recorded folder, is left out with version.tag_damaged (bhn-tw6t2, mutmut no-tests gap 4)"
+
+[[module]]
 path = "packages/benchhand-core/tests/api/test_version_store_tools.py"
 disposition = "keep"
 bead = "M2.11"

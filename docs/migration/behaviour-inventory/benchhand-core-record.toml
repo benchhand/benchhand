@@ -74,6 +74,11 @@ disposition = "retire"
 reason = "record/evidence/ is dropped after M5 (§13): fingerprints, sealed paths, service class and joint evidence have no v8 entity; build checks replace it (M3.2)"
 
 [[module]]
+path = "packages/benchhand-core/tests/record/evidence/test_obligations_structural.py"
+disposition = "retire"
+reason = "new test module for record/evidence/obligations.py, which is dropped after M5 (§13) with record/evidence/: the structural obligations of a made part (strength, stiffness, load cases, creep, fatigue, impact, anisotropy) that the lamp-arm record's loads and route choose (bhn-tw6t2, mutmut no-tests gap 1)"
+
+[[module]]
 path = "packages/benchhand-core/tests/record/evidence/test_sealed_paths.py"
 disposition = "retire"
 reason = "record/evidence/ is dropped after M5 (§13): fingerprints, sealed paths, service class and joint evidence have no v8 entity; build checks replace it (M3.2)"
