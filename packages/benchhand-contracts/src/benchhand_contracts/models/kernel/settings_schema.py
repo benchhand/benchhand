@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 
 class KernelSettings(ContractModel):
     """
-    Provisional: the kernel table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract (spec 016, FR-018, FR-040, FR-051; research R11). Every field is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. The ceilings are 64 for build_workers, 480 for diff_time_budget_s and 80 for diff_reply_headroom_s, 16 times each default. Precedence is plain within the ceiling (ADR-0024, amendment). Every default is an estimate
+    Provisional: the kernel table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract (spec 016, FR-018, FR-040, FR-051; research R11). Every field is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. The ceilings are 64 for build_workers, 480 for diff_time_budget_s and 80 for diff_reply_headroom_s, 16 times each default, and 10,000 for source_max_files and 4 GiB for source_max_bytes. Precedence is plain within the ceiling (ADR-0024, amendment). Every default is an estimate
     """
 
     model_config = ConfigDict(
@@ -29,4 +29,12 @@ class KernelSettings(ContractModel):
     diff_reply_headroom_s: Annotated[int, Field(ge=1)] = 5
     """
     The time kept between the diff budget's end and the host's deadline for the reply, in seconds (FR-040)
+    """
+    source_max_files: Annotated[int, Field(ge=1)] = 4096
+    """
+    The most source files of one part's build request: each file below the part's folder and `lib/`, which its kernel reads, checks and copies. A part over it is refused before dispatch with build.sources_too_large. The default is what a 1 MiB kernel worker frame holds at about 256 bytes of path and sha256 for each file; the ceiling is the protocol's 10,000 (bead bhn-unu8x)
+    """
+    source_max_bytes: Annotated[int, Field(ge=1)] = 268435456
+    """
+    The most bytes of the source files of one part's build request, in bytes. A part over it is refused before dispatch with build.sources_too_large. The default is the evidence job threshold, 256 MiB; the ceiling is the job's 4 GiB bound of one source (bead bhn-unu8x)
     """

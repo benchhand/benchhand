@@ -17,7 +17,8 @@ import struct
 from typing import Any
 
 MAX_FRAME = 1 << 20
-"""The most one frame holds: 1 MiB."""
+"""The most one frame holds: 1 MiB. ``benchhand_core.kernel.source_budget.WORKER_FRAME_BYTES`` copies it, to refuse a
+part's request that wouldn't fit before it is sent: change both together."""
 _LENGTH = struct.Struct(">I")
 
 
