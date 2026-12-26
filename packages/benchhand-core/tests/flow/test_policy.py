@@ -65,6 +65,7 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, render
 from benchhand_core.storage import lock as lock_module
 from process_support import expect_line
 from record_support import convert
+from store_support import patch_store
 
 from flow.legacy_loader import load_flow
 
@@ -800,7 +801,7 @@ def test_a_failure_of_the_commits_own_write_is_not_masked_as_unreadable(
 def test_a_file_past_the_record_bound_alone_keeps_the_record_refusal(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
+    patch_store(monkeypatch, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
     _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 8)
     assert 64 < (lamp_arm / POLICY).stat().st_size <= 128
     service = _service(lamp_arm, legacy)
@@ -986,16 +987,17 @@ import os, sys
 from pathlib import Path
 
 from benchhand_core.record import store
+from benchhand_core.record.store import commit
 
 root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-real = store._write_target
+real = commit._write_target
 
 def replaced_then_killed(root, at, data):
     real(root, at, data)
     if at == path:
         os._exit(9)  # killed after its first write: the journal stays, and no roll-back runs
 
-store._write_target = replaced_then_killed
+commit._write_target = replaced_then_killed
 with store.RecordTransaction(root) as transaction:
     transaction.write(path, text)
 """
@@ -1038,9 +1040,10 @@ import sys
 from pathlib import Path
 
 from benchhand_core.record import store
+from benchhand_core.record.store import commit
 
 root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-real = store._write_target
+real = commit._write_target
 
 def replaced_then_wait(root, at, data):
     real(root, at, data)
@@ -1048,7 +1051,7 @@ def replaced_then_wait(root, at, data):
         print("stopped", flush=True)
         sys.stdin.read()
 
-store._write_target = replaced_then_wait
+commit._write_target = replaced_then_wait
 with store.RecordTransaction(root) as transaction:
     transaction.write(path, text)
 print("committed", flush=True)

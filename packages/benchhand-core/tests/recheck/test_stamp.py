@@ -66,7 +66,6 @@ from benchhand_core.recheck.stamp import (
     stamp,
 )
 from benchhand_core.record import documents
-from benchhand_core.record import store as record_store
 from benchhand_core.record.store import save_decision
 from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock
@@ -113,6 +112,7 @@ from recheck_support import (
 from recheck_support import (
     set_stage as _set_stage,
 )
+from store_support import patch_store
 
 _NEXT_DAY = date(2026, 12, 11)
 _OBLIGATION = "cad.readback@TST-0001"
@@ -548,7 +548,7 @@ def test_a_scratch_read_that_fails_refuses_closed(project: Path, monkeypatch: py
     def failing(_root: Path, _path: str, _at: str | None = None) -> bytes:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(record_store, "_read_bytes", failing)
+    patch_store(monkeypatch, "_read_bytes", failing)
 
     refusal = _refused(project, PACKET_REFUSED)
 

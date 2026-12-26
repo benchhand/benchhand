@@ -39,6 +39,7 @@ from benchhand_core.record.model import as_json
 from benchhand_core.record.validate import validate
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.lock import LOCK_PATH
+from store_support import patch_store
 
 WAIT = 60  # seconds: the most any step waits for another process or thread
 PRODUCT = documents.PRODUCT.path
@@ -55,9 +56,10 @@ import dataclasses, json, sys
 from pathlib import Path
 
 from benchhand_core.record import store
+from benchhand_core.record.store import commit
 
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
-real = store._write_target
+real = commit._write_target
 stopped = []
 
 def replaced_then_wait(root, path, text):
@@ -67,7 +69,7 @@ def replaced_then_wait(root, path, text):
         print("stopped", flush=True)
         sys.stdin.read()
 
-store._write_target = replaced_then_wait
+commit._write_target = replaced_then_wait
 
 def decision(decision_id):
     source = store.read_decision(root, plan["source"])
@@ -266,7 +268,7 @@ def test_a_failed_write_leaves_every_file_as_it_was_and_no_created_file(
                 raise OSError(errno.ENOSPC, f"the disk at {lamp_arm} is full")
         real(target, data)
 
-    monkeypatch.setattr(store, "write_atomic", replace)
+    patch_store(monkeypatch, "write_atomic", replace)
 
     with pytest.raises(RecordError) as caught:
         store.save_record(lamp_arm, record)
@@ -460,8 +462,8 @@ def _unreadable_journal(journal: Path) -> None:
 def _stopped_removal(monkeypatch: pytest.MonkeyPatch, root: Path, step: str) -> None:
     """A transaction that removes the product, stopped as a kill would stop it at `step`: the transaction's own
     rollback never runs, so the journal is left for the next store open."""
-    monkeypatch.setattr(store, "_roll_back", lambda *_: None)
-    monkeypatch.setattr(store, step, _stop)
+    patch_store(monkeypatch, "_roll_back", lambda *_: None)
+    patch_store(monkeypatch, step, _stop)
     with pytest.raises(OSError), store.RecordTransaction(root) as transaction:
         transaction.remove(PRODUCT)
     monkeypatch.undo()
@@ -626,7 +628,7 @@ def after_first_file(monkeypatch: pytest.MonkeyPatch, hook: Callable[[int], None
             hook(passes[-1])
         return document
 
-    monkeypatch.setattr(store, "read_document", read_then_hook)
+    patch_store(monkeypatch, "read_document", read_then_hook)
 
 
 def test_a_transaction_that_commits_after_the_first_file_gives_one_state_of_the_pair(
@@ -658,7 +660,7 @@ def test_a_transaction_that_only_starts_after_the_first_file_gives_it_open_or_th
             started.set()  # its journal is written and the generation bumped; no target is written yet
             assert release.wait(WAIT)
 
-    monkeypatch.setattr(store, "_bump_generation", bump)
+    patch_store(monkeypatch, "_bump_generation", bump)
     results: list[Any] = []
 
     def start(n: int) -> None:

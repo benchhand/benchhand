@@ -63,9 +63,6 @@ files through one. The decisions this module takes where the spec leaves them op
 from __future__ import annotations
 
 import secrets
-import sys
-from types import ModuleType
-from typing import Any
 
 from benchhand_core.record import contracts
 from benchhand_core.record.errors import RECORD_VERSION, RecordTransactionError
@@ -465,40 +462,3 @@ __all__ = [
     "write_atomic",
     "write_new",
 ]
-
-_SUBMODULES = tuple(
-    sys.modules[f"{__name__}.{name}"]
-    for name in (
-        "vocabulary",
-        "bounds",
-        "validation",
-        "effects",
-        "containment",
-        "view",
-        "reading",
-        "commit",
-        "transaction",
-        "writing",
-    )
-)
-_ABSENT = object()
-
-
-class _StoreModule(ModuleType):
-    """The store as it was one module: assigning a name here reaches every module that uses it.
-
-    The code that moved into this package reads each name from its own module's namespace. A test or a caller
-    that replaces `store.write_atomic` (or any other name) still means every use of it in the store, so an
-    assignment or deletion goes on to each module that holds the name's current value.
-    """
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        old = self.__dict__.get(name, _ABSENT)
-        super().__setattr__(name, value)
-        if old is not _ABSENT:
-            for module in _SUBMODULES:
-                if module.__dict__.get(name, _ABSENT) is old:
-                    setattr(module, name, value)
-
-
-sys.modules[__name__].__class__ = _StoreModule

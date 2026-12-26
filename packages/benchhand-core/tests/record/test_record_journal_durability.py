@@ -28,6 +28,7 @@ import pytest
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordTransactionError, WorkLimit
 from benchhand_core.storage import atomic
+from store_support import patch_store
 
 from .test_record_transaction import PRODUCT, REQUIREMENTS, WAIT, changed_pair, record_files, tree
 
@@ -244,7 +245,7 @@ def test_a_save_whose_journal_would_pass_its_fixed_cap_is_refused_before_anythin
     recovery reads, is refused with record.transaction_too_large before the journal or any target is written, so
     a crash can never leave a journal the next store open can't read. The cap is lowered here."""
     before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-    monkeypatch.setattr(store, "MAX_JOURNAL_BYTES", 1024)
+    patch_store(monkeypatch, "MAX_JOURNAL_BYTES", 1024)
 
     with pytest.raises(RecordTransactionError) as caught:
         _write(lamp_arm, changed_pair(lamp_arm))
@@ -264,7 +265,7 @@ def test_a_staged_file_past_the_text_cap_a_recovery_reads_is_refused_when_it_is_
     store.recover(lamp_arm)  # makes .benchhand/lock, and no journal folder
     before = tree(lamp_arm)
     part = _new_part(lamp_arm)[0]
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
+    patch_store(monkeypatch, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
 
     with pytest.raises(RecordError) as caught:
         _write(lamp_arm, {part: "é" * 33})
@@ -365,7 +366,7 @@ def test_an_edit_saved_after_the_recovery_check_and_before_its_restore_gives_rec
         real(root, entries)
         (root / edited).write_bytes(b"# edited after the check\n")
 
-    monkeypatch.setattr(store, "_refuse_conflicts", edit_after_check)
+    patch_store(monkeypatch, "_refuse_conflicts", edit_after_check)
 
     with pytest.raises(RecordTransactionError) as caught:
         store.recover(lamp_arm)
@@ -396,7 +397,7 @@ def test_a_sync_that_fails_after_the_commit_rename_gives_commit_unconfirmed_and_
             raise OSError(errno.EIO, "the sync failed")
         real(folder)
 
-    monkeypatch.setattr(store, "sync_folder", failing)
+    patch_store(monkeypatch, "sync_folder", failing)
 
     with pytest.raises(RecordError) as caught:
         _write(lamp_arm, writes)
@@ -498,7 +499,7 @@ def test_a_journal_1_whose_sizes_pass_the_fixed_read_cap_is_unrecoverable_and_ch
     nothing."""
     _write_journal_1(lamp_arm, sizes)
     left = tree(lamp_arm)
-    monkeypatch.setattr(store, "MAX_JOURNAL_BYTES", cap)
+    patch_store(monkeypatch, "MAX_JOURNAL_BYTES", cap)
 
     with pytest.raises(RecordTransactionError) as caught:
         store.recover(lamp_arm)
@@ -547,7 +548,7 @@ def test_a_journal_1_discard_a_killed_writer_left_is_synced_before_its_first_fil
         events.append(("unlink", Path(path).parent))
         real_unlink(path, *args, **kwargs)
 
-    monkeypatch.setattr(store, "sync_folder", sync)
+    patch_store(monkeypatch, "sync_folder", sync)
     monkeypatch.setattr(os, "unlink", unlink)
 
     assert store.recover(lamp_arm) == []
@@ -573,7 +574,7 @@ def test_a_journal_1_restored_whose_retiring_sync_fails_keeps_its_discard_until_
             raise OSError(errno.EIO, "the sync failed")
         real(folder)
 
-    monkeypatch.setattr(store, "sync_folder", failing)
+    patch_store(monkeypatch, "sync_folder", failing)
 
     assert [finding.code for finding in store.recover(lamp_arm)] == ["record.transaction_recovered"]
     monkeypatch.undo()

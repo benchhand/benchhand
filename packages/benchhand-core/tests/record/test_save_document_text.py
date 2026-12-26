@@ -25,6 +25,7 @@ import pytest
 import yaml
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordSchemaError
+from store_support import patch_store
 
 OUTSIDE_TEXT = b"record_version: 3\nid: outside-the-root\n"
 OUTSIDE_MTIME_NS = 1_000_000_000_000_000_000  # set on the outside folder, so any entry made in it shows
@@ -246,7 +247,7 @@ def test_a_failure_with_no_errno_gives_a_fixed_message(root: Path, monkeypatch: 
             return
         raise OSError(f"the disk at {root} said no")
 
-    monkeypatch.setattr(store, "write_atomic", refused)
+    patch_store(monkeypatch, "write_atomic", refused)
 
     with pytest.raises(RecordError) as caught:
         store.save_document_text(root, documents.PRODUCT, flow_style_text())

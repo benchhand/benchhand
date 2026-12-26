@@ -32,6 +32,7 @@ from benchhand_core.record.selection.refresh import RefreshKind, RefreshPlan, Se
 from benchhand_core.record.store import RecordTransaction, load_record
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock
+from store_support import patch_store
 
 from .support import confirmed as confirmed_selection
 from .support import write_record
@@ -392,7 +393,7 @@ def test_a_commit_that_is_installed_but_unconfirmed_is_assessed_with_the_durabil
             store_module.TXN_JOURNAL, "not known to be on disk", code=store_module.COMMIT_UNCONFIRMED
         )
 
-    monkeypatch.setattr(store_module, "_commit", unconfirmed)
+    patch_store(monkeypatch, "_commit", unconfirmed)
     change_input(assessed)
 
     result = make(assessed).refresh()

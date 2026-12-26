@@ -27,6 +27,7 @@ from benchhand_core.record.errors import (
 )
 from benchhand_core.record.model import BomRow, Policy, VerificationRow, as_json
 from benchhand_core.record.profile.check import check_profile
+from store_support import patch_store
 
 
 def tree(root: Path) -> dict[str, bytes]:
@@ -267,7 +268,7 @@ def test_a_part_folder_that_cant_be_resolved_is_unreadable_and_the_others_are_re
             raise OSError(errno.ELOOP, "Too many levels of symbolic links")
         return judged(root, at, entry)
 
-    monkeypatch.setattr(store, "_part_folder", refusing)
+    patch_store(monkeypatch, "_part_folder", refusing)
 
     read = store.read_record(lamp_arm)
 
@@ -642,7 +643,7 @@ def test_a_whole_save_between_the_first_and_last_file_of_a_read_is_detected_and_
                 store.save_record(lamp_arm, record)
         return document
 
-    monkeypatch.setattr(store, "read_document", read_then_save)
+    patch_store(monkeypatch, "read_document", read_then_save)
 
     read = store.read_record(lamp_arm)
 

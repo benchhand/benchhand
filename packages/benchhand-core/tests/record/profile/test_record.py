@@ -39,6 +39,7 @@ from benchhand_core.record.formats import FormatError
 from benchhand_core.record.profile import recorder
 from benchhand_core.record.profile.questions import QUESTIONS
 from benchhand_core.record.profile.recorder import Recorded, Recording, record_profile
+from store_support import patch_store
 
 PRODUCT = documents.PRODUCT.path
 FDM = "/flow/profile/processes/fdm"
@@ -797,7 +798,7 @@ def test_a_failure_on_the_decision_write_leaves_every_file_as_it_was(
     def refuse(target: Path, data: bytes) -> None:
         raise OSError(errno.ENOSPC, "the disk is full")
 
-    monkeypatch.setattr(store, "write_new", refuse)
+    patch_store(monkeypatch, "write_new", refuse)
     result = record(lamp_arm, accept=[*COMMON, *PRINTING])
     assert result.decision is None
     assert [finding.severity.value for finding in result.findings] == ["error"]
@@ -819,7 +820,7 @@ def test_a_failure_on_the_product_write_leaves_no_decision(
             raise OSError(errno.EROFS, "read-only")
         real(target, data)
 
-    monkeypatch.setattr(store, "write_atomic", refuse)
+    patch_store(monkeypatch, "write_atomic", refuse)
     result = record(lamp_arm, accept=[*COMMON, *PRINTING])
     assert result.decision is None
     assert design(lamp_arm) == before
@@ -840,7 +841,7 @@ def test_a_failure_after_the_decision_write_and_before_the_product_write_removes
             raise OSError(errno.EIO, "the product write failed")
         real(target, data)
 
-    monkeypatch.setattr(store, "write_atomic", refuse)
+    patch_store(monkeypatch, "write_atomic", refuse)
     result = record(lamp_arm, accept=[*COMMON, *PRINTING])
     assert len(seen) == 1
     assert len(seen[0]) == 1  # AP-1's decision file was on disk when the product write failed
@@ -951,7 +952,7 @@ def test_a_failed_index_write_leaves_the_product_and_the_decisions_as_they_were(
             raise OSError(errno.EIO, "the index write failed")
         real(target, data)
 
-    monkeypatch.setattr(store, "write_atomic", refuse)
+    patch_store(monkeypatch, "write_atomic", refuse)
     result = record(lamp_arm, accept=[*COMMON, *PRINTING], date="2026-12-21")
     assert result.decision is None
     assert "EIO" in result.findings[0].message
