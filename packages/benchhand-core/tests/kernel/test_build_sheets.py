@@ -35,6 +35,7 @@ import typst
 from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetInput
 from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from benchhand_core.drawing import paint_in_process, paint_sheet, sheet_text
+from benchhand_core.kernel import build_job
 from benchhand_core.kernel.attach import ATTACHED, FAILED_LOG, Attached, attach, build_ref, failed_refs
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.process_stage import Processes
@@ -377,13 +378,109 @@ def test_a_sheet_replaced_after_the_build_painted_it_is_never_credited(tmp_path:
     assert (present["status"], present["report"]["missing"]) == ("fail", ["drawings/BRK-0001.pdf"])
 
 
+def _replace_step(project: World) -> Callable[[Mapping[str, Any]], bytes]:
+    """The painter, which rewrites BRK-0001's published STEP while BRK-0002's sheet is painted."""
+
+    def paint(sheet: Mapping[str, Any]) -> bytes:
+        if sheet["pn"] == "BRK-0002":
+            (step,) = project.folder.glob(".benchhand/tmp/job-*/step/BRK-0001.step")
+            step.write_bytes(step.read_bytes() + b"\n")
+        return paint_sheet(sheet)
+
+    return paint
+
+
+def _unlink_after_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove BRK-0001's published PDF as soon as the build has published ``checks.json``."""
+    real = build_job.publish_in_job
+
+    def publish(job: Any, path: str, data: bytes) -> Any:
+        published = real(job, path, data)
+        if path == "checks.json":
+            (job.folder / "drawings" / "BRK-0001.pdf").unlink()
+        return published
+
+    monkeypatch.setattr(build_job, "publish_in_job", publish)
+
+
+@pytest.mark.parametrize("loss", ["step_replaced", "pdf_unlinked_after_checks"])
+def test_a_sheet_whose_pdf_or_part_evidence_is_lost_is_never_credited_in_the_build_or_its_failed_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, loss: str
+) -> None:
+    """BRK-0001's STEP rewritten while BRK-0002's sheet is painted, or its PDF removed right after ``checks.json``:
+    BRK-0001's sheet reads ``unknown`` with ``build.output_changed`` in the build's checks and in the failed ref's
+    ``checks.json``, no whole build is attached, and BRK-0002 keeps its pass (PR #1406 review r1, P0)."""
+    project = _project(tmp_path)
+    version, commit = _version(project)
+    paint = _replace_step(project) if loss == "step_replaced" else paint_sheet
+    if loss == "pdf_unlinked_after_checks":
+        _unlink_after_checks(monkeypatch)
+
+    done, _ = _build(project, version, paint=paint)
+    outcome = _attach(project, done)
+
+    expected = {"BRK-0001": ("unknown", "build.output_changed"), "BRK-0002": ("pass", None)}
+    own = {
+        each.subject: (each.status.value, each.reason)
+        for each in done.checks
+        if each.check == "drawing.sheet"
+    }
+    assert own == expected
+    assert _sheets(done) == expected
+    project_id = project.open().project_id
+    assert outcome.outcome != ATTACHED
+    assert build_ref(project_id, commit) not in pygit2.Repository(str(project.root)).references
+    kept = json.loads(_blob(_tree(project, outcome), "checks.json"))["checks"]
+    assert {
+        each["subject"]: (each["status"], each.get("reason"))
+        for each in kept
+        if each["check"] == "drawing.sheet"
+    } == expected
+
+
+_BASE_END = (
+    'a = { occ = "bracket", feature = "hole" }',
+    'a = { occ = "bracket", feature = "base_end_face" }',
+)
+_LENGTH = ('{ id = "length", operation = "plane_separation"', '{ id = "length", operation = "length"')
+_PIN_LIMITS = 'fit = { hole = "a", limits = { b = { size_mm = 5.0, lower_mm = 0.004, upper_mm = 0.012 } } }'
+_UNSTATED_FITS = {
+    "clearance_only": ([], ("hole_diameter", "hole")),
+    "plane_separation": ([("interfaces.toml", _BASE_END)], ("length", "base_end_face")),
+    "length": (
+        [("interfaces.toml", _BASE_END), ("parts/BRK-0001/part.toml", _LENGTH)],
+        ("length", "base_end_face"),
+    ),
+    "empty_limits": (
+        [("interfaces.toml", ("clearance_mm = 1.0", 'fit = { hole = "a", limits = {} }'))],
+        None,
+    ),
+    "blank_designation": (
+        [("interfaces.toml", ("clearance_mm = 1.0", 'fit = { hole = "a", designation = " " }'))],
+        None,
+    ),
+    "limits_of_the_pin_only": ([("interfaces.toml", ("clearance_mm = 1.0", _PIN_LIMITS))], None),
+}
+"""Each edit of ``bracket-sheet-fit`` whose IF-001 still states nothing BRK-0001's sheet can draw a size to, with the
+dimension and the feature it names (the hole's diameter when None)."""
+
+
+@pytest.mark.parametrize("case", sorted(_UNSTATED_FITS))
 def test_a_size_on_a_fit_that_states_only_its_clearance_plans_no_sheet_and_needs_a_waiver(
-    tmp_path: Path,
+    tmp_path: Path, case: str
 ) -> None:
     """``bracket-sheet-fit``: the pin's fit IF-001 names BRK-0001's hole and states only ``clearance_mm``, so BRK-0001
-    plans no sheet and its ``drawing.sheet`` is ``unknown``; BRK-0002's sheet is drawn and the build is whole."""
+    plans no sheet and its ``drawing.sheet`` is ``unknown``; BRK-0002's sheet is drawn and the build is whole. So it
+    is with IF-001 on the face a ``plane_separation`` or a ``length`` sizes, with empty limits, a blank designation,
+    or limits of the pin's end alone (PR #1406 review r1, P0)."""
     project = _project(tmp_path, FIT)
+    edits, named = _UNSTATED_FITS[case]
+    for path, (old, new) in edits:
+        file = project.folder / path
+        assert old in file.read_text()
+        file.write_text(file.read_text().replace(old, new))
     version, _ = _version(project)
+    dimension, feature = named or ("hole_diameter", "hole")
 
     done, kernel = _build(project, version)
     outcome = _attach(project, done)
@@ -396,11 +493,37 @@ def test_a_size_on_a_fit_that_states_only_its_clearance_plans_no_sheet_and_needs
     (unsupported,) = [
         each for each in checks if (each["check"], each["subject"]) == ("drawing.sheet", "BRK-0001")
     ]
-    assert unsupported["report"] == {"interface": "IF-001", "dimension": "hole_diameter", "feature": "hole"}
+    assert unsupported["report"] == {"interface": "IF-001", "dimension": dimension, "feature": feature}
     assert "IF-001" in unsupported["message"]
     assert "drawings/BRK-0001.pdf" not in done.planned
     assert "drawings/BRK-0001.pdf" not in _tree(project, outcome)
     assert "drawings/BRK-0002.pdf" in _tree(project, outcome)
+
+
+def test_an_invalid_pinned_interfaces_file_is_not_taken_as_no_interfaces(tmp_path: Path) -> None:
+    """A second interface whose ``clearance_mm`` is a boolean breaks ``interfaces.toml``'s contract: the save records
+    it, and BRK-0001, which the file's interfaces name, gets no sheet role, draw request or pass; its sheet is
+    ``unknown`` with ``record.schema``, not drawn as if no fit named its hole (PR #1406 review r1, P0)."""
+    project = _project(tmp_path, FIT)
+    interfaces = project.folder / "interfaces.toml"
+    broken = '\n[IF-002]\nkind = "contact"\na = { occ = "bracket", feature = "base_bottom_face" }\n'
+    broken += 'b = { occ = "pin", feature = "shank" }\nclearance_mm = true\n'
+    interfaces.write_text(interfaces.read_text() + broken)
+    outcome = saved(project.save("an interface breaks its contract"))
+
+    done, kernel = _build(project, outcome.version)
+
+    assert [each.path for each in outcome.findings if each.code == "record.schema"] == ["interfaces.toml"]
+    assert kernel.drawn_parts == ["BRK-0002"]
+    assert "drawings/BRK-0001.pdf" not in done.planned
+    assert not (done.job.folder / "drawings" / "BRK-0001.pdf").exists()
+    assert _sheets(done) == {"BRK-0001": ("unknown", "record.schema"), "BRK-0002": ("pass", None)}
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    (invalid,) = [
+        each for each in checks if (each["check"], each["subject"]) == ("drawing.sheet", "BRK-0001")
+    ]
+    assert invalid["report"]["file"] == "interfaces.toml"
+    assert {each["code"] for each in invalid["report"]["findings"]} == {"record.schema"}
 
 
 def test_a_project_with_no_drawing_defaults_plans_no_sheet_and_says_which_table_is_missing(

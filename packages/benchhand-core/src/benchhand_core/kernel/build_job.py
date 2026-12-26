@@ -293,7 +293,16 @@ from benchhand_core.kernel.reuse import (
 from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.kernel.sheet_stage import CHECK as SHEET_CHECK
-from benchhand_core.kernel.sheet_stage import SheetPart, SheetRun, Sheets, credited, draw_sheets, plan_sheets
+from benchhand_core.kernel.sheet_stage import (
+    SheetPart,
+    SheetRun,
+    Sheets,
+    credited,
+    draw_sheets,
+    plan_sheets,
+    sheet_role,
+    uncredited,
+)
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
@@ -510,6 +519,8 @@ class _Rows:
     """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
     sheets: SheetRun = field(default_factory=SheetRun)
     """The part sheets the build planned, drew and published (:mod:`~benchhand_core.kernel.sheet_stage`)."""
+    late_changed: tuple[str, ...] = ()
+    """Each measured role the recheck after ``checks.json`` found removed or replaced since the measurement."""
 
     @property
     def document_credited(self) -> bool:
@@ -667,7 +678,7 @@ def build_version(
     built.findings.extend(unkeyed)
     if call.document is not None:
         _plan_document(call, built)
-    plan = (*plan, *_document_plan(built), *_plan_sheets(call, built, (record, interfaces)))
+    plan = (*plan, *_document_plan(built), *_plan_sheets(call, built, record))
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
     order = list(call.parts) if call.parts is not None else None
@@ -1753,16 +1764,15 @@ def _sweep_request(
         return f"its request breaks the kernel's contract at {where}: {first['msg']}"
 
 
-def _plan_sheets(
-    call: BuildCall, built: _Rows, recorded: tuple[Record, Mapping[str, ProjectInterface]]
-) -> tuple[PlannedOutput, ...]:
-    """Plan the part sheets before any stage is sent, from the record the build read once, its interfaces among
-    it, when the call draws sheets (:func:`~benchhand_core.kernel.sheet_stage.plan_sheets`)."""
+def _plan_sheets(call: BuildCall, built: _Rows, record: Record) -> tuple[PlannedOutput, ...]:
+    """Plan the part sheets before any stage is sent, from the record the build read once and its pinned
+    ``interfaces.toml``, judged as it is, when the call draws sheets
+    (:func:`~benchhand_core.kernel.sheet_stage.plan_sheets`)."""
     if call.sheets is None:
         return ()
     job, pinned = built.job, built.pinned
     product = (pinned.settings.model, _materials_of(pinned))
-    built.sheets = plan_sheets(*recorded, product, (job.tag, job.committed))
+    built.sheets = plan_sheets(record, pinned.interfaces, product, (job.tag, job.committed))
     return built.sheets.outputs
 
 
@@ -1930,7 +1940,7 @@ def _finish(
             *_credited_process(built, measured),
             *_credited_fea(built, record),
             *_credited_motion(built),
-            *credited(built.sheets, measured),
+            *credited(built.sheets, measured, _kept(built)),
         ],
     )
     data = _checks_bytes(job, matched.results, built.declared)
@@ -1994,22 +2004,78 @@ def _late_withdrawn(
     job: Job, built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
 ) -> tuple[CheckResult, ...] | Finding:
     """``results``, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271 delta review,
-    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and ``checks.json``
-    rewritten to match, so neither it nor the build's own checks hold a motion pass from a scene the build no longer
-    vouches for. The build has withheld its receipt by then, so no receipt names the first bytes; a kill before the
-    rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite can't be made."""
+    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and each sheet's
+    pass whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) unknown with
+    that code too, and ``checks.json`` rewritten to match, so neither it nor the build's own checks hold a pass from
+    files the build no longer vouches for. The build has withheld its receipt by then, so no receipt names the first
+    bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite can't be
+    made."""
+    found = _late_sheets(built, _late_motion(built, results, changed))
+    if found == results:
+        return results
+    data = _checks_bytes(job, found, built.declared)
+    if isinstance(data, Finding):
+        return data
+    written = replace_in_job(job, CHECKS_FILE, data)
+    return written if isinstance(written, Finding) else found
+
+
+def _late_motion(
+    built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
+) -> tuple[CheckResult, ...]:
     if changed is None or not built.motion:
         return results
     why = (
         f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran "
         "over is credited"
     )
-    found = tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
-    data = _checks_bytes(job, found, built.declared)
-    if isinstance(data, Finding):
-        return data
-    written = replace_in_job(job, CHECKS_FILE, data)
-    return written if isinstance(written, Finding) else found
+    return tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
+
+
+def _late_sheets(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
+    """``results`` with each sheet's pass whose evidence the late recheck found removed or replaced withdrawn."""
+    changed = frozenset(built.late_changed)
+    if not changed:
+        return results
+    evidence = _sheet_evidence(built)
+    found: list[CheckResult] = []
+    for each in results:
+        lost = sorted(evidence.get(each.subject, set()) & changed) if each.check == SHEET_CHECK else []
+        if lost and each.status is CheckResultStatus.pass_:
+            why = f"{each.subject}: {lost[0]} was removed or replaced after the build measured it"
+            each = uncredited(each.subject, f"{why}, so its sheet isn't credited")
+        found.append(each)
+    return tuple(found)
+
+
+def _sheet_evidence(built: _Rows) -> dict[str, set[str]]:
+    """The roles each planned sheet is credited from, by part number: its PDF, and its part's STEP, features
+    document and each file its part-cache entry gave."""
+    roles = {pn: {sheet_role(pn)} for pn in built.sheets.planned}
+    for files in (built.steps, built.features):
+        for pn, (role, _) in files.items():
+            if pn in roles:
+                roles[pn].add(role)
+    for role, (pn, _) in built.reused.items():
+        if pn in roles:
+            roles[pn].add(role)
+    return roles
+
+
+def _kept(built: _Rows) -> frozenset[str]:
+    """The part numbers still built or reused after the measurement."""
+    return frozenset(pn for pn, row in built.rows.items() if row.get("state") in DONE)
+
+
+def _late_roles(job: Job, measured: Sequence[Measured]) -> tuple[str, ...]:
+    """Each ``measured`` role removed or replaced since, every one when the job's folder can't be opened again."""
+    root = open_job_folder(job)
+    if isinstance(root, Finding):
+        return tuple(each.output.role for each in measured)
+    try:
+        return tuple(changed_since(measured, root))
+    finally:
+        os.close(root)
 
 
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
@@ -2118,6 +2184,8 @@ def _settled(
         and all(row["state"] in DONE for row in built.rows.values())
     )
     if not whole:
+        if built.sheets.published:  # no receipt is due, so no recheck ran: a sheet's credit needs its own
+            built.late_changed = _late_roles(built.job, measured[1])
         if (
             built.assembly_error is None
         ):  # no receipt is due, so no recheck ran: the assembly's credit needs its own
@@ -2379,6 +2447,7 @@ def _receipt(
     finally:
         os.close(root)
     if changed:
+        built.late_changed = tuple(changed)
         first = next((role for role in changed if role in built.assembled), changed[0])
         message = f"{first} was removed or replaced after the build measured it, so it has no receipt"
         return error(OUTPUT_CHANGED, first, message[:_MESSAGE_MAX], subject=PROJECT)
