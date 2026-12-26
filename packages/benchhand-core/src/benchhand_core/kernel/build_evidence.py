@@ -54,7 +54,12 @@ part's design space so (design-v8.7 §6 Topology optimisation; M3.21), and never
 :func:`built_version` makes the same check of a build with its kept result, as ``jobs.result`` does, and gives each
 part's STEP and GLB in the job directory and the saved version as git holds it, which a ``model.*`` tool reads the
 version's own files from, never the job's staged ``source`` (M3.1b). :func:`receipts_of` lists the job directories
-whose receipt names a version commit, newest first, with the parts each receipt has a row for."""
+whose receipt names a version commit, newest first, with the parts each receipt has a row for.
+
+:func:`held_build` makes the same check as :func:`copy_built_part`, by a job id and version commit with no kept
+payload, and :func:`read_held_output` reads one output of such a build again, held to its receipt row, while the
+receipt is still the one judged: ``benchhand serve`` shows a build of a job directory so (spec 009, FR-003; bead
+bhn-dvcjf.10)."""
 
 from __future__ import annotations
 
@@ -110,12 +115,15 @@ __all__ = [
     "BuiltPart",
     "BuiltPartFiles",
     "BuiltVersion",
+    "HeldBuild",
     "build_evidence",
     "built_version",
     "copy_built_part",
     "credited_checks",
     "credited_receipt",
+    "held_build",
     "no_credit",
+    "read_held_output",
     "receipts_of",
 ]
 
@@ -337,6 +345,78 @@ def receipts_of(root: Path | None, commit: str) -> list[tuple[str, frozenset[str
 def no_credit(job_id: str, why: str) -> Finding:
     """``build.evidence_missing`` for the build job ``job_id``: ``why`` says why it is credited with no build."""
     return _missing_finding(job_id, _Missing(why))
+
+
+@dataclass(frozen=True)
+class HeldBuild:
+    """A job directory's build that holds by :func:`held_build`: its job id, the version commit, its receipt and
+    checks document, and the sha256 of the very receipt bytes that were parsed."""
+
+    job_id: str
+    version_commit: str
+    receipt: Mapping[str, Any]
+    checks: Mapping[str, Any]
+    receipt_sha256: str
+
+
+def held_build(root: Path, build: tuple[str, str]) -> HeldBuild | Finding:
+    """The build ``build``, its job id and version commit, once its job directory below ``root`` holds the whole
+    build its receipt lists: every rule of this module but the kept payload's part states, as
+    :func:`copy_built_part` judges a build. No journal is read, so this says nothing of the job's status. Else
+    ``build.evidence_missing`` or ``build.reuse_unbound``. Nothing is written."""
+    job_id, commit = build
+    try:
+        held = _verified_folder(root, (job_id, commit), None)
+    except _Missing as missing:
+        return _missing_finding(job_id, missing)
+    os.close(held.folder)
+    return HeldBuild(job_id, commit, held.receipt, held.checks, held.receipt_sha256)
+
+
+def read_held_output(root: Path, held: HeldBuild, role: str, cap: int) -> bytes | Finding:
+    """The bytes of the output ``role`` of ``held``, read once from its job directory below ``root`` with no link
+    followed, within its receipt row's size, and held to that row's sha256 and size, while the job directory's
+    receipt is still the bytes ``held`` was judged from. A role its receipt lists no row of, a row of over ``cap``
+    bytes, a receipt replaced or withdrawn since, and a file that isn't the row's are ``build.evidence_missing``.
+    Nothing is written."""
+    rows = [row for row in held.receipt["outputs"] if row["role"] == role]
+    try:
+        if len(rows) != 1:
+            raise _Missing(f"its receipt lists no output {role}")
+        if rows[0]["size"] > cap:
+            raise _Missing(f"its {role} holds {rows[0]['size']} bytes, over the {cap} this reader takes")
+        folder = _job_folder(root, held.job_id)
+        try:
+            if hashlib.sha256(_read(folder, RECEIPT_FILE)).hexdigest() != held.receipt_sha256:
+                raise _Missing("its receipt isn't the one its build was judged from any more")
+            return _read_row(folder, rows[0])
+        finally:
+            os.close(folder)
+    except _Missing as missing:
+        return _missing_finding(held.job_id, missing)
+
+
+def _read_row(folder: int, row: Mapping[str, Any]) -> bytes:
+    """The bytes of the output ``row`` names below ``folder``, at most its size plus one read, held to the row."""
+    role, size = row["role"], row["size"]
+    try:
+        source = _open_role(folder, role)
+    except OSError:
+        raise _Missing(f"its output {role} is gone, a link or can't be opened") from None
+    chunks: list[bytes] = []
+    read = 0
+    try:
+        while read <= size and (chunk := os.read(source, min(_CHUNK, size + 1 - read))):
+            chunks.append(chunk)
+            read += len(chunk)
+    except OSError as failure:
+        raise _Missing(f"its output {role} can't be read: {failure.strerror}") from None
+    finally:
+        os.close(source)
+    data = b"".join(chunks)
+    if (hashlib.sha256(data).hexdigest(), len(data)) != (row["sha256"], size):
+        raise _Missing(f"its output {role} isn't the file its receipt names")
+    return data
 
 
 def _job_ids(root: Path | None) -> list[str]:

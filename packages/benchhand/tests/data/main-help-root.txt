@@ -17,6 +17,7 @@
 │ version    Print the benchhand version.                                      │
 │ doctor     Check this machine and say how to fix what isn't met.             │
 │ mcp        Serve the benchhand tools over MCP on stdin and stdout.           │
+│ serve      Serve the viewers and reports of the kept builds on 127.0.0.1.    │
 │ install    Register benchhand with an agent host.                            │
 │ replay     Finish an interrupted write plan, by --resume or --abort.         │
 │ diff       Compare two versions                                              │

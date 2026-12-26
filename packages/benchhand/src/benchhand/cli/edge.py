@@ -172,11 +172,12 @@ registration (``harness.check``). The read-only commands 0.3.0 keeps there run t
 ``read_commands.V8_READ_ONLY_COMMANDS``, and each FR-049 command it retires there, ``read_commands.RETIRED_ON_V8``,
 binds the project only to be refused before any tool runs. Every other one-shot command resolves its project by
 ``design/`` alone (``resolve_project``), except those of ``SERVER_RULE_COMMANDS``."""
-SERVER_RULE_COMMANDS = frozenset({("install",)})
+SERVER_RULE_COMMANDS = frozenset({("install",), ("serve",)})
 """The commands that bind a project by the server's own rule alone (``resolve_server_project``): ``install``
 registers ``benchhand mcp --project DIR``, which starts only on a folder whose ``benchhand.toml`` is a regular file
 inside it, so a folder that ``design/`` alone marks is no project for it, and the registration is refused with
-``cli.project_required`` before anything is written (FR-011)."""
+``cli.project_required`` before anything is written (FR-011). ``serve`` shows the kept builds of a v8 project, which
+only such a folder has (FR-003)."""
 CONFIG_REPORTERS = frozenset({("doctor",)})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by
 its command path: the names the parser resolved, root excluded. Every other command is refused when a file that

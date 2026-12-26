@@ -228,7 +228,7 @@ def test_help_is_what_main_printed_before_the_edge(
     """The text in ``data/main-help-*.txt`` was captured from origin/main before the edge existed, and again when
     the record folder became ``design/`` and migrate's apply was deprecated (spec 003, FR-001, FR-002), and again when
     version.parts was built and gave the ``parts`` group (bhn-90es), and again when ``recovered`` was built
-    (bhn-gp6tx.2), and again when ``replay`` was built (bhn-y0fx9), and again when ``install`` was built (bhn-dvcjf.9), and
+    (bhn-gp6tx.2), and again when ``replay`` was built (bhn-y0fx9), and again when ``install`` was built (bhn-dvcjf.9), and again when ``serve`` was built (bhn-dvcjf.10), and
     again when the v8 read-only commands ``diff``, ``versions`` and ``machine`` were built (bhn-i04ke). The early
     ``--project`` read adds no option to the root app, and ``--help`` needs neither a project nor a readable
     configuration: here the working directory holds no ``design/`` and the user's file is malformed."""

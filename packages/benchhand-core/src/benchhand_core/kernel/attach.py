@@ -58,7 +58,10 @@ found only outputs the receipt lists, and found ``env/lock.txt``, which every bu
 role of the plan the caller gives. Its tree holds exactly the receipt, the checks and each output the
 receipt lists at its role: a blob with its sha256 and size, or a pointer of at most a fixed size, read strictly
 against its schema, whose ``<C>/large/`` file has them. A ``<C>/large/`` file that is missing is reported, never a
-reason to delete anything."""
+reason to delete anything.
+
+:func:`attached_output` reads one output of such a build back, its blob or its ``<C>/large/`` file, held to its
+receipt row again, for ``benchhand serve`` (spec 009, FR-003; bead bhn-dvcjf.10)."""
 
 from __future__ import annotations
 
@@ -113,6 +116,7 @@ __all__ = [
     "Attached",
     "attach",
     "attached_build",
+    "attached_output",
     "build_ref",
     "failed_refs",
 ]
@@ -138,6 +142,7 @@ _RECEIPT_SCHEMA: Final = "https://benchhand.dev/contracts/store/receipt.schema.j
 _CHECKS_SCHEMA: Final = "https://benchhand.dev/contracts/store/checks.schema.json"
 _LOG_FINDINGS: Final = 1000
 _POINTER_CAP: Final = 4096
+_MESSAGE_MAX: Final = 4000
 _SIGNATURE: Final = ("benchhand", "benchhand@localhost")
 _CHUNK: Final = 1 << 20
 _FOLDER: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -726,6 +731,67 @@ def _blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, cap: int) -> py
     if not isinstance(blob, pygit2.Blob) or blob.size > cap:
         raise _Invalid(f"its {path} isn't a file within its bound")
     return blob
+
+
+def attached_output(
+    store: Store, project_id: str, build: AttachedBuild, role: str, cap: int
+) -> bytes | Finding:
+    """The bytes of the output ``role`` of the whole attached build ``build``, as :func:`attached_build` read it:
+    the blob at that role in its commit's tree, or the ``<C>/large/`` file its pointer names, opened with no link
+    followed and read within the row's size, each held to the sha256 and size its receipt's row gives. A role the
+    receipt lists no row of, a row of over ``cap`` bytes, and bytes that aren't the row's are
+    ``build.wrong_version``, naming what isn't there. Nothing is written."""
+    rows = [row for row in build.receipt["outputs"] if row["role"] == role]
+    try:
+        if len(rows) != 1:
+            raise _Invalid(f"its receipt lists no output {role}")
+        size, sha256 = rows[0]["size"], rows[0]["sha256"]
+        if size > cap:
+            raise _Invalid(f"its output {role} holds {size} bytes, over the {cap} this reader takes")
+        commit = store.repo.get(build.commit)
+        if not isinstance(commit, pygit2.Commit):
+            raise _Invalid(f"its ref names {build.commit}, no commit")
+        blob = _blob(store.repo, commit.tree, role, max(size, _POINTER_CAP))
+        if blob.size == size and hashlib.sha256(blob.data).hexdigest() == sha256:
+            return blob.data
+        return _large_output(store, project_id, blob, role, (sha256, size))
+    except _Invalid as invalid:
+        message = f"the build of {build.receipt['recipe']['version_commit']} isn't whole: {invalid}"
+        return error(WRONG_VERSION, role, message[:_MESSAGE_MAX], subject=role)
+
+
+def _large_output(
+    store: Store, project_id: str, blob: pygit2.Blob, role: str, expected: tuple[str, int]
+) -> bytes:
+    """The bytes of the ``<C>/large/`` file the pointer ``blob`` at ``role`` names, held to ``expected``."""
+    sha256, size = expected
+    if blob.size > _POINTER_CAP:
+        raise _Invalid(f"its output {role} isn't the bytes its receipt names")
+    try:
+        pointer = LargePointer.model_validate_json(blob.data, strict=True)
+    except ValidationError:
+        raise _Invalid(f"its output {role} isn't the bytes its receipt names") from None
+    if (pointer.sha256, pointer.size) != expected:
+        raise _Invalid(f"its output {role} points to other bytes than its receipt names")
+    with _large_folder(store, project_id, create=False) as large:
+        data = None if large is None else _large_bytes(large, sha256, size)
+    if data is None or len(data) != size or hashlib.sha256(data).hexdigest() != sha256:
+        raise _Invalid(f"its large output {role} isn't in the project's large files with its bytes")
+    return data
+
+
+def _large_bytes(large: int, sha256: str, size: int) -> bytes | None:
+    """At most ``size`` plus one bytes of the regular file ``<C>/large/<sha256>``, None when it can't be read."""
+    try:
+        fd = os.open(sha256, _FILE, dir_fd=large)
+    except OSError:
+        return None
+    try:
+        return _read_fd(fd, size) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+    except _Changed:
+        return None
+    finally:
+        os.close(fd)
 
 
 # Files of the job directory

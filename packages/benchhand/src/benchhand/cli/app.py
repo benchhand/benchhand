@@ -15,6 +15,7 @@ from benchhand.cli.mcp import mcp
 from benchhand.cli.recovered import recovered
 from benchhand.cli.replay import replay
 from benchhand.cli.rules import rules
+from benchhand.cli.serve import serve
 from benchhand.cli.setup import setup
 
 app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical CAD.")
@@ -78,5 +79,6 @@ def version(limit: LimitOption = None) -> None:
 
 app.command("doctor")(doctor)
 app.command("mcp")(mcp)
+app.command("serve")(serve)
 app.command("install")(install)
 app.command("replay")(replay)
