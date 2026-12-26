@@ -177,7 +177,7 @@ markers = [
   "agent: an agent-driven eval task (spec 017); never in CI",
   "eval_smoke: the candidate's eval smoke (spec 017): the simple suite and the corpus replay; the release gate runs `pytest -m eval_smoke`, and `task eval-smoke` runs it on the wheels about to be published",
   "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
-  "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (test_provider_environments.py)",
+  "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (api/provider_environments/test_warmer.py)",
 ]
 
 [tool.pyright]

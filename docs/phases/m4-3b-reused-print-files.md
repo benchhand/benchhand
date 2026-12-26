@@ -37,7 +37,7 @@ Every test is in `packages/benchhand-core/tests/kernel/test_build_process.py` un
 | Print files exported in another environment than the preflight's, or in one the host reports no key of, are neither keyed nor stored; a build launched in that environment exports afresh, and a third reuses | `test_print_files_exported_in_another_environment_than_the_preflight_s_are_never_stored_under_its_key` | fails on ebf3a255 (the first build's rows are keyed under A) |
 | A model edited while a part with no exporter key builds fails `build.source_changed` and is never credited | `test_a_model_edited_while_a_part_with_no_exporter_key_builds_is_never_credited` | fails on ebf3a255 (no `cache.source_changed`) |
 | A header the kernel's environment doesn't satisfy refuses a part with no exporter key before dispatch | `test_a_header_the_kernel_s_environment_doesnt_satisfy_refuses_a_part_with_no_exporter_key` | fails on ebf3a255 (LMP-0004 was dispatched) |
-| A provider call's use names the environment key it was launched in | `api/test_provider_environments.py::test_freecad_provider_with_a_pinned_file_that_matches_its_sha256_sees_the_file_and_the_key` | fails on ebf3a255 (`ProviderUse` has no `environment_key`) |
+| A provider call's use names the environment key it was launched in | `api/provider_environments/test_launches.py::test_freecad_provider_with_a_pinned_file_that_matches_its_sha256_sees_the_file_and_the_key` | fails on ebf3a255 (`ProviderUse` has no `environment_key`) |
 
 ## Departures
 
