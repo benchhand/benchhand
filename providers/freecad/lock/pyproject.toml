@@ -10,7 +10,7 @@
 [project]
 name = "freecad-provider-lock"
 version = "0.0.0"
-requires-python = "==3.11.*"
+requires-python = "==3.15.*"
 dependencies = ["benchhand-provider", "benchhand-contracts"]
 
 [tool.uv]

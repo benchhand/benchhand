@@ -24,13 +24,13 @@ dev = [
   "pyright==1.1.414",
   "vulture==2.16",
   "pytest-cov==7.1.0",
-  "pytest-xdist==3.8.0",
+  "pytest-xdist==3.9.0",
   "pytest-split==0.11.0",
   "import-linter==2.18",               # `task import-lint`: the import contracts in [tool.importlinter]
   # hypothesis-jsonschema 0.23.2 calls hypothesis.internal.conjecture.utils.many, which 6.172.0 removed.
-  "hypothesis==6.171.0",
+  "hypothesis==6.173.3",
   "hypothesis-jsonschema==0.23.2",
-  "tzdata==2025.2",
+  "tzdata==2025.3",
   "pint==0.25.3",                  # test oracle for the unit table (tests/test_quantity_pint_oracle.py); never a runtime dependency
   "pytest-randomly==5.1.0",
   "pytest-timeout==2.4.0",
