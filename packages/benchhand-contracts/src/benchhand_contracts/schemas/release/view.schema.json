@@ -1,0 +1,373 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/release/view.schema.json",
+  "title": "ReleaseView",
+  "description": "Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "version_commit",
+    "build_commit",
+    "checks",
+    "waivable",
+    "failed",
+    "payload",
+    "missing",
+    "mates_with"
+  ],
+  "properties": {
+    "version": {
+      "description": "The version, without the tag prefix",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "version_commit": {
+      "description": "The commit the version's tag names",
+      "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+    },
+    "build_commit": {
+      "description": "The version's kept build, <P>/builds/<V>",
+      "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+    },
+    "checks": {
+      "description": "One result per release check and subject, in check order",
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/ReleaseResult"
+      }
+    },
+    "waivable": {
+      "description": "Each (check, subject) whose results are warn or unknown, and none fail: a waiver must name it",
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/ReleasePair"
+      }
+    },
+    "failed": {
+      "description": "Each (check, subject) with a fail: never waived, and the release is blocked while one stands",
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/ReleasePair"
+      }
+    },
+    "payload": {
+      "description": "Every zip entry but manifest.json, sorted by path",
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/PayloadEntry"
+      }
+    },
+    "missing": {
+      "description": "The version's source paths that [source] no_redistribute keeps out of the zip, sorted",
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/PayloadPath"
+      }
+    },
+    "mates_with": {
+      "description": "Each interface that joins an existing part to a part that isn't existing, by interface id",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/MatesWith"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0",
+      "version_commit": "1111111111111111111111111111111111111111",
+      "build_commit": "2222222222222222222222222222222222222222",
+      "checks": [
+        {
+          "check": "requirements_met",
+          "subject": "REQ-101",
+          "status": "fail",
+          "reason": "requirement.not_met",
+          "message": "REQ-101: mass_target on LMP-0004 measured 60 g, against at most 50 g",
+          "measured": {
+            "quantity": "mass",
+            "value": 60,
+            "unit": "g"
+          },
+          "limit": {
+            "max": 50,
+            "unit": "g"
+          },
+          "credit": "measured",
+          "covers": [
+            {
+              "milestone": "build",
+              "check": "mass_target",
+              "subject": "LMP-0004",
+              "status": "pass",
+              "reasons": [],
+              "message": "60 g, within 10 % of the 60 g target",
+              "measured": {
+                "quantity": "mass",
+                "value": 60,
+                "unit": "g"
+              }
+            }
+          ]
+        },
+        {
+          "check": "drift_accepted",
+          "subject": "project",
+          "status": "unknown",
+          "reason": "check.not_built",
+          "message": "kernel drift isn't assessed yet (M4.4), so drift_accepted is unknown until waived",
+          "covers": []
+        }
+      ],
+      "waivable": [
+        {
+          "milestone": "release",
+          "check": "drift_accepted",
+          "subject": "project",
+          "status": "unknown",
+          "reasons": [
+            "check.not_built"
+          ],
+          "message": "kernel drift isn't assessed yet (M4.4), so drift_accepted is unknown until waived"
+        }
+      ],
+      "failed": [
+        {
+          "milestone": "release",
+          "check": "requirements_met",
+          "subject": "REQ-101",
+          "status": "fail",
+          "reasons": [
+            "requirement.not_met"
+          ],
+          "message": "REQ-101: mass_target on LMP-0004 measured 60 g, against at most 50 g"
+        }
+      ],
+      "payload": [
+        {
+          "path": "env/lock.txt",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "size": 1024
+        }
+      ],
+      "missing": [],
+      "mates_with": []
+    }
+  ],
+  "$defs": {
+    "ReleaseCheckId": {
+      "description": "A release check",
+      "enum": [
+        "save_checks",
+        "build_checks",
+        "outputs_present",
+        "requirements_met",
+        "drift_accepted",
+        "machine_resolved"
+      ]
+    },
+    "ReleaseResult": {
+      "description": "One release check's result on one subject, at the release milestone: its status, the finding code that says why when it isn't pass, its message, and the pairs it covers that aren't pass or not_applicable (every verified_by pair for requirements_met). measured and limit are requirements_met's: the value judged and the limit it was judged against. credit is requirements_met's: measured when a check measured it, asserted when only its author's status says met, none otherwise",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "subject",
+        "status",
+        "message",
+        "covers"
+      ],
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/ReleaseCheckId"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "status": {
+          "$ref": "../process/check-result.schema.json#/$defs/CheckResultStatus"
+        },
+        "reason": {
+          "$ref": "../common/finding.schema.json#/$defs/FindingCode"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "measured": {
+          "$ref": "../process/check-result.schema.json#/$defs/CheckResultMeasured"
+        },
+        "limit": {
+          "$ref": "../project/requirements.schema.json#/$defs/ProjectRequirementLimit"
+        },
+        "credit": {
+          "$ref": "#/$defs/RequirementCredit"
+        },
+        "covers": {
+          "type": "array",
+          "maxItems": 100000,
+          "items": {
+            "$ref": "#/$defs/ReleasePair"
+          }
+        }
+      }
+    },
+    "RequirementCredit": {
+      "description": "How a requirement's result was reached: measured by a check, asserted by its author only, or none",
+      "enum": [
+        "measured",
+        "asserted",
+        "none"
+      ]
+    },
+    "ReleasePair": {
+      "description": "One (check, subject) pair of a save, build or release result: its milestone, its status (missing when no result names it), the finding codes of its results, its first result's message, and the value it measured",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "milestone",
+        "check",
+        "subject",
+        "status",
+        "reasons",
+        "message"
+      ],
+      "properties": {
+        "milestone": {
+          "$ref": "../process/check-result.schema.json#/$defs/CheckResultMilestone"
+        },
+        "check": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "../process/check-result.schema.json#/$defs/CheckResultStatus"
+            },
+            {
+              "const": "missing"
+            }
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "../common/finding.schema.json#/$defs/FindingCode"
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "measured": {
+          "$ref": "../process/check-result.schema.json#/$defs/CheckResultMeasured"
+        }
+      }
+    },
+    "PayloadPath": {
+      "description": "A zip entry's path: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character",
+      "type": "string",
+      "maxLength": 4096,
+      "pattern": "^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    },
+    "PayloadEntry": {
+      "description": "One zip entry: its path in the zip, and the sha256 and size of its bytes",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "size"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/PayloadPath"
+        },
+        "sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "MatesWith": {
+      "description": "An interface that joins an existing part to a part that isn't existing: what the product attaches to (O28)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interface",
+        "existing",
+        "part",
+        "kind"
+      ],
+      "properties": {
+        "interface": {
+          "$ref": "../project/interfaces.schema.json#/$defs/ProjectInterfaceId"
+        },
+        "existing": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "part": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "kind": {
+          "$ref": "../project/interfaces.schema.json#/$defs/ProjectInterfaceKind"
+        }
+      }
+    },
+    "ReleaseWaiver": {
+      "description": "A waiver: the (check, subject) it names and the person's reason",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "subject",
+        "reason"
+      ],
+      "properties": {
+        "check": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "reason": {
+          "description": "The person's reason, of 1 to 4,000 characters with at least one that isn't white space",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
+        }
+      }
+    }
+  }
+}

@@ -90,6 +90,7 @@ __all__ = [
     "checks_too_large",
     "empty_job_folder",
     "make_new_job_folder",
+    "materialise_version",
     "open_job",
     "open_job_folder",
     "publish_in_job",
@@ -655,6 +656,21 @@ def _unlink_own(folder: int, name: str) -> None:
 def _source_folder(job: int) -> int:
     os.mkdir(SOURCE_DIR, 0o755, dir_fd=job)
     return os.open(SOURCE_DIR, _FOLDER, dir_fd=job)
+
+
+def materialise_version(
+    repo: pygit2.Repository, commit: pygit2.Oid, project_path: str, folder: Path, manifest: VersionManifest
+) -> tuple[Finding, ...] | Finding:
+    """Write V's source of the project folder ``project_path``, and its version documents, into ``folder``, a new
+    empty folder, as a job stages them: the warnings of the links skipped, or the finding that stopped it. A release
+    reads a kept build's part keys over it (design-v8.7 §2 Required outputs, O19)."""
+    target = os.open(folder, _FOLDER)
+    try:
+        return _materialise(repo, commit, project_path, target, manifest)
+    except _Refused as stopped:
+        return stopped.finding
+    finally:
+        os.close(target)
 
 
 def _materialise(

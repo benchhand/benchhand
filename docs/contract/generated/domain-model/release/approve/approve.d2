@@ -1,0 +1,37 @@
+...@../../classes
+direction: right
+
+"release_approve": {
+  class: document
+  label: "approve  «document»"
+  shape: sql_table
+  "version": "string" { constraint: "req" }
+  "view_sha256": "Sha256" { constraint: "req" }
+  "by": "ProjectApprovalBy" { constraint: "req" }
+  "channel": "ProjectApprovalChannel = chat|app" { constraint: "req" }
+  "quote": "ProjectApprovalQuote" { constraint: "req" }
+  "waivers": "ReleaseWaiver[0..10000]"
+}
+"release_approve__ReleaseApprovePayload": {
+  class: owned
+  label: "ReleaseApprovePayload  «type»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "pending_ref": "string" { constraint: "req" }
+  "pending_commit": "CommitId" { constraint: "req" }
+  "manifest_sha256": "Sha256" { constraint: "req" }
+  "approval": "approval" { constraint: "req" }
+}
+"stub__release_view__ReleaseWaiver": {
+  class: stub
+  label: "ReleaseWaiver\n(release/view)"
+  link: "../view/releasewaiver.svg"
+}
+"stub__store_approval": {
+  class: stub
+  label: "approval\n(store/approval)"
+  link: "../../store/approval/approval.svg"
+}
+
+"release_approve"."waivers" -> "stub__release_view__ReleaseWaiver": "waivers [0..10000]" { class: association }
+"release_approve__ReleaseApprovePayload"."approval" -> "stub__store_approval": "approval [1]" { class: association }

@@ -1,0 +1,44 @@
+...@../../classes
+direction: right
+
+"aggregate__store_approval": {
+  class: aggregate
+  label: "approval"
+  "store_approval": {
+    class: document
+    label: "approval  «document»"
+    shape: sql_table
+    "format": "const benchhand.approval/1" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
+    "build_commit": "CommitId" { constraint: "req" }
+    "view_sha256": "Sha256" { constraint: "req" }
+    "payload": "PayloadEntry[0..100000]" { constraint: "req" }
+    "approval": "ReleaseApprovalGiven" { constraint: "req" }
+    "waivers": "ReleaseWaiver[0..10000]" { constraint: "req" }
+    "drift_accepted": "DriftReading = pass|not_applicable|waived" { constraint: "req" }
+  }
+  "store_approval__ReleaseApprovalGiven": {
+    class: owned
+    label: "ReleaseApprovalGiven  «type»"
+    shape: sql_table
+    "by": "ProjectApprovalBy" { constraint: "req" }
+    "channel": "ProjectApprovalChannel = chat|app" { constraint: "req" }
+    "quote": "ProjectApprovalQuote" { constraint: "req" }
+    "at": "ResultTimestamp" { constraint: "req" }
+  }
+}
+"stub__release_view__PayloadEntry": {
+  class: stub
+  label: "PayloadEntry\n(release/view)"
+  link: "../../release/view/view.svg"
+}
+"stub__release_view__ReleaseWaiver": {
+  class: stub
+  label: "ReleaseWaiver\n(release/view)"
+  link: "../../release/view/releasewaiver.svg"
+}
+
+"aggregate__store_approval"."store_approval"."payload" -> "stub__release_view__PayloadEntry": "payload [0..100000]" { class: association }
+"aggregate__store_approval"."store_approval"."approval" -> "aggregate__store_approval"."store_approval__ReleaseApprovalGiven": "approval [1]" { class: composition }
+"aggregate__store_approval"."store_approval"."waivers" -> "stub__release_view__ReleaseWaiver": "waivers [0..10000]" { class: association }

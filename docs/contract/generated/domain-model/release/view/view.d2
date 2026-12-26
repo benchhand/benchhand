@@ -1,0 +1,83 @@
+...@../../classes
+direction: right
+
+"aggregate__release_view": {
+  class: aggregate
+  label: "view"
+  "release_view__PayloadEntry": {
+    class: owned
+    label: "PayloadEntry  «type»"
+    shape: sql_table
+    "path": "PayloadPath" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "size": "integer" { constraint: "req" }
+  }
+  "release_view": {
+    class: document
+    label: "view  «document»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
+    "build_commit": "CommitId" { constraint: "req" }
+    "checks": "ReleaseResult[0..100000]" { constraint: "req" }
+    "waivable": "ReleasePair[0..100000]" { constraint: "req" }
+    "failed": "ReleasePair[0..100000]" { constraint: "req" }
+    "payload": "PayloadEntry[0..100000]" { constraint: "req" }
+    "missing": "PayloadPath[0..100000]" { constraint: "req" }
+    "mates_with": "MatesWith[0..10000]" { constraint: "req" }
+  }
+  "release_view__ReleaseResult": {
+    class: owned
+    label: "ReleaseResult  «type»"
+    shape: sql_table
+    "check": "ReleaseCheckId = save_checks|build_checks|outputs_present|r…" { constraint: "req" }
+    "subject": "string" { constraint: "req" }
+    "status": "CheckResultStatus = pass|fail|warn|unknown|not_applicable" { constraint: "req" }
+    "reason": "FindingCode"
+    "message": "string" { constraint: "req" }
+    "measured": "CheckResultMeasured"
+    "limit": "ProjectRequirementLimit"
+    "credit": "RequirementCredit = measured|asserted|none"
+    "covers": "ReleasePair[0..100000]" { constraint: "req" }
+  }
+  "release_view__ReleasePair": {
+    class: owned
+    label: "ReleasePair  «type»"
+    shape: sql_table
+    "milestone": "CheckResultMilestone = save|build|release" { constraint: "req" }
+    "check": "string" { constraint: "req" }
+    "subject": "string" { constraint: "req" }
+    "status": "CheckResultStatus = pass|fail|warn|unknown|not_applicable o…" { constraint: "req" }
+    "reasons": "FindingCode[0..1000]" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+    "measured": "CheckResultMeasured"
+  }
+  "release_view__MatesWith": {
+    class: owned
+    label: "MatesWith  «type»"
+    shape: sql_table
+    "interface": "ProjectInterfaceId" { constraint: "req" }
+    "existing": "ProjectPartNumber" { constraint: "req" }
+    "part": "ProjectPartNumber" { constraint: "req" }
+    "kind": "ProjectInterfaceKind = fit|fastened|contact" { constraint: "req" }
+  }
+}
+"stub__process_check_result__CheckResultMeasured": {
+  class: stub
+  label: "CheckResultMeasured\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
+}
+"stub__project_requirements__ProjectRequirementLimit": {
+  class: stub
+  label: "ProjectRequirementLimit\n(project/requirements)"
+  link: "../../project/requirements/projectrequirement.svg"
+}
+
+"aggregate__release_view"."release_view__ReleaseResult"."measured" -> "stub__process_check_result__CheckResultMeasured": "measured [0..1]" { class: association }
+"aggregate__release_view"."release_view__ReleaseResult"."limit" -> "stub__project_requirements__ProjectRequirementLimit": "limit [0..1]" { class: association }
+"aggregate__release_view"."release_view__ReleasePair"."measured" -> "stub__process_check_result__CheckResultMeasured": "measured [0..1]" { class: association }
+"aggregate__release_view"."release_view__ReleaseResult"."covers" -> "aggregate__release_view"."release_view__ReleasePair": "covers [0..100000]" { class: composition }
+"aggregate__release_view"."release_view"."checks" -> "aggregate__release_view"."release_view__ReleaseResult": "checks [0..100000]" { class: composition }
+"aggregate__release_view"."release_view" -> "aggregate__release_view"."release_view__ReleasePair": "waivable, failed [0..100000]" { class: composition }
+"aggregate__release_view"."release_view"."payload" -> "aggregate__release_view"."release_view__PayloadEntry": "payload [0..100000]" { class: composition }
+"aggregate__release_view"."release_view"."mates_with" -> "aggregate__release_view"."release_view__MatesWith": "mates_with [0..10000]" { class: composition }

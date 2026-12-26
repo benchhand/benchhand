@@ -1,0 +1,23 @@
+...@../../classes
+direction: right
+
+"release_prepare": {
+  class: document
+  label: "prepare  «document»"
+  shape: sql_table
+  "version": "string" { constraint: "req" }
+}
+"release_prepare__ReleasePreparePayload": {
+  class: owned
+  label: "ReleasePreparePayload  «type»"
+  shape: sql_table
+  "view_sha256": "Sha256" { constraint: "req" }
+  "view": "view" { constraint: "req" }
+}
+"stub__release_view": {
+  class: stub
+  label: "view\n(release/view)"
+  link: "../view/view.svg"
+}
+
+"release_prepare__ReleasePreparePayload"."view" -> "stub__release_view": "view [1]" { class: association }
