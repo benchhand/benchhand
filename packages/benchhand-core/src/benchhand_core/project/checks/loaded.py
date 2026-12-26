@@ -155,8 +155,14 @@ def _optional[T: BaseModel](loaded: Loaded[T], model: type[T]) -> Loaded[T]:
     keeps no model."""
     if len(loaded.findings) != 1 or loaded.findings[0].code != RECORD_MISSING:
         return loaded
+    return absent_file(loaded.path, model)
+
+
+def absent_file[T: BaseModel](path: str, model: type[T]) -> Loaded[T]:
+    """The optional file ``path`` that is absent, as an empty file with no finding. A kind that can't be empty keeps
+    no model."""
     try:
         empty = model.model_validate({})
     except ValidationError:
         empty = None
-    return Loaded(loaded.path, {}, empty, ())
+    return Loaded(path, {}, empty, ())
