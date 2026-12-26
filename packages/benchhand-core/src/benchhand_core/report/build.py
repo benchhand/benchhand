@@ -25,6 +25,7 @@ two of one, or any file that doesn't load, refuses the report."""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +40,7 @@ from benchhand_contracts.models.report.report_schema import (
     BuildReport,
     ReportAnalysisCase,
     ReportBomRow,
+    ReportFieldImage,
     ReportFurnishedPart,
     ReportIdentity,
     ReportInfill,
@@ -52,6 +54,7 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
 
 from benchhand_core.checks.expected import PROJECT, SWEEP_SIDES, load_case_subject, made_parts
+from benchhand_core.kernel.field_image import image_role
 from benchhand_core.kernel.scene import BomLine, Built
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.checks.designation import designation_problem
@@ -89,6 +92,9 @@ class BuildOutcome:
     checks: Sequence[CheckResult]
     analyses: Sequence[AnalysisReport] = ()
     infill: Mapping[str, FdmInfillSuggestion] = field(default_factory=dict)
+    images: Mapping[str, tuple[bytes, Sequence[str]]] = field(default_factory=dict)
+    """The von Mises picture of each load case the build drew, by its role ``analysis/<PN>/<case>.png``: its bytes and
+    the lines it says. The report lists each one and says nothing of it to a check, which never reads it."""
 
 
 @dataclass(frozen=True)
@@ -130,7 +136,7 @@ def build_report(
             "furnished": [
                 _furnished(pn, part) for pn, part in parts.items() if part.supply is PartSupply.existing
             ],
-            "analyses": _analyses(parts, outcome.checks, outcome.analyses),
+            "analyses": _analyses(parts, outcome.checks, (outcome.analyses, outcome.images)),
             "sweeps": _sweeps(pinned.assembly, outcome.checks),
             "mounts": _mounts(pinned.assembly, outcome.checks),
             "infill": _infill(outcome.infill, parts),
@@ -138,9 +144,22 @@ def build_report(
     )
 
 
+def _image(pn: str, case: str, images: Mapping[str, tuple[bytes, Sequence[str]]]) -> ReportFieldImage | None:
+    """The listing of the picture of the case, or None when the build drew none."""
+    role = image_role(pn, case)
+    found = images.get(role)
+    if found is None:
+        return None
+    data, caption = found
+    return ReportFieldImage(path=role, sha256=hashlib.sha256(data).hexdigest(), caption=list(caption))
+
+
 def _analyses(
-    parts: Mapping[str, PartFile], checks: Iterable[CheckResult], analyses: Iterable[AnalysisReport]
+    parts: Mapping[str, PartFile],
+    checks: Iterable[CheckResult],
+    given: tuple[Iterable[AnalysisReport], Mapping[str, tuple[bytes, Sequence[str]]]],
 ) -> list[ReportAnalysisCase]:
+    analyses, images = given
     cases = _cases(parts)
     solves: dict[tuple[str, str], AnalysisReport] = {}
     for each in analyses:
@@ -158,6 +177,7 @@ def _analyses(
             part=pn,
             load_case=case,
             solve=solves.get((pn, case)),
+            image=_image(pn, case, images),
             strength=_matched(results, STRENGTH, load_case_subject(pn, case)),
             stiffness=_matched(results, STIFFNESS, load_case_subject(pn, case)),
         )

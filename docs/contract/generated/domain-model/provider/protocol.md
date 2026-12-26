@@ -508,22 +508,25 @@ Relationships in diagram 27:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
-| KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
 | KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
 | KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
 | SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
 | SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
+| SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
+| SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
 | SolverSolveOutput | composition via `forces` | SolverForceCheck | 1..64 |
 | SolverSolveOutput | composition via `bands` | SolverZoneBand | 0..128 |
+| SolverRenderInput | composition via `solve` | SolverSolveInput | 1 |
 
-### 28. `KernelSectionInput`
+### 28. `KernelPartDiagnostics`
 
-![Diagram 28 of provider/protocol, KernelSectionInput: the table below lists its relationships](protocol/kernelsectioninput.svg)
+![Diagram 28 of provider/protocol, KernelPartDiagnostics: the table below lists its relationships](protocol/kernelpartdiagnostics.svg)
 
 Relationships in diagram 28:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| KernelPartDiagnostics | composition via `error` | KernelPartDiagnostics.error | 0..1 |
 | KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
@@ -534,27 +537,28 @@ Relationships in diagram 28:
 | KernelReachWalk | composition via `envelope_mm` | KernelReachWalk.envelope_mm | 1 |
 | KernelReachWalk | composition via `intervals` | KernelReachInterval | 0..256 |
 | SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..128 |
-| SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
 
-### 29. `SolverSolveInput`
+### 29. `SolverGroupMap`
 
-![Diagram 29 of provider/protocol, SolverSolveInput: the table below lists its relationships](protocol/solversolveinput.svg)
+![Diagram 29 of provider/protocol, SolverGroupMap: the table below lists its relationships](protocol/solvergroupmap.svg)
 
 Relationships in diagram 29:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| KernelSweepRun | composition via `left_out` | KernelSweepFit | 0..10000 |
-| SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
-| SolverSolveInput | composition via `forces` | SolverSolveForce | 1..64 |
+| SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
 | DynamicsHoldOutput | composition via `drift` | DynamicsDrift | 1..64 |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 30. `SolverDensityOutput`
+### 30. `KernelSweepRun`
 
-![Diagram 30 of provider/protocol, SolverDensityOutput: the table below lists its relationships](protocol/solverdensityoutput.svg)
+![Diagram 30 of provider/protocol, KernelSweepRun: the table below lists its relationships](protocol/kernelsweeprun.svg)
 
-Diagram 30 has no relationships.
+Relationships in diagram 30:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| KernelSweepRun | composition via `left_out` | KernelSweepFit | 0..10000 |
 
 Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md), [`drawing/annotations`](../drawing/annotations.md), [`drawing/sheet`](../drawing/sheet.md), [`model/diff`](../model/diff.md), [`project/drawing`](../project/drawing.md), [`project/shared`](../project/shared.md), [`provider/freecad-job`](freecad-job.md).
 
@@ -2864,6 +2868,50 @@ The nodes outside the zone that lie within twice `excludeMm` of one group's face
 | `nodes` | `integer` | yes | The nodes outside the zone within twice `excludeMm` of the group's faces |
 | `maxVonMisesMpa` | `number` | no | The largest von Mises stress in MPa at those nodes, from ccx's stresses at the nodes. Present only when `nodes` isn't 0 |
 
+### `SolverSolveInput`
+
+In diagram 27.
+
+What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that aren't of this deck: of another mesh, material, load, step or increment, with any result block of another increment than the rest, cut short, or with a node twice. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a loaded group whose every node is held.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `mesh` | `AbsPath` | yes | The core's copy of the mesh, a gmsh MSH 4.1 ASCII file of tetrahedra of one order |
+| `meshSha256` | `Sha256` | yes | The digest of that copy, which the group map's `meshSha256` must equal |
+| `groupMap` | `AbsPath` | yes | The core's copy of the group map |
+| `material` | `SolverElasticMaterial` | yes |  |
+| `held` | `SolverGroupId[1..64]` | yes | The groups whose nodes are fixed in every direction. At least one, or the part is free to move |
+| `forces` | `SolverSolveForce[1..64]` | yes | The forces of the load case, one per loaded group |
+| `excludeMm` | `number` | yes | The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound |
+| `results` | `AbsPath` | no | Where the provider writes ccx's results file, the `.frd` of the solve, under `outDir`, as an artifact of the role `results`: one plain name with no folder, which isn't the request's `mesh` or `groupMap` and doesn't exist. Absent when the core wants no picture of the solve (`solver/render`, M6.8b). It is written only for a solve whose loads check, once its results were read and found to be of the deck; a solve that gives a `code` or no result writes none |
+
+### `SolverSolveForce`
+
+In diagram 27.
+
+A total force in N, in the part's frame, spread over one group's faces as a uniform traction
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `group` | `SolverGroupId` | yes |  |
+| `forceN` | `SolverVec3` | yes |  |
+
+### `SolverRenderInput`
+
+In diagram 27.
+
+What a `solver/render` request carries in `input`: the solve to draw, the core's own copy of ccx's results file of that solve, and what the picture says besides the field. `solve` is the very `SolverSolveInput` the solve was sent, less its `results`, so the provider reads the same mesh and group map, makes the same deck and checks the results file against it, as a solve does: a file of another mesh, material, load or increment, cut short or with a node twice, is refused with `invalid-params`. The host checks `input` against this definition before it sends the request, and refuses an `image` that isn't a plain path beneath the request's `outDir`. The provider refuses, with `invalid-params`, an `image` that names the request's mesh, group map or results file, or one that exists. It draws the von Mises stress at each node on the mesh moved by its displacement, scaled so that the largest move is a tenth of the bounding diagonal, and writes the PNG as an artifact of the role `image`. The picture says where the part bends, never by how much.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `solve` | `SolverSolveInput` | yes | The solve's request, which the results file answers, with no `results` |
+| `results` | `AbsPath` | yes | The core's copy of ccx's results file the solve kept, which the solve wrote at its `results` as an artifact of the role `results` |
+| `resultsSha256` | `Sha256` | yes | The digest of that copy |
+| `image` | `AbsPath` | yes | Where the provider writes the PNG, under `outDir`. Its artifact role is `image` |
+| `level` | `integer` | yes | The mesh level the picture is of, from 1, which it says |
+| `converged` | `boolean` | yes | Whether the study that this level ended converged, which the picture says as `converged` or `not converged` |
+| `label` | `string` | yes | The model's label (design-v8.7 §6, C-31), which the picture says in its own line |
+
 ### `KernelSweepFit`
 
 In diagram 27.
@@ -2899,7 +2947,7 @@ In diagram 27.
 
 ### `KernelPartDiagnostics`
 
-In diagram 27.
+In diagram 28.
 
 What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060)
 
@@ -2913,7 +2961,7 @@ What one part's build says of itself, apart from the file it wrote: its part num
 
 ### `KernelPartDiagnostics.error`
 
-In diagram 27.
+In diagram 28.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2921,16 +2969,6 @@ In diagram 27.
 | `message` | `KernelText` | yes |  |
 | `file` | `string` | no | The file, relative to the project root |
 | `line` | `integer` | no |  |
-
-### `HookParamsBase`
-
-In diagram 27.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `projectRoot` | `AbsPath` | yes |  |
-| `outDir` | `AbsPath` | yes |  |
-| `input` | `object` | yes |  |
 
 ### `KernelSectionInput`
 
@@ -3048,7 +3086,7 @@ One group to mark: the faces of one feature, under an id the core chose
 
 ### `SolverGroupMap`
 
-In diagram 28.
+In diagram 29.
 
 The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: which nodes and volume elements belong to each group. The core checks it against the mesh and passes its own copy to `solver/density`. `topopt-scikit` refuses a request with `invalid-params` when a group id of the request isn't in the map, when a node or element id of the map isn't in the mesh, or when the mesh's digest isn't `meshSha256`.
 
@@ -3059,7 +3097,7 @@ The group map, the JSON file a `solver/mesh` request writes at its `groupMap`: w
 
 ### `SolverGroup`
 
-In diagram 28.
+In diagram 29.
 
 One group: the nodes on its faces, and the volume elements that own a face of it
 
@@ -3070,33 +3108,6 @@ One group: the nodes on its faces, and the volume elements that own a face of it
 | `feature` | `SolverFeatureId` | yes |  |
 | `nodes` | `SolverMeshId[]` | yes |  |
 | `elements` | `SolverMeshId[]` | yes |  |
-
-### `SolverSolveInput`
-
-In diagram 29.
-
-What a `solver/solve` request carries in `input`: one load case on one mesh. The provider writes a CalculiX deck for one linear static step, with the part isotropic and linear elastic, every node of each `held` group's faces fixed in every direction, and each force a uniform traction over its group's faces, as the consistent nodal loads of each face's own shape, summed by node over every force. A group's faces are the triangles of the mesh's physical surface whose tag is the group's id, as `solver/mesh` writes them: the provider never rebuilds them from the group's nodes. It runs ccx once and reads back the displacement and the von Mises stress at each node, the reaction at the held nodes and the force at each loaded group's nodes that aren't held, and refuses results that aren't of this deck: of another mesh, material, load, step or increment, with any result block of another increment than the rest, cut short, or with a node twice. It refuses with `invalid-params`, before ccx starts, a mesh whose digest isn't `meshSha256`, a group map that names one key twice in an object, is of another mesh, holds one group id twice, or names a node or element the mesh lacks, a `held` id that isn't a `held` group of the map, a force on a group that isn't a `loaded` group of the map, either one named twice, a held or loaded group that holds no node, or whose nodes and elements aren't those of the mesh's triangles of its physical surface, each of which must be one volume element's face, and a loaded group whose every node is held.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `mesh` | `AbsPath` | yes | The core's copy of the mesh, a gmsh MSH 4.1 ASCII file of tetrahedra of one order |
-| `meshSha256` | `Sha256` | yes | The digest of that copy, which the group map's `meshSha256` must equal |
-| `groupMap` | `AbsPath` | yes | The core's copy of the group map |
-| `material` | `SolverElasticMaterial` | yes |  |
-| `held` | `SolverGroupId[1..64]` | yes | The groups whose nodes are fixed in every direction. At least one, or the part is free to move |
-| `forces` | `SolverSolveForce[1..64]` | yes | The forces of the load case, one per loaded group |
-| `excludeMm` | `number` | yes | The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound |
-
-### `SolverSolveForce`
-
-In diagram 29.
-
-A total force in N, in the part's frame, spread over one group's faces as a uniform traction
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `group` | `SolverGroupId` | yes |  |
-| `forceN` | `SolverVec3` | yes |  |
 
 ### `DynamicsHoldOutput`
 
@@ -3139,6 +3150,16 @@ In diagram 29.
 | `projectRoot` | `AbsPath` | yes |  |
 | `outDir` | `AbsPath` | yes |  |
 | `input` | `CliRunInput` | yes |  |
+
+### `HookParamsBase`
+
+In diagram 29.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `object` | yes |  |
 
 ### `CancelParams`
 
@@ -3195,7 +3216,7 @@ In diagram 29.
 
 ### `KernelSweepRun`
 
-In diagram 29.
+In diagram 30.
 
 What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
 
@@ -3223,6 +3244,20 @@ What a `solver/density` result carries in `output`. A converged run has no code.
 | `achievedVolumeFraction` | `number` | no | The share of the design space's volume the field keeps, from 0 to 1 |
 | `elements` | `integer` | no | The values in the field, one per volume element of the mesh |
 | `libraryVersion` | `string` | yes | The scikit-topt version that ran |
+
+### `SolverRenderOutput`
+
+In diagram 30.
+
+What a `solver/render` result carries in `output`: the figures and the lines the picture says, so that what is drawn is also data. The PNG itself holds the same lines in its `benchhand-caption` text chunk, a JSON array of strings. A render that can't draw, such as a host with no offscreen graphics, is `unknown` with a reason that names `fea.render_failed` and no `output`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `solvedSha256` | `Sha256` | yes | The identity of the solve the picture is of: the `solvedSha256` of `solve`, worked out as `solver/solve` does |
+| `scaleFactor` | `number` | yes | The factor by which the displacement is drawn: the largest move is a tenth of the bounding diagonal, so a picture of a part that didn't move has the factor 1 |
+| `caption` | `string[4]` | yes | The lines the picture says, top to bottom: the level, `converged` or `not converged`, the scale factor and the label |
+| `width` | `integer` | yes | The picture's width in pixels |
+| `height` | `integer` | yes | The picture's height in pixels |
 
 ### `SolverElasticMaterial`
 
@@ -3273,7 +3308,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `SolverGroupRole` | `held`, `loaded`, `keep` | What a group of faces is for. held: fixed in every direction. loaded: carries a force. keep: stays solid in the topology run |
 | `SolverDensityCode` | `topopt.not_converged`, `topopt.no_support`, `topopt.cases_unsupported` | The code of a run that isn't a plain converged run. `topopt.not_converged` keeps its field. The other two are refusals before any iteration |
 | `SolverSolveCode` | `fea.load_mismatch` | fea.load_mismatch: what ccx took of a force or the reaction is off, a force is too small for ccx's printed total to check, or a nonzero force moved nothing |
-| `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `solver/mesh`, `solver/density`, `dynamics/hold`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
+| `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `cad-app/document-export`, `solver/solve`, `solver/mesh`, `solver/render`, `solver/density`, `dynamics/hold`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
 | `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `joint_sweep`, `mount_distance`, `step_query`, `diff`, `draw_sheet`, `tool_reach` |  |
 | `CadAppDocumentProperties.ShapeType` | `Null`, `Compound`, `CompSolid`, `Solid`, `Shell`, `Face`, `Wire`, `Edge`, `Vertex` | A Part::Feature's shape type, as FreeCAD reports it of the shape the feature holds: `Solid` for a solid, `Null` for a feature that holds no shape |

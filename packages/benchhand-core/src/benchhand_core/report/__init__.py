@@ -13,9 +13,11 @@ and reads no file, so the render needs no network. Every file is rendered before
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import json
+from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
 
@@ -57,6 +59,7 @@ BOM_COLUMNS = (
     "sourcing",
 )
 _REPORT_SLOT = "@@REPORT@@"
+_IMAGES_SLOT = "@@IMAGES@@"
 _TEMPLATE = "report.typ"
 
 RenderedReport = dict[str, bytes]
@@ -71,11 +74,20 @@ def _json(report: BuildReport) -> str:
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
-def _page(text: str) -> bytes:
-    """The HTML page with ``text`` in its data script. ``<`` is escaped, so no string in the report can end the
-    script element; JSON reads the escape back as the same character."""
+def _page(text: str, images: Mapping[str, bytes]) -> bytes:
+    """The HTML page with ``text`` in its data script and the pictures, each as a ``data:`` URI by its role, in its
+    own. ``<`` is escaped, so no string in the report can end the script element; JSON reads the escape back as the
+    same character. The pictures are in the page only: the PDF names them, and so stays the same bytes."""
     head, _, tail = _asset("page.html").partition(_REPORT_SLOT)
-    return (head + text.replace("<", "\\u003c") + tail).encode("utf-8")
+    middle, _, end = tail.partition(_IMAGES_SLOT)
+    uris = {
+        role: "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+        for role, data in sorted(images.items())
+    }
+    pictures = json.dumps(uris, ensure_ascii=True)
+    return (head + text.replace("<", "\\u003c") + middle + pictures.replace("<", "\\u003c") + end).encode(
+        "utf-8"
+    )
 
 
 def report_compiler(report: BuildReport) -> typst.Compiler:
@@ -124,16 +136,19 @@ def _bom(report: BuildReport) -> bytes:
     return out.getvalue().encode("utf-8")
 
 
-def render_report(report: BuildReport, *, limit: int | None = None) -> RenderedReport:
-    """The bytes of each report file by its path in the build tree. ``ReportRefusedError`` when Typst refuses or
-    warns, or, given a ``limit``, when ``report.json`` alone is past it, before Typst sets anything."""
+def render_report(
+    report: BuildReport, *, limit: int | None = None, images: Mapping[str, bytes] | None = None
+) -> RenderedReport:
+    """The bytes of each report file by its path in the build tree. ``images`` gives the bytes of each picture the
+    report lists, by its path: the page shows them. ``ReportRefusedError`` when Typst refuses or warns, or, given a
+    ``limit``, when ``report.json`` alone is past it, before Typst sets anything."""
     text = _json(report)
     size = len(text.encode("utf-8"))
     if limit is not None and size > limit:
         raise ReportRefusedError(f"{JSON_PATH} would be {size} bytes, past the {limit} a build output holds")
     return {
         JSON_PATH: text.encode("utf-8"),
-        INDEX_PATH: _page(text),
+        INDEX_PATH: _page(text, images or {}),
         PDF_PATH: _pdf(report),
         BOM_PATH: _bom(report),
     }

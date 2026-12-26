@@ -57,6 +57,9 @@ model SolverSolveInput {
   /** The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound */
   @minValueExclusive(0)
   excludeMm: float64;
+
+  /** Where the provider writes ccx's results file, the `.frd` of the solve, under `outDir`, as an artifact of the role `results`: one plain name with no folder, which isn't the request's `mesh` or `groupMap` and doesn't exist. Absent when the core wants no picture of the solve (`solver/render`, M6.8b). It is written only for a solve whose loads check, once its results were read and found to be of the deck; a solve that gives a `code` or no result writes none */
+  results?: AbsPath;
 }
 
 /** A total force in N, in the part's frame, spread over one group's faces as a uniform traction */

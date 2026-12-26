@@ -33,3 +33,11 @@ union SolverDensityParams {
 union SolverDensityResult {
   HookResultBase,
 }
+
+union SolverRenderParams {
+  HookParamsBase,
+}
+
+union SolverRenderResult {
+  HookResultBase,
+}

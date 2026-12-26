@@ -136,13 +136,14 @@ def test_probe_gives_the_gpl_notice_naming_both_tools_and_where_upstream_publish
         assert part in notice
 
 
-def test_the_manifest_declares_the_solve_and_mesh_hooks_and_the_probe_entry_with_a_uv_environment_and_a_lock() -> (
+def test_the_manifest_declares_the_solve_mesh_and_render_hooks_and_the_probe_entry_with_a_uv_environment_and_a_lock() -> (
     None
 ):
     manifest = load_manifest(MANIFEST)
     assert manifest["hooks"] == [
         {"kind": "solver", "id": "solve"},
         {"kind": "solver", "id": "mesh"},
+        {"kind": "solver", "id": "render"},
         {"kind": "cli", "id": "run"},
     ]
     assert [entry["name"] for entry in manifest["cli"]] == ["probe"]

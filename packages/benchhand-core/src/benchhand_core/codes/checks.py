@@ -23,6 +23,7 @@ CODES: Mapping[str, str] = {
     "check.subject_ambiguous": "the record names one subject of a check twice, such as two load cases of one part with one id, so no result can be told to be of one of them and the pair fails",
     "enclosure.not_required": "a made part's resolved material needs no enclosure, so the check registry declares fdm.enclosure not applicable to it",
     "fea.feature_unknown": "a load case names a feature whose witness points resolve to no face of the part's STEP, so nothing is meshed and its fea.strength and fea.stiffness are unknown",
+    "fea.image_failed": "the picture of a load case, which a person looks at and no check reads, couldn't be drawn from the solve's results, so the build has none of it and its planned output is missing",
     "fea.load_mismatch": "what the solver took of a load case's force, or the reaction at its held faces, is off the authored force by more than 0.1 %, or the solve's reply checks other forces than its request sent, so the solve sets no measured value and both checks are unknown",
     "fea.load_unapplied": "a force of a load case falls on a feature whose faces hold no mesh node, so the case isn't solved and both checks are unknown",
     "fea.material_missing": "a load case's material states no e_mpa and nu, or no strength_mpa for fea.strength, so the value it needs isn't judged and the result is unknown",

@@ -29,6 +29,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `report/report.schema.json` (version `0.5.0`) is provisional. It adds the optional `image` of a `ReportAnalysisCase`, a `ReportFieldImage` (design-v8.8 §M6.8; M6.8b, bead `bhn-bn3w.9.23`): the build-tree path of the von Mises picture of the case, `analysis/<PN>/<case>.png`, its sha256 and the lines the picture says (the mesh level, `converged` or `not converged`, the displacement scale factor and the model's label). `report/index.html` shows the picture, and `report/report.pdf` names its path and says the same lines, with no picture in it, so the PDF's bytes stay the same across renders. The picture is for a person: no check reads it and it earns no credit.
+        Migration note: none: a report that 0.4.0 accepted still validates, and the field is absent when the build drew no picture of the case.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `report/report.schema.json` (version `0.4.0`) is provisional. It adds the required `infill`: one `ReportInfill` per FDM part with a converged load case that a requirement's limit judges (M6.5c, design-v8.8), in part-number order, each holding its `part` and the `process/fdm` `FdmInfillSuggestion`, which is labelled "suggestion; unvalidated scaling". It is empty when no part has one. It is never a check result.\n
@@ -70,7 +77,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("https://benchhand.dev/contracts/report/report.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -199,12 +206,37 @@ model ReportAnalysisCase {
   /** The solver's report of the case, which carries its model's label (C-31); absent when none exists */
   solve?: Solver.Analysis.AnalysisReport;
 
+  /** The picture of the case the build drew, which is for a person and is read by no check; absent when the build drew none, such as with no solver */
+  image?: ReportFieldImage;
+
   /** The matched result of fea.strength on the case (design-v8.7 §2 Matching) */
   strength: Process.CheckResult.CheckResult;
 
   /** The matched result of fea.stiffness on the case */
   stiffness: Process.CheckResult.CheckResult;
 }
+
+/** The von Mises picture of one load case at its finest mesh level (design-v8.8 §M6.8): where it is in the build tree, the sha256 of its bytes, and the lines it says. It is never evidence of a check */
+model ReportFieldImage {
+  /** The picture's role in the build tree, analysis/<PN>/<case>.png */
+  @pattern("^analysis/[A-Za-z0-9][A-Za-z0-9._-]*/[a-z][a-z0-9_-]*\\.png$")
+  @maxLength(200)
+  path: string;
+
+  /** The sha256 of the picture's bytes */
+  @pattern("^[0-9a-f]{64}$")
+  sha256: string;
+
+  /** The lines the picture says, top to bottom: the mesh level, converged or not converged, the displacement scale factor and the model's label */
+  @minItems(1)
+  @maxItems(8)
+  caption: ReportImageLine[];
+}
+
+/** One line a picture says */
+@minLength(1)
+@maxLength(200)
+scalar ReportImageLine extends string;
 
 /** The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here */
 model ReportSweep {
