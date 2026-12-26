@@ -1,0 +1,332 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``release.prepare`` and ``release.approve`` on a saved, built and attached lamp (design-v8.7 §5 Release, steps 1
+and 2; §10; O3, O11, O19, C-09, C-10; bead bhn-hdcaj.5, M4.5).
+
+Each case saves a copy of ``tests/fixtures/lamp-fdm`` (or ``lamp-fdm-steps``), builds it with the real
+``build_version`` on the in-process kernel of ``kernel/test_attach.py`` and attaches it with the real ``attach``, then
+runs the real :func:`~benchhand_core.release.view.prepare` and :func:`~benchhand_core.release.approve.approve` and
+reads the refs and commits back from git. On main, ``benchhand_core.release`` doesn't exist."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import pygit2
+import pytest
+from benchhand_contracts import Finding
+from benchhand_contracts.models.flow.guide_schema import Result
+from benchhand_contracts.models.release.approve_schema import ReleaseApproveArguments
+from benchhand_contracts.models.release.view_schema import ReleaseWaiver
+from benchhand_contracts.models.store.approval_schema import ReleaseApproval
+from benchhand_contracts.models.store.release_manifest_schema import ReleaseManifest
+from benchhand_core.flow.advisory import FlowFacts, conditions, read_facts
+from benchhand_core.kernel.attach import build_ref
+from benchhand_core.release.approve import Approval, Approved, approve
+from benchhand_core.release.pending import pending_ref
+from benchhand_core.release.view import Prepared, prepare
+from git_support import CHECKOUT
+from kernel.test_attach import _attached, _build
+from project.save_support import World, saved, world
+from pydantic import ValidationError
+
+_STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
+
+
+def _built(
+    tmp_path: Path, edit: Callable[[Path], None] | None = None, source: Path | None = None
+) -> tuple[World, str]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    project = world(tmp_path, lamp=source is None, source=source)
+    if edit is not None:
+        edit(project.folder)
+    version = saved(project.save("the lamp")).version
+    _attached(project, _build(project, version))
+    return project, version
+
+
+def _prepared(project: World, version: str) -> Prepared:
+    found = prepare(project.open(), version)
+    assert isinstance(found, Prepared), found
+    return found
+
+
+def _waivers(prepared: Prepared) -> list[ReleaseWaiver]:
+    return [
+        ReleaseWaiver(
+            check=pair.check, subject=pair.subject, reason=f"accepted for the bench prototype: {pair.check}"
+        )
+        for pair in prepared.view.waivable
+    ]
+
+
+def _approval(prepared: Prepared, **changed: object) -> Approval:
+    fields: dict[str, object] = {
+        "version": prepared.view.version,
+        "view_sha256": prepared.view_sha256,
+        "by": "Sjors",
+        "channel": "chat",
+        "quote": "Release it with those waivers",
+        "waivers": _waivers(prepared),
+        **changed,
+    }
+    return Approval(**fields)  # type: ignore[arg-type]
+
+
+def _refs(project: World) -> dict[str, str]:
+    repo = pygit2.Repository(str(project.root))
+    return {name: str(repo.references[name].target) for name in repo.references if "release-pending" in name}
+
+
+def _data(tree: pygit2.Tree, path: str) -> bytes:
+    blob = tree[path]
+    assert isinstance(blob, pygit2.Blob)
+    return blob.data
+
+
+def _code(found: object) -> str:
+    assert isinstance(found, Finding), found
+    return found.code
+
+
+@pytest.fixture
+def lamp(tmp_path: Path) -> tuple[World, str]:
+    return _built(tmp_path)
+
+
+def test_the_lamp_s_gate_view_lists_each_pair_that_needs_a_waiver_and_its_digest_is_stable(
+    lamp: tuple[World, str],
+) -> None:
+    project, version = lamp
+    first, again = _prepared(project, version), _prepared(project, version)
+
+    assert first.view_sha256 == again.view_sha256
+    view = first.view
+    assert view.failed == []
+    waivable = {(pair.check, pair.subject): pair for pair in view.waivable}
+    sourcing = waivable[("references", "project")]
+    assert sourcing.reasons == ["part.sourcing_unresolved"] and "LMP-0010" in sourcing.message
+    assert waivable[("fdm.min_feature", "LMP-0001")].reasons == ["wall.sampled"]
+    assert waivable[("requirements_met", "REQ-004")].reasons == ["requirement.not_measured"]
+    assert ("drift_accepted", "project") in waivable
+    paths = {entry.path for entry in view.payload}
+    assert {
+        "index.html",
+        "report.pdf",
+        "bom.csv",
+        "viewer.html",
+        "step/product.step",
+        "env/lock.txt",
+    } <= paths
+    assert "manifest.json" not in paths and "report/report.json" not in paths
+    assert "source/requirements.toml" in paths
+    assert [(each.interface, each.existing, each.part) for each in view.mates_with] == [
+        ("IF-006", "LMP-0003", "LMP-0004")
+    ]
+
+
+def test_an_approval_without_the_user_s_name_or_words_is_refused_and_writes_nothing(
+    lamp: tuple[World, str],
+) -> None:
+    project, version = lamp
+    prepared = _prepared(project, version)
+
+    assert _code(approve(project.open(), _approval(prepared, by="  "))) == "release.approval_missing"
+    assert _code(approve(project.open(), _approval(prepared, quote=""))) == "release.approval_missing"
+    assert _code(approve(project.open(), _approval(prepared, channel="auto"))) == "release.approval_missing"
+    with pytest.raises(ValidationError):
+        ReleaseApproveArguments.model_validate({"version": version, "view_sha256": prepared.view_sha256})
+    assert _refs(project) == {}
+
+
+def test_a_stale_digest_is_refused_and_writes_nothing(lamp: tuple[World, str]) -> None:
+    project, version = lamp
+    prepared = _prepared(project, version)
+
+    found = approve(project.open(), _approval(prepared, view_sha256="0" * 64))
+
+    assert _code(found) == "release.stale"
+    assert isinstance(found, Finding) and prepared.view_sha256 in found.message
+    assert _refs(project) == {}
+
+
+def test_a_waivable_pair_no_waiver_names_blocks_the_release(lamp: tuple[World, str]) -> None:
+    project, version = lamp
+    prepared = _prepared(project, version)
+    left_out = [each for each in _waivers(prepared) if each.subject != "REQ-004"]
+
+    found = approve(project.open(), _approval(prepared, waivers=left_out))
+
+    assert _code(found) == "release.blocked"
+    assert isinstance(found, Finding) and "(requirements_met, REQ-004)" in found.message
+    assert _refs(project) == {}
+
+
+def test_an_approval_stores_its_record_and_manifest_bytes_and_an_open_reports_the_release_interrupted(
+    lamp: tuple[World, str],
+) -> None:
+    project, version = lamp
+    prepared = _prepared(project, version)
+
+    approved = approve(project.open(), _approval(prepared))
+
+    assert isinstance(approved, Approved), approved
+    opened = project.open()
+    assert _refs(project) == {pending_ref(opened.project_id, version): str(approved.commit)}
+    repo = pygit2.Repository(str(project.root))
+    commit = repo[approved.commit].peel(pygit2.Commit)
+    assert commit.parent_ids == [repo.references[build_ref(opened.project_id, prepared.pinned.commit)].target]
+    stored_bytes = _data(commit.tree, "manifest.json")
+    stored = ReleaseApproval.model_validate_json(_data(commit.tree, "approval.json"))
+    manifest = ReleaseManifest.model_validate_json(stored_bytes)
+    assert stored.view_sha256 == prepared.view_sha256 and stored.payload == prepared.view.payload
+    expected = {(pair.check, pair.subject) for pair in prepared.view.waivable}
+    assert {(each.check, each.subject) for each in manifest.waivers} == expected
+    assert all(each.reason.startswith("accepted for the bench prototype") for each in manifest.waivers)
+    req_004 = next(each for each in manifest.release_checks if each.subject == "REQ-004")
+    assert (
+        req_004.status.value,
+        req_004.reading.value,
+        req_004.credit.value if req_004.credit else None,
+    ) == (
+        "unknown",
+        "waived",
+        "none",
+    )
+    interrupted = [each for each in opened.findings if each.code == "release.interrupted"]
+    assert len(interrupted) == 1 and f"release.compose({version})" in interrupted[0].message
+    reopened = pygit2.Repository(str(project.root))
+    pending = reopened[reopened.references[pending_ref(opened.project_id, version)].target].peel(
+        pygit2.Commit
+    )
+    assert _data(pending.tree, "manifest.json") == stored_bytes
+    assert json.loads(stored_bytes)["format"] == "benchhand.release/1"
+
+
+def test_a_newer_approval_moves_the_pending_release_by_matching_update(lamp: tuple[World, str]) -> None:
+    project, version = lamp
+    prepared = _prepared(project, version)
+    first = approve(project.open(), _approval(prepared))
+    second = approve(project.open(), _approval(prepared, quote="Yes, release it"))
+
+    assert isinstance(first, Approved) and isinstance(second, Approved)
+    assert first.commit != second.commit
+    assert _refs(project) == {second.ref: str(second.commit)}
+
+
+def _mismatched_requirement(folder: Path) -> None:
+    with (folder / "requirements.toml").open("a") as file:
+        file.write(
+            '\n[REQ-101]\ntext = "The head weighs at most 50 g"\npriority = "must"\nquantity = "mass"\n'
+            'limit = { max = 50, unit = "g" }\nverified_by = [{ check = "readback", subject = "LMP-0004" }]\n'
+        )
+
+
+def test_a_waiver_that_names_a_failing_pair_is_refused_with_waiver_on_fail(tmp_path: Path) -> None:
+    project, version = _built(tmp_path, _mismatched_requirement)
+    prepared = _prepared(project, version)
+
+    assert ("references", "project") in {(pair.check, pair.subject) for pair in prepared.view.failed}
+    waiver = ReleaseWaiver(check="references", subject="project", reason="the link is fine")
+    found = approve(project.open(), _approval(prepared, waivers=[*_waivers(prepared), waiver]))
+
+    assert _code(found) == "waiver.on_fail"
+    assert _code(approve(project.open(), _approval(prepared))) == "release.blocked"
+    assert _refs(project) == {}
+
+
+_OWN_FLOW = """
+[[stages]]
+id = "concept"
+title = "Concept"
+guides = {}
+outputs = []
+
+[[stages]]
+id = "layout"
+title = "Layout"
+guides = {}
+outputs = []
+
+[[transitions]]
+from = "concept"
+to = "layout"
+
+[[transitions.when]]
+cel = 'version.save_checks.size() > 0 && version.save_checks.all(c, c.status == "pass")'
+message = "a save check isn't pass"
+next = "version.save"
+"""
+
+
+def _own_flow(folder: Path) -> None:
+    flow = folder / "flow.toml"
+    flow.write_text(flow.read_text() + _OWN_FLOW)
+
+
+def _at_concept(folder: Path) -> None:
+    _own_flow(folder)
+    settings = folder / "benchhand.toml"
+    settings.write_text(settings.read_text() + '\n[flow]\nstage = "concept"\n')
+
+
+def test_at_the_concept_stage_with_unmet_conditions_prepare_and_approve_run_and_no_release_result_changes(
+    tmp_path: Path,
+) -> None:
+    first, first_version = _built(tmp_path / "first", _own_flow)
+    staged, staged_version = _built(tmp_path / "staged", _at_concept)
+    opened = staged.open()
+    facts = read_facts(staged.folder, opened.project_id, opened.project_path, opened.stage)
+    assert isinstance(facts, FlowFacts), facts
+
+    assert opened.stage == "concept"
+    assert any(each.result is not Result.pass_ for each in conditions(facts))
+    before, after = _prepared(first, first_version), _prepared(staged, staged_version)
+    dumped = [(each.check, each.subject, each.status, each.reason) for each in before.view.checks]
+    assert [(each.check, each.subject, each.status, each.reason) for each in after.view.checks] == dumped
+    assert isinstance(approve(opened, _approval(after)), Approved)
+
+
+def _rebind_a_part_key(project: World, version: str) -> None:
+    """Replace the attached build with one whose receipt's first keyed part row names another key."""
+    opened = project.open()
+    repo = pygit2.Repository(str(project.root))
+    prepared = _prepared(project, version)
+    name = build_ref(opened.project_id, prepared.pinned.commit)
+    build = repo[repo.references[name].target].peel(pygit2.Commit)
+    receipt = json.loads(_data(build.tree, "receipt.json"))
+    row = next(each for each in receipt["parts"] if "key" in each)
+    row["key"] = "f" * 64
+    builder = repo.TreeBuilder(build.tree)
+    builder.insert("receipt.json", repo.create_blob(json.dumps(receipt).encode()), pygit2.enums.FileMode.BLOB)
+    tree = builder.write()
+    commit = repo.create_commit(None, build.author, build.committer, build.message, tree, build.parent_ids)
+    repo.references[name].set_target(commit)
+
+
+def test_a_receipt_part_key_the_version_s_source_doesn_t_recompute_fails_outputs_present(
+    lamp: tuple[World, str],
+) -> None:
+    project, version = lamp
+    _rebind_a_part_key(project, version)
+
+    prepared = _prepared(project, version)
+    present = next(each for each in prepared.view.checks if each.check.value == "outputs_present")
+
+    assert (present.status.value, present.reason) == ("fail", "output.reuse_unbound")
+    assert ("outputs_present", "project") in {(pair.check, pair.subject) for pair in prepared.view.failed}
+
+
+def test_a_version_with_assembly_steps_whose_build_plans_no_build_guide_is_release_unplanned_entry(
+    tmp_path: Path,
+) -> None:
+    project, version = _built(tmp_path, source=_STEPS)
+
+    found = prepare(project.open(), version)
+
+    assert _code(found) == "release.unplanned_entry"
+    assert isinstance(found, Finding) and found.subject == "assembly.html"

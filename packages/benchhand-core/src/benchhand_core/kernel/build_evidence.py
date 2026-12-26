@@ -132,6 +132,7 @@ __all__ = [
     "read_held_output",
     "receipts_by_commit",
     "receipts_of",
+    "unbound_part",
 ]
 
 EVIDENCE_MISSING = "build.evidence_missing"
@@ -775,6 +776,20 @@ def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) 
             raise _Missing(f"its receipt doesn't list {path}, a file {row['pn']}'s entry gave")
     if listed[paths["part-build"]]["sha256"] != row["measurements_sha256"]:
         raise _Missing(f"its {paths['part-build']} isn't the build record {row['pn']}'s row names")
+
+
+def unbound_part(root: Path, source: Path, receipt: Mapping[str, Any]) -> str | None:
+    """Why a part row of ``receipt`` that has a key isn't bound to its version commit through ``source``, a folder
+    holding the version's source as a job stages it, or None when every one is (the module's rules). A release
+    reads a kept build's receipt so (design-v8.7 §2 Required outputs, O19), with the job directory long gone."""
+    keyed = [row for row in receipt["parts"] if "key" in row]
+    if not keyed:
+        return None
+    try:
+        _check_parts(root, (source, receipt["project_id"]), receipt, keyed)
+    except _Missing as missing:
+        return missing.why
+    return None
 
 
 def _check_parts(

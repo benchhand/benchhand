@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// release.prepare: the gate view of a version and its kept build, and its digest (design-v8.7 §5 Release, step 1;
+// bead bhn-hdcaj.5, M4.5).
+
+import "@typespec/json-schema";
+import "../provider/protocol.tsp";
+import "../store/manifest.tsp";
+import "../tool/descriptor.tsp";
+import "./view.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/release/prepare/")
+@extension(
+  "x-history",
+  #[
+    #{
+      version: "0.1.0",
+      note: """
+        `release/prepare.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §5 Release, step 1; bead `bhn-hdcaj.5`, M4.5). Its root, `ReleasePrepareArguments`, is the arguments of `release.prepare`, only `version`, and carries its read tool (`sync`, stage-gate class `none`, phase 3, `v8_layout`). The payload, `ReleasePreparePayload`, is the gate view, `release/view`'s `ReleaseView`, and `view_sha256`, the sha256 of the view's RFC 8785 bytes, which `release.approve` takes. Migration note: none, because the contract is new.
+        """,
+    }
+  ]
+)
+namespace Release.Prepare;
+
+const releasePrepareTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "release.prepare",
+  title: "Prepare a release: the gate view",
+  description: "Reads a saved version and its kept build and returns the release gate view: each release check (save_checks, build_checks, outputs_present, requirements_met per must requirement, drift_accepted and machine_resolved) with the pairs it covers; waivable, each (check, subject) that is warn or unknown and needs a waiver naming it; failed, each pair that fails, which no waiver covers; and the payload, every zip entry but manifest.json with its sha256 and size. Returns view_sha256, the digest release.approve takes. Show the view to the user and ask for their approval and a reason for each waiver. Runs at any flow stage, takes no lock and writes nothing. A version with no kept build gives release.not_built; a zip entry the build planned no role for gives release.unplanned_entry.",
+  access: "read",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  v8_layout: true,
+  annotations: Tool.Descriptor.readOnlyAnnotations,
+};
+
+/** Provisional: the arguments of release.prepare (design-v8.7 §5 Release, step 1). version names a saved version of the open project, without its tag prefix or with it. The payload is ReleasePreparePayload */
+@summary("benchhand release.prepare arguments, provisional")
+@id("https://benchhand.dev/contracts/release/prepare.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+@extension("x-tool", releasePrepareTool)
+@extension("x-tool-payload", ReleasePreparePayload)
+model ReleasePrepareArguments {
+  /** The saved version, by its name or its tag's */
+  @minLength(1)
+  @maxLength(300)
+  version: string;
+}
+
+/** What release.prepare returns: the gate view, and view_sha256, the sha256 of its RFC 8785 bytes */
+model ReleasePreparePayload {
+  view_sha256: Provider.Protocol.Sha256;
+  view: Release.View.ReleaseView;
+}
+
+@@example(ReleasePrepareArguments, #{ version: "0.1.0" });

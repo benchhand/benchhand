@@ -66,3 +66,15 @@ path = "packages/benchhand-core/tests/kernel/test_build_images.py"
 disposition = "port"
 bead = "M6.8"
 reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: an FEA field picture of each load case planned only once verified, cached with its solve, shown in the report and the receipt, and never published or credited when it is not a decodable PNG (M6.8b, bhn-bn3w.9.23)"
+
+[[module]]
+path = "packages/benchhand-core/tests/release/test_release.py"
+disposition = "port"
+bead = "M4.5"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: release.prepare's gate view and digest, and release.approve's waivers, stored approval and pending ref, with open reporting release.interrupted (M4.5, bhn-hdcaj.5)"
+
+[[module]]
+path = "packages/benchhand-core/tests/release/test_release_evidence.py"
+disposition = "port"
+bead = "M4.5"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: the release gate judges every measured value, counts only build results with the worst duplicate, clears credit on exclusion and plans each part's process outputs (M4.5, bhn-hdcaj.5)"

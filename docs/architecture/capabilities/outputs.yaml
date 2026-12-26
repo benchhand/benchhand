@@ -346,6 +346,37 @@ tools:
       - release.py
     open_questions:
       - release-refusals
+  - name: release.prepare
+    capability: release-packaging
+    access: read
+    input: release/prepare.schema.json
+    output: release/prepare.schema.json#/$defs/ReleasePreparePayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/release/prepare.tsp#releasePrepareTool
+    note: 'The gate view of a saved version and its kept build: the six release
+      checks, the pairs that need a waiver and those that fail, and the payload
+      plan, with its digest (design-v8.7 §5 Release, step 1; bead bhn-hdcaj.5).'
+  - name: release.approve
+    capability: release-packaging
+    access: write
+    input: release/approve.schema.json
+    output: release/approve.schema.json#/$defs/ReleaseApprovePayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/release/approve.tsp#releaseApproveTool
+    note: 'Records the users approval of a release with a reason for each
+      waiver, bound to the gate view by its digest, and stores approval.json and
+      the exact manifest.json bytes under release-pending (design-v8.7 §5
+      Release, step 2; O11; bead bhn-hdcaj.5).'
   - name: docset.build
     capability: product-docs
     access: write
