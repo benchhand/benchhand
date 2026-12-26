@@ -477,3 +477,96 @@ def test_a_live_foreign_handle_reads_as_an_absent_one_once_history_overflowed() 
     live = store.save(context(), whole(0))  # project one's, live in the same session
 
     assert refusal(store, two, live) == refusal(store, two, "0" * 32) == HANDLE_EXPIRED
+
+
+# --- replace_whole: what outbound validation withheld leaves the saved result under the same handles -------------
+
+
+def _replaced(store: ResultStore, ctx: CallContext, handle: str, index: int) -> None:
+    store.replace_whole(ctx, RetrieveHandle(handle), whole(index, 10))
+
+
+def test_a_replaced_whole_is_returned_under_the_same_handles_and_the_session_counts_its_size() -> None:
+    store, ctx = ResultStore(), context()
+    first = store.save(ctx, whole(1))
+    second = store.issue_part(ctx, first, 2)
+    assert second is not None
+    other = store.save(ctx, whole(2))
+    before = store.session_bytes(ctx)
+
+    _replaced(store, ctx, first, 3)
+
+    assert returns_part(store, ctx, first, 1) is False
+    found = store.lookup(ctx, second)
+    assert isinstance(found, PartFound) and (found.whole, found.part) == (whole(3, 10), 2)
+    kept = store.lookup(ctx, first)
+    assert isinstance(kept, PartFound) and kept.whole == whole(3, 10)
+    assert returns_part(store, ctx, other, 2)
+    small = len(whole(3, 10).model_dump_json(by_alias=True, exclude_unset=True))
+    assert (
+        store.session_bytes(ctx)
+        == before - len(whole(1).model_dump_json(by_alias=True, exclude_unset=True)) + small
+    )
+    assert store.session_results(ctx) == 2
+
+
+def test_a_replacement_the_store_can_t_keep_leaves_a_marker_so_its_handles_are_refused_as_not_saved() -> None:
+    def refuses_the_small_one(envelope: Envelope) -> bytes:
+        if envelope == whole(3, 10):
+            raise OSError("the disk is full")
+        return envelope.model_dump_json(by_alias=True, exclude_unset=True).encode()
+
+    store, ctx = ResultStore(serialise=refuses_the_small_one), context()
+    first = store.save(ctx, whole(1))
+    second = store.issue_part(ctx, first, 2)
+    assert second is not None
+
+    _replaced(store, ctx, first, 3)
+
+    assert (refusal(store, ctx, first), refusal(store, ctx, second)) == (HANDLE_NOT_SAVED, HANDLE_NOT_SAVED)
+    assert store.session_bytes(ctx) == MARKER_BYTES
+    assert store.session_results(ctx) == 1
+
+
+def test_a_replacement_over_the_one_result_limit_leaves_a_marker() -> None:
+    store, ctx = ResultStore(max_result_bytes=3_000), context()
+    first = store.save(ctx, whole(1, 100))
+
+    store.replace_whole(ctx, RetrieveHandle(first), whole(3, 5_000))
+
+    assert refusal(store, ctx, first) == HANDLE_NOT_SAVED
+    assert store.session_bytes(ctx) == MARKER_BYTES
+
+
+@pytest.mark.parametrize("owner", ["another-project", "another-session"])
+def test_a_result_the_call_doesn_t_own_is_left_as_it_is(owner: str) -> None:
+    store, mine = ResultStore(), context()
+    theirs = context(project="/p/two") if owner == "another-project" else context(session="s2")
+    handle = store.save(mine, whole(1))
+    before = store.session_bytes(mine)
+
+    _replaced(store, theirs, handle, 3)
+
+    assert returns_part(store, mine, handle, 1)
+    assert store.session_bytes(mine) == before
+
+
+def test_a_handle_of_no_saved_result_is_left_alone_and_makes_no_session() -> None:
+    store, ctx = ResultStore(), context()
+
+    _replaced(store, ctx, "0" * 32, 3)
+
+    assert (store.open_sessions(), store.session_bytes(ctx)) == (0, 0)
+
+
+def test_a_marker_is_not_replaced_by_a_whole() -> None:
+    def refuses(envelope: Envelope) -> bytes:
+        raise OSError("the disk is full")
+
+    store, ctx = ResultStore(serialise=refuses), context()
+    handle = store.save(ctx, whole(1))
+
+    _replaced(store, ctx, handle, 3)
+
+    assert refusal(store, ctx, handle) == HANDLE_NOT_SAVED
+    assert store.session_bytes(ctx) == MARKER_BYTES

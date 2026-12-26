@@ -52,6 +52,13 @@ slice = "M5.7b"
 reason = "the kernel tools through the chain stay; the module reaches flow.migration_surface through middleware/test_build.py, which M5.7b edits"
 
 [[module]]
+path = "packages/benchhand-core/tests/api/test_no_job_service.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "new v8 test module, which reaches flow.migration_surface and contracts.provenance through middleware/test_build.py and api/test_build_tools.py, which M5.7b edits: model.build, analysis.topopt, the jobs.* tools and the machine.* tools refuse or fail with their own code when the run has no job service or no machine library folder (bhn-tw6t2)"
+
+[[module]]
 path = "packages/benchhand-core/tests/api/test_profile_tools.py"
 disposition = "port"
 bead = "M1.6"

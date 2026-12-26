@@ -570,6 +570,29 @@ def test_a_project_file_past_its_cap_is_record_too_large_and_nothing_is_read(
     assert (found.code, found.subject) == ("record.too_large", "source")
 
 
+def test_project_files_together_past_their_cap_are_record_too_large_and_nothing_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cap is on every project file read together, and a total at the cap is still read."""
+    folder = _born(tmp_path)
+    opened = _opened(folder)
+    repo = pygit2.Repository(str(folder))
+    whole = capture.project_files(repo, opened.folder, ".")
+    assert isinstance(whole, capture.ProjectFiles)
+    total = sum(len(data) for data in whole.files.values())
+    before = refs(folder)
+
+    monkeypatch.setattr(capture, "PROJECT_FILES_CAP", total)
+    at_the_cap = capture.project_files(repo, opened.folder, ".")
+    monkeypatch.setattr(capture, "PROJECT_FILES_CAP", total - 1)
+    past_the_cap = capture.project_files(repo, opened.folder, ".")
+
+    assert isinstance(at_the_cap, capture.ProjectFiles) and at_the_cap.files == whole.files
+    assert isinstance(past_the_cap, Finding)
+    assert (past_the_cap.code, past_the_cap.path, past_the_cap.subject) == ("record.too_large", ".", "source")
+    assert refs(folder) == before  # a read writes nothing
+
+
 def test_a_folder_of_project_files_that_is_a_link_is_refused_never_taken_for_deleted(tmp_path: Path) -> None:
     folder = _born(tmp_path)
     opened = _opened(folder)

@@ -25,11 +25,12 @@ from benchhand_contracts.models.common.finding_schema import Finding as Generate
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_core.envelope import ResultParts, build
-from benchhand_core.envelope.bounded import RESULT_BOUND_BYTES
+from benchhand_core.envelope.bounded import RESULT_BOUND_BYTES, bound
 from benchhand_core.envelope.retrieve import retrieve
-from benchhand_core.envelope.store import ResultStore
+from benchhand_core.envelope.store import MARKER_BYTES, ResultStore, serialise_whole
 from benchhand_core.middleware import (
     BoundTool,
+    CallContext,
     CallState,
     Chain,
     ChainSlots,
@@ -37,6 +38,7 @@ from benchhand_core.middleware import (
     Envelope,
     ProvenanceStep,
     ToolSchemas,
+    bounding,
     findings,
 )
 from benchhand_core.middleware.chain import ChainSteps
@@ -446,3 +448,140 @@ def test_later_warnings_past_the_reserve_under_a_lower_bound_are_each_shown_or_c
     assert by_code is not None, over.message
     counts = [part.split(" (")[0] for part in by_code[1].split("; ")]
     assert counts == ["check.interference 307", f"{LATE_CODE} {unsaved(sent)[1]}"]  # 300 + 5 + 2 saved
+
+
+# --- outbound validation withholds what a step after the cut broke, from the saved whole too -----------------------
+
+
+class Corrupts:
+    """A policy step that breaks the first bundle of the payload of the part the cut sent, after the cut saved the
+    whole: the result met its contract when it was cut, and the part no longer does."""
+
+    def inbound(self, call: CallState) -> Envelope | None:
+        return None
+
+    def outbound(self, call: CallState) -> None:
+        part = call.envelope
+        assert part is not None and part.payload is not None
+        bundles = [dict(item) for item in part.payload["bundles"]]
+        bundles[0]["sha256"] = "not-a-digest"
+        call.envelope = part.model_copy(update={"payload": {"bundles": bundles}})
+
+    def commit(self, call: CallState) -> None:
+        return None
+
+
+def corrupted_steps() -> ChainSteps:
+    return compile_steps(with_later=False)._replace(policy=Corrupts())
+
+
+def test_a_part_a_step_after_the_cut_broke_is_withheld_from_the_saved_whole_which_keeps_its_handle(
+    tmp_path: Path,
+) -> None:
+    ctx, store = context(project=tmp_path), ResultStore()
+    body = compile_result(3, broken=0, found=[finding(n) for n in range(300)])
+    assert compile_violations(body) == []
+
+    sent = call(chain_of(returning(body), corrupted_steps(), store), ctx)
+
+    assert sent.payload is None
+    assert sent.status is EnvelopeStatus.error
+    assert sent.truncated is not None and sent.truncated.left_out.payload_bytes == 0
+    saved = saved_whole(store, ctx, sent_handle(sent))  # the handle the cut gave still answers
+    assert (saved.payload, saved.status) == (None, EnvelopeStatus.error)
+    assert len(saved.findings) == 300
+    assert store.session_results(ctx) == 1
+    assert store.session_bytes(ctx) == len(serialise_whole(saved))
+    parts = retrieved_parts(store, ctx, sent_handle(sent))
+    assert [part for part in parts if holds_a_bundle(part)] == []
+    assert {part.payload["whole_status"] for part in parts if part.payload is not None} == {"error"}
+    assert joined(sent, parts) == [wire(item) for item in saved.findings]
+
+
+def refusing_the_withheld(whole: Envelope) -> bytes:
+    """A store's serialiser that keeps a whole with a payload and fails on the one without."""
+    if whole.payload is None:
+        raise OSError("the disk is full")
+    return serialise_whole(whole)
+
+
+def test_a_withheld_whole_the_store_can_t_keep_leaves_a_marker_and_the_part_keeps_its_handle(
+    tmp_path: Path,
+) -> None:
+    ctx, store = context(project=tmp_path), ResultStore(serialise=refusing_the_withheld)
+    body = compile_result(3, broken=0, found=[finding(n) for n in range(300)])
+
+    sent = call(chain_of(returning(body), corrupted_steps(), store), ctx)
+
+    assert (sent.payload, sent.status) == (None, EnvelopeStatus.error)
+    refusal = retrieve(ctx, sent_handle(sent), store=store)
+    assert refusal.status is EnvelopeStatus.refused
+    assert [item.code for item in refusal.findings] == ["envelope.handle_not_saved"]
+    assert store.session_bytes(ctx) == MARKER_BYTES
+
+
+def test_a_whole_the_withheld_state_would_break_keeps_its_findings_alone_under_that_state(
+    tmp_path: Path,
+) -> None:
+    """A check's whole carries a verdict, which no ``error`` result may: when outbound validation turns the part into
+    an error, the saved whole can't keep both, so it keeps its findings under the error state."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    whole = failing_check()
+    bounded = bound(whole, ctx, RESULT_BOUND_BYTES - CHAIN_RESERVE_BYTES, store=store, tool=TOOL)
+    part = bounded.envelope
+    assert part.truncated is not None and part.verdict is Verdict.fail
+    handle = sent_handle(part)
+    validated = part.model_copy(
+        update={"status": EnvelopeStatus.error, "verdict": None, "payload": None},
+        deep=True,
+    )
+    state = CallState(descriptor=None, context=ctx)
+    state.envelope = validated
+
+    bounding.withhold(state, part, store)
+
+    saved = saved_whole(store, ctx, handle)
+    assert (saved.status, saved.verdict, saved.payload, saved.next_actions) == (
+        EnvelopeStatus.error,
+        None,
+        None,
+        [],
+    )
+    assert [wire(item) for item in saved.findings] == [wire(item) for item in whole.findings]
+
+
+class EndsTheSession:
+    """An audit step that, after the cut, ends the call's session in the store, so no saved whole answers the cut's
+    handle any more, and adds enough findings to take the part over the bound."""
+
+    def __init__(self, store: ResultStore, ctx: CallContext, added: int) -> None:
+        self._store, self._ctx, self._added = store, ctx, added
+
+    def inbound(self, call: CallState) -> Envelope | None:
+        return None
+
+    def outbound(self, call: CallState) -> None:
+        self._store.end_session(self._ctx.session_id)
+        for n in range(self._added):
+            call.add_finding(finding(n, Severity.warning, "w" * 300))
+
+    def commit(self, call: CallState) -> None:
+        return None
+
+
+def test_a_refit_over_a_handle_no_saved_whole_answers_counts_what_the_part_showed_with_what_it_left_out(
+    tmp_path: Path,
+) -> None:
+    """The cut part shows some of the 300 errors, 5 warnings and 2 information findings of the whole and leaves the
+    rest out. The saved whole is gone when the later findings push the part over the bound, so the fallback counts
+    the part's own: what it left out and what it showed, by severity, which is the whole's counts."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    steps = real_steps()._replace(audit=EndsTheSession(store, ctx, 60))
+
+    sent = call(chain_of(returning(failing_check()), steps, store), ctx)
+
+    assert_sound(sent)
+    assert sent.truncated is not None
+    assert sent.truncated.left_out.findings.model_dump() == {"error": 300, "warning": 5, "info": 2}
+    assert [item for item in sent.findings if not item.after_cut and not item.synthetic] == []
+    assert retrieve(ctx, sent_handle(sent), store=store).status is EnvelopeStatus.refused

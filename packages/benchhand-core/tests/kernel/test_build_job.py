@@ -1321,3 +1321,68 @@ def test_a_version_with_no_assembly_builds_with_its_documents_skipped_for_that_r
     assert [role for role in DOCUMENTS if role in _present(done)["report"]["missing"]] == DOCUMENTS
     assert (done.failed, done.assembly) == (False, "not_run")
     assert (done.job.folder / "receipt.json").is_file()
+
+
+def test_an_assembly_that_places_a_part_the_record_has_no_file_of_fails_the_build_naming_its_part_toml(
+    tmp_path: Path,
+) -> None:
+    """The assembly places ``LMP-0099``, which has no ``parts/LMP-0099/part.toml``: the build sends no assemble stage
+    and fails with ``record.missing`` at that path, every part built and no receipt."""
+    project = world(tmp_path, lamp=True)
+    assembly = project.folder / "assembly.toml"
+    assembly.write_text(assembly.read_text() + '\n[occurrence.ghost]\npn = "LMP-0099"\n')
+    version = saved(project.save("the lamp, a part the record lacks")).version
+    kernel = FakeKernel()
+
+    done = _built(project, version, kernel)
+
+    assert kernel.assembles == []
+    assert [row["state"] for row in done.rows] == ["built"] * len(LAMP_PARTS)
+    assert [(finding.code, finding.path, finding.subject) for finding in done.errors] == [
+        ("record.missing", "parts/LMP-0099/part.toml", "LMP-0099")
+    ]
+    assert (done.failed, done.assembly) == (True, "not_run")
+    assert not (done.job.folder / "receipt.json").exists()
+
+
+def test_a_version_that_holds_no_part_with_a_model_makes_no_job_and_says_so(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    (source / "parts").mkdir(parents=True)
+    (source / "benchhand.toml").write_text('[project]\ntitle = "Nothing yet"\nunits = "mm"\n')
+    (source / "spec.md").write_text("Nothing is modelled yet.\n")
+    (tmp_path / "world").mkdir()
+    project = world(tmp_path / "world", source=source)
+    version = saved(project.save("nothing to build")).version
+    kernel = FakeKernel()
+
+    stopped = build_version(project.open(), kernel, BuildCall(version, new_ulid()))
+
+    assert isinstance(stopped, Finding)
+    assert (stopped.code, stopped.path, stopped.subject) == ("build.request_invalid", "parts", version)
+    assert kernel.asked == []
+
+
+def test_a_part_the_plan_refuses_is_a_failed_row_with_its_finding_and_the_others_still_build(
+    tmp_path: Path,
+) -> None:
+    """LMP-0004 names a kernel no provider builds, so it is refused before any stage is sent: its row fails with the
+    plan's finding, and every other part is built."""
+    project = world(tmp_path, lamp=True)
+    knuckle = project.folder / "parts" / "LMP-0004" / "part.toml"
+    knuckle.write_text('kernel = "nonesuch"\n' + knuckle.read_text())
+    version = saved(project.save("the lamp, a kernel nobody builds on")).version
+
+    done = _built(project, version, FakeKernel())
+
+    rows = {row["pn"]: row for row in done.rows}
+    assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
+        "failed",
+        "build.kernel_unknown",
+    )
+    assert {pn: row["state"] for pn, row in rows.items() if pn != "LMP-0004"} == {
+        pn: "built" for pn in LAMP_PARTS if pn != "LMP-0004"
+    }
+    assert [
+        (finding.code, finding.subject) for finding in done.errors if finding.code == "build.kernel_unknown"
+    ] == [("build.kernel_unknown", "LMP-0004")]
+    assert done.failed

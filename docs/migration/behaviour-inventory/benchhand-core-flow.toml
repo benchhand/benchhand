@@ -148,6 +148,11 @@ disposition = "retire"
 reason = "changed-since-approval item states from fingerprints; item approvals are dropped, and the release approval binds a digest (M4.5)"
 
 [[module]]
+path = "packages/benchhand-core/tests/flow/test_literals.py"
+disposition = "keep"
+reason = "new v8 test module: the escapes CEL defines in a string or bytes literal, as the literal scan of the loader group that flow.toml keeps reads them"
+
+[[module]]
 path = "packages/benchhand-core/tests/flow/test_loader.py"
 disposition = "port"
 bead = "M2.13"
