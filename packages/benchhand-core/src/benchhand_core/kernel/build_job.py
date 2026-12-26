@@ -31,7 +31,12 @@ bhn-ni4ib.8).
    made part's STEP is published as the build tree's role ``step/<pn>.step``; any other
    part's stays in its kernel's folder, ``kernel/<kernel>/parts/<pn>/part.step``, its evidence. A part the
    kernel failed, a part refused before dispatch and every part of a stage whose call failed is ``failed`` with
-   the code and message that say why; a build cancelled between stages leaves the rest ``not_run``.
+   the code and message that say why; a build cancelled between stages leaves the rest ``not_run``. Each request
+   names the part's ``sources``, every file below its folder and ``lib/`` with the sha256 the version's manifest
+   lists, keyed or not: its kernel builds from verified copies of them, and a part whose kernel finds one other
+   (``kernel.source_changed``) fails with ``build.source_changed`` (bead bhn-zr467). The parts are those of the
+   manifest as well as of the staged folders, so a part folder gone from the job's source stops the build with
+   ``build.source_changed`` before any part is asked.
 2a. Reuse (:mod:`~benchhand_core.kernel.reuse`; design-v8.7 §9 Part cache, M3.9): before a stage is sent, each of
    its parts whose key's part-cache entry verifies is ``reused``: the entry's bytes are published where its
    request names them, its STEP as a built part's is, and no kernel sees it. A stage whose parts are all reused
@@ -67,9 +72,10 @@ bhn-ni4ib.8).
    ``check.not_run``. A build with no built assembly, a cancel before it, a request past its contract, or a call
    that gives no usable reply leaves each side ``unknown`` with ``sweep.not_run``, which says why; the build goes on.
    The sweep is made again in every build, never cached (§9). Its inputs are the version's: the assembly's files and
-   ``interfaces.toml``, read just before and just after the record, must read the same and be the bytes the
-   version's manifest lists, and the assembly's files read the same again after the scene is loaded; else the
-   assembly is ``build.source_changed`` and nothing is swept.
+   ``interfaces.toml`` are parsed from the very bytes the build read with its record, which must be the ones the
+   version's manifest lists, else the build is ``build.source_changed`` before any part is asked (bead bhn-zr467),
+   and the assembly's files must read the same again after the scene is loaded, else the assembly is
+   ``build.source_changed`` and nothing is swept.
 2b. The process plugins (:mod:`~benchhand_core.kernel.process_stage`; design-v8.7 §6; M3.7e): a build given
    ``BuildCall.processes`` (``model.build`` gives the FDM plugin) makes its expected set from their check registry,
    over the made parts' resolved materials, reads each plugin's machine from the version's snapshot, and plans their
@@ -162,7 +168,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
-from benchhand_contracts.models.project.assembly_schema import ProjectJoint
+from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJoint
 from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.project.materials_schema import MaterialMechanical, MaterialsFile
@@ -293,7 +299,12 @@ from benchhand_core.process.fdm.readback import held
 from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
-from benchhand_core.project.assembly import ASSEMBLY_FILE, assembly_sources, is_assembly_file
+from benchhand_core.project.assembly import (
+    ASSEMBLY_FILE,
+    assembly_of_files,
+    assembly_sources,
+    is_assembly_file,
+)
 from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, absent_file, load_project
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.job import (
@@ -312,6 +323,7 @@ from benchhand_core.project.job import (
 from benchhand_core.project.load import (
     FLOW,
     FLOW_FILE,
+    INTERFACES,
     INTERFACES_FILE,
     MATERIALS,
     MATERIALS_FILE,
@@ -366,6 +378,11 @@ KERNEL_MISMATCH = "kernel.kernel_mismatch"
 OUTPUT_CHANGED = "build.output_changed"
 BUILD_CANCELLED = "build.cancelled"
 SOURCE_CHANGED = "build.source_changed"
+KERNEL_SOURCE_CHANGED = "kernel.source_changed"
+"""A kernel's refusal of a part whose model or a file beside it, read once, isn't the saved version's
+(``benchhand_kernel.sources``): the part fails with ``build.source_changed``."""
+_SAVED_PART = re.compile(r"parts/([^/]+)/part\.toml")
+"""A part's ``part.toml`` as the version's manifest lists it, by its part number."""
 DOCUMENTS_SKIPPED = "build.documents_skipped"
 _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 """A part number, as the kernel protocol's ``KernelPartNumber`` has it."""
@@ -613,10 +630,10 @@ def build_version(
     if isinstance(job, Finding):
         return job
     inputs = {name: StagedFile(staged.path, staged.sha256) for name, staged in job.inputs.items()}
-    recorded = _bound_record(job)  # the swept files are read before and after, so an edit is caught later
+    recorded = _bound_record(job)  # every file the record holds is judged from the version's bytes
     if isinstance(recorded, Finding):
         return recorded
-    pinned, bound = recorded
+    pinned, sources = recorded
     planned = part_stages(
         job.source,
         inputs,
@@ -624,13 +641,13 @@ def build_version(
         parts=call.parts,
         make_folders=False,
         record=PlanRecord(pinned.settings, pinned.parts),
-    )  # each stage as it is sent, from the record read once: the staged source isn't read for it again
+        saved=job.saved,
+    )  # each stage as it is sent, from the record read once, its models' sources the version's by sha256
     record, flow, interfaces = _record(pinned)
     registry = _registry_of(call)
     materials = resolved_materials(registry, record.parts, _materials_of(pinned))
     plan = planned_outputs(registry, record.parts)  # every output is planned before any stage is sent
     made = frozenset(pn for pn, _ in made_parts(record.parts))
-    sources = _assembly_bytes(job, bound)
     launches = kernel if isinstance(kernel, Launches) else None
     built = _Rows(
         job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings), launches=launches
@@ -1333,7 +1350,7 @@ def _ask_stage(
     for pn in pns:
         failure = outcome.failed.get(pn)
         if failure is not None:
-            built.fail(pn, failure.code, failure.message)
+            _fail_part(pn, failure, built)
         else:
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
             _record_features(pn, (name, outcome.files.get(pn, {}).get(FEATURES_ROLE)), reply.provider, built)
@@ -1341,6 +1358,15 @@ def _ask_stage(
             _analysis_inputs(pn, outcome.files.get(pn, {}), built)
             if built.rows.get(pn, {}).get("state") == "built":
                 _record_built(pn, outcome, documents.get(pn), built)
+
+
+def _fail_part(pn: str, failure: Finding, built: _Rows) -> None:
+    """Fail ``pn``, which its kernel failed: with ``build.source_changed`` for a kernel that found its sources other
+    than the version's, else with the kernel's own code."""
+    if failure.code == KERNEL_SOURCE_CHANGED:
+        built.fail(pn, SOURCE_CHANGED, failure.message)
+    else:
+        built.fail(pn, failure.code, failure.message)
 
 
 def _record_geometry(pn: str, staged: tuple[KernelName, Path, StageOutcome], built: _Rows) -> None:
@@ -2350,35 +2376,66 @@ def _record(loaded: LoadedProject) -> tuple[Record, Any, Mapping[str, ProjectInt
     return Record(parts, loaded.assembly.model), loaded.flow.model, interfaces
 
 
-@dataclass(frozen=True)
-class _Bound:
-    """The bytes of the files the sweep reads, as the build read them before and after its record: ``before`` and
-    ``after``, or the finding of a read that failed."""
-
-    before: dict[str, bytes] | Finding
-    after: dict[str, bytes] | Finding
-
-
-def _bound_record(job: Job) -> tuple[LoadedProject, _Bound] | Finding:
-    """The record of the job's source, read once, with the bytes of the files its joint sweep reads, the
-    assembly's and ``interfaces.toml``, read just before it and just after it, and its ``benchhand.toml``,
-    ``materials.toml``, ``requirements.toml``, ``flow.toml`` and each part's ``part.toml`` judged from the very bytes
-    the version's manifest lists (:func:`_saved_files`, :func:`_saved_parts`); ``build.source_changed`` when a staged
-    file isn't those bytes, before any part is asked."""
-    before = _swept_sources(job.source)
+def _bound_record(job: Job) -> tuple[LoadedProject, dict[str, bytes] | Finding] | Finding:
+    """The record of the job's source, read once, with its ``benchhand.toml``, ``materials.toml``,
+    ``requirements.toml``, ``flow.toml``, each part's ``part.toml``, the assembly's files and ``interfaces.toml``
+    judged from the very bytes the version's manifest lists (:func:`_saved_files`, :func:`_saved_parts`,
+    :func:`_saved_assembly`), and the assembly's bytes, or the refusal of their read. The parts are those of the
+    version's manifest as well as those the staged folders hold, so a part folder removed or renamed away is
+    missed, not dropped. ``build.source_changed`` when a staged file isn't those bytes, before any part is asked
+    (bead bhn-zr467)."""
     pinned = load_project(job.source)
-    after = _swept_sources(job.source)
     files = _saved_files(job)
     if isinstance(files, Finding):
         return files
-    parts = _saved_parts(job, pinned.parts)
+    parts = _saved_parts(job, _part_numbers(job, pinned.parts))
     if isinstance(parts, Finding):
         return parts
+    swept = _saved_assembly(job)
+    if isinstance(swept, Finding):
+        return swept
+    interfaces = _saved_toml(job, INTERFACES_FILE, INTERFACES)
+    if isinstance(interfaces, Finding):
+        return interfaces
     settings, materials, requirements, flow = files
+    assembly, sources = swept
     bound = replace(
-        pinned, settings=settings, materials=materials, requirements=requirements, flow=flow, parts=parts
+        pinned,
+        settings=settings,
+        materials=materials,
+        requirements=requirements,
+        flow=flow,
+        parts=parts,
+        assembly=assembly,
+        interfaces=interfaces,
     )
-    return bound, _Bound(before, after)
+    return bound, sources
+
+
+def _part_numbers(job: Job, staged: Iterable[str]) -> list[str]:
+    """The part numbers of the folders ``staged`` below ``parts/`` and of each ``parts/<pn>/part.toml`` the
+    version's manifest lists, in order."""
+    saved = (_SAVED_PART.fullmatch(path) for path in job.saved)
+    return sorted({*staged, *(found.group(1) for found in saved if found is not None)})
+
+
+def _saved_assembly(job: Job) -> tuple[Loaded[AssemblyFile], dict[str, bytes] | Finding] | Finding:
+    """The assembly parsed from the bytes of its staged files, read once, when they are exactly the files and bytes
+    the version's manifest lists, with those bytes. The loader's refusal of a read that failed, such as an oversized
+    file, stops the build before any part is asked, a build of some parts too; ``build.source_changed`` names the
+    first file that is gone, new or other."""
+    found = assembly_sources(job.source)
+    if isinstance(found, Finding):
+        return found
+    listed = {path for path in job.saved if is_assembly_file(path)}
+    unsaved = sorted(
+        path
+        for path in listed | found.keys()
+        if path not in found or job.saved.get(path) != hashlib.sha256(found[path]).hexdigest()
+    )
+    if unsaved:
+        return _not_saved(unsaved[0])
+    return (assembly_of_files(found) if found else absent_file(ASSEMBLY_FILE, AssemblyFile)), found
 
 
 def _saved_files(
@@ -2407,7 +2464,7 @@ def _saved_files(
     return settings, materials, requirements, flow
 
 
-def _saved_parts(job: Job, listed: Mapping[str, Loaded[PartFile]]) -> dict[str, Loaded[PartFile]] | Finding:
+def _saved_parts(job: Job, listed: Iterable[str]) -> dict[str, Loaded[PartFile]] | Finding:
     """Each listed part's ``part.toml``, read once below the job's source, bounded, and judged from those bytes
     when they are the ones the version's manifest lists, or the loader's missing file when the version has none and
     the source holds none. The record the parts are planned from and the motion cases' masses are both this one
@@ -2464,39 +2521,6 @@ def _not_saved(path: str) -> Finding:
     staged = f"{SOURCE_DIR}/{path}"
     message = f"{staged} isn't the version's file since the job staged it, so the build asks no part"
     return error(SOURCE_CHANGED, staged, message, subject=PROJECT)
-
-
-def _swept_sources(source: Path) -> dict[str, bytes] | Finding:
-    """The bytes of the assembly's files and of ``interfaces.toml`` below ``source``, by path; a file that is
-    missing is left out."""
-    found = assembly_sources(source)
-    if isinstance(found, Finding):
-        return found
-    data = read_bytes(source, INTERFACES_FILE)
-    if isinstance(data, ReadRefused):
-        return found if data.finding.code == RECORD_MISSING else data.finding
-    return {**found, INTERFACES_FILE: data}
-
-
-def _assembly_bytes(job: Job, bound: _Bound) -> dict[str, bytes] | Finding:
-    """The assembly's bytes the build reads its scene from, when the sweep's files read the same before and after
-    the record and are the bytes of the version's manifest; else ``build.source_changed`` naming the first that
-    isn't, or the read's own refusal."""
-    before, after = bound.before, bound.after
-    if isinstance(before, Finding):
-        return before
-    if before != after:
-        changed = _changed_sources(before, after)
-        return _source_changed(changed[0] if changed else None, "changed while the build read its record")
-    listed = {path for path in job.saved if is_assembly_file(path) or path == INTERFACES_FILE}
-    unsaved = sorted(
-        path
-        for path in listed | before.keys()
-        if path not in before or job.saved.get(path) != hashlib.sha256(before[path]).hexdigest()
-    )
-    if unsaved:
-        return _source_changed(unsaved[0], "isn't the version's file since the job staged it")
-    return {path: data for path, data in before.items() if is_assembly_file(path)}
 
 
 def _pairs(expected: ExpectedSet) -> list[tuple[str, str]]:

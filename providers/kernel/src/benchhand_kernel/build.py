@@ -125,6 +125,7 @@ def _request(
         "inputs": bound,
         "font": copy,
         "font_refused": refused,
+        "sources": part.sources.model_dump(mode="json") if part.sources else None,
     }
 
 

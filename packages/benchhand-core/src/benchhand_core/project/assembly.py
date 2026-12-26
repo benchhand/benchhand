@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -49,7 +49,14 @@ from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 
 from benchhand_core.config.lines import MAX_DEPTH, KeyPath, Position, depth_over, key_positions
 from benchhand_core.project.load import ASSEMBLY, RECORD_SCHEMA, Loaded, judge
-from benchhand_core.project.read import TOML_CAP_BYTES, Refused, decode, read_bytes
+from benchhand_core.project.read import (
+    TOML_CAP_BYTES,
+    Refused,
+    decode,
+    missing_finding,
+    read_bytes,
+    too_large_finding,
+)
 from benchhand_core.project.toml import SAVE_INVALID
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import PathOutsideRootError, inside
@@ -139,6 +146,20 @@ def assembly_of(names: list[str], read: Callable[[str, int], bytes | Refused]) -
     if findings:
         return Loaded(ASSEMBLY_FILE, merged, None, tuple(findings), documents=documents)
     return Loaded(ASSEMBLY_FILE, merged, AssemblyFile.model_validate(merged), (), documents=documents)
+
+
+def assembly_of_files(files: Mapping[str, bytes]) -> Loaded[AssemblyFile]:
+    """The assembly of the bytes ``files`` holds, by path, as :func:`assembly_sources` read them, judged and merged
+    as :func:`load_assembly` judges a folder's: a caller that checked those very bytes parses no other copy of them
+    (bead bhn-zr467). A path ``files`` lacks is missing."""
+
+    def read(relative: str, cap: int) -> bytes | Refused:
+        data = files.get(relative)
+        if data is None:
+            return Refused(missing_finding(relative))
+        return data if len(data) <= cap else Refused(too_large_finding(relative, cap), len(data))
+
+    return assembly_of(sorted(path for path in files if path != ASSEMBLY_FILE), read)
 
 
 def assembly_sources(root: Path, *, skip: str | None = None) -> dict[str, bytes] | Finding:

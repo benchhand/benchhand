@@ -113,7 +113,7 @@ def _read(part: KernelPartRequest) -> bytes:
     model = Path(part.model)
     source = model.parents[2]
     text = model.read_text()
-    request = part.model_dump(mode="json", by_alias=True, exclude={"model", "outputs", "inputs"})
+    request = part.model_dump(mode="json", by_alias=True, exclude={"model", "outputs", "inputs", "sources"})
     bound = {
         name: hashlib.sha256(Path(ref.path).read_bytes()).hexdigest()
         for name, ref in (part.inputs or {}).items()
@@ -128,6 +128,20 @@ def _read(part: KernelPartRequest) -> bytes:
 
 def step_of(part: KernelPartRequest) -> bytes:
     return b"ISO-10303-21; " + hashlib.sha256(_read(part)).hexdigest().encode() + b"\n"
+
+
+def _source_changed(part: KernelPartRequest) -> bool:
+    """Whether a source file the request names is missing or isn't the sha256 it names, as the kernel's verified
+    read of the model and the files beside it finds them (``benchhand_kernel.sources``)."""
+    sources = getattr(part, "sources", None)  # a request that names none loads the model from its path
+    if sources is None:
+        return False
+    root = Path(sources.root)
+    for relative, sha256 in sources.files.items():
+        path = root / relative
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
+            return True
+    return False
 
 
 def _input_changed(part: KernelPartRequest) -> bool:
@@ -188,6 +202,10 @@ class Kernel(FakeKernel):
                 continue
             if self.before is not None:
                 self.before(part)
+            if _source_changed(part):  # the kernel's verified read of the model and the files beside it
+                failure = {"code": "kernel.source_changed", "message": f"{part.pn}'s source changed"}
+                rows.append({"pn": part.pn, "status": "fail", "error": failure, "warnings": []})
+                continue
             if _input_changed(part):  # the kernel's verified read of each bound input
                 failure = {"code": "kernel.font_unusable", "message": f"{part.pn}'s bound input changed"}
                 rows.append({"pn": part.pn, "status": "fail", "error": failure, "warnings": []})
@@ -528,6 +546,131 @@ def test_a_reused_output_misses_after_a_lib_helper_it_imports_changes(tmp_path: 
     assert "LMP-0004" in kernel.parts
     assert _states(done)["LMP-0004"] == "built"
     assert _step(done, "LMP-0004") != _step(first, "LMP-0004")
+
+
+def _helped(tmp_path: Path) -> tuple[World, str]:
+    """The lamp whose LMP-0004 model imports ``lib/shade.py``, saved."""
+    project = _lamp(tmp_path)
+    helper = project.folder / "lib" / "shade.py"
+    helper.parent.mkdir()
+    helper.write_text("WALL = 2.4\n")
+    model = project.folder / "parts/LMP-0004/model.py"
+    model.write_text(model.read_text() + "\nfrom lib.shade import WALL  # noqa: E402\n")
+    return project, _save(project, "0.1.0")
+
+
+def _swap_helper(source: Path, text: str) -> bytes:
+    """Replace the staged ``lib/shade.py`` below ``source`` with ``text``, atomically, as an editor saves it, and
+    give its bytes before."""
+    helper = source / "lib" / "shade.py"
+    before = helper.read_bytes()
+    fresh = helper.with_name("shade.py.new")
+    fresh.write_text(text)
+    os.replace(fresh, helper)
+    return before
+
+
+def _refused_source(project: World, done: BuildDone) -> None:
+    """LMP-0004 failed with ``build.source_changed``, and the build has no receipt and no credit."""
+    rows = {row["pn"]: row for row in done.rows}
+    assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
+        "failed",
+        "build.source_changed",
+    )
+    assert not (done.job.folder / "receipt.json").exists()
+    assert _code(_credit(project, done)) == "build.evidence_missing"
+
+
+def test_a_lib_helper_changed_after_staging_with_no_runtime_key_is_never_built_or_credited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-zr467 (PR #1384 review, P0): the staged ``lib/shade.py`` that LMP-0004's model imports is changed
+    just after the job stages it, before any key is read, and no kernel has a runtime key, so no key document holds
+    the saved bytes. The kernel reads the model's sources once against the saved version's sha256, so LMP-0004 is
+    never built from the edit: it fails with ``build.source_changed``, there is no receipt, and the credit reader
+    refuses the build."""
+    project, version = _helped(tmp_path)
+    real = build_job.open_job
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert isinstance(job, job_module.Job), job
+        _swap_helper(job.source, "WALL = 9.9\n")
+        return job
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+
+    done, _ = _run(project, version, Accessor(keys={}))
+
+    _refused_source(project, done)
+
+
+@dataclass
+class _SwappingKernel(Kernel):
+    """:class:`Kernel` that swaps the staged ``lib/shade.py`` for the length of each ``parts`` request it reads, and
+    restores the saved bytes before it replies."""
+
+    def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        source = Path(stage.parts[0].model).parents[2]
+        saved_bytes = _swap_helper(source, "WALL = 9.9\n")
+        try:
+            return super().build_parts(kernel, out_dir, stage)
+        finally:
+            (source / "lib" / "shade.py").write_bytes(saved_bytes)
+
+
+def test_a_lib_helper_swapped_only_while_the_kernel_reads_it_is_never_built_stored_or_credited(
+    tmp_path: Path,
+) -> None:
+    """Bead bhn-zr467 (PR #1384 review, P0): with every kernel keyed, the staged ``lib/shade.py`` is swapped only
+    while the kernel reads the parts and restored before it replies, so the core's check of the staged source after
+    the build finds the saved bytes. The kernel's own verified read finds the swap: LMP-0004 fails with
+    ``build.source_changed``, nothing is stored under its key, there is no receipt, and the credit reader refuses the
+    build. A later build of the version builds LMP-0004 again."""
+    project, version = _helped(tmp_path)
+    kernel = _SwappingKernel()
+
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid()), Accessor())
+
+    assert isinstance(done, BuildDone), done
+    _refused_source(project, done)
+    again, rebuilt = _build(project, version)
+    assert "LMP-0004" in rebuilt.parts
+    assert _credit(project, again) is None
+
+
+def test_a_file_staged_but_not_saved_never_enters_a_key_and_a_version_that_saves_it_builds_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-zr467 (PR #1387 review, P0): ``lib/width.py`` is added to the staged source of 0.1.0
+    just after the job stages it, before any key is read. The kernel reads only the saved version's files, so the key
+    is the manifest's: the added file is in no receipt row's key and no stored entry's. 0.2.0 then saves the file,
+    so its key is another one: LMP-0004 is built again, never reused from 0.1.0's entry."""
+    project = _lamp(tmp_path)
+    added = "lib/width.py"
+    real = build_job.open_job
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert isinstance(job, job_module.Job), job
+        (job.source / "lib").mkdir(exist_ok=True)
+        (job.source / added).write_text("WIDTH = 9.0\n")
+        return job
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+    first, _ = _build(project, _save(project, "0.1.0"))
+    monkeypatch.undo()
+
+    assert added not in _rows(first)["LMP-0004"]["key_document"]["files"]
+    stored = [entry["key_document"]["files"] for entry in _entries(project)["LMP-0004"]]
+    assert stored
+    assert all(added not in files for files in stored)
+    (project.folder / "lib").mkdir()
+    (project.folder / added).write_text("WIDTH = 9.0\n")
+    done, kernel = _build(project, _save(project, "0.2.0"))
+    assert "LMP-0004" in kernel.parts
+    assert _states(done)["LMP-0004"] == "built"
+    assert added in _rows(done)["LMP-0004"]["key_document"]["files"]
 
 
 def test_a_machine_edit_misses_every_fdm_part_and_no_other(tmp_path: Path) -> None:
@@ -926,22 +1069,21 @@ def _edit_model(part: KernelPartRequest) -> None:
 
 def test_a_source_edit_while_the_kernel_builds_stores_nothing_under_the_key(tmp_path: Path) -> None:
     """PR-justified: the part cache is shared and outlives the job, so an entry that holds geometry its key doesn't
-    name poisons every later build of that version (design-v8.7 §9 Store); nightly is too late. The part may be
-    built from the edit, so it isn't the version's build either: it fails, and the build has no receipt."""
+    name poisons every later build of that version (design-v8.7 §9 Store); nightly is too late. The kernel's verified
+    read of the model finds the edit, so the part is never built from it (bead bhn-zr467): it fails, nothing is
+    stored or published for it, and the build has no receipt."""
     project = _lamp(tmp_path)
     version = _save(project, "0.1.0")
     first, _ = _run(project, version, parts=["LMP-0004"], before=_edit_model)
-    assert [each.subject for each in first.findings if each.code == "cache.source_changed"] == ["LMP-0004"]
     assert [(row["state"], row["error"]["code"]) for row in first.rows] == [
         ("failed", "build.source_changed")
     ]
     assert not (first.job.folder / "receipt.json").exists()
+    assert not (first.job.folder / "step/LMP-0004.step").exists()
 
     done, kernel = _build(project, version, parts=["LMP-0004"])
 
-    assert kernel.parts == ["LMP-0004"]
-    edited = hashlib.sha256((first.job.folder / "step/LMP-0004.step").read_bytes()).hexdigest()
-    assert _step(done, "LMP-0004") != edited
+    assert kernel.parts == ["LMP-0004"], "nothing was stored under the key, so the part is built again"
     (sent,) = kernel.asked[0][2]
     assert sent == "LMP-0004"
     original = (done.job.folder / "source/parts/LMP-0004/model.py").read_text()

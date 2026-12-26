@@ -103,8 +103,9 @@ class FdmPlugin:
         measured: PartMeasurements,
     ) -> Sequence[MeasureRequest]:
         """The support map of a part that protects a face, past the machine's overhang threshold: it needs the
-        resolved machine, so it comes after the first round."""
-        found = supports.request(Inputs(part, None, _typed(machine, FdmMachine), measured))
+        resolved machine, so it comes after the first round, and a part with no machine is never mapped."""
+        typed = _typed(machine, FdmMachine)
+        found = supports.request(Inputs(part, None, typed, measured)) if typed is not None else None
         return [found] if found is not None else []
 
     def check(
