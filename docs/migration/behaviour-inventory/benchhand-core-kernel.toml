@@ -29,13 +29,13 @@ reason = "the staged build writer is replaced by the job directory (M3.1)"
 path = "packages/benchhand-core/tests/kernel/test_build_process.py"
 disposition = "port"
 bead = "M3.7"
-reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: the FDM process plugin's checks in model.build, bound to the version's machine snapshot and materials (design-v8.7 M3.7e)"
+reason = "new v8 test module, which writes its provider manifests with api/provider_discovery/support.py: the FDM process plugin's checks in model.build, bound to the version's machine snapshot and materials (design-v8.7 M3.7e)"
 
 [[module]]
 path = "packages/benchhand-core/tests/kernel/test_build_infill.py"
 disposition = "port"
 bead = "M3.7"
-reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer test_build_process.py's kernel stand-in uses: the infill suggestion of an FDM part in print/hints.json and the report, never in checks.json (design-v8.8 M6.5c)"
+reason = "new v8 test module, which writes its provider manifests through test_build_process.py's kernel stand-in: the infill suggestion of an FDM part in print/hints.json and the report, never in checks.json (design-v8.8 M6.5c)"
 
 [[module]]
 path = "packages/benchhand-core/tests/kernel/test_built_version.py"

@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 from api.host_support import call_report
-from api.test_provider_discovery import listed, write_manifest
+from api.provider_discovery.support import listed, write_manifest
 from benchhand_contracts import violations
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.assembly_schema import (

@@ -31,13 +31,6 @@ bead = "M5.7a"
 reason = "jobs.result serving a kept result stays (M3.7 owns the body); the provenance stamp assertions go in M5.7a"
 
 [[module]]
-path = "packages/benchhand-core/tests/api/test_kernel_entry_launch.py"
-disposition = "port"
-bead = "M5.7b"
-slice = "M5.7b"
-reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: a lamp-fdm build through the real provider host whose kernels are uv providers launched as python -m benchhand_kernel of their pinned wheel, keyed and reused unless a project file shadows the module or the wheel doesn't hold it (bhn-3wzdq)"
-
-[[module]]
 path = "packages/benchhand-core/tests/api/test_kernel_link.py"
 disposition = "port"
 bead = "M5.7b"
@@ -71,7 +64,7 @@ bead = "M1.6"
 reason = "new v8 test module: project.open and flow.guide through the shipped chain on real git, the session binding and the next actions"
 
 [[module]]
-path = "packages/benchhand-core/tests/api/test_provider_discovery.py"
+path = "packages/benchhand-core/tests/api/provider_discovery/test_input_files.py"
 disposition = "port"
 bead = "M5.7a"
 reason = "provider discovery and execution authority stay; the stamp assertions go with the provenance stamp"
@@ -142,13 +135,6 @@ disposition = "port"
 bead = "M5.7b"
 slice = "M5.7b"
 reason = "new v8 test module, which reaches flow.migration_surface and contracts.provenance through api/test_build_tools.py and middleware/test_build.py, which M5.7b edits: a flow condition over build reads the checks of the newest version's most recent model.build attempt, chosen from the job journal, through the shipped chain and a real job service, and is unknown when that attempt isn't credited, with no fallback to an older one (M3.8, bhn-ni4ib.9)"
-
-[[module]]
-path = "packages/benchhand-core/tests/api/test_build_lock_host.py"
-disposition = "port"
-bead = "M5.7b"
-slice = "M5.7b"
-reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: the env/lock.txt of a lamp-fdm build through the real provider host, its kernels uv providers built from a lock whose placeholder pin the wheelhouse fills, and no part bound, stored or reused under a preflight key of that placeholder (M4.3a, bhn-ne7t2)"
 
 [[module]]
 path = "packages/benchhand-core/tests/api/test_jobs_tools_restart.py"

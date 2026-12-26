@@ -66,7 +66,7 @@ DEP003 = [
 #   storage/test_publication             its fault injection reads the unmutated call order
 #   viewer/test_viewer                   needs Chrome and `pnpm install` in ui/, which the caller's `setup` does not
 #                                        run; under CI the module fails instead of skipping
-#   test_provider_discovery, env/test_doctor, freecad/test_freecad_workspace, middleware/test_build and test_ports
+#   api/provider_discovery/, env/test_doctor, freecad/test_freecad_workspace, middleware/test_build and test_ports
 #                                        locate the providers, the checkout's wheels or the tool table by the
 #                                        installed package's own folder, which is `mutants/src` here
 [tool.mutmut]
@@ -76,7 +76,7 @@ pytest_add_cli_args_test_selection = [
   "--ignore=tests/flow/test_findings_catalogue.py",
   "--ignore=tests/storage/test_layout.py",
   "--ignore=tests/storage/test_publication.py",
-  "--ignore=tests/api/test_provider_discovery.py",
+  "--ignore=tests/api/provider_discovery",
   "--ignore=tests/env/test_doctor.py",
   "--ignore=tests/freecad/test_freecad_workspace.py",
   "--ignore=tests/middleware/test_build.py",

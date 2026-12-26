@@ -62,7 +62,7 @@ from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 from wait_support import poll
 
-from api.test_provider_discovery import listed, write_manifest
+from api.provider_discovery.support import listed, write_manifest
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
 TESTS = Path(__file__).resolve().parents[1]
