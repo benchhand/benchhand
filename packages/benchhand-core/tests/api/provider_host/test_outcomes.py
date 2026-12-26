@@ -546,6 +546,30 @@ def test_kernel_build_is_sent_when_the_provider_lists_integer_parameters_or_the_
     assert "kernel/build" in each.wait_for_methods(3)
 
 
+@pytest.mark.parametrize("optional", [["progress", "cancel"], ["step-import"]], ids=["older", "step-import"])
+def test_kernel_build_of_a_part_imported_as_step_is_sent_only_to_a_provider_that_lists_step_import(
+    session: Callable[..., Session], tmp_path: Path, optional: list[str]
+) -> None:
+    """PR #1412 review r1, P0: a kernel provider that predates protocol schema 2.24.0 drops ``modelFormat`` and
+    would take the STEP file for a model.py, so the call is UNKNOWN with ``kernel.provider_outdated`` and nothing
+    reaches it; one that lists ``step-import`` gets the part."""
+    each = session({"reply": {"features": {"required": [], "optional": optional}}}, manifest())
+    each.connection.start()
+    part = {"pn": "BOX-0001", "model": "parts/BOX-0001/part.step", "modelFormat": "step"}
+    request = build_request(stage="parts", parts=[part], workers=1)
+    outcome = call_hook([each.connection], request).result(timeout=KILLED_SECONDS)
+    if "step-import" in optional:
+        assert "kernel/build" in each.wait_for_methods(3)
+        return
+    assert outcome.failure is not None
+    assert (outcome.failure.code, outcome.failure.detail) == (
+        "kernel.provider_outdated",
+        {"parts": {"BOX-0001": []}, "fix": outcome.failure.fix},
+    )
+    assert "step-import" in str(outcome.failure.fix)
+    assert "kernel/build" not in each.methods()
+
+
 @pytest.mark.parametrize(
     ("models", "count"),
     [({"kFactor": None}, 0), ({"kStandard": "din6935"}, 2)],

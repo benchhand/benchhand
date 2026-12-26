@@ -117,7 +117,7 @@ from benchhand_core.kernel.part_key import (
     part_key,
     selected_key_document,
 )
-from benchhand_core.kernel.part_plan import StagedFile, part_stages
+from benchhand_core.kernel.part_plan import STEP_FORMAT, StagedFile, part_stages
 from benchhand_core.kernel.process_stage import PRINT_KERNEL
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.plugin import ProcessPlugin
@@ -434,7 +434,10 @@ def header_refusal(request: KernelPartRequest, environment: Preflight | None) ->
     """The refusal of the part ``request`` builds by its ``model.py``'s inline header (FR-020, FR-072): None for a
     model with no ``# /// script`` block, which pins nothing, or one whose header names the request's kernel and
     which the provider's ``environment`` satisfies. A header that can't be read, names another kernel, or that the
-    environment doesn't satisfy or can't be shown to, one with no interpreter or resolved set known, refuses it."""
+    environment doesn't satisfy or can't be shown to, one with no interpreter or resolved set known, refuses it. A
+    part imported as STEP has no header: it runs no model."""
+    if request.model_format is not None and request.model_format.value == STEP_FORMAT:
+        return None
     path = f"parts/{request.pn}/{Path(request.model).name}"
     try:
         data = _model_bytes(Path(request.model))

@@ -37,6 +37,8 @@ from typing import Any
 from benchhand_kernel import inputs
 
 SOURCE_CHANGED = "kernel.source_changed"
+STEP_FORMAT = "step"
+"""The request's ``model_format`` of an imported part, whose ``model`` is its STEP file."""
 COPY_DIR = "source"
 """The folder below the part's scratch folder that holds the verified copies."""
 
@@ -54,13 +56,21 @@ def copy_of(request: Mapping[str, Any], scratch: Path) -> Path:
 def staged_model(request: Mapping[str, Any], scratch: Path) -> Path:
     """The model to load: its own path when the request names no ``sources``, else its copy below ``scratch`` once
     each source file is read, checked against its sha256 and copied there. ``InputError`` with
-    ``kernel.source_changed`` for a model that isn't among the sources, or a file that is missing or other bytes."""
+    ``kernel.source_changed`` for a model that isn't among the sources, by its own path below their root, or a file
+    that is missing or other bytes. A part imported as STEP (``model_format`` ``step``) must name its ``sources``, so
+    its STEP file is read only as a bounded regular file beneath the project root with the saved sha256, and never
+    from its path straight into the STEP reader (PR #1412 review r1, P1)."""
     sources = request.get("sources")
+    pn = request["pn"]
     if not sources:
+        if request.get("model_format") == STEP_FORMAT:
+            raise inputs.InputError(
+                SOURCE_CHANGED,
+                f"{pn} is imported as STEP and its request names no sources to read its file from",
+            )
         return Path(request["model"])
     root = Path(sources["root"])
     files: Mapping[str, str] = sources["files"]
-    pn = request["pn"]
     if _relative(Path(request["model"]), root) not in files:
         raise inputs.InputError(SOURCE_CHANGED, f"{pn}'s model isn't among the saved version's source files")
     inputs.refuse_outside(root, request["project_root"], f"the source folder of {pn}")

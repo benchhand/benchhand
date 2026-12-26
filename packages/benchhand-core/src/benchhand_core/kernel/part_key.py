@@ -81,6 +81,7 @@ from pydantic import ValidationError
 from benchhand_core.checks.outputs import PlannedOutput
 from benchhand_core.kernel.field_image import image_role
 from benchhand_core.kernel.keys import Runtime, eligible
+from benchhand_core.kernel.part_plan import STEP_FORMAT, declared_step
 from benchhand_core.machines.snapshot import read_snapshot
 from benchhand_core.middleware.digest import canonical_sha256, file_sha256
 from benchhand_core.process.plugin import ProcessPlugin
@@ -276,17 +277,24 @@ def typed(value: Any) -> Any:
 
 
 def _unselected(source: Path, request: KernelPartRequest, part: PartFile) -> ModelUnselected | None:
-    """None when the model ``part`` selects, resolved in the part's staged folder as the build's plan resolves it,
-    is the file ``request`` sends to the kernel: the key names that model, by the same ``part`` it keys."""
+    """None when the model ``part`` selects, resolved in the part's staged folder as the build's plan resolves it, or
+    for a part imported as STEP the STEP file it declares, by the path it names and with no link followed
+    (:func:`~benchhand_core.kernel.part_plan.declared_step`), is the file ``request`` sends to the kernel, as the
+    format it names: the key names that file, by the same ``part`` it keys."""
     sent = Path(request.model)
-    if part.model is not None:
-        try:
+    as_step = request.model_format is not None and request.model_format.value == STEP_FORMAT
+    selected = part.model or part.step
+    try:
+        if part.model is not None and not as_step:
             folder = (source / PARTS_DIR / request.pn).resolve()
             if (folder / part.model).resolve() == sent:
                 return None
-        except OSError:  # a staged folder that can't be resolved selects nothing the key can name
-            pass
-    return ModelUnselected(request.pn, part.model, sent.name)
+        elif part.model is None and part.step is not None and as_step:
+            if declared_step(source, request.pn, part.step) == sent:
+                return None
+    except OSError:  # a staged folder that can't be resolved selects nothing the key can name
+        pass
+    return ModelUnselected(request.pn, selected, sent.name)
 
 
 def _present(name: str, value: object) -> dict[str, object]:

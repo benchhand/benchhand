@@ -373,6 +373,15 @@ class KernelIdentity(ContractModel):
     version: Annotated[str, Field(max_length=64, min_length=1)]
 
 
+class ModelFormat(Enum):
+    """
+    What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)
+    """
+
+    script = "script"
+    step = "step"
+
+
 class ModelFrame(Enum):
     """
     From the part record's model_frame
@@ -384,7 +393,7 @@ class ModelFrame(Enum):
 
 class Outputs(ContractModel):
     """
-    Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066)
+    Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). A part whose output lies outside `outDir`, already holds a file, is another of its outputs or is a file the part reads fails with kernel.destination_refused before anything of it is read or written (protocol 2.23.0). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066)
     """
 
     model_config = ConfigDict(
@@ -4482,7 +4491,11 @@ class KernelPartRequest(ContractModel):
     """
     model: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
     """
-    The part's model.py
+    The part's model.py, or the STEP file of an imported part when `modelFormat` is `step`
+    """
+    model_format: Annotated[ModelFormat | None, Field(alias="modelFormat")] = None
+    """
+    What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)
     """
     model_frame: Annotated[ModelFrame | None, Field(alias="modelFrame")] = None
     """
@@ -4494,7 +4507,7 @@ class KernelPartRequest(ContractModel):
     """
     outputs: Outputs
     """
-    Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066)
+    Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). A part whose output lies outside `outDir`, already holds a file, is another of its outputs or is a file the part reads fails with kernel.destination_refused before anything of it is read or written (protocol 2.23.0). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066)
     """
     manufacture: Manufacture | None = None
     """

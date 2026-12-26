@@ -8,6 +8,8 @@ bhn-ni4ib.1).
 :func:`part_stages` reads the job's staged source, never the working tree, and gives each part that has a
 ``model``, made, bought or existing, since the scene places them all, its ``KernelPartRequest``, grouped by the
 kernel that builds it: the part's ``kernel``, else ``benchhand.toml``'s ``[build] kernel``, else build123d (FR-010).
+A part imported as STEP is asked the same way, its STEP file as its model with ``modelFormat`` ``step``, so its
+kernel reads, writes back and measures it (design-v8.7 §2; bead bhn-jathi).
 Each request carries:
 
 - **the parameters, exactly** (TOML is authoritative): each ``[parameters]`` value as the file holds it, a long
@@ -48,7 +50,7 @@ import json
 import os
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from benchhand_contracts import Finding
@@ -77,6 +79,7 @@ __all__ = [
     "INPUT_UNBOUND",
     "KERNEL_UNKNOWN",
     "SOURCES_TOO_LARGE",
+    "STEP_FORMAT",
     "PartStages",
     "PlanRecord",
     "StagedFile",
@@ -92,6 +95,8 @@ FONT_CONFLICT = "build.font_conflict"
 PATH_REFUSED = "build.path_refused"
 REQUEST_INVALID = "build.request_invalid"
 SOURCES_TOO_LARGE = "build.sources_too_large"
+STEP_FORMAT = "step"
+"""The request's ``modelFormat`` of a part imported as STEP, whose ``model`` is its STEP file."""
 PARTS_DIR = "parts"
 LIB = "lib/"
 """The project's shared model helpers, which every part's model may read."""
@@ -210,6 +215,11 @@ class _Sources:
             return error(SOURCES_TOO_LARGE, own, why, subject=pn)
         return {"sources": {"root": str(self._source.resolve()), "files": files}}
 
+    def lists(self, path: str) -> bool:
+        """Whether the saved version lists the file ``path``, by its path below the source; True with no ``saved``,
+        which lists nothing to check against."""
+        return self._saved is None or path in self._saved
+
 
 def _read(source: Path, wanted: Collection[str] | None) -> PlanRecord:
     """``benchhand.toml`` and the ``part.toml`` of each part below ``source`` that ``wanted`` names, read now."""
@@ -268,7 +278,9 @@ def _ask(
     sources: _Sources,
 ) -> _Asked | list[Finding] | None:
     """The request of part ``pn`` from its ``loaded`` part.toml, with its ``sources``, the findings that refuse it, or
-    None for a part with no model, such as one imported as STEP."""
+    None for a part with neither a model nor a STEP file. A part imported as STEP is sent its STEP file as its
+    model, with ``modelFormat`` ``step``, so its kernel reads, writes back and measures it as a built part (design-v8.7
+    §2; bead bhn-jathi)."""
     source, pn, loaded = part_of
     if loaded.model is None or loaded.document is None:
         return [
@@ -277,10 +289,10 @@ def _ask(
             if each.severity == Severity.error
         ]
     part = loaded.model
-    if part.model is None:
+    model = _geometry(source, pn, part, sources)
+    if model is None:
         return None
     kernel = _kernel(pn, part.kernel or default)
-    model = _model_path(source, pn, part.model)
     bound = _bound(pn, part, inputs)
     listed = sources.of(pn)
     problems = [each for each in (kernel, model, *bound.values(), listed) if isinstance(each, Finding)]
@@ -295,6 +307,7 @@ def _ask(
     value = {
         "pn": pn,
         "model": str(model),
+        **({"modelFormat": STEP_FORMAT} if part.model is None else {}),
         "kernel": kernel.value,
         "outputs": _outputs(_out_folder(out, kernel), pn, part.manufacture),
         "expectedSolids": EXPECTED_SOLIDS,
@@ -334,12 +347,46 @@ def _kernel(pn: str, name: str) -> KernelName | Finding:
         return error(KERNEL_UNKNOWN, part_file(pn), message, subject=pn)
 
 
+def _geometry(source: Path, pn: str, part: PartFile, sources: _Sources) -> Path | Finding | None:
+    """The file the request of part ``pn`` sends as its ``model``: its model.py, else the STEP file it imports, or
+    None for a part with neither."""
+    if part.model is not None:
+        return _model_path(source, pn, part.model)
+    if part.step is not None:
+        return _step_path(source, pn, part.step, sources)
+    return None
+
+
 def _model_path(source: Path, pn: str, model: str) -> Path | Finding:
     folder = (source / PARTS_DIR / pn).resolve()
     path = (folder / model).resolve()
     if not path.is_relative_to(folder):
         return error(PATH_REFUSED, part_file(pn), f"{pn}'s model {model} is outside its folder", subject=pn)
     return path
+
+
+def declared_step(source: Path, pn: str, step: str) -> Path:
+    """The STEP file the ``part.toml`` of the imported part ``pn`` declares, ``step`` below its folder in the staged
+    ``source``, as the path it names and never the file a link there names: the request's ``model``, which the part's
+    key compares with its staged ``part.toml``."""
+    return source.resolve().joinpath(PARTS_DIR, pn, *PurePosixPath(step).parts)
+
+
+def _step_path(source: Path, pn: str, step: str, sources: _Sources) -> Path | Finding:
+    """The declared STEP file of the imported part ``pn`` (:func:`declared_step`), its identity: the saved version
+    must list it by its own manifest path, and no link may stand on the way to it, else ``build.path_refused``, so no
+    other file, a sibling STEP among them, is ever sent in its place (PR #1412 review r1)."""
+    parts = PurePosixPath(step).parts
+    listed = PurePosixPath(PARTS_DIR, pn, *parts).as_posix()
+    if not parts or any(each in ("", ".", "..") for each in parts) or not sources.lists(listed):
+        message = f"{pn}'s STEP file {step} isn't a file the saved version lists below its folder"
+        return error(PATH_REFUSED, part_file(pn), message, subject=pn)
+    root = source.resolve()
+    names = (PARTS_DIR, pn, *parts)
+    if any(os.path.islink(root.joinpath(*names[:depth])) for depth in range(1, len(names) + 1)):
+        message = f"{pn}'s STEP file {step} is reached through a link, so it isn't sent in place of the file it names"
+        return error(PATH_REFUSED, part_file(pn), message, subject=pn)
+    return declared_step(source, pn, step)
 
 
 def _bound(pn: str, part: PartFile, inputs: Mapping[str, StagedFile]) -> dict[str, KernelFileRef | Finding]:

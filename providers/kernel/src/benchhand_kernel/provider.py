@@ -65,6 +65,7 @@ from .export import serve_export
 from .inspection import OPERATIONS, serve_inspect
 
 INTEGER_PARAMETERS = "integer-parameters"
+STEP_IMPORT = "step-import"
 """The feature this provider lists: it hands its model a part.toml integer as an ``int`` (protocol section 3)."""
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
 """Each kernel and the distribution whose installed metadata names it and its version."""
@@ -198,14 +199,23 @@ def _handler(kernel: KernelIdentity, hook: _Hook) -> Callable[[HookParamsBase, C
 def make_provider(kernel: KernelIdentity) -> Provider:
     """The provider for ``kernel``, with ``kernel/build``, ``kernel/export`` and ``kernel/inspect`` registered, in
     the order the manifests list them. It lists ``integer-parameters``: its model gets a part.toml integer as an
-    ``int`` (provider protocol schema 2.9.0), so a host sends it a part with one (bead bhn-ni4ib.43)."""
+    ``int`` (provider protocol schema 2.9.0), so a host sends it a part with one (bead bhn-ni4ib.43), and
+    ``step-import``: it builds a part whose ``modelFormat`` is ``step`` from its STEP file (schema 2.24.0), so a host
+    sends it a part imported as STEP (bead bhn-jathi)."""
     provider = Provider(
         provider_name(kernel),
         __version__,
         ProviderOptions(
             needs=Needs(freecad=False, chromium=False, network=False),
             max_in_flight=1,
-            optional_features=("progress", "artifacts", "cancel", "project-root", INTEGER_PARAMETERS),
+            optional_features=(
+                "progress",
+                "artifacts",
+                "cancel",
+                "project-root",
+                INTEGER_PARAMETERS,
+                STEP_IMPORT,
+            ),
         ),
         runtime=RuntimeReport(name=kernel.name.value, version=kernel.version, addons=[]),
     )

@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.24.0",
+      note: """
+        `provider/protocol.schema.json` 2.24.0 gives `KernelPartRequest` the optional `modelFormat` (bead `bhn-jathi`): `script`, a `model.py` whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes as AP242 under the request's product name, reads back, measures and depicts as it does a built one. An imported part runs no hook: a `manufacture` fails it with `kernel.manufacture_refused`, and its features document holds no feature. The core sends `step` for a part whose `part.toml` names a `step`, by the path it declares, never a link's target, its file among the request's `sources`, so the provider reads only the saved version's bytes; a `step` request without `sources` fails with `kernel.source_changed`. The wire protocol stays 1, so the feature `step-import` (protocol section 3) tells the peers apart: a kernel provider lists it when it builds a `step` part from its STEP file, and the host sends a provider that doesn't no such part, but fails that part with `kernel.provider_outdated`. A kernel provider also refuses, with `kernel.destination_refused` and before it reads or writes a byte, a part whose output lies outside `outDir`, already holds a file or is a file the part reads, so a failed part removes only files it made.
+        Migration note: a request that 2.23.0 accepted still validates and means what it did, as an omitted `modelFormat` is `script`. A provider that predates `modelFormat` would drop it, as a receiver drops a field its schema doesn't define (section 9), and take the STEP file for a model.py, so a kernel provider lists `step-import` to be sent a part imported as STEP; an older provider still builds every part with a model.
+        """,
+    },
+    #{
       version: "2.23.0",
       note: """
         `provider/protocol.schema.json` 2.23.0 adds the hook method `solver/render`, with `SolverRenderParams`, `SolverRenderResult`, `SolverRenderInput` and `SolverRenderOutput` (design-v8.8 §14 M6.8; bead `bhn-bn3w.9.23`): one PNG of the von Mises stress on the deformed mesh of a solve, with the mesh level, `converged` or `not converged`, the displacement scale factor and the model's label drawn in it, written as an artifact of the role `image`. It gives `SolverSolveInput` the optional `results`, where `solver/solve` writes ccx's results file as an artifact of the role `results`, which the render reads. The picture is for a person: no check reads it and it earns no credit. The schema of the hook bodies of the other hooks is unchanged and the wire protocol version stays 1.
@@ -280,7 +287,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.23.0")
+@extension("x-version", "2.24.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

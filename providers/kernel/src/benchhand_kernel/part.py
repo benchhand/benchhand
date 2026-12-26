@@ -34,10 +34,14 @@ runs inside a worker, in the part's scratch folder, and for one request:
    record holds nothing that changes from run to run, so the same inputs give the same bytes whatever the worker
    count.
 
+An imported part, whose ``model_format`` is ``step`` (design-v8.7 §2), takes step 2's shape from its STEP file,
+the verified copy of its sources, and runs no hook: steps 3 and 6 are the same, step 4 refuses a ``manufacture``
+(``kernel.manufacture_refused``) and step 5 writes no feature (bead bhn-jathi).
+
 It returns a JSON value, ``{"ok", "record" or "error", "warnings", "logs"}``. A failure is a value, not an exception,
 so the pool's own error, which names the innermost frame of any file, stays for a worker's own faults: the error
 here carries the model file, relative to the project root, and the innermost line in that file. A failed part leaves
-no output behind.
+none of its own outputs behind, and never removes a file it didn't make.
 
 The GLB (``benchhand_kernel.glb``) is written from the shape the STEP file reads back as, and checked against it
 (``benchhand_kernel.readback``): a GLB that disagrees fails the part with ``kernel.glb_disagrees``; one the check
@@ -55,6 +59,7 @@ from benchhand_sdk import report, warnings
 
 from benchhand_kernel import (
     adapters,
+    destinations,
     features,
     fonts,
     glb,
@@ -71,6 +76,7 @@ CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
 MAX_WARNINGS = 64
 MAX_TEXT = 4000
+STEP_FORMAT = sources.STEP_FORMAT
 
 
 def _relative(model: Path, project_root: str) -> str:
@@ -229,6 +235,18 @@ def _parameters(request: dict[str, Any], font: str | None) -> model.Parameters:
     return model.Parameters(values)
 
 
+def _imported(request: dict[str, Any], path: Path, wanted: bool) -> tuple[Any, None, dict[str, Any] | None]:
+    """The shape of an imported part, the one top-level shape of its STEP file at ``path``, its verified copy when
+    the request names its sources (design-v8.7 §2). It runs no hook, so it has no manufactured state, which a
+    ``manufacture`` asks for in vain (``kernel.manufacture_refused``), and no feature."""
+    if request.get("manufacture") is not None:
+        raise manufacture.ManufactureRefused(
+            f"{request['pn']} is imported as STEP, which has no build_manufacture hook for its manufactured state"
+        )
+    _name, shape = step.read_shape(path)
+    return shape, None, {} if wanted else None
+
+
 def _shapes(
     request: dict[str, Any], path: Path, adapter: Any, params: model.Parameters, font: str | None
 ) -> tuple[Any, Any, dict[str, Any] | None]:
@@ -239,6 +257,10 @@ def _shapes(
     and never to a value of ``params`` (``benchhand_kernel.fonts.bound``). ``path`` is the model file to load, the
     verified copy ``benchhand_kernel.sources`` wrote when the request names its sources."""
     wanted = request.get("features") is not None
+    if request.get("model_format") == STEP_FORMAT:
+        found = _imported(request, path, wanted)
+        params.check()
+        return found
     with fonts.bound(adapter, font):
         module = model.load_model(path)
         declared = request.get("manufacture")
@@ -274,13 +296,14 @@ def _aliases(request: dict[str, Any]) -> list[str]:
     return [*(request.get("inputs") or {}), *([fonts.FONT_PARAM] if binds_font else [])]
 
 
-def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any]:
+def _build(request: dict[str, Any], logs: list[dict[str, str]], made: destinations.Made) -> dict[str, Any]:
     """Build the part and write its files. ``logs`` takes the OCCT messages of the model's own run, and then those
     of a warning or an error level from the STEP write and read and the GLB: the writer's own banners are no news."""
     refused = request.get("font_refused")
     inputs.refuse_folded_aliases(_aliases(request), request["pn"])
     model_path = sources.staged_model(request, Path.cwd())  # read once and checked before any model code runs
-    fonts.refuse_without_font_path(model_path, request.get("font") is not None or refused is not None)
+    if request.get("model_format") != STEP_FORMAT:
+        fonts.refuse_without_font_path(model_path, request.get("font") is not None or refused is not None)
     adapter = adapters.adapter_for(request["kernel"])  # imports the kernel, which may change OCCT's printers
     quiet.install()
     try:
@@ -289,16 +312,17 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
         shape, made_shape, found = _shapes(request, model_path, adapter, params, font)
     finally:
         logs += quiet.drain()
-    step_path, name = Path(request["step"]), request["name"]
-    glb_path = Path(request["glb"])
+    name = request["name"]
+    step_path = made.claim(request["step"])
     try:
         step.write_step(shape, name, step_path)
         read = step.read_step(step_path)
         if read.name != name:
             raise step.StepError(f"the product name reads back as {read.name!r}, not {name!r}")
         readback.check_solids(read, request["expected_solids"])
-        layout, verdict = _depict(read, glb_path)
+        layout, verdict = _depict(read, made.claim(request["glb"]))
         if made_shape is not None:
+            made.claim(request["manufacture_step"])
             _manufactured(request, read, made_shape)
         if found:
             features.located(found, read.shape)
@@ -307,38 +331,34 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
         quiet.drain()
     record = _record(request, read, layout, verdict, params.unused(request.get("parameters") or {}))
     if found is not None:
-        features.write(Path(request["features"]), request["pn"], found)
-    Path(request["record"]).write_bytes(
+        features.write(made.claim(request["features"]), request["pn"], found)
+    made.claim(request["record"]).write_bytes(
         (json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
     )
     return record
 
 
-def _remove(request: dict[str, Any]) -> None:
-    for each in (
-        request["step"],
-        request["glb"],
-        request["record"],
-        request.get("manufacture_step"),
-        request.get("features"),
-    ):
-        if each:
-            Path(each).unlink(missing_ok=True)
-
-
 def build_part(request: dict[str, Any]) -> dict[str, Any]:
     """Build one part. ``request`` holds ``pn``, ``name`` (the STEP product name), ``model`` (its ``model.py``),
     ``kernel`` and ``kernel_version``, ``step``, ``glb`` and ``record`` (the output paths), ``features`` (a path or
-    None), ``expected_solids`` and ``project_root``. The part's project imports leave the worker with it
+    None), ``out_dir``, below which every output lies, ``expected_solids`` and ``project_root``. Its outputs are
+    checked before anything is read or written (:func:`benchhand_kernel.destinations.refuse`), so a failed part
+    removes only files it made. The part's project imports leave the worker with it
     (:func:`benchhand_kernel.sources.isolated`)."""
     warnings.clear()
     report.reset()
     logs: list[dict[str, str]] = []
     try:
+        destinations.refuse(request)
+    except inputs.InputError as refused:
+        error = failure(refused, Path(request["model"]), request["project_root"])
+        return {"ok": False, "error": error, "warnings": [], "logs": logs}
+    made = destinations.Made()
+    try:
         with sources.isolated(request, Path.cwd()):
-            record = _build(request, logs)
+            record = _build(request, logs, made)
     except Exception as error:  # noqa: BLE001 - a failing part fails alone, whatever its model raised
-        _remove(request)
+        made.remove()
         return {
             "ok": False,
             "error": failure(

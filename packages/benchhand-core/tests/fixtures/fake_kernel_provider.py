@@ -29,9 +29,9 @@ the identity, so a FreeCAD document of the build has an expected tree. Its ``ass
 wrong in one way: ``assemble-coverage-fail`` and ``assemble-coverage-unknown``, that coverage;
 ``assemble-stale-sha256``, a product STEP written with other bytes than the ones its output's sha256 names, as when
 the file is replaced between the worker's result and the artifact list; ``assemble-short-bin``, a product GLB whose
-binary chunk runs past its end. It lists ``integer-parameters``, as a
-kernel provider built for protocol schema 2.9.0 does, except with the second argument ``outdated``, which lists
-none, as an older provider (bead bhn-ni4ib.43). With ``deaf``, its ``parts`` stage writes ``deaf.json`` in the
+binary chunk runs past its end. It lists ``integer-parameters`` and ``step-import``,
+as a kernel provider built for protocol schema 2.24.0 does, except with the second argument ``outdated``, which
+lists neither, as an older provider (beads bhn-ni4ib.43, bhn-jathi). With ``deaf``, its ``parts`` stage writes ``deaf.json`` in the
 request's ``outDir``, naming its pid and process group, and then ignores the protocol's cancel and never answers, so
 only the host's kill at the end of the cancel grace ends it (PR #1227 review r1). With ``topopt``, each part's
 features document holds that part alone, with the planes ``fixed_end``, ``load_strip`` and ``top_pad`` a topology
@@ -114,7 +114,9 @@ provider = Provider(
     ProviderOptions(
         needs=Needs(freecad=False, chromium=False, network=False),
         max_in_flight=1,
-        optional_features=FEATURES if WRONG == "outdated" else (*FEATURES, "integer-parameters"),
+        optional_features=FEATURES
+        if WRONG == "outdated"
+        else (*FEATURES, "integer-parameters", "step-import"),
     ),
 )
 
