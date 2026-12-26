@@ -38,7 +38,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 from benchhand_contracts import violations
 from benchhand_contracts.models.tool.descriptor_schema import Access
 
-from benchhand_core.envelope.limits import HANDLE_MAX_ROWS, HANDLE_RETENTION_DAYS
+from benchhand_core.config import in_force
+from benchhand_core.envelope.limits import ENTRIES
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.state import StateDatabase, TableRegistry, TableSchema, read_database
 
@@ -129,14 +130,27 @@ class HandleRows:
         self,
         tools: ReplayTools | None = None,
         *,
-        retention_days: int = HANDLE_RETENTION_DAYS,
-        max_rows: int = HANDLE_MAX_ROWS,
+        retention_days: int | None = None,
+        max_rows: int | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._tools = tools
-        self._retention_s = retention_days * _SECONDS_PER_DAY
-        self._max_rows = max_rows
+        # A limit given here is the table's own; one left out is the limit in force for the call (``config.in_force``:
+        # the project's, as bound), else its default (bead bhn-04j49).
+        self._given = (retention_days, max_rows)
         self._clock = clock
+
+    @property
+    def _retention_s(self) -> int:
+        days = self._given[0]
+        return (
+            in_force.value(ENTRIES["envelope.handle_retention_days"]) if days is None else days
+        ) * _SECONDS_PER_DAY
+
+    @property
+    def _max_rows(self) -> int:
+        rows = self._given[1]
+        return in_force.value(ENTRIES["envelope.handle_max_rows"]) if rows is None else rows
 
     def write(
         self, context: CallContext, handle: str, tool: str | None, arguments: JsonObject | None

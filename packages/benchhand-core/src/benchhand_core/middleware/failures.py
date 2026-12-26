@@ -10,6 +10,7 @@ traceback and no exception message reaches the envelope, because either can carr
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -118,6 +119,20 @@ def arguments_changed(step: str) -> Envelope:
         warm=True,
         warm_reason=NO_PROVIDER_RAN,
         findings=[finding],
+        next_actions=[],
+    )
+
+
+def limits_refused(findings: Sequence[Finding]) -> Envelope:
+    """The error envelope of a call on a project whose ``benchhand.toml`` the session bound after start and whose
+    limits can't be known: a file that gave no layer, or a limit set to a value that can't be applied. The tool
+    doesn't run, as a command isn't run by the same rule (spec 009, FR-073). ``findings`` are the loader's or the
+    resolver's own, which name the file and the key and never quote a value."""
+    return Envelope(
+        status=EnvelopeStatus.error,
+        warm=True,
+        warm_reason=NO_PROVIDER_RAN,
+        findings=list(findings),
         next_actions=[],
     )
 

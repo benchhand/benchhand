@@ -321,7 +321,7 @@ def test_the_root_examples_load_into_the_generated_models() -> None:
 
 def test_an_empty_kernel_table_takes_the_defaults() -> None:
     settings = KernelSettings.model_validate({})
-    assert (settings.build_workers, settings.diff_time_budget_s, settings.diff_reply_headroom_s) == (4, 30, 5)
+    assert settings.build_workers == 4
     assert (settings.source_max_files, settings.source_max_bytes) == (4096, 268435456)
 
 
@@ -329,8 +329,6 @@ def test_an_empty_kernel_table_takes_the_defaults() -> None:
     "field",
     [
         "build_workers",
-        "diff_time_budget_s",
-        "diff_reply_headroom_s",
         "source_max_files",
         "source_max_bytes",
     ],

@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -76,6 +77,7 @@ from benchhand_core.middleware import (
     InputModelMissing,
     InputOutsideRoots,
     JobServicePort,
+    LimitsRefused,
     NamedRoot,
     NoClientState,
     NoJobService,
@@ -224,6 +226,62 @@ JsonOption = Annotated[
 parsed value of the command that runs before it builds the edge, as an edge failure before dispatch prints an
 envelope only for a command that has this option and was given it (FR-064); the command passes its value to
 ``print_envelope``. A word spelled ``--json`` that is an option's value or an argument after ``--`` is not it."""
+
+
+class ProjectLimits:
+    """The limits in force for a call by its project (``ChainSlots.limits_for``; spec 009, FR-072; bead bhn-04j49).
+
+    A run that starts on a project, and any command, resolves the limits of the user's file, the project's file and
+    ``--limit`` once at start, and ``start`` holds them. A server that starts with no project resolves a project's
+    limits when its first call after ``project.open`` bound it asks, from the same files, with the same ``--limit``
+    values, and keeps them: the session binds once, so one folder's limits are read once. A project whose file
+    gave no layer, or sets a limit to a value that can't be applied, is refused by the one rule of a command
+    (``limit_refusals``), with the loader's own findings, and read again by the next call, so a fixed file takes
+    effect without a restart."""
+
+    def __init__(
+        self,
+        start: ResolvedLimits,
+        start_root: Path | None,
+        paths: ConfigPaths,
+        cli: Mapping[str, int] | None,
+    ) -> None:
+        self.start = start
+        self._start_root = start_root
+        self._paths = paths
+        self.cli = dict(cli or {})
+        """The ``--limit`` values of the run, by name."""
+        self._lock = threading.Lock()
+        self._held: dict[Path, ResolvedLimits] = {}
+
+    def __call__(self, root: Path | None) -> ResolvedLimits:
+        if root is None or root == self._start_root:
+            return self.start
+        with self._lock:
+            held = self._held.get(root)
+        if held is not None:
+            return held
+        resolved = self._resolve(root)
+        with self._lock:
+            return self._held.setdefault(root, resolved)
+
+    def of(self, root: Path) -> ResolvedLimits | None:
+        """The limits held for ``root`` once a call resolved them, else None."""
+        with self._lock:
+            return self._held.get(root)
+
+    def _resolve(self, root: Path) -> ResolvedLimits:
+        """The limits of ``root``'s file with the user's and ``--limit``'s; raises ``LimitsRefused`` when they
+        can't be known."""
+        paths = ConfigPaths(
+            user_file=self._paths.user_file, project_file=root / CONFIG_FILE, home=self._paths.home
+        )
+        loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
+        resolved = resolve_limits(loaded.layers, self.cli)
+        refusals = (*loaded.unusable[:1], *limit_refusals(loaded.layers, resolved, resolved.values))
+        if refusals:
+            raise LimitsRefused(refusals)
+        return resolved
 
 
 class EdgeFailed(Exception):
@@ -783,6 +841,7 @@ def build_edge(
     )
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
     limits = resolve_limits(loaded.layers, cli_limits)
+    bound_limits = ProjectLimits(limits, project, paths, cli_limits)
     package_roots = tuple(
         dict.fromkeys(
             _resolved(each)
@@ -794,11 +853,11 @@ def build_edge(
         )
     )
     roots = InputRoots(project=project, user_config=user_config_root, package=package_roots)
-    providers = _provider_host(loaded, roots, host, limits)
+    providers = _provider_host(loaded, roots, host, limits, cli_limits)
     search = _search(loaded, host, providers)
     authorized: set[str] = set()
     jobs_wanted = server or (tuple(command) == DEBUG_CALL and session.binding() is not None)
-    runtime = _runtime(session, (paths, roots, host), limits) if jobs_wanted else None
+    runtime = _runtime(session, (paths, roots, host), bound_limits) if jobs_wanted else None
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -820,7 +879,7 @@ def build_edge(
     )
     try:
         registry, chain = _chain(
-            inputs, host.registry_folder, _slots(limits, _stamp_host(providers, runtime))
+            inputs, host.registry_folder, _slots(bound_limits, _stamp_host(providers, runtime))
         )
     except EdgeFailed:
         if runtime is not None:
@@ -854,27 +913,40 @@ def build_edge(
 
 
 def _runtime(
-    session: ProjectSession, start: tuple[ConfigPaths, InputRoots, Host], limits: ResolvedLimits
+    session: ProjectSession, start: tuple[ConfigPaths, InputRoots, Host], limits: ProjectLimits
 ) -> ServerRuntime:
     """``benchhand mcp``'s job port over the session's bound project, the provider host of a project bound after
     start, over that project's configuration, and the runner of the versions an open queues (design-v8.7 §5 Build,
-    Open step 5). The job service opens on the first job operation, with the limits ``jobs.log_max_bytes`` and
-    ``jobs.max_running_jobs`` the run resolved."""
+    Open step 5). The job service opens on the first job operation, and the host is made on the first call that asks
+    for it, each with the limits of the project it serves, resolved when it bound (``ProjectLimits``)."""
     paths, roots, host = start
 
-    def value(name: str) -> int | None:
-        found = limits.values.get(name)
-        return None if found is None else found.value
+    def limits_of(root: Path) -> ResolvedLimits:
+        try:
+            return limits(root)
+        except LimitsRefused:
+            return limits.start  # the chain refuses every call on this project, so nothing reads these
 
     def open_service(root: Path) -> JobService:
+        held = limits_of(root)
+
+        def value(name: str) -> int:
+            return held.values[name].value
+
         return project_job_service(
-            root, log_max_bytes=value("jobs.log_max_bytes"), max_running_jobs=value("jobs.max_running_jobs")
+            root,
+            log_max_bytes=value("jobs.log_max_bytes"),
+            max_running_jobs=value("jobs.max_running_jobs"),
+            writer_hold_ms=value("jobs.writer_hold_ms"),
+            writer_wait_ms=value("jobs.writer_wait_ms"),
+            journal_max_rows=value("jobs.journal_max_rows"),
+            journal_retention_days=value("jobs.journal_retention_days"),
         )
 
     def make_host(root: Path) -> ProviderHost | None:
         bound = ConfigPaths(user_file=paths.user_file, project_file=root / CONFIG_FILE, home=paths.home)
         loaded = load_config(bound, limit_paths=REGISTRY.key_paths())
-        return _provider_host(loaded, replace(roots, project=root), host, limits)
+        return _provider_host(loaded, replace(roots, project=root), host, limits_of(root), limits.cli)
 
     return ServerRuntime(SessionJobs(session, open_service), SessionHosts(make_host), ChainBuilds())
 
@@ -930,7 +1002,11 @@ def _core_commands() -> frozenset[str]:
 
 
 def _provider_host(
-    loaded: LoadedConfig[BenchhandConfig], roots: InputRoots, host: Host, limits: ResolvedLimits
+    loaded: LoadedConfig[BenchhandConfig],
+    roots: InputRoots,
+    host: Host,
+    limits: ResolvedLimits,
+    cli: Mapping[str, int] | None = None,
 ) -> ProviderHost | None:
     """The run's provider host over the loaded settings, whose files the chain's opener places under ``roots``, the
     roots of the call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run
@@ -949,6 +1025,7 @@ def _provider_host(
         builder=_builder(host, limits),
         input_roots=roots,
         uv_missing=host.uv is None,
+        cli_limits=cli,
     )
 
 
@@ -1166,13 +1243,14 @@ def _stamp_host(providers: ProviderHost | None, runtime: ServerRuntime | None) -
     return runtime.hosts
 
 
-def _slots(limits: ResolvedLimits, providers: StampHost | None = None) -> ChainSlots:
+def _slots(limits: ProjectLimits, providers: StampHost | None = None) -> ChainSlots:
     """The chain's limits in force: the bounds on a call's arguments, the audit's retention and rotation, and the
-    bound on a result the MCP surface sends (spec 008 FR-037), and the provider host the provenance step asks for
-    the providers a call used (spec 010, FR-066)."""
+    bound on a result the MCP surface sends (spec 008 FR-037) from the start's limits, and by project from
+    ``limits`` (``ChainSlots.limits_for``: the limits a server resolves when a project binds), and the provider host
+    the provenance step asks for the providers a call used (spec 010, FR-066)."""
 
     def value(name: str) -> int:
-        return limits.values[name].value
+        return limits.start.values[name].value
 
     return ChainSlots(
         arguments=ArgumentBounds(
@@ -1183,6 +1261,7 @@ def _slots(limits: ResolvedLimits, providers: StampHost | None = None) -> ChainS
         ),
         result_bound=value("envelope.result_bound_bytes"),
         providers=providers,
+        limits_for=limits,
     )
 
 

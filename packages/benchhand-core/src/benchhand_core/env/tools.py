@@ -45,6 +45,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.env.doctor_schema import DoctorInput, DoctorReport, DoctorStatus
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 
+from benchhand_core.config import in_force
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.freecad.host import Host
@@ -186,7 +187,7 @@ def env_doctor_body(
         places = Places(call.context.project_root, inputs.home)
         watched = None if providers is None else _Watched(providers)
         provider_sources, names = _providers(watched, reserved, places)
-        config = ConfigCheck(inputs.config_findings, inputs.limits)
+        config = ConfigCheck(inputs.config_findings, in_force.resolved(inputs.limits))
         freecad = FreeCADCheck(
             replace(Host.current(), environ=dict(inputs.environ)),
             allow_unsupported=arguments.allow_unsupported,

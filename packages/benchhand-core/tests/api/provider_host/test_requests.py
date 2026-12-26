@@ -14,7 +14,6 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
-import benchhand_core.providers.connection as connection_module
 import pytest
 from benchhand_core.providers import (
     HookRequest,
@@ -35,6 +34,7 @@ from .support import (
     hook_ids,
     hook_out_dirs,
     limits,
+    own_connection_timers,
     raised_failure,
     request_in,
     short_close_timers,
@@ -82,7 +82,7 @@ def test_requests_a_17th_concurrent_request_waits_for_a_slot(
 def test_requests_with_every_slot_taken_and_the_queue_full_the_next_fails_at_once_with_provider_busy_and_nothing_is_sent(
     session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(connection_module, "REQUEST_QUEUE_LENGTH", 4)
+    own_connection_timers(monkeypatch, queue_length=4)
     each = session(release.config())  # the synthetic provider's maxInFlight is 4
     each.connection.start()
     futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(8)]
@@ -281,7 +281,7 @@ def test_requests_a_queued_request_whose_send_thread_cant_start_fails_and_the_ne
 def test_requests_a_waiting_request_whose_caller_cancels_leaves_the_queue_and_the_next_waiter_takes_the_free_slot(
     session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(connection_module, "REQUEST_QUEUE_LENGTH", 2)
+    own_connection_timers(monkeypatch, queue_length=2)
     each = session(release.config())
     each.connection.start()
     held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(4)]
@@ -473,7 +473,7 @@ def test_requests_two_concurrent_requests_cannot_share_an_out_dir(
 def test_requests_a_clean_shutdown_sends_shutdown_then_exit(
     session: Callable[..., Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(connection_module, "SHUTDOWN_SECONDS", 60.0)
+    own_connection_timers(monkeypatch, shutdown_seconds=60.0)
     each = session()
     each.connection.start()
     each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)

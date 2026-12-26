@@ -32,9 +32,9 @@ class RecordEditInput(ContractModel):
     """
     The sha256 of the bytes the edit starts from, as record.read returned it
     """
-    text: Annotated[str, Field(max_length=4194304)]
+    text: Annotated[str, Field(max_length=1000000)]
     """
-    The file's new text, in full: at most 4 MiB as UTF-8, a project file's bound
+    The file's new text, in full: at most 1,000,000 characters, so that a call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes), which bounds the whole call in bytes; the tool's own rule, at most 4 MiB as UTF-8, a project file's bound, stands
     """
 
 

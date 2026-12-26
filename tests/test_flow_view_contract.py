@@ -27,7 +27,6 @@ from benchhand_contracts.models.flow.view_schema import (
     RisksAndOptionsView,
     TrialsView,
 )
-from benchhand_core.flow.limits import FlowLimits
 from benchhand_core.record.migrate.sealed import upgrade_packet
 
 VIEW_ID = "https://benchhand.dev/contracts/flow/view.schema.json"
@@ -327,11 +326,10 @@ def test_the_findings_group_by_the_profiles_route_and_an_unrouted_code_has_no_ac
     ]
 
 
-def test_the_packets_are_bounded_by_the_ceiling_of_their_limit() -> None:
-    # flow.max_view_packets is tuned up to its ceiling (ADR-0024), so the wire takes as many and no more. The builder
-    # refuses a view over the tuned value; the schema refuses one over the ceiling.
-    ceiling = FlowLimits.ceiling("max_view_packets")
-    assert (FlowLimits().max_view_packets, ceiling) == (200, 3_200)
+def test_the_packets_are_bounded_by_the_schema() -> None:
+    # The view holds at most 3,200 packets (the schema's maxItems). `flow.max_view_packets`, which once bounded it, is
+    # retired with no issue view to hold packets (bead bhn-04j49).
+    ceiling = 3_200
     packet = _examples("record/manufacturing-check-result")[0]
     assert violations(VIEW_ID, _view("packets", {"packets": [packet] * ceiling})) == []
     assert violations(VIEW_ID, _view("packets", {"packets": [packet] * (ceiling + 1)})) != []

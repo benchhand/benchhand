@@ -356,7 +356,6 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
             moved[name]
             for name in (
                 "flow.excerpt_max_chars",
-                "flow.escalate_after_attempts",
                 "record.quote_max_chars",
                 "assembly.max_depth",
                 "audit.rotate_bytes",
@@ -365,8 +364,7 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
     )
     user = "[audit]\nrotate_bytes = 2000\n"
     project = (
-        "[flow]\nexcerpt_max_chars = 400\nescalate_after_attempts = 5\n\n"
-        "[record]\nquote_max_chars = 10\n\n[assembly]\nmax_depth = 257\n"
+        "[flow]\nexcerpt_max_chars = 400\n\n[record]\nquote_max_chars = 10\n\n[assembly]\nmax_depth = 257\n"
     )
     loaded = load_config(_paths(tmp_path, user, project), limit_paths=registry.key_paths())
     resolved = resolve_limits(loaded.layers, registry=registry)
@@ -379,7 +377,6 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
     assert values["flow.excerpt_max_chars"] == LimitValue(
         "flow.excerpt_max_chars", 400, LimitSource.project, "benchhand.toml"
     )
-    assert values["flow.escalate_after_attempts"].value == 5
     assert values["record.quote_max_chars"].value == 10
     assert values["assembly.max_depth"] == LimitValue("assembly.max_depth", 32, LimitSource.default)
     assert values["audit.rotate_bytes"] == LimitValue(

@@ -104,6 +104,13 @@ RETIRED_KEYS: dict[KeyPath, str] = {
     ("flow", "max_depth"): "a flow, policy or contribution file may nest to a fixed 64 levels",
     ("flow", "max_activation_entries"): "a list in an evaluation's activation has no entry bound",
     ("flow", "settled_retention_days"): "the flow engine keeps no settled commits to prune",
+    (
+        "flow",
+        "escalate_after_attempts",
+    ): "no attempts are counted across versions, so no finding escalates by count",
+    ("flow", "max_view_packets"): "no issue view holds packets",
+    ("kernel", "diff_time_budget_s"): "model.diff isn't built, so no diff has a budget",
+    ("kernel", "diff_reply_headroom_s"): "model.diff isn't built, so no diff keeps headroom for its reply",
     ("assembly", "max_occurrences"): "an assembly holds at most a fixed 5,000 occurrences",
     ("assembly", "max_subassemblies"): "an assembly holds at most a fixed 1,000 subassemblies",
     ("assembly", "max_steps"): "an assembly holds at most a fixed 2,000 steps",

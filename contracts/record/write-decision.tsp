@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `record/write-decision.schema.json` 0.4.0 lowers the bound of `body` from 1,048,576 to 1,000,000 characters (bead `bhn-04j49`; the limits re-measure of bead `bhn-3muc.1`, section 1.5). At the defaults the chain refuses a call over 1,048,576 bytes (`chain.max_arguments_bytes`, `chain.validation.arguments_too_large`), and the call's other arguments and its keys take some of them, so a body near the old bound passed the schema and was refused before the tool ran. A body of 1,000,000 ASCII characters, with the longest title and the other arguments, fits with room for JSON escapes. Migration note: a caller that sent a body of more than 1,000,000 characters was refused by the chain at the defaults and now fails the schema.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `record/write-decision.schema.json` 0.3.0 rebuilds `record.write_decision` on the v8 layout (design-v8.7 §5 Decisions; O18; bead `bhn-gp6tx.13`) [INV-1]. The arguments are `op_id` (required), `decision_id`, `sha256`, `title` (at most 500 characters), `body`, `status`, `supersedes` and `affects` (at most 100 items each, an `affects` item at most 200 characters) and `slug`. A new decision needs `title` and takes no `sha256` or `slug`; an update needs `sha256`, the start it writes from, and at least one other field. `status` is `proposed`, `accepted` or `rejected`, and the tool refuses the last two with `decision.approval_missing`. `superseded`, `superseded_by` and `confirm` are gone. The payload is `Store.Result.DecisionReply`, and the descriptor sets `v8_layout`. Migration note: a 0.2.0 call has no `op_id` and is refused; name one, and write `supersedes` on the new decision instead of `superseded_by` on the old.
@@ -55,7 +61,7 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload */
 @summary("benchhand record.write_decision arguments, provisional")
 @id("https://benchhand.dev/contracts/record/write-decision.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteDecisionTool)
 @extension("x-tool-payload", RecordWriteDecisionPayload)
@@ -97,7 +103,7 @@ model RecordWriteDecisionArguments {
   title?: Project.Decision.ProjectNonblankText;
 
   /** The decision's Markdown body, which replaces the one it has */
-  @maxLength(1048576)
+  @maxLength(1000000)
   body?: string;
 
   /** proposed; accepted and rejected need record.approve_decision */

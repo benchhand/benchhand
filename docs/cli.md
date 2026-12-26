@@ -196,10 +196,8 @@ A limit's value comes from the layers of [Precedence](#precedence), and its sour
 | `envelope.store_max_session_results` | 008 | 256 | 1 | 4,096 | entries |
 | `evidence.job_threshold_bytes` | 007 | 268,435,456 | 1 | 4,294,967,296 | bytes |
 | `evidence.job_threshold_packets` | 007 | 200 | 1 | 3,200 | entries |
-| `flow.escalate_after_attempts` | 001 | 3 | 1 | 48 | attempts |
 | `flow.excerpt_max_chars` | 001 | 200 | 1 | 3,200 | chars |
 | `flow.max_issues` | 001 | 100 | 1 | 1,600 | entries |
-| `flow.max_view_packets` | 001 | 200 | 1 | 3,200 | entries |
 | `freecad.addon_fetch_timeout_s` | 015 | 600 | 1 | 9,600 | seconds |
 | `freecad.probe_timeout_s` | 015 | 120 | 1 | 1,920 | seconds |
 | `freecad.version_read_timeout_s` | 015 | 15 | 1 | 240 | seconds |
@@ -210,8 +208,6 @@ A limit's value comes from the layers of [Precedence](#precedence), and its sour
 | `jobs.writer_hold_ms` | 004 | 2,000 | 1 | 32,000 | milliseconds |
 | `jobs.writer_wait_ms` | 004 | 5,000 | 1 | 80,000 | milliseconds |
 | `kernel.build_workers` | 016 | 4 | 1 | 64 | entries |
-| `kernel.diff_reply_headroom_s` | 016 | 5 | 1 | 80 | seconds |
-| `kernel.diff_time_budget_s` | 016 | 30 | 1 | 480 | seconds |
 | `kernel.source_max_bytes` | 016 | 268,435,456 | 1 | 4,294,967,296 | bytes |
 | `kernel.source_max_files` | 016 | 4,096 | 1 | 10,000 | entries |
 | `providers.build_lock_wait_s` | 010 | 900 | 1 | 14,400 | seconds |
@@ -235,6 +231,10 @@ A limit's value comes from the layers of [Precedence](#precedence), and its sour
 | `server.roots_discovery_timeout_s` | 014 | 2 | 1 | 32 | seconds |
 | `server.shutdown_grace_s` | 014 | 10 | 1 | 160 | seconds |
 
-Release 0.3.0 accepts `flow.escalate_after_attempts` and reads it nowhere: every open finding that fails or reads unknown asks the owner, with no count of attempts (spec 001, FR-070, amended 2026-12-20). The count it bounds is bead `bhn-mol-g7o.25`.
+Four keys were registry entries that nothing read, and are retired (bead `bhn-04j49`): `flow.escalate_after_attempts` (every open finding that fails or reads unknown asks the owner, with no count of attempts: spec 001, FR-070, amended 2026-12-20; the count is bead `bhn-mol-g7o.25`), `flow.max_view_packets` (no issue view holds packets), and `kernel.diff_time_budget_s` and `kernel.diff_reply_headroom_s` (`model.diff` isn't built). A file that sets one still loads, with `settings.retired_key`. Each returns as a setting with the code that reads it. Every other entry above is read from the limits in force for the call, except `server.max_in_flight_calls` and `server.max_waiting_calls`, which nothing enforces yet (bead `bhn-l4na2`).
+
+A server that `benchhand mcp` starts with no `--project` resolves a project's limits when `project.open` binds it: the user's file, that project's file and `--limit`, in the order of [Precedence](#precedence). The project's `benchhand.toml` is read once, at the bind, and a call on that project that finds it unreadable, or a limit set to a value that can't be applied, is refused with the loader's own finding until the file is fixed. The limits of the server itself (`server.*`) are those of the start, as the project isn't known when they are read.
+
+`providers.download_timeout_s` and `providers.download_max_bytes` bound the downloads of a provider's environment build (the packages `uv` fetches). They are not the bounds of `setup`'s FreeCAD download, which are the fixed `DOWNLOAD_TIMEOUT_S` (30 minutes) and `DOWNLOAD_MAX_BYTES` (2 GiB) of `benchhand_core.env.limits`: that one file is far larger than a provider's packages. `providers.stderr_ring_bytes` has a minimum equal to its default on purpose: its smallest size is the ceiling of `providers.stderr_tail_bytes`, so a tail always fits the ring; a project can only raise it.
 
 Spec 009's own bounds are not registry entries. The `doctor` probe's time and output cap, and the download and extraction bounds of `setup`, are fixed constants in `benchhand_core.env.limits`, and the walk of `rules compile` has no bound. The old keys for them are retired.

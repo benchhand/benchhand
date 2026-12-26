@@ -33,13 +33,15 @@ from __future__ import annotations
 
 import copy
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from pydantic import BaseModel
 
+from benchhand_core.config import in_force
 from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.middleware import bounding, failures
 from benchhand_core.middleware.audit import AuditStep, audit_defaults
@@ -70,6 +72,7 @@ from benchhand_core.middleware.validation import ContractValidation
 from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
+    from benchhand_core.config.limits import ResolvedLimits
     from benchhand_core.envelope.store import ResultStore
     from benchhand_core.jobs.finalise import ResultFinaliser
     from benchhand_core.middleware.registry import ToolSchemas
@@ -88,6 +91,29 @@ class PlaceholderBody:
 
     def __call__(self, call: CallState) -> Envelope:
         raise RuntimeError(f"{self.tool} is a placeholder and is never dispatched")
+
+
+class LimitsRefused(Exception):
+    """The limits of the call's project can't be known: its ``benchhand.toml`` gave no layer, or sets a limit to a
+    value that can't be applied. ``findings`` are the loader's or the resolver's own (spec 009, FR-073). The call is
+    refused with them (``failures.limits_refused``) and its tool doesn't run."""
+
+    def __init__(self, findings: Sequence[Finding]) -> None:
+        self.findings = tuple(findings)
+        super().__init__("the limits of the call's project can't be known")
+
+
+LimitsFor = Callable[[Path | None], "ResolvedLimits"]
+"""The limits in force for a call on the project at a folder, or on none: ``ChainSlots.limits_for``. Raises
+``LimitsRefused`` when they can't be known."""
+
+
+@dataclass(frozen=True)
+class _Bounds:
+    """The bounds one call runs under: those of ``ChainSlots``, or the ones its project's limits give."""
+
+    arguments: ArgumentBounds
+    result_bound: int
 
 
 @dataclass(frozen=True)
@@ -125,6 +151,12 @@ class ChainSlots:
     providers: ProviderHost | None = field(default=None, kw_only=True)
     """The provider host the provenance step asks for each provider a body reported (spec 010, FR-066). None
     registers no provider, so the stamp's provider list stays empty."""
+    limits_for: LimitsFor | None = field(default=None, kw_only=True)
+    """The limits in force for each call, by the project of its context (``CallContext.project_root``), from which a
+    call takes its argument bounds, its result bound and its audit settings in place of ``arguments``,
+    ``result_bound`` and ``audit``, and which are put in force for it (``benchhand_core.config.in_force``). A server
+    that starts with no project resolves a project's limits when its first call after the bind asks (spec 009,
+    FR-072; bead bhn-04j49). None: every call takes the slots' own values."""
     enabled_flags: frozenset[str] = field(default=frozenset(), kw_only=True)
     """The flags the edge turned on for the run, which each call's ``CallFacts`` carries to its body;
     ``build_chain`` sets them from its ``enabled_flags``."""
@@ -198,9 +230,9 @@ class Chain:
         return chain
 
     def _bind(self, tools: Mapping[str, BoundTool], steps: ChainSteps, slots: ChainSlots) -> None:
-        self._arguments: ArgumentBounds = slots.arguments
+        self._bounds = _Bounds(slots.arguments, slots.result_bound)
+        self._limits_for = slots.limits_for
         self._store = slots.store
-        self._result_bound = slots.result_bound
         self._enabled_flags = slots.enabled_flags
         self._tools = {
             name: BoundTool(tool.descriptor.model_copy(deep=True), tool.body) for name, tool in tools.items()
@@ -225,34 +257,77 @@ class Chain:
         envelope and a step's answer as each comes in, and the envelope it returns, so no step or body can change
         an object the caller, the registry or a step keeps."""
         started = time.monotonic()
-        dispatched = dispatch(self._tools, tool_name, raw_arguments, context.surface, self._arguments)
-        facts = CallFacts(
-            started=started,
-            dispatch_refused=isinstance(dispatched, DispatchRefused),
-            enabled_flags=self._enabled_flags,
-        )
-        tool = dispatched.tool
-        if tool is None:
-            # The raw name stays here: the call's state holds no name of an unknown tool (FR-066).
-            call = CallState(descriptor=None, context=context, facts=facts)
-        else:
-            call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context, facts=facts)
-        call.make_job_finaliser = self._make_job_finaliser
-        call.reply = self._reply(call)
-        run = _Run(call)
-        if isinstance(dispatched, DispatchRefused):
-            call.envelope = dispatched.envelope.model_copy(deep=True)
-        else:
-            answer = self._inbound(run, dispatched.arguments)
-            call.envelope = (
-                _run_body(dispatched.tool, run) if answer is None else answer.model_copy(deep=True)
+        try:
+            limits = self._limits_of(context)
+        except LimitsRefused as refused:
+            return self._refused_call(tool_name, started, context, failures.limits_refused(refused.findings))
+        bounds = self._bounds_of(limits)
+        with in_force.in_force(limits):
+            dispatched = dispatch(self._tools, tool_name, raw_arguments, context.surface, bounds.arguments)
+            facts = CallFacts(
+                started=started,
+                dispatch_refused=isinstance(dispatched, DispatchRefused),
+                enabled_flags=self._enabled_flags,
             )
+            tool = dispatched.tool
+            if tool is None:
+                # The raw name stays here: the call's state holds no name of an unknown tool (FR-066).
+                call = CallState(descriptor=None, context=context, facts=facts)
+            else:
+                call = CallState(
+                    descriptor=tool.descriptor.model_copy(deep=True), context=context, facts=facts
+                )
+            call.make_job_finaliser = self._make_job_finaliser
+            call.reply = self._reply(call, bounds)
+            run = _Run(call, bounds)
+            if isinstance(dispatched, DispatchRefused):
+                call.envelope = dispatched.envelope.model_copy(deep=True)
+            else:
+                answer = self._inbound(run, dispatched.arguments)
+                call.envelope = (
+                    _run_body(dispatched.tool, run) if answer is None else answer.model_copy(deep=True)
+                )
+            call.finding_owners = call.owners_of_findings()
+            self._outbound(run)
+            self._commit(run)
+            return _envelope(call).model_copy(deep=True)
+
+    def _limits_of(self, context: CallContext) -> ResolvedLimits | None:
+        """The limits in force for a call from ``context``, or None when the chain holds none."""
+        return None if self._limits_for is None else self._limits_for(context.project_root)
+
+    def _bounds_of(self, limits: ResolvedLimits | None) -> _Bounds:
+        """The bounds of a call under ``limits``: the run's own with none."""
+        if limits is None:
+            return self._bounds
+        values = limits.values
+        return _Bounds(
+            ArgumentBounds(
+                max_bytes=values["chain.max_arguments_bytes"].value,
+                max_depth=values["chain.max_arguments_depth"].value,
+            ),
+            values["envelope.result_bound_bytes"].value,
+        )
+
+    def _refused_call(
+        self, tool_name: str, started: float, context: CallContext, envelope: Envelope
+    ) -> Envelope:
+        """A call whose project's limits can't be known: ``envelope`` in place of the tool's run, taking the outbound
+        and commit passes under the chain's own bounds, so it gets its audit entry."""
+        tool = self._tools.get(tool_name)
+        facts = CallFacts(started=started, dispatch_refused=True, enabled_flags=self._enabled_flags)
+        descriptor = None if tool is None else tool.descriptor.model_copy(deep=True)
+        call = CallState(descriptor=descriptor, context=context, facts=facts)
+        call.make_job_finaliser = self._make_job_finaliser
+        call.reply = self._reply(call, self._bounds)
+        run = _Run(call, self._bounds)
+        call.envelope = envelope.model_copy(deep=True)
         call.finding_owners = call.owners_of_findings()
         self._outbound(run)
         self._commit(run)
         return _envelope(call).model_copy(deep=True)
 
-    def _reply(self, call: CallState) -> ReplyBound:
+    def _reply(self, call: CallState, bounds: _Bounds) -> ReplyBound:
         """What a body of ``call`` is told of the reply: the chain's store, and the cut's budget less the stamp the
         provenance step adds, measured when the body asks."""
         provenance = self._steps.provenance
@@ -260,16 +335,21 @@ class Chain:
         def stamp_bytes() -> int:
             return bounding.stamp_bytes(call, provenance.outbound)
 
-        budget = self._result_bound - CHAIN_RESERVE_BYTES
+        budget = bounds.result_bound - CHAIN_RESERVE_BYTES
         return ReplyBound(store=self._store, budget=budget, stamp_bytes=stamp_bytes)
 
     def _finalise_pass(self, call: CallState) -> Envelope:
         """Run the outbound steps and commit on ``call``, a job's final result, without the cut, and return its
         envelope (FR-062). The job ran, so the body counts as run; no inbound step acts on a job's result."""
         call.finding_owners = call.owners_of_findings()
-        run = _Run(call, body_ran=True, send=False)
-        self._outbound(run)
-        self._commit(run)
+        try:
+            limits = self._limits_of(call.context)
+        except LimitsRefused:
+            limits = None  # the job ran under limits that were known; its result keeps the chain's own bounds
+        run = _Run(call, self._bounds_of(limits), body_ran=True, send=False)
+        with in_force.in_force(limits):
+            self._outbound(run)
+            self._commit(run)
         return _envelope(call).model_copy(deep=True)
 
     def _inbound(self, run: _Run, raw: JsonObject) -> Envelope | None:
@@ -291,13 +371,13 @@ class Chain:
         # (spec 008 FR-008), so the findings the steps added are appended in the order they came and sorted there.
         refresh = bounding.refreshes(run.call)
         _place_added(run.call, Placement.after_cut if refresh else Placement.before_cut)
-        if refresh and bounding.saves(run.call, self._result_bound, send=run.send):
+        if refresh and bounding.saves(run.call, run.bounds.result_bound, send=run.send):
             # The cut saves the whole for retrieval, so the whole is checked against the tool's contract first, and
             # the saved whole holds only what passed, with the repairs (FR-037). The part is checked again below.
             _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
             refresh = bounding.refreshes(run.call)
         bounding.cut(
-            run.call, refresh=refresh, send=run.send, store=self._store, bound_bytes=self._result_bound
+            run.call, refresh=refresh, send=run.send, store=self._store, bound_bytes=run.bounds.result_bound
         )
         # From here on a step only appends: the part shown keeps its order, and each finding added carries
         # ``after_cut`` (FR-028). Outbound validation's error goes first.
@@ -323,11 +403,11 @@ class Chain:
     def _fit(self, run: _Run) -> None:
         """Keep the envelope inside the run's result bound (FR-063): cut it again when it is over, validate the new
         part, and send ``chain.result.cut_failed`` in place of anything still over."""
-        if bounding.fits(run.call, self._result_bound, send=run.send):
+        if bounding.fits(run.call, run.bounds.result_bound, send=run.send):
             return
-        bounding.refit(run.call, self._result_bound, self._store)
+        bounding.refit(run.call, run.bounds.result_bound, self._store)
         self._validate(run)
-        bounding.enforce(run.call, self._result_bound, send=run.send)
+        bounding.enforce(run.call, run.bounds.result_bound, send=run.send)
 
     def _commit(self, run: _Run) -> None:
         steps = self._steps
@@ -349,6 +429,7 @@ class _Run:
     its result is sent, so the cut applies; a job's final result is kept, not sent (FR-062)."""
 
     call: CallState
+    bounds: _Bounds
     failed: set[str] = field(default_factory=set)
     body_ran: bool = False
     send: bool = True

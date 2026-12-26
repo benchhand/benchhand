@@ -107,8 +107,6 @@ NOT_CODES: dict[str, str] = {
         for name in (
             "flow.max_issues",
             "flow.excerpt_max_chars",
-            "flow.escalate_after_attempts",
-            "flow.max_view_packets",
         )
     },
 }

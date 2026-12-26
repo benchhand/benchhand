@@ -161,14 +161,6 @@ export interface FlowSettings {
    */
   excerpt_max_chars?: number;
   /**
-   * How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)
-   */
-  escalate_after_attempts?: number;
-  /**
-   * The most packets the issue view holds (spec 001, FR-067)
-   */
-  max_view_packets?: number;
-  /**
    * The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph)
    */
   stage?: string;
@@ -342,14 +334,6 @@ export interface KernelSettings {
    * The part builds that run at once in one kernel provider; the pool caps it at use by the CPU count and the number of parts (FR-018)
    */
   build_workers?: number;
-  /**
-   * The most time a diff's exact partition may take, in seconds; the budget in force is also capped by the host's remaining deadline less diff_reply_headroom_s (FR-040)
-   */
-  diff_time_budget_s?: number;
-  /**
-   * The time kept between the diff budget's end and the host's deadline for the reply, in seconds (FR-040)
-   */
-  diff_reply_headroom_s?: number;
   /**
    * The most source files of one part's build request: each file below the part's folder and `lib/`, which its kernel reads, checks and copies. A part over it is refused before dispatch with build.sources_too_large. The default is what a 1 MiB kernel worker frame holds at about 256 bytes of path and sha256 for each file; the ceiling is the protocol's 10,000 (bead bhn-unu8x)
    */
@@ -624,14 +608,6 @@ export interface FlowSettings1 {
    * The most characters of a finding's excerpt (spec 001, FR-064)
    */
   excerpt_max_chars?: number;
-  /**
-   * How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)
-   */
-  escalate_after_attempts?: number;
-  /**
-   * The most packets the issue view holds (spec 001, FR-067)
-   */
-  max_view_packets?: number;
   /**
    * The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph)
    */

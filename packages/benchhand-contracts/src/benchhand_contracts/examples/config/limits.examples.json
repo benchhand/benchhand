@@ -17,12 +17,12 @@
               "source": "cli"
             },
             {
-              "name": "flow.max_view_packets",
+              "name": "flow.max_issues",
               "owner": "001",
-              "value": 200,
-              "default": 200,
+              "value": 100,
+              "default": 100,
               "minimum": 1,
-              "ceiling": 3200,
+              "ceiling": 1600,
               "unit": "entries",
               "source": "default"
             },
@@ -75,12 +75,12 @@
                 "source": "cli"
               },
               {
-                "name": "flow.max_view_packets",
+                "name": "flow.max_issues",
                 "owner": "001",
-                "value": 200,
-                "default": 200,
+                "value": 100,
+                "default": 100,
                 "minimum": 1,
-                "ceiling": 3200,
+                "ceiling": 1600,
                 "unit": "entries",
                 "source": "default"
               },

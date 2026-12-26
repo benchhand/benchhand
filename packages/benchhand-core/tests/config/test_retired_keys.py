@@ -201,6 +201,38 @@ def test_each_retired_flow_key_warns_while_the_flow_settings_beside_it_apply(tmp
     assert not {f"flow.{key}" for key in keys} & {entry.name for entry in REGISTRY.entries()}
 
 
+def test_each_key_no_code_read_is_retired_and_warns_while_the_settings_beside_it_apply(
+    tmp_path: Path,
+) -> None:
+    """Bead bhn-04j49: four registry entries that nothing read, and no setting did anything, are retired. A file that
+    still sets one loads with a warning for it, and the settings beside it apply."""
+    project = (
+        "[flow]\nescalate_after_attempts = 2\nmax_view_packets = 10\nmax_issues = 7\n"
+        "[kernel]\ndiff_time_budget_s = 9\ndiff_reply_headroom_s = 3\nbuild_workers = 2\n"
+    )
+
+    loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+
+    assert [(f.code, f.severity, f.pointer) for f in loaded.findings] == [
+        (SETTINGS_RETIRED_KEY, Severity.warning, pointer)
+        for pointer in (
+            "/flow/escalate_after_attempts",
+            "/flow/max_view_packets",
+            "/kernel/diff_time_budget_s",
+            "/kernel/diff_reply_headroom_s",
+        )
+    ]
+    assert loaded.unusable == ()
+    assert (resolved.values["flow.max_issues"].value, resolved.values["kernel.build_workers"].value) == (7, 2)
+    assert not {
+        "flow.escalate_after_attempts",
+        "flow.max_view_packets",
+        "kernel.diff_time_budget_s",
+        "kernel.diff_reply_headroom_s",
+    } & {entry.name for entry in REGISTRY.entries()}
+
+
 SPEC_009_KEYS = {
     "doctor": ("probe_timeout_s", "probe_max_output_bytes"),
     "setup": ("download_timeout_s", "download_max_bytes", "extract_max_bytes", "extract_max_entries"),

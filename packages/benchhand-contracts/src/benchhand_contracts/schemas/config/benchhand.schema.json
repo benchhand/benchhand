@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.24.0",
+  "x-version": "0.25.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -121,7 +121,7 @@
       },
       "kernel": {
         "build_workers": 8,
-        "diff_time_budget_s": 60
+        "source_max_files": 2048
       }
     }
   ],
@@ -255,18 +255,6 @@
         },
         "excerpt_max_chars": {
           "description": "The most characters of a finding's excerpt (spec 001, FR-064)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 200
-        },
-        "escalate_after_attempts": {
-          "description": "How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 3
-        },
-        "max_view_packets": {
-          "description": "The most packets the issue view holds (spec 001, FR-067)",
           "type": "integer",
           "minimum": 1,
           "default": 200

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from benchhand_core.config import in_force
 from benchhand_core.kernel.limits import ENTRIES
 
 __all__ = [
@@ -56,9 +57,11 @@ class SourceBudget:
 
     @classmethod
     def default(cls) -> SourceBudget:
-        """The registry's defaults (``STUB(bhn-ut5o)``: its resolved values, once a build reads them)."""
+        """The budget in force for the call (``config.in_force``: the limits of the call's project, as bound, which
+        a build job keeps from the call that started it), else the registry's defaults."""
         return cls(
-            int(ENTRIES["kernel.source_max_files"].default), int(ENTRIES["kernel.source_max_bytes"].default)
+            in_force.value(ENTRIES["kernel.source_max_files"]),
+            in_force.value(ENTRIES["kernel.source_max_bytes"]),
         )
 
     def files_refusal(self, pn: str, count: int) -> str | None:

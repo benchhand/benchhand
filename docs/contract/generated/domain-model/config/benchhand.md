@@ -67,8 +67,6 @@ The flow table of benchhand.toml. Each field is a limit in spec 009's limit regi
 |---|---|---|---|
 | `max_issues` | `integer` | no | The most issues one load reports before it counts the rest (spec 001, FR-063) |
 | `excerpt_max_chars` | `integer` | no | The most characters of a finding's excerpt (spec 001, FR-064) |
-| `escalate_after_attempts` | `integer` | no | How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070) |
-| `max_view_packets` | `integer` | no | The most packets the issue view holds (spec 001, FR-067) |
 | `stage` | `string` | no | The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph) |
 
 ### `AssemblySettings`

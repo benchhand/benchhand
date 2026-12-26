@@ -41,7 +41,7 @@ class RecordWriteDecisionArguments(ContractModel):
     """
     One line, the title the slug comes from
     """
-    body: Annotated[str | None, Field(max_length=1048576)] = None
+    body: Annotated[str | None, Field(max_length=1000000)] = None
     """
     The decision's Markdown body, which replaces the one it has
     """

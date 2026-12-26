@@ -51,7 +51,7 @@ from benchhand_core.flow.findings import (
     TRANSITION_UNKNOWN_STAGE,
     TRANSITIONS_WITHOUT_STAGES,
 )
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, capped, over_byte_bound
+from benchhand_core.flow.limits import FlowLimits, bounded_excerpt, capped, limits_in_force, over_byte_bound
 from benchhand_core.flow.literals import MASK, scan
 from benchhand_core.flow.source import string_offsets
 from benchhand_core.project.load import FLOW, FLOW_FILE, key_path
@@ -348,11 +348,17 @@ def _without_stages(document: _Document) -> list[LoadIssue]:
     return [document.issue(TRANSITIONS_WITHOUT_STAGES, ("transitions", 0), message)]
 
 
-def _in_file_order(issues: Iterable[LoadIssue], file: str, limits: FlowLimits) -> tuple[LoadIssue, ...]:
+def _in_file_order(
+    issues: Iterable[LoadIssue], file: str, limits: FlowLimits | None
+) -> tuple[LoadIssue, ...]:
+    """The issues in file order, each excerpt cut to `flow.excerpt_max_chars`, and at most `flow.max_issues` of
+    them (`limits`, the bounds in force for the call when None)."""
+    bounds = limits or limits_in_force()
     ordered = sorted(
         issues, key=lambda issue: (issue.file != file, issue.file, issue.line or 0, issue.column or 0)
     )
-    return capped(tuple(ordered), file, limits)
+    cut = [bounded_excerpt(issue, bounds) if issue.excerpt is not None else issue for issue in ordered]
+    return capped(tuple(cut), file, bounds)
 
 
 @functools.cache
@@ -401,7 +407,7 @@ def load_flow(
     cel: FlowCel,
     checks: Collection[str],
     rule_exists: Callable[[str], bool],
-    limits: FlowLimits = DEFAULT_LIMITS,
+    limits: FlowLimits | None = None,
 ) -> FlowLoad:
     """Load flow.toml from its bytes, checking its conditions with `cel`, its check lists against `checks`, the
     registry's check ids (a process's checks as `<process>.*`), and each rule list's file with `rule_exists`. Every

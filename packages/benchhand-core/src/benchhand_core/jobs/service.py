@@ -44,6 +44,7 @@ from typing import Any, NoReturn
 from benchhand_contracts.models.jobs.job_schema import (
     JobHandle,
     JobJournalEntry,
+    JobSettings,
     JobStatus,
     OwnToolJobKind,
     ProcessIdentity,
@@ -230,7 +231,7 @@ class JobService:
     # with `self` typed JobService: the class keeps every method under its name, so callers and patches see one
     # class.
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the project and the service's five keyword-only settings, each named
         self,
         project_root: Path,
         *,
@@ -238,8 +239,11 @@ class JobService:
         log_max_bytes: int = DEFAULT_LOG_MAX_BYTES,
         max_running_jobs: int = DEFAULT_MAX_RUNNING_JOBS,
         project_lock: LockHold | None = None,
+        journal_settings: JobSettings | None = None,
     ) -> None:
-        """`log_max_bytes` is `jobs.log_max_bytes` (FR-055): a job's log holds at most that many bytes of the
+        """`journal_settings` is the journal's four limits, `jobs.writer_hold_ms`, `jobs.writer_wait_ms`,
+        `jobs.journal_max_rows` and `jobs.journal_retention_days`: the registry's defaults when None.
+        `log_max_bytes` is `jobs.log_max_bytes` (FR-055): a job's log holds at most that many bytes of the
         worker's output, as written, then one fixed line. The supervisor stops writing at the bound while the
         job runs on. `max_running_jobs` is `jobs.max_running_jobs`: a start while that many jobs run raises
         TooManyRunning. `project_lock` takes the project lock, the store lock of `storage.lock`, for the two steps
@@ -275,8 +279,11 @@ class JobService:
         if identity is None:
             raise Unsupported("this process has no identity")
         self._owner = ProcessIdentity(pid=os.getpid(), identity=identity)
-        self._journal = JobJournal(
-            JobsDatabaseFile(self.project_root, project_lock=project_lock), ordered=ORDERED_ATTEMPTS
+        database = JobsDatabaseFile(self.project_root, project_lock=project_lock)
+        self._journal = (
+            JobJournal(database, ordered=ORDERED_ATTEMPTS)
+            if journal_settings is None
+            else JobJournal(database, settings=journal_settings, ordered=ORDERED_ATTEMPTS)
         )
         self.start_report = self._open()
 

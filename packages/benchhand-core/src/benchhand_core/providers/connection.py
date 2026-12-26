@@ -96,7 +96,6 @@ from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_provider import contract, framing
 
-from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import connection_reader, connection_requests, negotiation, wire
 from benchhand_core.providers.admission import Admission, out_dir_key
 from benchhand_core.providers.connection_waiters import (  # noqa: F401 - re-exported after the split
@@ -150,9 +149,6 @@ from benchhand_core.providers.environments.freecad import FreeCADInterpreter
 from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.process import ProviderProcess
 
-SHUTDOWN_SECONDS = float(ENTRIES["providers.shutdown_timeout_s"].default)  # FR-022, the registry's entry
-REQUEST_QUEUE_LENGTH = ENTRIES["providers.request_queue_length"].default  # FR-075, the registry's entry
-
 
 def _write_all(
     stream: IO[bytes], data: bytes, start: Callable[[memoryview], memoryview] | None = None
@@ -194,6 +190,8 @@ class Connection:
         deadlines: Deadlines | None = None,
         selection: FreeCADInterpreter | None = None,
         environment: LaunchedEnvironment | None = None,
+        shutdown_seconds: float | None = None,
+        queue_length: int | None = None,
     ) -> None:
         self._process = process
         self._manifest = manifest
@@ -216,7 +214,10 @@ class Connection:
         self._next_id = 1
         self._closed = False
         self._admission: Admission[_Waiter] | None = None
-        self._queue_length = REQUEST_QUEUE_LENGTH
+        policy = self._deadlines.policy
+        # FR-022, FR-075: the deadline policy's timer and queue length, unless the caller gives its own
+        self._shutdown_seconds = float(policy.shutdown_s) if shutdown_seconds is None else shutdown_seconds
+        self._queue_length = policy.request_queue_length if queue_length is None else queue_length
         self._out_dirs: set[str | None] = (
             set()
         )  # the outDirs of the live requests; None is the one the schema refuses
@@ -473,7 +474,7 @@ class Connection:
         would be one request too many: the host goes straight to `exit`. One thread writes both messages in turn,
         so `exit` can't overtake `shutdown`; this thread only waits, so a write that blocks can't hold off the
         kill."""
-        deadline = time.monotonic() + SHUTDOWN_SECONDS
+        deadline = time.monotonic() + self._shutdown_seconds
         reply: Future[Any] | None = Future() if self._wait_for_slot() else None
         exit_due = threading.Event()
         self._in_background(lambda: self._send_closing(reply, exit_due))
@@ -499,7 +500,9 @@ class Connection:
         with self._slot_freed:
             admission = self._admission
             assert admission is not None  # set by initialize, which a graceful close follows
-            self._slot_freed.wait_for(lambda: admission.free or self._terminal is not None, SHUTDOWN_SECONDS)
+            self._slot_freed.wait_for(
+                lambda: admission.free or self._terminal is not None, self._shutdown_seconds
+            )
             return admission.free and self._terminal is None
 
     def _send_closing(self, reply: Future[Any] | None, exit_due: threading.Event) -> None:

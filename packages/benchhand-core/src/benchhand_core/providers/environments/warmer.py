@@ -59,7 +59,7 @@ from benchhand_core.providers.environments.store import Availability, RootRecord
 
 log = logging.getLogger("benchhand.providers")
 
-# The registry's defaults; STUB(bhn-ut5o): the resolved values later. A caller passes the resolved ones.
+# The registry's defaults, for a warmer made with none; the provider host passes the limits resolved for its project.
 POOL_SIZE = int(ENTRIES["providers.warm_pool_size"].default)
 QUEUE_KEYS = int(ENTRIES["providers.build_queue_keys"].default)
 REQUEST_QUEUE_LENGTH = int(ENTRIES["providers.request_queue_length"].default)

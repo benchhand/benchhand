@@ -63,6 +63,8 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from pydantic import ValidationError
 
+from benchhand_core.config import in_force
+from benchhand_core.kernel.limits import ENTRIES
 from benchhand_core.kernel.source_budget import SourceBudget, SourceSizes, frame_refusal
 from benchhand_core.project.load import Loaded, load_part, part_file
 from benchhand_core.project.settings import load_project_settings
@@ -143,7 +145,7 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
     out_dir: OutDir,
     *,
     parts: Collection[str] | None = None,
-    workers: int = 1,
+    workers: int | None = None,
     make_folders: bool = True,
     record: PlanRecord | None = None,
     saved: Mapping[str, str] | None = None,
@@ -155,7 +157,7 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
     with no link followed. The stages are made from ``record`` when it is given, read from ``source`` otherwise.
     ``saved``, the sha256 of each source file of the version by its path, gives each request its ``sources``: the
     files below its part's folder and ``lib/``, which its kernel reads once, checks and builds from (bead
-    bhn-zr467). A part whose ``sources`` pass ``budget``, the registry's defaults when None, is refused alone with
+    bhn-zr467). ``workers``, the parts a kernel builds at once, is ``kernel.build_workers`` in force when None. A part whose ``sources`` pass ``budget``, the one in force when None, is refused alone with
     ``build.sources_too_large``, never cut (bead bhn-unu8x)."""
     pinned = record if record is not None else _read(source, parts)
     settings = pinned.settings
@@ -173,7 +175,9 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
             asked.append(found)
         elif found is not None:
             refused.extend(found)
-    stages, conflicts = _stages(asked, workers)
+    stages, conflicts = _stages(
+        asked, in_force.value(ENTRIES["kernel.build_workers"]) if workers is None else workers
+    )
     return PartStages(stages, (*refused, *conflicts))
 
 

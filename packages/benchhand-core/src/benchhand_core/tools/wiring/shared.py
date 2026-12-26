@@ -8,8 +8,9 @@ built body to the run's record limit.
 ``ToolRegistry.load`` refuses a descriptor with no body (011 FR-070), so each shipped tool not yet built binds a
 stub that ends the call in an error with ``tool.not_built`` until its owner replaces it with the real body.
 
-Each built body runs with the record limit the run resolved in force (``run_limits.in_force``), so a record read
-inside it applies ``[record] yaml_max_bytes``, not the registry default."""
+Each built body runs with the record limits the call's project resolved in force (``run_limits.in_force``:
+``assembly.max_depth``, ``record.quote_max_chars`` and ``record.yaml_max_bytes``), so a record read inside it applies
+them, not the registry defaults."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from collections.abc import Callable
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
+from benchhand_core.config import in_force
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
@@ -66,7 +68,16 @@ def built_factory(make: Callable[[], ToolBody]) -> BodyFactory:
         yaml_bytes = inputs.yaml_max_bytes
 
         def bounded(call: CallState) -> Envelope:
-            with run_limits.in_force(yaml_bytes=yaml_bytes):
+            held = in_force.current()  # the limits of the call's project, as bound (spec 009, FR-072)
+            if held is None:
+                with run_limits.in_force(yaml_bytes=yaml_bytes):
+                    return body(call)
+            values = held.values
+            with run_limits.in_force(
+                depth=values["assembly.max_depth"].value,
+                quote=values["record.quote_max_chars"].value,
+                yaml_bytes=values["record.yaml_max_bytes"].value,
+            ):
                 return body(call)
 
         return bounded

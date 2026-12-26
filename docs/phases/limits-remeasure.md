@@ -7,7 +7,7 @@ Status: run for bead `bhn-3muc.1` (spec 009, FR-071; ADR-0024; ADR-0026), on `ma
 - **No default changes.** No measurement shows a real workload hitting a bound. A default changes only on such a measurement.
 - **This is a partial re-measure, and the bead stays open.** The ceiling runs (ADR-0024 decision 7: defaults and ceilings together) were not run, there is no spec 006 verdict, and the real-record run is deferred. T054 stays open. See "What was measured, built but not measured, and not available".
 - **The record copy is the committed replay fixture.** It stands in for a real record. The host that ran this (w1) holds no copy of the test project, and `BENCHHAND_TEST_PROJECT` is unset. The numbers for "a real record" come from `tests/fixtures/replay/hw` (58 files). The owner reruns the one command below on a copy of the test project and replaces the "Record copy" table. Until then, the record-size rows only show headroom over a small record.
-- **The limits are registered, but a value set in a file isn't applied yet.** The registry holds 32 entries (table below; spec 010's eleven host limits, bead `bhn-mol-psm3.7`, and spec 008's three result-store limits, bead `bhn-4zxb`, joined it after this run). Each consumer still reads its entry's default, and the CLI edge refuses a command whose value isn't the default, with `settings.limit_not_applied` (`STUB(bhn-ut5o)`). So "tunable per project and through the CLI" holds for the registry and `config`, and not yet for the code that uses the limits. That bead is the producer this one needs for its first sentence.
+- **A value set in a file or by `--limit` is applied, for every entry but two (bead `bhn-04j49`).** Each entry's consumer reads the value in force for the call, resolved from the user's file, the project's file and `--limit`. A server that starts with no `--project` resolves a project's limits when `project.open` binds it, so `chain.*`, `audit.*`, `envelope.*`, `record.*`, `assembly.max_depth`, `evidence.*`, `flow.*`, `jobs.*`, `kernel.*`, `providers.*` and `freecad.*` take effect there as at a start on a project. `server.max_in_flight_calls` and `server.max_waiting_calls` are the two nothing enforces yet: calls run one at a time and none waits in a bounded queue (bead `bhn-l4na2`). Four keys nothing could read are retired, not applied: `flow.escalate_after_attempts`, `flow.max_view_packets`, `kernel.diff_time_budget_s` and `kernel.diff_reply_headroom_s`; they return with the code that reads them.
 - **Most of the specs' estimates are no longer settings.** ADR-0026 turned them into fixed constants or retired them. The table by spec below lists each under the spec that set it.
 
 ## Command
@@ -37,10 +37,8 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | envelope.store_max_session_results | 008 | 256 | 1 | 4,096 | entries |
 | evidence.job_threshold_bytes | 007 | 268,435,456 | 1 | 4,294,967,296 | bytes |
 | evidence.job_threshold_packets | 007 | 200 | 1 | 3,200 | entries |
-| flow.escalate_after_attempts | 001 | 3 | 1 | 48 | attempts |
 | flow.excerpt_max_chars | 001 | 200 | 1 | 3,200 | chars |
 | flow.max_issues | 001 | 100 | 1 | 1,600 | entries |
-| flow.max_view_packets | 001 | 200 | 1 | 3,200 | entries |
 | freecad.addon_fetch_timeout_s | 015 | 600 | 1 | 9,600 | seconds |
 | freecad.probe_timeout_s | 015 | 120 | 1 | 1,920 | seconds |
 | freecad.version_read_timeout_s | 015 | 15 | 1 | 240 | seconds |
@@ -51,8 +49,6 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | jobs.writer_hold_ms | 004 | 2,000 | 1 | 32,000 | milliseconds |
 | jobs.writer_wait_ms | 004 | 5,000 | 1 | 80,000 | milliseconds |
 | kernel.build_workers | 016 | 4 | 1 | 64 | entries |
-| kernel.diff_reply_headroom_s | 016 | 5 | 1 | 80 | seconds |
-| kernel.diff_time_budget_s | 016 | 30 | 1 | 480 | seconds |
 | kernel.source_max_bytes | 016 | 268,435,456 | 1 | 4,294,967,296 | bytes |
 | kernel.source_max_files | 016 | 4,096 | 1 | 10,000 | entries |
 | providers.build_lock_wait_s | 010 | 900 | 1 | 14,400 | seconds |
@@ -75,6 +71,33 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | server.max_waiting_calls | 014 | 64 | 0 | 1,024 | entries |
 | server.roots_discovery_timeout_s | 014 | 2 | 1 | 32 | seconds |
 | server.shutdown_grace_s | 014 | 10 | 1 | 160 | seconds |
+
+## Consistency gaps of the re-measure (bead `bhn-04j49`)
+
+The re-measure's section 4 named these. Each is settled here, with what was done.
+
+| Gap | What was done |
+|---|---|
+| `record.edit`'s `text` bound (4 MiB) passed the schema and was refused by the chain (1 MiB) | The schema's bound is 1,000,000 characters (`record/edit` 0.2.0). `record.write_decision`'s `body` had the same gap and the same fix (`record/write-decision` 0.4.0). `tests/test_argument_bounds.py` builds the longest call each tool's schema allows and holds it to the default chain and request bounds. The chain's own bound is unchanged. |
+| The server resolved no project limits when it bound a project | The chain takes its argument bounds, result bound and audit settings from the limits of each call's project, and puts those limits in force for the call (`benchhand_core.config.in_force`); the job service and the provider host of a late-bound project are made with them. Resolved once, at the first call after the bind. |
+| 29 entries nothing read | See the table below. |
+| `providers.download_timeout_s` (600 s) against `env.DOWNLOAD_TIMEOUT_S` (1,800 s) | They bound different steps: the first, each download of a provider environment's pinned files; the second, `setup`'s FreeCAD download. No value changed. Both say so now. |
+| `providers.stderr_ring_bytes`: minimum equal to default | Intended: the ring's minimum is the tail's ceiling (research R9), so a tail always fits. A test holds it. |
+| `server.max_in_flight_calls`, `server.max_waiting_calls` not enforced | Bead `bhn-l4na2`. Left as entries. |
+
+| Entry | Done |
+|---|---|
+| `flow.max_issues`, `flow.excerpt_max_chars` | Wired: the flow loader and the policy service read them in force; an excerpt is cut to the bound. |
+| `flow.escalate_after_attempts`, `flow.max_view_packets` | Retired (`settings.retired_key`): no attempts are counted and no issue view exists. |
+| `jobs.writer_hold_ms`, `writer_wait_ms`, `journal_max_rows`, `journal_retention_days` | Wired: the job service of the bound project builds its journal with them. |
+| `assembly.max_depth`, `record.quote_max_chars` | Wired: put in force around each built body, as `record.yaml_max_bytes` is. |
+| `envelope.store_max_result_bytes`, `store_max_session_bytes`, `store_max_session_results`, `handle_max_rows`, `handle_retention_days` | Wired: the result store and the handle rows read them in force. |
+| `providers.hook_timeout_s`, `long_hook_timeout_s`, `initialize_timeout_s` | Already read from the files; the host now also takes the run's `--limit` values. |
+| `providers.shutdown_timeout_s`, `request_queue_length` | Wired: the connection reads them from the host's deadline policy. |
+| `providers.warm_pool_size`, `build_queue_keys` | Wired: the host makes the warm-up with them. |
+| `freecad.probe_timeout_s`, `freecad.version_read_timeout_s` | Wired: the install's probe and the version read take them in force. |
+| `kernel.build_workers`, `kernel.source_max_files`, `kernel.source_max_bytes` | Wired through the limits in force, which a build job keeps from the call that started it: `part_stages` takes the workers and the budget from them when it is given none. |
+| `kernel.diff_time_budget_s`, `kernel.diff_reply_headroom_s` | Retired (`settings.retired_key`): `model.diff` isn't built. |
 
 ## Fixed constants
 
@@ -214,7 +237,7 @@ The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_mea
 ## Deferred
 
 - A run on a copy of the real test project, to replace the stand-in table. The owner runs the command above. T054 stays open for it and for the ceiling runs.
-- Applying a file's or `--limit`'s value in each consumer: `bhn-ut5o`.
+- Enforcing `server.max_in_flight_calls` and `server.max_waiting_calls`: `bhn-l4na2`.
 - The CEL host adapter, for 002 and the full flow load of 001: `bhn-fl87`.
 - Spec 008's `bound`, for 008 and 011's reserve: `bhn-ozek`.
 - The provider runtime, for 010: `bhn-348m`.

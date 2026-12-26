@@ -71,7 +71,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -79,7 +79,7 @@ from typing import TYPE_CHECKING
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
-from benchhand_core.config.limits import LimitValue, resolve_limits
+from benchhand_core.config.limits import LimitValue, ResolvedLimits, resolve_limits
 from benchhand_core.config.load import LoadedConfig
 from benchhand_core.providers.calls import platform_refusal, start_provider
 from benchhand_core.providers.connection import Connection
@@ -226,10 +226,9 @@ def _pinned(distribution: ResolvedDistribution) -> PinnedDistribution:
     return PinnedDistribution(distribution.name, distribution.version, distribution.sha256)
 
 
-def _derived(loaded: LoadedConfig[BenchhandConfig]) -> tuple[DeadlinePolicy, float]:
-    """What the host takes from the loaded settings besides discovery's handoff: the deadline policy and the add-on
-    fetch timeout."""
-    limits = resolve_limits(loaded.layers)
+def _derived(loaded: LoadedConfig[BenchhandConfig], limits: ResolvedLimits) -> tuple[DeadlinePolicy, float]:
+    """What the host takes from the loaded settings and their resolved ``limits`` (the run's ``--limit`` values
+    included) besides discovery's handoff: the deadline policy and the add-on fetch timeout."""
     policy = DeadlinePolicy.from_config(loaded.layers, limits, loaded.unusable)
     return policy, float(limits.values[ADDON_FETCH_TIMEOUT_LIMIT].value)
 
@@ -260,10 +259,12 @@ def _only_written(
     )
 
 
-def _resolved(loaded: LoadedConfig[BenchhandConfig]) -> tuple[DeadlinePolicy, dict[str, LimitValue]] | None:
+def _resolved(
+    loaded: LoadedConfig[BenchhandConfig], cli: Mapping[str, int] | None
+) -> tuple[DeadlinePolicy, dict[str, LimitValue]] | None:
     """The deadline policy and every registered limit's value ``loaded`` resolves, or None when it resolves with an
     error: a file that gave no layer, a refused value or a limit out of range, whose fallback value would hide it."""
-    limits = resolve_limits(loaded.layers)
+    limits = resolve_limits(loaded.layers, cli)
     errors = (
         finding for finding in (*loaded.findings, *limits.findings) if finding.severity is Severity.error
     )
@@ -295,6 +296,7 @@ class ProviderHost:
         builder: EnvironmentBuilder | None = None,
         input_roots: InputRoots | None = None,
         uv_missing: bool = False,
+        cli_limits: Mapping[str, int] | None = None,
     ) -> None:
         from benchhand_core.freecad.locator import FreeCADLocator  # noqa: PLC0415 - it imports this package
 
@@ -308,7 +310,9 @@ class ProviderHost:
         self._warm_inputs: OpenedInputs | None = None
         self._builtin_root = builtin_root
         self._roots = roots
-        self._policy, self._addon_fetch_timeout_s = _derived(loaded)
+        self._cli_limits = dict(cli_limits or {})
+        self._limits = resolve_limits(loaded.layers, self._cli_limits)
+        self._policy, self._addon_fetch_timeout_s = _derived(loaded, self._limits)
         self._lock = threading.Lock()
         self._discovery: Discovery | None = None
         self._managed: dict[str, ManagedProvider] = {}
@@ -350,7 +354,14 @@ class ProviderHost:
                         PROVIDER_ENVIRONMENT_FAILED,
                         "this host has no environment builder, so no environment is warmed",
                     )
-                self._warmer = EnvironmentWarmer(self._builder, self._warm_request, self._prepared_request)
+                self._warmer = EnvironmentWarmer(
+                    self._builder,
+                    self._warm_request,
+                    self._prepared_request,
+                    pool_size=self._limits.values["providers.warm_pool_size"].value,
+                    queue_keys=self._limits.values["providers.build_queue_keys"].value,
+                    request_queue_length=self._limits.values["providers.request_queue_length"].value,
+                )
             warmer = self._warmer
 
         def bind() -> None:
@@ -552,8 +563,8 @@ class ProviderHost:
                 return False
             if not _only_written(held, loaded, start, installed):
                 return False
-            resolved = _resolved(loaded)
-            if resolved is None or resolved != _resolved(held):
+            resolved = _resolved(loaded, self._cli_limits)
+            if resolved is None or resolved != _resolved(held, self._cli_limits):
                 return False
             self._loaded = loaded
             return True

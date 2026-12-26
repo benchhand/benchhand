@@ -23,6 +23,7 @@ from types import MappingProxyType
 from benchhand_contracts.models.config.benchhand_schema import FlowSettings
 from benchhand_contracts.models.config.limits_schema import LimitUnit
 
+from benchhand_core.config import in_force
 from benchhand_core.config.limits import LimitEntry
 from benchhand_core.flow.definition import LoadIssue
 from benchhand_core.flow.findings import (
@@ -36,10 +37,11 @@ OWNER = "001"
 LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("flow.max_issues", OWNER, FlowSettings, LimitUnit.entries),
     LimitEntry("flow.excerpt_max_chars", OWNER, FlowSettings, LimitUnit.chars),
-    LimitEntry("flow.escalate_after_attempts", OWNER, FlowSettings, LimitUnit.attempts),
-    LimitEntry("flow.max_view_packets", OWNER, FlowSettings, LimitUnit.entries),
 )
-"""Research R19's entries that stay settings, in its order. Each default and minimum comes from the `flow` table's
+"""Research R19's entries that stay settings, in its order, less the two nothing reads: the escalation count
+(`flow.escalate_after_attempts`: no attempts are counted across versions, `flow/routing.py`) and the issue view's
+packet bound (`flow.max_view_packets`: no issue view exists). They come back with the code that reads them (bead
+bhn-04j49). Each default and minimum comes from the `flow` table's
 generated field, and each ceiling is derived (ADR-0024, decision 7). Each layer overrides the ones below it within
 that range (ADR-0026). The file-size and YAML-depth bounds are fixed (security cut S23)."""
 
@@ -51,20 +53,14 @@ _BY_FIELD = MappingProxyType({entry.key_path[1]: entry for entry in LIMITS})
 
 @dataclass(frozen=True)
 class FlowLimits:
-    """FR-063's issue bound, FR-064's excerpt bound, FR-070's escalation bound and FR-067's packet bound. Each value
+    """FR-063's issue bound and FR-064's excerpt bound. Each value
     is an estimate that a project and the CLI tune, up to its ceiling (ADR-0024, ADR-0026). A field is the limit
     `flow.<field>`."""
 
     max_issues: int = ENTRIES["flow.max_issues"].default
-    escalate_after_attempts: int = ENTRIES["flow.escalate_after_attempts"].default
-    """K of FR-070: a finding goes to chat for the owner once it has this many attempts in a row
-    (`flow/routing.py`)."""
     excerpt_max_chars: int = ENTRIES["flow.excerpt_max_chars"].default
     """The most characters of a finding's excerpt: a longer source line is cut to this many around the column
     (`bounded_excerpt`)."""
-    max_view_packets: int = ENTRIES["flow.max_view_packets"].default
-    """The most packets the issue view holds. A version with more refuses the view and names the bound, and never
-    drops a packet. flow/view's PacketsView.packets takes at most the ceiling, the most a user may tune it to."""
 
     def __post_init__(self) -> None:
         for name in (item.name for item in fields(self)):
@@ -80,6 +76,15 @@ class FlowLimits:
 
 DEFAULT_LIMITS = FlowLimits()
 """Every bound at its default."""
+
+
+def limits_in_force() -> FlowLimits:
+    """The flow bounds in force for the call (``config.in_force``: the project's limits, as bound), else every bound
+    at its default."""
+    return FlowLimits(
+        max_issues=in_force.value(ENTRIES["flow.max_issues"]),
+        excerpt_max_chars=in_force.value(ENTRIES["flow.excerpt_max_chars"]),
+    )
 
 
 def _whole_file(code: str, file: str, message: str) -> LoadIssue:

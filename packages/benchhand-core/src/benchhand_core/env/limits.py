@@ -19,10 +19,14 @@ PROBE_MAX_OUTPUT_BYTES = 65_536
 """A probe's output cap, in bytes: 64 KiB. ``env/probe.py`` reads it."""
 
 DOWNLOAD_TIMEOUT_S = 1800
-"""The longest the managed download may take, in seconds: 30 minutes. Bound for the managed download (FR-068), not
-built yet."""
+"""The longest the managed FreeCAD download of ``setup`` may take, in seconds: 30 minutes, one deadline that its
+extraction shares (``freecad/install.py``; FR-068). It is not ``providers.download_timeout_s`` (600 s), which bounds
+each download of a provider environment's pinned files in the environment builder: a FreeCAD build is far larger
+than a provider's packages, and the two bound different steps."""
 DOWNLOAD_MAX_BYTES = 2_147_483_648
-"""The most bytes the managed download may fetch: 2 GiB. Bound for the managed download (FR-068), not built yet."""
+"""The most bytes the managed FreeCAD download of ``setup`` may fetch: 2 GiB (``freecad/install.py``; FR-068). It
+is not ``providers.download_max_bytes``, the bound of one download of a provider environment's pinned files, which
+has the same default for another step."""
 EXTRACT_MAX_BYTES = 8_589_934_592
 """The most bytes the extraction of a download may write: 8 GiB (FR-068). ``freecad/unpack.py`` reads it."""
 EXTRACT_MAX_ENTRIES = 200_000
