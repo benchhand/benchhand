@@ -91,32 +91,6 @@ class Written:
     report: mesh.MeshReport
 
 
-def _corner(point: Any, transformation: Any) -> Vertex:
-    moved = point.Transformed(transformation)
-    return (moved.X(), moved.Y(), moved.Z())
-
-
-def _face_triangles(face: Any) -> Mesh:
-    """The mesh of one meshed face in mm, its triangles wound outward. ``glb.MeshError`` for a face with none."""
-    from OCP.BRep import BRep_Tool  # noqa: PLC0415
-    from OCP.TopAbs import TopAbs_REVERSED  # noqa: PLC0415
-    from OCP.TopLoc import TopLoc_Location  # noqa: PLC0415
-
-    location = TopLoc_Location()
-    triangulation = BRep_Tool.Triangulation_s(face, location)
-    if triangulation is None or triangulation.NbTriangles() < 1:
-        raise glb.MeshError("a face has no triangle")
-    transformation = location.Transformation()
-    nodes = range(1, triangulation.NbNodes() + 1)
-    points = [_corner(triangulation.Node(index), transformation) for index in nodes]
-    flipped = face.Orientation() == TopAbs_REVERSED
-    triangles: list[Triangle] = []
-    for number in range(1, triangulation.NbTriangles() + 1):
-        a, b, c = (index - 1 for index in triangulation.Triangle(number).Get())
-        triangles.append((a, c, b) if flipped else (a, b, c))
-    return points, triangles
-
-
 def _rounded(point: Vertex) -> Vertex:
     x, y, z = (round(value, VERTEX_DECIMALS) + 0.0 for value in point)
     return (x, y, z)
@@ -126,13 +100,14 @@ def tessellate(shape: Any) -> Mesh:
     """The mesh of ``shape`` in mm as indexed triangles, wound outward. The faces are meshed serially at the
     deflection of the part's GLB, so one shape gives one mesh; corners that agree to ``VERTEX_DECIMALS`` decimals are
     one vertex, so faces that meet share their edge's corners. A triangle that two such corners collapse is left out:
-    it has no area. ``glb.MeshError`` for a shape with no triangle."""
-    glb.mesh_shape(shape, glb.deflection_mm(shape))
+    it has no area. ``glb.MeshError`` for a shape with no triangle, or a face with none (``glb.face_meshes``)."""
     index: dict[Vertex, int] = {}
     vertices: list[Vertex] = []
     triangles: list[Triangle] = []
-    for face in glb.sub_shapes(shape, "Face"):
-        points, local = _face_triangles(face)
+    for meshed in glb.face_meshes(shape):
+        if meshed is None:
+            raise glb.MeshError("a face has no triangle")
+        points, local = meshed
         slot = []
         for point in map(_rounded, points):
             if point not in index:

@@ -86,9 +86,11 @@ PRINTS = [f"print/{pn}.{fmt}" for pn in MADE for fmt in ("3mf", "stl")]
 """The FDM plugin's print files of the lamp's made parts, in the plan's order."""
 
 
-def _inspected(asked: dict[str, Any], coverage: str, extents: Mapping[str, float]) -> HookOutcome:
-    """A ``kernel/inspect`` reply measuring each part ``asked`` names, at :data:`BOUNDS`, its x extent the one
-    ``extents`` gives the name of the STEP file its geometry names, when it gives one."""
+def _inspected(
+    asked: dict[str, Any], coverage: str, extents: Mapping[str, float], kernel: Mapping[str, str] = KERNEL
+) -> HookOutcome:
+    """A ``kernel/inspect`` reply of ``kernel`` measuring each part ``asked`` names, at :data:`BOUNDS`, its x extent
+    the one ``extents`` gives the name of the STEP file its geometry names, when it gives one."""
     densities = {each["pn"]: each["gPerCm3"] for each in asked.get("densities") or ()}
     steps = {each["pn"]: Path(each["step"]["path"]).name for each in asked["geometry"]}
     rows = []
@@ -117,7 +119,7 @@ def _inspected(asked: dict[str, Any], coverage: str, extents: Mapping[str, float
             if pn in densities:
                 row["mass_g"] = VOLUME_MM3 * densities[pn] / 1000
         rows.append(row)
-    output = {"operation": asked["operation"], "kernel": KERNEL, "values": {"parts": rows}}
+    output = {"operation": asked["operation"], "kernel": dict(kernel), "values": {"parts": rows}}
     return HookOutcome(
         coverage, "the sampling didn't finish" if coverage != "pass" else None, {"output": output}
     )
@@ -141,7 +143,8 @@ class ProcessFake(Kernel):
     in both formats is read back as ``readback`` gives its row by part number, else as a pass. With ``oriented``,
     each export's bytes name the rotation it was asked in (:func:`_label`). ``launch`` is the environment key the
     host reports it launched the print exporter in, :data:`BUILD123D`'s by default as the preflight gives it, or
-    None for none; an export in another than that one names it in its bytes, so its files differ."""
+    None for none; an export in another than that one names it in its bytes, so its files differ. An inspect reply
+    names the kernel of the provider asked, or ``inspector`` when given."""
 
     unknown: frozenset[str] = frozenset()
     open: frozenset[str] = frozenset()
@@ -156,6 +159,7 @@ class ProcessFake(Kernel):
     requests: list[tuple[str, Path, dict[str, Any], str]] = field(default_factory=list)
     oriented: bool = False
     launch: str | None = BUILD123D
+    inspector: Mapping[str, str] | None = None
 
     def launch_key(self, name: str) -> str | None:
         return self.launch if name == PRINTER else KEYS.get(name)
@@ -178,7 +182,8 @@ class ProcessFake(Kernel):
         self.requests.append((name, out_dir, asked, hook))
         if hook == "kernel/inspect":
             coverage = "unknown" if asked["operation"] in self.unknown else "pass"
-            return _inspected(asked, coverage, self.extents)
+            kernel = self.inspector or (PRINT_KERNEL if name == PRINTER else KERNEL)
+            return _inspected(asked, coverage, self.extents, kernel)
         assert hook == "kernel/export"
         files, checks, artifacts = [], [], []
         rotations = {each["pn"]: each.get("rotation") for each in asked["parts"]}
@@ -338,21 +343,36 @@ def test_a_part_that_protects_a_face_is_mapped_over_its_own_verified_features_do
 ) -> None:
     """The plugin asks for LMP-0004's support map once the machine is resolved, in its hinted orientation first,
     past the generic 45 degrees, and the build sends it the features document its kernel wrote, with the sha256 it
-    verified; LMP-0001, which protects nothing, is never mapped."""
+    verified; LMP-0001, which protects nothing, is never mapped. The map goes to the print exporter, though the part
+    builds on CadQuery, as it bounds the triangles of the print files' mesh, which another OCCT may cut otherwise."""
     done, kernel = edited
     mapped = [
         (name, asked) for name, _, asked, _ in kernel.requests if asked.get("operation") == "support_map"
     ]
     ((name, asked),) = mapped
+    assert name == PRINTER
     assert asked["parts"] == ["LMP-0004"]
     assert (asked["protect"], asked["overhang_max_deg"]) == (["seat_bore"], 45.0)
     assert asked["orientations"][0] == {"axis": [1.0, 0.0, 0.0], "deg": 180.0}
     features = Path(asked["features"]["path"])
-    assert features == done.job.folder / f"kernel/{name.removeprefix('kernel-')}/parts/LMP-0004/features.json"
+    assert features == done.job.folder / "kernel/cadquery/parts/LMP-0004/features.json"
     assert asked["features"]["sha256"] == hashlib.sha256(features.read_bytes()).hexdigest()
     found = _fdm(done)
     assert found[("fdm.protect_supports", "LMP-0004")] == ("pass", None)
     assert found[("fdm.protect_supports", "LMP-0001")] == ("not_applicable", "protect.none")
+
+
+def test_a_support_map_from_another_kernel_than_the_print_exporter_s_credits_nothing(tmp_path: Path) -> None:
+    """A clean map whose reply names CadQuery, whose OCCT may cut the print files' mesh otherwise than build123d's,
+    which exports them, is the provider's contract broken: LMP-0004's check reads unknown, never a pass."""
+    project = world(tmp_path, lamp=True)
+    for path, old, new in EDITS:
+        file = project.folder / path
+        file.write_text(file.read_text().replace(old, new))
+    kernel = ProcessFake(inspector=KERNEL)
+    done = _built(project, saved(project.save("the lamp, edited")).version, kernel)
+    status, reason = _fdm(done)[("fdm.protect_supports", "LMP-0004")]
+    assert (status, reason) == ("unknown", "measurement.missing")
 
 
 def test_each_made_fdm_part_s_print_readback_passes_from_one_export_of_both_files_with_its_evidence(

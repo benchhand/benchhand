@@ -18,7 +18,10 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   machine.
 - **Measurements.** Each request the plugin asks for is one ``kernel/inspect`` request of the operation it names, of
   ``inspect``, ``wall_thickness``, ``mass_props`` and ``support_map``, on the provider of the kernel that built the part, over the
-  STEP and GLB that kernel wrote, with their verified sha256, in a new folder ``process/<pn>/<n>/``; the STEP of a
+  STEP and GLB that kernel wrote, with their verified sha256, in a new folder ``process/<pn>/<n>/``. ``support_map``
+  goes to :data:`PRINT_KERNEL`'s provider instead, the one that exports the print files, as the map bounds the
+  triangles of their mesh, which another OCCT may cut differently, and a reply that names another kernel counts for
+  nothing. The STEP of a
   part built in a distinct manufactured state is its manufacturing STEP, the state it is printed in, and its
   ``support_map`` is ``build.process_unrun``, as its features document holds the installed state's witnesses, which
   a face of the manufacturing STEP may hold by chance. ``mass_props``
@@ -403,14 +406,12 @@ class _Stage:
         if request.operation == "mass_props" and pn in self.given.densities:
             asked["densities"] = [{"pn": pn, "gPerCm3": self.given.densities[pn]}]
         if request.operation == "support_map":
-            features = self.given.features.get(pn)
-            if features is None:
-                return _unrun(
-                    pn,
-                    f"the measurement {request.key} needs a features.json of the state {pn} is measured in, which"
-                    " the build lacks: a part's features are its installed state's",
-                )
-            asked["features"] = {"path": str(features[0]), "sha256": features[1]}
+            # the map bounds the print files' mesh, so it reads the mesh where they are made
+            name = provider_of(PRINT_KERNEL)
+            features = self._features(pn, request.key)
+            if isinstance(features, Finding):
+                return features
+            asked["features"] = features
         try:
             KernelInspectInput.model_validate(asked)
         except ValidationError as refused:
@@ -422,6 +423,17 @@ class _Stage:
         if isinstance(folder, Finding):
             return folder
         return _entry(name, pn, request.operation, self.kernel.request(name, folder, asked, _INSPECT_HOOK))
+
+    def _features(self, pn: str, key: str) -> dict[str, str] | Finding:
+        """The ``features.json`` reference of a ``support_map`` request of ``pn``, or why the build has none."""
+        features = self.given.features.get(pn)
+        if features is None:
+            return _unrun(
+                pn,
+                f"the measurement {key} needs a features.json of the state {pn} is measured in, which the build"
+                " lacks: a part's features are its installed state's",
+            )
+        return {"path": str(features[0]), "sha256": features[1]}
 
     def _paired(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding | None:
         """Export the part's print pair in one request and keep each file; the measurement is the reply's readback
@@ -507,10 +519,14 @@ def _outcome(outcome: HookOutcome | ProviderFailure) -> tuple[HookOutcome, Any]:
 def _entry(
     name: str, pn: str, operation: str, outcome: HookOutcome | ProviderFailure
 ) -> dict[str, Any] | Finding:
-    """The one entry for ``pn`` of a passing ``operation`` reply, as JSON; else the finding that says why not."""
+    """The one entry for ``pn`` of a passing ``operation`` reply, as JSON; else the finding that says why not. A
+    ``support_map`` reply must name :data:`PRINT_KERNEL`, whose mesh of the part the print files hold."""
     hooked, raw = _outcome(outcome)
     if raw is not None and violations(_INSPECT_OUTPUT, raw):
         return _invalid(name, pn, operation)
+    if raw is not None and operation == "support_map" and raw["kernel"]["name"] != PRINT_KERNEL.value:
+        why = f"names the kernel {raw['kernel']['name']}, not {PRINT_KERNEL.value}, which exports the print files"
+        return error(REPLY_INVALID, name, f"the support_map reply of {name} for {pn} {why}", subject=pn)
     answer = answer_inspect(KernelReply(hooked, name), pn, operation)
     if answer.output is None or hooked.coverage != PASS or raw is None:
         return answer.findings[0] if answer.findings else _invalid(name, pn, operation)

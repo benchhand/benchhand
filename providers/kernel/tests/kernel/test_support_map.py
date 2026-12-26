@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,7 @@ from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_core.process.fdm import supports
 from benchhand_core.process.fdm.inputs import Inputs
 from benchhand_core.process.plugin import Part
-from benchhand_kernel import measure, rotation, skins, step, threemf
+from benchhand_kernel import export, glb, inspection, measure, rotation, skins, step, threemf
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
@@ -35,7 +36,7 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakePrism,
     BRepPrimAPI_MakeSphere,
 )
-from OCP.GeomAbs import GeomAbs_Cone
+from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Plane
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from test_export import World as Exports
 from test_export import declared
@@ -497,3 +498,194 @@ def test_a_wall_whose_print_mesh_has_a_sliver_the_print_files_can_tilt_past_the_
     assert [(each["found"], each.get("reason")) for each in found.report["hinted"]] == [
         ("unclassified", "ambiguous")
     ]
+
+
+def _judged_here(
+    world: World, shape: Any, features: dict[str, str], hints: dict[str, Any], staged: Callable[[], None]
+) -> CheckResult:
+    """As :func:`_judged`, with the operation run in this process once ``staged`` has run, after the part's STEP and
+    GLB are written, so a case can stand in for part of the kernel."""
+    asked = supports.request(_inputs(shape, hints, None))
+    assert asked is not None
+    request = {
+        "operation": asked.operation,
+        **asked.arguments,
+        "geometry": [world.part(PN, shape)],
+        "features": features,
+    }
+    staged()
+    work = world.base / "tmp"
+    work.mkdir(exist_ok=True)
+    found = inspection.op_support_map(inspection.KernelSupportMapInput.model_validate(request), work)
+    (row,) = json.loads(json.dumps(found.values))["parts"]
+    return supports.protect_supports(_inputs(shape, hints, row))
+
+
+def _hinted(found: CheckResult) -> list[tuple[str, str | None]]:
+    assert found.report is not None
+    return [(each["found"], each.get("reason")) for each in found.report["hinted"]]
+
+
+def _facing(normal: tuple[float, float, float]) -> Callable[[Any], bool]:
+    """Whether a planar face's outward normal is ``normal``."""
+
+    def facing(face: Any) -> bool:
+        if BRepAdaptor_Surface(face, True).GetType() != GeomAbs_Plane:
+            return False
+        ((_, found), *_) = measure.face_samples(face)
+        return sum(a * b for a, b in zip(found, normal, strict=True)) > 0.999999
+
+    return facing
+
+
+def _with_triangle(
+    monkeypatch: pytest.MonkeyPatch, wanted: Callable[[Any], bool], corners: list[tuple[float, float, float]]
+) -> None:
+    """The print files' mesh (``glb.face_meshes``) with the triangle ``corners``, wound as given, added to each face
+    ``wanted`` names: the export's and the map's both, as they read one mesh."""
+    real = glb.face_meshes
+
+    def meshes(shape: Any) -> list[Any]:
+        found = real(shape)
+        for number, face in enumerate(glb.sub_shapes(shape, "Face")):
+            meshed = found[number]
+            if meshed is not None and wanted(face):
+                points, triangles = meshed
+                start = len(points)
+                found[number] = ([*points, *corners], [*triangles, (start, start + 1, start + 2)])
+        return found
+
+    monkeypatch.setattr(glb, "face_meshes", meshes)
+
+
+def test_a_sliver_the_exporter_s_mesh_cuts_into_a_wall_the_map_s_own_wouldn_t_is_ambiguous_never_offered(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The steep wall whole passes: its own mesh has two wide triangles. Cut by the exporter into a sliver 1e-5 mm
+    wide, as another OCCT may cut it, the print files hold it, and the map, which reads the exporter's own mesh,
+    finds the wall ambiguous as hinted and offers no turn that leaves it so."""
+    shape = _steep_wall(notched=False)
+    features = _features(world, {"wall": [_patch((10, WALL_RUN / 2, 5), WALL_NORMAL, "plane")]})
+    hints = {"orientation": "as-modelled", "protect": ["wall"]}
+    assert _judged_here(world, shape, features, hints, lambda: None).status.value == "pass"
+
+    offset = 1e-5 / math.hypot(WALL_RUN, 10)
+    corners = [
+        (5.0, WALL_RUN / 2, 5.0),
+        (15.0, WALL_RUN / 2, 5.0),
+        (10.0, WALL_RUN * (0.5 - offset), 10 * (0.5 + offset)),
+    ]
+    _with_triangle(monkeypatch, _facing(WALL_NORMAL), corners)
+    vertices, triangles = export.tessellate(_steep_wall(notched=False))
+    widths = []
+    for triangle in triangles:
+        a, b, c = (vertices[each] for each in triangle)
+        one, other = [q - p for p, q in zip(a, b, strict=True)], [q - p for p, q in zip(a, c, strict=True)]
+        twice_area = math.hypot(
+            one[1] * other[2] - one[2] * other[1],
+            one[2] * other[0] - one[0] * other[2],
+            one[0] * other[1] - one[1] * other[0],
+        )
+        widths.append(twice_area / max(math.dist(a, b), math.dist(b, c), math.dist(c, a)))
+    assert min(widths) < 2e-5, "the exporter's mesh, which the print files hold, has the sliver"
+
+    found = _judged_here(world, shape, features, hints, lambda: None)
+    assert (found.status.value, found.reason) == ("unknown", "support.unclassified")
+    assert _hinted(found) == [("unclassified", "ambiguous")]
+    quarter = {"orientation": {"axis": [1, 0, 0], "deg": 90}, "protect": ["wall"]}
+    turned = _judged_here(world, shape, features, quarter, lambda: None)
+    assert turned.status.value != "pass"
+    assert turned.report is not None
+    assert "as-modelled" not in [each["orientation"] for each in turned.report["next_action"]["orientations"]]
+
+
+UNDERSIDE = (0.0, 0.0, -1.0)
+
+
+@pytest.mark.parametrize("only_underside", [True, False], ids=["the underside's", "every face's"])
+def test_a_protected_underside_on_the_bed_with_no_print_mesh_is_ambiguous_never_clean(
+    world: World, monkeypatch: pytest.MonkeyPatch, only_underside: bool
+) -> None:
+    """A box as modelled protects its underside, on the bed. With no triangle of it in the print files' mesh, the
+    map has no evidence of how they place it, so the bed doesn't clear it: the check is unknown, never a pass."""
+    shape = box((0, 0, 0), (20, 20, 10))
+    features = _features(world, {"underside": [_patch((10, 10, 0), UNDERSIDE, "plane")]})
+    hints = {"orientation": "as-modelled", "protect": ["underside"]}
+    assert _judged_here(world, shape, features, hints, lambda: None).status.value == "pass"
+    real, underside = glb.face_triangles, _facing(UNDERSIDE)
+
+    def triangles(face: Any, *, in_mm: bool = False) -> Any:
+        if not only_underside or underside(face):
+            raise glb.MeshError("a face has no triangle")
+        return real(face, in_mm=in_mm)
+
+    found = _judged_here(
+        world, shape, features, hints, lambda: monkeypatch.setattr(glb, "face_triangles", triangles)
+    )
+    assert (found.status.value, found.reason) == ("unknown", "support.unclassified")
+    assert _hinted(found) == [("unclassified", "ambiguous")]
+
+
+def test_a_protected_underside_the_turned_part_s_index_doesn_t_name_earns_no_credit(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A face of the STEP the turned part's index drops is never decided, so it is ambiguous, not clean."""
+    shape = box((0, 0, 0), (20, 20, 10))
+    features = _features(world, {"underside": [_patch((10, 10, 0), UNDERSIDE, "plane")]})
+    hints = {"orientation": "as-modelled", "protect": ["underside"]}
+    (dropped,) = [number for number, face in enumerate(measure.faces_of(shape)) if _facing(UNDERSIDE)(face)]
+    real = measure.FaceIndex.of
+
+    def of(self: measure.FaceIndex, face: Any) -> int | None:
+        found = real(self, face)
+        return None if found == dropped else found
+
+    found = _judged_here(
+        world, shape, features, hints, lambda: monkeypatch.setattr(measure.FaceIndex, "of", of)
+    )
+    assert (found.status.value, found.reason) == ("unknown", "support.unclassified")
+    assert _hinted(found) == [("unclassified", "ambiguous")]
+
+
+FLARE = math.tan(math.radians(30))
+"""How far the cone of :func:`_flared_cone` widens per mm up: its wall faces down at 30 degrees, short of 45."""
+FLARE_NORMAL = (math.cos(math.radians(30)), 0.0, -math.sin(math.radians(30)))
+
+
+def _flared_cone() -> Any:
+    """A cone standing on the bed on its 5 mm radius, widening to the top at z 5, under a dome of radius 10 on it:
+    each normal of the cone's wall points down, so no vertical ray enters it, and the dome's shadow covers it."""
+    cone = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 5.0, 5.0 + 5 * FLARE, 5.0).Shape()
+    dome = BRepPrimAPI_MakeSphere(gp_Ax2(gp_Pnt(0, 0, 5), gp_Dir(0, 0, 1)), 10.0, 0.0, math.pi / 2).Shape()
+    return BRepAlgoAPI_Fuse(cone, dome).Shape()
+
+
+@pytest.mark.parametrize(
+    ("corners", "verdict"),
+    [
+        pytest.param(
+            [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], "shadowed", id="a triangle facing up"
+        ),
+        pytest.param(
+            [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (math.sqrt(0.75), 0.0, 0.5)],
+            "ambiguous",
+            id="one past the limit",
+        ),
+    ],
+)
+def test_a_cone_whose_print_mesh_turns_a_triangle_another_way_than_its_normals_is_never_clean(
+    world: World, monkeypatch: pytest.MonkeyPatch, corners: list[tuple[float, float, float]], verdict: str
+) -> None:
+    """The flared cone's wall passes: its normals and its mesh's all point down short of the limit. A triangle of its
+    print mesh, a chord of it, can point another way than any normal of the cone: one facing up can take a vertical
+    ray, so the dome's shadow makes the wall shadowed, and one facing down past the limit makes it ambiguous."""
+    shape = _flared_cone()
+    point = (5.0 + 2.5 * FLARE, 0.0, 2.5)
+    features = _features(world, {"wall": [_patch(point, FLARE_NORMAL, "cone")]})
+    hints = {"orientation": "as-modelled", "protect": ["wall"]}
+    assert _judged_here(world, shape, features, hints, lambda: None).status.value == "pass"
+
+    _with_triangle(monkeypatch, _is_cone, corners)
+    found = _judged_here(world, shape, features, hints, lambda: None)
+    assert (found.status.value, found.reason) == ("unknown", "support.unclassified")
+    assert _hinted(found) == [("unclassified", verdict)]
