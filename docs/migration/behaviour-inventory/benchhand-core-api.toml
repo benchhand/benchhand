@@ -31,6 +31,13 @@ bead = "M5.7a"
 reason = "jobs.result serving a kept result stays (M3.7 owns the body); the provenance stamp assertions go in M5.7a"
 
 [[module]]
+path = "packages/benchhand-core/tests/api/test_kernel_entry_launch.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: a lamp-fdm build through the real provider host whose kernels are uv providers launched as python -m benchhand_kernel of their pinned wheel, keyed and reused unless a project file shadows the module or the wheel doesn't hold it (bhn-3wzdq)"
+
+[[module]]
 path = "packages/benchhand-core/tests/api/test_kernel_link.py"
 disposition = "port"
 bead = "M5.7b"

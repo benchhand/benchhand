@@ -43,7 +43,7 @@ from benchhand_core.providers.startup_warm import warm_runnable
 from project.save_support import World, saved, world
 
 from api.test_provider_discovery import listed, write_manifest
-from api.wheel_support import lock_for, make_wheel, sha
+from api.wheel_support import dist_wheel, kernel_main, lock_for, make_wheel, sha
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 TESTS = Path(__file__).resolve().parents[1]
@@ -52,6 +52,8 @@ RC = "0.3.0rc1"
 KERNELS = ("kernel-cadquery", "kernel-build123d")
 HOOKS = (("kernel", "inspect"), ("kernel", "export"), ("kernel", "build"))
 LOCK_PATH = "locks/requirements.txt"
+ENTRY = ("python", "-m", "benchhand_kernel")
+ENTRY_VERSIONS = {"kernel-cadquery": "1.0.0", "kernel-build123d": "2.0.0"}
 
 
 def _paths(tmp_path: Path) -> ConfigPaths:
@@ -95,6 +97,23 @@ def _placeholder_lock(tmp_path: Path) -> str:
     )
 
 
+def _entry_locks(wheels: Path) -> dict[str, str]:
+    """Each kernel's lock for a launch that is the pinned wheel's entry point (bead bhn-3wzdq): ``synthpkg`` and a
+    ``benchhand-kernel`` wheel, pinned by its sha256, that holds ``benchhand_kernel`` and whose ``__main__`` runs the
+    fixture kernel. The two kernels' wheels differ in version, as the ``__main__`` picks the kernel from it."""
+    package = {
+        "benchhand_kernel/__init__.py": "",
+        "benchhand_kernel/__main__.py": kernel_main(
+            FIXTURES / "fake_kernel_provider.py", ENTRY_VERSIONS, SEARCH
+        ),
+    }
+    return {
+        name: lock_for(wheels, "1.0")
+        + f"benchhand-kernel=={version} --hash=sha256:{dist_wheel(wheels, 'benchhand_kernel', version, package)}\n"
+        for name, version in ENTRY_VERSIONS.items()
+    }
+
+
 def _python() -> str:
     return f"=={sys.version_info.major}.{sys.version_info.minor}.*"
 
@@ -107,20 +126,26 @@ def _host(  # noqa: PLR0913 - the fixture's folders, builder and patcher, then t
     warmer: EnvironmentWarmer | None = None,
     *mode: str,
     lock: str | None = None,
+    locks: dict[str, str] | None = None,
+    entry: bool = False,
 ) -> ProviderHost:
     """The host of both kernel providers, each a ``uv`` provider whose lock pins ``synthpkg`` and, at the unpublished
     placeholder, ``benchhand-kernel``, at the manifest its installed distribution ships. ``mode`` is the fixture
     kernel's, such as ``measured`` for whole build records, which the part cache stores. ``lock`` replaces that lock,
-    such as with one that pins the wheelhouse's ``benchhand-kernel`` wheel by its sha256."""
-    lock = _placeholder_lock(tmp_path) if lock is None else lock
-    environment = (
-        f'kind = "uv"\nrequires-python = "{_python()}"\ndependencies = ["synthpkg"]\n'
-        f'[environment.lock]\npath = "{LOCK_PATH}"\nsha256 = "{sha(lock.encode())}"\n'
-    )
+    such as with one that pins the wheelhouse's ``benchhand-kernel`` wheel by its sha256. ``locks`` gives each kernel
+    its own lock instead, and ``entry`` launches each as ``python -m benchhand_kernel``, the pinned wheel's entry
+    point, so the host keys it (bead bhn-3wzdq): the locks then pin a ``benchhand-kernel`` wheel with its own
+    ``__main__`` (``_entry_locks``) and ``mode`` is the wheel's."""
     wrapper = _wrapper(tmp_path)
     manifests: dict[str, Path] = {}
     for name in KERNELS:
-        command = ("python", str(wrapper), name, *mode)
+        lock = locks[name] if locks is not None else _placeholder_lock(tmp_path) if lock is None else lock
+        dependencies = '["synthpkg", "benchhand-kernel"]' if entry else '["synthpkg"]'
+        environment = (
+            f'kind = "uv"\nrequires-python = "{_python()}"\ndependencies = {dependencies}\n'
+            f'[environment.lock]\npath = "{LOCK_PATH}"\nsha256 = "{sha(lock.encode())}"\n'
+        )
+        command = ENTRY if entry else ("python", str(wrapper), name, *mode)
         manifests[name] = write_manifest(
             tmp_path / "user" / name, name, hooks=HOOKS, command=command, environment=environment
         ).resolve()
@@ -329,19 +354,23 @@ def test_after_the_start_warm_up_a_manifest_edited_in_place_refuses_a_cached_par
     #1376 review (P0), spec 010 FR-066. The start warm-up (``warm_runnable``) gives a fresh host a warmer whose
     preflight answers from the inputs read at the start. Once a provider manifest is edited in place, a build must
     refuse with ``infra.provider.manifest_changed``, as a sent stage would; a part-only build whose parts all hit the
-    cache sends no stage, so unless the key is refused it credits the part as reused."""
+    cache sends no stage, so unless the key is refused it credits the part as reused.
+
+    The kernels launch as ``python -m benchhand_kernel`` of a pinned ``benchhand-kernel`` wheel that holds that module
+    (``entry``): PR #1379 keys a runtime only for that launch. They once ran a wrapper script file
+    (``python run_kernel.py <name> measured``), which #1379 leaves unkeyed, so the control build was ``built``, not
+    ``reused``."""
     uv = shutil.which("uv")
     assert uv is not None, "the build tests need uv"
     (tmp_path / "w").mkdir()
     project: World = world(tmp_path / "w", lamp=True)
     version = saved(project.save("the lamp")).version
-    digest = _wheelhouse(tmp_path / "house")
-    pinned = lock_for(tmp_path / "wheels", "1.0") + f"benchhand-kernel=={RC} --hash=sha256:{digest}\n"
-    builder = EnvironmentBuilder(uv, tmp_path / "cache", wheelhouse=tmp_path / "house")
+    locks = _entry_locks(tmp_path / "wheels")
+    builder = EnvironmentBuilder(uv, tmp_path / "cache")
 
     def started() -> tuple[ProviderHost, ToolReport]:
         """A fresh host, as a bound server's start makes it, once its start warm-up ended."""
-        host = _host(tmp_path, project.folder, builder, monkeypatch, None, "measured", lock=pinned)
+        host = _host(tmp_path, project.folder, builder, monkeypatch, None, locks=locks, entry=True)
         report = _report(tmp_path, project.folder)
         assert warm_runnable(host, report) is not None
         assert host.wait_warm(120)

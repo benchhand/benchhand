@@ -74,6 +74,10 @@ ROLES = {
 }
 CADQUERY_LOCK = CHECKOUT / "providers/kernel/manifests/locks/kernel-cadquery.txt"
 LINUX = ("3.12.7", "linux-x86_64")
+KERNEL_ENTRY = ("python", "-m", "benchhand_kernel")
+"""The shipped kernel manifests' launch command: the pinned wheel's own entry point."""
+SCRIPT = ("python", "run_kernel.py")
+"""A python-script launcher: the host runs it in the same environment, so the key over the wheel doesn't cover it."""
 MANUFACTURED = (
     'model = "model.py"\nmanufacture = { relationship = "different", state = "flat", reason = "elastic_bending", '
     "volume_rel_tolerance = 0.005 }\n"
@@ -84,19 +88,23 @@ _IMPORT = re.compile(r"^(?:from|import) lib\.(\w+)", re.MULTILINE)
 @dataclass
 class Accessor:
     """Spec 010's preflight accessor, faked: the environment key of each provider ``keys`` names, over a pinned
-    kernel wheel, with its wheel sha256 unless ``wheel_hash`` is False, so it covers the provider's code, and the
-    resolved set ``resolved`` on Linux; a provider it doesn't name is refused."""
+    kernel wheel, with its wheel sha256 unless ``wheel_hash`` is False, so it covers the provider's code, the
+    resolved set ``resolved`` on Linux and the launch ``command``, the kernel's own entry point unless named; a
+    provider it doesn't name is refused."""
 
     keys: Mapping[str, str] = field(default_factory=lambda: dict(KEYS))
     wheel_hash: bool = True
     resolved: tuple[ResolvedDistribution, ...] = ()
+    command: tuple[str, ...] = KERNEL_ENTRY
 
     def preflight(self, name: str) -> Preflight:
         key = self.keys.get(name)
         if key is None:
             raise host_failure(PROVIDER_ENVIRONMENT_FAILED, f"{name} has no environment key")
         wheel = PinnedDistribution("benchhand-kernel", "0.3.0", ("1" * 64,) if self.wheel_hash else ())
-        return Preflight(name, EnvironmentKey(key), (wheel,), self.resolved, LINUX)
+        return Preflight(
+            name, EnvironmentKey(key), (wheel,), self.resolved, LINUX, self.command, safe_path=True
+        )
 
 
 def _read(part: KernelPartRequest) -> bytes:
@@ -601,6 +609,7 @@ def test_a_new_environment_key_misses_every_part_of_that_kernel_alone(mixed: tup
     [
         pytest.param(Accessor({}), id="an accessor that refuses"),
         pytest.param(Accessor(wheel_hash=False), id="a kernel wheel with no sha256"),
+        pytest.param(Accessor(command=SCRIPT), id="the same wheel pin under a python-script launcher"),
     ],
 )
 def test_a_warm_entry_is_never_reused_without_a_key_that_covers_the_kernel(
@@ -615,6 +624,28 @@ def test_a_warm_entry_is_never_reused_without_a_key_that_covers_the_kernel(
     unkeyed = [each.subject for each in done.findings if each.code == "kernel.reuse_unkeyed"]
     assert unkeyed == ["kernel-build123d", "kernel-cadquery"]
     assert [("key" in row, row["source"]) for row in _receipt(done)["parts"]] == [(False, "built")] * 6
+
+
+def test_a_python_script_launcher_stores_nothing_an_entry_point_launch_reuses(
+    mixed: tuple[World, str],
+) -> None:
+    """Bead bhn-3wzdq: the environment key holds no launch command, so a build under ``python <script>`` over the
+    same wheel pin keys nothing, and the entry-point launch after it finds no entry of it: no hit crosses the
+    two, either way."""
+    project, version = mixed
+    with _evicted(project) as cache:
+        scripted, by_script = _build(project, version, Accessor(command=SCRIPT))
+        stored = sorted(each.name for each in cache.iterdir()) if cache.is_dir() else []
+        entry, by_entry = _build(project, version)
+        again, after = _build(project, version)
+
+    assert sorted(by_script.parts) == LAMP_PARTS
+    assert [("key" in row, row["source"]) for row in _receipt(scripted)["parts"]] == [(False, "built")] * 6
+    assert stored == []
+    assert sorted(by_entry.parts) == LAMP_PARTS  # nothing the script built stands in
+    assert [row["source"] for row in _receipt(entry)["parts"]] == ["built"] * 6
+    assert after.parts == []  # the entry point's own launches still reuse
+    assert [row["source"] for row in _receipt(again)["parts"]] == ["reused"] * 6
 
 
 @pytest.mark.parametrize(
