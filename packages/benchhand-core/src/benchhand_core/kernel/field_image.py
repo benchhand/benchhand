@@ -94,8 +94,8 @@ def scale_line(scale: float) -> str:
 
 def read_png(png: bytes) -> Png | None:
     """``png`` read as a PNG the build takes, or None: at most :data:`MAX_IMAGE_BYTES`, the signature, then ``IHDR``
-    first with a size in pixels of at most :data:`MAX_SIDE` each way, at least one ``IDAT`` whose data is the
-    deflate stream of the rows the header names and no more, one ``benchhand-caption`` text chunk and ``IEND`` last,
+    first with a size in pixels of at most :data:`MAX_SIDE` each way, one run of consecutive ``IDAT`` chunks whose
+    data is the deflate stream of the rows the header names and no more, each row opening with a filter type 0 to 4, one ``benchhand-caption`` text chunk and ``IEND`` last,
     every chunk with its CRC. A file of a caption and no image is none."""
     if not png.startswith(PNG_SIGNATURE) or not 0 < len(png) <= MAX_IMAGE_BYTES:
         return None
@@ -103,8 +103,12 @@ def read_png(png: bytes) -> Png | None:
     if chunks is None or len(chunks) < 3 or chunks[0][0] != b"IHDR" or chunks[-1] != (b"IEND", b""):  # noqa: PLR2004
         return None
     size = _size(chunks[0][1])
-    data = b"".join(body for kind, body in chunks if kind == b"IDAT")
-    if size is None or not data or not _inflates_to(data, _raw_size(chunks[0][1], size)):
+    at = [index for index, (kind, _) in enumerate(chunks) if kind == b"IDAT"]
+    if size is None or not at or at != list(range(at[0], at[-1] + 1)):
+        return None
+    data = b"".join(chunks[index][1] for index in at)
+    raw = _inflated(data, _raw_size(chunks[0][1], size))
+    if raw is None or not _rows_filtered(raw, size[1]):
         return None
     if any(kind == b"IHDR" for kind, _ in chunks[1:]):
         return None
@@ -132,6 +136,9 @@ def _chunks(png: bytes) -> list[tuple[bytes, bytes]] | None:
     return None
 
 
+_LAST_FILTER: Final = 4
+"""The highest PNG row filter type: none, sub, up, average, Paeth."""
+
 _CHANNELS: Final = {0: (1, (1, 2, 4, 8, 16)), 2: (3, (8, 16)), 4: (2, (8, 16)), 6: (4, (8, 16))}
 """The channels of each PNG colour type that needs no palette, and the bit depths it allows."""
 
@@ -156,14 +163,21 @@ def _raw_size(header: bytes, size: tuple[int, int]) -> int:
     return size[1] * (1 + (size[0] * bits + 7) // 8)
 
 
-def _inflates_to(data: bytes, expected: int) -> bool:
-    """Whether ``data`` is a whole deflate stream that gives exactly ``expected`` bytes, read no further than that."""
+def _inflated(data: bytes, expected: int) -> bytes | None:
+    """``data`` inflated, when it is a whole deflate stream that gives exactly ``expected`` bytes, read no further
+    than that; else None."""
     inflater = zlib.decompressobj()
     try:
         raw = inflater.decompress(data, expected + 1)
     except zlib.error:
-        return False
-    return len(raw) == expected and inflater.eof and not inflater.unused_data
+        return None
+    return raw if len(raw) == expected and inflater.eof and not inflater.unused_data else None
+
+
+def _rows_filtered(raw: bytes, height: int) -> bool:
+    """Whether each of the ``height`` rows of ``raw`` opens with one of the five filter types PNG defines, 0 to 4."""
+    row = len(raw) // height
+    return all(raw[index * row] <= _LAST_FILTER for index in range(height))
 
 
 def _caption_of(chunks: list[tuple[bytes, bytes]]) -> tuple[str, ...] | None:

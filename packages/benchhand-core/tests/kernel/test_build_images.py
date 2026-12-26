@@ -197,6 +197,24 @@ def test_a_file_of_a_caption_and_no_image_is_never_published_credited_or_shown(t
     assert "data:image/png" not in (done.job.folder / "report" / "index.html").read_text(encoding="utf-8")
 
 
+def test_a_picture_whose_rows_name_no_png_filter_is_never_published_credited_or_shown(tmp_path: Path) -> None:
+    """The reply's metadata, caption and digest all match, and the data inflates to the rows the header names, but
+    its one row opens with filter type 5, which PNG doesn't define, so no viewer can decode it (PR #1399 delta)."""
+    undecodable = FakeSolver(
+        CONVERGING,
+        key="tools-1",
+        draws=lambda request, _: field_png(caption(request["level"], request["converged"]), row_filter=5),
+    )
+    _, _, done = _build(tmp_path, undecodable)
+
+    assert ROLE not in done.planned
+    assert _row(done) is None
+    assert not (done.job.folder / "analysis").exists()
+    assert any(each.code == "fea.image_failed" for each in done.findings)
+    report = json.loads((done.job.folder / "report" / "report.json").read_bytes())
+    assert all("image" not in case for case in report["analyses"])
+
+
 def test_a_picture_of_another_size_than_the_reply_says_is_never_published(tmp_path: Path) -> None:
     other = FakeSolver(
         CONVERGING,

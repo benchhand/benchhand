@@ -34,11 +34,14 @@ def caption_chunk(lines: Sequence[str]) -> bytes:
     return _chunk(b"tEXt", b"benchhand-caption\0" + json.dumps(list(lines)).encode("ascii"))
 
 
-def field_png(lines: Sequence[str], pixel: int = 0, size: tuple[int, int] = (1, 1)) -> bytes:
-    """A PNG of ``size`` pixels, all of grey ``pixel``, whose text chunk holds ``lines``."""
+def field_png(
+    lines: Sequence[str], pixel: int = 0, size: tuple[int, int] = (1, 1), row_filter: int = 0
+) -> bytes:
+    """A PNG of ``size`` pixels, all of grey ``pixel``, each row with filter type ``row_filter``, whose text chunk
+    holds ``lines``."""
     width, height = size
     header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
-    data = zlib.compress((bytes([0]) + bytes([pixel]) * width) * height)
+    data = zlib.compress((bytes([row_filter]) + bytes([pixel]) * width) * height)
     return (
         SIGNATURE
         + _chunk(b"IHDR", header)
