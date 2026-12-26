@@ -1889,6 +1889,7 @@ def test_preflight_gives_a_locked_providers_key_and_resolved_distributions_and_b
     finally:
         host.close()
     assert (beta.provider, gamma.provider) == ("beta", "gamma")
+    assert beta.command == ("python", "provider.py")  # the manifest's launch, which the key doesn't cover
     assert len(beta.key.digest) == 64
     assert beta.key != gamma.key  # equal versions and another wheel hash: another key (FR-030)
     assert beta.distributions == (PinnedDistribution("synthpkg", "1.0", (WHEEL_ONE,)),)

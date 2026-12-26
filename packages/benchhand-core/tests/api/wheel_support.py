@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import site
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -40,6 +41,41 @@ def make_wheel(folder: Path, name: str, version: str, *, body: str = "") -> None
         for member, text in files.items():
             archive.writestr(member, text)
         archive.writestr(f"{dist}/RECORD", record + f"{dist}/RECORD,,\n")
+
+
+def dist_wheel(folder: Path, dist: str, version: str, files: dict[str, str]) -> str:
+    """A ``py3-none-any`` wheel of ``dist`` at ``version`` holding ``files``, and its sha256."""
+    info = f"{dist}-{version}.dist-info"
+    members = {
+        **files,
+        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n",
+        f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    record = ""
+    for member, text in members.items():
+        digest = base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=").decode()
+        record += f"{member},sha256={digest},{len(text.encode())}\n"
+    path = folder / f"{dist}-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(path, "w") as archive:
+        for member, text in members.items():
+            archive.writestr(member, text)
+        archive.writestr(f"{info}/RECORD", record + f"{info}/RECORD,,\n")
+    return sha(path.read_bytes())
+
+
+def kernel_main(fixture: Path, versions: dict[str, str], search: list[str]) -> str:
+    """A ``__main__`` that runs ``fixture`` as the kernel the installed ``benchhand-kernel`` version names in
+    ``versions`` (kernel name to version), with this interpreter's site folders and ``search`` on the import path."""
+    folders = [*site.getsitepackages(), site.getusersitepackages()]
+    names = {version: name for name, version in versions.items()}
+    return (
+        "import runpy, site, sys\nfrom importlib.metadata import version\n"
+        f"name = {names!r}[version('benchhand-kernel')]\n"
+        f"for folder in {folders!r}:\n    site.addsitedir(folder)\n"
+        f"sys.path[:0] = {search!r}\n"
+        f"sys.argv = [{str(fixture)!r}, name, 'measured']\n"
+        f"runpy.run_path({str(fixture)!r}, run_name='__main__')\n"
+    )
 
 
 def wheel_sha(folder: Path, version: str) -> str:

@@ -107,6 +107,14 @@ from benchhand_core.providers.environments.builder import (
     BuiltEnvironment,
     EnvironmentBuilder,
     EnvironmentBuildFailure,
+    ResolvedBuild,
+)
+from benchhand_core.providers.environments.entry import (
+    SAFE_PATH_VARIABLE,
+    honours_safe_path,
+    launched_module,
+    module_distribution,
+    module_owned,
 )
 from benchhand_core.providers.environments.freecad import (
     FREECAD_ENVIRONMENT_VARIABLE,
@@ -122,7 +130,11 @@ from benchhand_core.providers.environments.key import (
     ResolvedDistribution,
     pinned_files,
 )
-from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE, provider_files_variables
+from benchhand_core.providers.environments.store import (
+    ENV_KEY_VARIABLE,
+    locate_environment,
+    provider_files_variables,
+)
 from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer, WarmStart
 from benchhand_core.providers.inputs import (
     MAX_INPUT_BYTES,
@@ -187,6 +199,23 @@ class Preflight:
     target: tuple[str, str] | None = None
     """The interpreter's exact version and the platform tag the key was computed for, such as ``("3.12.7",
     "linux-x86_64")``; None when the host doesn't know them."""
+    command: tuple[str, ...] = ()
+    """The manifest's launch command, as the host runs it in the environment: the key doesn't cover it, so a caller
+    that credits the key to a distribution checks that the command runs that distribution (bead bhn-3wzdq). Empty
+    when the host doesn't give it, which runs no distribution a caller can name."""
+    safe_path: bool = False
+    """Whether the host runs ``command`` with the working directory kept off the import path, so a file in the
+    project root can't shadow the module it names: a ``python -m <module>`` launch, which the host gives
+    ``PYTHONSAFEPATH=1``, on an interpreter that honours it (``target`` 3.11 or later; ``entry.honours_safe_path``)."""
+    module_owned: bool | None = None
+    """When the environment of ``key`` is already built: whether the distribution named for the module ``command``
+    runs lists that module in its installed files (``entry.module_owned``). None when it isn't built yet or the
+    command runs no module; the launch then checks it, and reports no environment for a launch that fails it."""
+
+    @property
+    def module(self) -> str | None:
+        """The module ``command`` runs when it is ``python -m <module>`` with nothing more, else None."""
+        return launched_module(self.command)
 
 
 def _unsourced(distribution: ResolvedDistribution) -> ResolvedDistribution:
@@ -555,7 +584,32 @@ class ProviderHost:
             )
         pinned = tuple(_pinned(each) for each in resolved.distributions)
         unsourced = tuple(_unsourced(each) for each in resolved.distributions)
-        return Preflight(name, resolved.key, pinned, unsourced, resolved.target)
+        command = tuple(provider.manifest.command)
+        return Preflight(
+            name,
+            resolved.key,
+            pinned,
+            unsourced,
+            resolved.target,
+            command,
+            safe_path=honours_safe_path(command, resolved.target),
+            module_owned=self._module_owned(resolved, command),
+        )
+
+    def _module_owned(self, resolved: ResolvedBuild, command: tuple[str, ...]) -> bool | None:
+        """``Preflight.module_owned``: read from the environment of ``resolved``'s key when the builder's cache holds
+        it ready, else None. Builds nothing."""
+        module = launched_module(command)
+        if module is None or self._builder is None:
+            return None
+        found = locate_environment(
+            resolved.key,
+            resolved.file_refs(),
+            cache=self._builder.cache,
+            layout=resolved.layout,
+            records=resolved.records,
+        ).found
+        return None if found is None else module_owned(found.path, module)
 
     def close(self) -> None:
         """Shut every provider down, resident or not, and close the warmer: every provider is marked closing before
@@ -818,7 +872,25 @@ def _uv_launch(provider: DiscoveredProvider, preparation: _Preparation) -> _Laun
         return command
     variables = {ENV_KEY_VARIABLE: built.key.digest}
     variables.update(provider_files_variables(built.path, pinned_files(provider.manifest)))
-    return _Launch(command, variables, None, built.launched())
+    module = launched_module(provider.manifest.command)
+    if module is not None:  # bead bhn-3wzdq: the project root, its cwd, never shadows the installed module
+        variables[SAFE_PATH_VARIABLE] = "1"
+    return _Launch(command, variables, None, _credited(built, module))
+
+
+def _credited(built: BuiltEnvironment, module: str | None) -> LaunchedEnvironment | None:
+    """The environment a ``uv`` launch reports it ran in: ``built``'s, unless the launch is ``python -m <module>``,
+    the distribution named for the module is pinned there with a wheel sha256, and its installed files don't list
+    the module (bead bhn-3wzdq). Then the key over that wheel doesn't cover the code that runs, so the launch
+    reports none, and nothing it builds is stored under a key. A cold preflight can't read the installed files, so
+    this check stands for it."""
+    if module is None:
+        return built.launched()
+    wanted = module_distribution(module)
+    pinned = any(module_distribution(each.name) == wanted and each.sha256 for each in built.distributions)
+    if pinned and not module_owned(built.path, module):
+        return None
+    return built.launched()
 
 
 def _uv_environment(

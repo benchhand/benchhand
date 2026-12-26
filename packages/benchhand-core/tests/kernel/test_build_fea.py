@@ -597,7 +597,8 @@ class SolverAccessor(Accessor):
         if name != "solver-calculix":
             return super().preflight(name)
         wheel = PinnedDistribution("benchhand-solver-calculix", "0.3.0", ("2" * 64,))
-        return Preflight(name, EnvironmentKey("5" * 64), (wheel,), (), LINUX)
+        entry = ("python", "-m", "benchhand_solver_calculix")
+        return Preflight(name, EnvironmentKey("5" * 64), (wheel,), (), LINUX, entry, safe_path=True)
 
 
 def _cached_build(
