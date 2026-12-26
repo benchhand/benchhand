@@ -53,7 +53,19 @@ from typing import Any
 
 from benchhand_sdk import report, warnings
 
-from benchhand_kernel import adapters, features, fonts, glb, inputs, manufacture, model, quiet, readback, step
+from benchhand_kernel import (
+    adapters,
+    features,
+    fonts,
+    glb,
+    inputs,
+    manufacture,
+    model,
+    quiet,
+    readback,
+    sources,
+    step,
+)
 
 CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
@@ -70,7 +82,8 @@ def _relative(model: Path, project_root: str) -> str:
 
 
 def _line(error: BaseException, model: Path) -> int | None:
-    """The innermost line of ``error`` that is in ``model``, or None. A syntax error names its own line."""
+    """The innermost line of ``error`` that is in ``model``, the file the model was loaded from, or None. A syntax
+    error names its own line."""
     where = str(model.resolve())
     if isinstance(error, SyntaxError) and error.filename == where and error.lineno:
         return error.lineno
@@ -78,16 +91,18 @@ def _line(error: BaseException, model: Path) -> int | None:
     return inside[-1] if inside else None
 
 
-def failure(error: BaseException, model: Path, project_root: str) -> dict[str, Any]:
+def failure(
+    error: BaseException, model: Path, project_root: str, loaded: Path | None = None
+) -> dict[str, Any]:
     """The error a part's result carries (FR-003): its code, the error's type and message, the model file and, when
-    the error came through that file, the line."""
+    the error came through the file it was ``loaded`` from, its verified copy or itself, the line."""
     text = f"{type(error).__name__}: {error}"[:MAX_TEXT]
     found: dict[str, Any] = {
         "code": getattr(error, "code", CODE_MODEL_FAILED),
         "message": text,
         "file": _relative(model, project_root),
     }
-    line = _line(error, model)
+    line = _line(error, loaded or model)
     if line is not None:
         found["line"] = line
     return found
@@ -215,14 +230,14 @@ def _parameters(request: dict[str, Any], font: str | None) -> model.Parameters:
 
 
 def _shapes(
-    request: dict[str, Any], adapter: Any, params: model.Parameters, font: str | None
+    request: dict[str, Any], path: Path, adapter: Any, params: model.Parameters, font: str | None
 ) -> tuple[Any, Any, dict[str, Any] | None]:
     """The installed shape, the shape of a different manufacturing state when the record declares one, and the
     part's features when the request names a features file, all from the model's own hooks with the same
     parameters (FR-026, FR-027). The model is loaded and its hooks checked against the declaration before any of
     them runs. Their text calls are bound to ``font``, the pinned font's verified copy that ``fonts.prepare`` gave,
-    and never to a value of ``params`` (``benchhand_kernel.fonts.bound``)."""
-    path = Path(request["model"])
+    and never to a value of ``params`` (``benchhand_kernel.fonts.bound``). ``path`` is the model file to load, the
+    verified copy ``benchhand_kernel.sources`` wrote when the request names its sources."""
     wanted = request.get("features") is not None
     with fonts.bound(adapter, font):
         module = model.load_model(path)
@@ -262,16 +277,16 @@ def _aliases(request: dict[str, Any]) -> list[str]:
 def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any]:
     """Build the part and write its files. ``logs`` takes the OCCT messages of the model's own run, and then those
     of a warning or an error level from the STEP write and read and the GLB: the writer's own banners are no news."""
-    model_path = Path(request["model"])
     refused = request.get("font_refused")
     inputs.refuse_folded_aliases(_aliases(request), request["pn"])
+    model_path = sources.staged_model(request, Path.cwd())  # read once and checked before any model code runs
     fonts.refuse_without_font_path(model_path, request.get("font") is not None or refused is not None)
     adapter = adapters.adapter_for(request["kernel"])  # imports the kernel, which may change OCCT's printers
     quiet.install()
     try:
         font = fonts.prepare(request.get("font"), refused, Path.cwd())
         params = _parameters(request, font)
-        shape, made_shape, found = _shapes(request, adapter, params, font)
+        shape, made_shape, found = _shapes(request, model_path, adapter, params, font)
     finally:
         logs += quiet.drain()
     step_path, name = Path(request["step"]), request["name"]
@@ -324,7 +339,9 @@ def build_part(request: dict[str, Any]) -> dict[str, Any]:
         _remove(request)
         return {
             "ok": False,
-            "error": failure(error, Path(request["model"]), request["project_root"]),
+            "error": failure(
+                error, Path(request["model"]), request["project_root"], sources.copy_of(request, Path.cwd())
+            ),
             "warnings": _kept_warnings(),
             "logs": logs,
         }

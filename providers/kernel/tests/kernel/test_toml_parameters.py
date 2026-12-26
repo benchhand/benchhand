@@ -214,6 +214,78 @@ def test_a_bound_input_reaches_the_model_as_a_verified_copy_of_the_staged_bytes(
     assert _record(tmp_path / "run", "BOX-0001")["metrics"]["volume_mm3"] == pytest.approx(700.0, abs=1e-6)
 
 
+def _saved(source: Path) -> dict[str, str]:
+    """The sha256 of each file below ``source``, by its path, as a version's manifest lists its source."""
+    return {
+        path.relative_to(source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(source.rglob("*"))
+        if path.is_file()
+    }
+
+
+HELPED = (
+    "import sys\n"
+    "from pathlib import Path\n\n"
+    "sys.path.insert(0, str(Path(__file__).resolve().parents[2]))\n"
+    "from lib.width import WIDTH  # noqa: E402\n\n\n"
+    "def build(params):\n"
+    "    return {box}\n"
+)
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["as saved", "a helper edited after planning"])
+def test_a_model_imports_its_lib_helper_from_the_verified_copy_of_the_saved_bytes(
+    tmp_path: Path, *, edited: bool
+) -> None:
+    """Bead bhn-zr467: a request with ``sources`` is built from verified copies of the model and ``lib/``, so the
+    model's import of ``lib/width.py`` through ``__file__`` gives the saved 7 mm; a helper edited after the request
+    was planned fails the part with ``kernel.source_changed`` before the model runs."""
+    box = {"cadquery": "cq.Workplane('XY').box(WIDTH, 10, 10)", "build123d": "bd.Box(WIDTH, 10, 10)"}[SUITE]
+    source = _project(tmp_path, "", HELPED.format(box=box), {"lib/width.py": b"WIDTH = 7.0\n"})
+    out = tmp_path / "run" / "out"
+    stages = part_stages(source, {}, out, saved=_saved(source))
+    stage = stages.stages[KernelName(SUITE)].model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert set(stage["parts"][0]["sources"]["files"]) == {"parts/BOX-0001/model.py", "lib/width.py"}
+    if edited:
+        (source / "lib" / "width.py").write_text("WIDTH = 9.0\n")
+
+    with provider(source, tmp_path / "run") as host:
+        result = host.build(out, stage["parts"])
+
+    (part,) = result.parts
+    if edited:
+        assert (part["status"], part["error"]["code"]) == ("fail", "kernel.source_changed"), part
+    else:
+        assert part["status"] == "pass", part
+        assert _record(tmp_path / "run", "BOX-0001")["metrics"]["volume_mm3"] == pytest.approx(
+            700.0, abs=1e-6
+        )
+
+
+def test_a_model_built_from_its_verified_copy_still_names_its_own_file_and_line_when_it_raises(
+    tmp_path: Path,
+) -> None:
+    """FR-003 under bead bhn-zr467: the model runs from its copy below the part's scratch folder, and its error still
+    names the staged model file, relative to the project root, and the line that raised."""
+    source = _project(tmp_path, "", "def build(params):\n    raise ValueError('no shape')\n")
+    out = tmp_path / "run" / "out"
+    stages = part_stages(source, {}, out, saved=_saved(source))
+    stage = stages.stages[KernelName(SUITE)].model_dump(mode="json", by_alias=True, exclude_none=True)
+    raising = 1 + (source / "parts/BOX-0001/model.py").read_text().splitlines().index(
+        "    raise ValueError('no shape')"
+    )
+
+    with provider(source, tmp_path / "run") as host:
+        result = host.build(out, stage["parts"])
+
+    (part,) = result.parts
+    assert part["status"] == "fail", part
+    assert "ValueError: no shape" in part["error"]["message"]
+    assert (part["error"]["file"], part["error"]["line"]) == ("parts/BOX-0001/model.py", raising), part[
+        "error"
+    ]
+
+
 def test_a_parameter_no_hook_reads_is_a_parameters_unused_warning(tmp_path: Path) -> None:
     source = _project(
         tmp_path,

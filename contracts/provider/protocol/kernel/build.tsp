@@ -96,7 +96,29 @@ model KernelPartRequest {
   @maxProperties(64)
   @extension("propertyNames", KernelParameterName)
   inputs?: Record<KernelFileRef>;
+
+  /** The model's source as the saved version holds it: each file below the part's folder but its part.toml, whose values the request carries, and each below `lib/`, `model` among them, with its sha256. The provider reads each once, checks its sha256, writes a verified copy below the part's scratch folder and loads the model from its copy, so the model, its sibling files and its `lib/` helpers are only ever the saved version's bytes, whether or not the part can be cached. A file that is missing or isn't its sha256 fails the part with kernel.source_changed, and so does a `model` that isn't among the files. Omitted, the model is loaded from its path (bead bhn-zr467) */
+  sources?: KernelPartSources;
 }
+
+/** The files a part's model may read, below the staged source folder `root`, by their path below it */
+model KernelPartSources {
+  /** The staged source folder of the job: it holds `model` */
+  root: KernelAbsPath;
+
+  /** Each file by its path below `root`, with the sha256 the saved version lists */
+  @minProperties(1)
+  @maxProperties(10000)
+  @extension("propertyNames", KernelSourcePath)
+  files: Record<Sha256>;
+}
+
+/** A file's path below a part's staged source folder, with / separators: not absolute, and no . or .. segment */
+@minLength(1)
+@maxLength(1024)
+@pattern("^[^/\\\\][^\\\\]*$")
+@extension("not", #{ pattern: "(^|/)\\.{1,2}(/|$)" })
+scalar KernelSourcePath extends string;
 
 /** A parameter name as a model reads it: a Python identifier */
 @maxLength(128)

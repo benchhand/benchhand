@@ -632,6 +632,75 @@ def test_a_project_file_edited_after_staging_earns_no_credit_under_the_saved_ver
     assert not checks_json.exists() and not (jobs[0].folder / "receipt.json").exists()
 
 
+SAVED_PAYLOAD = 'mass = { value = 0.8, units = "kg" }'
+LIGHT_PAYLOAD = 'mass = { value = 0.1, units = "kg" }'
+
+
+def _drift_by_payload(stage: dict[str, Any]) -> HookOutcome:
+    """2.5 deg under the saved 800 g head, past REQ-008's 1 deg, and 0.25 deg under a 100 g one."""
+    (payload,) = stage["payloads"]
+    return drift_of(2.5 if payload["mass_g"] == 800.0 else 0.25)(stage)
+
+
+def test_a_payload_lightened_only_while_the_record_is_read_never_turns_the_saved_drift_into_a_pass(
+    solid_head: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-zr467 (PR #1384 review, P0): the staged assembly's 0.8 kg head is lightened to 0.1 kg only while the
+    build reads its record, and the saved bytes are back on either side of that read, so both checks of the staged
+    assembly find the version's file. The build parses the assembly from the very bytes it checked against the
+    version's manifest, so the case runs at 800 g and its 2.5 deg drift fails, as an untouched build's does."""
+    real = build_job.load_project
+
+    def lightened(source: Path) -> Any:
+        staged = source / "assembly.toml"
+        saved_bytes = staged.read_bytes()
+        assert saved_bytes.decode().count(SAVED_PAYLOAD) == 1
+        staged.write_text(saved_bytes.decode().replace(SAVED_PAYLOAD, LIGHT_PAYLOAD))
+        try:
+            return real(source)
+        finally:
+            staged.write_bytes(saved_bytes)
+
+    control = _held(_build(*solid_head, Port(hold=_drift_by_payload)))
+    monkeypatch.setattr(build_job, "load_project", lightened)
+    port = Port(hold=_drift_by_payload)
+
+    held = _held(_build(*solid_head, port))
+
+    assert (control["status"], control["measured"]["value"]) == ("fail", 2.5)
+    assert (held["status"], held["measured"]["value"]) == ("fail", 2.5)
+    ((_, _, hold, _),) = [each for each in port.asked if each[3] == "dynamics/hold"]
+    assert hold["payloads"] == [{"occurrence": "head", "mass_g": 800.0, "at": [430.0, 0.0, 50.0]}]
+
+
+def test_a_payload_lightened_after_staging_stops_a_partial_build_before_any_part(
+    solid_head: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-zr467 (PR #1384 review): a staged assembly that isn't the version's file is refused before any part
+    is asked, a build of some parts too, which sends no assemble stage and so never reached the old check."""
+    real = build_job.open_job
+    jobs: list[Any] = []
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert not isinstance(job, Finding), job
+        jobs.append(job)
+        staged = job.source / "assembly.toml"
+        staged.write_text(staged.read_text().replace(SAVED_PAYLOAD, LIGHT_PAYLOAD))
+        return job
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+    port, kernel = Port(hold=_drift_by_payload), FakeKernel()
+    project, version = solid_head
+
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), ["LMP-0004"], dynamics=port))
+
+    assert isinstance(done, Finding), done
+    assert (done.code, done.path) == ("build.source_changed", "source/assembly.toml")
+    assert (kernel.asked, port.asked) == ([], [])
+    assert not (jobs[0].folder / "checks.json").exists() and not (jobs[0].folder / "receipt.json").exists()
+
+
 def test_a_fail_of_a_part_that_declares_its_mass_stands_with_no_low_end_run(
     weighed_head: tuple[World, str],
 ) -> None:

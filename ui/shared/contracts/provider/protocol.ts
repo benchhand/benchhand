@@ -126,6 +126,10 @@ export type KernelModelName = string;
  */
 export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
 /**
+ * A file's path below a part's staged source folder, with / separators: not absolute, and no . or .. segment
+ */
+export type KernelSourcePath = string;
+/**
  * A parameter name as a model reads it: a Python identifier
  */
 export type KernelParameterName = string;
@@ -981,6 +985,22 @@ export interface KernelPartRequest {
   inputs?: {
     [k: string]: KernelFileRef;
   };
+  sources?: KernelPartSources;
+}
+/**
+ * The model's source as the saved version holds it: each file below the part's folder but its part.toml, whose values the request carries, and each below `lib/`, `model` among them, with its sha256. The provider reads each once, checks its sha256, writes a verified copy below the part's scratch folder and loads the model from its copy, so the model, its sibling files and its `lib/` helpers are only ever the saved version's bytes, whether or not the part can be cached. A file that is missing or isn't its sha256 fails the part with kernel.source_changed, and so does a `model` that isn't among the files. Omitted, the model is loaded from its path (bead bhn-zr467)
+ */
+export interface KernelPartSources {
+  /**
+   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+   */
+  root: string;
+  /**
+   * Each file by its path below `root`, with the sha256 the saved version lists
+   */
+  files: {
+    [k: string]: Sha256;
+  };
 }
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
@@ -1096,6 +1116,21 @@ export interface PartGeometry {
   step: KernelFileRef;
   glb: KernelFileRef;
   source: "built" | "reused";
+}
+/**
+ * The files a part's model may read, below the staged source folder `root`, by their path below it
+ */
+export interface KernelPartSources1 {
+  /**
+   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+   */
+  root: string;
+  /**
+   * Each file by its path below `root`, with the sha256 the saved version lists
+   */
+  files: {
+    [k: string]: Sha256;
+  };
 }
 export interface KernelBuildPartsOutput {
   stage: "parts";

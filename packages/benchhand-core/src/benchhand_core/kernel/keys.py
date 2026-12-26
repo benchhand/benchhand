@@ -53,8 +53,8 @@ from benchhand_core.record.evidence.fingerprints import digest
 REUSE_UNKEYED = "kernel.reuse_unkeyed"
 PART_RECORD = "part.yaml"
 """The part's record file: the request carries every field of it that a build reads, so its bytes aren't keyed."""
-LEFT_OUT_REQUEST_FIELDS = frozenset({"model", "outputs"})
-"""The request's paths: where the model is and where the files go. Every other field is keyed, a later one too."""
+LEFT_OUT_REQUEST_FIELDS = frozenset({"model", "outputs", "sources"})
+"""The request's paths: where the model is, where its sources are staged and where the files go. Every other field is keyed, a later one too."""
 
 
 def primary_step_path(pn: str) -> str:

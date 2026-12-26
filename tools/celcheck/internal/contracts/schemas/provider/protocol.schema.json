@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.21.0",
+  "x-version": "2.22.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -1272,6 +1272,10 @@
             "$ref": "#/$defs/KernelFileRef"
           },
           "maxProperties": 64
+        },
+        "sources": {
+          "description": "The model's source as the saved version holds it: each file below the part's folder but its part.toml, whose values the request carries, and each below `lib/`, `model` among them, with its sha256. The provider reads each once, checks its sha256, writes a verified copy below the part's scratch folder and loads the model from its copy, so the model, its sibling files and its `lib/` helpers are only ever the saved version's bytes, whether or not the part can be cached. A file that is missing or isn't its sha256 fails the part with kernel.source_changed, and so does a `model` that isn't among the files. Omitted, the model is loaded from its path (bead bhn-zr467)",
+          "$ref": "#/$defs/KernelPartSources"
         }
       },
       "required": [
@@ -1295,6 +1299,43 @@
           "expectedSolids": 2
         }
       ]
+    },
+    "KernelPartSources": {
+      "description": "The files a part's model may read, below the staged source folder `root`, by their path below it",
+      "type": "object",
+      "properties": {
+        "root": {
+          "description": "The staged source folder of the job: it holds `model`",
+          "$ref": "#/$defs/KernelAbsPath"
+        },
+        "files": {
+          "description": "Each file by its path below `root`, with the sha256 the saved version lists",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/KernelSourcePath"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Sha256"
+          },
+          "minProperties": 1,
+          "maxProperties": 10000
+        }
+      },
+      "required": [
+        "root",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "KernelSourcePath": {
+      "description": "A file's path below a part's staged source folder, with / separators: not absolute, and no . or .. segment",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^/\\\\][^\\\\]*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
     },
     "KernelParameterName": {
       "description": "A parameter name as a model reads it: a Python identifier",

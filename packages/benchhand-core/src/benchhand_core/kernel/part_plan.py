@@ -85,6 +85,8 @@ FONT_CONFLICT = "build.font_conflict"
 PATH_REFUSED = "build.path_refused"
 REQUEST_INVALID = "build.request_invalid"
 PARTS_DIR = "parts"
+LIB = "lib/"
+"""The project's shared model helpers, which every part's model may read."""
 _ABSENT = "record.missing"
 """The loader's code for a file that isn't there: a folder below ``parts/`` with no ``part.toml`` is no part."""
 EXPECTED_SOLIDS = 1
@@ -129,7 +131,7 @@ class _Asked:
     font: KernelFileRef | None
 
 
-def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, then four options by keyword
+def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, then five options by keyword
     source: Path,
     inputs: Mapping[str, StagedFile],
     out_dir: OutDir,
@@ -138,11 +140,15 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
     workers: int = 1,
     make_folders: bool = True,
     record: PlanRecord | None = None,
+    saved: Mapping[str, str] | None = None,
 ) -> PartStages:
     """The stages of the parts with a model below ``source`` (all of them, or those of ``parts``), with ``inputs`` the staged
     ``[build.inputs]`` files by name and the outputs below ``out_dir``, or below ``out_dir(kernel)`` for a part
     built on ``kernel``, whose folders are made unless ``make_folders`` is False: a build job makes them itself,
-    with no link followed. The stages are made from ``record`` when it is given, read from ``source`` otherwise."""
+    with no link followed. The stages are made from ``record`` when it is given, read from ``source`` otherwise.
+    ``saved``, the sha256 of each source file of the version by its path, gives each request its ``sources``: the
+    files below its part's folder and ``lib/``, which its kernel reads once, checks and builds from (bead
+    bhn-zr467)."""
     pinned = record if record is not None else _read(source, parts)
     settings = pinned.settings
     if settings.model is None:
@@ -153,13 +159,30 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
     asked: list[_Asked] = []
     refused: list[Finding] = []
     for pn, loaded in _wanted(pinned.parts, parts):
-        found = _ask((source, pn, loaded), default, staged, (out_dir, make_folders))
+        found = _ask(
+            (source, pn, loaded), default, staged, (out_dir, make_folders), _sources(source, pn, saved)
+        )
         if isinstance(found, _Asked):
             asked.append(found)
         elif found is not None:
             refused.extend(found)
     stages, conflicts = _stages(asked, workers)
     return PartStages(stages, (*refused, *conflicts))
+
+
+def _sources(source: Path, pn: str, saved: Mapping[str, str] | None) -> dict[str, Any]:
+    """The request's ``sources`` for the part ``pn``: each file of ``saved`` below its folder and ``lib/``, but its
+    ``part.toml``, whose pinned values the request carries, below ``source``; nothing when ``saved`` is None. They are
+    the files the part's key holds (:func:`~benchhand_core.kernel.part_key.staged_files`)."""
+    if saved is None:
+        return {}
+    own = part_file(pn)
+    files = {
+        path: sha256
+        for path, sha256 in sorted(saved.items())
+        if path.startswith((f"{PARTS_DIR}/{pn}/", LIB)) and path != own
+    }
+    return {"sources": {"root": str(source.resolve()), "files": files}}
 
 
 def _read(source: Path, wanted: Collection[str] | None) -> PlanRecord:
@@ -216,9 +239,10 @@ def _ask(
     default: str,
     inputs: Mapping[str, StagedFile],
     out: tuple[OutDir, bool],
+    sources: Mapping[str, Any],
 ) -> _Asked | list[Finding] | None:
-    """The request of part ``pn`` from its ``loaded`` part.toml, the findings that refuse it, or None for a part with
-    no model, such as one imported as STEP."""
+    """The request of part ``pn`` from its ``loaded`` part.toml, with ``sources``, the findings that refuse it, or
+    None for a part with no model, such as one imported as STEP."""
     source, pn, loaded = part_of
     if loaded.model is None or loaded.document is None:
         return [
@@ -245,6 +269,7 @@ def _ask(
         "parameters": _parameters(loaded.document.get("parameters") or {}),
         **({"inputs": {name: ref.model_dump(mode="json") for name, ref in refs.items()}} if refs else {}),
         **_manufacture(part.manufacture),
+        **sources,
     }
     try:
         request = KernelPartRequest.model_validate(value)

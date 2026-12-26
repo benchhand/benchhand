@@ -6,8 +6,11 @@
 (design-v8.8 §14 M6.5; bead bhn-bn3w.9.16).
 
 The kernel's ``support_map`` maps the part in its hinted orientation and in each quarter turn about a coordinate axis
-(:data:`QUARTER_TURNS`), past the machine's calibrated ``overhang_max_deg``, else 45 degrees with basis ``generic``.
-It resolves each protected feature to its faces. The check judges the hinted map:
+(:data:`QUARTER_TURNS`), past the machine's calibrated ``overhang_max_deg``, else, for a machine that holds no
+calibration, 45 degrees with basis ``generic``. It resolves each protected feature to its faces. A build with no machine
+for the part, such as one whose saved machine snapshot it rejected, maps nothing, and the check is ``unknown`` with
+``machine.missing``: the generic limit never stands in for a calibration the version saved (bead bhn-zr467). The check
+judges the hinted map:
 
 - **fail** when a protected face needs support, naming the feature and the face, or when a ray from an overhang
   lands on it, naming the feature, its face and the overhang's;
@@ -43,7 +46,7 @@ from benchhand_core.process.fdm import measured
 from benchhand_core.process.fdm.hints import orientation_of
 from benchhand_core.process.fdm.inputs import Inputs
 from benchhand_core.process.fdm.orientation import oriented_extent
-from benchhand_core.process.outcome import Step, finish, ok, unknown
+from benchhand_core.process.outcome import MACHINE_MISSING, Step, finish, ok, unknown
 from benchhand_core.process.plugin import MeasureRequest
 
 __all__ = [
@@ -230,6 +233,9 @@ def protect_supports(i: Inputs) -> CheckResult:
     if not protect:
         step = Step(CheckResultStatus.not_applicable, f"{pn} protects no face", code=PROTECT_NONE)
         return finish(pn, PROTECT_SUPPORTS, [step])
+    if i.machine is None:
+        message = f"the build has no FDM machine for {pn}, so its overhang limit isn't known"
+        return finish(pn, PROTECT_SUPPORTS, [unknown(message, MACHINE_MISSING)])
     limit, basis = overhang_limit(i.machine)
     reply = _reply(i, orientations(i))
     if isinstance(reply, Step):

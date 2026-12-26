@@ -115,9 +115,9 @@ UNKEYED_RUNTIME: Final = "0" * 64
 PARTS_DIR: Final = "parts"
 LIB_DIR: Final = "lib"
 MATERIALS_FILE: Final = "materials.toml"
-LEFT_OUT_REQUEST_FIELDS: Final = frozenset({"model", "inputs"})
-"""The request's fields of paths that are left out: the model, whose name and bytes the key holds elsewhere, and the
-bound inputs, keyed by their file name and sha256. ``outputs`` is keyed by each output's file name; every other
+LEFT_OUT_REQUEST_FIELDS: Final = frozenset({"model", "inputs", "sources"})
+"""The request's fields of paths that are left out: the model, whose name and bytes the key holds elsewhere, the
+bound inputs, keyed by their file name and sha256, and the model's sources, whose bytes are the key's ``files``. ``outputs`` is keyed by each output's file name; every other
 field is keyed as it is, a later one too."""
 KERNEL_ROLES: Final = ("glb", "step")
 """The roles of the kernel's outputs every made part's entry holds, the STEP and its mesh (FR-058)."""

@@ -443,6 +443,31 @@ class Manufacture(ContractModel):
     tolerance: Tolerance
 
 
+class KernelPartSources(ContractModel):
+    """
+    The files a part's model may read, below the staged source folder `root`, by their path below it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    root: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
+    """
+    The staged source folder of the job: it holds `model`
+    """
+    files: Annotated[
+        dict[
+            Annotated[str, StringConstraints(min_length=1, max_length=1024, pattern=r"^[^/\\][^\\]*$")],
+            Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")],
+        ],
+        Field(max_length=10000, min_length=1),
+    ]
+    """
+    Each file by its path below `root`, with the sha256 the saved version lists
+    """
+
+
 class KernelParameterVector(RootModel[list[float]]):
     """
     A vector of 1 to 1,000 numbers, in project units
@@ -4405,6 +4430,10 @@ class KernelPartRequest(ContractModel):
     ] = None
     """
     The part's bound inputs, by the model parameter that receives each: a staged file and its sha256. The provider reads each once, checks its sha256 and gives the model the path of a verified copy. font_path is the pinned font: it must be the stage's font, and a part gets the font only through it (design-v8.7 §2 Input bindings)
+    """
+    sources: KernelPartSources | None = None
+    """
+    The model's source as the saved version holds it: each file below the part's folder but its part.toml, whose values the request carries, and each below `lib/`, `model` among them, with its sha256. The provider reads each once, checks its sha256, writes a verified copy below the part's scratch folder and loads the model from its copy, so the model, its sibling files and its `lib/` helpers are only ever the saved version's bytes, whether or not the part can be cached. A file that is missing or isn't its sha256 fails the part with kernel.source_changed, and so does a `model` that isn't among the files. Omitted, the model is loaded from its path (bead bhn-zr467)
     """
 
 
