@@ -114,3 +114,19 @@ def test_a_guide_removed_before_the_measurement_is_output_missing_and_the_build_
     assert failed.outcome == FAILED
     assert "output.missing" in {each.code for each in _log(project, failed.commit).findings}
     assert build_ref(project.open().project_id, commit) not in _project_refs(project)
+
+
+def test_a_guide_removed_after_the_build_and_before_attach_is_never_attached(tmp_path: Path) -> None:
+    """Removed after the build's receipt, as the M4.3 test does the PDF: attach records the build as failed, and
+    ``builds/<V>`` stays absent. The code is ``build.evidence_missing``, attach's one for a build whose directory no
+    longer holds what its receipt lists, not ``output.missing`` (the phase doc's Known gaps)."""
+    project, version, commit = _saved(tmp_path, steps=True)
+    done = _build(project, version)
+    (done.job.folder / ASSEMBLY_PATH).unlink()
+
+    failed = _attached(project, done)
+
+    assert failed.outcome == FAILED
+    assert "build.evidence_missing" in {each.code for each in _log(project, failed.commit).findings}
+    assert build_ref(project.open().project_id, commit) not in _project_refs(project)
+    assert _attached(project, _build(project, version)).outcome == ATTACHED

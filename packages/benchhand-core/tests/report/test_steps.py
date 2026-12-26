@@ -20,7 +20,19 @@ from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.report.report_schema import BuildReport
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.report import ASSEMBLY_PATH, INDEX_PATH, JSON_PATH, PDF_PATH, render_report
+from benchhand_core.report.guide import render_guide
 from benchhand_core.report.steps import report_steps
+from project.checks.test_assembly_order import (
+    BENCH,
+    FRAMED,
+    MOUNT_UNIT,
+    PLACED_UNIT,
+    SEAT_IN_UNIT,
+    codes,
+    project,
+    saved_checks,
+    steps,
+)
 from viewer.test_viewer import needs_browser, probe
 
 from report.test_report import FIXTURES, LAMP, _data_script, _edit, _query, _report
@@ -199,6 +211,8 @@ def test_the_guide_renders_the_same_bytes_twice_in_fresh_interpreters(tmp_path: 
     assert render_report(steps_report())[PDF_PATH] == first.partition(b"\0")[2]
 
 
+DOWN = {"direction": [0, 0, -1]}
+SEATED = {"acceptance": {"kind": "seated", "features": ["face", "floor"]}}
 UNITS = {
     "subassembly": {"arm": {"title": "Arm"}},
     "occurrence": {
@@ -210,27 +224,93 @@ UNITS = {
         "pin": {"pn": "PIN-0001", "parent": "arm"},
     },
     "operation": [
-        {"id": "take_cover_off", "kind": "disassemble", "part": "COV-0001"},
-        {"id": "pin_left", "kind": "insert", "part": "arm@arm-left"},
-        {"id": "place_arms", "kind": "place", "part": "arm"},
-        {"id": "seat_pin", "kind": "press_fit", "part": "@pin"},
-        {"id": "look", "kind": "inspect", "part": "BAS-0001"},
+        {"id": "take_cover_off", "kind": "disassemble", "part": "COV-0001", "into": "BAS-0001", **DOWN},
+        {"id": "pin_left", "kind": "insert", "part": "arm@arm-left", "into": "BAS-0001", **DOWN, **SEATED},
+        {"id": "place_arms", "kind": "place", "part": "arm", "into": "BAS-0001", **DOWN, **SEATED},
+        {
+            "id": "seat_pin",
+            "kind": "press_fit",
+            "part": "@pin",
+            "into": "@link",
+            "interface": "IF-001",
+            **DOWN,
+            **SEATED,
+        },
+        {
+            "id": "look",
+            "kind": "inspect",
+            "part": "BAS-0001",
+            "acceptance": {"kind": "inspected", "features": ["top"]},
+        },
     ],
 }
 
 
-def test_a_step_names_every_instance_its_part_names_and_moves_only_for_its_kind() -> None:
-    """A unit placement names the parts of that instance, a bare unit those of every instance, ``@`` an occurrence
-    each of its instances; a disassemble takes its part out, and an inspect moves nothing."""
+def test_a_step_names_the_instances_it_installs_and_moves_only_for_its_kind() -> None:
+    """A unit placement names the parts of that instance, ``@`` an occurrence each of its instances; a bare unit
+    placed twice names no one instance, so its step stays and moves nothing (assembly_order leaves it undecided); a
+    disassemble takes its part out, and an inspect moves nothing."""
     steps = report_steps(AssemblyFile.model_validate(UNITS))
 
     assert [(each.id, each.installs, each.removes) for each in steps] == [
         ("take_cover_off", [], ["cover"]),
         ("pin_left", ["arm-left/link", "arm-left/pin"], []),
-        ("place_arms", ["arm-left/link", "arm-left/pin", "arm-right/link", "arm-right/pin"], []),
+        ("place_arms", [], []),
         ("seat_pin", ["arm-left/pin", "arm-right/pin"], []),
         ("look", [], []),
     ]
+
+
+def test_a_unit_held_by_another_build_is_installed_nowhere_in_the_report_or_the_guide(tmp_path: Path) -> None:
+    """The review's case: mount-unit names the unit, which only unit-a inside frame-a holds, so assembly_order leaves
+    the step undecided. The report keeps the step with no part in place, and its guide section has no "Puts in place"
+    row: the unit's parts aren't credited to the step. PLACED_UNIT, the unit held by the main build, is the control."""
+    framed = project(tmp_path / "framed", steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT), FRAMED)
+    [mounted] = [each for each in saved_checks(framed)["assembly_order"] if each.subject == "mount-unit"]
+    assert (mounted.status.value, codes(mounted)) == ("unknown", ["order.undecided"])
+
+    rendered = render_report(_report(framed))
+    [row] = [each for each in json.loads(rendered[JSON_PATH])["steps"] if each["id"] == "mount-unit"]
+    assert (row["part"], row["installs"], row["removes"]) == ("unit", [], [])
+    [section] = [
+        each for each in guide_sections(rendered[ASSEMBLY_PATH]).sections if each["id"] == "step-mount-unit"
+    ]
+    assert "Puts in place" not in section["fields"]
+
+    placed = render_report(
+        _report(project(tmp_path / "placed", steps(BENCH, SEAT_IN_UNIT, MOUNT_UNIT), PLACED_UNIT))
+    )
+    [row] = [each for each in json.loads(placed[JSON_PATH])["steps"] if each["id"] == "mount-unit"]
+    assert row["installs"] == ["unit-a/bearing", "unit-a/carrier"]
+    [section] = [
+        each for each in guide_sections(placed[ASSEMBLY_PATH]).sections if each["id"] == "step-mount-unit"
+    ]
+    assert section["fields"]["Puts in place"] == "unit-a/bearing, unit-a/carrier"
+
+
+def test_the_guide_labels_hold_and_cure_figures_as_authored() -> None:
+    """The guide copies a hold's figures from the record; it doesn't judge them (assembly.hold_short is the save
+    check's), so it says they are as authored."""
+    hold = {
+        "occurrence": {"base": {"pn": "BAS-0001"}},
+        "operation": [
+            {
+                "id": "cure-base",
+                "kind": "hold",
+                "part": "BAS-0001",
+                "duration": {"status": "unknown", "reason": "not measured"},
+                "fixture": "bench jig",
+                "cure": {"time": {"status": "unknown", "reason": "not measured"}},
+            }
+        ],
+    }
+    steps = report_steps(AssemblyFile.model_validate(hold))
+
+    page = render_guide(steps_report().model_copy(update={"steps": steps}))
+
+    [section] = guide_sections(page).sections
+    assert section["fields"]["Hold for (as authored)"] == "unknown: not measured"
+    assert section["fields"]["Cure (as authored)"].startswith("unknown: not measured")
 
 
 def test_an_assembly_with_no_operations_has_no_steps() -> None:

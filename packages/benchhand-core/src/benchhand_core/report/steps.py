@@ -12,28 +12,40 @@ states them: kind, part, into, interface, direction, sub-build, instructions and
 Each step also names the part occurrences of the scene it puts in place (``installs``) and takes out (``removes``),
 by the instance paths the scene and the product GLB give them (``kernel/scene.py``), so the viewer can show the
 scene at each step. The assembly is expanded as the scene expands it (:class:`~benchhand_core.project.checks.
-instances.Tree`). A step's ``part`` names:
+instances.Tree`), and a step's ``part`` is resolved where the step acts, as ``assembly_order`` resolves it
+(:class:`~benchhand_core.project.checks.instances.Scope`): a step acts in the main build, or in the instances of its
+``sub_build``'s unit. A step's ``part`` names:
 
-- a part number: every instance of the part;
-- ``@`` and an occurrence id: every instance of that occurrence;
-- a subassembly id: every part instance below each instance of that subassembly, the unit;
-- ``unit@placement``: every part instance below the instance of the unit that the occurrence ``placement`` places.
+- a part number: every instance of the part below where the step acts;
+- ``@`` and an occurrence id: every instance of that occurrence below where the step acts;
+- a subassembly id or ``unit@placement``: every part instance below the one instance of the unit the step installs
+  (``placements.py``). A unit the step's build holds no instance of, or more than one, or a placement the build
+  doesn't hold, is installed nowhere: the step stays, and it moves nothing.
 
 A joining, ``close`` or ``place`` step puts its part in place, and a ``bench`` step its base. A ``disassemble`` step
 takes its part out. Any other kind (``adjust``, ``inspect``, ``hold``) moves nothing. A reference that names nothing
-in the scene moves nothing either: the ``assembly_order`` save check judges it, and the report never adds a part
-the record doesn't place."""
+where the step acts moves nothing either, and so does every step when the steps don't normalize or the walk would
+be too large: the ``assembly_order`` save check judges them, and the report never adds a part the record doesn't
+place."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectOperation
 from benchhand_contracts.models.report.report_schema import ReportStep
 
-from benchhand_core.project.checks.instances import Tree
-from benchhand_core.record.rules.steps.model import INSTALLING
+from benchhand_core.project.checks.instances import Scope, Tree
+from benchhand_core.project.checks.operations import RULES
+from benchhand_core.project.checks.placements import Placements
+from benchhand_core.record.rules.steps.model import (
+    INSTALLING,
+    AssemblyOperation,
+    Operations,
+    OperationsError,
+)
+from benchhand_core.record.rules.steps.normalize import normalize_step
 
 __all__ = ["report_steps"]
 
@@ -60,43 +72,66 @@ def report_steps(assembly: AssemblyFile | None) -> list[ReportStep]:
     accepted ``assembly``, so its expansion ends within the scene's bounds."""
     if assembly is None or not assembly.operation:
         return []
-    paths = _Paths(Tree.expand(assembly), set(assembly.subassembly or {}))
-    return [_step(each, paths) for each in assembly.operation]
+    documents = [
+        each.model_dump(mode="json", by_alias=True, exclude_none=True) for each in assembly.operation
+    ]
+    paths = _Paths.of(assembly, documents)
+    return [
+        _step(each, document, paths.named(number))
+        for number, (each, document) in enumerate(zip(assembly.operation, documents, strict=True))
+    ]
 
 
 class _Paths:
-    """The instance paths each part reference of a step names in the expanded assembly."""
+    """The instance paths each step of an assembly names where it acts; none for any step when the steps can't be
+    resolved as ``assembly_order`` resolves them."""
 
-    def __init__(self, tree: Tree, subassemblies: set[str]) -> None:
+    def __init__(self, tree: Tree, scope: Scope | None, items: list[AssemblyOperation]) -> None:
         self._tree = tree
-        self._subassemblies = subassemblies
-        self._under = [frozenset(tree.ancestors(leaf.frame)) for leaf in tree.leaves]
+        self._scope = scope
+        self._items = items
 
-    def named(self, ref: str) -> list[str]:
+    @classmethod
+    def of(cls, assembly: AssemblyFile, documents: list[dict[str, Any]]) -> _Paths:
+        tree = Tree.expand(assembly)
+        try:
+            items = [
+                normalize_step(document, number, str(document["id"]), RULES, intervals=True)
+                for number, document in enumerate(documents)
+            ]
+        except OperationsError:
+            return cls(tree, None, [])
+        merged = assembly.model_dump(mode="json", by_alias=True, exclude_none=True)
+        placements = Placements.index(merged, {op.sub_build for op in items})
+        return cls(tree, Scope.of(Operations("operations", tuple(items)), tree, placements), items)
+
+    def named(self, number: int) -> list[str]:
+        scope = self._scope
+        if scope is None:
+            return []
+        op = self._items[number]
+        found: set[str] = set()
+        for frame in scope.frames(op):
+            if not scope.names_unit(op):
+                found.update(self._below(frame, op.part))
+            elif (unit := scope.installed(op, frame)) is not None:
+                found.update(self._below(unit, None))
+        return sorted(found)
+
+    def _below(self, frame: int, ref: str | None) -> list[str]:
+        """The instance paths below ``frame`` that ``ref`` names, a part number or ``@`` and an occurrence id; all of
+        them when ``ref`` is ``None``."""
         tree = self._tree
-        if ref.startswith("@"):
-            return _sorted(leaf.path for leaf in tree.leaves if leaf.occurrence == ref[1:])
-        unit, at, placement = ref.partition("@")
-        if at or unit in self._subassemblies:
-            frames = {
-                index
-                for index, frame in enumerate(tree.frames)
-                if frame.sub == unit and (not at or frame.prefix.rpartition("/")[2] == placement)
-            }
-            return _sorted(
-                leaf.path for leaf, under in zip(tree.leaves, self._under, strict=True) if under & frames
-            )
-        return _sorted(leaf.path for leaf in tree.leaves if leaf.pn == ref)
+        return [
+            leaf.path
+            for leaf in tree.leaves
+            if frame in tree.ancestors(leaf.frame)
+            and (ref is None or (leaf.occurrence == ref[1:] if ref.startswith("@") else leaf.pn == ref))
+        ]
 
 
-def _sorted(paths: Iterable[str]) -> list[str]:
-    return sorted(set(paths))
-
-
-def _step(operation: ProjectOperation, paths: _Paths) -> ReportStep:
-    document: Mapping[str, Any] = operation.model_dump(mode="json", by_alias=True, exclude_none=True)
+def _step(operation: ProjectOperation, document: Mapping[str, Any], named: list[str]) -> ReportStep:
     kind = operation.kind.value
-    named = paths.named(str(document["part"]))
     moves = kind in INSTALLING or kind == _BENCH
     return ReportStep.model_validate(
         {

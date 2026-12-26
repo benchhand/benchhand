@@ -54,7 +54,7 @@ def render_guide(report: BuildReport) -> bytes:
     lines = [_HEAD.format(title=escape(title)), f"<h1>{escape(title)}</h1>\n"]
     lines.append(
         f"<p>{len(steps)} steps, in the order of the assembly sequence. The build's viewer shows the scene at each "
-        "step.</p>\n"
+        "step. Hold and cure figures are copied from the record as authored; the save checks judge them.</p>\n"
     )
     for number, step in enumerate(steps, start=1):
         lines.append(_section(number, step, titles))
@@ -70,10 +70,10 @@ def _section(number: int, step: Mapping[str, Any], titles: Mapping[str, str]) ->
         ("Interface", step.get("interface")),
         ("Direction", _vector(step.get("direction"))),
         ("Sub-build", step.get("sub_build")),
-        ("Hold for", _fact(step.get("duration"))),
+        ("Hold for (as authored)", _fact(step.get("duration"))),
         ("Fixture", step.get("fixture")),
         ("Orientation", _vector(step.get("orientation"))),
-        ("Cure", _cure(step.get("cure"))),
+        ("Cure (as authored)", _cure(step.get("cure"))),
         ("Puts in place", _paths(step["installs"])),
         ("Takes out", _paths(step["removes"])),
     ]
