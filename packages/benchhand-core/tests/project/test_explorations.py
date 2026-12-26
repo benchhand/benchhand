@@ -253,6 +253,30 @@ def test_a_read_of_the_project_files_keeps_the_digest_of_each_sketch_and_never_i
     assert (SKETCH in read.files, read.sketches) == (False, {SKETCH: hashlib.sha256(PNG).hexdigest()})
 
 
+def test_an_ignored_sketches_folder_is_entered_for_the_sketch_a_round_names_and_no_other_ignored_folder_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rule that ignores the whole ``sketches/`` folder of an exploration doesn't hide the sketch its round names,
+    but the walk gives no such leave to another folder the same rule ignores."""
+    folder = explored(tmp_path)
+    _write(folder, f"{FOLDER}/scratch/note.md", "scratch\n")
+    _write(folder, ".gitignore", "sketches/\nscratch/\n")
+    git(folder, "init", "-q", "-b", "main")
+    listed = _listed(monkeypatch)
+
+    read = project_files(pygit2.Repository(str(folder)), folder, ".")
+
+    assert isinstance(read, ProjectFiles), read
+    assert read.sketches == {SKETCH: hashlib.sha256(PNG).hexdigest()}
+    entered = {
+        Path(each).relative_to(folder.resolve()).as_posix()
+        for each in listed
+        if folder.resolve() in Path(each).parents
+    }
+    assert f"{FOLDER}/sketches" in entered
+    assert f"{FOLDER}/scratch" not in entered
+
+
 # Entities
 
 

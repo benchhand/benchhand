@@ -1408,3 +1408,54 @@ def test_project_files_past_their_aggregate_cap_are_refused_before_any_is_parsed
         False,
     )
     assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+
+
+def test_a_git_table_that_breaks_its_contract_is_save_invalid_naming_its_first_message_and_nothing_is_written(
+    bracket: World,
+) -> None:
+    config = bracket.folder / "benchhand.toml"
+    edited = bracket.folder / ".benchhand.toml.editor"
+
+    def break_the_table() -> None:  # after the open, which refuses such a file itself
+        edited.write_text(config.read_text() + '\n[git]\nbranch = "sometimes"\n')
+        edited.rename(config)
+
+    with _at("capture.started", break_the_table):
+        refused = stopped(bracket.save())
+
+    assert (refused.finding.code, refused.finding.path, refused.finding.subject, refused.published) == (
+        "save.invalid",
+        "benchhand.toml",
+        "git",
+        False,
+    )
+    assert "Input should be" in refused.finding.message
+    assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
+
+
+def test_a_lock_the_exit_of_a_refusal_cannot_remove_is_a_warning_beside_the_refusal(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal stands, as ``save.too_large`` with no version; each lock whose removal fails is ``save.lock_left``,
+    named by the lock (the save holds ``HEAD.lock`` here)."""
+    monkeypatch.setattr(pending_save, "RECORD_CAP", 512)
+    synced = git_locks.sync_folder
+    armed = {"on": False}
+
+    def sync_folder(path: Path) -> None:
+        if armed["on"]:
+            raise _EIO
+        synced(path)
+
+    monkeypatch.setattr(git_locks, "sync_folder", sync_folder)
+
+    with _at("capture.started", lambda: armed.update(on=True)):
+        refused = stopped(bracket.save())
+
+    assert (refused.finding.code, refused.published) == ("save.too_large", False)
+    left = [
+        (each.code, each.severity.value, each.subject)
+        for each in refused.findings
+        if each.code == "save.lock_left"
+    ]
+    assert left == [("save.lock_left", "warning", "HEAD.lock")]

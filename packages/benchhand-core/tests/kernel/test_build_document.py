@@ -36,7 +36,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_core.freecad.document_joints import frame_matrix
 from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.kernel import build_job
-from benchhand_core.kernel.assemble_stage import KernelAssembly
+from benchhand_core.kernel.assemble_stage import HostKernel, KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
@@ -748,3 +748,36 @@ def test_a_document_whose_joint_is_suppressed_or_has_an_attached_frame_fails_the
     done = built(project, version, FakeFreeCAD(change=lambda output: revolute(output).update(properties)))
 
     assert_mismatch_in_the_revolute_joint(done)
+
+
+# ---- the real HostKernel.export_document, which the cases above and in api/test_build_tools.py replace ---------
+
+SCENE = {
+    "project": "lamp-fdm",
+    "version": {"name": "0.1.0", "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"},
+    "parts": [{"pn": "LMP-0001", "title": "Base", "supply": "make", "step": "/job/step/LMP-0001.step"}],
+    "subassemblies": [],
+    "occurrences": [],
+    "joints": [],
+}
+
+
+def test_the_document_export_is_sent_to_the_freecad_provider_as_the_dumped_scene_below_the_job_folder(
+    tmp_path: Path,
+) -> None:
+    sent: list[tuple[str, Path, dict[str, Any], str]] = []
+    reply = HookOutcome("pass")
+
+    class Recording(HostKernel):
+        def request(  # type: ignore[override]
+            self, name: str, out_dir: Path, stage: Any, hook: str = "kernel/build"
+        ) -> HookOutcome:
+            sent.append((name, out_dir, dict(stage), hook))
+            return reply
+
+    kernel = Recording(None, None, lambda: False)  # type: ignore[arg-type]  # request never reaches the host
+
+    outcome = kernel.export_document(tmp_path, CadAppDocumentExportInput.model_validate(SCENE))
+
+    assert outcome is reply
+    assert sent == [("freecad", tmp_path, SCENE, "cad-app/document-export")]

@@ -1107,3 +1107,49 @@ def test_a_packaged_load_outside_every_declared_root_is_refused_though_a_declare
         note_packaged(outside / "table.yaml", table)
 
     assert refused.value.path == "table.yaml", "the basename names the file in the diagnostic only"
+
+
+def test_a_version_over_the_threshold_whose_record_does_not_read_is_an_error_with_the_record_s_findings(
+    lamp_arm: Path, recording: RecordingService
+) -> None:
+    """The job path reads the record before it starts anything; a record that doesn't read ends the call as an
+    ``error`` that names the record's own findings and sends the user to ``record.validate``."""
+    sealed(lamp_arm)
+    broken = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
+    broken.write_text("evidence: [unclosed\n", encoding="utf-8")
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording), limits=OVER)
+
+    assert result.status is EnvelopeStatus.error
+    assert codes(result) == ["record.unreadable"]
+    assert [(step.tool, step.arguments, step.needs_user) for step in result.next_actions] == [
+        ("record.validate", {}, False)
+    ]
+    assert recording.starts == []
+
+
+def _listed_bytes(folder: Path) -> int:
+    """The bytes of the files the manifest in `folder` lists, from the disk, each file once."""
+    listed = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))["files"]
+    return sum((folder / name).stat().st_size for name in listed)
+
+
+def test_the_estimate_of_a_sealed_version_counts_its_carried_packets_and_the_bytes_its_manifests_list(
+    lamp_arm: Path,
+) -> None:
+    sealed(lamp_arm)
+    plain = _listed_bytes(lamp_arm / ".benchhand/sealed/versions/v1")
+    assert evidence_job.estimate(lamp_arm, "v1") == evidence_job.Estimate(0, plain)
+    packet_with_a_ledger_entry(lamp_arm)
+    bundle = _listed_bytes(lamp_arm / CAD_BUNDLE)
+    carried = _listed_bytes(lamp_arm / ".benchhand/sealed/versions/v1")
+
+    assert evidence_job.estimate(lamp_arm, "v1") == evidence_job.Estimate(1, carried + bundle)
+    over_on_packets = evidence_job.JobThresholds(packets=0)  # no bundle manifest is read for the bytes
+    assert evidence_job.estimate(lamp_arm, "v1", over_on_packets) == evidence_job.Estimate(1, carried)
+
+
+def test_the_estimate_of_a_version_that_was_never_sealed_is_none(lamp_arm: Path) -> None:
+    sealed(lamp_arm)
+
+    assert evidence_job.estimate(lamp_arm, "v9") is None
