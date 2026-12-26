@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/model.build.output.schema.json",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1100,6 +1100,63 @@
         "not_run"
       ]
     },
+    "model.build.BuildAttach": {
+      "description": "A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "ref",
+        "build_commit"
+      ],
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/model.build.BuildAttachOutcome"
+        },
+        "ref": {
+          "description": "The ref, such as refs/benchhand/<project-id>/builds/<version_commit>",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/(builds/[0-9a-f]{40}([0-9a-f]{24})?|build-failed/[0-9a-f]{40}([0-9a-f]{24})?/[0-9A-HJKMNP-TV-Z]{26})$"
+        },
+        "build_commit": {
+          "$ref": "#/$defs/store.manifest.CommitId"
+        }
+      },
+      "if": {
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "const": "failed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ref": {
+            "pattern": "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/build-failed/[0-9a-f]{40}([0-9a-f]{24})?/[0-9A-HJKMNP-TV-Z]{26}$"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "ref": {
+            "pattern": "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/builds/[0-9a-f]{40}([0-9a-f]{24})?$"
+          }
+        }
+      }
+    },
+    "model.build.BuildAttachOutcome": {
+      "description": "What became of a build of every part at its attach",
+      "enum": [
+        "attached",
+        "kept",
+        "failed"
+      ]
+    },
     "model.build.BuildPartError": {
       "description": "Why a part failed: its code, such as kernel.glb_disagrees or kernel.worker_died, the error text and, for a model error, the project-relative file and line (FR-003). line needs file",
       "type": "object",
@@ -1222,6 +1279,10 @@
         "assembly": {
           "description": "The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it",
           "$ref": "#/$defs/model.build.BuildAssemblyState"
+        },
+        "attach": {
+          "description": "Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped",
+          "$ref": "#/$defs/model.build.BuildAttach"
         }
       },
       "examples": [
@@ -1239,7 +1300,12 @@
               "state": "built"
             }
           ],
-          "assembly": "built"
+          "assembly": "built",
+          "attach": {
+            "outcome": "attached",
+            "ref": "refs/benchhand/01KDG0A1B2C3D4E5F6G7H8J9K0/builds/3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "build_commit": "7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a9f8e"
+          }
         },
         {
           "job_id": "build-01JDQ5",

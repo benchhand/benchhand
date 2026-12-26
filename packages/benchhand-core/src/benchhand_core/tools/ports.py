@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping
 
     from benchhand_core.jobs.service import JobService
     from benchhand_core.middleware.step import CallContext
@@ -322,8 +322,9 @@ class NoClientState:
 class QueuedBuilds(Protocol):
     """The runner of the versions Open queues for a build (design-v8.7 §5 Open step 5, Build)."""
 
-    def dispatch(self, context: CallContext, root: Path, versions: Sequence[str]) -> None:
-        """Start a build job of each of ``versions`` of the project at ``root``, as calls from ``context``'s session.
+    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> None:
+        """Start a build job of each of ``versions``, the name of each with the commit its tag names, of the project
+        at ``root``, as calls from ``context``'s session.
         It never raises: a build that can't start stays queued, and the next open queues it again."""
         ...
 
@@ -331,7 +332,7 @@ class QueuedBuilds(Protocol):
 class NoQueuedBuilds:
     """The runner of a run with no job thread: nothing is dispatched, and every queued version stays queued."""
 
-    def dispatch(self, context: CallContext, root: Path, versions: Sequence[str]) -> None:
+    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> None:
         return None
 
 

@@ -102,7 +102,12 @@
               "state": "built"
             }
           ],
-          "assembly": "built"
+          "assembly": "built",
+          "attach": {
+            "outcome": "attached",
+            "ref": "refs/benchhand/01KDG0A1B2C3D4E5F6G7H8J9K0/builds/3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "build_commit": "7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a9f8e"
+          }
         },
         {
           "job_id": "build-01JDQ5",
@@ -153,7 +158,12 @@
                 "state": "built"
               }
             ],
-            "assembly": "built"
+            "assembly": "built",
+            "attach": {
+              "outcome": "attached",
+              "ref": "refs/benchhand/01KDG0A1B2C3D4E5F6G7H8J9K0/builds/3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "build_commit": "7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a9f8e"
+            }
           }
         },
         {
@@ -175,6 +185,11 @@
               }
             ],
             "assembly": "built",
+            "attach": {
+              "outcome": "attached",
+              "ref": "refs/benchhand/01KDG0A1B2C3D4E5F6G7H8J9K0/builds/3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "build_commit": "7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a9f8e"
+            },
             "x-conformance-unknown": true
           }
         },
@@ -196,7 +211,12 @@
                 "state": "built"
               }
             ],
-            "assembly": "built"
+            "assembly": "built",
+            "attach": {
+              "outcome": "attached",
+              "ref": "refs/benchhand/01KDG0A1B2C3D4E5F6G7H8J9K0/builds/3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "build_commit": "7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a9f8e"
+            }
           }
         },
         {

@@ -10,16 +10,25 @@ Provisional: the arguments of model.build, which builds the record into a staged
 
 ![Diagram 1 of model/build, build: the table below lists its relationships](build/build.svg)
 
-Relationships in diagram 1:
+Diagram 1 has no relationships.
+
+### 2. `BuildPayload`
+
+![Diagram 2 of model/build, BuildPayload: the table below lists its relationships](build/buildpayload.svg)
+
+Relationships in diagram 2:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | BuildPartRow | composition via `error` | BuildPartError | 0..1 |
 | BuildPayload | composition via `parts` | BuildPartRow | 1..5000 |
+| BuildPayload | composition via `attach` | BuildAttach | 0..1 |
 
 ## Types
 
 ### `build`
+
+In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -30,6 +39,8 @@ Relationships in diagram 1:
 
 ### `BuildPayload`
 
+In diagram 2.
+
 The result of a build, the parent job's finalised payload, whether the call waited or not (FR-016, FR-057, FR-064). job_id names the parent job and its staging folder. parts holds one row per requested part, in request order. A failed or cancelled build carries the same payload in its error envelope, and nothing is staged
 
 | Field | Type | Required | Description |
@@ -39,8 +50,11 @@ The result of a build, the parent job's finalised payload, whether the call wait
 | `version_commit` | `CommitId` | yes | The version's commit, the build's identity: the commit the job materialised its source from |
 | `parts` | `BuildPartRow[1..5000]` | yes | One row per requested part, at most 5,000 |
 | `assembly` | `BuildAssemblyState = built\|reused\|not_run` | yes | The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it |
+| `attach` | `BuildAttach` | no | Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped |
 
 ### `BuildPartRow`
+
+In diagram 2.
 
 What became of one requested part: built in its kernel provider, reused from its stored build, failed with its error, cancelled when its child job was stopped, or not_run when no child reached it (FR-064). error is present exactly when state is failed
 
@@ -52,6 +66,8 @@ What became of one requested part: built in its kernel provider, reused from its
 
 ### `BuildPartError`
 
+In diagram 2.
+
 Why a part failed: its code, such as kernel.glb_disagrees or kernel.worker_died, the error text and, for a model error, the project-relative file and line (FR-003). line needs file
 
 | Field | Type | Required | Description |
@@ -61,11 +77,24 @@ Why a part failed: its code, such as kernel.glb_disagrees or kernel.worker_died,
 | `file` | `ProjectPath` | no |  |
 | `line` | `integer` | no |  |
 
+### `BuildAttach`
+
+In diagram 2.
+
+A build's attach: outcome attached when this build's commit is now \<P>/builds/\<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under \<P>/build-failed/\<version_commit>/\<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `outcome` | `BuildAttachOutcome = attached\|kept\|failed` | yes |  |
+| `ref` | `string` | yes | The ref, such as refs/benchhand/\<project-id>/builds/\<version_commit> |
+| `build_commit` | `CommitId` | yes |  |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
 
 | Enum | Values | Description |
 |---|---|---|
+| `BuildAttachOutcome` | `attached`, `kept`, `failed` | What became of a build of every part at its attach |
 | `BuildPartState` | `built`, `reused`, `failed`, `cancelled`, `not_run` | A part's state at the end of a build |
 | `BuildAssemblyState` | `built`, `reused`, `not_run` | The state of a build's assembly request |

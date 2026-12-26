@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/model.build.input.schema.json",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/model/build.schema.json",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",

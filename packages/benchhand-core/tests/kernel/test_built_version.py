@@ -31,9 +31,12 @@ from benchhand_core.kernel import build_evidence, built_version
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.built_version import built_reader
 from benchhand_core.kernel.link import KernelReply
+from benchhand_core.kernel.process_stage import Processes
 from benchhand_core.kernel.tools import export_body, inspect_body
 from benchhand_core.middleware import CallContext, CallState, Envelope, ServerSession, Surface
 from benchhand_core.middleware.build import RunInputs
+from benchhand_core.process.fdm.plugin import FdmPlugin
+from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
@@ -43,7 +46,8 @@ from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 from project.save_support import World, saved, world
 from wait_support import poll
 
-from kernel.test_build_job import LAMP_PARTS, FakeKernel, step_of
+from kernel.test_build_job import LAMP_PARTS, FakeKernel
+from kernel.test_build_lock import Launching
 
 PETG_DENSITY = 1.27
 """The density of the lamp's ``petg`` in its saved ``materials.toml``."""
@@ -142,12 +146,15 @@ class Served:
 
 
 def _in_process(self: Any, work: Any, job_id: str) -> BuildDone | Any:
-    """The build job's work on the stand-in kernel, in place of the provider host's."""
+    """The build job's work on the stand-in kernel, in place of the provider host's: the in-process kernel of
+    ``kernel/test_attach.py``, with a launch record and the FDM plugin, so a build of every part is whole, its job
+    succeeds and it attaches (design-v8.7 §5 Attach)."""
     arguments = self._arguments
     parts = list(arguments.parts) if arguments.parts else None
-    return build_version(
-        self._opened, FakeKernel(), BuildCall(arguments.version, job_id, parts, work.cancel.is_set)
-    )
+    kernel = Launching()
+    processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
+    call = BuildCall(arguments.version, job_id, parts, work.cancel.is_set, processes=processes)
+    return build_version(self._opened, kernel, call)
 
 
 @pytest.fixture(scope="module")
@@ -238,14 +245,13 @@ def test_a_saved_version_is_read_from_the_steps_its_build_s_receipt_lists_and_no
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
     ((hook, request),) = served.link.requests
     folder = served.job_dir(job_id)
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    (listed,) = [row["sha256"] for row in receipt["outputs"] if row["role"] == "step/LMP-0001.step"]
     assert hook == "inspect"
     assert request["geometry"] == [
         {
             "pn": "LMP-0001",
-            "step": {
-                "path": str(folder / "step" / "LMP-0001.step"),
-                "sha256": hashlib.sha256(step_of("LMP-0001")).hexdigest(),
-            },
+            "step": {"path": str(folder / "step" / "LMP-0001.step"), "sha256": listed},
             "glb": {
                 "path": str(folder / "kernel" / "cadquery" / "parts" / "LMP-0001" / "part.glb"),
                 "sha256": sha256(folder / "kernel" / "cadquery" / "parts" / "LMP-0001" / "part.glb"),

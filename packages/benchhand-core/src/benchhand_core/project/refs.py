@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING
 import pygit2
 from pygit2.enums import ObjectType
 
+from benchhand_core.project.faults import fault_point
 from benchhand_core.project.ulid import is_project_id, is_ulid
 from benchhand_core.storage.atomic import sync_fd, sync_file, sync_folder
 from benchhand_core.storage.inside import open_folder_below
@@ -185,6 +186,7 @@ def create_ref(
     sync_objects(store, [target, *written])
     folders = _folders_to_sync(store.common_dir, path)
     store.repo.references.create(name, target, force=False)
+    fault_point("ref.created")  # the ref is in place and B2 hasn't run: a kill test's point
     _sync_written(store, name, path, folders, published=publishes)
 
 

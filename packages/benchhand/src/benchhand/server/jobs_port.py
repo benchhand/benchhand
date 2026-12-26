@@ -27,7 +27,7 @@ import json
 import logging
 import threading
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -52,8 +52,12 @@ __all__ = ["BUILD_KEY_PREFIX", "BUILD_TOOL", "ChainBuilds", "ServerRuntime", "Se
 log = logging.getLogger("benchhand.server")
 
 BUILD_TOOL = "model.build"
-BUILD_KEY_PREFIX = "open-build:"
-"""The idempotency key of the build Open starts of a version is this prefix and the version's name."""
+BUILD_KEY_PREFIX = "open-attach:"
+"""The idempotency key of the build Open starts of a version is this prefix and the commit the version's tag names:
+a fixed length, so every valid version name fits the key's bound, and a tag moved to another commit starts a new
+build rather than replay the old commit's (PR #1381 delta review, P2). Before M4.3 the key was
+``open-build:<version>``, and a build under it succeeded with no attach; a key of its own keeps an open from
+replaying such a job, so a version still queued is built and attached (design-v8.7 §5 Attach)."""
 CLOSE_WAIT_S = 30.0
 
 
@@ -179,15 +183,15 @@ class ChainBuilds:
     chain: Chain | None = None
     roots_of: Callable[[Path], tuple[Path, ...]] | None = None
 
-    def dispatch(self, context: CallContext, root: Path, versions: Sequence[str]) -> None:
+    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> None:
         chain, roots_of = self.chain, self.roots_of
         if chain is None or roots_of is None:
             return
         provider_roots = roots_of(root)
-        for version in versions:
+        for version, commit in versions.items():
             arguments: dict[str, Any] = {
                 "version": version,
-                "idempotency_key": f"{BUILD_KEY_PREFIX}{version}",
+                "idempotency_key": f"{BUILD_KEY_PREFIX}{commit}",
             }
             call = replace(
                 context, call_id=uuid.uuid4().hex, project_root=root, provider_roots=provider_roots

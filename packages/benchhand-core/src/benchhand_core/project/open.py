@@ -88,7 +88,7 @@ import contextlib
 import os
 import tomllib
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +207,8 @@ class Opened:
     settings_write: SettingsWrite | None = None
     """The write of ``benchhand.toml`` this open made, for ``initialised`` or ``created_repo``; None when it wrote
     none."""
+    queued_commits: Mapping[str, str] = field(default_factory=dict)
+    """The commit the tag of each version of ``queued`` names, by the version's name."""
 
 
 @dataclass(frozen=True)
@@ -866,7 +868,8 @@ def _open_locked(
         created_repo=opening.created_repo,
         initialised=project_id != examined.project_id,
         findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edit_findings),
-        queued=queued,
+        queued=tuple(queued),
+        queued_commits=queued,
         settings_write=settings_write,
     )
 
