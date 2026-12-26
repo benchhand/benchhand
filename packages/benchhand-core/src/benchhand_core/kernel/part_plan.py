@@ -8,6 +8,8 @@ bhn-ni4ib.1).
 :func:`part_stages` reads the job's staged source, never the working tree, and gives each part that has a
 ``model``, made, bought or existing, since the scene places them all, its ``KernelPartRequest``, grouped by the
 kernel that builds it: the part's ``kernel``, else ``benchhand.toml``'s ``[build] kernel``, else build123d (FR-010).
+A part imported as STEP is asked the same way, its STEP file as its model with ``modelFormat`` ``step``, so its
+kernel reads, writes back and measures it (design-v8.7 §2; bead bhn-jathi).
 Each request carries:
 
 - **the parameters, exactly** (TOML is authoritative): each ``[parameters]`` value as the file holds it, a long
@@ -75,6 +77,7 @@ __all__ = [
     "INPUT_UNBOUND",
     "KERNEL_UNKNOWN",
     "SOURCES_TOO_LARGE",
+    "STEP_FORMAT",
     "PartStages",
     "PlanRecord",
     "StagedFile",
@@ -90,6 +93,8 @@ FONT_CONFLICT = "build.font_conflict"
 PATH_REFUSED = "build.path_refused"
 REQUEST_INVALID = "build.request_invalid"
 SOURCES_TOO_LARGE = "build.sources_too_large"
+STEP_FORMAT = "step"
+"""The request's ``modelFormat`` of a part imported as STEP, whose ``model`` is its STEP file."""
 PARTS_DIR = "parts"
 LIB = "lib/"
 """The project's shared model helpers, which every part's model may read."""
@@ -264,7 +269,9 @@ def _ask(
     sources: _Sources,
 ) -> _Asked | list[Finding] | None:
     """The request of part ``pn`` from its ``loaded`` part.toml, with its ``sources``, the findings that refuse it, or
-    None for a part with no model, such as one imported as STEP."""
+    None for a part with neither a model nor a STEP file. A part imported as STEP is sent its STEP file as its
+    model, with ``modelFormat`` ``step``, so its kernel reads, writes back and measures it as a built part (design-v8.7
+    §2; bead bhn-jathi)."""
     source, pn, loaded = part_of
     if loaded.model is None or loaded.document is None:
         return [
@@ -273,10 +280,11 @@ def _ask(
             if each.severity == Severity.error
         ]
     part = loaded.model
-    if part.model is None:
+    geometry = part.model or part.step
+    if geometry is None:
         return None
     kernel = _kernel(pn, part.kernel or default)
-    model = _model_path(source, pn, part.model)
+    model = _model_path(source, pn, geometry)
     bound = _bound(pn, part, inputs)
     listed = sources.of(pn)
     problems = [each for each in (kernel, model, *bound.values(), listed) if isinstance(each, Finding)]
@@ -291,6 +299,7 @@ def _ask(
     value = {
         "pn": pn,
         "model": str(model),
+        **({"modelFormat": STEP_FORMAT} if part.model is None else {}),
         "kernel": kernel.value,
         "outputs": _outputs(_out_folder(out, kernel), pn, part.manufacture),
         "expectedSolids": EXPECTED_SOLIDS,

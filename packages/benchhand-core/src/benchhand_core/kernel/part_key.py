@@ -272,17 +272,19 @@ def typed(value: Any) -> Any:
 
 
 def _unselected(source: Path, request: KernelPartRequest, part: PartFile) -> ModelUnselected | None:
-    """None when the model ``part`` selects, resolved in the part's staged folder as the build's plan resolves it,
-    is the file ``request`` sends to the kernel: the key names that model, by the same ``part`` it keys."""
+    """None when the model ``part`` selects, or its STEP file for a part imported as STEP, resolved in the part's
+    staged folder as the build's plan resolves it, is the file ``request`` sends to the kernel: the key names that
+    file, by the same ``part`` it keys."""
     sent = Path(request.model)
-    if part.model is not None:
+    selected = part.model or part.step
+    if selected is not None:
         try:
             folder = (source / PARTS_DIR / request.pn).resolve()
-            if (folder / part.model).resolve() == sent:
+            if (folder / selected).resolve() == sent:
                 return None
         except OSError:  # a staged folder that can't be resolved selects nothing the key can name
             pass
-    return ModelUnselected(request.pn, part.model, sent.name)
+    return ModelUnselected(request.pn, selected, sent.name)
 
 
 def _present(name: str, value: object) -> dict[str, object]:

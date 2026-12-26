@@ -252,8 +252,15 @@
           "$ref": "#/$defs/provider.protocol.KernelLabel"
         },
         "model": {
-          "description": "The part's model.py",
+          "description": "The part's model.py, or the STEP file of an imported part when `modelFormat` is `step`",
           "$ref": "#/$defs/provider.protocol.KernelAbsPath"
+        },
+        "modelFormat": {
+          "description": "What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. Omitted, `script` (protocol 2.23.0)",
+          "enum": [
+            "script",
+            "step"
+          ]
         },
         "modelFrame": {
           "description": "From the part record's model_frame",

@@ -48,6 +48,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.23.0",
+      note: """
+        `provider/protocol.schema.json` 2.23.0 gives `KernelPartRequest` the optional `modelFormat` (bead `bhn-jathi`): `script`, a `model.py` whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes as AP242 under the request's product name, reads back, measures and depicts as it does a built one. An imported part runs no hook: a `manufacture` fails it with `kernel.manufacture_refused`, and its features document holds no feature. The core sends `step` for a part whose `part.toml` names a `step`, its file among the request's `sources`, so the provider reads only the saved version's bytes.
+        Migration note: none: a request that 2.22.0 accepted still validates and means what it did, as an omitted `modelFormat` is `script`, and a provider that predates `modelFormat` refuses a request that carries it, as the model is closed.
+        """,
+    },
+    #{
       version: "2.22.0",
       note: """
         `provider/protocol.schema.json` 2.22.0 gives `KernelPartRequest` the optional `sources` (bead `bhn-zr467`): a `KernelPartSources` with the job's staged source folder `root` and each file below the part's folder but its `part.toml` and each below `lib/`, the model among them, by its `KernelSourcePath` below `root`, with the sha256 the saved version lists, 1 to 10,000 files. The provider reads each once, checks its sha256, writes a verified copy below the part's scratch folder and loads the model from that copy, so neither the model nor what it reads beside it is ever other bytes than the saved version's, whether or not the part can be cached. A file that is missing or isn't its sha256, or a model that isn't among the files, fails the part with `kernel.source_changed`. The core sends `sources` for every part a build asks. Omitted, the model is loaded from its path, as before.
@@ -272,7 +279,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.22.0")
+@extension("x-version", "2.23.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

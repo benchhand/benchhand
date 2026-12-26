@@ -111,6 +111,7 @@ def _request(
         "pn": part.pn,
         "name": part.name or part.pn,
         "model": part.model,
+        "model_format": part.model_format.value if part.model_format is not None else "script",
         "kernel": kernel.name.value,
         "kernel_version": kernel.version,
         "step": part.outputs.step,

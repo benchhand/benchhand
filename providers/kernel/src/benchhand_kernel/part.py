@@ -34,6 +34,10 @@ runs inside a worker, in the part's scratch folder, and for one request:
    record holds nothing that changes from run to run, so the same inputs give the same bytes whatever the worker
    count.
 
+An imported part, whose ``model_format`` is ``step`` (design-v8.7 §2), takes step 2's shape from its STEP file,
+the verified copy of its sources, and runs no hook: steps 3 and 6 are the same, step 4 refuses a ``manufacture``
+(``kernel.manufacture_refused``) and step 5 writes no feature (bead bhn-jathi).
+
 It returns a JSON value, ``{"ok", "record" or "error", "warnings", "logs"}``. A failure is a value, not an exception,
 so the pool's own error, which names the innermost frame of any file, stays for a worker's own faults: the error
 here carries the model file, relative to the project root, and the innermost line in that file. A failed part leaves
@@ -71,6 +75,8 @@ CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
 MAX_WARNINGS = 64
 MAX_TEXT = 4000
+STEP_FORMAT = "step"
+"""The request's ``model_format`` of an imported part, whose ``model`` is its STEP file."""
 
 
 def _relative(model: Path, project_root: str) -> str:
@@ -229,6 +235,18 @@ def _parameters(request: dict[str, Any], font: str | None) -> model.Parameters:
     return model.Parameters(values)
 
 
+def _imported(request: dict[str, Any], path: Path, wanted: bool) -> tuple[Any, None, dict[str, Any] | None]:
+    """The shape of an imported part, the one top-level shape of its STEP file at ``path``, its verified copy when
+    the request names its sources (design-v8.7 §2). It runs no hook, so it has no manufactured state, which a
+    ``manufacture`` asks for in vain (``kernel.manufacture_refused``), and no feature."""
+    if request.get("manufacture") is not None:
+        raise manufacture.ManufactureRefused(
+            f"{request['pn']} is imported as STEP, which has no build_manufacture hook for its manufactured state"
+        )
+    _name, shape = step.read_shape(path)
+    return shape, None, {} if wanted else None
+
+
 def _shapes(
     request: dict[str, Any], path: Path, adapter: Any, params: model.Parameters, font: str | None
 ) -> tuple[Any, Any, dict[str, Any] | None]:
@@ -239,6 +257,10 @@ def _shapes(
     and never to a value of ``params`` (``benchhand_kernel.fonts.bound``). ``path`` is the model file to load, the
     verified copy ``benchhand_kernel.sources`` wrote when the request names its sources."""
     wanted = request.get("features") is not None
+    if request.get("model_format") == STEP_FORMAT:
+        found = _imported(request, path, wanted)
+        params.check()
+        return found
     with fonts.bound(adapter, font):
         module = model.load_model(path)
         declared = request.get("manufacture")
@@ -280,7 +302,8 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
     refused = request.get("font_refused")
     inputs.refuse_folded_aliases(_aliases(request), request["pn"])
     model_path = sources.staged_model(request, Path.cwd())  # read once and checked before any model code runs
-    fonts.refuse_without_font_path(model_path, request.get("font") is not None or refused is not None)
+    if request.get("model_format") != STEP_FORMAT:
+        fonts.refuse_without_font_path(model_path, request.get("font") is not None or refused is not None)
     adapter = adapters.adapter_for(request["kernel"])  # imports the kernel, which may change OCCT's printers
     quiet.install()
     try:

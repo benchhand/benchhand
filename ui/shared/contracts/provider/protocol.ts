@@ -930,6 +930,10 @@ export interface KernelPartRequest {
    */
   model: string;
   /**
+   * What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. Omitted, `script` (protocol 2.23.0)
+   */
+  modelFormat?: "script" | "step";
+  /**
    * From the part record's model_frame
    */
   modelFrame?: "assembly_zero" | "part_local";
