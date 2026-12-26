@@ -158,6 +158,11 @@ SWEEP = [
     # `mcp` given nothing serves stdin until it ends, so the sweep gives it only arguments that stop it first.
     (["mcp"], ["--no-such-option"], USAGE, "No such option"),
     (["mcp"], ["\x00"], USAGE, "unexpected extra argument"),
+    # `serve` on a project serves until Ctrl-C, so the sweep gives it only arguments that stop it first.
+    (["serve"], ["--no-such-option"], USAGE, "No such option"),
+    (["serve"], ["--port", "0"], USAGE, "Invalid value"),
+    # The working directory holds no benchhand.toml, so `serve` has no project.
+    (["serve"], [], REFUSED, "error cli.project_required"),
     (["install"], [], USAGE, "Missing option"),
     (["install"], ["--harness", "no-such-host"], USAGE, "Invalid value"),
     # Claude Code with no option registers the working directory, which design/ alone marks: no benchhand.toml.

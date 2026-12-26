@@ -33,6 +33,7 @@ from benchhand_core.kernel.built_version import built_reader
 from benchhand_core.kernel.link import KernelReply
 from benchhand_core.kernel.process_stage import Processes
 from benchhand_core.kernel.tools import export_body, inspect_body
+from benchhand_core.kernel.version_reads import report_reads
 from benchhand_core.middleware import CallContext, CallState, Envelope, ServerSession, Surface
 from benchhand_core.middleware.build import RunInputs
 from benchhand_core.process.fdm.plugin import FdmPlugin
@@ -41,7 +42,6 @@ from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.tools import model_build, wiring
-from benchhand_core.tools.version_reads import report_reads
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 from project.save_support import World, saved, world
 from wait_support import poll

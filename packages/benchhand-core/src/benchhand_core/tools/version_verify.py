@@ -32,6 +32,7 @@ from benchhand_contracts.models.version.verify_schema import (
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.envelope.order import order_findings
 from benchhand_core.flow.findings import NO_PROJECT
+from benchhand_core.kernel.version_reads import report_reads, storage_choice
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
@@ -39,7 +40,6 @@ from benchhand_core.record.finding import error
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.verify import BYTES_ABSENT
 from benchhand_core.storage.version_verify import BundleVerification, latest_label, verify_version_bundles
-from benchhand_core.tools.version_reads import report_reads, storage_choice
 
 __all__ = ["TOOL", "version_verify_body"]
 

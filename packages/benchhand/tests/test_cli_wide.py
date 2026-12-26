@@ -27,8 +27,7 @@ row fails its cases, and names the command.
   variable of its own (FR-061): a variable such as ``BENCHHAND_MAX_ARGUMENTS_BYTES`` leaves the effective value of a
   limit and of the provider selection as it was.
 
-Not covered yet, each by the commands FR-001 lists but the app doesn't mount: ``serve``, ``policy get`` and
-``policy set``. ``provider trust`` is removed (ADR-0026, cut 6.2)."""
+Not covered yet, each by the commands FR-001 lists but the app doesn't mount: ``policy get`` and ``policy set``. ``provider trust`` is removed (ADR-0026, cut 6.2)."""
 
 from __future__ import annotations
 
@@ -79,6 +78,7 @@ from benchhand_core.freecad import host as freecad_host
 from benchhand_core.freecad import versions as freecad_versions
 from benchhand_core.middleware import Chain
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.preview import host as preview_host
 from benchhand_core.project.open import Opened, open_project
 from pydantic import BaseModel
 from repo_support import CHECKOUT
@@ -178,6 +178,8 @@ class Row(NamedTuple):
     """Whether ``setup`` runs a source with one step that writes nothing."""
     stdin: bool = False
     """Whether the command serves a client that sends nothing."""
+    interrupted: bool = False
+    """Whether the command serves until Ctrl-C, which the run gives it as soon as it serves."""
 
 
 RECORD = "project/design/*"
@@ -206,6 +208,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     # #1183: `doctor` binds a v8 project, so its provider checks run there and its audit entry goes to the project.
     ("doctor",): (Row(tool="env.doctor", code=1, audit="project"),),
     ("mcp",): (Row(audit=None, stdin=True),),
+    # FR-003: `serve` binds 127.0.0.1, prints its URL and serves until Ctrl-C; it chains no call and writes nothing.
+    ("serve",): (Row(audit=None, interrupted=True),),
     # FR-003: `install` merges the `benchhand` server into the host's own file and, for Claude Code, writes the
     # bootstrap skill beside it (FR-030), and writes nothing else. Claude Code
     # with no option registers the working directory's project (its `.mcp.json`), which binds the project, so its
@@ -464,6 +468,18 @@ def served_empty(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def interrupted_at_once(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``serve`` gets Ctrl-C as soon as it serves: its bound server's loop raises ``KeyboardInterrupt`` at once. It
+    binds a loopback socket, so the run allows sockets."""
+    request.getfixturevalue("socket_enabled")
+
+    def interrupt(*_args: Any, **_kwargs: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(preview_host.HTTPServer, "serve_forever", interrupt)
+
+
+@pytest.fixture
 def selected_celcheck(celcheck: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The compile tool built from ``tools/celcheck/``, selected as spec 002's lookup allows, with no installed wheel."""
     monkeypatch.setattr(celcompile, "_installed", lambda: None)
@@ -662,7 +678,11 @@ class TestWriteAllowlist:
             _rows(path)
             return
         _controlled_path(tmp_path, monkeypatch)
-        for needed, fixture in ((row.one_step, "one_step_setup"), (row.stdin, "served_empty")):
+        for needed, fixture in (
+            (row.one_step, "one_step_setup"),
+            (row.stdin, "served_empty"),
+            (row.interrupted, "interrupted_at_once"),
+        ):
             if needed:
                 request.getfixturevalue(fixture)
         world = make_world(row.layout)
@@ -718,6 +738,7 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("version",): None,  # prints the version alone: it takes no --json
     ("doctor",): DOCTOR,
     ("mcp",): None,  # serves stdio: it takes no --json
+    ("serve",): None,  # prints its URL and serves HTTP: it takes no --json
     ("install",): INSTALLED,
     ("replay",): JsonResult("error", ("write.not_interrupted",), ()),
     ("config", "list"): CONFIG_LIMITS,
@@ -777,7 +798,11 @@ class TestEachCommandResult:
     ) -> None:
         row = _rows(path)[0]
         _controlled_path(tmp_path, monkeypatch)
-        for needed, fixture in ((row.one_step, "one_step_setup"), (row.stdin, "served_empty")):
+        for needed, fixture in (
+            (row.one_step, "one_step_setup"),
+            (row.stdin, "served_empty"),
+            (row.interrupted, "interrupted_at_once"),
+        ):
             if needed:
                 request.getfixturevalue(fixture)
         world = make_world(row.layout)

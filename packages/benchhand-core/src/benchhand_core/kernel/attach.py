@@ -58,7 +58,10 @@ found only outputs the receipt lists, and found ``env/lock.txt``, which every bu
 role of the plan the caller gives. Its tree holds exactly the receipt, the checks and each output the
 receipt lists at its role: a blob with its sha256 and size, or a pointer of at most a fixed size, read strictly
 against its schema, whose ``<C>/large/`` file has them. A ``<C>/large/`` file that is missing is reported, never a
-reason to delete anything."""
+reason to delete anything.
+
+:func:`attached_output` reads one output of such a build back, its blob or its ``<C>/large/`` file, held to its
+receipt row again, for ``benchhand serve`` (spec 009, FR-003; bead bhn-dvcjf.10)."""
 
 from __future__ import annotations
 
@@ -78,9 +81,9 @@ from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from benchhand_contracts.models.store.large_pointer_schema import LargePointer
 from pydantic import ValidationError
 
-from benchhand_core.checks.outputs import ENV_LOCK_ROLE
+from benchhand_core.checks.outputs import OUTPUT_MAX_BYTES
 from benchhand_core.jobs.paths import RECEIPT_FILE, RECEIPT_MAX_BYTES
-from benchhand_core.kernel.build_evidence import credited_receipt
+from benchhand_core.kernel.build_evidence import credited_receipt, outputs_present_refusal
 from benchhand_core.kernel.build_job import BUILD_CANCELLED, CHECKS_FILE, BuildDone
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.build_queue import BUILD_FAILED, BUILDS
@@ -90,6 +93,7 @@ from benchhand_core.project.pause import pause
 from benchhand_core.project.refs import REF_ROOT, RefSyncError, create_ref, sync_objects, sync_ref
 from benchhand_core.project.store import Store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.project.versions import object_header
 from benchhand_core.record.finding import error, info
 from benchhand_core.storage.atomic import sync_fd
 from benchhand_core.storage.inside import open_folder_below
@@ -113,6 +117,7 @@ __all__ = [
     "Attached",
     "attach",
     "attached_build",
+    "attached_output",
     "build_ref",
     "failed_refs",
 ]
@@ -138,6 +143,7 @@ _RECEIPT_SCHEMA: Final = "https://benchhand.dev/contracts/store/receipt.schema.j
 _CHECKS_SCHEMA: Final = "https://benchhand.dev/contracts/store/checks.schema.json"
 _LOG_FINDINGS: Final = 1000
 _POINTER_CAP: Final = 4096
+_MESSAGE_MAX: Final = 4000
 _SIGNATURE: Final = ("benchhand", "benchhand@localhost")
 _CHUNK: Final = 1 << 20
 _FOLDER: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -608,11 +614,16 @@ def _attached(
     if commit.parent_ids != [version_commit]:
         raise _Invalid("its parent isn't the version commit")
     receipt = _committed_receipt(repo, commit.tree, (project_id, version_commit), planned)
+    _check_sizes(receipt["outputs"])
     _check_inventory(repo, commit.tree, receipt["outputs"])
-    with _large_folder(store, project_id, create=False) as large:
+    large = _open_large(store, project_id)
+    try:
         outputs = {
             row["role"]: _committed_output(repo, commit.tree, large, row) for row in receipt["outputs"]
         }
+    finally:
+        if large is not None:
+            os.close(large)
     return AttachedBuild(target, receipt, outputs)
 
 
@@ -650,22 +661,22 @@ def _checks_of(data: bytes, version_commit: pygit2.Oid) -> Mapping[str, Any]:
 def _check_present(
     checks: Mapping[str, Any], rows: Sequence[Mapping[str, Any]], planned: Collection[str]
 ) -> None:
-    """The build's one ``outputs_present`` must pass, each output it found must be the receipt's row, and it must
-    find ``env/lock.txt`` and each role of ``planned``: a pass that finds fewer outputs than the plan holds is no
-    evidence of a whole build (PR #1381 delta review, P0)."""
-    present = [each for each in checks["checks"] if each["check"] == "outputs_present"]
-    if len(present) != 1 or present[0]["status"] != CheckResultStatus.pass_.value:
-        raise _Invalid("its outputs_present isn't pass")
-    listed = {(row["role"], row["sha256"], row["size"]) for row in rows}
-    found = present[0].get("report", {}).get("outputs")
-    if not isinstance(found, list) or not all(
-        isinstance(each, dict) and (each.get("role"), each.get("sha256"), each.get("size")) in listed
-        for each in found
-    ):
-        raise _Invalid("its outputs_present found outputs its receipt doesn't list")
-    missing = sorted({ENV_LOCK_ROLE, *planned} - {each["role"] for each in found})
-    if missing:
-        raise _Invalid(f"its outputs_present doesn't find the planned output {missing[0]}")
+    """The build's one ``outputs_present`` must be evidence of the whole build, by the rule a job directory's build
+    is held to too (:func:`~benchhand_core.kernel.build_evidence.outputs_present_refusal`)."""
+    why = outputs_present_refusal(checks, rows, planned)
+    if why is not None:
+        raise _Invalid(why)
+
+
+def _check_sizes(rows: Sequence[Mapping[str, Any]]) -> None:
+    """No row may be over :data:`~benchhand_core.checks.outputs.OUTPUT_MAX_BYTES`, the most a build measures of an
+    output, which the receipt's schema doesn't bound: such a row is refused before any blob or large file is read
+    (PR #1407 review r1, P1)."""
+    over = next((row for row in rows if row["size"] > OUTPUT_MAX_BYTES), None)
+    if over is not None:
+        raise _Invalid(
+            f"its receipt lists {over['role']} at {over['size']} bytes, over the {OUTPUT_MAX_BYTES} a build measures"
+        )
 
 
 def _check_inventory(repo: pygit2.Repository, tree: pygit2.Tree, rows: Sequence[Mapping[str, Any]]) -> None:
@@ -676,19 +687,30 @@ def _check_inventory(repo: pygit2.Repository, tree: pygit2.Tree, rows: Sequence[
 
 
 def _tree_paths(repo: pygit2.Repository, tree: pygit2.Tree, most: int) -> set[str]:
-    """The path of each file of ``tree``, and once there are over ``most``, no more are read."""
+    """The path of each file of ``tree``, and once there are over ``most``, no more are read. Each entry is told by
+    its mode, so no file's bytes are loaded: a folder is read as a tree, a file must be a regular blob, as attach
+    writes them, and a link, an executable or a submodule is :class:`_Invalid`."""
     found: set[str] = set()
     pending: list[tuple[str, pygit2.Tree]] = [("", tree)]
     while pending and len(found) <= most:
         prefix, each = pending.pop()
         for entry in each:
             path = f"{prefix}{entry.name}"
-            child = repo.get(entry.id)
-            if isinstance(child, pygit2.Tree):
-                pending.append((f"{path}/", child))
-            else:
+            if entry.filemode == pygit2.enums.FileMode.TREE:
+                pending.append((f"{path}/", _subtree(repo, entry, path)))
+            elif entry.filemode == pygit2.enums.FileMode.BLOB:
                 found.add(path)
+            else:
+                raise _Invalid(f"its {path} isn't a regular file")
     return found
+
+
+def _subtree(repo: pygit2.Repository, entry: pygit2.Object, path: str) -> pygit2.Tree:
+    kind, _size = object_header(repo, entry.id)
+    child = repo.get(entry.id) if kind == pygit2.enums.ObjectType.TREE else None
+    if not isinstance(child, pygit2.Tree):
+        raise _Invalid(f"its {path} isn't a folder")
+    return child
 
 
 def _committed_output(
@@ -718,14 +740,97 @@ def _check_pointer(large: int | None, data: bytes, role: str, expected: tuple[st
 
 
 def _blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, cap: int) -> pygit2.Blob:
+    """The regular blob at ``path`` of ``tree``, its mode and its object header checked, and its size held to
+    ``cap``, before its bytes are loaded."""
     try:
         entry = tree[path]
     except KeyError:
         raise _Invalid(f"it holds no {path}") from None
+    kind, size = object_header(repo, entry.id)
+    if entry.filemode != pygit2.enums.FileMode.BLOB or kind != pygit2.enums.ObjectType.BLOB or size > cap:
+        raise _Invalid(f"its {path} isn't a file within its bound")
     blob = repo.get(entry.id)
     if not isinstance(blob, pygit2.Blob) or blob.size > cap:
         raise _Invalid(f"its {path} isn't a file within its bound")
     return blob
+
+
+def attached_output(
+    store: Store, project_id: str, build: AttachedBuild, role: str, cap: int
+) -> bytes | Finding:
+    """The bytes of the output ``role`` of the whole attached build ``build``, as :func:`attached_build` read it:
+    the blob at that role in its commit's tree, or the ``<C>/large/`` file its pointer names, opened with no link
+    followed and read within the row's size, each held to the sha256 and size its receipt's row gives. A role the
+    receipt lists no row of, a row of over ``cap`` bytes, and bytes that aren't the row's are
+    ``build.wrong_version``, naming what isn't there. Nothing is written."""
+    rows = [row for row in build.receipt["outputs"] if row["role"] == role]
+    try:
+        if len(rows) != 1:
+            raise _Invalid(f"its receipt lists no output {role}")
+        size, sha256 = rows[0]["size"], rows[0]["sha256"]
+        if size > cap:
+            raise _Invalid(f"its output {role} holds {size} bytes, over the {cap} this reader takes")
+        commit = store.repo.get(build.commit)
+        if not isinstance(commit, pygit2.Commit):
+            raise _Invalid(f"its ref names {build.commit}, no commit")
+        blob = _blob(store.repo, commit.tree, role, max(size, _POINTER_CAP))
+        if blob.size == size and hashlib.sha256(blob.data).hexdigest() == sha256:
+            return blob.data
+        return _large_output(store, project_id, blob, role, (sha256, size))
+    except _Invalid as invalid:
+        message = f"the build of {build.receipt['recipe']['version_commit']} isn't whole: {invalid}"
+        return error(WRONG_VERSION, role, message[:_MESSAGE_MAX], subject=role)
+
+
+def _large_output(
+    store: Store, project_id: str, blob: pygit2.Blob, role: str, expected: tuple[str, int]
+) -> bytes:
+    """The bytes of the ``<C>/large/`` file the pointer ``blob`` at ``role`` names, held to ``expected``."""
+    sha256, size = expected
+    if blob.size > _POINTER_CAP:
+        raise _Invalid(f"its output {role} isn't the bytes its receipt names")
+    try:
+        pointer = LargePointer.model_validate_json(blob.data, strict=True)
+    except ValidationError:
+        raise _Invalid(f"its output {role} isn't the bytes its receipt names") from None
+    if (pointer.sha256, pointer.size) != expected:
+        raise _Invalid(f"its output {role} points to other bytes than its receipt names")
+    large = _open_large(store, project_id)
+    try:
+        data = None if large is None else _large_bytes(large, sha256, size)
+    finally:
+        if large is not None:
+            os.close(large)
+    if data is None or len(data) != size or hashlib.sha256(data).hexdigest() != sha256:
+        raise _Invalid(f"its large output {role} isn't in the project's large files with its bytes")
+    return data
+
+
+def _open_large(store: Store, project_id: str) -> int | None:
+    """A descriptor of ``<C>/large/`` for a reader, which the caller closes, None when it is missing; a folder on the
+    way that is a link or can't be opened is :class:`_Invalid`, so a reader answers with a finding (PR #1407
+    review r1, P2)."""
+    relative = project_store_dir(store, project_id).relative_to(store.common_dir)
+    try:
+        return open_folder_below(store.common_dir, [*relative.parts, LARGE_DIR])
+    except OSError as failure:
+        raise _Invalid(
+            f"its large files' folder is a link or can't be opened ({failure.strerror or failure})"
+        ) from None
+
+
+def _large_bytes(large: int, sha256: str, size: int) -> bytes | None:
+    """At most ``size`` plus one bytes of the regular file ``<C>/large/<sha256>``, None when it can't be read."""
+    try:
+        fd = os.open(sha256, _FILE, dir_fd=large)
+    except OSError:
+        return None
+    try:
+        return _read_fd(fd, size) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+    except _Changed:
+        return None
+    finally:
+        os.close(fd)
 
 
 # Files of the job directory

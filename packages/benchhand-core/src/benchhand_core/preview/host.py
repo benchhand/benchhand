@@ -1,0 +1,229 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The preview host of ``benchhand serve`` (spec 009, FR-003; bead bhn-dvcjf.10).
+
+:func:`start` inspects the project folder as an earlier open recorded it, with nothing written
+(:func:`~benchhand_core.project.open.inspect_project`): a folder that doesn't open is refused with the open's refusal.
+Then it binds the standard library's HTTP server to ``127.0.0.1`` only, on the port given, or on a free one the
+system picks; a port it can't bind is ``cli.port_unavailable``. :meth:`PreviewHost.serve` answers one request at a
+time until a ``KeyboardInterrupt``, Ctrl-C, then closes the socket and returns. Each read of a connection waits at
+most :data:`REQUEST_TIMEOUT_S`, so a client that stops sending can't hold the host; it is a timeout on each read,
+not on the whole request.
+
+- ``GET /`` (or ``/index.html``) is the index: each saved version, newest first, with its kept build, attached or a
+  job directory, and a link to that build's ``viewer/index.html`` and ``report/index.html`` when its receipt lists
+  them; a version with none says why (:mod:`~benchhand_core.preview.kept`).
+- ``GET /v/<version>/<role>`` is the output ``role`` of that version's kept build, its exact bytes, once read again
+  and held to its receipt row. The role must be one its receipt lists, exactly, after percent-decoding, so a path
+  with ``..``, an absolute path or a link names nothing that is served.
+- Everything else, and a file that doesn't hold or can't be read, is 404 with a line of text that says why. A
+  request target that isn't a path, one that doesn't start with ``/`` or that can't be split, is 400. ``HEAD``
+  answers as ``GET`` with no body; any other method is the server's 501.
+
+Each answer carries ``Cache-Control: no-store``, so a browser shows the build as it is now, and
+``X-Content-Type-Options: nosniff``. A file's type is guessed from its name, but a ``.glb`` is always
+``model/gltf-binary``, whatever the system's types say. The host writes nothing and takes no lock."""
+
+from __future__ import annotations
+
+import html
+import mimetypes
+from collections.abc import Sequence
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Final
+from urllib.parse import quote, unquote, urlsplit
+
+from benchhand_contracts import Finding
+
+from benchhand_core.preview.kept import ATTACHED, KeptBuild, KeptBuilds, SavedVersion
+from benchhand_core.project.open import Opened, Refused, inspect_project
+from benchhand_core.record.finding import error
+
+__all__ = [
+    "LOOPBACK",
+    "PORT_UNAVAILABLE",
+    "REPORT_PAGE",
+    "VIEWER_PAGE",
+    "PreviewHost",
+    "start",
+    "version_url",
+]
+
+LOOPBACK: Final = "127.0.0.1"
+PORT_UNAVAILABLE: Final = "cli.port_unavailable"
+REQUEST_TIMEOUT_S: Final = 10
+"""The most seconds each read of a connection waits, so one stalled client can't hold the host: a timeout on each
+read of the socket, not a deadline on the whole request."""
+VIEWER_PAGE: Final = "viewer/index.html"
+REPORT_PAGE: Final = "report/index.html"
+_VERSIONS: Final = "/v/"
+_INDEX_PATHS: Final = frozenset({"/", "/index.html"})
+_HTML: Final = "text/html; charset=utf-8"
+_TEXT: Final = "text/plain; charset=utf-8"
+_OCTETS: Final = "application/octet-stream"
+_PINNED_TYPES: Final = {".glb": "model/gltf-binary"}
+"""The types the host gives by a file's suffix, before the system's guess: a viewer's GLB loads as glTF everywhere."""
+
+
+class PreviewHost:
+    """The HTTP server on ``127.0.0.1``, bound at construction (an ``OSError`` when the port can't be bound)."""
+
+    def __init__(self, kept: KeptBuilds, port: int) -> None:
+        self.kept = kept
+        handler = type("_BoundHandler", (_Handler,), {"kept": kept})
+        self._server = HTTPServer((LOOPBACK, port), handler)
+
+    @property
+    def url(self) -> str:
+        """The index's URL, with the port bound."""
+        return f"http://{LOOPBACK}:{self._server.server_address[1]}/"
+
+    def serve(self) -> None:
+        """Answer requests until Ctrl-C, a ``KeyboardInterrupt``, then close the socket."""
+        try:
+            self._server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self._server.server_close()
+
+    def stop(self) -> None:
+        """Stop :meth:`serve` from another thread; it returns once the request it answers ends."""
+        self._server.shutdown()
+
+
+def start(folder: Path, port: int = 0) -> PreviewHost | Refused | Finding:
+    """The host of the project at ``folder``, bound to ``port`` on ``127.0.0.1``, a free port for 0; else the open's
+    refusal, or ``cli.port_unavailable``. Nothing is written."""
+    opened = inspect_project(folder)
+    if not isinstance(opened, Opened):
+        return opened
+    try:
+        return PreviewHost(KeptBuilds(opened), port)
+    except OSError as failure:
+        message = f"the preview host can't listen on {LOOPBACK} port {port}: {failure.strerror or failure}"
+        action = "give another port with --port N, or leave --port out for a free one"
+        return error(PORT_UNAVAILABLE, "--port", message, subject="--port", action=action)
+
+
+def version_url(version: str, role: str) -> str:
+    """The path the host serves the output ``role`` of ``version``'s kept build at."""
+    return f"{_VERSIONS}{quote(version, safe='')}/{quote(role)}"
+
+
+class _Handler(BaseHTTPRequestHandler):
+    kept: KeptBuilds
+    timeout = REQUEST_TIMEOUT_S
+    server_version = "benchhand-serve"
+
+    def do_GET(self) -> None:  # noqa: N802  (http.server's name)
+        self._respond(head=False)
+
+    def do_HEAD(self) -> None:  # noqa: N802  (http.server's name)
+        self._respond(head=True)
+
+    def _respond(self, *, head: bool) -> None:
+        status, body, kind = _answered(self.kept, self.path)
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if not head:
+            self.wfile.write(body)
+
+
+def _answered(kept: KeptBuilds, target: str) -> tuple[int, bytes, str]:
+    """The answer to the request target ``target``: 400 for one that isn't a path, and 404 for a file that can't be
+    read, so a request never closes the connection with no answer (PR #1407 review r1, P2)."""
+    try:
+        path = urlsplit(target).path if target.startswith("/") else None
+    except ValueError:
+        path = None
+    if path is None:
+        return HTTPStatus.BAD_REQUEST, b"the request target isn't a path that starts with /\n", _TEXT
+    try:
+        return _answer(kept, path)
+    except OSError as failure:
+        return _not_found(f"the file can't be read: {failure.strerror or failure}")
+
+
+def _answer(kept: KeptBuilds, path: str) -> tuple[int, bytes, str]:
+    if path in _INDEX_PATHS:
+        versions = kept.versions()
+        if isinstance(versions, Finding):
+            return _not_found(versions.message)
+        return HTTPStatus.OK, render_index(kept.opened, versions).encode(), _HTML
+    if not path.startswith(_VERSIONS):
+        return _not_found("no such page: the index is at /")
+    version, slash, role = path.removeprefix(_VERSIONS).partition("/")
+    try:
+        version, role = unquote(version, errors="strict"), unquote(role, errors="strict")
+    except UnicodeDecodeError:
+        slash = ""
+    saved = kept.version(version) if slash and role else None
+    if saved is None:
+        return _not_found("no such page: name a saved version and a file of its kept build")
+    if saved.build is None:
+        return _not_found(f"{version} has no kept build" + (f": {saved.why.message}" if saved.why else ""))
+    if role not in saved.build.roles:
+        return _not_found(f"{role} isn't a file of the kept build of {version}")
+    data = kept.read(saved.build, role)
+    if isinstance(data, Finding):
+        return _not_found(data.message)
+    return HTTPStatus.OK, data, _kind(role)
+
+
+def _not_found(why: str) -> tuple[int, bytes, str]:
+    return HTTPStatus.NOT_FOUND, f"{why}\n".encode(), _TEXT
+
+
+def _kind(role: str) -> str:
+    pinned = _PINNED_TYPES.get(Path(role).suffix.lower())
+    if pinned is not None:
+        return pinned
+    guessed = mimetypes.guess_type(role, strict=True)[0]
+    if guessed == "text/html":
+        return _HTML
+    return guessed or _OCTETS
+
+
+def render_index(opened: Opened, versions: Sequence[SavedVersion]) -> str:
+    """The index page: one row for each saved version."""
+    title = html.escape(f"benchhand: {opened.folder.name}")
+    rows = "".join(_row(each) for each in versions) or '<tr><td colspan="4">No saved version yet.</td></tr>'
+    return (
+        '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f"<title>{title}</title>\n</head>\n<body>\n<h1>{title}</h1>\n"
+        f"<p>Project {html.escape(opened.project_id)}: its saved versions and their kept builds.</p>\n"
+        "<table>\n<tr><th>Version</th><th>Kept build</th><th>Viewer</th><th>Report</th></tr>\n"
+        f"{rows}</table>\n</body>\n</html>\n"
+    )
+
+
+def _row(saved: SavedVersion) -> str:
+    version = html.escape(saved.version)
+    if saved.build is None:
+        why = "no build with a receipt yet" if saved.why is None else f"none: {saved.why.message}"
+        return f'<tr><td>{version}</td><td colspan="3">{html.escape(why)}</td></tr>\n'
+    links = "".join(
+        f"<td>{_link(saved.version, saved.build, role)}</td>" for role in (VIEWER_PAGE, REPORT_PAGE)
+    )
+    return f"<tr><td>{version}</td><td>{html.escape(_described(saved.build))}</td>{links}</tr>\n"
+
+
+def _described(build: KeptBuild) -> str:
+    if build.kind == ATTACHED:
+        return f"attached, build commit {build.name[:12]}"
+    return f"job directory {build.name}, not attached"
+
+
+def _link(version: str, build: KeptBuild, role: str) -> str:
+    if role not in build.roles:
+        return f"no {html.escape(role)}"
+    return f'<a href="{html.escape(version_url(version, role))}">{html.escape(role)}</a>'

@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""What the ``version.*`` tool bodies share (spec 003, FR-051, FR-052): the storage choice of ``design/product.yaml``,
-read and reported, the report of each project file a storage service read with the sha256 of its bytes, and the
-envelopes of a refusal."""
+"""What the ``version.*`` tool bodies and the kernel's readers share (spec 003, FR-051, FR-052): the storage choice of
+``design/product.yaml``, read and reported, the report of each project file a storage service read with the sha256 of
+its bytes, and the envelopes of a refusal. It sits below ``benchhand_core.tools``, so a reader the command line
+reaches, such as ``benchhand serve``'s, reaches no tool body through it (spec 011, FR-022; bead bhn-dvcjf.10)."""
 
 from __future__ import annotations
 
