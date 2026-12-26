@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/approval.schema.json",
+  "title": "ReleaseApproval",
+  "description": "Provisional: a stored release approval, approval.json (design-v8.7 §5 Release, step 2). view_sha256 binds it to the gate view the user read; payload is that view's; waivers are the person's reasons for each waived (check, subject). The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "version_commit",
+    "build_commit",
+    "view_sha256",
+    "payload",
+    "approval",
+    "waivers",
+    "drift_accepted"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.approval/1"
+    },
+    "version": {
+      "$ref": "manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "version_commit": {
+      "$ref": "manifest.schema.json#/$defs/CommitId"
+    },
+    "build_commit": {
+      "$ref": "manifest.schema.json#/$defs/CommitId"
+    },
+    "view_sha256": {
+      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+    },
+    "payload": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "../release/view.schema.json#/$defs/PayloadEntry"
+      }
+    },
+    "approval": {
+      "$ref": "#/$defs/ReleaseApprovalGiven"
+    },
+    "waivers": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "../release/view.schema.json#/$defs/ReleaseWaiver"
+      }
+    },
+    "drift_accepted": {
+      "$ref": "#/$defs/DriftReading"
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.approval/1",
+      "version": "0.1.0",
+      "version_commit": "1111111111111111111111111111111111111111",
+      "build_commit": "2222222222222222222222222222222222222222",
+      "view_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "payload": [
+        {
+          "path": "env/lock.txt",
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "size": 1024
+        }
+      ],
+      "approval": {
+        "by": "Sjors",
+        "channel": "chat",
+        "quote": "Release 0.1.0 with those waivers",
+        "at": "2026-12-24T10:00:00Z"
+      },
+      "waivers": [
+        {
+          "check": "drift_accepted",
+          "subject": "project",
+          "reason": "First release of this design; no earlier build to drift from"
+        }
+      ],
+      "drift_accepted": "waived"
+    }
+  ],
+  "$defs": {
+    "ReleaseApprovalGiven": {
+      "description": "Who approved the release, where, their words, and when, in UTC to the second",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by",
+        "channel",
+        "quote",
+        "at"
+      ],
+      "properties": {
+        "by": {
+          "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalBy"
+        },
+        "channel": {
+          "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalChannel"
+        },
+        "quote": {
+          "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalQuote"
+        },
+        "at": {
+          "$ref": "result.schema.json#/$defs/ResultTimestamp"
+        }
+      }
+    },
+    "DriftReading": {
+      "description": "How the approved release reads drift_accepted: pass, not_applicable, or waived",
+      "enum": [
+        "pass",
+        "not_applicable",
+        "waived"
+      ]
+    }
+  }
+}

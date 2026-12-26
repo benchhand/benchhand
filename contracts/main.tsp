@@ -59,6 +59,7 @@ import "./project/main.tsp";
 import "./provider/main.tsp";
 import "./recheck/main.tsp";
 import "./record/main.tsp";
+import "./release/main.tsp";
 import "./report/main.tsp";
 import "./rules/main.tsp";
 import "./sdk/main.tsp";

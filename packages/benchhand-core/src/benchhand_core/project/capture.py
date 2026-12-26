@@ -104,6 +104,7 @@ __all__ = [
     "SourceRules",
     "Widened",
     "capture",
+    "glob_matches",
     "project_files",
     "source_rules",
 ]
@@ -776,6 +777,12 @@ def _nested_repository(parent: int, name: str) -> bool:
 def _excluded(path: str) -> bool:
     parts = path.split("/")
     return parts[0] in _NOT_SOURCE or _GIT in parts or is_junk(PurePosixPath(path))
+
+
+def glob_matches(pattern: str, path: str) -> bool:
+    """Whether the project-relative ``path`` matches the glob ``pattern`` of a ``benchhand.toml`` list, such as
+    ``[source] no_redistribute``, as the capture matches its own globs."""
+    return _matches(pattern, path)
 
 
 def _matches(pattern: str, path: str) -> bool:

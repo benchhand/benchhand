@@ -70,6 +70,8 @@ SURFACE_NAMES = [
     "record.validate",
     "record.write_decision",
     "record.write_exploration",
+    "release.approve",
+    "release.prepare",
     "result.retrieve",
     "sdk.describe",
     "selection.assess",

@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/release.approve.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/release/approve.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand release.approve arguments, provisional",
+  "description": "Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused. waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "view_sha256",
+    "by",
+    "channel",
+    "quote"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version, by its name or its tag's",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "view_sha256": {
+      "description": "The digest of the gate view the user approved, as release.prepare returned it",
+      "$ref": "#/$defs/provider.protocol.Sha256"
+    },
+    "by": {
+      "description": "Who approved it, at most 200 characters",
+      "$ref": "#/$defs/project.decision.ProjectApprovalBy"
+    },
+    "channel": {
+      "description": "Where they approved it: chat or app",
+      "$ref": "#/$defs/project.decision.ProjectApprovalChannel"
+    },
+    "quote": {
+      "description": "The user's own words, at most 4000 characters",
+      "$ref": "#/$defs/project.decision.ProjectApprovalQuote"
+    },
+    "waivers": {
+      "description": "A waiver for each waivable (check, subject) of the view, with the person's reason",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/release.view.ReleaseWaiver"
+      },
+      "default": []
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0",
+      "view_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "by": "Sjors",
+      "channel": "chat",
+      "quote": "Release 0.1.0 with those waivers",
+      "waivers": [
+        {
+          "check": "drift_accepted",
+          "subject": "project",
+          "reason": "First release of this design; no earlier build to drift from"
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "project.decision.ProjectApprovalBy": {
+      "description": "Who gave an approval: nonblank text of at most 200 characters",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "project.decision.ProjectApprovalChannel": {
+      "description": "Where the user gave an approval: chat or app; never auto",
+      "enum": [
+        "chat",
+        "app"
+      ]
+    },
+    "project.decision.ProjectApprovalQuote": {
+      "description": "The user's own words of an approval: nonblank text of at most 4000 characters",
+      "type": "string",
+      "maxLength": 4000,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "provider.protocol.Sha256": {
+      "description": "A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "release.view.ReleaseWaiver": {
+      "description": "A waiver: the (check, subject) it names and the person's reason",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "subject",
+        "reason"
+      ],
+      "properties": {
+        "check": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "reason": {
+          "description": "The person's reason, of 1 to 4,000 characters with at least one that isn't white space",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+        }
+      }
+    }
+  }
+}

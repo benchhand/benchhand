@@ -130,6 +130,10 @@ BUILT_SEED_RESULTS = {
     "project.record_profile": ("error", ["profile.answer_missing"] * 9),
     "provider.cli": ("error", ["infra.provider.environment_failed"]),
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
+    # The debug entry opens no project, so the release tools say so before they read anything. Their own cases run on
+    # a v8 project in packages/benchhand-core/tests/release.
+    "release.approve": ("error", ["release.no_project"]),
+    "release.prepare": ("error", ["release.no_project"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.approve_decision": ("error", ["decision.no_project"]),
     # The seeded project is the prototype's layout, which no open records (C-33), so the edit writes nothing. Its own
@@ -354,6 +358,9 @@ def init_project(lane: Lane, scratch_root: Path, copies: ProjectCopies) -> None:
 
 STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     # The copy is opened with ``init`` first (``init_project``), so each tool answers with its own result.
+    # The example names a version the copy never saved, so the gate has nothing to view or approve.
+    "release.approve": ("refused", ["release.version_unknown"]),
+    "release.prepare": ("refused", ["release.version_unknown"]),
     "analysis.topopt": (
         "error",
         ["build.version_unknown"],

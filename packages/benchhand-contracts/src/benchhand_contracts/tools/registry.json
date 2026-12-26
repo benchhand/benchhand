@@ -1340,6 +1340,62 @@
     },
     {
       "descriptor": {
+        "name": "release.approve",
+        "title": "Record the user's approval of a release",
+        "description": "Records the user's approval of a release: who gave it (by), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/release/approve.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/release/approve.schema.json#/$defs/ReleaseApprovePayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "release.approve.input.schema.json",
+      "output_schema": "release.approve.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "release.prepare",
+        "title": "Prepare a release: the gate view",
+        "description": "Reads a saved version and its kept build and returns the release gate view: each release check (save_checks, build_checks, outputs_present, requirements_met per must requirement, drift_accepted and machine_resolved) with the pairs it covers; waivable, each (check, subject) that is warn or unknown and needs a waiver naming it; failed, each pair that fails, which no waiver covers; and the payload, every zip entry but manifest.json with its sha256 and size. Returns view_sha256, the digest release.approve takes. Show the view to the user and ask for their approval and a reason for each waiver. Runs at any flow stage, takes no lock and writes nothing. A version with no kept build gives release.not_built; a zip entry the build planned no role for gives release.unplanned_entry.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/release/prepare.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/release/prepare.schema.json#/$defs/ReleasePreparePayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "release.prepare.input.schema.json",
+      "output_schema": "release.prepare.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "result.retrieve",
         "title": "Fetch the rest of a cut result",
         "description": "Returns the next part of a result that was cut short, in the result's order, for the handle that the result carried. The handle is valid until the server session ends.",

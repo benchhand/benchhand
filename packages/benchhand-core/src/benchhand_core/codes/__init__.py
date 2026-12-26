@@ -82,6 +82,7 @@ from benchhand_core.codes import (
     recheck,
     record,
     record_rules,
+    release,
     rules,
     save_checks,
     sealed_store,
@@ -101,6 +102,7 @@ __all__ = ["CODES", "UNEMITTED", "computed", "emissions", "main", "unregistered"
 
 AREAS: tuple[ModuleType, ...] = (
     checks,
+    release,
     check_registry,
     cli,
     decisions,

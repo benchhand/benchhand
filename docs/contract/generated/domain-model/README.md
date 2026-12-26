@@ -272,6 +272,14 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`record/write-decision`](record/write-decision.md) |
 | [`record/write-exploration`](record/write-exploration.md) |
 
+### `release`
+
+| Contract |
+|---|
+| [`release/approve`](release/approve.md) |
+| [`release/prepare`](release/prepare.md) |
+| [`release/view`](release/view.md) |
+
 ### `report`
 
 | Contract |
@@ -335,6 +343,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 
 | Contract |
 |---|
+| [`store/approval`](store/approval.md) |
 | [`store/build-failed`](store/build-failed.md) |
 | [`store/checks`](store/checks.md) |
 | [`store/entities`](store/entities.md) |
@@ -351,6 +360,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/pending-save`](store/pending-save.md) |
 | [`store/receipt`](store/receipt.md) |
 | [`store/recovered`](store/recovered.md) |
+| [`store/release-manifest`](store/release-manifest.md) |
 | [`store/replay`](store/replay.md) |
 | [`store/result`](store/result.md) |
 | [`store/save-result`](store/save-result.md) |

@@ -172,6 +172,10 @@ def _approve(session: Session, *, sha256: str | None = None) -> dict[str, Any]:
     }
 
 
+def _release(_session: Session, version: str) -> dict[str, Any]:
+    return {"version": version, "view_sha256": "0" * 64, "by": "The owner", "channel": "chat", "quote": "Yes"}
+
+
 def _edit(session: Session, *, start: str | None = None) -> dict[str, Any]:
     read = session.ok("record.read", {"path": PART_FILE})
     return {"path": PART_FILE, "start": start or read["sha256"], "text": read["text"].replace("313", "320")}
@@ -249,6 +253,16 @@ CASES: dict[str, Case] = {
     "record.approve_decision": Case(
         Call(_approve, "ok", payload={"decision": "DR-001", "status": "accepted"}),
         Call(lambda s: _approve(s, sha256="0" * 64), "refused", ("decision.stale",)),
+    ),
+    # No session here builds a version, so a saved version's release is refused as not built: tests/release
+    # (benchhand-core) approves an attached build's release.
+    "release.approve": Case(
+        Call(lambda s: _release(s, s.saved()), "refused", ("release.not_built",), saved=True),
+        _invalid({"version": "0.1.0", "view_sha256": "0" * 64, "by": " ", "channel": "chat", "quote": "Yes"}),
+    ),
+    "release.prepare": Case(
+        Call(lambda s: {"version": s.saved()}, "refused", ("release.not_built",), saved=True),
+        Call(_fixed({"version": "9.9.9"}), "refused", ("release.version_unknown",)),
     ),
     "record.edit": Case(
         Call(_edit, "ok", present=("path",)),

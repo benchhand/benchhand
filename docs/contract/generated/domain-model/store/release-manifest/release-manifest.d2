@@ -1,0 +1,92 @@
+...@../../classes
+direction: right
+
+"aggregate__store_release_manifest": {
+  class: aggregate
+  label: "release-manifest"
+  "store_release_manifest": {
+    class: document
+    label: "release-manifest  «document»"
+    shape: sql_table
+    "format": "const benchhand.release/1" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+    "project_id": "string" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
+    "build_commit": "CommitId" { constraint: "req" }
+    "view_sha256": "Sha256" { constraint: "req" }
+    "manifest": "manifest" { constraint: "req" }
+    "receipt_sha256": "Sha256" { constraint: "req" }
+    "machines": "Sha256 by key" { constraint: "req" }
+    "release_checks": "ApprovedResult[0..100000]" { constraint: "req" }
+    "approval": "ReleaseApprovalGiven" { constraint: "req" }
+    "waivers": "ReleaseWaiver[0..10000]" { constraint: "req" }
+    "mates_with": "MatesWith[0..10000]" { constraint: "req" }
+    "missing": "PayloadPath[0..100000]" { constraint: "req" }
+    "entries": "PayloadEntry[0..100000]" { constraint: "req" }
+  }
+  "store_release_manifest__ApprovedResult": {
+    class: owned
+    label: "ApprovedResult  «type»"
+    shape: sql_table
+    "check": "ReleaseCheckId = save_checks|build_checks|outputs_present|r…" { constraint: "req" }
+    "subject": "string" { constraint: "req" }
+    "status": "CheckResultStatus = pass|fail|warn|unknown|not_applicable" { constraint: "req" }
+    "reason": "FindingCode"
+    "message": "string" { constraint: "req" }
+    "measured": "CheckResultMeasured"
+    "limit": "ProjectRequirementLimit"
+    "credit": "RequirementCredit = measured|asserted|none"
+    "covers": "ReleasePair[0..100000]" { constraint: "req" }
+    "reading": "enum pass|waived" { constraint: "req" }
+  }
+}
+"stub__process_check_result__CheckResultMeasured": {
+  class: stub
+  label: "CheckResultMeasured\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
+}
+"stub__project_requirements__ProjectRequirementLimit": {
+  class: stub
+  label: "ProjectRequirementLimit\n(project/requirements)"
+  link: "../../project/requirements/projectrequirement.svg"
+}
+"stub__release_view__MatesWith": {
+  class: stub
+  label: "MatesWith\n(release/view)"
+  link: "../../release/view/view.svg"
+}
+"stub__release_view__PayloadEntry": {
+  class: stub
+  label: "PayloadEntry\n(release/view)"
+  link: "../../release/view/view.svg"
+}
+"stub__release_view__ReleasePair": {
+  class: stub
+  label: "ReleasePair\n(release/view)"
+  link: "../../release/view/view.svg"
+}
+"stub__release_view__ReleaseWaiver": {
+  class: stub
+  label: "ReleaseWaiver\n(release/view)"
+  link: "../../release/view/releasewaiver.svg"
+}
+"stub__store_approval__ReleaseApprovalGiven": {
+  class: stub
+  label: "ReleaseApprovalGiven\n(store/approval)"
+  link: "../approval/approval.svg"
+}
+"stub__store_manifest": {
+  class: stub
+  label: "manifest\n(store/manifest)"
+  link: "../manifest/manifest.svg"
+}
+
+"aggregate__store_release_manifest"."store_release_manifest"."manifest" -> "stub__store_manifest": "manifest [1]" { class: association }
+"aggregate__store_release_manifest"."store_release_manifest__ApprovedResult"."measured" -> "stub__process_check_result__CheckResultMeasured": "measured [0..1]" { class: association }
+"aggregate__store_release_manifest"."store_release_manifest__ApprovedResult"."limit" -> "stub__project_requirements__ProjectRequirementLimit": "limit [0..1]" { class: association }
+"aggregate__store_release_manifest"."store_release_manifest__ApprovedResult"."covers" -> "stub__release_view__ReleasePair": "covers [0..100000]" { class: association }
+"aggregate__store_release_manifest"."store_release_manifest"."release_checks" -> "aggregate__store_release_manifest"."store_release_manifest__ApprovedResult": "release_checks [0..100000]" { class: composition }
+"aggregate__store_release_manifest"."store_release_manifest"."approval" -> "stub__store_approval__ReleaseApprovalGiven": "approval [1]" { class: association }
+"aggregate__store_release_manifest"."store_release_manifest"."waivers" -> "stub__release_view__ReleaseWaiver": "waivers [0..10000]" { class: association }
+"aggregate__store_release_manifest"."store_release_manifest"."mates_with" -> "stub__release_view__MatesWith": "mates_with [0..10000]" { class: association }
+"aggregate__store_release_manifest"."store_release_manifest"."entries" -> "stub__release_view__PayloadEntry": "entries [0..100000]" { class: association }
