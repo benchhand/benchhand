@@ -7,8 +7,9 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from enum import Enum
-from ..project import part_schema
+from ..project import assembly_schema, part_schema, shared_schema
 from ..process import check_result_schema, fdm_schema
+from ..record import common_schema
 from ..solver import analysis_schema
 
 
@@ -203,6 +204,90 @@ class ReportMount(ContractModel):
     result: check_result_schema.CheckResult
 
 
+class ReportStep(ContractModel):
+    """
+    One assembly operation as the build guide sets it out: the record's fields a reader assembles by, as the assembly states them, and the part occurrences the step puts in place and takes out of the scene
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
+    """
+    kind: assembly_schema.ProjectOperationKind
+    part: (
+        shared_schema.ProjectPartNumber
+        | assembly_schema.ProjectOccurrenceRef
+        | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]
+        | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*@[a-z][a-z0-9_-]*$")]
+    )
+    """
+    The part the step moves or works on, or the sub-build's unit it installs, as the record names it
+    """
+    into: shared_schema.ProjectPartNumber | assembly_schema.ProjectOccurrenceRef | None = None
+    """
+    The part that receives `part`, as the record names it
+    """
+    interface: Annotated[str | None, Field(pattern="^IF-[0-9]{3}$")] = None
+    """
+    The interface the step makes
+    """
+    direction: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    """
+    The direction `part` travels to its installed pose, in the receiving part's model frame
+    """
+    sub_build: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The sub-build unit the step belongs to: the id of the subassembly the unit builds; absent for the main build
+    """
+    instructions: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    min_length=1,
+                    pattern=r"[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]",
+                ),
+            ]
+        ]
+        | None,
+        Field(min_length=1),
+    ] = None
+    """
+    The record's written guidance for the step, in order; absent when it gives none
+    """
+    duration: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    """
+    hold: how long the part stays in its fixture, a time
+    """
+    fixture: Annotated[str | None, Field(min_length=1)] = None
+    """
+    hold or bench: what holds the part
+    """
+    orientation: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    """
+    hold or bench: the part's up direction while it is held, in its own model frame
+    """
+    cure: assembly_schema.ProjectCure | None = None
+    """
+    hold: the cure time and temperature of the adhesive or potting
+    """
+    installs: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$")]]
+    """
+    The instance path of each part occurrence of the scene the step puts in place, as the product GLB names its occurrences: the step's part, or every part of the unit it installs, for a joining, close, place or bench step; empty for any other kind. Sorted, each once
+    """
+    removes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$")]]
+    """
+    The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once
+    """
+
+
 class ReportAnalysisCase(ContractModel):
     """
     One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads "not assessed"
@@ -286,4 +371,8 @@ class BuildReport(ContractModel):
     infill: list[ReportInfill]
     """
     The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one
+    """
+    steps: list[ReportStep]
+    """
+    Each assembly operation in the assembly sequence, each assembly/<sub>.toml in name order and then assembly.toml (design-v8.7 §§2, 10, O13): what the build guide, report/assembly.html, sets out and the viewer steps through. It is empty when the project has no operations
     """

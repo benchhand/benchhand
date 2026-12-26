@@ -208,12 +208,14 @@ QUANTITY_PROPERTIES = {
     "record/selection-assessment.schema.json": 1,
     "project/assembly.schema.json": 9,
     "project/part.schema.json": 1,
+    "report/report.schema.json": 1,
 }
 """The twelve record contracts and the two project contracts that hold a quantity, and how many quantity properties
 each declares, a list of quantities or of loads counted once, on its items. Seven of project/assembly's nine are the
 operation's, as record/assembly's are: a step's engagement, torque and duration, a tool's reach, the edge distance's
 distance, and the cure's time and temperature. The other two are a motion case's duration and a payload's mass.
-project/part's one is the part's declared mass."""
+project/part's one is the part's declared mass. report/report's one is an assembly step's hold duration, quoted from
+the record (M4.10)."""
 
 LOAD = "record/common.schema.json#/$defs/load"
 """record/common's load: several quantities, each declaring its own dimension."""

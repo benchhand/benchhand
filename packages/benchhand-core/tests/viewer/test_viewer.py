@@ -15,11 +15,16 @@ import os
 import shutil
 import struct
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.viewer import INDEX_PATH, ViewerError, render_viewer, write_viewer
+from benchhand_contracts.models.report.report_schema import ReportStep
+from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.checks.instances import Tree
+from benchhand_core.report.steps import report_steps
+from benchhand_core.viewer import INDEX_PATH, ViewerError, render_viewer, viewer_size, write_viewer
 from repo_support import CHECKOUT
 
 REPO = CHECKOUT
@@ -50,27 +55,38 @@ CUBE_TRIANGLES = [
 ]  # fmt: skip
 
 
-def product_glb() -> bytes:
-    """A product GLB as the kernel writes one: a group over two occurrences of a unit cube, no material, one
-    ``POSITION`` attribute, the second cube moved 2 m along x. No normals, as in the kernel's own GLB."""
+def product_glb(leaves: Sequence[tuple[str, str]] | None = None) -> bytes:
+    """A product GLB as the kernel writes one: a group over occurrences of a unit cube, no material, one
+    ``POSITION`` attribute, each cube moved 2 m along x from the one before. No normals, as in the kernel's own GLB.
+    By default two occurrences, of LMP-0001 and LMP-0004; else one per ``(pn, instance path)`` of ``leaves``, each
+    marked with its path as the kernel marks it."""
     positions = b"".join(struct.pack("<3f", *corner) for corner in CUBE_CORNERS)
     indices = b"".join(struct.pack("<H", index) for triangle in CUBE_TRIANGLES for index in triangle)
     blob = positions + indices
     mark = {"kind": "occurrence", "hidden": False}
+    named = [(pn, None) for pn in ("LMP-0001", "LMP-0004")] if leaves is None else list(leaves)
+    nodes: list[dict[str, Any]] = [
+        {
+            "name": "product",
+            "children": list(range(1, len(named) + 1)),
+            "extras": {"benchhand": {"kind": "group", "key": "p"}},
+        }
+    ]
+    for index, (pn, path) in enumerate(named):
+        extras = {**mark, "pn": pn} if path is None else {**mark, "pn": pn, "occurrence": path}
+        node: dict[str, Any] = {
+            "name": pn if path is None else f"{pn}@{path}",
+            "mesh": 0,
+            "extras": {"benchhand": extras},
+        }
+        if index:
+            node["translation"] = [2 * index, 0, 0]
+        nodes.append(node)
     document = {
         "asset": {"version": "2.0"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
-        "nodes": [
-            {"name": "product", "children": [1, 2], "extras": {"benchhand": {"kind": "group", "key": "p"}}},
-            {"name": "LMP-0001", "mesh": 0, "extras": {"benchhand": {**mark, "pn": "LMP-0001"}}},
-            {
-                "name": "LMP-0004",
-                "mesh": 0,
-                "translation": [2, 0, 0],
-                "extras": {"benchhand": {**mark, "pn": "LMP-0004"}},
-            },
-        ],
+        "nodes": nodes,
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
         "accessors": [
             {
@@ -96,9 +112,9 @@ def product_glb() -> bytes:
     return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
 
 
-def probe(page: Path) -> dict[str, Any]:
+def probe(page: Path, *options: str) -> dict[str, Any]:
     result = subprocess.run(
-        ["node", str(PROBE), page.as_uri()],
+        ["node", str(PROBE), page.as_uri(), *options],
         capture_output=True,
         text=True,
         timeout=90,
@@ -151,7 +167,7 @@ def test_write_viewer_puts_the_page_and_the_glb_in_the_build_tree(tmp_path: Path
     assert (tmp_path / "viewer" / "product.glb").read_bytes() == glb
     page = (tmp_path / INDEX_PATH).read_text(encoding="utf-8")
     assert page == render_viewer(glb)
-    assert page.count("<script") == 2
+    assert page.count("<script") == 3  # the GLB, the assembly steps (none here) and the page's script
 
 
 def test_the_written_page_carries_the_full_three_js_licence(tmp_path: Path) -> None:
@@ -210,3 +226,71 @@ def test_a_damaged_glb_leaves_an_existing_viewer_as_it_was(tmp_path: Path, glb: 
         write_viewer(tmp_path, glb)
     assert {path: path.read_bytes() for path in sorted((tmp_path / "viewer").iterdir())} == before
     assert len(before) == 2
+
+
+STEPS_FIXTURE = REPO / "tests" / "fixtures" / "lamp-fdm-steps"
+
+
+def _lamp_steps() -> tuple[list[tuple[str, str]], list[ReportStep]]:
+    """Each part instance of lamp-fdm-steps as ``(pn, instance path)``, and its report's steps."""
+    assembly = load_assembly(STEPS_FIXTURE).model
+    assert assembly is not None
+    leaves = [(leaf.pn, leaf.path) for leaf in Tree.expand(assembly).leaves]
+    return leaves, report_steps(assembly)
+
+
+@pytest.fixture(scope="module")
+def stepped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    """The viewer of a lamp-fdm-steps scene under a path with spaces, stepped from 0 to its last step through its
+    slider.
+
+    PR-justified: it starts Chrome (about 2 s) because M4.10's acceptance, that the viewer at step n shows exactly
+    the parts steps 1 to n installed on top of those with no step, is the page script's behaviour, which only a
+    browser runs."""
+    leaves, steps = _lamp_steps()
+    root = tmp_path_factory.mktemp("a stepped build") / "lamp with steps v1"
+    write_viewer(root, product_glb(leaves), steps)
+    return probe(root / INDEX_PATH), leaves
+
+
+@needs_browser
+def test_the_viewer_at_step_n_shows_the_parts_steps_1_to_n_installed_on_top_of_those_with_no_step(
+    stepped: tuple[dict[str, Any], list[tuple[str, str]]],
+) -> None:
+    opened, leaves = stepped
+    every = [path for _, path in leaves]
+    _, steps = _lamp_steps()
+    stepless = [path for path in every if not any(path in each.installs for each in steps)]
+    assert sorted(stepless) == ["base", "upper-link"]
+
+    assert opened["errors"] == []
+    assert set(opened["requests"]) == {"file"}
+    assert [each["label"] for each in opened["steps"]] == [
+        "Before the first of 4 steps.",
+        "Step 1 of 4: heat_set_base_bushing (heat_set).",
+        "Step 2 of 4: place_head (place).",
+        "Step 3 of 4: heat_set_head_bushing (heat_set).",
+        "Step 4 of 4: heat_set_socket_insert (heat_set).",
+    ]
+    installed = ["base-bushing", "head", "head-bushing", "head-insert"]
+    for count, each in enumerate(opened["steps"]):
+        assert sorted(each["visible"]) == sorted([*stepless, *installed[:count]]), count
+        assert each["boxes"] == [path in each["visible"] for path in every]
+    assert sorted(opened["first"]["parts"][i]["occurrence"] for i in range(len(every))) == sorted(every)
+    assert all(part["visible"] for part in opened["first"]["parts"])
+
+
+@needs_browser
+def test_a_viewer_with_no_steps_shows_no_step_control(opened: dict[str, Any]) -> None:
+    assert opened["steps"] == []
+
+
+def test_the_page_holds_the_steps_whole_even_when_an_instruction_closes_a_script(tmp_path: Path) -> None:
+    leaves, steps = _lamp_steps()
+    told = steps[0].model_copy(update={"instructions": ["</script><b>press</b>"]})
+    page = render_viewer(product_glb(leaves), [told, *steps[1:]])
+
+    data = page.partition('<script id="product-steps" type="application/json">')[2].partition("</script>")[0]
+    assert [each["id"] for each in json.loads(data)] == [each.id for each in steps]
+    assert json.loads(data)[0]["instructions"] == ["</script><b>press</b>"]
+    assert len(page.encode("utf-8")) == viewer_size(product_glb(leaves), [told, *steps[1:]])

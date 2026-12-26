@@ -29,8 +29,11 @@ Relationships in diagram 1:
 | report | composition via `mounts` | ReportMount | 0..* |
 | ReportInfill | association via `suggestion` | FdmInfillSuggestion (process/fdm) | 1 |
 | report | composition via `infill` | ReportInfill | 0..* |
+| ReportStep | association via `duration` | quantity_fact (record/common) | 0..1 |
+| ReportStep | association via `cure` | ProjectCure (project/assembly) | 0..1 |
+| report | composition via `steps` | ReportStep | 0..* |
 
-Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`process/fdm`](../process/fdm.md), [`project/part`](../project/part.md), [`solver/analysis`](../solver/analysis.md).
+Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`process/fdm`](../process/fdm.md), [`project/assembly`](../project/assembly.md), [`project/part`](../project/part.md), [`record/common`](../record/common.md), [`solver/analysis`](../solver/analysis.md).
 
 ## Types
 
@@ -48,6 +51,7 @@ Types of other contracts, drawn as stubs: [`process/check-result`](../process/ch
 | `sweeps` | `ReportSweep[]` | yes | The motion sweep of each joint the build expects, one entry per side of a revolute or prismatic joint and one per fixed joint, in the record's joint order: the matched result of joint_sweep on it (design-v8.7 §§2, 6). It is empty when the record has no joint to sweep |
 | `mounts` | `ReportMount[]` | yes | The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount |
 | `infill` | `ReportInfill[]` | yes | The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one |
+| `steps` | `ReportStep[]` | yes | Each assembly operation in the assembly sequence, each assembly/\<sub>.toml in name order and then assembly.toml (design-v8.7 §§2, 10, O13): what the build guide, report/assembly.html, sets out and the viewer steps through. It is empty when the project has no operations |
 
 ### `ReportIdentity`
 
@@ -139,6 +143,27 @@ The infill suggestion of one FDM part: the lowest infill that meets the limits o
 |---|---|---|---|
 | `part` | `ProjectPartNumber` | yes |  |
 | `suggestion` | `FdmInfillSuggestion` | yes |  |
+
+### `ReportStep`
+
+One assembly operation as the build guide sets it out: the record's fields a reader assembles by, as the assembly states them, and the part occurrences the step puts in place and takes out of the scene
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `ProjectEntityId` | yes |  |
+| `kind` | `ProjectOperationKind` | yes |  |
+| `part` | `ProjectPartRef or ProjectEntityId or ProjectUnitPlacementRef` | yes | The part the step moves or works on, or the sub-build's unit it installs, as the record names it |
+| `into` | `ProjectPartRef` | no | The part that receives `part`, as the record names it |
+| `interface` | `ProjectInterfaceId` | no | The interface the step makes |
+| `direction` | `ProjectVec3` | no | The direction `part` travels to its installed pose, in the receiving part's model frame |
+| `sub_build` | `ProjectEntityId` | no | The sub-build unit the step belongs to: the id of the subassembly the unit builds; absent for the main build |
+| `instructions` | `nonblank_text[1..*]` | no | The record's written guidance for the step, in order; absent when it gives none |
+| `duration` | `quantity_fact` | no | hold: how long the part stays in its fixture, a time |
+| `fixture` | `text` | no | hold or bench: what holds the part |
+| `orientation` | `ProjectVec3` | no | hold or bench: the part's up direction while it is held, in its own model frame |
+| `cure` | `ProjectCure` | no | hold: the cure time and temperature of the adhesive or potting |
+| `installs` | `ReportInstancePath[]` | yes | The instance path of each part occurrence of the scene the step puts in place, as the product GLB names its occurrences: the step's part, or every part of the unit it installs, for a joining, close, place or bench step; empty for any other kind. Sorted, each once |
+| `removes` | `ReportInstancePath[]` | yes | The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once |
 
 ## Enums
 

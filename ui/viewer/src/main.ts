@@ -4,7 +4,9 @@
 
 // The page script of a build's viewer/index.html (design-v8.7 §10, M4.2). benchhand-core inlines this bundle and the
 // product GLB into one file, so the page opens from file:// with no request: the GLB is read from the page itself,
-// never fetched. Each occurrence in the GLB gets a checkbox that shows or hides it.
+// never fetched. Each occurrence in the GLB gets a checkbox that shows or hides it. When the build has assembly
+// steps (M4.10), the page holds them too, as report.json's steps, and a step control shows the scene at step n: the
+// occurrences steps 1 to n have put in place, on top of those no step moves.
 
 import {
   AmbientLight,
@@ -23,15 +25,18 @@ import {
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { ReportStep } from "../../shared/contracts/report/report";
 
 interface Part {
   readonly label: string;
+  readonly occurrence: string;
+  readonly hidden: boolean;
   readonly object: Object3D;
 }
 
 /** What the page lets a reader (and a test) see of its state. */
 interface ViewerHandle {
-  readonly parts: () => ReadonlyArray<{ label: string; visible: boolean }>;
+  readonly parts: () => ReadonlyArray<{ label: string; occurrence: string; visible: boolean }>;
   readonly canvas: () => string;
 }
 
@@ -64,16 +69,70 @@ function glbBytes(): ArrayBuffer {
   return bytes.buffer;
 }
 
+/** The build's assembly steps, in sequence: none when the page holds none. */
+function stepsOf(): ReportStep[] {
+  const text = (element("product-steps").textContent ?? "").trim();
+  return text === "" ? [] : (JSON.parse(text) as ReportStep[]);
+}
+
 /** The occurrences of the product: nodes the kernel marked `occurrence`, shown unless it marked them hidden. */
 function occurrences(root: Object3D): Part[] {
   const found: Part[] = [];
   root.traverse((object) => {
-    const mark = object.userData?.benchhand as { kind?: string; hidden?: boolean } | undefined;
+    const mark = object.userData?.benchhand as { kind?: string; hidden?: boolean; occurrence?: string } | undefined;
     if (mark?.kind !== "occurrence") return;
     object.visible = mark.hidden !== true;
-    found.push({ label: (object.userData.name as string | undefined) ?? object.name, object });
+    const label = (object.userData.name as string | undefined) ?? object.name;
+    found.push({ label, occurrence: mark.occurrence ?? label, hidden: mark.hidden === true, object });
   });
   return found;
+}
+
+/**
+ * Whether each occurrence a step moves is in place after the first `count` steps. One whose first step takes it
+ * out is in place before any step; one whose first step puts it in place isn't. An occurrence no step moves is
+ * absent: it is always in place.
+ */
+function inPlace(steps: ReadonlyArray<ReportStep>, count: number): Map<string, boolean> {
+  const state = new Map<string, boolean>();
+  for (const step of steps) {
+    for (const path of step.installs) if (!state.has(path)) state.set(path, false);
+    for (const path of step.removes) if (!state.has(path)) state.set(path, true);
+  }
+  for (const step of steps.slice(0, count)) {
+    for (const path of step.installs) state.set(path, true);
+    for (const path of step.removes) state.set(path, false);
+  }
+  return state;
+}
+
+function stepLabel(steps: ReadonlyArray<ReportStep>, count: number): string {
+  if (count === 0) return `Before the first of ${steps.length} steps.`;
+  const step = steps[count - 1];
+  return `Step ${count} of ${steps.length}: ${step.id} (${step.kind}).`;
+}
+
+/** The step control: a slider over 0 to the last step, which starts at the last, so the product shows whole. */
+function stepControl(steps: ReadonlyArray<ReportStep>, parts: Part[], draw: () => void): void {
+  if (steps.length === 0) return;
+  element("steps").hidden = false;
+  const slider = element<HTMLInputElement>("step");
+  const label = element("step-label");
+  const boxes = [...document.querySelectorAll<HTMLInputElement>("#parts input")];
+  slider.max = String(steps.length);
+  slider.value = String(steps.length);
+  const show = (): void => {
+    const count = Number(slider.value);
+    const state = inPlace(steps, count);
+    parts.forEach((part, index) => {
+      part.object.visible = !part.hidden && (state.get(part.occurrence) ?? true);
+      boxes[index].checked = part.object.visible;
+    });
+    label.textContent = stepLabel(steps, count);
+    draw();
+  };
+  slider.addEventListener("input", show);
+  show();
 }
 
 function restyle(root: Object3D): void {
@@ -158,11 +217,13 @@ function start(): void {
       scene.add(gltf.scene);
       const parts = occurrences(gltf.scene);
       listParts(parts, draw);
+      stepControl(stepsOf(), parts, draw);
       say(parts.length === 0 ? "This product has no parts to show." : `${parts.length} parts.`);
       frame(scene, camera, controls);
       draw();
       window.benchhandViewer = {
-        parts: () => parts.map((part) => ({ label: part.label, visible: part.object.visible })),
+        parts: () =>
+          parts.map((part) => ({ label: part.label, occurrence: part.occurrence, visible: part.object.visible })),
         canvas: () => {
           draw();
           return renderer.domElement.toDataURL();

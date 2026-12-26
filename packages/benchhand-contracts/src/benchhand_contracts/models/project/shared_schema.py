@@ -15,6 +15,13 @@ class ProjectShared(RootModel[Any]):
     """
 
 
+class ProjectPartNumber(RootModel[str]):
+    root: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+
+
 class ProjectVec3(RootModel[list[float]]):
     """
     A point or direction [x, y, z], in project units

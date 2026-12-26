@@ -161,10 +161,13 @@ def _refuse_twice(plan: Sequence[PlannedOutput]) -> None:
         raise ValueError(f"outputs planned twice: {', '.join(twice)}")
 
 
-def planned_outputs(registry: ProcessRegistry, parts: Parts) -> tuple[PlannedOutput, ...]:
-    """Every output the build plans before dispatch: the core's, then the plugins'. A role planned twice is refused,
-    a plugin's claim on a core role among them."""
-    plan = (*core_outputs(parts), *plugin_outputs(registry, parts))
+def planned_outputs(
+    registry: ProcessRegistry, parts: Parts, *, guide: bool = False
+) -> tuple[PlannedOutput, ...]:
+    """Every output the build plans before dispatch: the core's, the build guide among them when ``guide`` says the
+    project has assembly operations, then the plugins'. A role planned twice is refused, a plugin's claim on a core
+    role among them."""
+    plan = (*core_outputs(parts, guide=guide), *plugin_outputs(registry, parts))
     _refuse_twice(plan)
     return plan
 

@@ -11,7 +11,9 @@ the ``assemble`` stage gave (:func:`~benchhand_core.viewer.render_viewer`). ``re
 ``report/index.html``, ``report/report.pdf`` and ``report/bom.csv`` are rendered from one
 :func:`~benchhand_core.report.build_report` over the record the build read before any part ran
 (:class:`~benchhand_core.report.build.ReportSource`), the assembly's scene the ``assemble`` stage was sent, each
-part's revision in the version's manifest, and the build's matched results of its checks.
+part's revision in the version's manifest, and the build's matched results of its checks. A project with assembly
+operations also gets ``report/assembly.html``, the build guide, and its viewer the report's steps, so its step
+control shows the scene at each step (M4.10). The report is rendered first, so the viewer holds the same steps.
 
 Both documents are rendered whole before any file is published, and each file is bounded by
 :data:`DOCUMENT_MAX_BYTES`: the viewer's page is sized before it is rendered, ``report.json`` before Typst sets it,
@@ -34,9 +36,10 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
+from benchhand_contracts.models.report.report_schema import ReportStep
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 
-from benchhand_core.checks.outputs import DOCUMENT_ROLES, OUTPUT_MAX_BYTES
+from benchhand_core.checks.outputs import DOCUMENT_ROLES, GUIDE_ROLE, OUTPUT_MAX_BYTES
 from benchhand_core.kernel.field_image import FieldImage
 from benchhand_core.kernel.scene import Built
 from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job
@@ -83,11 +86,18 @@ class DocumentInputs:
 
 @dataclass(frozen=True)
 class Documents:
-    """The documents of one build: the sha256 and size of each file published, by its role, and the error that
-    stopped them, when one did."""
+    """The documents of one build: the sha256 and size of each file published, by its role, the error that stopped
+    them, when one did, and the ``roles`` the build set out to publish: :data:`DOCUMENT_ROLES`, and the build guide
+    too for a report with steps."""
 
     published: Mapping[str, tuple[str, int]] = field(default_factory=dict)
     error: Finding | None = None
+    roles: tuple[str, ...] = DOCUMENT_ROLES
+
+    @property
+    def whole(self) -> bool:
+        """True when every role set out is published and no error stopped any."""
+        return self.error is None and set(self.published) == set(self.roles)
 
 
 def publish_documents(job: Job, inputs: DocumentInputs) -> Documents:
@@ -95,37 +105,41 @@ def publish_documents(job: Job, inputs: DocumentInputs) -> Documents:
     rendered = _rendered(job, inputs)
     if isinstance(rendered, Finding):
         return Documents(error=rendered)
+    roles = tuple(role for role in (*DOCUMENT_ROLES, GUIDE_ROLE) if role in rendered)
     published: dict[str, tuple[str, int]] = {}
-    for role in DOCUMENT_ROLES:
+    for role in roles:
         data = rendered[role]
         written = _publish(job, role, data)
         if isinstance(written, Finding):
-            return Documents(published, written)
+            return Documents(published, written, roles)
         published[role] = (hashlib.sha256(data).hexdigest(), len(data))
-    return Documents(published)
+    return Documents(published, roles=roles)
 
 
 def _rendered(job: Job, inputs: DocumentInputs) -> dict[str, bytes] | Finding:
+    """Both documents, the report first, since the viewer holds its steps. Steps only add to the viewer's page, so a
+    GLB too large to inline with none is refused before the report is built."""
     limit = DOCUMENT_MAX_BYTES
-    viewer = _viewer(inputs.glb, limit)
-    if isinstance(viewer, Finding):
-        return viewer
+    unfit = _unfit(inputs.glb, (), limit)
+    if unfit is not None:
+        return unfit
     report = _report(job, inputs, limit)
     if isinstance(report, Finding):
         return report
-    return {**viewer, **report}
+    files, steps = report
+    viewer = _viewer(inputs.glb, steps, limit)
+    if isinstance(viewer, Finding):
+        return viewer
+    return {**viewer, **files}
 
 
-def _viewer(glb: bytes, limit: int) -> dict[str, bytes] | Finding:
+def _viewer(glb: bytes, steps: Sequence[ReportStep], limit: int) -> dict[str, bytes] | Finding:
     """The viewer's page, sized before it is rendered, so a GLB too large to inline is never encoded."""
-    size = viewer_size(glb)
-    if size > limit:
-        message = (
-            f"{VIEWER_INDEX} would be {size} bytes with the product GLB inlined, past the {limit} it may hold"
-        )
-        return _refused(VIEWER_REFUSED, VIEWER_INDEX, message)
+    unfit = _unfit(glb, steps, limit)
+    if unfit is not None:
+        return unfit
     try:
-        page = render_viewer(glb).encode("utf-8")
+        page = render_viewer(glb, steps).encode("utf-8")
     except ViewerError as refused:
         return _refused(VIEWER_REFUSED, VIEWER_INDEX, str(refused))
     if len(page) > limit:
@@ -135,9 +149,23 @@ def _viewer(glb: bytes, limit: int) -> dict[str, bytes] | Finding:
     return {VIEWER_INDEX: page}
 
 
-def _report(job: Job, inputs: DocumentInputs, limit: int) -> dict[str, bytes] | Finding:
-    """Every file of the report, rendered once from the build's record; ``report.json`` is bounded before Typst
-    sets it, and every file before any is published."""
+def _unfit(glb: bytes, steps: Sequence[ReportStep], limit: int) -> Finding | None:
+    """``build.viewer_refused`` when the viewer's page of ``glb`` and ``steps`` would be past ``limit``."""
+    size = viewer_size(glb, steps)
+    if size <= limit:
+        return None
+    message = (
+        f"{VIEWER_INDEX} would be {size} bytes with the product GLB inlined, past the {limit} it may hold"
+    )
+    return _refused(VIEWER_REFUSED, VIEWER_INDEX, message)
+
+
+def _report(
+    job: Job, inputs: DocumentInputs, limit: int
+) -> tuple[dict[str, bytes], Sequence[ReportStep]] | Finding:
+    """Every file of the report, rendered once from the build's record, the build guide among them when it has
+    steps, and its steps; ``report.json`` is bounded before Typst sets it, and every file before any is
+    published."""
     try:
         report = build_report(
             inputs.source,
@@ -157,7 +185,8 @@ def _report(job: Job, inputs: DocumentInputs, limit: int) -> dict[str, bytes] | 
     except ReportRefusedError as refused:
         detail = "; ".join(f"{each.path}: {each.message}" for each in refused.findings[:1])
         return _refused(REPORT_REFUSED, JSON_PATH, f"{refused}" + (f" ({detail})" if detail else ""))
-    files = {role: rendered.get(role) for role in DOCUMENT_ROLES[1:]}
+    roles = (*DOCUMENT_ROLES[1:], GUIDE_ROLE) if report.steps else DOCUMENT_ROLES[1:]
+    files = {role: rendered.get(role) for role in roles}
     for role, data in files.items():
         if data is None:
             return _refused(REPORT_REFUSED, role, f"the report's render gave no {role}")
@@ -165,7 +194,7 @@ def _report(job: Job, inputs: DocumentInputs, limit: int) -> dict[str, bytes] | 
             return _refused(
                 REPORT_REFUSED, role, f"{role} is {len(data)} bytes, past the {limit} it may hold"
             )
-    return {role: data for role, data in files.items() if data is not None}
+    return {role: data for role, data in files.items() if data is not None}, report.steps
 
 
 def _refused(code: str, path: str, why: str) -> Finding:

@@ -19,7 +19,8 @@ result is read for it. Each matched ``joint_sweep`` result is listed as the repo
 fixed joint, in the order the build matched them, which is the record's joint order; a result whose subject is no
 joint of the record refuses the report. Only when the record has no joint is the result on ``project`` the placeholder
 of the listed check; a fixed joint named ``project`` keeps its joint. Each matched ``mount`` result is listed as the
-report's mount of its fixed joint, with its message as the report line (M4.22). Any part the roll-up names without a revision, a
+report's mount of its fixed joint, with its message as the report line (M4.22). The assembly's operations are the report's
+steps, in sequence (:mod:`~benchhand_core.report.steps`; M4.10). Any part the roll-up names without a revision, a
 load-case id a part holds twice, an expected FEA pair with no matched result, a solver report of no expected case or
 two of one, or any file that doesn't load, refuses the report."""
 
@@ -63,6 +64,7 @@ from benchhand_core.project.identity import Identity, Known, read_identity
 from benchhand_core.project.load import Loaded, load_part
 from benchhand_core.project.settings import load_project_settings
 from benchhand_core.record.finding import error
+from benchhand_core.report.steps import report_steps
 
 __all__ = ["BuildOutcome", "ReportRefusedError", "ReportSource", "build_report"]
 
@@ -140,6 +142,7 @@ def build_report(
             "sweeps": _sweeps(pinned.assembly, outcome.checks),
             "mounts": _mounts(pinned.assembly, outcome.checks),
             "infill": _infill(outcome.infill, parts),
+            "steps": report_steps(_operated(pinned.assembly)),
         }
     )
 
@@ -152,6 +155,16 @@ def _image(pn: str, case: str, images: Mapping[str, tuple[bytes, Sequence[str]]]
         return None
     data, caption = found
     return ReportFieldImage(path=role, sha256=hashlib.sha256(data).hexdigest(), caption=list(caption))
+
+
+def _operated(loaded: Loaded[AssemblyFile]) -> AssemblyFile | None:
+    """The assembly whose steps the report lists: none when the project has no assembly file. One that doesn't load
+    refuses the report, since its steps can't be read."""
+    if loaded.model is not None:
+        return loaded.model
+    if [finding.code for finding in loaded.findings] == [RECORD_MISSING]:
+        return None
+    raise ReportRefusedError("the assembly doesn't load, so no report is built", loaded.findings)
 
 
 def _analyses(
