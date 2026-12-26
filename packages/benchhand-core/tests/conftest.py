@@ -19,14 +19,13 @@ from job_support import Pids
 
 # The modules that serve a stub HTTPS server, proxy or listener on loopback to a download; the default run blocks
 # sockets (pytest-socket, docs/testing.md), so these opt in as a whole.
-LOOPBACK_MODULES = frozenset(
-    {"test_provider_environments", "test_freecad_addons", "test_freecad_environment", "test_freecad_install"}
-)
+LOOPBACK_MODULES = frozenset({"test_freecad_addons", "test_freecad_environment", "test_freecad_install"})
+LOOPBACK_PACKAGES = frozenset({"provider_environments"})
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
-        if item.path.stem in LOOPBACK_MODULES:
+        if item.path.stem in LOOPBACK_MODULES or item.path.parent.name in LOOPBACK_PACKAGES:
             item.add_marker(pytest.mark.enable_socket)
 
 

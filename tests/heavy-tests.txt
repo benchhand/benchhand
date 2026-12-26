@@ -47,46 +47,46 @@ packages/benchhand-core/tests/api/test_provider_discovery.py::test_a_request_who
 packages/benchhand-core/tests/api/test_provider_discovery.py::test_a_retry_after_the_lock_was_corrected_starts_from_the_bytes_its_own_call_opened  # 1.2 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_discovery.py::test_preflight_gives_a_locked_providers_key_and_resolved_distributions_and_builds_nothing  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/api/test_provider_discovery.py::test_the_send_budget_is_the_time_left_on_a_lowered_deadline_after_the_slot_wait_less_the_headroom  # 2.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_a_build_held_past_its_time_limit_fails_leaves_no_partial_folder_or_process_and_stops  # 3.9 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_a_cancel_that_arrives_after_the_resolution_never_returns_a_finished_folder  # 1.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_a_console_script_of_the_environment_runs_from_its_published_folder  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_a_deleted_locked_environment_rebuilds_to_the_same_resolved_set_and_the_same_answer  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_a_failing_build_gives_environment_failed_with_a_short_tail_unknown_hooks_and_leaves_others_alone  # 2.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_a_killed_builds_partial_folder_is_removed_on_the_next_build  # 1.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_a_lock_held_by_another_process_past_the_wait_limit_fails_builds_nothing_and_stops  # 3.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_a_queued_waiter_does_not_sweep_a_partial_while_the_killed_builders_uv_still_runs  # 4.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_a_sync_that_ends_after_a_bound_passed_does_not_publish  # 3.7 s slowest of 2 cases
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_an_unlocked_provider_that_resolves_the_same_set_keeps_its_key_and_builds_nothing  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_an_unlocked_provider_whose_find_links_gain_a_newer_wheel_rebuilds_to_a_new_key_the_host_reports  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_changed_from_names_only_the_providers_own_earlier_key  # 1.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_changed_from_never_names_the_key_of_a_build_that_failed  # 2.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_tool_a_stopped_tools_output_is_taken_after_its_readers_have_drained_it  # 3.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_tool_output_numbered_past_the_select_limit_is_still_read_to_its_end  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_two_concurrent_builders_of_one_key_in_two_processes_build_once  # 2.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_two_providers_with_conflicting_pins_answer_in_one_session_with_their_own_versions  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_build_two_providers_with_equal_keys_cause_exactly_one_build  # 2.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_closing_the_host_during_a_pinned_file_download_starts_no_provider_and_ends_the_deadline_thread  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_download_follows_a_two_hop_https_redirect_without_reading_the_redirect_bodies  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_download_past_its_time_limit_fails_the_build_stopped_and_leaves_no_file  # 1.9 s slowest of 2 cases
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_download_refused_by_the_proxy_reports_only_the_status_code  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_download_runs_no_thread_of_its_own  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_download_stops_at_the_build_deadline_before_its_own_limit  # 5.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_download_stops_while_the_proxy_has_sent_only_part_of_its_status_line  # 1.5 s slowest of 2 cases
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_download_whose_proxy_answers_a_malformed_status_line_reports_no_part_of_it  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_redirect_chain_past_the_time_limit_fails_the_build_stopped  # 2.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_redirect_to_http_is_refused  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_redirect_whose_handshake_uses_up_the_deadline_fails_the_build_stopped  # 1.9 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_redirected_six_times_is_refused  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_that_does_not_match_gives_unknown_hooks_with_provider_environment_failed  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_that_does_not_match_its_sha256_is_refused_in_every_run_and_leaves_no_file  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_whose_bytes_match_its_sha256_lands_in_the_files_folder_and_the_provider_sees_it  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_17_missing_keys_with_every_pool_slot_busy_queue_16_and_the_17th_is_busy_building_nothing  # 3.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_lease_whose_resolution_passes_its_time_limit_reads_stopped  # 2.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_pool_of_one_queues_one_entry_per_key_and_a_second_lease_on_a_queued_key_joins_it  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_state_is_stopped_after_a_build_passes_its_time_limit  # 2.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finishes  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_never_runs_more_builds_or_resolutions_at_once_than_the_pool_bound  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_with_a_full_build_queue_warms_every_provider_once_space_opens  # 1.5 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_a_build_held_past_its_time_limit_fails_leaves_no_partial_folder_or_process_and_stops  # 3.9 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_a_cancel_that_arrives_after_the_resolution_never_returns_a_finished_folder  # 1.2 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_a_console_script_of_the_environment_runs_from_its_published_folder  # 1.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_a_deleted_locked_environment_rebuilds_to_the_same_resolved_set_and_the_same_answer  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_a_failing_build_gives_environment_failed_with_a_short_tail_unknown_hooks_and_leaves_others_alone  # 2.5 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_a_killed_builds_partial_folder_is_removed_on_the_next_build  # 1.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_a_lock_held_by_another_process_past_the_wait_limit_fails_builds_nothing_and_stops  # 3.5 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_a_queued_waiter_does_not_sweep_a_partial_while_the_killed_builders_uv_still_runs  # 4.7 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_a_sync_that_ends_after_a_bound_passed_does_not_publish  # 3.7 s slowest of 2 cases
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_an_unlocked_provider_that_resolves_the_same_set_keeps_its_key_and_builds_nothing  # 1.0 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_an_unlocked_provider_whose_find_links_gain_a_newer_wheel_rebuilds_to_a_new_key_the_host_reports  # 1.4 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_changed_from_names_only_the_providers_own_earlier_key  # 1.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_changed_from_never_names_the_key_of_a_build_that_failed  # 2.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_tool_a_stopped_tools_output_is_taken_after_its_readers_have_drained_it  # 3.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_tool_output_numbered_past_the_select_limit_is_still_read_to_its_end  # 1.0 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_two_concurrent_builders_of_one_key_in_two_processes_build_once  # 2.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_two_providers_with_conflicting_pins_answer_in_one_session_with_their_own_versions  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_two_providers_with_equal_keys_cause_exactly_one_build  # 2.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_launches.py::test_closing_the_host_during_a_pinned_file_download_starts_no_provider_and_ends_the_deadline_thread  # 1.5 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_download_follows_a_two_hop_https_redirect_without_reading_the_redirect_bodies  # 1.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_download_past_its_time_limit_fails_the_build_stopped_and_leaves_no_file  # 1.9 s slowest of 2 cases
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_download_refused_by_the_proxy_reports_only_the_status_code  # 1.0 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_download_runs_no_thread_of_its_own  # 1.5 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_download_stops_at_the_build_deadline_before_its_own_limit  # 5.8 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_download_stops_while_the_proxy_has_sent_only_part_of_its_status_line  # 1.5 s slowest of 2 cases
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_download_whose_proxy_answers_a_malformed_status_line_reports_no_part_of_it  # 1.0 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_redirect_chain_past_the_time_limit_fails_the_build_stopped  # 2.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_redirect_to_http_is_refused  # 1.4 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_redirect_whose_handshake_uses_up_the_deadline_fails_the_build_stopped  # 1.9 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_redirected_six_times_is_refused  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_that_does_not_match_gives_unknown_hooks_with_provider_environment_failed  # 1.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_that_does_not_match_its_sha256_is_refused_in_every_run_and_leaves_no_file  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_whose_bytes_match_its_sha256_lands_in_the_files_folder_and_the_provider_sees_it  # 1.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_17_missing_keys_with_every_pool_slot_busy_queue_16_and_the_17th_is_busy_building_nothing  # 3.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_lease_whose_resolution_passes_its_time_limit_reads_stopped  # 2.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_pool_of_one_queues_one_entry_per_key_and_a_second_lease_on_a_queued_key_joins_it  # 1.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_state_is_stopped_after_a_build_passes_its_time_limit  # 2.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finishes  # 1.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_up_never_runs_more_builds_or_resolutions_at_once_than_the_pool_bound  # 1.3 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_up_with_a_full_build_queue_warms_every_provider_once_space_opens  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_host/test_close.py::test_a_callback_that_calls_close_again_doesnt_hold_close_off_its_deadlines  # 1.8 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_host/test_close.py::test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit  # 2.7 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_host/test_close.py::test_a_waiter_promoted_as_close_begins_sends_nothing  # 2.7 s slowest of 1 case
@@ -729,31 +729,31 @@ tools/eval/tests/test_install_runner.py::test_a_timeout_reaps_every_process_the_
 # Second list (2026-12-21): every function with a case of 1 s or more in tests/.test_durations that the first list missed
 # (the first list did not cover most of tests/, the always-run directory). Same rules: a parking-lot entry, 48 h to a verdict.
 packages/benchhand-core/tests/api/test_flow_migrate.py::test_a_call_with_no_project_or_no_profile_is_an_error_with_one_fixed_finding  # 1.2 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_closing_the_host_during_a_uv_build_starts_no_provider_and_stops_the_build  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_body_shorter_than_its_content_length_is_refused_even_when_the_prefix_matches  # 1.4 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_chunked_past_the_size_cap_fails_the_build_stopped  # 1.3 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_download_ends_at_a_cancel_during_a_stalled_tls_handshake  # 1.0 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_download_ends_at_a_cancel_stopped_and_leaves_no_file  # 1.2 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_over_the_size_cap_fails_the_build_stopped_and_leaves_no_file  # 1.4 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_whose_staging_folder_cannot_be_made_fails_the_build_and_leaves_no_file  # 1.0 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_whose_transfer_is_interrupted_fails_the_build_and_leaves_no_file  # 1.5 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_with_a_content_length_of_5000_digits_fails_the_build_stopped  # 1.5 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_pinned_file_with_a_malformed_content_length_is_refused  # 1.3 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_uv_provider_starts_in_its_built_environment  # 1.2 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_uv_provider_whose_program_is_not_in_its_environment_is_refused_after_the_build  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_uv_provider_with_a_program_path_is_refused_not_run_outside_its_environment  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_job_whose_folder_is_found_after_the_close_reads_stopped_with_its_folder_ready  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_lease_after_the_last_waiter_cancelled_joins_the_build_that_runs_on  # 1.2 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_lease_on_a_building_provider_waits_and_its_hook_deadline_starts_after_the_build  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_lease_on_another_provider_whose_key_is_building_joins_that_build  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_lease_that_is_the_last_to_cancel_takes_its_queued_build_out_of_the_queue  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_lease_whose_caller_cancels_returns_at_once_and_the_build_another_lease_waits_on_finishes  # 1.8 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_lease_whose_folder_is_found_after_the_close_fails  # 1.3 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_leases_past_a_providers_queue_bound_get_provider_busy  # 1.8 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_queued_job_whose_only_lease_cancelled_never_starts_on_a_worker_freed_before_that_lease_wakes  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_replacement_for_a_cancelled_lease_whose_wait_has_not_woken_is_admitted_under_a_bound_of_one  # 1.2 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_never_resolves_or_builds_an_unauthorized_project_named_provider  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_provider_environments.py::test_warm_up_start_while_one_runs_reuses_it_and_says_so  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_launches.py::test_closing_the_host_during_a_uv_build_starts_no_provider_and_stops_the_build  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_body_shorter_than_its_content_length_is_refused_even_when_the_prefix_matches  # 1.4 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_chunked_past_the_size_cap_fails_the_build_stopped  # 1.3 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_download_ends_at_a_cancel_during_a_stalled_tls_handshake  # 1.0 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_download_ends_at_a_cancel_stopped_and_leaves_no_file  # 1.2 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_over_the_size_cap_fails_the_build_stopped_and_leaves_no_file  # 1.4 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_whose_staging_folder_cannot_be_made_fails_the_build_and_leaves_no_file  # 1.0 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_whose_transfer_is_interrupted_fails_the_build_and_leaves_no_file  # 1.5 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_with_a_content_length_of_5000_digits_fails_the_build_stopped  # 1.5 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_with_a_malformed_content_length_is_refused  # 1.3 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_launches.py::test_uv_provider_starts_in_its_built_environment  # 1.2 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_launches.py::test_uv_provider_whose_program_is_not_in_its_environment_is_refused_after_the_build  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_launches.py::test_uv_provider_with_a_program_path_is_refused_not_run_outside_its_environment  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_job_whose_folder_is_found_after_the_close_reads_stopped_with_its_folder_ready  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_lease_after_the_last_waiter_cancelled_joins_the_build_that_runs_on  # 1.2 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_lease_on_a_building_provider_waits_and_its_hook_deadline_starts_after_the_build  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_lease_on_another_provider_whose_key_is_building_joins_that_build  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_lease_that_is_the_last_to_cancel_takes_its_queued_build_out_of_the_queue  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_lease_whose_caller_cancels_returns_at_once_and_the_build_another_lease_waits_on_finishes  # 1.8 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_lease_whose_folder_is_found_after_the_close_fails  # 1.3 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_leases_past_a_providers_queue_bound_get_provider_busy  # 1.8 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_queued_job_whose_only_lease_cancelled_never_starts_on_a_worker_freed_before_that_lease_wakes  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_replacement_for_a_cancelled_lease_whose_wait_has_not_woken_is_admitted_under_a_bound_of_one  # 1.2 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_up_never_resolves_or_builds_an_unauthorized_project_named_provider  # 1.1 s slowest case
+packages/benchhand-core/tests/api/provider_environments/test_warmer.py::test_warm_up_start_while_one_runs_reuses_it_and_says_so  # 1.1 s slowest case
 packages/benchhand-core/tests/api/provider_host/test_fake_provider.py::test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_schema_path  # 1.3 s slowest case
 packages/benchhand-core/tests/api/test_provider_lifetime.py::test_a_provider_that_answers_term_runs_its_cleanup_when_its_server_is_killed_outright  # 1.1 s slowest case
 packages/benchhand-core/tests/api/test_provider_residency.py::test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_included  # 1.5 s slowest case
