@@ -39,7 +39,7 @@ Bead bhn-bn3w.9.16 (design-v8.8 §14, M6.5). It rewrites bhn-mntz.2; the lead cl
 - **The support area orders, it doesn't measure.** `support_area_mm2` sums whole overhang faces, including a curved face only part of which needs support.
 - **Unknown over credit.** A curved protected face such as a dome on top reads `unknown` (`curved`), as no exact rule clears it. A protected face under an overhang whose supports material between would stop reads `unknown` (`shadowed`), never `pass`.
 - **A manufacturing STEP.** The witnesses in `features.json` are of the part's installed STEP, and a face of the manufacturing STEP can hold one by chance. A part built in a distinct manufactured state is never mapped, so its check reads `unknown` until its features name that state.
-- **Cost.** The provider meshes each part once per map, not per orientation. The 2,000-face cap and the GLB's deflection don't bound OCCT's triangle count, memory or meshing time. The host bounds the wait with its hook deadline and stops an unresponsive provider after the cancel grace. The few seconds the fixtures take are a measurement, not a bound.
+- **Cost.** The provider meshes each part once per map, and every orientation reuses that mesh. The 2,000-face cap and the GLB's deflection don't bound OCCT's triangle count, memory or meshing time. The host bounds the wait with its hook deadline and stops an unresponsive provider after the cancel grace. The fixtures take a few seconds; that is a measurement, and nothing caps it.
 - **Not run on a real record.** The provider cases run on STEPs the tests build, and the build case runs on the lamp fixture with a fake kernel. No `model.build` of a real project with `protect` ran with the real kernel.
 
 ## Verification
