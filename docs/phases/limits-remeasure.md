@@ -53,6 +53,8 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | kernel.build_workers | 016 | 4 | 1 | 64 | entries |
 | kernel.diff_reply_headroom_s | 016 | 5 | 1 | 80 | seconds |
 | kernel.diff_time_budget_s | 016 | 30 | 1 | 480 | seconds |
+| kernel.source_max_bytes | 016 | 268,435,456 | 1 | 4,294,967,296 | bytes |
+| kernel.source_max_files | 016 | 4,096 | 1 | 10,000 | entries |
 | providers.build_lock_wait_s | 010 | 900 | 1 | 14,400 | seconds |
 | providers.build_queue_keys | 010 | 16 | 1 | 256 | entries |
 | providers.build_timeout_s | 010 | 900 | 1 | 14,400 | seconds |
