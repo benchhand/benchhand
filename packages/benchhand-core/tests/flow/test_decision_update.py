@@ -26,6 +26,7 @@ from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.model import Decision, as_json
 from benchhand_core.record.rules import evidence_cells
+from store_support import patch_store
 
 DECISIONS = documents.DECISIONS_DIR
 PINS = "DR-003-press-fit-pivot-pins.md"
@@ -253,7 +254,7 @@ def test_a_journal_past_its_cap_is_refused_with_a_fixed_message_and_writes_nothi
 ) -> None:
     """The real journal refuses a rename whose save it can't hold: `record.transaction_too_large` on the
     decision's own file, with no file written and the new slug quoted nowhere."""
-    monkeypatch.setattr(store, "MAX_JOURNAL_BYTES", 1024)
+    patch_store(monkeypatch, "MAX_JOURNAL_BYTES", 1024)
     before = tree(cited)
 
     outcome = update_decision(boundary(cited), DecisionUpdate("DR-003", slug="leaked-slug"))
@@ -390,7 +391,7 @@ def test_a_commit_whose_sync_fails_returns_the_decision_as_written(
             raise OSError("sync refused")
         real(folder)
 
-    monkeypatch.setattr(store, "sync_folder", failing)
+    patch_store(monkeypatch, "sync_folder", failing)
 
     outcome = update_decision(boundary(cited), DecisionUpdate("DR-003", slug="leaked-slug"))
 

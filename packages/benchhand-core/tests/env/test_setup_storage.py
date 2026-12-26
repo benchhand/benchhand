@@ -444,9 +444,10 @@ import sys
 from pathlib import Path
 
 from benchhand_core.record import store
+from benchhand_core.record.store import commit
 
 root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-real = store._write_target
+real = commit._write_target
 
 def replaced_then_wait(root, at, data):
     real(root, at, data)
@@ -454,7 +455,7 @@ def replaced_then_wait(root, at, data):
         print("stopped", flush=True)
         sys.stdin.read()
 
-store._write_target = replaced_then_wait
+commit._write_target = replaced_then_wait
 with store.RecordTransaction(root) as transaction:
     transaction.write(path, text)
 """

@@ -512,6 +512,24 @@ name = "The packages keep their layers"
 type = "layers"
 layers = ["benchhand", "benchhand_core", "benchhand_provider", "benchhand_contracts"]
 
+# The record store's modules (bhn-7fnsg) keep one order: each imports only the modules below it, so no two import each
+# other. `record.store` itself, which re-exports their names, is not a layer.
+[[tool.importlinter.contracts]]
+name = "The record store's modules keep their layers"
+type = "layers"
+layers = [
+  "benchhand_core.record.store.writing",
+  "benchhand_core.record.store.transaction",
+  "benchhand_core.record.store.commit",
+  "benchhand_core.record.store.reading",
+  "benchhand_core.record.store.view",
+  "benchhand_core.record.store.containment",
+  "benchhand_core.record.store.effects",
+  "benchhand_core.record.store.validation",
+  "benchhand_core.record.store.bounds",
+  "benchhand_core.record.store.vocabulary",
+]
+
 # The record migrate code is kept and unexposed (owner, 2026-12-21, bead bhn-g4zs0): a direct-import ban. No user
 # surface and no read path names a record.migrate module in an import. It is not a ban on reaching the package at run
 # time: `allow_indirect_imports` lets `project.record_profile` import record.profile.recorder, which imports

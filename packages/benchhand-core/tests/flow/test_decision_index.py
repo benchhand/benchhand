@@ -28,6 +28,7 @@ from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWri
 from benchhand_core.flow.findings import CONFLICT
 from benchhand_core.record import documents, store
 from benchhand_core.record.model import Decision
+from store_support import patch_store
 
 DECISIONS = documents.DECISIONS_DIR
 PRODUCT = documents.PRODUCT.path
@@ -168,7 +169,7 @@ def rename(root: Path) -> None:
 def killed_at(monkeypatch: pytest.MonkeyPatch, point: str, action: Callable[[], Any]) -> None:
     """Run `action`, a write whose record transaction is stopped as a kill stops it and leaves its journal: before
     its `point`th file write (`write-N`) or before the step of that name (`_bump_generation`, `_commit`, ...)."""
-    monkeypatch.setattr(store, "_roll_back", lambda *_: None)
+    patch_store(monkeypatch, "_roll_back", lambda *_: None)
     if point.startswith("write-"):
         stop_before, writes = int(point.removeprefix("write-")), 0
         for name in ("_create_target", "_write_target"):
@@ -181,13 +182,13 @@ def killed_at(monkeypatch: pytest.MonkeyPatch, point: str, action: Callable[[], 
                     raise OSError(errno.EIO, "stopped")
                 return real(*args)
 
-            monkeypatch.setattr(store, name, stopping)
+            patch_store(monkeypatch, name, stopping)
     else:
 
         def stop(*_: Any) -> None:
             raise OSError(errno.EIO, "stopped")
 
-        monkeypatch.setattr(store, point, stop)
+        patch_store(monkeypatch, point, stop)
     with pytest.raises(OSError):
         action()
     monkeypatch.undo()

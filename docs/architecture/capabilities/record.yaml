@@ -12,8 +12,8 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/store.py#read_record
-      - packages/benchhand-core/src/benchhand_core/record/store.py#save_record
+      - packages/benchhand-core/src/benchhand_core/record/store/reading.py#read_record
+      - packages/benchhand-core/src/benchhand_core/record/store/writing.py#save_record
       - packages/benchhand-core/src/benchhand_core/record/documents.py
     owner:
       - packages/benchhand-core

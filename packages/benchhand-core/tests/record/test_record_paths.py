@@ -16,6 +16,7 @@ import pytest
 from benchhand_core.record import store
 from benchhand_core.record.migrate import MigrationStatus, migrate
 from benchhand_core.record.store import read_record
+from store_support import patch_store
 
 from .conftest import LAMP_ARM_HW
 
@@ -42,7 +43,7 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
         seen.append(path)
         return real(path, cap)
 
-    monkeypatch.setattr(store, "read_regular", spy)
+    patch_store(monkeypatch, "read_regular", spy)
     return seen
 
 

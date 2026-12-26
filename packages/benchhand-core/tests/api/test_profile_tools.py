@@ -32,7 +32,7 @@ from benchhand_core.envelope.order import order_findings
 from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, ToolBody
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.build import BodyFactory, RunInputs
-from benchhand_core.record import documents, store
+from benchhand_core.record import documents
 from benchhand_core.record.model import as_json
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.profile.questions import applicable
@@ -44,6 +44,7 @@ from flow.conftest import parse_each_text_once_cached
 from middleware.recording import Log, spy_on_cut
 from middleware.test_audit_step import entries_in
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
+from store_support import patch_store
 
 QUESTIONS, RECORD, CHECK = "project.questions", "project.record_profile", "project.check_profile"
 TOOLS = (QUESTIONS, RECORD, CHECK)
@@ -115,7 +116,7 @@ def recorded_input() -> dict[str, Any]:
 def parse_each_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """The record's YAML parse is kept per text, as in tests/flow: each call reads the lamp-arm record, and the
     pure-Python parse of the same texts was most of a test's time. Changed files are different texts."""
-    monkeypatch.setattr(store, "parse_yaml", parse_each_text_once_cached)
+    patch_store(monkeypatch, "parse_yaml", parse_each_text_once_cached)
 
 
 @pytest.fixture

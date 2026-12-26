@@ -28,6 +28,7 @@ from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
 from benchhand_core.storage.lock import ProjectLock
+from store_support import patch_store
 
 PRODUCT = documents.PRODUCT.path
 CRASHED = 17  # the exit status of a writer killed at its crash point
@@ -352,7 +353,7 @@ def test_a_refused_flow_write_leaves_no_record_journal_folder(
     bound = max(
         len(before[PRODUCT]), len((lamp_arm / documents.DECISIONS_DIR / _source(lamp_arm)).read_bytes())
     )
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", bound, "bytes"))
+    patch_store(monkeypatch, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", bound, "bytes"))
 
     with _boundary(lamp_arm).write([PRODUCT]) as session:
         outcome = session.commit(decision, {PRODUCT: "x" * (bound + 1)})

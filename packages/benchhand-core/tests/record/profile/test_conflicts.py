@@ -47,6 +47,7 @@ from benchhand_core.record.profile.cases import CASES_DIR as CASES
 from benchhand_core.record.profile.cases import PROFILE_CASE_LIMIT
 from benchhand_core.record.profile.check import check_profile
 from repo_support import CHECKOUT
+from store_support import patch_store
 
 from .conftest import _recorded, approve_answers
 
@@ -390,9 +391,9 @@ def small_bounds_for_case_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
         with monkeypatch.context() as scope:
             scope.setattr(formats, "MAX_YAML_DEPTH", SMALL_DEPTH)
             scope.setattr(formats, "MAX_YAML_ALIASES", SMALL_ALIASES)
-            scope.setattr(store, "MAX_DOCUMENT_DEPTH", replace(store.MAX_DOCUMENT_DEPTH, value=SMALL_DEPTH))
-            scope.setattr(store, "YAML_ALIASES", replace(store.YAML_ALIASES, value=SMALL_ALIASES))
-            scope.setattr(store, "MAX_DOCUMENT_BYTES", SMALL_BYTE_LIMIT)
+            patch_store(scope, "MAX_DOCUMENT_DEPTH", replace(store.MAX_DOCUMENT_DEPTH, value=SMALL_DEPTH))
+            patch_store(scope, "YAML_ALIASES", replace(store.YAML_ALIASES, value=SMALL_ALIASES))
+            patch_store(scope, "MAX_DOCUMENT_BYTES", SMALL_BYTE_LIMIT)
             return read_yaml(root, path)
 
     monkeypatch.setattr(cases, "read_yaml", read_case_yaml)

@@ -21,11 +21,11 @@ import pytest
 from benchhand_contracts import schema_at
 from benchhand_core.flow.cel import CelCheck, CelIssue, ScopeSlot
 from benchhand_core.flow.definition import RuleListKind, RulesBundle, VerifiedRuleList
-from benchhand_core.record import store
 from benchhand_core.record.formats import parse_yaml
 from cel_expr_python import cel
 from record_support import convert
 from repo_support import CHECKOUT
+from store_support import patch_store
 
 REPOSITORY = CHECKOUT
 PROTOTYPE_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
@@ -167,7 +167,7 @@ def parse_each_text_once_cached(text: str, *, line_offset: int = 0) -> object:
 @pytest.fixture(autouse=True)
 def parse_each_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every flow test reads the record through `parse_each_text_once_cached`."""
-    monkeypatch.setattr(store, "parse_yaml", parse_each_text_once_cached)
+    patch_store(monkeypatch, "parse_yaml", parse_each_text_once_cached)
 
 
 _TEMPLATE: dict[str, Path] = {}

@@ -38,6 +38,7 @@ from benchhand_core.record.rules import annotation_index, annotations
 from benchhand_core.record.rules.assembly import Inventory
 from benchhand_core.record.store import MAX_DOCUMENT_DEPTH, YAML_ALIASES, byte_limit
 from benchhand_core.record.validate import validate
+from store_support import patch_store
 
 from record.annotation_support import sourced
 from record.profile.conftest import _recorded, approve_answers
@@ -337,7 +338,7 @@ def test_a_part_added_after_the_parts_are_counted_is_never_read(
             (added / "part.yaml").write_text(source.replace("LMP-0001", "LMP-0004"), encoding="utf-8")
         return found
 
-    monkeypatch.setattr(store, "_part_folders", list_then_add)
+    patch_store(monkeypatch, "_part_folders", list_then_add)
     opened = _opened(monkeypatch)
     findings = check_profile(printing)
     assert len(opened) <= bound.value

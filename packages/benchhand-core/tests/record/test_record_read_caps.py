@@ -20,6 +20,7 @@ from benchhand_core.record.evidence.guideline_files import Layer, discover
 from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
 from benchhand_core.record.migrate.yaml_edit import Document
 from benchhand_core.record.rules import run_limits
+from store_support import patch_store
 
 PRODUCT = documents.PRODUCT
 
@@ -45,7 +46,7 @@ def test_a_file_past_the_byte_cap_is_refused_unread(lamp_arm: Path, monkeypatch:
     """The cap of a file that isn't YAML (a YAML file has the tighter `record.yaml_max_bytes`, which
     test_record_yaml_limit.py covers)."""
     parsed: list[str] = []
-    monkeypatch.setattr(store, "parse_csv", lambda text, schema: parsed.append(text))
+    patch_store(monkeypatch, "parse_csv", lambda text, schema: parsed.append(text))
     with (lamp_arm / documents.BOM.path).open("wb") as sparse:
         sparse.truncate(formats.MAX_TEXT_BYTES + 1)
 
@@ -96,7 +97,7 @@ def small_row_cap(monkeypatch: pytest.MonkeyPatch) -> int:
     """The row cap both readers apply, lowered to `ROW_CAP` (a header and 100_000 rows is a 30 s build)."""
     assert store.CSV_ROWS.value == formats.MAX_CSV_ROWS, "the reported cap is the enforced one"
     monkeypatch.setattr(formats, "MAX_CSV_ROWS", ROW_CAP)
-    monkeypatch.setattr(store, "CSV_ROWS", replace(store.CSV_ROWS, value=ROW_CAP))
+    patch_store(monkeypatch, "CSV_ROWS", replace(store.CSV_ROWS, value=ROW_CAP))
     return ROW_CAP
 
 
@@ -150,7 +151,7 @@ def test_a_save_past_both_byte_caps_is_refused_by_the_yaml_cap_and_keeps_the_exi
     before = (lamp_arm / PRODUCT.path).read_bytes()
     yaml_bound = len(before) + 512
     text_bound = yaml_bound + 512
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", replace(store.MAX_DOCUMENT_BYTES, value=text_bound))
+    patch_store(monkeypatch, "MAX_DOCUMENT_BYTES", replace(store.MAX_DOCUMENT_BYTES, value=text_bound))
     product = record.product.model_copy(update={"general_tolerance": "t" * (text_bound + 1)})
 
     with run_limits.in_force(yaml_bytes=yaml_bound), pytest.raises(RecordTooLargeError) as refused:

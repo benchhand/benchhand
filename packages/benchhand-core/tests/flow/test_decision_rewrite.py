@@ -23,6 +23,7 @@ from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
 from benchhand_core.record import store
 from benchhand_core.record.model import Decision, as_json
+from store_support import patch_store
 
 from .test_decision_update import CITING, DECISIONS, INDEX, NOTE, PINS, boundary, cite_pins, tree
 from .test_decision_writer import design, write
@@ -387,7 +388,7 @@ def test_a_refused_retitle_leaves_every_linked_document_byte_identical(
 ) -> None:
     """A retitle that has read and rewritten its linked documents, refused by its record transaction, writes none
     of them."""
-    monkeypatch.setattr(store, "MAX_JOURNAL_BYTES", 1024)
+    patch_store(monkeypatch, "MAX_JOURNAL_BYTES", 1024)
     before = tree(cited)
 
     outcome = update_decision(boundary(cited), DecisionUpdate("DR-003", title=RETITLE))

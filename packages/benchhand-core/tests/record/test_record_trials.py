@@ -26,6 +26,7 @@ from benchhand_core.record.rules import trials
 from benchhand_core.record.rules.trials import BundleSeal, SealUnread, VersionSeal
 from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
+from store_support import patch_store
 
 VERSION_SHA = "a" * 64
 OTHER_VERSION_SHA = "b" * 64
@@ -338,7 +339,7 @@ def test_a_linked_trials_yaml_with_unchanged_contents_is_refused_and_not_read(
         reads.append(path)
         return read_text(root, path)
 
-    monkeypatch.setattr(store, "read_text", spy)
+    patch_store(monkeypatch, "read_text", spy)
     before = outside.read_bytes()
     with pytest.raises(RecordError) as refused:
         if bulk:

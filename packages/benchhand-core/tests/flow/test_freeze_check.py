@@ -41,10 +41,10 @@ from benchhand_core.flow.item_states import item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.transition import TransitionState, transition
 from benchhand_core.gateflow.definition import LoadedFlow
-from benchhand_core.record import store
 from benchhand_core.record.evidence.reader import version_digest
 from record.evidence.conftest import build as seal_version
 from record.evidence.conftest import build_legacy as build
+from store_support import patch_store
 
 from .conftest import PROTOTYPE_FLOW, copy_lamp_arm, parse_each_text_once_cached
 from .test_approval_scope import INSERT, _record
@@ -141,7 +141,7 @@ def freeze_record(tmp_path_factory: pytest.TempPathFactory) -> Path:
     shutil.copytree(PROTOTYPE_FLOW, folder)
     root = copy_lamp_arm(base, tmp_path_factory)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(store, "parse_yaml", parse_each_text_once_cached)
+        patch_store(patch, "parse_yaml", parse_each_text_once_cached)
         _approved_at_analysis(root, _freeze_flow(folder))
         _delete_interface(root, "IF-005")
         _flip_a_byte(root / INSERT)
@@ -326,7 +326,7 @@ def frozen_once(
     folder = base / "flow"
     shutil.copytree(PROTOTYPE_FLOW, folder)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(store, "parse_yaml", parse_each_text_once_cached)
+        patch_store(patch, "parse_yaml", parse_each_text_once_cached)
         listed = _listing(root)
         assert _freeze(root, _freeze_flow(folder)).decision_id == "DR-051"
     return listed, _decision(root, "DR-051")
