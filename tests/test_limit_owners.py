@@ -145,7 +145,13 @@ def test_the_scan_finds_each_spelling_of_the_tuple() -> None:
         (
             "benchhand_core.kernel.limits",
             "016",
-            {"kernel.build_workers", "kernel.diff_time_budget_s", "kernel.diff_reply_headroom_s"},
+            {
+                "kernel.build_workers",
+                "kernel.diff_time_budget_s",
+                "kernel.diff_reply_headroom_s",
+                "kernel.source_max_files",
+                "kernel.source_max_bytes",
+            },
         ),
         (
             "benchhand_core.record.limits",

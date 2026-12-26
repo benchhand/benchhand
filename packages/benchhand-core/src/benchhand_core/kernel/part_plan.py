@@ -35,13 +35,16 @@ A part that can't be asked is refused before dispatch, alone, with a named findi
 validate (its own findings), it names a kernel no provider builds (``build.kernel_unknown``), it binds a name that
 isn't in ``[build.inputs]`` or that the job didn't stage below its ``source`` (``build.input_unbound``), or its
 model would be outside its folder (``build.path_refused``), or its request passes the protocol's bounds, such as
-more than 1,000 parameters (``build.request_invalid``). A kernel's stage that passes the protocol's bounds, such as
+more than 1,000 parameters (``build.request_invalid``), or its ``sources`` pass the part's budget of files or bytes,
+or its request a kernel worker's frame (``build.sources_too_large``, :mod:`~benchhand_core.kernel.source_budget`).
+A kernel's stage that passes the protocol's bounds, such as
 its count of parts, refuses each of its parts with ``build.request_invalid``. A ``benchhand.toml`` that doesn't
 validate refuses every part. A part is never built from a guess. This module reads files only, so it runs where no git is installed, such as a kernel's test
 environment."""
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -60,6 +63,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from pydantic import ValidationError
 
+from benchhand_core.kernel.source_budget import SourceBudget, SourceSizes, frame_refusal
 from benchhand_core.project.load import Loaded, load_part, part_file
 from benchhand_core.project.settings import load_project_settings
 from benchhand_core.record.finding import error
@@ -70,6 +74,7 @@ __all__ = [
     "FONT_PARAMETER",
     "INPUT_UNBOUND",
     "KERNEL_UNKNOWN",
+    "SOURCES_TOO_LARGE",
     "PartStages",
     "PlanRecord",
     "StagedFile",
@@ -84,6 +89,7 @@ INPUT_UNBOUND = "build.input_unbound"
 FONT_CONFLICT = "build.font_conflict"
 PATH_REFUSED = "build.path_refused"
 REQUEST_INVALID = "build.request_invalid"
+SOURCES_TOO_LARGE = "build.sources_too_large"
 PARTS_DIR = "parts"
 LIB = "lib/"
 """The project's shared model helpers, which every part's model may read."""
@@ -141,6 +147,7 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
     make_folders: bool = True,
     record: PlanRecord | None = None,
     saved: Mapping[str, str] | None = None,
+    budget: SourceBudget | None = None,
 ) -> PartStages:
     """The stages of the parts with a model below ``source`` (all of them, or those of ``parts``), with ``inputs`` the staged
     ``[build.inputs]`` files by name and the outputs below ``out_dir``, or below ``out_dir(kernel)`` for a part
@@ -148,7 +155,8 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
     with no link followed. The stages are made from ``record`` when it is given, read from ``source`` otherwise.
     ``saved``, the sha256 of each source file of the version by its path, gives each request its ``sources``: the
     files below its part's folder and ``lib/``, which its kernel reads once, checks and builds from (bead
-    bhn-zr467)."""
+    bhn-zr467). A part whose ``sources`` pass ``budget``, the registry's defaults when None, is refused alone with
+    ``build.sources_too_large``, never cut (bead bhn-unu8x)."""
     pinned = record if record is not None else _read(source, parts)
     settings = pinned.settings
     if settings.model is None:
@@ -158,10 +166,9 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
     staged = {name: each for name, each in inputs.items() if declared.get(name) == _absolute(each.path)}
     asked: list[_Asked] = []
     refused: list[Finding] = []
+    sources = _Sources(source, saved, budget or SourceBudget.default())
     for pn, loaded in _wanted(pinned.parts, parts):
-        found = _ask(
-            (source, pn, loaded), default, staged, (out_dir, make_folders), _sources(source, pn, saved)
-        )
+        found = _ask((source, pn, loaded), default, staged, (out_dir, make_folders), sources)
         if isinstance(found, _Asked):
             asked.append(found)
         elif found is not None:
@@ -170,19 +177,34 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
     return PartStages(stages, (*refused, *conflicts))
 
 
-def _sources(source: Path, pn: str, saved: Mapping[str, str] | None) -> dict[str, Any]:
-    """The request's ``sources`` for the part ``pn``: each file of ``saved`` below its folder and ``lib/``, but its
-    ``part.toml``, whose pinned values the request carries, below ``source``; nothing when ``saved`` is None. They are
-    the files the part's key holds (:func:`~benchhand_core.kernel.part_key.key_files`)."""
-    if saved is None:
-        return {}
-    own = part_file(pn)
-    files = {
-        path: sha256
-        for path, sha256 in sorted(saved.items())
-        if path.startswith((f"{PARTS_DIR}/{pn}/", LIB)) and path != own
-    }
-    return {"sources": {"root": str(source.resolve()), "files": files}}
+class _Sources:
+    """The ``sources`` of each part's request: each file of ``saved`` below the part's folder and ``lib/``, but its
+    ``part.toml``, whose pinned values the request carries, below ``source``; none when ``saved`` is None. They are
+    the files the part's key holds (:func:`~benchhand_core.kernel.part_key.key_files`). Those of one part are
+    refused when they pass ``budget``."""
+
+    def __init__(self, source: Path, saved: Mapping[str, str] | None, budget: SourceBudget) -> None:
+        self._source = source
+        self._saved = saved
+        self._budget = budget
+        self._sizes = SourceSizes(source)
+
+    def of(self, pn: str) -> dict[str, Any] | Finding:
+        """The request's ``sources`` for the part ``pn``, or ``build.sources_too_large``."""
+        if self._saved is None:
+            return {}
+        own = part_file(pn)
+        files = {
+            path: sha256
+            for path, sha256 in sorted(self._saved.items())
+            if path.startswith((f"{PARTS_DIR}/{pn}/", LIB)) and path != own
+        }
+        why = self._budget.files_refusal(pn, len(files)) or self._budget.bytes_refusal(
+            pn, self._sizes.total(files)
+        )
+        if why is not None:
+            return error(SOURCES_TOO_LARGE, own, why, subject=pn)
+        return {"sources": {"root": str(self._source.resolve()), "files": files}}
 
 
 def _read(source: Path, wanted: Collection[str] | None) -> PlanRecord:
@@ -239,9 +261,9 @@ def _ask(
     default: str,
     inputs: Mapping[str, StagedFile],
     out: tuple[OutDir, bool],
-    sources: Mapping[str, Any],
+    sources: _Sources,
 ) -> _Asked | list[Finding] | None:
-    """The request of part ``pn`` from its ``loaded`` part.toml, with ``sources``, the findings that refuse it, or
+    """The request of part ``pn`` from its ``loaded`` part.toml, with its ``sources``, the findings that refuse it, or
     None for a part with no model, such as one imported as STEP."""
     source, pn, loaded = part_of
     if loaded.model is None or loaded.document is None:
@@ -256,8 +278,14 @@ def _ask(
     kernel = _kernel(pn, part.kernel or default)
     model = _model_path(source, pn, part.model)
     bound = _bound(pn, part, inputs)
-    problems = [each for each in (kernel, model, *bound.values()) if isinstance(each, Finding)]
-    if problems or not isinstance(kernel, KernelName) or not isinstance(model, Path):
+    listed = sources.of(pn)
+    problems = [each for each in (kernel, model, *bound.values(), listed) if isinstance(each, Finding)]
+    if (
+        problems
+        or isinstance(listed, Finding)
+        or not isinstance(kernel, KernelName)
+        or not isinstance(model, Path)
+    ):
         return problems
     refs = {name: ref for name, ref in bound.items() if isinstance(ref, KernelFileRef)}
     value = {
@@ -269,14 +297,23 @@ def _ask(
         "parameters": _parameters(loaded.document.get("parameters") or {}),
         **({"inputs": {name: ref.model_dump(mode="json") for name, ref in refs.items()}} if refs else {}),
         **_manufacture(part.manufacture),
-        **sources,
+        **listed,
     }
     try:
         request = KernelPartRequest.model_validate(value)
     except ValidationError as failure:
         message = f"{pn} can't be sent to its kernel: {failure.errors()[0]['msg']}"
         return [error(REQUEST_INVALID, part_file(pn), message, subject=pn)]
+    too_large = frame_refusal(pn, _frame_bytes(request))
+    if too_large is not None:
+        return [error(SOURCES_TOO_LARGE, part_file(pn), too_large, subject=pn)]
     return _Asked(kernel, request, refs.get(FONT_PARAMETER))
+
+
+def _frame_bytes(request: KernelPartRequest) -> int:
+    """The bytes of ``request`` as the kernel pool frames it: compact UTF-8 JSON, as the stage holds it."""
+    body = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return len(json.dumps(body, separators=(",", ":")).encode("utf-8"))
 
 
 def _out_folder(out: tuple[OutDir, bool], kernel: KernelName) -> tuple[Path, bool]:

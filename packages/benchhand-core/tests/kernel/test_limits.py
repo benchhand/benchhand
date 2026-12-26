@@ -24,8 +24,10 @@ from benchhand_core.config import (
 )
 from benchhand_core.config import limits as limits_module
 from benchhand_core.config.limit_owners import LIMIT_OWNERS
+from benchhand_core.record.limits import ENTRIES as RECORD_ENTRIES
 
 NAMES = ("kernel.build_workers", "kernel.diff_time_budget_s", "kernel.diff_reply_headroom_s")
+SOURCE_NAMES = ("kernel.source_max_files", "kernel.source_max_bytes")
 
 
 def _paths(tmp_path: Path, project: str | None = None) -> ConfigPaths:
@@ -52,7 +54,7 @@ def test_the_module_is_a_listed_limit_owner() -> None:
 def test_the_fixed_caps_are_no_registry_entries() -> None:
     kernel = {e.name for e in limits_module.REGISTRY.entries() if e.name.startswith("kernel.")}
 
-    assert kernel == set(NAMES)
+    assert kernel == {*NAMES, *SOURCE_NAMES}
 
 
 def test_with_no_file_each_kernel_limit_has_its_default(tmp_path: Path) -> None:
@@ -119,3 +121,32 @@ def test_a_fixed_cap_is_not_a_key_of_the_kernel_table(tmp_path: Path) -> None:
     assert [(f.code, f.pointer) for f in loaded.findings] == [
         (SETTINGS_UNKNOWN_KEY, "/kernel/max_artifact_bytes")
     ]
+
+
+def test_a_build_request_s_source_budget_defaults_to_the_frame_and_evidence_budgets(tmp_path: Path) -> None:
+    _, resolved = _resolve(tmp_path)
+
+    assert [resolved.values[name] for name in SOURCE_NAMES] == [
+        LimitValue("kernel.source_max_files", 4096, LimitSource.default),
+        LimitValue("kernel.source_max_bytes", 268435456, LimitSource.default),
+    ]
+    assert (
+        resolved.values["kernel.source_max_bytes"].value
+        == RECORD_ENTRIES["evidence.job_threshold_bytes"].default
+    )
+
+
+def test_the_source_ceilings_are_the_protocol_s_file_bound_and_the_job_s_source_bound(tmp_path: Path) -> None:
+    at_ceiling = f"[kernel]\nsource_max_files = 10000\nsource_max_bytes = {4 << 30}\n"
+    over_it = f"[kernel]\nsource_max_files = 10001\nsource_max_bytes = {(4 << 30) + 1}\n"
+
+    _, within = _resolve(tmp_path / "at", at_ceiling)
+    loaded, beyond = _resolve(tmp_path / "over", over_it)
+
+    assert [within.values[name].value for name in SOURCE_NAMES] == [10000, 4 << 30]
+    assert within.findings == ()
+    assert sorted((f.code, f.pointer) for f in beyond.findings) == [
+        (SETTINGS_LIMIT_OUT_OF_RANGE, "/kernel/source_max_bytes"),
+        (SETTINGS_LIMIT_OUT_OF_RANGE, "/kernel/source_max_files"),
+    ]
+    assert loaded.findings == ()

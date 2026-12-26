@@ -319,12 +319,22 @@ def test_the_root_examples_load_into_the_generated_models() -> None:
     assert diff.complete is False
 
 
-def test_an_empty_kernel_table_takes_the_three_defaults() -> None:
+def test_an_empty_kernel_table_takes_the_defaults() -> None:
     settings = KernelSettings.model_validate({})
     assert (settings.build_workers, settings.diff_time_budget_s, settings.diff_reply_headroom_s) == (4, 30, 5)
+    assert (settings.source_max_files, settings.source_max_bytes) == (4096, 268435456)
 
 
-@pytest.mark.parametrize("field", ["build_workers", "diff_time_budget_s", "diff_reply_headroom_s"])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "build_workers",
+        "diff_time_budget_s",
+        "diff_reply_headroom_s",
+        "source_max_files",
+        "source_max_bytes",
+    ],
+)
 def test_a_kernel_setting_below_its_minimum_of_one_is_refused(field: str) -> None:
     assert _paths(SETTINGS, {field: 0}) == [(f"/{field}", f"{SETTINGS}#/properties/{field}/minimum")]
 
