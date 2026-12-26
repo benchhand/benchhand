@@ -262,9 +262,9 @@ jobs:
           name: release-dist
           path: dist
       # An installed host takes benchhand's own wheels from this wheelhouse only as its SHA256SUMS lists them
-      # (benchhand_core.freecad.workspace), so every gate below needs the SHA256SUMS the release job publishes,
-      # written the same way, before the first of them reads the folder. The build artifact stays without it:
-      # check-pypi refuses a file that is neither a wheel nor an sdist.
+      # when a provider lock holds placeholder pins (benchhand_core.freecad.workspace), so the folder gets the
+      # SHA256SUMS the release job publishes, written the same way, before any gate can start an installed kernel
+      # provider. The build artifact stays without it: check-pypi refuses a file that is neither a wheel nor an sdist.
       - name: The SHA256SUMS the release publishes, before any gate reads the wheelhouse
         run: (cd dist && sha256sum -- * > SHA256SUMS)
       # A provider built from a folder of its own runs in an environment the host builds for it, never in this one.
