@@ -245,6 +245,7 @@ from benchhand_core.kernel.document_stage import (
     expected_tree,
     exported,
 )
+from benchhand_core.kernel.drift import BuiltParts, Drift, drift_check
 from benchhand_core.kernel.fea_stage import (
     FEA_OUT,
     SOLVER,
@@ -599,7 +600,9 @@ class BuildCall:
     with none, the build plans no document, ``processes``, the process plugins and the kernel that measures their
     parts: with none, no plugin runs and a made part's process pair is ``unknown`` with ``process.unsupported``, and
     ``dynamics``, the port a motion case's masses and hold are sent through
-    (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``."""
+    (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``, and ``drift``, what
+    the build's ``drift_accepted`` is judged with (:mod:`~benchhand_core.kernel.drift`): with none, it stays
+    ``check.not_built``."""
 
     version: str
     job_id: str
@@ -610,6 +613,7 @@ class BuildCall:
     document: DocumentExport | None = None
     processes: Processes | None = None
     dynamics: Requests | None = None
+    drift: Drift | None = None
 
 
 def build_version(
@@ -1884,6 +1888,13 @@ def _finish(
     _changed_documents(taken, built)
     _changed_fcstd(taken, built)
     measured = _verified(taken, built)
+    drifted = drift_check(
+        call.drift,
+        expected,
+        BuiltParts(job, built.rows, built.parts, built.steps, built.geometry, built.lock),
+    )
+    expected = drifted.expected
+    built.findings.extend(drifted.findings)
     present = outputs_present(plan, None, built.process.unplanned, measured=measured[: len(plan)])
     matched = match(
         expected,
@@ -1893,6 +1904,7 @@ def _finish(
             *_credited_process(built, measured),
             *_credited_fea(built, record),
             *_credited_motion(built),
+            *drifted.results,
         ],
     )
     data = _checks_bytes(job, matched.results, built.declared)
