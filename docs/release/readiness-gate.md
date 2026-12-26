@@ -88,14 +88,14 @@ A `[[scenario]]` runs one trusted argv from `TRUSTED_SCENARIOS`, pinned like a c
 
 The full test suite isn't a command item: the candidate workflow runs all of `ci.yml` on the tagged commit instead.
 
-The acceptance tests carry the `wheel` marker as well as their candidate's marker. The default `pytest` run skips them, and `task test-wheel` and the CI `wheels` job run them on every pull request. A change that breaks a candidate's acceptance therefore fails before any tag.
+The acceptance tests of rc.1 to rc.6 carry the `wheel` marker as well as their candidate's marker. The default `pytest` run skips them, and `task test-wheel` and the CI `wheels` job run them on every pull request. A change that breaks one of those acceptances therefore fails before any tag. rc.9's `rc9` is not a `wheel` test: it builds every provider environment and three lamp builds, which outlasts the wheels job, so only the release gate and the macOS workflow run it.
 
 ### Add a candidate's acceptance
 
 1. Write the tests, marked `wheel` and `rcN`, in `tests/test_acceptance_rcN.py`. They install the workspace wheels into a fresh venv, and they use `BENCHHAND_RC_DIST` when it is set, as `tests/test_acceptance_rc1.py` does. They drive the candidate's components from outside the checkout.
 2. Register the marker in `[tool.pytest.ini_options] markers` in `pyproject.toml`.
 3. Add `"acceptance-rcN"` to `TRUSTED_COMMANDS` and a matching `[[command]]` to `release-gate.toml`, with the same argv and `rcN` as the marker.
-4. Set the candidate's `[[candidate]]` entry: `n`, `summary` (its phase summary path), `acceptance` (`acceptance-rcN`) and `cut` (the bead id of "Cut X.Y.Z-rc.N"). `release-gate.toml` already lists rc.1 to rc.12 with their cut beads. From rc.9 on, `summary` and `acceptance` are `""`, which means not set yet. Every tag that covers such a candidate fails: its own tag, each later one and the stable tag. None can pass before the lead sets both.
+4. Set the candidate's `[[candidate]]` entry: `n`, `summary` (its phase summary path), `acceptance` (`acceptance-rcN`) and `cut` (the bead id of "Cut X.Y.Z-rc.N"). `release-gate.toml` already lists rc.1 to rc.13 with their cut beads. From rc.10 on, `summary` and `acceptance` are `""`, which means not set yet. Every tag that covers such a candidate fails: its own tag, each later one and the stable tag. None can pass before the lead sets both.
 
 The earlier candidates' items stay. Every candidate runs every acceptance item so far, so rc.4 still proves what rc.1 did.
 

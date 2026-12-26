@@ -590,6 +590,18 @@ disposition = "keep"
 reason = "pint oracle for the unit table"
 
 [[module]]
+path = "tests/test_rc_candidate.py"
+disposition = "keep"
+bead = "bhn-ni4ib.27"
+reason = "new v8 test module: the wheelhouse the rc.9 smoke installs from when BENCHHAND_RC_DIST supplies wheels, copied with a SHA256SUMS written over them unless the release's own is there"
+
+[[module]]
+path = "tests/test_rc_m3_checks.py"
+disposition = "keep"
+bead = "bhn-ni4ib.27"
+reason = "new v8 test module: the rc.9 smoke's own assertions on crafted job directories, failing a build that leaves a required file out of its receipt and a reused part whose bytes or producer aren't its first build's"
+
+[[module]]
 path = "tests/test_readonly_commands.py"
 disposition = "keep"
 reason = "drift check of read-only subcommands; v8 adds verify, diff, versions, machine and recovered list through the same table"

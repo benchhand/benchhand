@@ -23,9 +23,12 @@ never on prose:
 3. the job directory `.benchhand/tmp/job-<id>/`: its `receipt.json` and `checks.json` pass their contracts; the
    receipt names the job, the project, the version's commit and the sha256 of `checks.json`; its expected pairs are
    the results' pairs, one result each; each output row's file holds the bytes and size it lists; each made part has
-   its STEP and each FDM part its print files; `outputs_present` passes;
+   its STEP and each FDM part its print files, and the print hints, the product's STEP, the scene, the viewer, the
+   report and the environment lock are listed and hold bytes, each required by the flow itself and not by the build's
+   own `outputs_present`, which passes as well;
 4. the part cache: a user's edit of `spec.md`, which no part key reads, and `version.save` of B; B's build reuses
-   every keyed part from A's entries, each output A's bytes; then `record.edit` of one input a made part's key reads
+   every keyed part from A's entries, and every output A listed for a reused part comes back in B and in C with A's
+   sha256 and size and the entry as its producer; then `record.edit` of one input a made part's key reads
    (`Consumed`), `version.save` of C and its build: that part misses and is built under another key, and every
    other keyed part is reused. A part with a load case has no key on a host without gmsh and ccx, whose probe keys
    its solves, so it is built in every build;
@@ -71,6 +74,20 @@ BUILD_S = 3600
 BUILDS = ("A", "B", "C")
 SPEC = "spec.md"
 PRINT_FILES = ("3mf", "stl")
+PRODUCT_ROLES = (
+    "step/product.step",
+    "assemble/models/assembly/scene.step",
+    "assemble/models/assembly/scene.glb",
+    "viewer/index.html",
+    "viewer/product.glb",
+    "report/report.json",
+    "report/index.html",
+    "report/report.pdf",
+    "report/bom.csv",
+    "env/lock.txt",
+)
+"""The files of an assembled product that every build lists (design-v8.7 §2 Required outputs, §3 Build tree): its
+STEP and scene, the viewer, the report and the environment lock."""
 SOLVER_TOOLS = ("gmsh", "ccx")
 """The programs `solver-calculix` runs, found in a FreeCAD install or on `PATH`; without both, a load case's results
 are `unknown` with `fea.solver_missing`."""
@@ -374,14 +391,54 @@ def _check_job(run: M3Run, build: Build) -> None:
         assert path.stat().st_size == row["size"], row
     assert sorted(build.rows()) == sorted(states), build.receipt["parts"]
     assert {pn: row["source"] for pn, row in build.rows().items()} == states
-    for pn, process in run.facts.made.items():
-        assert build.output(f"step/{pn}.step") is not None, pn
-        if process == "fdm":
-            for kind in PRINT_FILES:
-                assert build.output(f"print/{pn}.{kind}") is not None, (pn, kind)
-    if any(process == "fdm" for process in run.facts.made.values()):
-        assert build.output("print/hints.json") is not None
+    check_outputs(run.facts, build)
     assert build.results("outputs_present")["project"]["status"] == "pass", build.results("outputs_present")
+
+
+def expected_roles(facts: Project) -> list[str]:
+    """Every role a build of `facts` must list, from the project's own parts and the roles of design-v8.7 §2
+    Required outputs: never read from the build's `outputs_present` or its plan, which this check doesn't trust."""
+    roles = [f"step/{pn}.step" for pn in facts.made]
+    for pn, process in facts.made.items():
+        if process == "fdm":
+            roles += [f"print/{pn}.{kind}" for kind in PRINT_FILES]
+    if "fdm" in facts.made.values():
+        roles.append("print/hints.json")
+    return [*roles, *PRODUCT_ROLES]
+
+
+def check_outputs(facts: Project, build: Build) -> None:
+    """Every role `expected_roles` names is one row of the receipt, with bytes, and the file at it in the job directory
+    holds the sha256 and size the row lists: a build can't pass by leaving a file out of its own list."""
+    listed = [row["role"] for row in build.receipt["outputs"]]
+    assert len(set(listed)) == len(listed), "a role listed twice"
+    missing = [role for role in expected_roles(facts) if build.output(role) is None]
+    assert missing == [], f"the receipt lists none of {missing}"
+    for role in expected_roles(facts):
+        row = build.output(role)
+        assert row is not None and row["size"] >= 1, (role, row)
+        assert build.files.get(role) == row["sha256"], (role, row)
+        assert (build.folder / role).stat().st_size == row["size"], (role, row)
+
+
+def check_reused_artifacts(first: Build, later: Build) -> None:
+    """Each part `later` reused has the bytes of the build `first` made it with: it names an entry under `first`'s
+    key, every output `first` lists for the part comes back under that entry with the same sha256 and size, and each
+    output the entry gives that `first` lists is that output's. Files an entry holds that `first` didn't list, such
+    as a reused part's build record, have only the entry as their producer."""
+    firsts = {row["role"]: row for row in first.receipt["outputs"]}
+    for pn, row in later.rows().items():
+        if row["source"] != "reused":
+            continue
+        entry = f"part-cache/{first.rows()[pn]['key']}"
+        assert row["entry"] == entry, (pn, row)
+        given = {each["role"]: each for each in later.receipt["outputs"] if each["producer"] == entry}
+        made = {role: each for role, each in firsts.items() if each["subject"] == pn}
+        assert made, f"{first.version} lists no output of {pn}"
+        assert set(made) <= set(given), (pn, sorted(set(made) - set(given)))
+        for role, each in made.items():
+            assert not each["producer"].startswith("part-cache/"), (pn, each)
+            assert (given[role]["sha256"], given[role]["size"]) == (each["sha256"], each["size"]), (pn, role)
 
 
 def _check_readback(run: M3Run, build: Build) -> None:
@@ -483,4 +540,6 @@ def _check_reuse(run: M3Run) -> None:
         elif pn not in unkeyed:
             assert (row["source"], row["key"]) == ("reused", first[pn]["key"]), row
     finding_codes = [finding["code"] for build in (a, b, c) for finding in build.result["result"]["findings"]]
+    for build in (b, c):
+        check_reused_artifacts(a, build)
     assert "kernel.reuse_unkeyed" not in finding_codes, finding_codes

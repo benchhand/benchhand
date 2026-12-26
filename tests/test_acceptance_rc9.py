@@ -10,7 +10,7 @@ tests/_rc_m3.py's flow drives the installed `benchhand mcp` over stdio on a copy
 `lamp-fdm` with one load case on LMP-0001's base plate, so the build runs the static analysis too. It saves 0.1.0
 and builds it as a job into its job directory; it saves 0.1.1 after a change to `spec.md` alone, whose build reuses
 the parts from the part cache; and it saves 0.1.2 after LMP-0004's `shade_wall` goes from 2.4 to 2.5 mm, whose
-build misses for LMP-0004 alone. Each build's receipt, `checks.json` and outputs, the print-file readback, the joint
+build misses for LMP-0004, and for LMP-0001 on a host without gmsh and ccx. Each build's receipt, `checks.json` and outputs, the print-file readback, the joint
 sweep and the static analysis are asserted on their payloads and files, and `flow.guide` after each. A provider this
 host lacks gives its documented outcome, never a skip: lib3mf on Linux arm64 (`readback.oracle_missing`), gmsh and
 ccx (`fea.solver_missing`). The M3 gate itself runs the same flow on the owner's gate-test record, in

@@ -313,17 +313,19 @@ def test_the_preflight_of_an_installed_kernel_resolves_the_key_it_launches_under
         assert UNPUBLISHED_SHA256 not in text
 
 
-def _entry_wheelhouse(root: Path) -> dict[str, str]:
+def _entry_wheelhouse(root: Path, marker: str = "") -> dict[str, str]:
     """A release's wheelhouse with a ``benchhand-kernel`` wheel for each kernel, its ``__main__`` running the fixture
     kernel (``_entry_locks``), and its ``SHA256SUMS``; and the lock each kernel ships for it: ``synthpkg``, and
     ``benchhand-kernel`` at that wheel's version with the placeholder's sha256, as a release stamps the kernels'
-    locks (bhn-qhi2r)."""
+    locks (bhn-qhi2r). A ``marker`` is a comment in the ``__main__``, so two wheelhouses ship other bytes under the
+    same versions."""
     root.mkdir()
     package = {
         "benchhand_kernel/__init__.py": "",
         "benchhand_kernel/__main__.py": kernel_main(
             FIXTURES / "fake_kernel_provider.py", ENTRY_VERSIONS, SEARCH
-        ),
+        )
+        + f"# {marker}\n",
     }
     sums = ""
     for version in ENTRY_VERSIONS.values():
@@ -383,7 +385,8 @@ def test_after_the_start_warm_up_a_build_over_another_same_version_kernel_wheel_
     warmer one, so its preflight answers. From the lock as it ships, the placeholder pin of ``benchhand-kernel`` still
     in it, two wheelhouses whose same-version kernel wheels differ would share that answer's key, and a part the
     first built would be credited to code the second never ran. The answer resolves each wheelhouse's filled lock
-    instead (M3.R, bead bhn-ni4ib.27), so the two keys differ."""
+    instead (M3.R, bead bhn-ni4ib.27), so the two keys differ. Both builds launch the wheel's entry point, so each
+    part is keyed and the second's miss is the keys', not an unkeyed build's: with the same key it would be reused."""
     uv = shutil.which("uv")
     assert uv is not None, "the build tests need uv"
     (tmp_path / "w").mkdir()
@@ -391,9 +394,9 @@ def test_after_the_start_warm_up_a_build_over_another_same_version_kernel_wheel_
     version = saved(project.save("the lamp")).version
     builds: list[BuildDone] = []
     for house in ("house-a", "house-b"):
-        _wheelhouse(tmp_path / house, body=f"WHEELHOUSE = {house!r}\n")
+        locks = _entry_wheelhouse(tmp_path / house, marker=house)
         builder = EnvironmentBuilder(uv, tmp_path / "cache", wheelhouse=tmp_path / house)
-        host = _host(tmp_path, project.folder, builder, monkeypatch, None, "measured")
+        host = _host(tmp_path, project.folder, builder, monkeypatch, None, locks=locks, entry=True)
         report = _report(tmp_path, project.folder)
         try:
             assert warm_runnable(host, report) is not None
@@ -410,10 +413,14 @@ def test_after_the_start_warm_up_a_build_over_another_same_version_kernel_wheel_
     first, second = builds
     assert not first.failed, first.errors
     assert not second.failed, second.errors
-    assert _receipt_parts(second)
-    assert all(each["source"] == "built" for each in _receipt_parts(second)), _receipt_parts(second)
-    unkeyed = {(each.code, each.subject) for each in second.findings}
-    assert {("kernel.reuse_unkeyed", name) for name in KERNELS} <= unkeyed, second.findings
+    assert [each.code for each in second.findings if each.code == "kernel.reuse_unkeyed"] == []
+    rows = {each["pn"]: each for each in _receipt_parts(second)}
+    assert rows and {each["source"] for each in rows.values()} == {"built"}, rows
+    keys = [
+        {each["key_document"]["runtime_key"] for each in _receipt_parts(done) if "key_document" in each}
+        for done in builds
+    ]
+    assert keys[0] and keys[1] and not keys[0] & keys[1], keys
 
 
 @pytest.mark.usefixtures("wheels")
