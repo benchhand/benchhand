@@ -6,7 +6,7 @@
 
 A run that starts on a project, and any command, resolves the limits of the user's file, the project's file and
 ``--limit`` once at start. A server that starts with no project reads a project's settings when it binds, through
-``project.open`` or the root discovery, and keeps them as the binding's one snapshot (``ProjectLimits.bind``): the
+``project.open`` or the root discovery, and keeps them as the binding's one snapshot (``ProjectLimits.read``): the
 loaded configuration, the limits with the run's ``--limit`` values on top, and the loader's findings and file reads.
 The chain, the job service, the provider host and the request bound of that project all read this one snapshot, and
 an edit of the file after the bind changes none of them.
@@ -24,7 +24,7 @@ bound plus the margin of FR-038. A project value that fails that cross-check is 
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -75,28 +75,36 @@ class ProjectLimits:
         """The ``--limit`` values of the run, by name."""
         self._lock = threading.Lock()
         self._held: dict[Path, Bound] = {}
+        self.discovery_refusal: Callable[[], tuple[Finding, ...]] = tuple
+        """The findings of the root discovery's latest refusal while the session is unbound, or none."""
 
     def __call__(self, root: Path | None) -> SettingsInForce:
         """The settings in force for a call on ``root``; raises ``LimitsRefused`` when they can't be known."""
         return self.bound(root).settings
 
-    def bind(self, root: Path) -> tuple[Finding, ...]:
-        """Read ``root``'s settings as the snapshot of its binding and hold it, in place of one read before: the
-        findings that refuse its binding, and nothing held, or none. The start's project is never read again."""
+    def read(self, root: Path) -> tuple[tuple[Finding, ...], Callable[[], None] | None]:
+        """Read ``root``'s settings as the snapshot of its binding: the findings that refuse it, with nothing to hold,
+        or none, with the function that holds the snapshot. The caller runs it once its binding is the one that
+        won, so a read that lost the bind never replaces what the winner holds. The start's project is never read
+        again."""
         if root == self._start_root:
-            return ()
+            return (), None
         found = self._read(root)
         if isinstance(found, tuple):
-            return found
+            return found, None
+        return (), lambda: self._hold(root, found)
+
+    def _hold(self, root: Path, found: Bound) -> None:
         with self._lock:
             self._held[root] = found
-        return ()
 
     def bound(self, root: Path | None) -> Bound:
         """The snapshot of ``root``: the start's, the one its bind held or, for a binding made without one, read now
         and held. Raises ``LimitsRefused`` when that read is refused, holding nothing, so a fixed file is read by
         the next call."""
-        if root is None or root == self._start_root:
+        if root is None:
+            return self._unbound()
+        if root == self._start_root:
             return self.start
         with self._lock:
             held = self._held.get(root)
@@ -107,6 +115,16 @@ class ProjectLimits:
             raise LimitsRefused(found)
         with self._lock:
             return self._held.setdefault(root, found)
+
+    def _unbound(self) -> Bound:
+        """The snapshot of a call with no project bound: the start's, with the latest refusal of the root discovery
+        among its findings, so ``env.doctor`` doesn't report a clean configuration for a root whose file the
+        discovery refused (spec 014, FR-040)."""
+        refused = self.discovery_refusal()
+        if not refused:
+            return self.start
+        findings = (*self.start.loaded.findings, *refused)
+        return replace(self.start, settings=replace(self.start.settings, findings=findings))
 
     def request_bound(self, root: Path | None) -> int:
         """The request bound the transport reads the next request under while ``root`` is bound: the snapshot's,
@@ -136,21 +154,26 @@ def cross_checked(
     loaded: LoadedConfig[BenchhandConfig], resolved: ResolvedLimits, start: ResolvedLimits
 ) -> tuple[ResolvedLimits, tuple[Finding, ...]]:
     """``resolved`` with the request bound at most the start's and at least the argument bound plus the margin
-    (FR-038, FR-040), and a warning for each project value the cross-check ignored. The request bound is ignored when
-    the bind lowered it; otherwise the argument bound the bind raised is."""
+    (FR-038, FR-040), and a warning for each project value the cross-check ignored. The pair is checked again after
+    each value falls back to the start's, the request bound first: a project that raised the argument bound and
+    lowered the request bound has both ignored when the start's request bound alone can't carry its argument bound."""
     values = dict(resolved.values)
     if values[REQUEST_BOUND].value > start.values[REQUEST_BOUND].value:
         values[REQUEST_BOUND] = start.values[REQUEST_BOUND]
-    if values[REQUEST_BOUND].value >= values[ARGUMENT_BOUND].value + REQUEST_MARGIN_BYTES:
-        return replace(resolved, values=values), ()
-    ignored = REQUEST_BOUND if values[REQUEST_BOUND] != start.values[REQUEST_BOUND] else ARGUMENT_BOUND
-    if values[ignored] == start.values[ignored]:
-        return replace(
-            resolved, values=values
-        ), ()  # the start's own values fail it: nothing the bind set to ignore
-    found = _ignored(loaded, values[ignored])
-    values[ignored] = start.values[ignored]
-    return replace(resolved, values=values), found
+    found: list[Finding] = []
+    for name in (REQUEST_BOUND, ARGUMENT_BOUND):
+        if _consistent(values):
+            break
+        if values[name] == start.values[name]:
+            continue  # the start's own value: nothing the bind set to ignore
+        found.extend(_ignored(loaded, values[name]))
+        values[name] = start.values[name]
+    return replace(resolved, values=values), tuple(found)
+
+
+def _consistent(values: Mapping[str, LimitValue]) -> bool:
+    """Whether the request bound leaves the margin of FR-038 over the argument bound."""
+    return values[REQUEST_BOUND].value >= values[ARGUMENT_BOUND].value + REQUEST_MARGIN_BYTES
 
 
 def _ignored(loaded: LoadedConfig[BenchhandConfig], value: LimitValue) -> tuple[Finding, ...]:

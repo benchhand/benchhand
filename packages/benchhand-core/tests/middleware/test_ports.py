@@ -134,3 +134,56 @@ def test_the_ports_import_no_contract_model() -> None:
     } | {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
 
     assert not [name for name in imported if name.startswith("benchhand_contracts")], sorted(imported)
+
+
+def test_a_root_offer_that_lost_the_bind_holds_no_snapshot(tmp_path: Path) -> None:
+    """Bead bhn-04j49: the snapshot an offer read is held with the binding it wins; a later answer that superseded
+    the offer while it read leaves nothing held and nothing bound."""
+    root = tmp_path / "lamp"
+    root.mkdir()
+    session = ports.ServerSession()
+    held: list[Path] = []
+
+    def settle(folder: Path) -> ports.Settled:
+        session.withdraw()  # the discovery answers again while this read runs
+        return (), lambda: held.append(folder)
+
+    session.settle_with(settle)
+    session.offer(root, lambda _root: None, "root")
+
+    assert (session.binding(), held) == (None, [])
+
+
+def test_a_root_offer_holds_its_snapshot_as_it_binds(tmp_path: Path) -> None:
+    root = tmp_path / "lamp"
+    root.mkdir()
+    session = ports.ServerSession()
+    held: list[Path] = []
+    session.settle_with(lambda folder: ((), lambda: held.append(folder)))
+
+    session.offer(root, lambda _root: None, "root")
+
+    binding = session.binding()
+    assert binding is not None
+    assert held == [binding.root]
+
+
+def test_a_refused_root_offer_is_kept_until_a_later_answer_or_a_binding_supersedes_it(tmp_path: Path) -> None:
+    root = tmp_path / "lamp"
+    root.mkdir()
+    session = ports.ServerSession()
+    refusing = True
+    session.settle_with(lambda _folder: (("refused",), None) if refusing else ((), None))
+
+    session.offer(root, lambda _root: None, "root")
+    kept = (session.binding(), session.refusal())
+    session.withdraw()
+    withdrawn = session.refusal()
+    session.offer(root, lambda _root: None, "root")
+    refusing = False
+    session.offer(root, lambda _root: None, "root")
+
+    assert kept == (None, ("refused",))
+    assert withdrawn == ()
+    assert session.binding() is not None
+    assert session.refusal() == ()

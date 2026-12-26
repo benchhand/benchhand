@@ -342,7 +342,7 @@ class EdgeInputs:
     the profile of the client that makes each call (spec 014, FR-029); never read-only for a command."""
     settle_binding: Callable[[Path], tuple[Finding, ...]] | None = None
     """For a server, how ``project.open`` reads the settings of a folder it would newly bind as that binding's
-    snapshot (``ProjectLimits.bind``): the findings that refuse the folder, or none. None for a command."""
+    snapshot (``ProjectLimits.read``): the findings that refuse the folder, or none. None for a command."""
     reserved_names: frozenset[str] = frozenset()
     """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
     manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
@@ -868,13 +868,16 @@ def build_edge(
 def _settle_bindings(
     session: ProjectSession, limits: ProjectLimits
 ) -> Callable[[Path], tuple[Finding, ...]] | None:
-    """How a binding after start reads its folder's settings as the snapshot it publishes (``ProjectLimits.bind``;
+    """How a binding after start reads its folder's settings as the snapshot it publishes (``ProjectLimits.read``;
     spec 014, FR-040, FR-056): set on a server's session for the root discovery, and given to ``project.open``. None
     for a command, whose session binds nothing after start."""
     if not isinstance(session, ServerSession):
         return None
-    session.settle_with(limits.bind)
-    return limits.bind
+    session.settle_with(limits.read)
+    limits.discovery_refusal = lambda: tuple(
+        finding for finding in session.refusal() if isinstance(finding, Finding)
+    )
+    return lambda folder: tuple(finding for finding in session.settle(folder) if isinstance(finding, Finding))
 
 
 def _runtime(

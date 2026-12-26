@@ -160,6 +160,11 @@ class OneShotSession:
         return self.on_v8
 
 
+Settled = tuple["Sequence[object]", "Callable[[], None] | None"]
+"""What reading a folder's settings gives (``ServerSession.settle_with``): the findings that refuse the folder, or the
+function that holds the snapshot read, once the folder's binding is the one that won."""
+
+
 @dataclass(frozen=True)
 class _Offer:
     """A binding the root discovery offered while an open of another folder held the session (FR-026), with the
@@ -185,7 +190,10 @@ class ServerSession:
 
     def __init__(self, start: ProjectBinding | None = None) -> None:
         self._binding = start
-        self._settle: Callable[[Path], Sequence[object]] | None = None
+        self._settle: Callable[[Path], Settled] | None = None
+        self._refusal: tuple[object, ...] = ()
+        """The findings of the root discovery's latest refusal of a folder's settings, while nothing is bound and no
+        later answer superseded it."""
         self._lock = threading.Lock()
         self._held: dict[Path, int] = {}
         """The folders open calls hold the first binding for, each with the number of calls holding it."""
@@ -197,17 +205,38 @@ class ServerSession:
         with self._lock:
             return self._binding
 
-    def settle_with(self, settle: Callable[[Path], Sequence[object]]) -> None:
-        """Have each binding after start read its folder's settings first with ``settle``, which holds them as the
-        snapshot the binding publishes and gives the findings that refuse the folder (spec 014, FR-040, FR-056). Set
-        once, by the edge that holds the snapshots, before the server serves. The ports know no finding's shape
-        (task review T7): a refusal is any finding at all."""
+    def settle_with(self, settle: Callable[[Path], Settled]) -> None:
+        """Have each binding after start read its folder's settings first with ``settle``, which gives the findings
+        that refuse the folder, or the function that holds the settings as the snapshot the binding publishes (spec
+        014, FR-040, FR-056). Set once, by the edge that holds the snapshots, before the server serves. The ports know
+        no finding's shape (task review T7): a refusal is any finding at all. The snapshot is held only by the
+        binding that wins, or, for an open that hasn't bound yet, while nothing is bound."""
         self._settle = settle
 
     def settle(self, folder: Path) -> tuple[object, ...]:
-        """Read ``folder``'s settings as the snapshot of its binding: the findings that keep it from binding, the
-        session left unbound, or none. With no ``settle_with``, none."""
-        return () if self._settle is None else tuple(self._settle(Path(os.path.realpath(folder))))
+        """Read ``folder``'s settings for an open that may bind it: the findings that keep it from binding, the
+        session left unbound, or none, with the snapshot held unless a binding exists already, which keeps its own.
+        With no ``settle_with``, none."""
+        refusals, hold = self._read(Path(os.path.realpath(folder)))
+        if refusals or hold is None:
+            return refusals
+        with self._lock:
+            if self._binding is None:
+                hold()
+        return ()
+
+    def _read(self, root: Path) -> tuple[tuple[object, ...], Callable[[], None] | None]:
+        if self._settle is None:
+            return (), None
+        refusals, hold = self._settle(root)
+        return tuple(refusals), hold
+
+    def refusal(self) -> tuple[object, ...]:
+        """The findings of the root discovery's latest refusal of a folder's settings that nothing superseded: the
+        session stays unbound, and ``env.doctor`` reports them. None once a binding is made, or a later answer of
+        the discovery comes."""
+        with self._lock:
+            return self._refusal
 
     def bind(
         self, folder: Path, project: BoundProject | None = None, *, source: str = "project_open"
@@ -221,6 +250,7 @@ class ServerSession:
                 if self._held and root not in self._held:
                     raise BindRefused(None)
                 self._binding = ProjectBinding(root, source, project)
+                self._refusal = ()
             elif self._binding.root != root:
                 raise BindRefused(self._binding)
             elif self._binding.project is None and project is not None:
@@ -272,6 +302,7 @@ class ServerSession:
         superseded it; dropped once bound."""
         with self._lock:
             self._answer += 1
+            self._refusal = ()
             answer = self._answer
         self._publish(_Offer(Path(os.path.realpath(folder)), recorded, source, answer))
 
@@ -280,6 +311,7 @@ class ServerSession:
         which then never binds."""
         with self._lock:
             self._answer += 1
+            self._refusal = ()
             self._offer = None
 
     def _publish(self, offer: _Offer) -> None:
@@ -290,13 +322,20 @@ class ServerSession:
             if not self._current(offer):
                 return
             project = offer.recorded(offer.root)
-            if self.settle(offer.root):
-                return  # a root whose settings can't be applied doesn't bind (FR-040); its first call stays unbound
+            refusals, hold = self._read(offer.root)
             with self._lock:
                 if self._binding is not None or offer.answer != self._answer:
                     return
+                if refusals:
+                    # a root whose settings can't be applied doesn't bind (FR-040); its first call stays unbound,
+                    # and ``env.doctor`` reports why
+                    self._refusal = refusals
+                    return
                 if not self._held or offer.root in self._held:
+                    if hold is not None:
+                        hold()  # the snapshot of the binding that won, and of no read that lost the bind
                     self._binding = ProjectBinding(offer.root, offer.source, project)
+                    self._refusal = ()
                     return
             # an open of another folder took the session meanwhile: wait for it
 

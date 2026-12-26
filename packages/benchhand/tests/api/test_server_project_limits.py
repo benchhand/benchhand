@@ -291,6 +291,74 @@ def test_a_bound_argument_bound_that_fails_the_cross_check_is_ignored_with_a_war
     assert TOO_LARGE in _codes(edit)
 
 
+def test_two_incompatible_overrides_are_both_ignored_and_the_chain_refuses_what_the_transport_carries(
+    tmp_path: Path,
+) -> None:
+    # 1 MiB requests and 3 MiB arguments: the start's 2 MiB request bound can't carry 3 MiB either, so both go
+    lamp = _project(
+        tmp_path, "[server]\nmax_request_bytes = 1048576\n\n[chain]\nmax_arguments_bytes = 3145728\n\n"
+    )
+    client = _unbound(tmp_path)
+
+    opened = client.call("project.open", {"folder": str(lamp), "init": True})
+    doctor = client.call("env.doctor", {})
+    edit = _edit(client, 1_100_000)
+    client.end_input()
+
+    config = next(check for check in doctor["payload"]["checks"] if check["id"] == "config")
+    facts = {fact["name"]: fact["value"] for fact in config.get("facts", [])}
+    ignored = sorted(fact["value"] for fact in config["facts"] if fact["name"] == "pointer")
+    assert opened["status"] == "ok", _codes(opened)
+    assert ignored == ["/chain/max_arguments_bytes", "/server/max_request_bytes"]
+    assert "chain.max_arguments_bytes" not in facts  # the start's 1 MiB, not the project's 3 MiB, is in force
+    assert TOO_LARGE in _codes(edit)
+
+
+def test_env_doctor_reports_the_discovery_refusal_of_a_root_and_the_session_stays_unbound(
+    tmp_path: Path,
+) -> None:
+    lamp = _project(tmp_path, "[chain]\nmax_arguments_bytes = 16777217\n\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    edge = build_edge(None, host(work, tmp_path), server=True)
+    client = RootsClient(edge, Script(capabilities=ROOTS, answers=[[lamp.as_uri()]]))
+    try:
+        doctor = client.call("env.doctor", {})
+        reported = client.call("project.open", {})
+    finally:
+        client.end_input()
+        edge.close()
+
+    config = next(check for check in doctor["payload"]["checks"] if check["id"] == "config")
+    facts = {fact["name"]: fact["value"] for fact in config.get("facts", [])}
+    assert config["status"] != "pass"
+    assert (facts.get("code"), facts.get("pointer")) == (OUT_OF_RANGE, "/chain/max_arguments_bytes")
+    assert "root" not in reported["payload"]
+
+
+def test_a_discovery_refusal_is_cleared_when_a_valid_project_binds(tmp_path: Path) -> None:
+    bad = _project(tmp_path, "[chain]\nmax_arguments_bytes = 16777217\n\n")
+    good = _project(tmp_path / "b", "")
+    work = tmp_path / "work"
+    work.mkdir()
+    edge = build_edge(None, host(work, tmp_path), server=True)
+    client = RootsClient(edge, Script(capabilities=ROOTS, answers=[[bad.as_uri()]]))
+    try:
+        refused = client.call("env.doctor", {})
+        opened = client.call("project.open", {"folder": str(good), "init": True})
+        bound = client.call("env.doctor", {})
+    finally:
+        client.end_input()
+        edge.close()
+
+    def status(doctor: dict[str, Any]) -> str:
+        return next(check for check in doctor["payload"]["checks"] if check["id"] == "config")["status"]
+
+    assert status(refused) != "pass"
+    assert opened["status"] == "ok", _codes(opened)
+    assert status(bound) == "pass"
+
+
 def test_the_shutdown_grace_is_the_bound_projects_once_it_binds(tmp_path: Path) -> None:
     lamp = _project(tmp_path, "[server]\nshutdown_grace_s = 3\n\n")
     work = tmp_path / "work"
