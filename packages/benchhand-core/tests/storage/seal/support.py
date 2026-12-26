@@ -128,6 +128,12 @@ def _refused(outcome: SealOutcome | SealRefused) -> SealRefused:
     return outcome
 
 
+def _assert_record_changed(refused: SealRefused, changed: str) -> None:
+    """The seal refused because the record changed under it, and the refusal names `changed`."""
+    assert [(f.code, f.subject) for f in refused.findings] == [("version.record_changed", "design/")]
+    assert changed in refused.findings[0].message
+
+
 def _tree(folder: Path) -> dict[str, bytes | None]:
     """Every entry below `folder` by relative path: a file's bytes, None for a folder."""
     if not folder.exists():

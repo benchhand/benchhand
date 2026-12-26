@@ -23,6 +23,7 @@ from .support import (
     RESULT,
     STL,
     STL_SHA,
+    _assert_record_changed,
     _build,
     _git,
     _git_project,
@@ -91,10 +92,8 @@ def test_a_user_rule_in_info_attributes_still_refuses_after_the_choice_changes(l
     assert _tree(layout.machine) == before
 
 
-def test_a_user_rule_in_info_exclude_still_refuses_after_the_choice_changes(layout: ProjectLayout) -> None:
-    _git_project(layout, SealedBinaries.lfs)
-    _choose(layout, SealedBinaries.git)
-    (layout.root / ".git/info/exclude").write_text(".benchhand/\n")
+def _assert_shadowed_and_untouched(layout: ProjectLayout) -> None:
+    """Build, then the seal refuses because a user rule shadows `.benchhand/`, and writes nothing under `machine`."""
     _build(layout)
     before = _tree(layout.machine)
 
@@ -102,6 +101,14 @@ def test_a_user_rule_in_info_exclude_still_refuses_after_the_choice_changes(layo
 
     assert [f.code for f in refused.findings] == ["ignores.shadowed"]
     assert _tree(layout.machine) == before
+
+
+def test_a_user_rule_in_info_exclude_still_refuses_after_the_choice_changes(layout: ProjectLayout) -> None:
+    _git_project(layout, SealedBinaries.lfs)
+    _choose(layout, SealedBinaries.git)
+    (layout.root / ".git/info/exclude").write_text(".benchhand/\n")
+
+    _assert_shadowed_and_untouched(layout)
 
 
 def test_a_relative_core_excludes_file_is_read_from_the_real_work_tree(layout: ProjectLayout) -> None:
@@ -109,13 +116,8 @@ def test_a_relative_core_excludes_file_is_read_from_the_real_work_tree(layout: P
     _git_project(layout)
     (layout.root / ".git/local-ignore").write_text("/.benchhand/\n")
     _git(layout.root, "config", "core.excludesFile", ".git/local-ignore")
-    _build(layout)
-    before = _tree(layout.machine)
 
-    refused = _refused(seal.seal(layout))
-
-    assert [f.code for f in refused.findings] == ["ignores.shadowed"]
-    assert _tree(layout.machine) == before
+    _assert_shadowed_and_untouched(layout)
 
 
 def test_a_user_gitattributes_below_benchhand_still_refuses_the_seal(layout: ProjectLayout) -> None:
@@ -250,8 +252,7 @@ def test_an_edit_of_a_record_ignored_file_after_the_build_is_no_record_change_bu
 
     refused = _refused(seal.seal(layout))
 
-    assert [(f.code, f.subject) for f in refused.findings] == [("version.record_changed", "design/")]
-    assert "changed: parts/LMP-0001/part.yaml" in refused.findings[0].message
+    _assert_record_changed(refused, "changed: parts/LMP-0001/part.yaml")
     assert "drawings" not in refused.findings[0].message
 
 
@@ -421,6 +422,20 @@ def test_a_record_gitignore_that_ignores_no_snapshot_file_seals(layout: ProjectL
     assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
 
 
+def _replace_fixture_input_with_folder(layout: ProjectLayout, folder: str, *, in_git: bool) -> None:
+    """Build with the input file `design/fixture` under a `/fixture/` rule, then replace it by `design/<folder>/`
+    holding a rule file of its own."""
+    if in_git:
+        _git_project(layout)
+    (layout.design / ".gitignore").write_text("/fixture/\n")
+    (layout.design / "fixture").write_bytes(b"jig\n")
+    _build(layout)
+    (layout.design / "fixture").unlink()
+    (layout.design / folder).mkdir()
+    (layout.design / folder / ".gitignore").write_text("*.bak\n")
+    (layout.design / folder / "jig.step").write_text("ISO-10303-21;\n")
+
+
 @pytest.mark.parametrize("in_git", [True, False])
 def test_a_build_input_file_replaced_by_a_record_ignored_folder_is_a_record_change(
     layout: ProjectLayout, in_git: bool
@@ -428,20 +443,11 @@ def test_a_build_input_file_replaced_by_a_record_ignored_folder_is_a_record_chan
     """P1 (delta3): `/fixture/` ignores only a folder, so the file `design/fixture` is a build input. Replaced by a
     folder before the seal, with a rule file of its own, the input is still judged as the file it was: its removal
     is a record change, not a record-ignored path."""
-    if in_git:
-        _git_project(layout)
-    (layout.design / ".gitignore").write_text("/fixture/\n")
-    (layout.design / "fixture").write_bytes(b"jig\n")
-    _build(layout)
-    (layout.design / "fixture").unlink()
-    (layout.design / "fixture").mkdir()
-    (layout.design / "fixture/.gitignore").write_text("*.bak\n")
-    (layout.design / "fixture/jig.step").write_text("ISO-10303-21;\n")
+    _replace_fixture_input_with_folder(layout, "fixture", in_git=in_git)
 
     refused = _refused(seal.seal(layout))
 
-    assert [(f.code, f.subject) for f in refused.findings] == [("version.record_changed", "design/")]
-    assert "removed: fixture" in refused.findings[0].message
+    _assert_record_changed(refused, "removed: fixture")
     assert "jig.step" not in refused.findings[0].message
     assert _versions(layout) == []
 
@@ -453,15 +459,7 @@ def test_a_build_input_file_replaced_by_a_folder_spelled_in_another_case_is_a_ca
     """P1 (delta4): the input `design/fixture` replaced by a folder `design/Fixture` with a rule file of its own. A
     case-insensitive scratch repository would find that folder as `fixture` and drop the input under `/fixture/`,
     so the seal refuses before it judges any rule, whatever the file system."""
-    if in_git:
-        _git_project(layout)
-    (layout.design / ".gitignore").write_text("/fixture/\n")
-    (layout.design / "fixture").write_bytes(b"jig\n")
-    _build(layout)
-    (layout.design / "fixture").unlink()
-    (layout.design / "Fixture").mkdir()
-    (layout.design / "Fixture/.gitignore").write_text("*.bak\n")
-    (layout.design / "Fixture/jig.step").write_text("ISO-10303-21;\n")
+    _replace_fixture_input_with_folder(layout, "Fixture", in_git=in_git)
 
     refused = _refused(seal.seal(layout))
 
@@ -475,12 +473,11 @@ def test_a_build_input_file_replaced_by_a_folder_spelled_in_another_case_is_a_ca
     assert _versions(layout) == []
 
 
-def test_a_record_gitignore_that_excludes_a_record_document_refuses_the_seal(layout: ProjectLayout) -> None:
-    """P1 (delta3): a record rule that excludes `requirements.yaml`, a document the record reader opens, would seal
-    a snapshot without it, so the seal refuses before it writes anything."""
+def _assert_record_document_refused(layout: ProjectLayout, name: str) -> None:
+    """A record rule that excludes the record document `design/<name>` refuses the seal and writes nothing."""
     _git_project(layout)
-    (layout.design / "requirements.yaml").write_text("requirements: []\n")
-    (layout.design / ".gitignore").write_text("requirements.yaml\n")
+    (layout.design / name).write_text("requirements: []\n")
+    (layout.design / ".gitignore").write_text(f"{name}\n")
     _build(layout)
     before = _tree(layout.root / ".benchhand")
 
@@ -490,10 +487,16 @@ def test_a_record_gitignore_that_excludes_a_record_document_refuses_the_seal(lay
         (
             "ignores.record_document_ignored",
             "The record's own ignore rules exclude record documents that the record reader opens: "
-            "design/requirements.yaml. Nothing was written.",
+            f"design/{name}. Nothing was written.",
         )
     ]
     assert _tree(layout.root / ".benchhand") == before
+
+
+def test_a_record_gitignore_that_excludes_a_record_document_refuses_the_seal(layout: ProjectLayout) -> None:
+    """P1 (delta3): a record rule that excludes `requirements.yaml`, a document the record reader opens, would seal
+    a snapshot without it, so the seal refuses before it writes anything."""
+    _assert_record_document_refused(layout, "requirements.yaml")
 
 
 def test_a_record_gitignore_that_excludes_a_mixed_case_record_document_refuses_the_seal(
@@ -501,22 +504,7 @@ def test_a_record_gitignore_that_excludes_a_mixed_case_record_document_refuses_t
 ) -> None:
     """P1 (delta4): on a case-insensitive volume the record reader opens `design/Requirements.yaml` as
     `requirements.yaml`, so a rule that excludes it refuses the seal as the canonical spelling does."""
-    _git_project(layout)
-    (layout.design / "Requirements.yaml").write_text("requirements: []\n")
-    (layout.design / ".gitignore").write_text("Requirements.yaml\n")
-    _build(layout)
-    before = _tree(layout.root / ".benchhand")
-
-    refused = _refused(seal.seal(layout))
-
-    assert [(f.code, f.message) for f in refused.findings] == [
-        (
-            "ignores.record_document_ignored",
-            "The record's own ignore rules exclude record documents that the record reader opens: "
-            "design/Requirements.yaml. Nothing was written.",
-        )
-    ]
-    assert _tree(layout.root / ".benchhand") == before
+    _assert_record_document_refused(layout, "Requirements.yaml")
 
 
 def _add_input(layout: ProjectLayout, key: str) -> None:
