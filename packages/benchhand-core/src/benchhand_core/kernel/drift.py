@@ -218,12 +218,12 @@ def _pair(expected: ExpectedSet) -> ExpectedPair | None:
     return found[0] if len(found) == 1 else None
 
 
-def _declared(expected: ExpectedSet, reason: str) -> ExpectedSet:
-    """``expected`` with ``drift_accepted`` declared inapplicable for ``reason``: matching records it
+def _declared(expected: ExpectedSet, code: str) -> ExpectedSet:
+    """``expected`` with ``drift_accepted`` declared inapplicable for the reason ``code``: matching records it
     ``not_applicable`` with that reason, and no result can stand for it."""
     return ExpectedSet(
         tuple(
-            replace(pair, inapplicable=reason, gap=None) if pair.check == DRIFT_CHECK else pair
+            replace(pair, inapplicable=code, gap=None) if pair.check == DRIFT_CHECK else pair
             for pair in expected.pairs
         )
     )
