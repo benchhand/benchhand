@@ -20,8 +20,10 @@ STEP, which the turn doesn't change:
   ``ambiguous``, unclassified. Only a face exactly on the bed lies on it.
 - **The print files' precision.** The 3MF places each corner within ``EXPORT_MM`` of the B-rep: six decimals, and
   the agreement its export check allows with the STL. That can turn a plane's normal by the angle whose sine is
-  twice that over the plane's width, and a cylinder's or cone's by as much over its mean generator, so a face
-  that such a turn could carry across the threshold, either way, is ``ambiguous`` too.
+  twice that over the plane's width, and a cylinder's or cone's by as much over its mean generator, and each
+  triangle of the face's mesh, as the export meshes the part, by as much over that triangle's own width, which a
+  sliver makes far narrower than its face. So a face that such a turn of it or of any of its triangles could carry
+  across the threshold, either way, is ``ambiguous`` too.
 - **The print files' turn.** The export applies the orientation's matrix at six decimals (``rotation.rounded``).
   When that matrix is a rotation, as each quarter turn's is, the map turns the part by it, so it decides the part
   the print files place. When it isn't, the map turns the part by the exact rotation, and reads each normal, and
@@ -50,7 +52,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from benchhand_kernel import measure, mesh, rotation, skins
+from benchhand_kernel import glb, measure, mesh, rotation, skins
 
 __all__ = ["SUPPORT_FACES_MAX", "Map", "PartMap", "part_map"]
 
@@ -130,13 +132,15 @@ class _Bands:
     """How one orientation's map reads the threshold and the bed: ``sine`` is the threshold's, ``axial`` how far a
     vertical cylinder's or cone's normal height may be off besides, ``bed_mm`` how far a height may be. ``placed``
     turns a normal of the map into the print files' direction of it, and ``down`` is the print files' -z in the map;
-    ``placed`` is None when the map turns the part as they do."""
+    ``placed`` is None when the map turns the part as they do. ``slivers`` is how far the print files may turn each
+    face's narrowest triangle, by its B-rep index; a face it doesn't name may turn by a half turn."""
 
     sine: float
     axial: float = 2 * LATERAL_TOLERANCE
     bed_mm: float = BED_TOLERANCE_MM
     placed: rotation.Matrix | None = None
     down: Vector = (0.0, 0.0, -1.0)
+    slivers: Mapping[int, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -180,18 +184,64 @@ def _height(normal: Vector, bands: _Bands) -> float:
     return seen[2] / math.hypot(*seen)
 
 
-def _tilt(face: Any, spread: float) -> float:
+def _tilt(index: int, face: Any, spread: float, bands: _Bands) -> float:
     """How far the print files may turn the normal of ``face``, moving each of its points by ``EXPORT_MM``: a face
     whose normal turns by ``t`` has two points ``width * sin(t)`` apart across the turned plane, so ``sin(t)`` is at
     most ``2 * EXPORT_MM`` over its width, and a half turn when that is 1 or more. The width is bounded from below by
     its area over the extent it is read across, ``spread`` times its box's diagonal: once for a plane, whose area
     is at most its width times its diameter, and pi times for a cylinder or cone, whose mean generator is its area
-    over a circle's length."""
+    over a circle's length. Its narrowest triangle may turn further (``bands.slivers``), and the most of the two
+    bounds it."""
     bounds = measure.geometry_bounds_of(face)
     diagonal = math.dist(bounds[:3], bounds[3:])
     width = _area(face) / (spread * diagonal) if diagonal > 0.0 else 0.0
     sine = 2 * EXPORT_MM / width if width > 0.0 else math.inf
-    return math.asin(sine) if sine < 1.0 else math.pi
+    whole = math.asin(sine) if sine < 1.0 else math.pi
+    return max(whole, bands.slivers.get(index, math.pi))
+
+
+def _width(a: Vector, b: Vector, c: Vector) -> float:
+    """The width of the triangle ``a b c``, its least altitude: twice its area over its longest side, 0 when it has
+    none."""
+    one = [q - p for p, q in zip(a, b, strict=True)]
+    other = [q - p for p, q in zip(a, c, strict=True)]
+    cross = (
+        one[1] * other[2] - one[2] * other[1],
+        one[2] * other[0] - one[0] * other[2],
+        one[0] * other[1] - one[1] * other[0],
+    )
+    longest = max(math.dist(a, b), math.dist(b, c), math.dist(c, a))
+    return math.hypot(*cross) / longest if longest > 0.0 else 0.0
+
+
+def _sliver_turn(width: float) -> float:
+    """How far the print files may turn a triangle ``width`` wide, moving each corner by ``EXPORT_MM``: the moved
+    triangle is at least ``width - 2 * EXPORT_MM`` wide, and its corners' heights off the first plane differ by at
+    most ``2 * EXPORT_MM``, so the tangent of the turn is at most the one over the other. A triangle no wider than
+    ``2 * EXPORT_MM`` may turn over, a half turn."""
+    reach = 2 * EXPORT_MM
+    return math.atan(reach / (width - reach)) if width > reach else math.pi
+
+
+def _slivers(shape: Any) -> dict[int, float]:
+    """How far the print files may turn each face's narrowest triangle, by its B-rep index. The export meshes the part
+    as modelled at the deflection of its GLB (``export.tessellate``), and a turn moves no triangle's width, so the map
+    meshes a copy of the part as modelled the same way, once, and leaves the part unmeshed. Every triangle of the face
+    counts, including one the export's six decimals collapse and leave out. A face with no triangle is left out, so it
+    may turn by a half turn."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy  # noqa: PLC0415
+
+    copy = BRepBuilderAPI_Copy(shape).Shape()
+    glb.mesh_shape(copy, glb.deflection_mm(shape))
+    found: dict[int, float] = {}
+    for index, face in enumerate(measure.faces_of(copy)):
+        try:
+            points, triangles = glb.face_triangles(face, in_mm=True)
+        except glb.MeshError:
+            continue
+        narrowest = min(_width(points[a], points[b], points[c]) for a, b, c in triangles)
+        found[index] = _sliver_turn(narrowest)
+    return found
 
 
 def _slope(normal: Vector, bands: _Bands, tilt: float, slack: float = 0.0) -> str:
@@ -241,7 +291,7 @@ def _planar(index: int, face: Any, surface: Any, bands: _Bands, bed: float) -> _
     normal = _normal(face, surface.FirstUParameter(), surface.FirstVParameter())
     if normal is None:
         return _Face(index, face, CURVED)
-    tilt = _tilt(face, 1.0)
+    tilt = _tilt(index, face, 1.0, bands)
     slope = _slope(normal, bands, tilt)
     if slope == CLEAR:
         return _Face(index, face, CLEAR, vertical_only=_level(normal, bands, tilt))
@@ -260,7 +310,7 @@ def _axial(index: int, face: Any, axis: Any, bands: _Bands) -> _Face:
     samples = measure.face_samples(face)
     if not samples:
         return _Face(index, face, CURVED)
-    normal, tilt = samples[0][1], _tilt(face, math.pi)
+    normal, tilt = samples[0][1], _tilt(index, face, math.pi, bands)
     slope = _slope(normal, bands, tilt, bands.axial)
     if slope == OVERHANG:
         return _Face(index, face, OVERHANG, tuple(samples), vertical_only=True)
@@ -412,7 +462,9 @@ def _transposed(found: rotation.Matrix) -> rotation.Matrix:
     return ((a, d, g), (b, e, h), (c, f, i))
 
 
-def _turning(shape: Any, turn: rotation.Matrix | None, sine: float) -> tuple[rotation.Matrix, _Bands]:
+def _turning(
+    shape: Any, turn: rotation.Matrix | None, sine: float, slivers: Mapping[int, float]
+) -> tuple[rotation.Matrix, _Bands]:
     """The matrix the map turns the part by and the bands it reads the turned part with: the print files' own
     six-decimal matrix when it is a rotation, else the exact rotation, read through the linear map from it to the
     print files' placement (see the module). A normal ``n`` of the map is ``back^T n`` there, and their -z is
@@ -420,14 +472,16 @@ def _turning(shape: Any, turn: rotation.Matrix | None, sine: float) -> tuple[rot
     exact = turn or rotation.IDENTITY
     written = rotation.rounded(exact)
     if _orthonormal(written):
-        return written, _Bands(sine)
+        return written, _Bands(sine, slivers=slivers)
     back = _product(exact, _inverse(written))
     x, y, z = (-row[2] for row in back)
     length = math.hypot(x, y, z)
     low, high = measure.bounds_of(shape)
     reach = math.fsum(max(abs(lo), abs(hi)) for lo, hi in zip(low, high, strict=True))
     shift = 4 * 0.5 * 10.0**-rotation.DECIMALS * reach + BED_TOLERANCE_MM
-    return exact, _Bands(sine, ROUNDED_NORMAL, shift, _transposed(back), (x / length, y / length, z / length))
+    return exact, _Bands(
+        sine, ROUNDED_NORMAL, shift, _transposed(back), (x / length, y / length, z / length), slivers
+    )
 
 
 def _map(shape: Any, turn: rotation.Matrix, bands: _Bands, protected: set[int]) -> Map:
@@ -530,10 +584,11 @@ def part_map(
     resolved = [_resolve_one(shape, name, features.get(name)) for name in protect]
     protected = {face for each in resolved for face in each.get("faces", ())}
     sine = math.sin(math.radians(overhang_max_deg))
+    slivers = _slivers(shape)
     made: dict[tuple[float, ...], Map] = {}
     maps = []
     for turn in turns:
-        matrix, bands = _turning(shape, turn, sine)
+        matrix, bands = _turning(shape, turn, sine, slivers)
         key = _key(matrix, bands)
         if key not in made:
             made[key] = _map(shape, matrix, bands, protected)

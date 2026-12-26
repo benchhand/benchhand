@@ -435,3 +435,65 @@ def test_a_wall_the_3mf_s_six_decimals_tilt_past_the_threshold_never_passes_nor_
     assert quarter.report is not None
     offered = [each["orientation"] for each in quarter.report["next_action"]["orientations"]]
     assert "as-modelled" not in offered
+
+
+WALL_RUN = 10 * math.tan(math.radians(44))
+"""How far the 44-degree wall of :func:`_steep_wall` runs along y over its 10 mm height."""
+WALL_NORMAL = (0.0, -10 / math.hypot(10, WALL_RUN), -WALL_RUN / math.hypot(10, WALL_RUN))
+
+
+def _steep_wall(notched: bool) -> Any:
+    """A prism 20 mm along x whose -y wall faces down at 44 degrees, 1 degree short of the generic limit, from y
+    9.66 at z 0 to y 0 at z 10. ``notched`` cuts the wall's top corner at x 0 back by 0.05 mm, which leaves the wall
+    two edges under 0.07 mm long, so its mesh holds a triangle no wider."""
+    points = [gp_Pnt(0, WALL_RUN, 0), gp_Pnt(0, 20, 0), gp_Pnt(0, 20, 10), gp_Pnt(0, 0, 10)]
+    wire = BRepBuilderAPI_MakePolygon()
+    for each in points:
+        wire.Add(each)
+    wire.Close()
+    prism = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire.Wire()).Face(), gp_Vec(20, 0, 0)).Shape()
+    return BRepAlgoAPI_Cut(prism, box((-1, -1, 9.95), (1.05, 1.5, 1.05))).Shape() if notched else prism
+
+
+def _wall_widths(tmp_path: Path, shape: Any) -> list[float]:
+    """The width, least altitude, of each 3MF triangle of the wall, as the export writes it."""
+    (tmp_path / "export").mkdir()
+    exports = Exports(tmp_path / "export")
+    result = exports.export(exports.request([exports.part(PN, shape)], [declared(PN)], ("stl", "3mf")))
+    assert result.result["coverage"] == {"status": "pass"}, "the 3MF agrees with the STL"
+    (package,) = threemf.read(exports.exported(PN, "3mf")).objects
+    widths = []
+    for triangle in package.triangles:
+        a, b, c = (package.vertices[each] for each in triangle)
+        one = [q - p for p, q in zip(a, b, strict=True)]
+        other = [q - p for p, q in zip(a, c, strict=True)]
+        normal = (
+            one[1] * other[2] - one[2] * other[1],
+            one[2] * other[0] - one[0] * other[2],
+            one[0] * other[1] - one[1] * other[0],
+        )
+        twice_area = math.hypot(*normal)
+        if sum(n * w for n, w in zip(normal, WALL_NORMAL, strict=True)) > 0.999 * twice_area:
+            widths.append(twice_area / max(math.dist(a, b), math.dist(b, c), math.dist(c, a)))
+    return widths
+
+
+def test_a_wall_whose_print_mesh_has_a_sliver_the_print_files_can_tilt_past_the_threshold_is_ambiguous(
+    world: World, tmp_path: Path
+) -> None:
+    """A wall 1 degree short of the limit: whole, its two triangles are over 11 mm wide and its print files turn it
+    by under 0.01 degree, so it passes. Notched, its 3MF holds a triangle under 0.05 mm wide, which a 1e-3 mm move
+    of its corners turns by over 2 degrees, past the limit, so the wall is ambiguous, never clear."""
+    whole, notched = _steep_wall(notched=False), _steep_wall(notched=True)
+    assert min(_wall_widths(tmp_path, notched)) < 0.05, "the notched wall's 3MF has a sliver"
+
+    features = _features(world, {"wall": [_patch((10, WALL_RUN / 2, 5), WALL_NORMAL, "plane")]})
+    hints = {"orientation": "as-modelled", "protect": ["wall"]}
+    clear = _judged(world, whole, features, hints)
+    assert clear.status.value == "pass"
+    found = _judged(world, notched, features, hints)
+    assert (found.status.value, found.reason) == ("unknown", "support.unclassified")
+    assert found.report is not None
+    assert [(each["found"], each.get("reason")) for each in found.report["hinted"]] == [
+        ("unclassified", "ambiguous")
+    ]
