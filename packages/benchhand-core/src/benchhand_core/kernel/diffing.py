@@ -191,7 +191,8 @@ def _attached_side(call: CallState, version: str, folder: Path) -> Side:
 
 def _covered(root: Path, saved: tuple[str, str], found: AttachedBuild) -> list[str]:
     """The parts of the saved version's side: each part its commit's tree models, which the build's receipt must
-    have a row of, and each other part the receipt has a row of."""
+    have a row of, and each other part of its manifest the receipt has a row of. A row of a part its manifest
+    doesn't list is refused, so a receipt never adds a part to the diff."""
     version, commit = saved
     committed = committed_version(root, commit)
     if committed is None:
@@ -202,6 +203,12 @@ def _covered(root: Path, saved: tuple[str, str], found: AttachedBuild) -> list[s
     if missing:
         raise _missing(
             version, f"its build has no row of {', '.join(missing)}, which the version models"[:4000]
+        )
+    foreign = sorted(rows - set(committed.manifest.parts))
+    if foreign:
+        raise _missing(
+            version,
+            f"its build has a row of {', '.join(foreign)}, which the version's manifest doesn't list"[:4000],
         )
     return sorted({*needed, *rows})
 

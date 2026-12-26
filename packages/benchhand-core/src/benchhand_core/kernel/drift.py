@@ -291,15 +291,20 @@ def _judged(
 
 def _survey(baseline: Baseline, receipt: Mapping[str, Any], built: BuiltParts) -> _Survey:
     """What each part of this build is against the base: settled, or to measure. A part this build asked for that
-    the base build holds is surveyed whatever its state, so one that lost its STEP is never left out."""
+    the base build holds is surveyed whatever its state, so one that lost its STEP is never left out. The base
+    holds a part when its receipt has a row of it or its version's manifest lists it: a receipt that omits a part
+    the manifest holds doesn't let the part's loss go unnamed."""
     base_rows = {row["pn"]: row for row in receipt.get("parts", [])}
     runtimes = (_runtimes(baseline.read(ENV_LOCK_ROLE)), _runtimes(_lock_bytes(built.job, built.lock)))
     survey = _Survey()
-    for pn in sorted({*built.steps, *(pn for pn in built.states if pn in base_rows)}):
+    held = {*base_rows, *baseline.sources}
+    for pn in sorted({*built.steps, *(pn for pn in built.states if pn in held)}):
         done = built.states.get(pn, {}).get("state") in _DONE
         if pn not in base_rows:
             if done:
                 survey.parts[pn] = _absent(pn, baseline, built)
+            elif pn in baseline.sources:
+                survey.parts[pn] = _lost(pn, baseline, built)
             continue
         if not done:
             survey.parts[pn] = _lost(pn, baseline, built)

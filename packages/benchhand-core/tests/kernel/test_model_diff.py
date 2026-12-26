@@ -24,7 +24,7 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.model.diff_schema import DiffInput
 from benchhand_core.kernel import diffing
-from benchhand_core.kernel.attach import build_ref
+from benchhand_core.kernel.attach import attach, build_ref
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.common import VersionReader, resolved
 from benchhand_core.kernel.diffing import diff_body
@@ -45,7 +45,16 @@ from kernel.test_attach import _forged, _job_files
 from kernel.test_build_lock import Launching
 from kernel.test_build_reuse import Accessor
 from kernel.test_built_version import context
-from kernel.test_drift import LAMP, _attached, _build, _drift, _edit, _outcomes, _second
+from kernel.test_drift import (
+    LAMP,
+    _attached,
+    _before_measurement,
+    _build,
+    _drift,
+    _edit,
+    _outcomes,
+    _second,
+)
 
 Rows = Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
 
@@ -309,6 +318,83 @@ def test_a_build_whose_receipt_leaves_out_a_modelled_part_is_refused_and_the_nex
     drift = _drift(_build(fresh, _second(fresh))[0])
     assert (drift.status.value, drift.reason) == ("unknown", "drift.baseline_unavailable")
     assert _outcomes(drift) == {**dict.fromkeys(LAMP, "same"), "LMP-0004": "unknown"}
+
+
+def test_a_part_missing_from_the_base_receipt_that_loses_its_step_is_unknown_and_the_build_isn_t_attached(
+    fresh: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The base manifest holds LMP-0004 with the same source, its receipt has no row of it, and this build loses its
+    STEP at the final measurement: no other part's ``same`` may carry the check."""
+    first = saved(fresh.save("the lamp")).version
+    done, _ = _build(fresh, first)
+    _publish_without(fresh, done, "LMP-0004")
+    second = _second(fresh)
+    _before_measurement(monkeypatch, "step/LMP-0004.step")
+
+    built, _ = _build(fresh, second)
+
+    assert built.failed
+    assert getattr(attach(fresh.open(), built), "outcome", None) != "attached"
+    found = _drift(built)
+    assert (found.status.value, found.reason) == ("unknown", "drift.not_compared")
+    assert _outcomes(found) == {**dict.fromkeys(LAMP, "same"), "LMP-0004": "unknown"}
+    assert "LMP-0004" in found.message
+
+
+def _publish_with_part(project: World, done: BuildDone, pn: str) -> None:
+    """Publish ``builds/<V>`` of ``done``'s version as a commit of the right parent whose receipt, passing
+    ``outputs_present`` and files also hold ``pn``, a copy of LMP-0004's row and outputs, which the version's manifest
+    doesn't list."""
+    files = _job_files(done)
+    receipt = json.loads(files["receipt.json"])
+
+    def renamed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        copies = [
+            {**row, "role": row["role"].replace("LMP-0004", pn), "subject": pn}
+            for row in rows
+            if row.get("subject") == "LMP-0004"
+        ]
+        return [*rows, *copies]
+
+    for row in receipt["outputs"]:
+        if row.get("subject") == "LMP-0004":
+            files[row["role"].replace("LMP-0004", pn)] = files[row["role"]]
+    receipt["parts"] = [
+        *receipt["parts"],
+        {**next(r for r in receipt["parts"] if r["pn"] == "LMP-0004"), "pn": pn},
+    ]
+    receipt["outputs"] = renamed(receipt["outputs"])
+    checks = json.loads(files["checks.json"])
+    for each in checks["checks"]:
+        if each["check"] == "outputs_present":
+            each["report"]["outputs"] = renamed(each["report"]["outputs"])
+    files["checks.json"] = json.dumps(checks).encode()
+    receipt["checks_sha256"] = hashlib.sha256(files["checks.json"]).hexdigest()
+    files["receipt.json"] = json.dumps(receipt).encode()
+    commit = done.job.version_commit
+    forged = _forged(project, files, commit)
+    pygit2.Repository(str(project.root)).references.create(
+        build_ref(project.open().project_id, commit), forged
+    )
+
+
+def test_a_receipt_row_of_a_part_outside_the_version_s_manifest_is_refused_before_the_provider_is_asked(
+    fresh: World,
+) -> None:
+    first = saved(fresh.save("the lamp")).version
+    _attached(fresh, first)
+    second = _second(fresh)
+    done, _ = _build(fresh, second)
+    _publish_with_part(fresh, done, "LMP-9999")
+    link = Link()
+
+    found = _diff(fresh, link, first, second)
+
+    assert found.status is EnvelopeStatus.error
+    assert [each.code for each in found.findings] == ["kernel.geometry_missing"]
+    assert "LMP-9999" in found.findings[0].message
+    assert found.payload is None
+    assert link.requests == []
 
 
 def test_a_build_ref_of_another_version_keeps_build_wrong_version(fresh: World) -> None:
