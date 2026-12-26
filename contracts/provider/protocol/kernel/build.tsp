@@ -113,6 +113,17 @@ model KernelPartSources {
   files: Record<Sha256>;
 }
 
+@@example(
+  KernelPartSources,
+  #{
+    root: "/work/lamp/job/source",
+    files: #{
+      `parts/LMP-0003/model.py`: "3f9a0c6d2b7e4815a9c0d3e6f1b2a4c5d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+      `lib/shade.py`: "8c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d",
+    },
+  }
+);
+
 /** A file's path below a part's staged source folder, with / separators: not absolute, and no . or .. segment */
 @minLength(1)
 @maxLength(1024)

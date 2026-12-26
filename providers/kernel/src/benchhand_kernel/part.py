@@ -329,12 +329,14 @@ def _remove(request: dict[str, Any]) -> None:
 def build_part(request: dict[str, Any]) -> dict[str, Any]:
     """Build one part. ``request`` holds ``pn``, ``name`` (the STEP product name), ``model`` (its ``model.py``),
     ``kernel`` and ``kernel_version``, ``step``, ``glb`` and ``record`` (the output paths), ``features`` (a path or
-    None), ``expected_solids`` and ``project_root``."""
+    None), ``expected_solids`` and ``project_root``. The part's project imports leave the worker with it
+    (:func:`benchhand_kernel.sources.isolated`)."""
     warnings.clear()
     report.reset()
     logs: list[dict[str, str]] = []
     try:
-        record = _build(request, logs)
+        with sources.isolated(request, Path.cwd()):
+            record = _build(request, logs)
     except Exception as error:  # noqa: BLE001 - a failing part fails alone, whatever its model raised
         _remove(request)
         return {

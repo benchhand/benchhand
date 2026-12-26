@@ -1341,7 +1341,7 @@ def _ask_stage(
     for pn in pns:
         failure = outcome.failed.get(pn)
         if failure is not None:
-            built.fail(pn, _part_code(failure.code), failure.message)
+            _fail_part(pn, failure, built)
         else:
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
             _record_features(pn, (name, outcome.files.get(pn, {}).get(FEATURES_ROLE)), reply.provider, built)
@@ -1351,10 +1351,13 @@ def _ask_stage(
                 _record_built(pn, outcome, documents.get(pn), built)
 
 
-def _part_code(code: str) -> str:
-    """The code a part its kernel failed fails with: ``build.source_changed`` for a kernel that found its sources
-    other than the version's, else the kernel's own."""
-    return SOURCE_CHANGED if code == KERNEL_SOURCE_CHANGED else code
+def _fail_part(pn: str, failure: Finding, built: _Rows) -> None:
+    """Fail ``pn``, which its kernel failed: with ``build.source_changed`` for a kernel that found its sources other
+    than the version's, else with the kernel's own code."""
+    if failure.code == KERNEL_SOURCE_CHANGED:
+        built.fail(pn, SOURCE_CHANGED, failure.message)
+    else:
+        built.fail(pn, failure.code, failure.message)
 
 
 def _record_geometry(pn: str, staged: tuple[KernelName, Path, StageOutcome], built: _Rows) -> None:
@@ -2406,11 +2409,12 @@ def _part_numbers(job: Job, staged: Iterable[str]) -> list[str]:
 
 def _saved_assembly(job: Job) -> tuple[Loaded[AssemblyFile], dict[str, bytes] | Finding] | Finding:
     """The assembly parsed from the bytes of its staged files, read once, when they are exactly the files and bytes
-    the version's manifest lists, with those bytes; the loader's refusal of a read that failed, kept for the
-    ``assemble`` stage to report. ``build.source_changed`` naming the first file that is gone, new or other."""
+    the version's manifest lists, with those bytes. The loader's refusal of a read that failed, such as an oversized
+    file, stops the build before any part is asked, a build of some parts too; ``build.source_changed`` names the
+    first file that is gone, new or other."""
     found = assembly_sources(job.source)
     if isinstance(found, Finding):
-        return Loaded(ASSEMBLY_FILE, None, None, (found,)), found
+        return found
     listed = {path for path in job.saved if is_assembly_file(path)}
     unsaved = sorted(
         path

@@ -631,6 +631,40 @@ def test_a_lib_helper_swapped_only_while_the_kernel_reads_it_is_never_built_stor
     assert _credit(project, again) is None
 
 
+def test_a_file_staged_but_not_saved_never_enters_a_key_and_a_version_that_saves_it_builds_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-zr467 (PR #1387 review, P0): ``lib/width.py`` is added to the staged source of 0.1.0
+    just after the job stages it, before any key is read. The kernel reads only the saved version's files, so the key
+    is the manifest's: the added file is in no receipt row's key and no stored entry's. 0.2.0 then saves the file,
+    so its key is another one: LMP-0004 is built again, never reused from 0.1.0's entry."""
+    project = _lamp(tmp_path)
+    added = "lib/width.py"
+    real = build_job.open_job
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert isinstance(job, job_module.Job), job
+        (job.source / "lib").mkdir(exist_ok=True)
+        (job.source / added).write_text("WIDTH = 9.0\n")
+        return job
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+    first, _ = _build(project, _save(project, "0.1.0"))
+    monkeypatch.undo()
+
+    assert added not in _rows(first)["LMP-0004"]["key_document"]["files"]
+    stored = [entry["key_document"]["files"] for entry in _entries(project)["LMP-0004"]]
+    assert stored
+    assert all(added not in files for files in stored)
+    (project.folder / "lib").mkdir()
+    (project.folder / added).write_text("WIDTH = 9.0\n")
+    done, kernel = _build(project, _save(project, "0.2.0"))
+    assert "LMP-0004" in kernel.parts
+    assert _states(done)["LMP-0004"] == "built"
+    assert added in _rows(done)["LMP-0004"]["key_document"]["files"]
+
+
 def test_a_machine_edit_misses_every_fdm_part_and_no_other(tmp_path: Path) -> None:
     project = _lamp(tmp_path)
     _build(project, _save(project, "0.1.0"))

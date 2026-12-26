@@ -26,6 +26,7 @@ from benchhand_contracts import Finding, violations
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.project import job as job_module
+from benchhand_core.project.read import TOML_CAP_BYTES
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, ProviderFailure
@@ -697,6 +698,35 @@ def test_a_payload_lightened_after_staging_stops_a_partial_build_before_any_part
 
     assert isinstance(done, Finding), done
     assert (done.code, done.path) == ("build.source_changed", "source/assembly.toml")
+    assert (kernel.asked, port.asked) == ([], [])
+    assert not (jobs[0].folder / "checks.json").exists() and not (jobs[0].folder / "receipt.json").exists()
+
+
+def test_an_assembly_grown_past_its_read_bound_after_staging_stops_a_partial_build_before_any_part(
+    solid_head: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-zr467 (PR #1387 review, P2): a staged ``assembly.toml`` that can't be read, here grown past the
+    TOML read bound just after staging, is refused before any part is asked, a build of some parts too, not left for
+    the assemble stage such a build never sends."""
+    real = build_job.open_job
+    jobs: list[Any] = []
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert not isinstance(job, Finding), job
+        jobs.append(job)
+        with (job.source / "assembly.toml").open("a") as staged:
+            staged.write("#" * (TOML_CAP_BYTES + 1) + "\n")
+        return job
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+    port, kernel = Port(hold=_drift_by_payload), FakeKernel()
+    project, version = solid_head
+
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), ["LMP-0004"], dynamics=port))
+
+    assert isinstance(done, Finding), done
+    assert done.code != "build.source_changed", done
     assert (kernel.asked, port.asked) == ([], [])
     assert not (jobs[0].folder / "checks.json").exists() and not (jobs[0].folder / "receipt.json").exists()
 

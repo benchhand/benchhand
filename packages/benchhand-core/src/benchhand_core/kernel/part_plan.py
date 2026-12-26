@@ -173,7 +173,7 @@ def part_stages(  # noqa: PLR0913 - the source, the inputs and the out folder, t
 def _sources(source: Path, pn: str, saved: Mapping[str, str] | None) -> dict[str, Any]:
     """The request's ``sources`` for the part ``pn``: each file of ``saved`` below its folder and ``lib/``, but its
     ``part.toml``, whose pinned values the request carries, below ``source``; nothing when ``saved`` is None. They are
-    the files the part's key holds (:func:`~benchhand_core.kernel.part_key.staged_files`)."""
+    the files the part's key holds (:func:`~benchhand_core.kernel.part_key.key_files`)."""
     if saved is None:
         return {}
     own = part_file(pn)
