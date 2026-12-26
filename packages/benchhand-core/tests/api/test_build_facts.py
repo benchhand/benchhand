@@ -60,7 +60,10 @@ from project.save_support import World, saved, world
 
 from api.test_build_tools import KNUCKLE, WAIT_SECONDS, Port, Server, make_server
 
-BUILT = 'build.checks.size() > 0 && build.checks.all(c, c.status == "pass")'
+BUILT = (
+    'build.checks.size() > 0 && build.checks.all(c, c.status == "pass" || c.check == "fea.strength" && '
+    'c.status == "unknown" && has(c.reason) && c.reason == "fea.strength_regional")'
+)
 """The shipped condition out of ``parts`` that reads the newest version's build."""
 CREDITED = "build.checks.size() > 0"
 """The own flow's condition: pass over any credited build, unknown over none."""
@@ -154,7 +157,10 @@ def _unknown_on_both(server: Server) -> None:
 
 def _checks(server: Server, job_id: str) -> list[dict[str, Any]]:
     rows = json.loads((server.job_dir(job_id) / "checks.json").read_bytes())["checks"]
-    return [{key: row[key] for key in ("check", "subject", "status")} for row in rows]
+    return [
+        {key: row[key] for key in ("check", "subject", "status", "reason") if row.get(key) is not None}
+        for row in rows
+    ]
 
 
 def test_a_condition_over_build_sees_the_checks_of_the_newest_version_s_latest_succeeded_build(
@@ -445,7 +451,14 @@ def test_a_whole_part_strength_pass_an_older_build_published_reads_as_unknown_ne
     stored = (server.job_dir(job_id) / "checks.json").read_bytes()
     _at(server, "parts", _LEGACY_PASS)
 
-    assert _guided(server, _LEGACY_PASS) == ("fail", UNMET)
+    guided = server.call("flow.guide", {})
+    assert _own(guided, _LEGACY_PASS) == ("fail", UNMET)
+    # The guide names the limitation as info, with no action: no rebuild clears regional strength only.
+    regional = [each for each in guided["findings"] if each["code"] == "fea.strength_regional"]
+    assert [(each["severity"], each["subject"], "action" in each) for each in regional] == [
+        ("info", "BEAM-0001/tip", False)
+    ]
+    assert regional[0]["message"].startswith("FEA reports regional strength only")
     opened = open_project(server.folder)
     assert isinstance(opened, Opened), opened
     assert server.service is not None
@@ -454,7 +467,19 @@ def test_a_whole_part_strength_pass_an_older_build_published_reads_as_unknown_ne
     )
     assert not isinstance(facts, list), facts
     rows = [each for each in facts.activation["build"]["checks"] if each["subject"] == "BEAM-0001/tip"]
-    assert rows == [{"check": "fea.strength", "subject": "BEAM-0001/tip", "status": "unknown"}]
+    assert rows == [
+        {
+            "check": "fea.strength",
+            "subject": "BEAM-0001/tip",
+            "status": "unknown",
+            "reason": "fea.strength_regional",
+        }
+    ]
+    # Regional strength only is a stated limitation, so the guide gives it as info with no rebuild to clear it.
+    held = [each for each in facts.limitations if each.subject == "BEAM-0001/tip"]
+    assert [(each.code, each.severity.value, each.action) for each in held] == [
+        ("fea.strength_regional", "info", None)
+    ]
     assert (server.job_dir(job_id) / "checks.json").read_bytes() == stored
 
 

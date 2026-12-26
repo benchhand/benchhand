@@ -72,6 +72,7 @@ from benchhand_core.cel.activation import EvalRefused
 from benchhand_core.cel.bundle import LoadedBundle, Origin, RuleListSource
 from benchhand_core.cel.host import CelHost
 from benchhand_core.cel.rule_lists import evaluate_rule_list, load_rule_lists
+from benchhand_core.checks.fea import regional_findings
 from benchhand_core.flow.cel import HostFlowCel
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.findings import CONDITION_UNMET
@@ -106,7 +107,9 @@ _BUILD_MOVED = (
 )
 BuildChecks = Callable[[Path, str, str], list[dict[str, Any]] | str]
 """Reads the build facts of the project in a folder: given the folder, the newest version's name and its commit, the
-checks of its most recent build attempt once credited, each ``{check, subject, status}``, or why there is none to read."""
+checks of its most recent build attempt once credited, each ``{check, subject, status, reason, message}``, or why
+there is none to read. A condition reads each without its ``message``."""
+_FACT_FIELDS = ("check", "subject", "status", "reason")
 _VERSION_UNKNOWN = "it reads version, and the project has no named version whose save checks can be read"
 _VERSION_UNREAD = (
     "it reads version, and the project's tag {tag} holds no manifest benchhand reads, so its newest version "
@@ -178,6 +181,9 @@ class FlowFacts:
     activation: dict[str, Any]
     unknown: Mapping[str, str] = field(default_factory=dict)
     fidelity: str | None = None
+    limitations: tuple[Finding, ...] = ()
+    """An ``info`` finding for each ``fea.strength`` of the build that is ``unknown`` with ``fea.strength_regional``:
+    the region's figures and its zones, as the check's message gives them, and no action."""
 
     @property
     def stages(self) -> list[str]:
@@ -240,15 +246,18 @@ def read_facts(
         "rules": {"outputs": {} if fidelity is None else {RuleListKind.fidelity.value: fidelity}},
     }
     version = _version(folder, project_id, project_path)
+    read: list[dict[str, Any]] = []
     if isinstance(version, str):
         unknown.setdefault("version", version)
         unknown["build"] = _BUILD_NO_VERSION
     else:
         activation["version"], newest = version
-        _build(activation, unknown, builds, (folder, project_path, newest))
+        read = _build(activation, unknown, builds, (folder, project_path, newest))
     _drop_invalid(activation, unknown)
     typed = FlowConditionActivation.model_validate(activation).model_dump(mode="json", exclude_none=True)
-    return FlowFacts(loaded, current, typed, unknown, fidelity)
+    # A build that breaks its model is unknown, and so is every limitation read from it.
+    limits = tuple(regional_findings(read)) if "build" in typed else ()
+    return FlowFacts(loaded, current, typed, unknown, fidelity, limits)
 
 
 _FACTS: Mapping[str, tuple[type[BaseModel], dict[str, Any] | None]] = {
@@ -402,23 +411,25 @@ def _build(
     unknown: dict[str, str],
     builds: BuildChecks | None,
     newest: tuple[Path, str, VersionTag],
-) -> None:
+) -> list[dict[str, Any]]:
     """``build`` in ``activation``, the checks ``builds`` reads for the newest version ``newest`` of the project in
-    its folder, at its path in the repository; else why it is unknown, in place. An older version's build never
+    its folder, at its path in the repository, each without its message; else why it is unknown, in place. Returns
+    the rows as read, with their messages, or none. An older version's build never
     stands in for the newest's, and a version saved where the project no longer is has no build here: its job
     directories and journal were made at the other place, so whatever stands there now is no build of it."""
     folder, project_path, tag = newest
     if builds is None or tag.commit is None:
         unknown["build"] = BUILD_UNKNOWN if builds is None else _BUILD_NO_VERSION
-        return
+        return []
     if tag.folder != project_path:
         unknown["build"] = _BUILD_MOVED.format(version=tag.version, saved=tag.folder, now=project_path)
-        return
+        return []
     found = builds(folder, tag.version, str(tag.commit))
     if isinstance(found, str):
         unknown["build"] = found
-    else:
-        activation["build"] = {"checks": found}
+        return []
+    activation["build"] = {"checks": [{key: row.get(key) for key in _FACT_FIELDS} for row in found]}
+    return found
 
 
 def _newer_unread(saved: SavedVersions, newest: tuple[int, int, int]) -> str | None:

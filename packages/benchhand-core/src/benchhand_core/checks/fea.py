@@ -47,6 +47,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.common.quantity_schema import Units
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
@@ -72,6 +74,7 @@ __all__ = [
     "change",
     "eligibility",
     "level_sizes",
+    "regional_findings",
     "results",
     "rising",
     "unknown_results",
@@ -409,9 +412,45 @@ def _withheld(row: Mapping[str, Any]) -> dict[str, Any]:
     kept = {key: value for key, value in row.items() if key != "measured"}
     message = (
         f"{row.get('subject')}: a build before bead bhn-1n1pz credited the whole part's strength from FEA, which "
-        "reads the stress only outside the zones, so it counts as unknown"
+        f"reads the stress only {_held_region(row)}, so it counts as unknown"
     )
     return {**kept, "status": "unknown", "reason": REGIONAL, "message": message}
+
+
+def regional_findings(rows: Sequence[Mapping[str, Any]]) -> list[Finding]:
+    """An ``info`` finding for each ``fea.strength`` row that is ``unknown`` with ``fea.strength_regional``: FEA
+    reports regional strength only, a stated limitation the shipped flow counts as met (bead bhn-1n1pz), so the
+    finding gives the row's message, which names the region's figures and its zones, and no action. No rebuild
+    clears it."""
+    return [
+        Finding(
+            code=REGIONAL,
+            severity=Severity.info,
+            subject=str(row.get("subject")),
+            message=f"FEA reports regional strength only, a stated limitation that is neither a pass nor a blocker: "
+            f"{_row_message(row)}",
+        )
+        for row in rows
+        if row.get("check") == STRENGTH and row.get("status") == "unknown" and row.get("reason") == REGIONAL
+    ]
+
+
+def _row_message(row: Mapping[str, Any]) -> str:
+    message = row.get("message")
+    if isinstance(message, str) and message:
+        return message
+    return f"{row.get('subject')}: FEA reads the stress only {_held_region(row)}"
+
+
+def _held_region(row: Mapping[str, Any]) -> str:
+    """The region a stored row's report read the stress in, named by its zones when the report holds them."""
+    report = row.get("report")
+    zone = report.get("zone") if isinstance(report, Mapping) else None
+    size = zone.get("exclude_mm") if isinstance(zone, Mapping) else None
+    features = zone.get("features") if isinstance(zone, Mapping) else None
+    if not isinstance(size, int | float) or not isinstance(features, list) or not features:
+        return "outside the zones"
+    return f"in the region outside the {size:g} mm zones round {', '.join(str(each) for each in features)}"
 
 
 def _region(report: AnalysisReport) -> str:

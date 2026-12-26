@@ -1044,6 +1044,10 @@ class FlowCheckResult(ContractModel):
     What the check judged, such as a part number
     """
     status: FlowCheckStatus
+    reason: Annotated[str | None, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")] = None
+    """
+    The finding code the check gave its result, such as fea.strength_regional, as process/check-result holds it; absent when it gave none
+    """
 
 
 class FlowRequirementResult(ContractModel):

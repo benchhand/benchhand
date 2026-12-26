@@ -376,6 +376,7 @@ One check result (design-v8.7 §2 Check results)
 | `check` | `check_id` | yes | The registry's check id, such as readback or fdm.enclosure |
 | `subject` | `string` | yes | What the check judged, such as a part number |
 | `status` | `FlowCheckStatus = pass\|fail\|warn\|unknown\|not_applicable` | yes |  |
+| `reason` | `FindingCode` | no | The finding code the check gave its result, such as fea.strength_regional, as process/check-result holds it; absent when it gave none |
 
 ### `FlowBuildFacts`
 
