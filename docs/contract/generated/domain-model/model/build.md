@@ -81,7 +81,7 @@ Why a part failed: its code, such as kernel.glb_disagrees or kernel.worker_died,
 
 In diagram 2.
 
-A build's attach: outcome attached when this build's commit is now \<P>/builds/\<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under \<P>/build-failed/\<version_commit>/\<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names. The object is closed
+A build's attach: outcome attached when this build's commit is now \<P>/builds/\<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under \<P>/build-failed/\<version_commit>/\<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed
 
 | Field | Type | Required | Description |
 |---|---|---|---|

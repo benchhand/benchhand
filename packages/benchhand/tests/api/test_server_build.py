@@ -10,7 +10,11 @@ injected, and talks to ``serve()`` through the scripted stdio client of ``test_s
 of ``tests/fixtures/lamp-fdm``, opened with ``init``, given its printer with ``machine.new`` and saved with
 ``version.save``, all through the server. Its kernel is ``kernel-cadquery``, the core tests' fixture provider
 (``fake_kernel_provider.py``), listed in the user's ``benchhand.toml`` as a real settings file lists a manifest, and
-the flag ``kernel-tools`` is on in a flags file of the test's own."""
+the flag ``kernel-tools`` is on in a flags file of the test's own. The one thing faked is the environment the host
+records the fixture provider's launch in: a ``system`` provider runs in none the host built, so a build on it writes
+no ``env/lock.txt``, attach records it as failed and its job fails (design-v8.7 §5 Attach). Each test records the
+launch in an environment of a fixed key, as a ``uv`` provider's launch carries the one the host built, so a build
+of every part is whole; the process and its command are unchanged."""
 
 from __future__ import annotations
 
@@ -24,14 +28,21 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import pygit2
 import pytest
 from benchhand import flags
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
+from benchhand_core.providers import host as provider_host
+from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEnvironment
+from benchhand_core.tools import model_build
 from test_server_stdio import LAMP_FDM, REPOSITORY, Client, host
 
 FAKE_KERNEL = REPOSITORY / "packages" / "benchhand-core" / "tests" / "fixtures" / "fake_kernel_provider.py"
 PROVIDER = "kernel-cadquery"
+SWEEPER = "kernel-build123d"
+"""The provider a build's print export and joint sweep go to: the same fixture."""
+MANIFESTS = ("kernel/benchhand-provider.toml", "sweep/benchhand-provider.toml")
 H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
 WAIT_S = 60.0
 RUNNING = ("queued", "running")
@@ -55,12 +66,12 @@ def _kernel_tools_on(folder: Path) -> Path:
     return path
 
 
-def _manifest() -> str:
-    """The fixture kernel provider's manifest."""
-    command = json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER])
+def _manifest(name: str = PROVIDER) -> str:
+    """The fixture kernel provider's manifest, under the provider name ``name``."""
+    command = json.dumps([sys.executable, str(FAKE_KERNEL), name])
     return "\n".join(
         [
-            f'name = "{PROVIDER}"',
+            f'name = "{name}"',
             'version = "1.0.0"',
             'kinds = ["kernel"]',
             f"command = {command}",
@@ -84,27 +95,33 @@ def _manifest() -> str:
 
 
 def _list_the_kernel(user_config: Path) -> None:
-    """The fixture kernel provider's manifest below the user's folder, listed by the user's ``benchhand.toml``."""
-    folder = user_config / "kernel"
-    folder.mkdir(parents=True)
-    (folder / "benchhand-provider.toml").write_text(_manifest())
-    (user_config / "benchhand.toml").write_text(
-        '[providers]\nmanifests = ["kernel/benchhand-provider.toml"]\n'
-    )
+    """The fixture kernel provider's manifest below the user's folder, and the same fixture as the sweeper, which the
+    print export goes to, each listed by the user's ``benchhand.toml``."""
+    for folder, name in (("kernel", PROVIDER), ("sweep", SWEEPER)):
+        (user_config / folder).mkdir(parents=True)
+        (user_config / folder / "benchhand-provider.toml").write_text(_manifest(name))
+    (user_config / "benchhand.toml").write_text(f"[providers]\nmanifests = {json.dumps(list(MANIFESTS))}\n")
 
 
 def _install_the_kernel(site: Path) -> None:
-    """The fixture kernel provider installed in the site-packages folder ``site``: a distribution whose entry point
-    registers it, with its manifest in its package folder, which the distribution's ``RECORD`` lists."""
+    """The fixture kernel provider, and the same fixture as the sweeper, installed in the site-packages folder
+    ``site``: a distribution whose entry points register them, each with its manifest in its package folder, which
+    the distribution's ``RECORD`` lists."""
     info = site / "fixture_kernel-1.0.dist-info"
     info.mkdir(parents=True)
+    packages = {PROVIDER: "fixture_kernel", SWEEPER: "fixture_sweep"}
     (info / "METADATA").write_text("Metadata-Version: 2.1\nName: fixture-kernel\nVersion: 1.0\n")
-    (info / "entry_points.txt").write_text(f"[benchhand.providers]\n{PROVIDER} = fixture_kernel:main\n")
-    (info / "RECORD").write_text("fixture_kernel/__init__.py,,\nfixture_kernel/benchhand-provider.toml,,\n")
-    package = site / "fixture_kernel"
-    package.mkdir()
-    (package / "__init__.py").write_text("")
-    (package / "benchhand-provider.toml").write_text(_manifest())
+    entries = "".join(f"{name} = {package}:main\n" for name, package in packages.items())
+    (info / "entry_points.txt").write_text(f"[benchhand.providers]\n{entries}")
+    listed = "".join(
+        f"{each}/__init__.py,,\n{each}/benchhand-provider.toml,,\n" for each in packages.values()
+    )
+    (info / "RECORD").write_text(listed)
+    for name, each in packages.items():
+        package = site / each
+        package.mkdir()
+        (package / "__init__.py").write_text("")
+        (package / "benchhand-provider.toml").write_text(_manifest(name))
 
 
 @dataclass
@@ -130,6 +147,23 @@ class World:
             provider_dirs=self.sites,
         )
         return made if self.builtin is None else replace(made, builtin_dir=self.builtin)
+
+
+LAUNCHED = LaunchedEnvironment(EnvironmentKey("c" * 64), (), ("3.12.7", "linux-x86_64"))
+"""The environment each launch of the fixture kernel providers is recorded in."""
+
+
+@pytest.fixture(autouse=True)
+def _locked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host records each launch of the fixture kernel providers in ``LAUNCHED``, so their builds are whole."""
+    start = provider_host.start_provider
+
+    def started(manifest: Any, command: list[str], **rest: Any) -> Any:
+        if rest.get("environment") is None and manifest.name in (PROVIDER, SWEEPER):
+            rest["environment"] = LAUNCHED
+        return start(manifest, command, **rest)
+
+    monkeypatch.setattr(provider_host, "start_provider", started)
 
 
 @pytest.fixture
@@ -295,6 +329,42 @@ def test_a_version_saved_with_no_build_is_built_once_by_the_open_after_a_restart
     assert (world.lamp / ".benchhand" / "tmp" / f"job-{row['jobId']}" / "receipt.json").is_file()
 
 
+def test_a_build_an_open_started_before_attach_existed_is_never_replayed_and_the_version_is_attached(
+    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1381 review r1 (P0): a server from before M4.3 built a saved version under the open's key of then,
+    ``open-build:<version>``, and the job succeeded with no attach, so no ``builds/<V>`` names it. The next server's
+    open finds the version queued and starts a new job under its own key, which attaches the build, rather than
+    replay the old success. Over 1 s: two servers and a provider process."""
+    _initialised(world, served)
+    first = _serve(world, world.lamp, served)
+    _ok(first.call("project.open", {}))
+    version = _save(first)
+    with monkeypatch.context() as before:
+        before.setattr(
+            model_build, "attach", lambda *_args, **_kwargs: None
+        )  # a build with no attach, as before M4.3
+        started = first.call("model.build", {"version": version, "idempotency_key": f"open-build:{version}"})
+        legacy = started["job"]["jobId"]
+        assert _finished(first, legacy)["status"] == "succeeded"
+    first.end()
+    assert _attached(world.lamp) == []
+
+    second = _serve(world, world.lamp, served)
+    _ok(second.call("project.open", {}))
+    rows = [row for row in _builds(world.lamp) if row["jobId"] != legacy]
+
+    assert [row["idempotencyKey"] for row in rows] == [f"open-attach:{version}"]
+    assert _finished(second, rows[0]["jobId"])["status"] == "succeeded"
+    assert len(_attached(world.lamp)) == 1
+
+
+def _attached(lamp: Path) -> list[str]:
+    """Every ``builds/`` ref of the project's repository."""
+    repo = pygit2.Repository(str(lamp))
+    return [name for name in repo.references if name.startswith("refs/benchhand/") and "/builds/" in name]
+
+
 def test_the_first_build_an_open_that_binds_the_session_starts_finds_a_kernel_installed_in_site_packages(
     world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -407,10 +477,7 @@ def _list_the_kernel_and_the_solvers(user_config: Path, log: Path) -> None:
         lines += ["[needs]", "freecad = false", "chromium = false", "network = false", ""]
         (user_config / name).mkdir()
         (user_config / name / "benchhand-provider.toml").write_text("\n".join(lines))
-    manifests = [
-        "kernel/benchhand-provider.toml",
-        *(f"{name}/benchhand-provider.toml" for name, _ in SOLVERS),
-    ]
+    manifests = [*MANIFESTS, *(f"{name}/benchhand-provider.toml" for name, _ in SOLVERS)]
     (user_config / "benchhand.toml").write_text(f"[providers]\nmanifests = {json.dumps(manifests)}\n")
 
 
@@ -437,7 +504,10 @@ def test_a_topopt_job_after_the_open_that_binds_the_session_is_stamped_with_both
     server = _serve(world, work, served)
     _ok(server.call("project.open", {"folder": str(world.lamp)}))
     version = _save(server)
-    built = server.call("model.build", {"version": version})
+    # A build of the block alone, which is never attached, so its job keeps its own status. The cantilever has no
+    # assembly, and its flow's [release] list leaves outputs_present out, which reads unknown: a build of every part
+    # is never whole, so attach records it as failed and its job fails (design-v8.7 §5 Attach).
+    built = server.call("model.build", {"version": version, "parts": [BLOCK]})
     assert built["status"] == "pending", built
     build_job = built["job"]["jobId"]
     assert _finished(server, build_job)["status"] == "succeeded"

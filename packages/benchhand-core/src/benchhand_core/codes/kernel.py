@@ -27,6 +27,7 @@ CODES: Mapping[str, str] = {
     "build.input_unbound": "a part binds a model parameter to an input that its job doesn't stage below its source from the version's [build.inputs], so the part isn't sent",
     "build.job_unavailable": "a build runs only as a job, and the surface that was called runs no job service",
     "build.kernel_unknown": "a part builds on a kernel no kernel provider builds, so the part isn't sent",
+    "build.large_occupied": "a whole build's large output would go to <C>/large/<sha256>, and a file that isn't those bytes is there already, so it is left as it is, reported, and the build isn't attached",
     "build.link_skipped": "a version holds a link, which a job never materialises, so a model that opens it fails",
     "build.output_changed": "a build's published output is gone, or isn't the bytes the build measured or its kernel's verified reply gave, so the build gets no receipt",
     "build.part_not_built": "a build was cancelled or stopped before it asked a part's kernel, so the part has no output",

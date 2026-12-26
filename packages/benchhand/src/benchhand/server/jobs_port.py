@@ -52,8 +52,10 @@ __all__ = ["BUILD_KEY_PREFIX", "BUILD_TOOL", "ChainBuilds", "ServerRuntime", "Se
 log = logging.getLogger("benchhand.server")
 
 BUILD_TOOL = "model.build"
-BUILD_KEY_PREFIX = "open-build:"
-"""The idempotency key of the build Open starts of a version is this prefix and the version's name."""
+BUILD_KEY_PREFIX = "open-attach:"
+"""The idempotency key of the build Open starts of a version is this prefix and the version's name. Before M4.3 it
+was ``open-build:``, and a build under it succeeded with no attach; a key of its own keeps an open from replaying
+such a job, so a version still queued is built and attached (design-v8.7 §5 Attach)."""
 CLOSE_WAIT_S = 30.0
 
 

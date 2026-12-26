@@ -23,7 +23,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.4.0",
       note: """
-        `model/build.schema.json` moves from 0.3.0 to 0.4.0, announced by the minor version while the contract is 0.x (design-v8.7 §5 Attach, §14 M4.3; bead `bhn-hdcaj.3`). `BuildPayload` gains the optional `attach`, a `BuildAttach` that says where a build of every part went once its job ended: `outcome` is `attached` when the build's commit is now `<P>/builds/<version_commit>`, `kept` when a valid build of the version was there already and this one was discarded, and `failed` when the build was recorded under `<P>/build-failed/<version_commit>/<ulid>`, which leaves `builds/` free for a retry. `ref` names that ref and `build_commit` the commit it names. A build of some parts, a cancelled build and an attach that stopped, such as on `build.wrong_version`, carry no `attach`. Migration note: a consumer that reads `BuildPayload` may ignore `attach`; one that wants to know whether the version has a build reads it.
+        `model/build.schema.json` moves from 0.3.0 to 0.4.0, announced by the minor version while the contract is 0.x (design-v8.7 §5 Attach, §14 M4.3; bead `bhn-hdcaj.3`). `BuildPayload` gains the optional `attach`, a `BuildAttach` that says where a build of every part went once its job ended: `outcome` is `attached` when the build's commit is now `<P>/builds/<version_commit>`, `kept` when a valid build of the version was there already and this one was discarded, and `failed` when the build was recorded under `<P>/build-failed/<version_commit>/<ulid>`, which leaves `builds/` free for a retry. `ref` names that ref, an `if` binding the outcome `failed` to a `build-failed/` ref and `attached` or `kept` to the `builds/` ref, and `build_commit` the commit it names. A build whose attach recorded it as failed fails its job, with this payload in its error envelope. A build of some parts, a cancelled build and an attach that stopped, such as on `build.wrong_version`, carry no `attach`. Migration note: a consumer that reads `BuildPayload` may ignore `attach`; one that wants to know whether the version has a build reads it.
         """,
     },
     #{
@@ -109,7 +109,31 @@ model BuildPayload {
   attach?: BuildAttach;
 }
 
-/** A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names. The object is closed */
+/** A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed */
+@extension(
+  "if",
+  #{ properties: #{ outcome: #{ `const`: "failed" } }, required: #["outcome"] }
+)
+@extension(
+  "then",
+  #{
+    properties: #{
+      ref: #{
+        pattern: "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/build-failed/[0-9a-f]{40}([0-9a-f]{24})?/[0-9A-HJKMNP-TV-Z]{26}$",
+      },
+    },
+  }
+)
+@extension(
+  "else",
+  #{
+    properties: #{
+      ref: #{
+        pattern: "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/builds/[0-9a-f]{40}([0-9a-f]{24})?$",
+      },
+    },
+  }
+)
 model BuildAttach {
   outcome: BuildAttachOutcome;
 

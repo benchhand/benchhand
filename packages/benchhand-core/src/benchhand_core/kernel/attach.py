@@ -7,33 +7,40 @@
 bead bhn-hdcaj.3).
 
 :func:`attach` takes the :class:`~benchhand_core.kernel.build_job.BuildDone` of a build of every part of version V.
-A cancelled build, one whose job accepted a cancel, is left alone: nothing is written, and V stays queued for the next open (§5 Open step 5). Any other
-build is *whole* only when it failed no part and wasn't stopped, its ``outputs_present`` is ``pass``, and its job
-directory holds the whole build its receipt lists, as ``jobs.result`` would credit it
-(:func:`~benchhand_core.kernel.build_evidence.build_evidence`). Then, under the project's store lock:
+A cancelled build, one whose job accepted a cancel, is left alone: nothing is written, and V stays queued for the
+next open (§5 Open step 5). Any other build is *whole* only when it failed no part and wasn't stopped, its
+``outputs_present`` is ``pass``, and its job directory holds the whole build its receipt lists, as ``jobs.result``
+would credit it (:func:`~benchhand_core.kernel.build_evidence.credited_receipt`, which gives the sha256 of the very
+receipt bytes it checked). Then, under the project's store lock:
 
 1. V's tag must still name V (:func:`~benchhand_core.project.job.saved_commit`); else ``build.wrong_version`` and
    nothing is written.
-2. ``receipt.json``, ``checks.json`` and every output the receipt lists are read once more from the job directory,
-   with no link followed, and held to the receipt: the checks to its ``checks_sha256``, each output to its row's
-   sha256 and size, the receipt to this job, project and version commit. A file that changed since is
-   ``build.output_changed``, and the build is recorded as failed instead.
-3. **Large outputs.** An output of :data:`LARGE_BYTES` or more is installed as ``<C>/large/<sha256>`` (a synced temp
-   file renamed into place; one already there with those bytes is kept), and ``<C>/large/`` is synced before the
-   build commit exists. The build tree holds a ``store/large-pointer`` blob at that role instead [C-07].
-4. **The build commit**: a tree of ``receipt.json``, ``checks.json`` and each output at its role, its parent V. Every
+2. **The ref is there already**, direct or symbolic: it is judged before any file of this build is installed. A
+   whole build of V (:func:`attached_build`) is kept, B2 runs on it again, since the run that created it may have
+   died before its own, and this build is discarded: outcome ``kept``. Anything else is ``build.wrong_version``, and
+   the ref and the files it names are left as they are: a missing large file is never filled in by a retry.
+3. ``receipt.json``, ``checks.json`` and every output the receipt lists are read once more from the job directory,
+   with no link followed. The receipt must be the very bytes the credit check read, and the rest is held to it: the
+   checks to its ``checks_sha256``, each output to its row's sha256 and size, the receipt to this job, project and
+   version commit. A file that changed since is ``build.output_changed``, and the build is recorded as failed
+   instead.
+4. **Large outputs.** An output of :data:`LARGE_BYTES` or more is installed as ``<C>/large/<sha256>``: a synced
+   temp file linked into place, never renamed over an entry. One already there with those bytes is kept; any other
+   entry there is ``build.large_occupied``, left as it is, and nothing is attached. ``<C>/large/`` is synced before
+   the build commit exists, and the build tree holds a ``store/large-pointer`` blob at that role [C-07].
+5. **The build commit**: a tree of ``receipt.json``, ``checks.json`` and each output at its role, its parent V. Every
    other output is a blob of the build tree, so the attached build holds its own copy of each, a reused part's
    included: evicting its part-cache entry and a ``git gc --prune=now`` leave the build whole (§9 Binding).
-5. B1 over every object of the step, then ``<P>/builds/<V>`` is created, create-only, then B2
-   (:func:`~benchhand_core.project.refs.create_ref`).
-6. **The ref is there already.** A valid build of V (:func:`attached_build`) is kept, B2 runs on it again, since the
-   run that created it may have died before its own, and this build is discarded: outcome ``kept``. Anything else is
-   ``build.wrong_version``, and the ref is left as it is.
+6. B1 over every object of the step, then ``<P>/builds/<V>`` is created, create-only, then B2
+   (:func:`~benchhand_core.project.refs.create_ref`). A ref created meanwhile by anything outside the lock is judged
+   as in step 2.
 
 A build that isn't whole is recorded as a commit with parent V holding ``build-failed.json`` (``store/build-failed``:
 the findings that say why) beside the job's ``receipt.json`` and ``checks.json`` when they are there, under the new
 ref ``<P>/build-failed/<V>/<ulid>``: B1, the create, B2. ``builds/<V>`` stays free, so a retry can attach a whole
-build, and the version leaves the queue until then.
+build, and the version leaves the queue until then. The :class:`Attached` of a failed build carries the findings
+of its log that the build didn't report already, and the job that attached it fails
+(:mod:`~benchhand_core.tools.model_build`).
 
 A crash leaves no build or a whole one: until the ref exists, the objects are loose and nothing names them, and
 the next open queues V again; once it exists, B1 has synced every object it names. The pause points
@@ -41,10 +48,13 @@ the next open queues V again; once it exists, B1 has synced every object it name
 ``ref.created`` of :func:`~benchhand_core.project.refs.create_ref` (after the create, before B2) and ``attach.done``
 (after B2) serve the kill tests (design-v8.7 §14, Kill tests).
 
-:func:`attached_build` reads ``<P>/builds/<V>`` back and checks it whole: a commit whose only parent is V, a
-receipt of this project that names V, the checks its receipt names, and every output the receipt lists at its role,
-a blob with its sha256 and size or a pointer whose ``<C>/large/`` file has them. A ``<C>/large/`` file that is
-missing is reported, never a reason to delete anything."""
+:func:`attached_build` reads ``<P>/builds/<V>`` back and checks it whole. The ref must be direct, and the one commit
+it names is the one checked and returned. That commit's only parent is V. It holds a receipt of this project that
+names V, and the checks its receipt names: a ``store/checks`` document of V whose one ``outputs_present`` passes
+and found only outputs the receipt lists. Its tree holds exactly the receipt, the checks and each output the
+receipt lists at its role: a blob with its sha256 and size, or a pointer of at most a fixed size, read strictly
+against its schema, whose ``<C>/large/`` file has them. A ``<C>/large/`` file that is missing is reported, never a
+reason to delete anything."""
 
 from __future__ import annotations
 
@@ -65,7 +75,7 @@ from benchhand_contracts.models.store.large_pointer_schema import LargePointer
 from pydantic import ValidationError
 
 from benchhand_core.jobs.paths import RECEIPT_FILE, RECEIPT_MAX_BYTES
-from benchhand_core.kernel.build_evidence import build_evidence
+from benchhand_core.kernel.build_evidence import credited_receipt
 from benchhand_core.kernel.build_job import BUILD_CANCELLED, CHECKS_FILE, BuildDone
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.build_queue import BUILD_FAILED, BUILDS
@@ -89,6 +99,8 @@ __all__ = [
     "KEPT",
     "LARGE_BYTES",
     "LARGE_DIR",
+    "LARGE_OCCUPIED",
+    "OUTPUT_CHANGED",
     "WRONG_VERSION",
     "AttachedBuild",
     "Attached",
@@ -107,12 +119,14 @@ ATTACH_KEPT: Final = "build.attach_kept"
 ATTACH_FAILED: Final = "build.attach_failed"
 SYNC_FAILED: Final = "store.sync_failed"
 OUTPUT_CHANGED: Final = "build.output_changed"
+LARGE_OCCUPIED: Final = "build.large_occupied"
 ATTACHED: Final = "attached"
 KEPT: Final = "kept"
 FAILED: Final = "failed"
 _LOG_FORMAT: Final = "benchhand.build-failed/1"
 _LARGE_FORMAT: Final = "benchhand.large/1"
 _RECEIPT_SCHEMA: Final = "https://benchhand.dev/contracts/store/receipt.schema.json"
+_CHECKS_SCHEMA: Final = "https://benchhand.dev/contracts/store/checks.schema.json"
 _LOG_FINDINGS: Final = 1000
 _POINTER_CAP: Final = 4096
 _SIGNATURE: Final = ("benchhand", "benchhand@localhost")
@@ -150,6 +164,10 @@ class _Changed(Exception):
     """A file of the job directory isn't what the receipt lists any more."""
 
 
+class _Occupied(Exception):
+    """``<C>/large/<sha256>`` holds a file that isn't those bytes, which attach never replaces."""
+
+
 class _Invalid(Exception):
     """Why a build ref doesn't name a whole build of its version."""
 
@@ -180,18 +198,18 @@ def failed_refs(repo: pygit2.Repository, project_id: str, version_commit: pygit2
 
 def attach(opened: Opened, done: BuildDone, *, cancelled: bool = False) -> Attached | Finding | None:
     """Attach ``done``, a finished build of every part of its version, in the project ``opened`` (the module's
-    rules): the :class:`Attached` outcome; ``build.wrong_version``, ``storage.busy`` or the handle's own finding,
-    with nothing written; or None for a cancelled build, which writes nothing: one whose job accepted a cancel,
-    ``cancelled``, or that stopped with ``build.cancelled`` or a cancelled part."""
+    rules): the :class:`Attached` outcome; ``build.wrong_version``, ``build.large_occupied``, ``storage.busy`` or
+    the handle's own finding, with nothing attached; or None for a cancelled build, which writes nothing: one whose
+    job accepted a cancel, ``cancelled``, or that stopped with ``build.cancelled`` or a cancelled part."""
     if cancelled or _cancelled(done):
         return None
     site = handle_site(opened)
     if isinstance(site, Finding):
         return site
-    why = _not_whole(opened, done)
+    checked = _not_whole(opened, done)
     try:
         with hold_store_lock(site.store.common_dir, opened.project_id):
-            return _attach_locked(site.store, opened, done, why)
+            return _attach_locked(site.store, opened, done, checked)
     except StorageBusyError as busy:
         return busy.finding()
     except RefSyncError as failed:
@@ -210,8 +228,9 @@ def _cancelled(done: BuildDone) -> bool:
     )
 
 
-def _not_whole(opened: Opened, done: BuildDone) -> list[Finding]:
-    """The findings that keep ``done`` from being attached; empty when it is whole."""
+def _not_whole(opened: Opened, done: BuildDone) -> list[Finding] | str:
+    """The findings that keep ``done`` from being attached; else, for a whole build, the sha256 of the receipt bytes
+    its credit check read, which the locked copy must hold."""
     if done.failed:
         return list(done.errors) or [
             error("build.evidence_missing", RECEIPT_FILE, "the build failed and named no error")
@@ -220,21 +239,33 @@ def _not_whole(opened: Opened, done: BuildDone) -> list[Finding]:
     if len(present) != 1 or present[0].status is not CheckResultStatus.pass_:
         missing = [each for each in done.findings if each.code == "output.missing"]
         return missing or [error("output.missing", RECEIPT_FILE, "the build's outputs_present isn't pass")]
-    credited = build_evidence(opened.folder, done.job_id, {"payload": done.payload()})
-    return [] if credited is None else [credited]
+    credited = credited_receipt(opened.folder, done.job_id, {"payload": done.payload()})
+    return [credited] if isinstance(credited, Finding) else credited
 
 
-def _attach_locked(store: Store, opened: Opened, done: BuildDone, why: list[Finding]) -> Attached | Finding:
+def _attach_locked(
+    store: Store, opened: Opened, done: BuildDone, checked: list[Finding] | str
+) -> Attached | Finding:
     job = done.job
     moved = _version_moved(opened, job)
     if moved is not None:
         return moved
-    if not why:
+    if isinstance(checked, str):
+        name = build_ref(opened.project_id, job.version_commit)
+        if _ref_there(store.repo, name):  # judged before any file of this build is installed
+            return _compare(store, opened, job, name)
         try:
-            return _attach_whole(store, opened, job)
+            return _attach_whole(store, opened, job, checked)
+        except _Occupied as occupied:
+            return error(LARGE_OCCUPIED, RECEIPT_FILE, str(occupied), subject=job.version)
         except _Changed as changed:
-            why = [error(OUTPUT_CHANGED, RECEIPT_FILE, str(changed))]
-    return _record_failed(store, opened, done, why)
+            checked = [error(OUTPUT_CHANGED, RECEIPT_FILE, str(changed))]
+    return _record_failed(store, opened, done, checked)
+
+
+def _ref_there(repo: pygit2.Repository, name: str) -> bool:
+    """Whether any ref, direct or symbolic, is at ``name``."""
+    return repo.references.get(name) is not None
 
 
 def _version_moved(opened: Opened, job: Job) -> Finding | None:
@@ -254,11 +285,11 @@ def _version_moved(opened: Opened, job: Job) -> Finding | None:
 # A whole build
 
 
-def _attach_whole(store: Store, opened: Opened, job: Job) -> Attached | Finding:
+def _attach_whole(store: Store, opened: Opened, job: Job, receipt_sha256: str) -> Attached | Finding:
     repo = store.repo
     tree = _Tree()
     with _job_folder(job) as folder:
-        receipt = _held_receipt(repo, folder, job, tree)
+        receipt = _held_receipt(repo, folder, job, tree, receipt_sha256)
         with _large_folder(store, opened.project_id) as large:
             assert large is not None  # made when missing
             for row in receipt["outputs"]:
@@ -284,10 +315,15 @@ def _job_folder(job: Job) -> Iterator[int]:
         os.close(folder)
 
 
-def _held_receipt(repo: pygit2.Repository, folder: int, job: Job, tree: _Tree) -> Mapping[str, Any]:
-    """The job's receipt, read once more and held to this job, project and version commit, with its checks held to
-    its ``checks_sha256``; both are added to ``tree``."""
+def _held_receipt(
+    repo: pygit2.Repository, folder: int, job: Job, tree: _Tree, receipt_sha256: str
+) -> Mapping[str, Any]:
+    """The job's receipt, read once more, which must be the very bytes the credit check read, ``receipt_sha256``,
+    and held to this job, project and version commit, with its checks held to its ``checks_sha256``; both are added
+    to ``tree``."""
     data = _read(folder, RECEIPT_FILE, RECEIPT_MAX_BYTES)
+    if hashlib.sha256(data).hexdigest() != receipt_sha256:
+        raise _Changed("the job's receipt isn't the receipt the build's credit check read")
     receipt = _receipt_of(data)
     if (receipt["job_id"], receipt["project_id"], receipt["recipe"]["version_commit"]) != (
         job.job_id,
@@ -350,9 +386,12 @@ def _large_folder(store: Store, project_id: str, *, create: bool = True) -> Iter
 
 def _install_large(large: int, source: int, sha256: str, size: int) -> None:
     """``<C>/large/<sha256>`` with exactly the bytes of ``source``, which must hash to ``sha256`` and ``size``: a
-    file there with those bytes is kept, and any other is replaced by a synced copy. The caller syncs ``large``."""
+    file there with those bytes is kept, and any other entry there is :class:`_Occupied`, never replaced. The copy
+    is a synced temp file linked into place, so an entry made there meanwhile is never overwritten either. The
+    caller syncs ``large``."""
     if _large_holds(large, sha256, size):
         return
+    _refuse_occupied(large, sha256)
     temporary = f".attach-{new_ulid()}"
     out = os.open(temporary, _NEW, 0o444, dir_fd=large)
     try:
@@ -363,11 +402,29 @@ def _install_large(large: int, source: int, sha256: str, size: int) -> None:
             os.close(out)
         if found != (sha256, size):
             raise _Changed(f"a large output isn't the file its receipt names ({sha256})")
-        os.rename(temporary, sha256, src_dir_fd=large, dst_dir_fd=large)
-    except BaseException:
+        try:
+            os.link(temporary, sha256, src_dir_fd=large, dst_dir_fd=large, follow_symlinks=False)
+        except FileExistsError:
+            if not _large_holds(large, sha256, size):
+                raise _Occupied(_occupied(sha256)) from None
+    finally:
         with contextlib.suppress(OSError):
             os.unlink(temporary, dir_fd=large)
-        raise
+
+
+def _refuse_occupied(large: int, sha256: str) -> None:
+    try:
+        os.lstat(sha256, dir_fd=large)
+    except FileNotFoundError:
+        return
+    raise _Occupied(_occupied(sha256))
+
+
+def _occupied(sha256: str) -> str:
+    return (
+        f"the project's large file {sha256} is already there and isn't those bytes, so it is left as it is and "
+        "the build isn't attached"
+    )
 
 
 def _large_holds(large: int, sha256: str, size: int) -> bool:
@@ -395,16 +452,16 @@ def _copy(source: int, out: int | None, size: int) -> tuple[str, int]:
 
 def _compare(store: Store, opened: Opened, job: Job, name: str) -> Attached | Finding:
     """The build already at ``name``: kept when it is a whole build of the job's version, else
-    ``build.wrong_version``; this build is discarded either way."""
-    target = store.repo.references[name].target
-    assert isinstance(target, pygit2.Oid)  # a direct ref: benchhand writes no symbolic one here
+    ``build.wrong_version``, and the ref and its files are left as they are; this build is discarded either way."""
     found = attached_build(store, opened.project_id, job.version_commit)
     if isinstance(found, Finding):
-        message = f"{name} names {target}, which isn't a whole build of {job.version}: {found.message}"
+        message = f"{name} isn't a whole build of {job.version}: {found.message}"
         return error(WRONG_VERSION, RECEIPT_FILE, message, subject=job.version)
     sync_ref(store, name)
-    message = f"{job.version} has a whole build already, {target}, so this build was discarded"
-    return Attached(KEPT, name, target, (info(ATTACH_KEPT, RECEIPT_FILE, message, subject=job.version),))
+    message = f"{job.version} has a whole build already, {found.commit}, so this build was discarded"
+    return Attached(
+        KEPT, name, found.commit, (info(ATTACH_KEPT, RECEIPT_FILE, message, subject=job.version),)
+    )
 
 
 # A failed build
@@ -434,7 +491,8 @@ def _record_failed(store: Store, opened: Opened, done: BuildDone, why: Sequence[
     commit = _commit(repo, tree, job.version_commit, f"benchhand: failed build {job.version}\n")
     name = f"{REF_ROOT}{opened.project_id}/{BUILD_FAILED}/{job.version_commit}/{new_ulid()}"
     _publish(store, name, commit, tree.written)
-    return Attached(FAILED, name, commit)
+    reported = (*done.errors, *done.findings)
+    return Attached(FAILED, name, commit, tuple(each for each in why if each not in reported))
 
 
 def _kept_records(job: Job) -> dict[str, bytes]:
@@ -503,50 +561,110 @@ def attached_build(store: Store, project_id: str, version_commit: pygit2.Oid) ->
 def _attached(store: Store, project_id: str, version_commit: pygit2.Oid) -> AttachedBuild:
     repo = store.repo
     reference = repo.references.get(build_ref(project_id, version_commit))
-    commit = None if reference is None else repo.get(reference.target)
+    if reference is None:
+        raise _Invalid("no build ref")
+    target = reference.target
+    if not isinstance(target, pygit2.Oid):
+        raise _Invalid(f"its ref is symbolic, to {target}")
+    commit = repo.get(target)
     if not isinstance(commit, pygit2.Commit):
-        raise _Invalid("no build commit")
+        raise _Invalid(f"its ref names {target}, no commit")
     if commit.parent_ids != [version_commit]:
         raise _Invalid("its parent isn't the version commit")
     receipt = _committed_receipt(repo, commit.tree, project_id, version_commit)
+    _check_inventory(repo, commit.tree, receipt["outputs"])
     with _large_folder(store, project_id, create=False) as large:
         outputs = {
             row["role"]: _committed_output(repo, commit.tree, large, row) for row in receipt["outputs"]
         }
-    return AttachedBuild(commit.id, receipt, outputs)
+    return AttachedBuild(target, receipt, outputs)
 
 
 def _committed_receipt(
     repo: pygit2.Repository, tree: pygit2.Tree, project_id: str, version_commit: pygit2.Oid
 ) -> Mapping[str, Any]:
-    data = _blob(repo, tree, RECEIPT_FILE, RECEIPT_MAX_BYTES)
+    data = _blob(repo, tree, RECEIPT_FILE, RECEIPT_MAX_BYTES).data
     try:
         receipt = _receipt_of(data)
     except _Changed as changed:
         raise _Invalid(str(changed).replace("the job's", "its")) from None
     if (receipt["project_id"], receipt["recipe"]["version_commit"]) != (project_id, str(version_commit)):
         raise _Invalid("its receipt names another project or version commit")
-    checks = _blob(repo, tree, CHECKS_FILE, RECEIPT_MAX_BYTES)
+    checks = _blob(repo, tree, CHECKS_FILE, RECEIPT_MAX_BYTES).data
     if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
         raise _Invalid("its checks.json isn't the bytes its receipt names")
+    _check_present(_checks_of(checks, version_commit), receipt["outputs"])
     return receipt
+
+
+def _checks_of(data: bytes, version_commit: pygit2.Oid) -> Mapping[str, Any]:
+    """The committed ``checks.json``, which must be a ``store/checks`` document of the version commit."""
+    try:
+        checks = json.loads(data)
+    except (ValueError, RecursionError):
+        raise _Invalid("its checks.json isn't JSON") from None
+    if not isinstance(checks, dict) or violations(_CHECKS_SCHEMA, checks):
+        raise _Invalid("its checks.json breaks its schema")
+    if checks["version_commit"] != str(version_commit):
+        raise _Invalid("its checks.json names another version commit")
+    return checks
+
+
+def _check_present(checks: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
+    """The build's one ``outputs_present`` must pass, and each output it found must be the receipt's row."""
+    present = [each for each in checks["checks"] if each["check"] == "outputs_present"]
+    if len(present) != 1 or present[0]["status"] != CheckResultStatus.pass_.value:
+        raise _Invalid("its outputs_present isn't pass")
+    listed = {(row["role"], row["sha256"], row["size"]) for row in rows}
+    found = present[0].get("report", {}).get("outputs")
+    if not isinstance(found, list) or not all(
+        isinstance(each, dict) and (each.get("role"), each.get("sha256"), each.get("size")) in listed
+        for each in found
+    ):
+        raise _Invalid("its outputs_present found outputs its receipt doesn't list")
+
+
+def _check_inventory(repo: pygit2.Repository, tree: pygit2.Tree, rows: Sequence[Mapping[str, Any]]) -> None:
+    """The tree must hold exactly the receipt, the checks and the role of each output the receipt lists."""
+    expected = {RECEIPT_FILE, CHECKS_FILE, *(row["role"] for row in rows)}
+    if _tree_paths(repo, tree, len(expected)) != expected:
+        raise _Invalid("its tree holds other files than its receipt lists")
+
+
+def _tree_paths(repo: pygit2.Repository, tree: pygit2.Tree, most: int) -> set[str]:
+    """The path of each file of ``tree``, and once there are over ``most``, no more are read."""
+    found: set[str] = set()
+    pending: list[tuple[str, pygit2.Tree]] = [("", tree)]
+    while pending and len(found) <= most:
+        prefix, each = pending.pop()
+        for entry in each:
+            path = f"{prefix}{entry.name}"
+            child = repo.get(entry.id)
+            if isinstance(child, pygit2.Tree):
+                pending.append((f"{path}/", child))
+            else:
+                found.add(path)
+    return found
 
 
 def _committed_output(
     repo: pygit2.Repository, tree: pygit2.Tree, large: int | None, row: Mapping[str, Any]
 ) -> str:
+    """``row``'s output at its role: a blob of its size and sha256, else a pointer of at most
+    :data:`_POINTER_CAP` bytes to a ``<C>/large/`` file that has them."""
     role, size, sha256 = row["role"], row["size"], row["sha256"]
-    data = _blob(repo, tree, role, max(size, _POINTER_CAP))
-    if len(data) != size:
-        _check_pointer(large, data, role, (sha256, size))
-    elif hashlib.sha256(data).hexdigest() != sha256:
+    blob = _blob(repo, tree, role, max(size, _POINTER_CAP))
+    if blob.size == size and hashlib.sha256(blob.data).hexdigest() == sha256:
+        return sha256
+    if blob.size > _POINTER_CAP:
         raise _Invalid(f"its output {role} isn't the bytes its receipt names")
+    _check_pointer(large, blob.data, role, (sha256, size))
     return sha256
 
 
 def _check_pointer(large: int | None, data: bytes, role: str, expected: tuple[str, int]) -> None:
     try:
-        pointer = LargePointer.model_validate_json(data)
+        pointer = LargePointer.model_validate_json(data, strict=True)
     except ValidationError:
         raise _Invalid(f"its output {role} isn't the bytes its receipt names") from None
     if (pointer.sha256, pointer.size) != expected:
@@ -555,7 +673,7 @@ def _check_pointer(large: int | None, data: bytes, role: str, expected: tuple[st
         raise _Invalid(f"its large output {role} isn't in the project's large files with its bytes")
 
 
-def _blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, cap: int) -> bytes:
+def _blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, cap: int) -> pygit2.Blob:
     try:
         entry = tree[path]
     except KeyError:
@@ -563,7 +681,7 @@ def _blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, cap: int) -> by
     blob = repo.get(entry.id)
     if not isinstance(blob, pygit2.Blob) or blob.size > cap:
         raise _Invalid(f"its {path} isn't a file within its bound")
-    return blob.data
+    return blob
 
 
 # Files of the job directory

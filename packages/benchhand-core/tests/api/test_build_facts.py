@@ -14,9 +14,11 @@ in: a newer attempt that failed or whose evidence is gone, a build the journal h
 project that moved since the version was saved, a newest attempt with no admission order or of another host, and
 evidence that can't be read. Attempts are ordered by the journal's admission ``seq``, never by a clock or a job id.
 
-The project is lamp-fdm, saved once, and its kernel the fixture provider of ``api/test_build_tools.py``, whose build
-gives ``outputs_present`` a ``fail`` (no report or viewer): the shipped build condition over a credited build reads
-``fail``. Most tests give the project a flow of its own, ``parts`` to ``detail`` over ``build.checks.size() > 0``,
+The project is lamp-fdm, saved once, and its kernel the fixture provider of ``api/test_build_tools.py``, launched as
+if in an environment the host built (``launch_support``), so a build of every part is whole and attaches: its
+``outputs_present`` passes, and a build whose ``outputs_present`` fails is a failed job, which is never credited
+(design-v8.7 §5 Attach). Not every check of a whole build passes, so the shipped build condition over a credited
+build reads ``fail``. Most tests give the project a flow of its own, ``parts`` to ``detail`` over ``build.checks.size() > 0``,
 which a credited build passes, so each negative case is paired with that passing control."""
 
 from __future__ import annotations
@@ -51,9 +53,10 @@ from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.lock import STORE_LOCK_FOLDER, STORE_LOCK_SUFFIX
 from benchhand_core.tools.build_facts import build_reader
 from kernel.test_build_job import FakeKernel
+from launch_support import LOCKED, launch_in
 from project.save_support import World, saved, world
 
-from api.test_build_tools import KNUCKLE, WAIT_SECONDS, Port, Server, make_server
+from api.test_build_tools import KNUCKLE, WAIT_SECONDS, Port, Server, export_documents, make_server
 
 BUILT = 'build.checks.size() > 0 && build.checks.all(c, c.status == "pass")'
 """The shipped condition out of ``parts`` that reads the newest version's build."""
@@ -61,6 +64,13 @@ CREDITED = "build.checks.size() > 0"
 """The own flow's condition: pass over any credited build, unknown over none."""
 UNMET = [("warning", "model.build", "detail")]
 """The one ``flow.condition_unmet`` warning of the own flow's condition that isn't met: severity, action, subject."""
+
+
+@pytest.fixture(autouse=True)
+def _locked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fixture providers launched as if in environments the host built, so a build of every part is whole
+    (:func:`launch_support.launch_in`)."""
+    launch_in(monkeypatch, LOCKED)
 
 
 @pytest.fixture
@@ -353,13 +363,15 @@ def test_a_journal_an_earlier_build_wrote_opens_and_its_rows_have_no_order_until
 
 
 def test_a_project_moved_since_its_version_was_saved_reads_no_build_from_before_the_move(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Over 1 s: a save, a build through a provider process and a second server; nightly. The project's .benchhand
-    moves with it, so its journal and job directories do too (review r1 P1 3)."""
-    project = world(tmp_path, subfolder="hw/lamp", lamp=True)
+    moves with it, so its journal and job directories do too (review r1 P1 3). The project is named, so its build
+    is whole only with its FreeCAD document, which is exported as ``api/test_build_tools.py`` exports it."""
+    export_documents(monkeypatch)
+    project = world(tmp_path, subfolder="hw/lamp-fdm", lamp=True)  # the name the exported document is under
     version = saved(project.save("the lamp")).version
-    first = make_server(tmp_path, project, version)
+    first = make_server(tmp_path, project, version, wrong="measured")
     try:
         _at(first, "parts", CREDITED)
         _built(first)
@@ -399,11 +411,10 @@ def _rewrite_checks(server: Server, job_id: str, change: Callable[[dict[str, Any
     (folder / "receipt.json").write_text(json.dumps(receipt))
 
 
-def _outputs_pass(document: dict[str, Any]) -> None:
+def _outputs_fail(document: dict[str, Any]) -> None:
     for row in document["checks"]:
         if row["check"] == "outputs_present":
-            row["status"] = "pass"
-            row.pop("findings", None)
+            row["status"] = "fail"
 
 
 def _made_once(job_id: str) -> Callable[[], str]:
@@ -428,8 +439,9 @@ def test_two_builds_started_in_the_same_millisecond_are_ordered_by_their_admissi
     server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Over 1 s: two builds through a provider process; nightly. The older build's id sorts above the newer's within
-    their millisecond, and only the older's checks pass the condition: the newer, admitted last, is the one read
-    (review r1 P1 4, fix1 review P0 2)."""
+    their millisecond, and the older's checks are rewritten to fail the condition, so only the newer's pass it: the
+    newer, admitted last, is the one read (review r1 P1 4, fix1 review P0 2). Both are whole builds, whose
+    ``outputs_present`` passes (PR #1381)."""
     made = new_ulid()[:10]
     _at(server, "parts", _PASSES)
     monkeypatch.setattr(service_journal, "new_ulid", _made_once(f"{made}{'Z' * 16}"))
@@ -437,9 +449,9 @@ def test_two_builds_started_in_the_same_millisecond_are_ordered_by_their_admissi
     monkeypatch.setattr(service_journal, "new_ulid", _made_once(f"{made}{'0' * 16}"))
     newer = _built(server)
     assert (older, newer) == (f"{made}{'Z' * 16}", f"{made}{'0' * 16}")
-    _rewrite_checks(server, older, _outputs_pass)
+    _rewrite_checks(server, older, _outputs_fail)
 
-    assert _guided(server, _PASSES) == ("fail", UNMET)
+    assert _guided(server, _PASSES) == ("pass", [])
 
 
 def test_a_later_failed_build_with_an_earlier_clock_than_the_passing_one_is_never_passed_over(
@@ -450,8 +462,7 @@ def test_a_later_failed_build_with_an_earlier_clock_than_the_passing_one_is_neve
     made = new_ulid()[:9]
     _at(server, "parts", _PASSES)
     monkeypatch.setattr(service_journal, "new_ulid", _made_once(f"{made}Z{'0' * 16}"))
-    older = _built(server)
-    _rewrite_checks(server, older, _outputs_pass)
+    _built(server)
     assert _guided(server, _PASSES) == ("pass", [])
     monkeypatch.setattr(service_journal, "new_ulid", _made_once(f"{made}0{'0' * 16}"))
     _failed_newer(server)

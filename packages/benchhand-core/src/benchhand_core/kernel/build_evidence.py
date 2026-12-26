@@ -105,6 +105,7 @@ __all__ = [
     "built_version",
     "copy_built_part",
     "credited_checks",
+    "credited_receipt",
     "no_credit",
     "receipts_of",
 ]
@@ -203,13 +204,28 @@ def credited_checks(
     """The check results of the ``checks.json`` of the build ``job_id``, as read once, when its job directory below
     ``root`` holds the whole build its kept result ``kept`` reports (the module's rules); else
     ``build.evidence_missing`` or ``build.reuse_unbound``, and no check of it counts."""
+    held = _held(root, job_id, kept)
+    return held if isinstance(held, Finding) else list(held.checks["checks"])
+
+
+def credited_receipt(root: Path | None, job_id: str, kept: Mapping[str, Any] | None) -> str | Finding:
+    """The sha256 of the very ``receipt.json`` bytes the credit check parsed, when the job directory of the build
+    ``job_id`` below ``root`` holds the whole build its kept result ``kept`` reports (the module's rules); else
+    ``build.evidence_missing`` or ``build.reuse_unbound``. A caller that reads the receipt again holds those bytes
+    to this digest, so it uses only the receipt that was checked."""
+    held = _held(root, job_id, kept)
+    return held if isinstance(held, Finding) else held.receipt_sha256
+
+
+def _held(root: Path | None, job_id: str, kept: Mapping[str, Any] | None) -> _Held | Finding:
+    """The held build ``job_id``, its descriptor closed, or the finding that says why it doesn't hold."""
     try:
         payload = _payload(kept, job_id)
         held = _verified_folder(root, (job_id, _reported_commit(payload)), payload)
         os.close(held.folder)
     except _Missing as missing:
         return _missing_finding(job_id, missing)
-    return list(held.checks["checks"])
+    return held
 
 
 def copy_built_part(

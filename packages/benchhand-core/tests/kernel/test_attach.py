@@ -14,6 +14,7 @@ git refs and the build commit back. The kill tests fork a child that runs one at
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -21,7 +22,7 @@ import shutil
 import signal
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pygit2
@@ -36,6 +37,8 @@ from benchhand_core.kernel.attach import (
     FAILED,
     FAILED_LOG,
     KEPT,
+    LARGE_OCCUPIED,
+    OUTPUT_CHANGED,
     WRONG_VERSION,
     Attached,
     AttachedBuild,
@@ -127,6 +130,49 @@ def _log(project: World, commit: pygit2.Oid) -> BuildFailedLog:
     return BuildFailedLog.model_validate_json(_tree_bytes(project, commit, FAILED_LOG))
 
 
+def _files(project: World, commit: pygit2.Oid) -> dict[str, bytes]:
+    """Every file of the commit's tree, by path."""
+    repo = pygit2.Repository(str(project.root))
+    found = repo.get(commit)
+    assert isinstance(found, pygit2.Commit)
+    files: dict[str, bytes] = {}
+    pending: list[tuple[str, pygit2.Tree]] = [("", found.tree)]
+    while pending:
+        prefix, tree = pending.pop()
+        for entry in tree:
+            child = repo.get(entry.id)
+            if isinstance(child, pygit2.Tree):
+                pending.append((f"{prefix}{entry.name}/", child))
+            else:
+                assert isinstance(child, pygit2.Blob)
+                files[f"{prefix}{entry.name}"] = child.data
+    return files
+
+
+def _forged(project: World, files: dict[str, bytes], parent: pygit2.Oid) -> pygit2.Oid:
+    """A commit with parent ``parent`` holding ``files``, as a hand-made build ref might name."""
+    repo = pygit2.Repository(str(project.root))
+    index = pygit2.Index()
+    for path, data in files.items():
+        index.add(pygit2.IndexEntry(path, repo.create_blob(data), pygit2.enums.FileMode.BLOB))
+    signature = pygit2.Signature("someone", "someone@localhost")
+    return repo.create_commit(
+        None, signature, signature, "a hand-made build\n", index.write_tree(repo), [parent]
+    )
+
+
+def _job_files(done: BuildDone) -> dict[str, bytes]:
+    """The job's receipt, its checks and every output its receipt lists, as the job directory holds them."""
+    folder = done.job.folder
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    files = {name: (folder / name).read_bytes() for name in ("receipt.json", "checks.json")}
+    return files | {row["role"]: (folder / row["role"]).read_bytes() for row in receipt["outputs"]}
+
+
+def _large(project: World) -> Path:
+    return project_store_dir(_store(project), project.open().project_id) / "large"
+
+
 def test_a_whole_build_is_attached_as_the_build_of_its_version_commit_and_leaves_the_queue(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
@@ -188,6 +234,40 @@ def test_a_build_ref_naming_anything_but_a_whole_build_of_its_version_is_wrong_v
         found = attached_build(_store(project), project.open().project_id, commit)
         assert isinstance(found, Finding) and found.code == WRONG_VERSION
 
+    # PR #1381 review r1 (P2): a symbolic ref, here to V2's whole build, is wrong_version too, never an assertion.
+    repo.references.delete(name)
+    repo.references.create(name, other.ref)
+    outcome = attach(project.open(), _build(project, first))
+
+    assert isinstance(outcome, Finding) and outcome.code == WRONG_VERSION, outcome
+    assert repo.references[name].target == other.ref
+
+
+@pytest.mark.parametrize(
+    "case", ["an unlocked build's records and outputs", "a whole build and one more file"]
+)
+def test_a_build_ref_naming_a_commit_that_isn_t_a_whole_build_of_its_version_is_wrong_version_and_left_as_it_is(
+    lamp: tuple[World, str, pygit2.Oid], case: str
+) -> None:
+    """PR #1381 review r1 (P0): ``builds/<V>`` names a commit with parent V that holds the receipt, the checks and
+    every output its receipt lists. Of an unlocked build, whose receipt leaves out ``env/lock.txt`` and whose
+    ``outputs_present`` fails, or with a file its receipt doesn't list, it isn't a whole build of V: a whole build
+    retried is ``build.wrong_version`` and the ref keeps what it names."""
+    project, version, commit = lamp
+    if case == "an unlocked build's records and outputs":
+        files = _job_files(_build(project, version, Launching(environments={})))
+        assert "env/lock.txt" not in files
+    else:
+        files = _job_files(_build(project, version)) | {"notes.txt": b"not the build's\n"}
+    forged = _forged(project, files, commit)
+    name = build_ref(project.open().project_id, commit)
+    pygit2.Repository(str(project.root)).references.create(name, forged)
+
+    outcome = attach(project.open(), _build(project, version))
+
+    assert isinstance(outcome, Finding) and outcome.code == WRONG_VERSION, outcome
+    assert _project_refs(project) == {name: str(forged)}
+
 
 def test_a_build_missing_a_planned_output_is_recorded_as_failed_and_a_retry_attaches_a_whole_build(
     lamp: tuple[World, str, pygit2.Oid],
@@ -237,6 +317,37 @@ def test_a_report_removed_from_the_job_directory_before_attach_is_never_attached
     assert "build.evidence_missing" in {each.code for each in _log(project, failed.commit).findings}
     assert build_ref(project.open().project_id, commit) not in _project_refs(project)
     assert _attached(project, _build(project, version)).outcome == ATTACHED
+
+
+def test_a_receipt_replaced_after_the_credit_check_is_never_the_one_attached(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1381 review r1 (P0): after the credit check read the receipt and before the locked copy, the receipt is
+    replaced by one with the same ids and checks that lists no ``report/report.pdf``, and the PDF is removed. The
+    locked copy isn't the receipt that was checked, so the build is recorded as failed with
+    ``build.output_changed``, and no ``builds/<V>`` is written."""
+    project, version, commit = lamp
+    done = _build(project, version)
+    folder = done.job.folder
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    receipt["outputs"] = [row for row in receipt["outputs"] if row["role"] != "report/report.pdf"]
+    hold = attaching.hold_store_lock
+
+    @contextlib.contextmanager
+    def swapped(*args: object, **kwargs: object) -> Iterator[None]:
+        (folder / "receipt.json").unlink()
+        (folder / "receipt.json").write_text(json.dumps(receipt))
+        (folder / "report" / "report.pdf").unlink()
+        with hold(*args, **kwargs):  # type: ignore[arg-type]
+            yield
+
+    monkeypatch.setattr(attaching, "hold_store_lock", swapped)
+
+    failed = _attached(project, done)
+
+    assert failed.outcome == FAILED
+    assert OUTPUT_CHANGED in {each.code for each in _log(project, failed.commit).findings}
+    assert build_ref(project.open().project_id, commit) not in _project_refs(project)
 
 
 def test_a_part_that_failed_is_recorded_as_failed_with_the_part_s_error(
@@ -340,6 +451,63 @@ def test_a_large_output_is_installed_under_the_project_s_large_files_and_its_rol
     assert isinstance(found, Finding) and found.code == WRONG_VERSION
     assert {path.name for path in large.iterdir()} == {row["sha256"] for row in rows[1:]}
     assert _project_refs(project) == {outcome.ref: str(outcome.commit)}
+
+
+def test_a_retry_never_fills_in_a_large_file_missing_from_the_attached_build(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1381 review r1 (P0): a large file of the attached build is removed, and a whole build with the same bytes
+    is retried. The build at the ref is judged before anything is installed: it isn't whole, so the retry is
+    ``build.wrong_version``, the ref keeps what it names and the file stays missing."""
+    project, version, commit = lamp
+    monkeypatch.setattr(attaching, "LARGE_BYTES", 4096)
+    first = _attached(project, _build(project, version))
+    sha256 = next(row["sha256"] for row in _whole(project, commit).receipt["outputs"] if row["size"] >= 4096)
+    (_large(project) / sha256).unlink()
+
+    outcome = attach(project.open(), _build(project, version))
+
+    assert isinstance(outcome, Finding) and outcome.code == WRONG_VERSION, outcome
+    assert _project_refs(project) == {first.ref: str(first.commit)}
+    assert not (_large(project) / sha256).exists()
+
+
+def test_a_large_file_slot_holding_other_bytes_is_reported_and_never_overwritten(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1381 review r1 (P2): ``<C>/large/<sha256>`` already holds other bytes. Attach leaves the file as it is,
+    answers ``build.large_occupied`` and writes no ref."""
+    project, version, _ = lamp
+    monkeypatch.setattr(attaching, "LARGE_BYTES", 4096)
+    done = _build(project, version)
+    receipt = json.loads((done.job.folder / "receipt.json").read_bytes())
+    sha256 = next(row["sha256"] for row in receipt["outputs"] if row["size"] >= 4096)
+    _large(project).mkdir(parents=True, exist_ok=True)
+    (_large(project) / sha256).write_bytes(b"other bytes\n")
+
+    outcome = attach(project.open(), done)
+
+    assert isinstance(outcome, Finding) and outcome.code == LARGE_OCCUPIED, outcome
+    assert (_large(project) / sha256).read_bytes() == b"other bytes\n"
+    assert _project_refs(project) == {}
+
+
+def test_a_large_pointer_whose_size_is_a_string_isn_t_a_whole_build(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1381 review r1 (P2): a pointer is read strictly, as its schema says, so a quoted ``size`` isn't one."""
+    project, version, commit = lamp
+    monkeypatch.setattr(attaching, "LARGE_BYTES", 4096)
+    outcome = _attached(project, _build(project, version))
+    role = next(row["role"] for row in _whole(project, commit).receipt["outputs"] if row["size"] >= 4096)
+    files = _files(project, outcome.commit)
+    pointer = json.loads(files[role])
+    files[role] = json.dumps(pointer | {"size": str(pointer["size"])}).encode()
+    pygit2.Repository(str(project.root)).references[outcome.ref].set_target(_forged(project, files, commit))
+
+    found = attached_build(_store(project), project.open().project_id, commit)
+
+    assert isinstance(found, Finding) and found.code == WRONG_VERSION, found
 
 
 # Kills

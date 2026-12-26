@@ -124,7 +124,7 @@ Example:
 
 ### `BuildAttach`
 
-A build's attach: outcome attached when this build's commit is now \<P>/builds/\<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under \<P>/build-failed/\<version_commit>/\<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names. The object is closed
+A build's attach: outcome attached when this build's commit is now \<P>/builds/\<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under \<P>/build-failed/\<version_commit>/\<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed
 
 Type: object
 
@@ -135,6 +135,37 @@ Type: object
 | `build_commit` | [`CommitId`](../store/manifest.md#commitid) | yes |  |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "outcome"
+    ],
+    "properties": {
+      "outcome": {
+        "const": "failed"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "ref": {
+        "pattern": "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/build-failed/[0-9a-f]{40}([0-9a-f]{24})?/[0-9A-HJKMNP-TV-Z]{26}$"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "ref": {
+        "pattern": "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/builds/[0-9a-f]{40}([0-9a-f]{24})?$"
+      }
+    }
+  }
+}
+```
 
 ### `BuildAttachOutcome`
 
