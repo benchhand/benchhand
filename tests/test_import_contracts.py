@@ -66,6 +66,18 @@ CLEAN = {
     "benchhand_core/record/evidence/__init__.py": "",
     "benchhand_core/record/impact/__init__.py": "",
     "benchhand_core/record/migrate/__init__.py": "",
+    # The record store's layers contract (bhn-7fnsg) names its modules, so the scratch workspace has them.
+    "benchhand_core/record/store/__init__.py": "",
+    "benchhand_core/record/store/writing.py": "",
+    "benchhand_core/record/store/transaction.py": "",
+    "benchhand_core/record/store/commit.py": "",
+    "benchhand_core/record/store/reading.py": "",
+    "benchhand_core/record/store/view.py": "",
+    "benchhand_core/record/store/containment.py": "",
+    "benchhand_core/record/store/effects.py": "",
+    "benchhand_core/record/store/validation.py": "",
+    "benchhand_core/record/store/bounds.py": "",
+    "benchhand_core/record/store/vocabulary.py": "",
     "benchhand_core/providers/__init__.py": "",
     "benchhand_core/providers/host.py": (
         "from benchhand_provider import contract, errors, framing\n"
