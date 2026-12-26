@@ -11,6 +11,7 @@ emptied and is ``record.empty``, as it is for every other kind. A file that is a
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -29,14 +30,22 @@ def load_project_settings(root: Path) -> Loaded[BenchhandConfig]:
     """``benchhand.toml`` below ``root`` as one :class:`Loaded`: the document is the file's own values, the model
     the config with every setting the file leaves out at its default, and ``model`` is ``None`` while any finding
     stands. An absent file gives the defaults and no finding; a zero-byte one gives ``record.empty``."""
+    return read_project_settings(root)[0]
+
+
+def read_project_settings(root: Path) -> tuple[Loaded[BenchhandConfig], str | None]:
+    """``benchhand.toml`` below ``root`` as :func:`load_project_settings` gives it, with the sha256 of the very
+    bytes it was judged from, read once: None when no bytes were read, an absent file's or one that can't be
+    read."""
     if _is_zero_bytes(root):
-        return Loaded(CONFIG_FILE, None, None, (empty_finding(CONFIG_FILE),))
+        return Loaded(CONFIG_FILE, None, None, (empty_finding(CONFIG_FILE),)), hashlib.sha256(b"").hexdigest()
     loaded = load_config(ConfigPaths(user_file=None, project_file=root / CONFIG_FILE))
     document = loaded.layers[0].values if loaded.layers else None
     if document is None and not loaded.findings:
         document = {}
     model = None if loaded.findings else loaded.config
-    return Loaded(CONFIG_FILE, document, model, loaded.findings)
+    sha256 = loaded.reads[0].sha256 if loaded.reads else None
+    return Loaded(CONFIG_FILE, document, model, loaded.findings), sha256
 
 
 def _is_zero_bytes(root: Path) -> bool:

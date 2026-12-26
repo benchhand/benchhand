@@ -159,12 +159,15 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint
+from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.project.materials_schema import MaterialMechanical, MaterialsFile
 from benchhand_contracts.models.project.part_schema import PartDeclaredMass, PartFile
+from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelJointSweepInput,
@@ -291,7 +294,7 @@ from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
 from benchhand_core.project.assembly import ASSEMBLY_FILE, assembly_sources, is_assembly_file
-from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, load_project
+from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, absent_file, load_project
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.job import (
     PATH_REFUSED,
@@ -307,10 +310,15 @@ from benchhand_core.project.job import (
     write_receipt,
 )
 from benchhand_core.project.load import (
+    FLOW,
+    FLOW_FILE,
     INTERFACES_FILE,
     MATERIALS,
     MATERIALS_FILE,
     PART,
+    REQUIREMENTS,
+    REQUIREMENTS_FILE,
+    FileKind,
     Loaded,
     judge,
     part_file,
@@ -319,6 +327,7 @@ from benchhand_core.project.open import Opened
 from benchhand_core.project.pause import pause
 from benchhand_core.project.read import Refused as ReadRefused
 from benchhand_core.project.read import decode, read_bytes
+from benchhand_core.project.settings import CONFIG_FILE, read_project_settings
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.deadlines import deadline_advice
@@ -2340,20 +2349,50 @@ class _Bound:
 
 def _bound_record(job: Job) -> tuple[LoadedProject, _Bound] | Finding:
     """The record of the job's source, read once, with the bytes of the files its joint sweep reads, the
-    assembly's and ``interfaces.toml``, read just before it and just after it, and its ``materials.toml`` and each
-    part's ``part.toml`` judged from the very bytes the version's manifest lists (:func:`_saved_materials`,
-    :func:`_saved_parts`); ``build.source_changed`` when a staged file isn't those bytes, before any part is
-    asked."""
+    assembly's and ``interfaces.toml``, read just before it and just after it, and its ``benchhand.toml``,
+    ``materials.toml``, ``requirements.toml``, ``flow.toml`` and each part's ``part.toml`` judged from the very bytes
+    the version's manifest lists (:func:`_saved_files`, :func:`_saved_parts`); ``build.source_changed`` when a staged
+    file isn't those bytes, before any part is asked."""
     before = _swept_sources(job.source)
     pinned = load_project(job.source)
     after = _swept_sources(job.source)
-    materials = _saved_materials(job)
-    if isinstance(materials, Finding):
-        return materials
+    files = _saved_files(job)
+    if isinstance(files, Finding):
+        return files
     parts = _saved_parts(job, pinned.parts)
     if isinstance(parts, Finding):
         return parts
-    return replace(pinned, materials=materials, parts=parts), _Bound(before, after)
+    settings, materials, requirements, flow = files
+    bound = replace(
+        pinned, settings=settings, materials=materials, requirements=requirements, flow=flow, parts=parts
+    )
+    return bound, _Bound(before, after)
+
+
+def _saved_files(
+    job: Job,
+) -> (
+    tuple[Loaded[BenchhandConfig], Loaded[MaterialsFile], Loaded[RequirementsFile], Loaded[FlowFile]]
+    | Finding
+):
+    """The job's ``benchhand.toml``, ``materials.toml``, ``requirements.toml`` and ``flow.toml``, each judged from
+    the bytes the version's manifest lists: the kernel and inputs the parts are planned with, the materials, the
+    requirements' limits the motion cases and the infill suggestions are judged by, and the flow's lists and check
+    arguments the expected set is made from are only ever the version's (bead bhn-3990o). The first
+    ``build.source_changed`` otherwise."""
+    settings = _saved_settings(job)
+    if isinstance(settings, Finding):
+        return settings
+    materials = _saved_toml(job, MATERIALS_FILE, MATERIALS)
+    if isinstance(materials, Finding):
+        return materials
+    requirements = _saved_toml(job, REQUIREMENTS_FILE, REQUIREMENTS)
+    if isinstance(requirements, Finding):
+        return requirements
+    flow = _saved_toml(job, FLOW_FILE, FLOW)
+    if isinstance(flow, Finding):
+        return flow
+    return settings, materials, requirements, flow
 
 
 def _saved_parts(job: Job, listed: Mapping[str, Loaded[PartFile]]) -> dict[str, Loaded[PartFile]] | Finding:
@@ -2384,26 +2423,35 @@ def _saved_parts(job: Job, listed: Mapping[str, Loaded[PartFile]]) -> dict[str, 
     return found
 
 
-def _saved_materials(job: Job) -> Loaded[MaterialsFile] | Finding:
-    """The job's ``materials.toml``, read once and judged from those bytes when they are the ones the version's
-    manifest lists, or an empty file when the version has none and the source holds none: the process plugins'
-    materials, their exemptions among them, and the FEA's are only ever the version's. ``build.source_changed``
+def _saved_settings(job: Job) -> Loaded[BenchhandConfig] | Finding:
+    """The job's ``benchhand.toml``, judged from bytes read once, when they are the ones the version's manifest
+    lists, or the defaults when the version has none and the source holds none. ``build.source_changed``
     otherwise."""
-    data = read_bytes(job.source, MATERIALS_FILE)
-    saved = job.saved.get(MATERIALS_FILE)
+    loaded, sha256 = read_project_settings(job.source)
+    if sha256 == job.saved.get(CONFIG_FILE):
+        return loaded
+    return _not_saved(CONFIG_FILE)
+
+
+def _saved_toml[T: BaseModel](job: Job, path: str, kind: FileKind[T]) -> Loaded[T] | Finding:
+    """The job's optional project file ``path``, read once and judged as ``kind`` from those bytes when they are the
+    ones the version's manifest lists, or an empty file when the version has none and the source holds none.
+    ``build.source_changed`` otherwise."""
+    data = read_bytes(job.source, path)
+    saved = job.saved.get(path)
     if isinstance(data, ReadRefused):
         if data.finding.code == RECORD_MISSING and saved is None:
-            return Loaded(MATERIALS_FILE, {}, MaterialsFile.model_validate({}))
+            return absent_file(path, kind.model)
     elif saved is not None and hashlib.sha256(data).hexdigest() == saved:
-        text = decode(MATERIALS_FILE, data)
-        return (
-            Loaded(MATERIALS_FILE, None, None, (text,))
-            if isinstance(text, Finding)
-            else judge(MATERIALS_FILE, text, MATERIALS)
-        )
-    path = f"{SOURCE_DIR}/{MATERIALS_FILE}"
-    message = f"{path} isn't the version's file since the job staged it, so the build asks no part"
-    return error(SOURCE_CHANGED, path, message, subject=PROJECT)
+        text = decode(path, data)
+        return Loaded(path, None, None, (text,)) if isinstance(text, Finding) else judge(path, text, kind)
+    return _not_saved(path)
+
+
+def _not_saved(path: str) -> Finding:
+    staged = f"{SOURCE_DIR}/{path}"
+    message = f"{staged} isn't the version's file since the job staged it, so the build asks no part"
+    return error(SOURCE_CHANGED, staged, message, subject=PROJECT)
 
 
 def _swept_sources(source: Path) -> dict[str, bytes] | Finding:

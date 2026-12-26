@@ -584,6 +584,54 @@ def test_a_staged_part_toml_restored_after_its_parts_are_built_earns_no_pass_fro
     assert (walls, port.asked) == ([], [])
 
 
+STAGED_EDITS = {
+    "requirements.toml": ('limit = { max = 1, unit = "deg" }', 'limit = { max = 5, unit = "deg" }'),
+    "flow.toml": ('  "motion.hold",\n', ""),
+    "benchhand.toml": ('kernel = "cadquery"', 'kernel = "build123d"'),
+}
+
+
+@pytest.mark.parametrize("path", sorted(STAGED_EDITS))
+def test_a_project_file_edited_after_staging_earns_no_credit_under_the_saved_version(
+    solid_head: tuple[World, str], monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Bead bhn-3990o: the saved head drifts 2.5 deg past REQ-008's 1 deg limit, so its motion.hold fails. An
+    editor's change to the staged copy, swapped in atomically just after the job stages its source and before the
+    build reads its record, isn't the version's file: REQ-008 loosened to 5 deg, which would pass the drift;
+    motion.hold dropped from the flow's build checks, which would exclude the fail; or the parts' default kernel
+    changed, which would build other geometry. The build asks no part and publishes no checks, so nothing is credited
+    under the version's commit."""
+    old, new = STAGED_EDITS[path]
+    real = build_job.open_job
+    jobs: list[Any] = []
+
+    def opened(*args: Any, **kwargs: Any) -> Any:
+        job = real(*args, **kwargs)
+        assert not isinstance(job, Finding), job
+        jobs.append(job)
+        staged = job.source / path
+        text = staged.read_text()
+        assert text.count(old) == 1
+        fresh = staged.with_name(f"{path}.new")
+        fresh.write_text(text.replace(old, new))
+        os.replace(fresh, staged)
+        return job
+
+    monkeypatch.setattr(build_job, "open_job", opened)
+    port, kernel = Port(hold=drift_of(2.5)), FakeKernel()
+    project, version = solid_head
+
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), dynamics=port))
+
+    checks_json = jobs[0].folder / "checks.json"
+    checks = json.loads(checks_json.read_bytes())["checks"] if checks_json.exists() else []
+    assert [each for each in checks if each["check"] == "motion.hold" and each["status"] == "pass"] == []
+    assert isinstance(done, Finding), done
+    assert (done.code, done.path) == ("build.source_changed", f"source/{path}")
+    assert (kernel.asked, port.asked) == ([], [])
+    assert not checks_json.exists() and not (jobs[0].folder / "receipt.json").exists()
+
+
 def test_a_fail_of_a_part_that_declares_its_mass_stands_with_no_low_end_run(
     weighed_head: tuple[World, str],
 ) -> None:
