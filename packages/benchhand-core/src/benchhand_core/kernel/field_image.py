@@ -137,7 +137,7 @@ def _chunks(png: bytes) -> list[tuple[bytes, bytes]] | None:
 
 
 _LAST_FILTER: Final = 4
-"""The highest PNG row filter type: none, sub, up, average, Paeth."""
+"""The highest PNG row filter type: none, sub, up, average and the predictor (type 4)."""
 
 _CHANNELS: Final = {0: (1, (1, 2, 4, 8, 16)), 2: (3, (8, 16)), 4: (2, (8, 16)), 6: (4, (8, 16))}
 """The channels of each PNG colour type that needs no palette, and the bit depths it allows."""
