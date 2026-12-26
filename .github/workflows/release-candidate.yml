@@ -261,6 +261,12 @@ jobs:
         with:
           name: release-dist
           path: dist
+      # An installed host takes benchhand's own wheels from this wheelhouse only as its SHA256SUMS lists them
+      # (benchhand_core.freecad.workspace), so every gate below needs the SHA256SUMS the release job publishes,
+      # written the same way, before the first of them reads the folder. The build artifact stays without it:
+      # check-pypi refuses a file that is neither a wheel nor an sdist.
+      - name: The SHA256SUMS the release publishes, before any gate reads the wheelhouse
+        run: (cd dist && sha256sum -- * > SHA256SUMS)
       # A provider built from a folder of its own runs in an environment the host builds for it, never in this one.
       - name: uv tool install from the wheels, each workspace package by path
         env:
@@ -291,11 +297,7 @@ jobs:
       # Each built-in provider built from a folder of its own, started by the host installed from these wheels outside
       # the checkout, with only these wheels as its wheelhouse: the test stamps and builds nothing of its own.
       - name: The installed wheels start sheet-flatmat, solver-calculix, topopt-scikit and the kernel providers
-        # The kernel providers' locks take benchhand's own wheels from the wheelhouse only as its SHA256SUMS lists
-        # them, so the folder gets the SHA256SUMS the release job publishes, written the same way.
-        run: |
-          (cd dist && sha256sum -- * > SHA256SUMS)
-          BENCHHAND_RC_DIST="${GITHUB_WORKSPACE}/dist" uv run --locked pytest tests/test_release_providers.py -m wheel --timeout=0 -p no:cacheprovider
+        run: BENCHHAND_RC_DIST="${GITHUB_WORKSPACE}/dist" uv run --locked pytest tests/test_release_providers.py -m wheel --timeout=0 -p no:cacheprovider
 
   release:
     needs: [validate, smoke]
