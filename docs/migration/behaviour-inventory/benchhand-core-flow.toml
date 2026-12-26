@@ -322,6 +322,11 @@ disposition = "retire"
 reason = "the unproved-interval acceptance and the agent-owned staged human step retire with the sealed intervals (O3 (c)); split from test_transition.py (bhn-xdd73)"
 
 [[module]]
+path = "packages/benchhand-core/tests/flow/test_transition_pending_void_other_gate.py"
+disposition = "retire"
+reason = "new test module split from the pending-void cascade, which retires with the sealed history (O3 (c)): a step through another gate while a pending VOID the engine can't record holds layout_freeze, judged on the record its write leaves (bhn-tw6t2, mutmut no-tests gap 5)"
+
+[[module]]
 path = "packages/benchhand-core/tests/flow/test_transition_policy_refresh.py"
 disposition = "port"
 bead = "bhn-yxm1r.8"
@@ -351,3 +356,8 @@ reason = "the unconfirmed-items service over migrated decisions and item states;
 path = "packages/benchhand-core/tests/flow/test_yaml_bounds.py"
 disposition = "retire"
 reason = "it tests the YAML size, depth and alias bounds of gateflow/bounds.py, which only the gate machinery's policy file and the packaged flow.yaml read; the TOML flow has no alias and M1.4's capped read bounds its size (M5.7e deletes the module with gateflow/)"
+
+[[module]]
+path = "packages/benchhand-core/tests/flow/test_yaml_locate.py"
+disposition = "retire"
+reason = "new test module for gateflow/locate.py, which M5.7e deletes with gateflow/: a repeated YAML key left out of the main reading and set into one reading per value, a key that is not text refused with its line (bhn-tw6t2, mutmut no-tests gap 2)"
