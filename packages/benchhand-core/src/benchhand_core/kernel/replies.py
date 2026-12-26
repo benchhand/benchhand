@@ -36,7 +36,7 @@ REPLY_INVALID = "kernel.reply_invalid"
 COVERAGE_UNKNOWN = "kernel.coverage_unknown"
 EXPORT_FAILED = "kernel.export_failed"
 KERNEL = "kernel"
-_CODE = re.compile(r"^(kernel\.[a-z_]+): (.*)$", re.DOTALL)
+_CODE = re.compile(r"^(kernel\.[a-z_]+):(?:\s+(.*))?$", re.DOTALL)
 """A coverage reason that opens with its code, as the kernel provider writes one."""
 
 
@@ -61,24 +61,29 @@ def _error(code: str, subject: str, message: str) -> Answer:
     return Answer(None, (finding_of(code, Severity.error, subject, message),))
 
 
-def _reason_error(reply: KernelReply, subject: str, code: str) -> Answer:
+def _reason_error(reply: KernelReply, subject: str, code: str, operation: str) -> Answer:
     """The error of a ``fail`` or ``unknown`` coverage with no output: the code its reason opens with, else the
-    ``code`` given."""
-    reason = reply.outcome.reason or "the provider gave no reason"
+    ``code`` given. A reason that is only a code has no text after it, so the message names the code and the
+    ``operation`` instead of being empty, which a finding refuses."""
+    reason = (reply.outcome.reason or "").strip()
     found = _CODE.match(reason)
     if found is not None:
-        code, reason = found.group(1), found.group(2)
-    return _error(code, subject, reason)
+        code, reason = found.group(1), (found.group(2) or "").strip()
+        if not reason:
+            reason = f"the {operation} reply gave {code} with no reason"
+    return _error(code, subject, reason or "the provider gave no reason")
 
 
-def _output(reply: KernelReply, subject: str, hook_id: str, model: type[BaseModel]) -> Answer | BaseModel:
+def _output(
+    reply: KernelReply, subject: str, hook_id: str, model: type[BaseModel], operation: str
+) -> Answer | BaseModel:
     """The validated output of a reply that has one, else the ``Answer`` that ends the call."""
     outcome = reply.outcome
     if outcome.failure is not None:
         return Answer(None, (failure_finding(outcome.failure, reply.provider or None, KERNEL, hook_id),))
     raw: Any = (outcome.result or {}).get("output")
     if raw is None:
-        return _reason_error(reply, subject, REPLY_INVALID)
+        return _reason_error(reply, subject, REPLY_INVALID, operation)
     try:
         return model.model_validate(raw)
     except ValidationError:
@@ -94,7 +99,7 @@ def _unknown_warning(reply: KernelReply, subject: str) -> tuple[Finding, ...]:
 
 def answer_inspect(reply: KernelReply, subject: str, operation: str) -> Answer:
     """The answer of a ``kernel/inspect`` reply to the ``operation`` asked."""
-    found = _output(reply, subject, "inspect", KernelInspectOutput)
+    found = _output(reply, subject, "inspect", KernelInspectOutput, operation)
     if isinstance(found, Answer):
         return found
     root = found.root  # type: ignore[attr-defined]
@@ -115,12 +120,12 @@ def answer_inspect(reply: KernelReply, subject: str, operation: str) -> Answer:
 def answer_export(reply: KernelReply, subject: str) -> Answer:
     """The answer of a ``kernel/export`` reply. A ``fail`` coverage that lists files is kept: each mesh check says
     which file broke what."""
-    found = _output(reply, subject, "export", KernelExportOutput)
+    found = _output(reply, subject, "export", KernelExportOutput, "export")
     if isinstance(found, Answer):
         return found
     listed = bool(getattr(found, "files", None))
     if reply.outcome.coverage != "pass" and not listed:
-        return _reason_error(reply, subject, EXPORT_FAILED)
+        return _reason_error(reply, subject, EXPORT_FAILED, "export")
     return Answer(
         found, _unknown_warning(reply, subject) if listed and reply.outcome.coverage == "unknown" else ()
     )
