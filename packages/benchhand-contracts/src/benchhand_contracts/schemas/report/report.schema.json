@@ -4,7 +4,7 @@
   "title": "BuildReport",
   "description": "Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads \"not assessed\". The object is closed (design-v8.7 §10)",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -352,6 +352,10 @@
           "description": "The solver's report of the case, which carries its model's label (C-31); absent when none exists",
           "$ref": "../solver/analysis.schema.json"
         },
+        "image": {
+          "description": "The picture of the case the build drew, which is for a person and is read by no check; absent when the build drew none, such as with no solver",
+          "$ref": "#/$defs/ReportFieldImage"
+        },
         "strength": {
           "description": "The matched result of fea.strength on the case (design-v8.7 §2 Matching)",
           "$ref": "../process/check-result.schema.json"
@@ -383,6 +387,44 @@
           }
         }
       ]
+    },
+    "ReportFieldImage": {
+      "description": "The von Mises picture of one load case at its finest mesh level (design-v8.8 §M6.8): where it is in the build tree, the sha256 of its bytes, and the lines it says. It is never evidence of a check",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "caption"
+      ],
+      "properties": {
+        "path": {
+          "description": "The picture's role in the build tree, analysis/<PN>/<case>.png",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^analysis/[A-Za-z0-9][A-Za-z0-9._-]*/[a-z][a-z0-9_-]*\\.png$"
+        },
+        "sha256": {
+          "description": "The sha256 of the picture's bytes",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "caption": {
+          "description": "The lines the picture says, top to bottom: the mesh level, converged or not converged, the displacement scale factor and the model's label",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/ReportImageLine"
+          }
+        }
+      }
+    },
+    "ReportImageLine": {
+      "description": "One line a picture says",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "ReportSweep": {
       "description": "The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here",

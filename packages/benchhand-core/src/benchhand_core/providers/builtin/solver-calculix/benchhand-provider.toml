@@ -27,6 +27,10 @@ kind = "solver"
 id = "mesh"
 
 [[hooks]]
+kind = "solver"
+id = "render"
+
+[[hooks]]
 kind = "cli"
 id = "run"
 

@@ -37,6 +37,7 @@ from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 
 from benchhand_core.checks.outputs import DOCUMENT_ROLES, OUTPUT_MAX_BYTES
+from benchhand_core.kernel.field_image import FieldImage
 from benchhand_core.kernel.scene import Built
 from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job
 from benchhand_core.record.finding import error
@@ -67,8 +68,8 @@ _MESSAGE_MAX = 4000
 class DocumentInputs:
     """What a build's documents are rendered from: the assembly's ``scene`` the ``assemble`` stage was sent, the
     verified bytes ``glb`` of its product GLB, the build's matched ``checks`` and the record ``source`` the build
-    read before any part ran, the ``infill`` suggestions of its FDM parts, by part number, and the solver reports,
-    ``analyses``, its FEA results hold."""
+    read before any part ran, the ``infill`` suggestions of its FDM parts, by part number, the solver reports,
+    ``analyses``, its FEA results hold, and the ``images`` of its load cases."""
 
     scene: Built
     glb: bytes
@@ -76,6 +77,8 @@ class DocumentInputs:
     source: ReportSource
     infill: Mapping[str, FdmInfillSuggestion] = field(default_factory=dict)
     analyses: Sequence[AnalysisReport] = ()
+    images: Mapping[str, FieldImage] = field(default_factory=dict)
+    """The pictures of its load cases, by role: the report shows them, and no check reads them."""
 
 
 @dataclass(frozen=True)
@@ -138,11 +141,19 @@ def _report(job: Job, inputs: DocumentInputs, limit: int) -> dict[str, bytes] | 
     try:
         report = build_report(
             inputs.source,
-            BuildOutcome(inputs.scene, inputs.checks, inputs.analyses, infill=inputs.infill),
+            BuildOutcome(
+                inputs.scene,
+                inputs.checks,
+                inputs.analyses,
+                infill=inputs.infill,
+                images={role: (found.data, found.caption) for role, found in inputs.images.items()},
+            ),
             job.revisions,
             job.version,
         )
-        rendered = render_report(report, limit=limit)
+        rendered = render_report(
+            report, limit=limit, images={role: found.data for role, found in inputs.images.items()}
+        )
     except ReportRefusedError as refused:
         detail = "; ".join(f"{each.path}: {each.message}" for each in refused.findings[:1])
         return _refused(REPORT_REFUSED, JSON_PATH, f"{refused}" + (f" ({detail})" if detail else ""))

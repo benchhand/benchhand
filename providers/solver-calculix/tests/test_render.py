@@ -19,12 +19,16 @@ from functools import cache
 from pathlib import Path
 
 import pytest
+from benchhand_solver_calculix import render as render_module
 from benchhand_solver_calculix.msh import Block, Msh
 from benchhand_solver_calculix.render import (
     SIZE,
     RenderError,
+    Says,
     deformed_grid,
     render,
+    render_captioned,
+    text_chunk,
     warp_scale,
 )
 from benchhand_solver_calculix.results import Fields, Increment
@@ -171,3 +175,27 @@ def test_the_render_writes_a_png_of_the_set_size(tmp_path: Path) -> None:
 def test_two_renders_of_the_same_results_write_the_same_bytes(tmp_path: Path) -> None:
     mesh = quadratic_tetrahedron()
     assert _render(mesh, tmp_path, "a.png") == _render(mesh, tmp_path, "b.png")
+
+
+def test_two_captioned_renders_write_the_same_bytes_with_the_lines_in_the_text_chunk(tmp_path: Path) -> None:
+    mesh = tetrahedron()
+    says = Says(2, False, "a label")
+    first, second = tmp_path / "a.png", tmp_path / "b.png"
+
+    drawn = render_captioned(mesh, fields(mesh), first, says)
+    render_captioned(mesh, fields(mesh), second, says)
+
+    assert first.read_bytes() == second.read_bytes()
+    assert drawn.lines == ("mesh level 2", "not converged", "displacement scale x1", "a label")
+    assert text_chunk(drawn.lines) in first.read_bytes()
+    assert first.read_bytes().startswith(PNG_SIGNATURE)
+
+
+def test_a_drawn_image_over_the_bound_is_refused_rather_than_read_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mesh = tetrahedron()
+    monkeypatch.setattr(render_module, "MAX_PNG_BYTES", 16)
+
+    with pytest.raises(RenderError, match="over the limit"):
+        render_captioned(mesh, fields(mesh), tmp_path / "big.png", Says(1, True, "a label"))

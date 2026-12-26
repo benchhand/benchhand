@@ -129,6 +129,9 @@ runs at either end of a range.
   for a in report.analyses {
     heading(level: 3, a.part + " " + a.load_case)
     solve(a.at("solve", default: none))
+    if "image" in a [
+      #block[Picture: #a.image.path (#a.image.caption.join("; ")). For a person; no check reads it. The file is in the build and in report/index.html, not in this PDF.] <fea-image>
+    ]
     check(a.strength)
     check(a.stiffness)
   }

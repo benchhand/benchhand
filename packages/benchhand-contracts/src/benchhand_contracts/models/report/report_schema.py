@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from enum import Enum
 from ..project import part_schema
@@ -139,6 +139,34 @@ class ReportFurnishedPart(ContractModel):
     ranges: list[part_schema.PartFurnishedRange]
 
 
+class ReportFieldImage(ContractModel):
+    """
+    The von Mises picture of one load case at its finest mesh level (design-v8.8 §M6.8): where it is in the build tree, the sha256 of its bytes, and the lines it says. It is never evidence of a check
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    path: Annotated[
+        str, Field(max_length=200, pattern="^analysis/[A-Za-z0-9][A-Za-z0-9._-]*/[a-z][a-z0-9_-]*\\.png$")
+    ]
+    """
+    The picture's role in the build tree, analysis/<PN>/<case>.png
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the picture's bytes
+    """
+    caption: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1, max_length=200)]],
+        Field(max_length=8, min_length=1),
+    ]
+    """
+    The lines the picture says, top to bottom: the mesh level, converged or not converged, the displacement scale factor and the model's label
+    """
+
+
 class ReportSweep(ContractModel):
     """
     The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here
@@ -195,6 +223,10 @@ class ReportAnalysisCase(ContractModel):
     solve: analysis_schema.AnalysisReport | None = None
     """
     The solver's report of the case, which carries its model's label (C-31); absent when none exists
+    """
+    image: ReportFieldImage | None = None
+    """
+    The picture of the case the build drew, which is for a person and is read by no check; absent when the build drew none, such as with no solver
     """
     strength: check_result_schema.CheckResult
     """

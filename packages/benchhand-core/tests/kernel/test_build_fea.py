@@ -45,6 +45,7 @@ from benchhand_provider import contract
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 
+from kernel.field_image_support import caption, field_png
 from kernel.test_build_job import FakeKernel
 from kernel.test_build_reuse import KEYS, LINUX, Accessor, Kernel
 
@@ -169,6 +170,11 @@ class FakeSolver:
     later_key: str | None = None
     same_mesh: bool = False
     failure: str | None = None
+    render_failure: str | None = None
+    """A reason every ``solver/render`` gives as a ``fail``, with no picture."""
+    draws: Callable[[dict[str, Any], dict[str, Any]], bytes] | None = None
+    """What a ``solver/render`` request, and the reply's output, are answered with as the PNG's bytes, when not the
+    picture :func:`field_png` makes of what the request asks."""
     on_probe: Callable[[int, Path], None] | None = None
     on_solve: Callable[[int, Path], None] | None = None
     replay: Mapping[int, int] = field(default_factory=dict)
@@ -193,6 +199,8 @@ class FakeSolver:
             return host_failure(HOOK_MISSING, "no provider declares solver/mesh")
         if method == "solver/mesh":
             return self._mesh(out_dir, input)
+        if method == "solver/render":
+            return self._render(out_dir, input)
         if self.on_solve is not None:
             self.on_solve(self.solves(), out_dir)
         if self.failure is not None:
@@ -205,7 +213,27 @@ class FakeSolver:
         if count in self.replay:
             stamped = self.replies[self.replay[count]]
         self.replies[count] = stamped
-        return HookOutcome("unknown", "one solve judges nothing", {"output": stamped})
+        kept = (
+            (_artifact(out_dir, input["results"], "results", b"frd %d" % count),)
+            if "results" in input
+            else ()
+        )
+        return HookOutcome("unknown", "one solve judges nothing", {"output": stamped}, kept)
+
+    def _render(self, out_dir: Path, input: Mapping[str, Any]) -> HookOutcome:
+        if self.render_failure is not None:
+            return HookOutcome("unknown", self.render_failure, {"coverage": {"status": "unknown"}})
+        lines = caption(input["level"], input["converged"])
+        output = {
+            "solvedSha256": identity(input["solve"]),
+            "scaleFactor": 5.04,
+            "caption": lines,
+            "width": 1,
+            "height": 1,
+        }
+        data = field_png(lines) if self.draws is None else self.draws(dict(input), output)
+        picture = _artifact(out_dir, input["image"], "image", data)
+        return HookOutcome("unknown", "a picture judges nothing", {"output": output}, (picture,))
 
     def _mesh(self, out_dir: Path, input: Mapping[str, Any]) -> HookOutcome:
         self.features.append(Path(input["features"]).read_bytes())

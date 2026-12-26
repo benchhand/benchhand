@@ -1,6 +1,17 @@
 ...@../../classes
 direction: right
 
+"provider_protocol__KernelSweepRun": {
+  class: owned
+  label: "KernelSweepRun  «type»"
+  shape: sql_table
+  "joint": "KernelSlug" { constraint: "req" }
+  "side": "KernelSweepSide = low|high" { constraint: "req" }
+  "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+  "deflection_mm": "number" { constraint: "req" }
+  "samples": "integer" { constraint: "req" }
+  "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+}
 "provider_protocol__SolverDensityOutput": {
   class: owned
   label: "SolverDensityOutput  «type»"
@@ -12,6 +23,16 @@ direction: right
   "achievedVolumeFraction": "number"
   "elements": "integer"
   "libraryVersion": "string" { constraint: "req" }
+}
+"provider_protocol__SolverRenderOutput": {
+  class: owned
+  label: "SolverRenderOutput  «type»"
+  shape: sql_table
+  "solvedSha256": "Sha256" { constraint: "req" }
+  "scaleFactor": "number" { constraint: "req" }
+  "caption": "string[4]" { constraint: "req" }
+  "width": "integer" { constraint: "req" }
+  "height": "integer" { constraint: "req" }
 }
 "provider_protocol__SolverElasticMaterial": {
   class: owned
@@ -30,4 +51,10 @@ direction: right
   "obstacles": "KernelInstancePath[0..5000]" { constraint: "req" }
   "obstacles_omitted": "integer"
 }
+"stub__provider_protocol__KernelSweepFit": {
+  class: stub
+  label: "KernelSweepFit"
+  link: "./solverdensityinput.svg"
+}
 
+"provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }

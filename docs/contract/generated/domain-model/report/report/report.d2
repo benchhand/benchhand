@@ -60,8 +60,17 @@ direction: right
     "part": "ProjectPartNumber" { constraint: "req" }
     "load_case": "LoadCaseId" { constraint: "req" }
     "solve": "analysis"
+    "image": "ReportFieldImage"
     "strength": "check-result" { constraint: "req" }
     "stiffness": "check-result" { constraint: "req" }
+  }
+  "report_report__ReportFieldImage": {
+    class: owned
+    label: "ReportFieldImage  «type»"
+    shape: sql_table
+    "path": "string" { constraint: "req" }
+    "sha256": "string" { constraint: "req" }
+    "caption": "ReportImageLine[1..8]" { constraint: "req" }
   }
   "report_report__ReportSweep": {
     class: owned
@@ -112,6 +121,7 @@ direction: right
 "aggregate__report_report"."report_report__ReportFurnishedPart"."ranges" -> "stub__project_part__PartFurnishedRange": "ranges [0..*]" { class: association }
 "aggregate__report_report"."report_report"."furnished" -> "aggregate__report_report"."report_report__ReportFurnishedPart": "furnished [0..*]" { class: composition }
 "aggregate__report_report"."report_report__ReportAnalysisCase"."solve" -> "stub__solver_analysis": "solve [0..1]" { class: association }
+"aggregate__report_report"."report_report__ReportAnalysisCase"."image" -> "aggregate__report_report"."report_report__ReportFieldImage": "image [0..1]" { class: composition }
 "aggregate__report_report"."report_report__ReportAnalysisCase" -> "stub__process_check_result": "strength, stiffness [1]" { class: association }
 "aggregate__report_report"."report_report"."analyses" -> "aggregate__report_report"."report_report__ReportAnalysisCase": "analyses [0..*]" { class: composition }
 "aggregate__report_report"."report_report__ReportSweep"."result" -> "stub__process_check_result": "result [1]" { class: association }

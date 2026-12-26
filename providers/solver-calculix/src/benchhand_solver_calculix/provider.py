@@ -46,6 +46,8 @@ ended. A run past its time bound is ``fea.timeout``.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -69,11 +71,13 @@ from benchhand_solver_calculix.catalogue import CCX, GMSH, Tool
 from benchhand_solver_calculix.deck import DeckError
 from benchhand_solver_calculix.destinations import Folders, Place, entry, place
 from benchhand_solver_calculix.faces import read_features
-from benchhand_solver_calculix.inputs import InputError, read_step
+from benchhand_solver_calculix.inputs import InputError, read_regular, read_step
 from benchhand_solver_calculix.key import environment_key
 from benchhand_solver_calculix.locate import Found, Located, locate
 from benchhand_solver_calculix.meshing import Gmsh, Meshed, Refused, as_json, mesh
 from benchhand_solver_calculix.notice import NOTICE
+from benchhand_solver_calculix.render import RenderError, Says, render_captioned
+from benchhand_solver_calculix.results import ResultError, fields
 from benchhand_solver_calculix.solving import Ccx, Solved, prepare
 from benchhand_solver_calculix.solving import solve as solve_problem
 
@@ -85,6 +89,12 @@ SOLVED = (
     "solver/solve read back one linear static solve at one mesh size; one solve judges nothing until a "
     "convergence over refining meshes reads it"
 )
+RENDER_INPUT = "SolverRenderInput"
+RENDER_OUTPUT = "SolverRenderOutput"
+RESULTS_ROLE = "results"
+IMAGE_ROLE = "image"
+RENDERED = "solver/render draws a solve's von Mises stress for a person; a picture judges nothing"
+RENDER_FAILED = "fea.render_failed"
 MESH_INPUT = "SolverMeshInput"
 MESH_OUTPUT = "SolverMeshOutput"
 MSH_MEDIA_TYPE = "text/x-gmsh-msh"
@@ -178,11 +188,29 @@ def _found(located: Located, tool: Tool) -> Found | HookResultBase:
     return found
 
 
-def _solved(solved: Solved, version: str) -> HookResultBase:
+def _solved(solved: Solved, version: str, results: tuple[Context, str | None]) -> HookResultBase:
     output = _checked_output(SOLVE_OUTPUT, {"ccxVersion": version, **solved.output})
     reason = SOLVED if solved.mismatch is None else f"{output['code']}: {solved.mismatch}"
     coverage = Coverage.model_validate({"status": "unknown", "reason": reason})
-    return HookResultBase(coverage=coverage, artifacts=[], output=output)
+    ctx, name = results
+    artifacts = []
+    if name is not None and solved.frd is not None:
+        artifacts.append(ctx.write_artifact(name, solved.frd, "application/octet-stream", RESULTS_ROLE))
+    return HookResultBase(coverage=coverage, artifacts=artifacts, output=output)
+
+
+def _own_name(request: dict[str, Any], out_dir: str, field: str, others: tuple[str, ...]) -> str | None:
+    """The plain name beneath ``out_dir`` the request's ``field`` names, one with no folder that exists no more than
+    an input does and isn't one of the request's ``others``, or None when it names none; ``invalid-params``
+    otherwise."""
+    if request.get(field) is None:
+        return None
+    name = _destination(out_dir, request[field], field)
+    target = os.path.realpath(os.path.join(out_dir, name))
+    taken = {os.path.realpath(request[other]) for other in others if isinstance(request.get(other), str)}
+    if "/" in name or target in taken or os.path.lexists(os.path.join(out_dir, name)):
+        raise _invalid(f"the input's {field} isn't a new plain name beneath the request's outDir")
+    return name
 
 
 @provider.hook("solver", "solve")
@@ -191,6 +219,7 @@ def solve(params: HookParamsBase, ctx: Context) -> HookResultBase:
     ``unknown``: with the values when the loads check, with ``fea.load_mismatch`` and neither value when they don't,
     and with ``fea.solver_failed``, ``fea.timeout`` or ``fea.solver_missing`` and no output when ccx gave nothing."""
     request = _received(SOLVE_INPUT, params)
+    results = _own_name(request, params.out_dir, "results", ("mesh", "groupMap"))
     try:
         problem = prepare(request)
     except (InputError, DeckError) as error:
@@ -200,10 +229,52 @@ def solve(params: HookParamsBase, ctx: Context) -> HookResultBase:
     if isinstance(found, HookResultBase):
         return found
     ccx = Ccx(found.executable, found.environment(os.environ), ctx.raise_if_cancelled)
-    solved = solve_problem(problem, ccx, Path(params.out_dir))
+    solved = solve_problem(problem, ccx, Path(params.out_dir), keep=results is not None)
     if isinstance(solved, Refused):
         return _unknown(f"{solved.code}: {solved.reason}")
-    return _solved(solved, found.version)
+    return _solved(solved, found.version, (ctx, results))
+
+
+@provider.hook("solver", "render")
+def render_hook(params: HookParamsBase, ctx: Context) -> HookResultBase:
+    """Draw the von Mises stress of a solve on its deformed mesh, from the results file the solve kept, as a PNG that
+    says its mesh level, whether the study converged, the displacement's scale factor and the model's label. Its
+    coverage is always ``unknown``: a picture judges nothing. A host that can't draw gives ``fea.render_failed`` and no
+    output."""
+    request = _received(RENDER_INPUT, params)
+    name = _own_name(request, params.out_dir, "image", ("results",)) or ""  # the contract requires it
+    problem, solved = _solve_of(request)
+    says = Says(request["level"], request["converged"], request["label"])
+    try:
+        drawn = render_captioned(problem.mesh, solved, Path(params.out_dir) / name, says)
+    except (RenderError, ImportError, OSError) as error:
+        return _unknown(f"{RENDER_FAILED}: the picture can't be drawn: {str(error)[:300]}")
+    output = {
+        "solvedSha256": problem.solved_sha256,
+        "scaleFactor": drawn.scale_factor,
+        "caption": list(drawn.lines),
+        "width": drawn.size[0],
+        "height": drawn.size[1],
+    }
+    artifact = ctx.artifact(Path(params.out_dir) / name, "image/png", IMAGE_ROLE)
+    return HookResultBase(
+        coverage=Coverage.model_validate({"status": "unknown", "reason": RENDERED}),
+        artifacts=[artifact],
+        output=_checked_output(RENDER_OUTPUT, output),
+    )
+
+
+def _solve_of(request: dict[str, Any]) -> tuple[Any, Any]:
+    """The request's solve made ready, and the fields of the results file read against its deck, or
+    ``invalid-params``: a file whose sha256 isn't ``resultsSha256`` or that isn't this deck's draws nothing."""
+    try:
+        problem = prepare(request["solve"])
+        body = read_regular(request["results"], problem.expected.cap, "the results file")
+        if hashlib.sha256(body).hexdigest() != request["resultsSha256"]:
+            raise InputError("the results file's sha256 is not the input's resultsSha256")
+        return problem, fields(io.BytesIO(body), problem.expected)
+    except (InputError, DeckError, ResultError) as error:
+        raise _invalid(str(error)) from None
 
 
 def _checked_input(params: HookParamsBase) -> dict[str, Any]:
