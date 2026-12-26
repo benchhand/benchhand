@@ -259,7 +259,8 @@ def test_the_kirsch_plate_converges_to_the_peak_at_its_hole_s_edge_on_straight_s
     """A curved stress raiser on second-order elements whose mid-side nodes lie on straight edges (M3.18): the hole of
     fea-kirsch is neither held nor loaded, so its edge lies outside the zone, and the study converges there to the
     analytic peak within :data:`KIRSCH_TOLERANCE`, which a faceted hole that read low, or a peak moved off the hole,
-    would miss. The whole part's strength is then credited at the material's strength over that peak."""
+    would miss. The material's strength over that peak is the region's safety factor only: FEA reads no stress inside
+    the zones, so the whole part's strength stays ``unknown`` (bead bhn-1n1pz)."""
     found = _build(tmp_path, FixtureKernel(name="fea-kirsch", bounds=([0.0, -20.0, -1.0], [80.0, 20.0, 1.0])))
     stiffness, strength = found["fea.stiffness"], found["fea.strength"]
     report = strength.report or {}
@@ -267,10 +268,13 @@ def test_the_kirsch_plate_converges_to_the_peak_at_its_hole_s_edge_on_straight_s
     assert report["eligibility"]["eligible"] is True, report["eligibility"]
     peak = report["levels"][-1]["max_von_mises_mpa"]
     assert abs(peak - KIRSCH_PEAK_MPA) / KIRSCH_PEAK_MPA < KIRSCH_TOLERANCE, (peak, KIRSCH_PEAK_MPA)
-    assert (strength.status.value, strength.reason) == ("pass", None)
-    assert strength.measured is not None
-    assert (strength.measured.quantity, strength.measured.unit.value) == ("safety_factor", "dimensionless")
-    assert strength.measured.value == pytest.approx(40.0 / peak)
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_regional",
+        None,
+    )
+    assert report["regional_safety_factor"] == pytest.approx(40.0 / peak)
+    assert "safety_factor" not in report
     assert stiffness.status.value == "pass"
 
 
@@ -322,7 +326,7 @@ def _bands(report: Mapping[str, Any]) -> dict[str, float]:
 SPAN = FixtureKernel(name="fea-beam-span", bounds=([0.0, -6.0, -8.0], [160.0, 6.0, 8.0]))
 """BEAM-0002 of ``tests/fixtures/fea-beam-span``: a uniform beam built in at both ends with a 4 mm load strip at
 mid-span. Its largest stress outside the zone lies at mid-span, 16 mm below the strip, but the built-in ends carry more
-inside the zone: the negative control of the whole-part strength rule (C-06)."""
+inside the zone: a stress rising toward a zone, which the regional figures name and which credits nothing (C-06)."""
 
 
 @pytest.fixture(scope="module")
@@ -343,19 +347,19 @@ def test_the_beam_built_in_at_both_ends_converges_to_the_analytic_mid_span_defle
     assert abs(stiffness.measured.value - MID_SPAN_DEFLECTION_MM) / MID_SPAN_DEFLECTION_MM < 0.03
 
 
-def test_the_beam_built_in_at_both_ends_gets_no_whole_part_strength_credit_since_its_built_in_ends_may_govern(
+def test_the_beam_built_in_at_both_ends_gets_only_its_regional_strength_with_its_ends_named_as_rising(
     span_checks: dict[str, CheckResult],
 ) -> None:
-    """The retained stress is the mid-span bending stress and its peak clears the zone's edge by a coarse element, but
+    """The retained stress is the mid-span bending stress and its peak clears the zone's edge by a coarse element, and
     the stress just outside each built-in end's zone is over 80 % of it, rising into the zone: the requirement's
-    subject reads ``unknown`` with no safety factor (C-06)."""
+    subject reads ``unknown`` with the region's safety factor only (C-06, bead bhn-1n1pz)."""
     stiffness, strength = span_checks["fea.stiffness"], span_checks["fea.strength"]
     report = strength.report or {}
     assert report["status"] == "converged", report
     assert (stiffness.status.value, stiffness.measured is not None) == ("pass", True)
     peak = report["levels"][-1]["max_von_mises_mpa"]
     assert abs(peak - MID_SPAN_STRESS_MPA) / MID_SPAN_STRESS_MPA < 0.05
-    assert (report["eligibility"]["eligible"], report["eligibility"]["reason"]) == (False, "zone_may_govern")
+    assert report["eligibility"]["eligible"] is True, report["eligibility"]
     bands = _bands(report)
     assert set(bands) == {"fixed_left", "fixed_right", "load_strip"}
     assert min(bands["fixed_left"], bands["fixed_right"]) > BAND_SHARE * peak, bands
@@ -363,15 +367,17 @@ def test_the_beam_built_in_at_both_ends_gets_no_whole_part_strength_credit_since
     assert (verified["check"], verified["subject"]) == (strength.check, strength.subject)
     assert (strength.status.value, strength.reason, strength.measured) == (
         "unknown",
-        "fea.strength_ineligible",
+        "fea.strength_regional",
         None,
     )
+    assert report["regional_safety_factor"] == pytest.approx(_strength_mpa("fea-beam-span") / peak)
     assert "safety_factor" not in report
 
 
 NECK = FixtureKernel(name="fea-beam-neck", bounds=([0.0, -6.0, -8.0], [160.0, 6.0, 8.0]))
 """BEAM-0003 of ``tests/fixtures/fea-beam-neck``: a beam held at its 16 mm root block, with an 8 mm neck between two
-smooth tapers and a 16 mm tip block that carries a couple. The neck governs, 36 mm and more from every zone."""
+smooth tapers and a 16 mm tip block that carries a couple. The neck carries the region's peak, 36 mm and more from
+every zone."""
 
 
 @pytest.fixture(scope="module")
@@ -380,7 +386,7 @@ def neck_checks(tmp_path_factory: pytest.TempPathFactory) -> dict[str, CheckResu
     return _build(tmp_path_factory.mktemp("neck"), NECK)
 
 
-def test_every_zone_of_the_necked_beam_is_shown_not_to_govern_by_its_band_s_stress_below_80_percent_of_the_peak(
+def test_the_necked_beam_s_peak_is_its_neck_s_bending_stress_with_every_band_below_80_percent_of_it(
     neck_checks: dict[str, CheckResult],
 ) -> None:
     """The peak is the neck's bending stress, and the stress just outside each zone is the blocks' quarter of it."""
@@ -395,22 +401,24 @@ def test_every_zone_of_the_necked_beam_is_shown_not_to_govern_by_its_band_s_stre
     assert report["eligibility"]["eligible"] is True, report["eligibility"]
 
 
-def test_the_strength_of_the_necked_beam_is_measured_and_meets_its_requirement_with_its_safety_factor_credited(
+def test_the_necked_beam_s_requirement_gets_only_its_regional_safety_factor_and_no_whole_part_credit(
     neck_checks: dict[str, CheckResult],
 ) -> None:
+    """The neck's 10 MPa gives the region a factor of 4.0, above the requirement's 2, yet FEA reads no stress inside
+    the zones, so the requirement's subject reads ``unknown`` with that figure as regional evidence (bead
+    bhn-1n1pz)."""
     strength = neck_checks["fea.strength"]
     report = strength.report or {}
-    requirement = _requirement("fea-beam-neck")
-    [verified] = requirement["verified_by"]
+    [verified] = _requirement("fea-beam-neck")["verified_by"]
     assert (verified["check"], verified["subject"]) == (strength.check, strength.subject)
-    assert (strength.status.value, strength.reason) == ("pass", None)
-    assert strength.measured is not None
-    assert (strength.measured.quantity, strength.measured.unit.value) == (
-        requirement["quantity"],
-        requirement["limit"]["unit"],
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_regional",
+        None,
     )
+    assert "safety_factor" not in report
     strength_mpa = _strength_mpa("fea-beam-neck")
-    assert strength.measured.value == pytest.approx(strength_mpa / report["levels"][-1]["max_von_mises_mpa"])
+    regional = report["regional_safety_factor"]
+    assert regional == pytest.approx(strength_mpa / report["levels"][-1]["max_von_mises_mpa"])
     expected = strength_mpa / NECK_STRESS_MPA
-    assert abs(strength.measured.value - expected) / expected < 0.05
-    assert strength.measured.value >= requirement["limit"]["min"]
+    assert abs(regional - expected) / expected < 0.05

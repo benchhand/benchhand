@@ -35,4 +35,6 @@ FreeCAD 1.1.4's bundled gmsh 4.15.0 and ccx 2.23, with straight-sided second-ord
 
 The study converges at level 3, where the stress changes by 0.17 % and the displacement by 0.14 %. Its peak lies 0.23 %
 below the analytic 16.146 MPa. gmsh's default curved elements give 14.987, 16.156 and 16.135 MPa on the same levels, so
-straight-sided elements read the converged peak 0.16 % lower. `fea.strength` is credited at 40 / 16.109 = 2.48.
+straight-sided elements read the converged peak 0.16 % lower. The region outside the zones has a safety factor of
+40 / 16.109 = 2.48, its `regional_safety_factor`. FEA reads no stress inside the zones, so `fea.strength` is `unknown`
+with `fea.strength_regional`: the whole plate's strength isn't credited (bead bhn-1n1pz).

@@ -160,7 +160,7 @@ def _advised(opened: Opened, builds: BuildChecks | None) -> FlowState:
         stage=_stage(facts.stage),
         flow_stage=_own(facts.stage),
         next_actions=[first, *_condition_actions(evaluated)],
-        findings=unmet,
+        findings=[*unmet, *facts.limitations],
         conditions=[each.model() for each in evaluated],
         fidelity=None if facts.fidelity is None else Fidelity(facts.fidelity),
     )

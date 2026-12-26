@@ -7,6 +7,9 @@
 # flow.guide returns each one that fails or is unknown, and flow.advance moves whatever they say. A condition of
 # flow.yaml that read a fact v8 no longer has (seals, freezes, gate modes, gate decisions, light reviews, sweep
 # intervals and the rest) isn't here; docs/phases/m2-13.md lists each one with the fact it lacked.
+# A fea.strength result that is unknown with fea.strength_regional meets each build condition: FEA gives only
+# regional strength, a stated limitation that is neither a pass nor a blocker (bead bhn-1n1pz). Any fea.* fail, and
+# any other unknown, still leaves it unmet.
 
 [[stages]]
 id = "ground"
@@ -122,7 +125,7 @@ message = "the newest version has no save checks, or one that isn't pass"
 next = "version.save"
 
 [[transitions.when]]
-cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\")"
+cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")"
 message = "the newest version has no build, or a build check that isn't pass"
 next = "model.build"
 
@@ -136,7 +139,7 @@ message = "the newest version has no save checks, or one that isn't pass"
 next = "version.save"
 
 [[transitions.when]]
-cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\")"
+cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")"
 message = "the newest version has no build, or a build check that isn't pass"
 next = "model.build"
 
@@ -150,7 +153,7 @@ message = "the newest version has no save checks, or one that isn't pass"
 next = "version.save"
 
 [[transitions.when]]
-cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\")"
+cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")"
 message = "the newest version has no build, or a build check that isn't pass"
 next = "model.build"
 
@@ -168,7 +171,7 @@ message = "the newest version has no save checks, or one that isn't pass"
 next = "version.save"
 
 [[transitions.when]]
-cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\")"
+cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")"
 message = "the newest version has no build, or a build check that isn't pass; a joint sweep that was not run because its hook passed its deadline names the providers.timeouts key to raise in benchhand.toml, so raise it before building again"
 next = "model.build"
 
@@ -178,8 +181,8 @@ message = "no joint sweep of the newest build passes"
 next = "model.build"
 
 [[transitions.when]]
-cel = "build.checks.filter(c, c.check.startsWith(\"fea.\")).all(c, c.status == \"pass\")"
-message = "a static analysis check of the newest build isn't pass"
+cel = "build.checks.filter(c, c.check.startsWith(\"fea.\")).all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")"
+message = "a static analysis check of the newest build fails, or is unknown for more than regional strength"
 next = "model.build"
 
 [[transitions]]

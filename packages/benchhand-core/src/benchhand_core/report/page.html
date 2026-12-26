@@ -69,7 +69,9 @@ function solve(s) {
   }
   add("p", "Solve: " + s.status + (s.code === undefined ? "" : " " + s.code));
   if (s.displacement_mm !== undefined) add("p", "Displacement: " + s.displacement_mm + " mm (" + s.label + ")");
-  if (s.safety_factor !== undefined) add("p", "Safety factor: " + s.safety_factor + " (" + s.label + ")");
+  if (s.regional_safety_factor !== undefined) {
+    add("p", "Regional safety factor, outside the zones only, not for the whole part: " + s.regional_safety_factor + " (" + s.label + ")");
+  }
   table(
     ["Level", "Size (mm)", "Nodes", "Max displacement (mm)", "Max von Mises (MPa)"],
     s.levels.map((l) => [l.level, l.size_mm, l.nodes, l.max_displacement_mm, l.max_von_mises_mpa]),

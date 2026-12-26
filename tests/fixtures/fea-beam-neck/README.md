@@ -2,7 +2,8 @@
 
 A 160 mm beam, 12 mm wide, held at its root and loaded by a couple at its tip, whose governing section lies in the part
 outside every zone (beads bhn-mvteh and bhn-vagwp, design-v8.7 §6, C-06): PETG with `e_mpa = 2000`, `nu = 0.35` and
-`strength_mpa = 40`. It is the positive case of the whole-part strength rule; `fea-beam-span` is the negative one.
+`strength_mpa = 40`. It was the positive case of the band rule; since bead bhn-1n1pz FEA credits no whole-part
+strength, so it shows the regional figures of a part whose peak lies far from every zone.
 
 Along x, the profile has five sections. A root block, 20 mm long and 16 mm high, is held at its end face `fixed_root`.
 A taper 30 mm long falls to the neck, 40 mm long and 8 mm high. A second taper rises back to a 16 mm tip block, 40 mm
@@ -21,11 +22,13 @@ pure couple up to the first strip.
 
 The neck lies 50 mm from the held face and 36 mm from the nearer strip, beyond the 5 mm zone and one coarse element
 (the first level's 8.06 mm). The stress just outside every zone is the blocks', a quarter of the peak, well below the
-80 % that C-06 allows. So `fea.strength` is `pass` with a measured `safety_factor`, and the fixture's requirement, a
-safety factor of at least 2, is met.
+80 % of the band rule. FEA reads no stress inside the zones, though, and a stress raiser there could govern unseen, so
+`fea.strength` is `unknown` with `fea.strength_regional` and no `measured`. The report holds the region's safety factor,
+about 4.0, as `regional_safety_factor`, and the fixture's requirement, a safety factor of at least 2, stays
+unverified.
 
 Measured on gmsh 4.15.0 and ccx 2.23, converged at level 2 (2,961 nodes): a retained peak of 10.10 MPa, 1.0 % above the
-neck's 10.0 MPa, and a safety factor of 3.96. The bands just outside the zones carry 2.513 MPa at `fixed_root`,
+neck's 10.0 MPa, and a regional safety factor of 3.96. The bands just outside the zones carry 2.513 MPa at `fixed_root`,
 2.453 MPa at `couple_down` and 1.513 MPa at `couple_up`, against 80 % of the peak, 8.08 MPa. The tip moves 7.97 mm.
 
 `providers/solver-calculix/tests/fixtures/fea-beam-neck/` holds its STEP and `features.json` as the CadQuery kernel

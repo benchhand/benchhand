@@ -22,6 +22,13 @@ from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.loader import load_flow, shipped_source
 
 PASS = {"check": "readback", "subject": "LMP-0001", "status": "pass"}
+REGIONAL = {
+    "check": "fea.strength",
+    "subject": "LMP-0001/arm",
+    "status": "unknown",
+    "reason": "fea.strength_regional",
+}
+"""What a converged FEA case gives for strength (bead bhn-1n1pz): regional strength only, never a pass."""
 ACTIVATION: dict[str, Any] = {
     "stage": {"id": "layout", "index": 4},
     "record": {"requirements": ["REQ-101"], "interfaces": ["INT-001"], "parts": ["LMP-0001"]},
@@ -30,7 +37,7 @@ ACTIVATION: dict[str, Any] = {
         "checks": [
             {**PASS, "check": "readback"},
             {**PASS, "check": "joint_sweep"},
-            {**PASS, "check": "fea.strength"},
+            dict(REGIONAL),
             {**PASS, "check": "outputs_present"},
         ]
     },
@@ -46,6 +53,8 @@ INTERFACE = ("specify", "concept", 1)
 SWEEP = ("analysis", "critique", 2)
 FEA = ("analysis", "critique", 3)
 OUTPUTS = ("design_freeze", "release", 0)
+# Every condition that reads each build check's status: the three after layout's and analysis's own.
+BUILT = [BUILD, ("parts", "detail", 1), ("detail", "bom", 1), ("analysis", "critique", 1)]
 
 
 @pytest.fixture(scope="module")
@@ -102,6 +111,35 @@ def test_a_static_analysis_result_that_isnt_pass_fails_the_fea_condition(shipped
     failing = copy.deepcopy(ACTIVATION)
     failing["build"]["checks"][2]["status"] = "warn"
     assert _holds(shipped, FEA, failing) is False
+
+
+@pytest.mark.parametrize("which", [*BUILT, FEA])
+def test_regional_strength_only_meets_every_build_condition_and_the_fea_condition(
+    shipped: LoadedFlow, which: tuple[str, str, int]
+) -> None:
+    # FEA gives fea.strength only as unknown with fea.strength_regional: a stated limitation, never a blocker.
+    assert ACTIVATION["build"]["checks"][2] == REGIONAL
+    assert _holds(shipped, which, ACTIVATION) is True
+
+
+@pytest.mark.parametrize("which", [*BUILT, FEA])
+@pytest.mark.parametrize(
+    "row",
+    [
+        {**REGIONAL, "status": "fail", "reason": None},
+        {**REGIONAL, "reason": "fea.not_converged"},
+        {**REGIONAL, "reason": "fea.strength_ineligible"},
+        {**REGIONAL, "reason": None},
+        {**REGIONAL, "check": "fea.stiffness"},
+    ],
+    ids=["fail", "not_converged", "ineligible", "no_reason", "another_fea_check"],
+)
+def test_a_strength_fail_or_any_other_unknown_still_fails_the_build_and_fea_conditions(
+    shipped: LoadedFlow, which: tuple[str, str, int], row: dict[str, Any]
+) -> None:
+    failing = copy.deepcopy(ACTIVATION)
+    failing["build"]["checks"][2] = {key: value for key, value in row.items() if value is not None}
+    assert _holds(shipped, which, failing) is False
 
 
 def test_no_outputs_present_result_fails_the_outputs_condition(shipped: LoadedFlow) -> None:

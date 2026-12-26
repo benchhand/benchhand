@@ -166,6 +166,7 @@ CONVERGED = {
     "eligibility": {"eligible": True, "kept_fraction": 0.42},
     "displacement_mm": 1.36,
     "safety_factor": 6.5,
+    "regional_safety_factor": 6.6,
 }
 
 
@@ -409,7 +410,7 @@ def test_each_expected_load_case_is_listed_with_its_solve_apart_from_its_matched
     ]
     assert _query(report, "<fea-value>", "body") == [
         f"Displacement: 1.36 mm ({LABEL})",
-        f"Safety factor: 6.5 ({LABEL})",
+        f"Regional safety factor, outside the zones only, not for the whole part: 6.6 ({LABEL})",
     ]
     assert _query(report, "figure", "caption") == [f"Values per mesh level: {LABEL}"]
     assert [line.partition(". ")[0] for line in _query(report, "<fea-check>", "body")] == [

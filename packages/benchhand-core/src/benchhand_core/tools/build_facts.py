@@ -12,7 +12,7 @@ and that the journal admitted last, by the ``seq`` its start transaction gave it
 never by a clock or a job id. The journal's prune never deletes that row while an older attempt of the version
 stays (jobs/journal.py).
 
-The fact is that attempt's ``checks.json``, each check ``{check, subject, status}``, only when its committed row says
+The fact is that attempt's ``checks.json``, each check ``{check, subject, status, reason, message}``, only when its committed row says
 it succeeded, its kept result, read by that row alone (``JobService.kept_of``), names the newest version's commit,
 its row is of this host, and its job directory holds its receipt, its checks and the outputs the receipt lists, as
 ``jobs.result`` credits a build (:func:`~benchhand_core.kernel.build_evidence.credited_checks`). Anything else is why ``build`` is unknown, and
@@ -66,7 +66,7 @@ _UNKEPT = "its newest model.build {job_id} has no kept result to read ({why})"
 _ELSEWHERE_HOST = "its newest model.build {job_id} ran on another host, so it can't be checked from here"
 _OTHER_COMMIT = "its newest model.build {job_id} built another commit"
 _RESELECTED = "its model.build {job_id} is no longer its newest, as read once its evidence held"
-_CHECK_FIELDS = ("check", "subject", "status")
+_CHECK_FIELDS = ("check", "subject", "status", "reason", "message")
 
 
 def build_reader(jobs: JobServicePort) -> BuildChecks:

@@ -66,9 +66,13 @@ export type AnalysisReport = {
    */
   displacement_mm?: number;
   /**
-   * The material's strength over the largest von Mises stress outside the exclusion zone: the measured value of `fea.strength`. A ratio, so its unit is dimensionless
+   * Deprecated: no longer written. Up to 0.2.0, the material's strength over the largest von Mises stress outside the exclusion zone, credited as the whole part's safety factor. A stress inside a zone is never read, so it is no whole-part figure, and the core credits nothing from it. A ratio, so its unit is dimensionless
    */
   safety_factor?: number;
+  /**
+   * The material's strength over the largest von Mises stress outside the exclusion zones on the finest level: the safety factor of that region alone, never of the whole part, since a stress inside a zone is never read. Below 1 it shows the part fails; at or above 1 it shows nothing of the whole part. A ratio, so its unit is dimensionless
+   */
+  regional_safety_factor?: number;
 };
 /**
  * A point or direction [x, y, z], in project units
@@ -85,7 +89,7 @@ export type ProjectVec3 = [number, number, number];
  */
 export type ProjectVec31 = [number, number, number];
 /**
- * Whether the converged stress counts as strength evidence. The assessed region is the part outside the exclusion zone. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06)
+ * Whether the converged stress counts as evidence of the strength of the region outside the exclusion zone, never of the whole part's. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06)
  *
  * This interface was referenced by `undefined`'s JSON-Schema
  * via the `definition` "StrengthEligibility".
@@ -93,7 +97,7 @@ export type ProjectVec31 = [number, number, number];
 export type StrengthEligibility = {
   eligible: boolean;
   /**
-   * region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak
+   * region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: no longer written; up to 0.2.0, a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands
    */
   reason?: "region_empty" | "region_small" | "peak_at_zone_edge" | "zone_may_govern";
   /**
@@ -101,7 +105,7 @@ export type StrengthEligibility = {
    */
   kept_fraction: number;
   /**
-   * The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them
+   * The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them: evidence of whether the stress rises toward a zone, which gates nothing
    *
    * @minItems 1
    * @maxItems 128

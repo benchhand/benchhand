@@ -95,8 +95,8 @@ runs at either end of a range.
     if "displacement_mm" in s [
       #block[Displacement: #str(s.displacement_mm) mm (#s.label)] <fea-value>
     ]
-    if "safety_factor" in s [
-      #block[Safety factor: #str(s.safety_factor) (#s.label)] <fea-value>
+    if "regional_safety_factor" in s [
+      #block[Regional safety factor, outside the zones only, not for the whole part: #str(s.regional_safety_factor) (#s.label)] <fea-value>
     ]
     figure(
       table(

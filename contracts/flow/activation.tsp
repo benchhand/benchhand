@@ -24,6 +24,12 @@ using Flow.Flow;
   "x-history",
   #[
     #{
+      version: "0.12.0",
+      note: """
+        `flow/activation.schema.json` 0.12.0 adds an optional `reason` to `FlowCheckResult`, the finding code the check gave its result (`process/check-result`'s `reason`), so a condition of `flow.toml` can tell one `unknown` from another, such as `fea.strength` that is `unknown` with `fea.strength_regional` (bead `bhn-1n1pz`). Every activation that validated before still validates. Migration note: none.
+        """,
+    },
+    #{
       version: "0.11.0",
       note: """
         `flow/activation.schema.json` 0.11.0 adds `FlowConditionActivation` and the fact models it holds, the activation of a condition of `flow.toml` (design-v8.7 section 5, Flow graph; M2.13; bead `bhn-gp6tx.14`). It reads `stage`, `record`, `version`, `build`, `requirements`, `decisions` and `rules`. `version` and `build` are optional: a condition that reads one that is left out evaluates to unknown. A rule list's output is read as `rules.outputs.<name>`, because a scope variable is a message and a map sits in one; [ADR-0033](../../../../adr/0033-flow-rule-outputs-spelling.md) proposes that spelling for the owner, before M2.14 ships a rule list. Every other model is unchanged, so every activation that validated before still validates. Migration note: none.
@@ -83,7 +89,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.dev/contracts/flow/activation.schema.json")
-@extension("x-version", "0.11.0")
+@extension("x-version", "0.12.0")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -842,6 +848,9 @@ model FlowCheckResult {
   subject: string;
 
   status: FlowCheckStatus;
+
+  /** The finding code the check gave its result, such as fea.strength_regional, as process/check-result holds it; absent when it gave none */
+  reason?: Common.Finding.FindingCode;
 }
 
 /** A check result's status. not_applicable counts only where the registry declares the check inapplicable to its subject */

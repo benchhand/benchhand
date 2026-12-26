@@ -45,6 +45,7 @@ direction: right
     "check": "check_id" { constraint: "req" }
     "subject": "string" { constraint: "req" }
     "status": "FlowCheckStatus = pass|fail|warn|unknown|not_applicable" { constraint: "req" }
+    "reason": "FindingCode"
   }
   "flow_activation__FlowBuildFacts": {
     class: owned

@@ -23,7 +23,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.flow.advisory import FlowFacts, conditions, read_facts
 from benchhand_core.middleware import CallContext, Surface
+from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from git_support import git, lamp, plain_git, repository, snapshot
 from project.decision_support import Inputs, Project, codes, server, unchanged
@@ -728,3 +730,87 @@ def test_a_save_check_row_that_breaks_its_contract_makes_only_version_unknown(
         "it reads version, and what the project's files give for it isn't what a condition reads",
     )
     assert (build["result"], build["reason"]) == ("unknown", NO_JOURNAL)
+
+
+# --- regional strength only (bead bhn-1n1pz) --------------------------------------------------------------------
+
+_ZONES = "the region outside the 5 mm zones round held, load"
+_REGIONAL_ROW = {
+    "check": "fea.strength",
+    "subject": "LMP-0001/arm",
+    "status": "unknown",
+    "reason": "fea.strength_regional",
+    "message": f"LMP-0001/arm: no whole-part safety factor: FEA reads the stress only in {_ZONES}. In that region "
+    "alone: regional safety factor 2.5",
+}
+_PASSED = [
+    {"check": "readback", "subject": "LMP-0001", "status": "pass", "reason": None, "message": "read back"},
+    {"check": "joint_sweep", "subject": "LMP-0001", "status": "pass", "reason": None, "message": "swept"},
+    {
+        "check": "fea.stiffness",
+        "subject": "LMP-0001/arm",
+        "status": "pass",
+        "reason": None,
+        "message": "stiff",
+    },
+]
+
+
+def _analysed(run: tuple[Inputs, Any], tmp_path: Path, strength: dict[str, Any]) -> FlowFacts:
+    """The facts at analysis of a saved lamp-fdm whose newest build holds ``strength`` beside passing checks."""
+    project = _opened(run, tmp_path, "analysis")
+    saved = project.call("version.save", {"message": "first", "op_id": new_ulid()})
+    assert saved["status"] == "ok", saved
+    opened = open_project(project.folder)
+    assert isinstance(opened, Opened), opened
+    rows = [*_PASSED, strength]
+    facts = read_facts(project.folder, opened.project_id, opened.project_path, "analysis", lambda *_: rows)
+    assert not isinstance(facts, list), facts
+    return facts
+
+
+def _build_results(facts: FlowFacts) -> dict[str, tuple[str, str | None]]:
+    """Each condition of analysis -> critique that reads build: its result and the action of its finding."""
+    found = {}
+    for each in conditions(facts, to="critique"):
+        if "build.checks" in each.cel:
+            finding = each.finding()
+            found[each.pointer] = (each.result.value, None if finding is None else finding.action)
+    return found
+
+
+def test_at_analysis_regional_strength_only_meets_the_build_conditions_and_names_its_zones_with_no_rebuild(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    facts = _analysed(run, tmp_path, _REGIONAL_ROW)
+
+    results = _build_results(facts)
+    assert len(results) == 3 and set(results.values()) == {("pass", None)}, results
+    (limitation,) = facts.limitations
+    assert (limitation.code, limitation.severity.value, limitation.subject, limitation.action) == (
+        "fea.strength_regional",
+        "info",
+        "LMP-0001/arm",
+        None,
+    )
+    assert limitation.message.startswith("FEA reports regional strength only")
+    assert _ZONES in limitation.message and "regional safety factor 2.5" in limitation.message
+
+
+@pytest.mark.parametrize(
+    "strength",
+    [
+        {**_REGIONAL_ROW, "status": "fail", "reason": None},
+        {**_REGIONAL_ROW, "reason": "fea.not_converged"},
+    ],
+    ids=["fail", "not_converged"],
+)
+def test_at_analysis_a_strength_fail_or_another_unknown_still_fails_the_build_conditions_with_a_rebuild(
+    run: tuple[Inputs, Any], tmp_path: Path, strength: dict[str, Any]
+) -> None:
+    facts = _analysed(run, tmp_path, strength)
+
+    results = _build_results(facts)
+    # The sweep's condition reads only the sweep, which passes; the build and FEA conditions are unmet.
+    assert sorted(results.values()) == [("fail", "model.build"), ("fail", "model.build"), ("pass", None)]
+    assert facts.limitations == ()
