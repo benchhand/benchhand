@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 
 class KernelSettings(ContractModel):
     """
-    Provisional: the kernel table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract (spec 016, FR-018, FR-040, FR-051; research R11). Every field is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. The ceilings are 64 for build_workers, 16 times its default, and 10,000 for source_max_files and 4 GiB for source_max_bytes. Precedence is plain within the ceiling (ADR-0024, amendment). Every default is an estimate
+    Provisional: the kernel table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract (spec 016, FR-018, FR-040, FR-051; research R11). Every field is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. The ceilings are 64 for build_workers, 480 for diff_time_budget_s and 80 for diff_reply_headroom_s, 16 times each default, and 10,000 for source_max_files and 4 GiB for source_max_bytes. Precedence is plain within the ceiling (ADR-0024, amendment). Every default is an estimate
     """
 
     model_config = ConfigDict(
@@ -21,6 +21,14 @@ class KernelSettings(ContractModel):
     build_workers: Annotated[int, Field(ge=1)] = 4
     """
     The part builds that run at once in one kernel provider; the pool caps it at use by the CPU count and the number of parts (FR-018)
+    """
+    diff_time_budget_s: Annotated[int, Field(ge=1)] = 30
+    """
+    The most time a diff's exact partition may take, in seconds; the budget in force is also capped by the host's remaining deadline less diff_reply_headroom_s (FR-040)
+    """
+    diff_reply_headroom_s: Annotated[int, Field(ge=1)] = 5
+    """
+    The time kept between the diff budget's end and the host's deadline for the reply, in seconds (FR-040)
     """
     source_max_files: Annotated[int, Field(ge=1)] = 4096
     """

@@ -109,8 +109,6 @@ RETIRED_KEYS: dict[KeyPath, str] = {
         "escalate_after_attempts",
     ): "no attempts are counted across versions, so no finding escalates by count",
     ("flow", "max_view_packets"): "no issue view holds packets",
-    ("kernel", "diff_time_budget_s"): "model.diff isn't built, so no diff has a budget",
-    ("kernel", "diff_reply_headroom_s"): "model.diff isn't built, so no diff keeps headroom for its reply",
     ("assembly", "max_occurrences"): "an assembly holds at most a fixed 5,000 occurrences",
     ("assembly", "max_subassemblies"): "an assembly holds at most a fixed 1,000 subassemblies",
     ("assembly", "max_steps"): "an assembly holds at most a fixed 2,000 steps",

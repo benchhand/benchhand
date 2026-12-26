@@ -157,7 +157,7 @@ A staged build, by the job id that names its folder under .benchhand/staging/. I
 
 In diagram 2.
 
-The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
+The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a saved version, a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
 
 | Field | Type | Required | Description |
 |---|---|---|---|

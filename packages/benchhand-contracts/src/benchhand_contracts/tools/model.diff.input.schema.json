@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/model.diff.input.schema.json",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/model/diff.schema.json#/$defs/DiffInput",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
-  "description": "The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult",
+  "description": "The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a saved version, a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -31,6 +31,10 @@
       "b": {
         "staged": "build-01JDQ4"
       }
+    },
+    {
+      "a": "0.1.0",
+      "b": "0.1.1"
     }
   ],
   "$defs": {
@@ -39,6 +43,12 @@
       "type": "string",
       "maxLength": 64,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "model.diff.DiffSavedVersion": {
+      "description": "A saved version's name, such as 0.1.0: store/manifest's ManifestSemver, written out because store/manifest reaches model/diff through provider/protocol, bounded to 256 characters. tests/test_kernel_contracts.py checks that the two accept the same values",
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
     },
     "model.diff.DiffStagedBuildRef": {
       "description": "A staged build, by the job id that names its folder under .benchhand/staging/. It is model/export's StagedBuildRef, written out because model/diff can't refer to model/export or jobs/job: each reaches model/diff through provider/protocol, and a cycle of contracts breaks the generated models. tests/test_kernel_contracts.py checks that the two accept the same values",
@@ -60,10 +70,13 @@
       "pattern": "^v[1-9][0-9]*$"
     },
     "model.diff.DiffVersionSelector": {
-      "description": "A version model.diff compares: a sealed version by its label, or a staged build by its job id, as model/export's VersionSelector names it (FR-065)",
+      "description": "A version model.diff compares: a sealed version by its label, a saved version by its name, or a staged build by its job id, as model/export's VersionSelector names it (FR-065)",
       "oneOf": [
         {
           "$ref": "#/$defs/model.diff.DiffVersion"
+        },
+        {
+          "$ref": "#/$defs/model.diff.DiffSavedVersion"
         },
         {
           "$ref": "#/$defs/model.diff.DiffStagedBuildRef"

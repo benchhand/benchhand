@@ -56,6 +56,7 @@ from benchhand_core.jobs.paths import RECEIPT_FILE
 from benchhand_core.kernel.attach import ATTACH_STOPPED, FAILED, attach
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, build_version
 from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S
+from benchhand_core.kernel.drift_base import drift_of
 from benchhand_core.kernel.fea_stage import HostSolver
 from benchhand_core.kernel.jobs import parent_start
 from benchhand_core.kernel.process_stage import Processes
@@ -158,6 +159,7 @@ class _Building:
             document=kernel,
             processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel),
             dynamics=kernel,
+            drift=drift_of(self._opened, kernel, work.cancel.is_set),
         )
         return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
 
