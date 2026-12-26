@@ -286,6 +286,10 @@
           "b": {
             "staged": "build-01JDQ4"
           }
+        },
+        {
+          "a": "0.1.0",
+          "b": "0.1.1"
         }
       ],
       "invalid": [
@@ -347,6 +351,33 @@
             "b": {
               "staged": "build-01JDQ4"
             }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/a",
+          "instance": {
+            "b": "0.1.1"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "a": "0.1.0",
+            "b": "0.1.1",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/a",
+          "instance": {
+            "a": 12345,
+            "b": "0.1.1"
           }
         }
       ]
