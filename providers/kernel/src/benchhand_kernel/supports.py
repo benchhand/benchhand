@@ -20,8 +20,14 @@ STEP, which the turn doesn't change:
   ``ambiguous``, unclassified. Only a face exactly on the bed lies on it.
 - **The print files' precision.** The 3MF places each corner within ``EXPORT_MM`` of the B-rep: six decimals, and
   the agreement its export check allows with the STL. That can turn a plane's normal by the angle whose sine is
-  twice that over the plane's width, and a cylinder's or cone's by as much over its mean generator, so a face
-  that such a turn could carry across the threshold, either way, is ``ambiguous`` too.
+  twice that over the plane's width, and a cylinder's or cone's by as much over its mean generator, and each
+  triangle of the face's mesh by as much over that triangle's own width, which a sliver makes far narrower than its
+  face. So a face that such a turn of it or of any of its triangles could carry across the threshold, either way, is
+  ``ambiguous`` too. The mesh is the print files' own: ``glb.face_meshes``, which the export reads, on the kernel
+  that exports them, which the host asks for the map. A cylinder's or cone's triangles are chords of it, whose
+  normals can point another way than any of its own, so each is judged too, and the face takes the verdict only when
+  its normal and every triangle's agree. A face with no triangle in the mesh, or that the turned part's index
+  doesn't name, is ``ambiguous`` before any rule, the bed's included: no missing evidence clears a face.
 - **The print files' turn.** The export applies the orientation's matrix at six decimals (``rotation.rounded``).
   When that matrix is a rotation, as each quarter turn's is, the map turns the part by it, so it decides the part
   the print files place. When it isn't, the map turns the part by the exact rotation, and reads each normal, and
@@ -50,7 +56,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from benchhand_kernel import measure, mesh, rotation, skins
+from benchhand_kernel import glb, measure, mesh, rotation, skins
 
 __all__ = ["SUPPORT_FACES_MAX", "Map", "PartMap", "part_map"]
 
@@ -126,17 +132,29 @@ class PartMap:
 
 
 @dataclass(frozen=True)
+class _Mesh:
+    """What the print files' mesh holds of one face: ``turn``, how far they may turn its narrowest triangle, and, for
+    a cylinder or cone, each triangle's outward unit normal as modelled."""
+
+    turn: float
+    normals: tuple[Vector, ...] = ()
+
+
+@dataclass(frozen=True)
 class _Bands:
     """How one orientation's map reads the threshold and the bed: ``sine`` is the threshold's, ``axial`` how far a
     vertical cylinder's or cone's normal height may be off besides, ``bed_mm`` how far a height may be. ``placed``
     turns a normal of the map into the print files' direction of it, and ``down`` is the print files' -z in the map;
-    ``placed`` is None when the map turns the part as they do."""
+    ``placed`` is None when the map turns the part as they do. ``meshes`` is the print files' mesh of each face, by
+    its B-rep index, and ``turn`` the matrix the map turns the part, and so each triangle's normal, by."""
 
     sine: float
     axial: float = 2 * LATERAL_TOLERANCE
     bed_mm: float = BED_TOLERANCE_MM
     placed: rotation.Matrix | None = None
     down: Vector = (0.0, 0.0, -1.0)
+    meshes: Mapping[int, _Mesh] = field(default_factory=dict)
+    turn: rotation.Matrix = rotation.IDENTITY
 
 
 @dataclass(frozen=True)
@@ -180,18 +198,85 @@ def _height(normal: Vector, bands: _Bands) -> float:
     return seen[2] / math.hypot(*seen)
 
 
-def _tilt(face: Any, spread: float) -> float:
+def _tilt(index: int, face: Any, spread: float, bands: _Bands) -> float:
     """How far the print files may turn the normal of ``face``, moving each of its points by ``EXPORT_MM``: a face
     whose normal turns by ``t`` has two points ``width * sin(t)`` apart across the turned plane, so ``sin(t)`` is at
     most ``2 * EXPORT_MM`` over its width, and a half turn when that is 1 or more. The width is bounded from below by
     its area over the extent it is read across, ``spread`` times its box's diagonal: once for a plane, whose area
     is at most its width times its diameter, and pi times for a cylinder or cone, whose mean generator is its area
-    over a circle's length."""
+    over a circle's length. Its narrowest triangle may turn further (``bands.meshes``), and the most of the two
+    bounds it; a face with no mesh may turn by a half turn."""
     bounds = measure.geometry_bounds_of(face)
     diagonal = math.dist(bounds[:3], bounds[3:])
     width = _area(face) / (spread * diagonal) if diagonal > 0.0 else 0.0
     sine = 2 * EXPORT_MM / width if width > 0.0 else math.inf
-    return math.asin(sine) if sine < 1.0 else math.pi
+    whole = math.asin(sine) if sine < 1.0 else math.pi
+    meshed = bands.meshes.get(index)
+    return max(whole, meshed.turn if meshed is not None else math.pi)
+
+
+def _cross(a: Vector, b: Vector, c: Vector) -> Vector:
+    one = [q - p for p, q in zip(a, b, strict=True)]
+    other = [q - p for p, q in zip(a, c, strict=True)]
+    return (
+        one[1] * other[2] - one[2] * other[1],
+        one[2] * other[0] - one[0] * other[2],
+        one[0] * other[1] - one[1] * other[0],
+    )
+
+
+def _width(a: Vector, b: Vector, c: Vector) -> float:
+    """The width of the triangle ``a b c``, its least altitude: twice its area over its longest side, 0 when it has
+    none."""
+    longest = max(math.dist(a, b), math.dist(b, c), math.dist(c, a))
+    return math.hypot(*_cross(a, b, c)) / longest if longest > 0.0 else 0.0
+
+
+def _sliver_turn(width: float) -> float:
+    """How far the print files may turn a triangle ``width`` wide, moving each corner by ``EXPORT_MM``: the moved
+    triangle is at least ``width - 2 * EXPORT_MM`` wide, and its corners' heights off the first plane differ by at
+    most ``2 * EXPORT_MM``, so the tangent of the turn is at most the one over the other. A triangle no wider than
+    ``2 * EXPORT_MM`` may turn over, a half turn."""
+    reach = 2 * EXPORT_MM
+    return math.atan(reach / (width - reach)) if width > reach else math.pi
+
+
+def _round(face: Any) -> bool:
+    """Whether ``face`` is a cylinder or a cone, whose triangles are chords of it."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder  # noqa: PLC0415
+
+    return BRepAdaptor_Surface(face, True).GetType() in (GeomAbs_Cylinder, GeomAbs_Cone)
+
+
+def _unit_normals(corners: Sequence[tuple[Vector, Vector, Vector]]) -> tuple[Vector, ...]:
+    """The outward unit normal of each triangle that has one; one with no area turns by a half turn anyway."""
+    found = []
+    for each in corners:
+        normal = _cross(*each)
+        length = math.hypot(*normal)
+        if length > 0.0:
+            found.append((normal[0] / length, normal[1] / length, normal[2] / length))
+    return tuple(found)
+
+
+def _meshes(shape: Any) -> dict[int, _Mesh]:
+    """The print files' mesh of each face, by its B-rep index: ``glb.face_meshes``, as the export reads it, of a copy
+    of the part as modelled, once, which leaves the part unmeshed; a turn moves no triangle's width. Every triangle
+    of the face counts, including one the export's six decimals collapse and leave out. A face with no triangle is
+    left out, so no rule decides it."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy  # noqa: PLC0415
+
+    copy = BRepBuilderAPI_Copy(shape).Shape()
+    found: dict[int, _Mesh] = {}
+    for index, (face, meshed) in enumerate(zip(measure.faces_of(copy), glb.face_meshes(copy), strict=True)):
+        if meshed is None or not meshed[1]:
+            continue
+        points, triangles = meshed
+        corners = [(points[a], points[b], points[c]) for a, b, c in triangles]
+        narrowest = min(_width(*each) for each in corners)
+        found[index] = _Mesh(_sliver_turn(narrowest), _unit_normals(corners) if _round(face) else ())
+    return found
 
 
 def _slope(normal: Vector, bands: _Bands, tilt: float, slack: float = 0.0) -> str:
@@ -237,42 +322,62 @@ def _round_level(normal: Vector, axis: Vector, bands: _Bands, tilt: float) -> bo
 
 def _planar(index: int, face: Any, surface: Any, bands: _Bands, bed: float) -> _Face:
     """A planar face, decided by its one outward normal: a downward face lies on the bed only when its top is the
-    bed's height exactly, in a map that turns the part as the print files do."""
+    bed's height exactly, in a map that turns the part as the print files do, and no turn of its mesh makes it
+    ambiguous."""
     normal = _normal(face, surface.FirstUParameter(), surface.FirstVParameter())
     if normal is None:
         return _Face(index, face, CURVED)
-    tilt = _tilt(face, 1.0)
+    tilt = _tilt(index, face, 1.0, bands)
     slope = _slope(normal, bands, tilt)
     if slope == CLEAR:
         return _Face(index, face, CLEAR, vertical_only=_level(normal, bands, tilt))
+    if slope == AMBIGUOUS:
+        return _Face(index, face, AMBIGUOUS, vertical_only=_level(normal, bands, tilt))
     flat = abs(normal[0]) <= LATERAL_TOLERANCE and abs(normal[1]) <= LATERAL_TOLERANCE
     gap = measure.geometry_bounds_of(face)[5] - bed
     if flat and gap <= 0.0 and bands.placed is None:
         return _Face(index, face, CLEAR, vertical_only=True)
-    if gap <= bands.bed_mm or slope == AMBIGUOUS:
+    if gap <= bands.bed_mm:
         return _Face(index, face, AMBIGUOUS, vertical_only=_level(normal, bands, tilt))
     return _Face(index, face, OVERHANG, tuple(measure.face_samples(face)), vertical_only=True)
 
 
+def _facets(index: int, bands: _Bands) -> list[Vector]:
+    """The outward unit normal of each triangle of the face's mesh, turned as the map turns the part."""
+    meshed = bands.meshes.get(index)
+    turned = rotation.turn(meshed.normals, bands.turn) if meshed is not None else []
+    return [
+        (x / length, y / length, z / length) for x, y, z in turned if (length := math.hypot(x, y, z)) > 0.0
+    ]
+
+
 def _axial(index: int, face: Any, axis: Any, bands: _Bands) -> _Face:
     """A cylinder or cone about a vertical ``axis``: one normal height all round, read at a sample, with the band
-    widened by how far its axis may lean, and whether a vertical ray can enter it bounded over the whole face."""
+    widened by how far its axis may lean, and whether a vertical ray can enter it bounded over the whole face. Each
+    triangle of its mesh is judged the same way, and the face takes a verdict only when all agree."""
     samples = measure.face_samples(face)
-    if not samples:
-        return _Face(index, face, CURVED)
-    normal, tilt = samples[0][1], _tilt(face, math.pi)
-    slope = _slope(normal, bands, tilt, bands.axial)
+    facets = _facets(index, bands)
+    if not samples or not facets:
+        return _Face(index, face, AMBIGUOUS if samples else CURVED)
+    normal, tilt = samples[0][1], _tilt(index, face, math.pi, bands)
+    slopes = {_slope(each, bands, tilt, bands.axial) for each in (normal, *facets)}
+    slope = slopes.pop() if len(slopes) == 1 else AMBIGUOUS
     if slope == OVERHANG:
         return _Face(index, face, OVERHANG, tuple(samples), vertical_only=True)
     level = _round_level(normal, (axis.X(), axis.Y(), axis.Z()), bands, tilt)
-    return _Face(index, face, slope, vertical_only=level)
+    return _Face(
+        index, face, slope, vertical_only=level and all(_level(each, bands, tilt) for each in facets)
+    )
 
 
 def _decide(index: int, face: Any, bands: _Bands, bed: float) -> _Face:
-    """Whether ``face`` needs support (see the module)."""
+    """Whether ``face`` needs support (see the module): ``ambiguous`` before any rule when the print files' mesh holds
+    no triangle of it."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
     from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane  # noqa: PLC0415
 
+    if index not in bands.meshes:
+        return _Face(index, face, AMBIGUOUS)
     surface = BRepAdaptor_Surface(face, True)
     kind = surface.GetType()
     if kind == GeomAbs_Plane:
@@ -412,7 +517,9 @@ def _transposed(found: rotation.Matrix) -> rotation.Matrix:
     return ((a, d, g), (b, e, h), (c, f, i))
 
 
-def _turning(shape: Any, turn: rotation.Matrix | None, sine: float) -> tuple[rotation.Matrix, _Bands]:
+def _turning(
+    shape: Any, turn: rotation.Matrix | None, sine: float, meshes: Mapping[int, _Mesh]
+) -> tuple[rotation.Matrix, _Bands]:
     """The matrix the map turns the part by and the bands it reads the turned part with: the print files' own
     six-decimal matrix when it is a rotation, else the exact rotation, read through the linear map from it to the
     print files' placement (see the module). A normal ``n`` of the map is ``back^T n`` there, and their -z is
@@ -420,14 +527,22 @@ def _turning(shape: Any, turn: rotation.Matrix | None, sine: float) -> tuple[rot
     exact = turn or rotation.IDENTITY
     written = rotation.rounded(exact)
     if _orthonormal(written):
-        return written, _Bands(sine)
+        return written, _Bands(sine, meshes=meshes, turn=written)
     back = _product(exact, _inverse(written))
     x, y, z = (-row[2] for row in back)
     length = math.hypot(x, y, z)
     low, high = measure.bounds_of(shape)
     reach = math.fsum(max(abs(lo), abs(hi)) for lo, hi in zip(low, high, strict=True))
     shift = 4 * 0.5 * 10.0**-rotation.DECIMALS * reach + BED_TOLERANCE_MM
-    return exact, _Bands(sine, ROUNDED_NORMAL, shift, _transposed(back), (x / length, y / length, z / length))
+    return exact, _Bands(
+        sine,
+        ROUNDED_NORMAL,
+        shift,
+        _transposed(back),
+        (x / length, y / length, z / length),
+        meshes=meshes,
+        turn=exact,
+    )
 
 
 def _map(shape: Any, turn: rotation.Matrix, bands: _Bands, protected: set[int]) -> Map:
@@ -447,6 +562,9 @@ def _map(shape: Any, turn: rotation.Matrix, bands: _Bands, protected: set[int]) 
             result.overhangs[each.index] = _area(each.face)
         elif each.verdict in (CURVED, AMBIGUOUS):
             result.unclassified[each.index] = each.verdict
+    for omitted in range(measure.count_faces(lying)):
+        if omitted not in faces:
+            result.unclassified[omitted] = AMBIGUOUS
     _land(result, list(faces.values()), _Caster(solids, index, bands.down))
     _protected(result, list(faces.values()), protected, bed, bands.down)
     return result
@@ -530,10 +648,11 @@ def part_map(
     resolved = [_resolve_one(shape, name, features.get(name)) for name in protect]
     protected = {face for each in resolved for face in each.get("faces", ())}
     sine = math.sin(math.radians(overhang_max_deg))
+    meshes = _meshes(shape)
     made: dict[tuple[float, ...], Map] = {}
     maps = []
     for turn in turns:
-        matrix, bands = _turning(shape, turn, sine)
+        matrix, bands = _turning(shape, turn, sine, meshes)
         key = _key(matrix, bands)
         if key not in made:
             made[key] = _map(shape, matrix, bands, protected)

@@ -288,6 +288,23 @@ def face_triangles(
     return points, triangles
 
 
+def face_meshes(
+    shape: Any,
+) -> list[tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]] | None]:
+    """The print files' mesh of ``shape``, one entry per face in B-rep order (``sub_shapes``): ``shape`` meshed in
+    place at the deflection of its GLB, and each face's vertices in mm in the part's frame with its triangles wound
+    outward, or None for a face with no triangle. The export and the support map both read it, so the map measures
+    the triangles the print files hold."""
+    mesh_shape(shape, deflection_mm(shape))
+    found: list[tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]] | None] = []
+    for face in sub_shapes(shape, "Face"):
+        try:
+            found.append(face_triangles(face, in_mm=True))
+        except MeshError:
+            found.append(None)
+    return found
+
+
 def edge_polyline(edge: Any, linear_mm: float) -> list[tuple[float, float, float]]:
     """The points of ``edge``, in glTF space, spaced so the polyline stays within ``linear_mm`` of the curve."""
     from OCP.BRepAdaptor import BRepAdaptor_Curve  # noqa: PLC0415
