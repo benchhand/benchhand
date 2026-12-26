@@ -19,6 +19,7 @@ Relationships in diagram 1:
 | ReportFurnishedPart | association via `ranges` | PartFurnishedRange (project/part) | 0..* |
 | report | composition via `furnished` | ReportFurnishedPart | 0..* |
 | ReportAnalysisCase | association via `solve` | analysis (solver/analysis) | 0..1 |
+| ReportAnalysisCase | composition via `image` | ReportFieldImage | 0..1 |
 | ReportAnalysisCase | association via `strength` | check-result (process/check-result) | 1 |
 | ReportAnalysisCase | association via `stiffness` | check-result (process/check-result) | 1 |
 | report | composition via `analyses` | ReportAnalysisCase | 0..* |
@@ -97,8 +98,19 @@ One load case the build expects of a made part: how its solve went, apart from t
 | `part` | `ProjectPartNumber` | yes |  |
 | `load_case` | `LoadCaseId` | yes |  |
 | `solve` | `analysis` | no | The solver's report of the case, which carries its model's label (C-31); absent when none exists |
+| `image` | `ReportFieldImage` | no | The picture of the case the build drew, which is for a person and is read by no check; absent when the build drew none, such as with no solver |
 | `strength` | `check-result` | yes | The matched result of fea.strength on the case (design-v8.7 §2 Matching) |
 | `stiffness` | `check-result` | yes | The matched result of fea.stiffness on the case |
+
+### `ReportFieldImage`
+
+The von Mises picture of one load case at its finest mesh level (design-v8.8 §M6.8): where it is in the build tree, the sha256 of its bytes, and the lines it says. It is never evidence of a check
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `string` | yes | The picture's role in the build tree, analysis/\<PN>/\<case>.png |
+| `sha256` | `string` | yes | The sha256 of the picture's bytes |
+| `caption` | `ReportImageLine[1..8]` | yes | The lines the picture says, top to bottom: the mesh level, converged or not converged, the displacement scale factor and the model's label |
 
 ### `ReportSweep`
 

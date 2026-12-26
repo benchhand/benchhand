@@ -371,6 +371,8 @@ class Solved:
 
     output: dict[str, Any]
     mismatch: str | None
+    frd: bytes | None = None
+    """ccx's results file, kept for a solve whose loads check when the request asked for it (``results``)."""
 
 
 @dataclass(frozen=True)
@@ -402,17 +404,32 @@ class Ccx:
         return None
 
 
-def solve(problem: Problem, ccx: Ccx, out_dir: Path) -> Solved | Refused:
-    """Solve ``problem`` with ``ccx`` in a scratch folder under ``out_dir`` that is removed after."""
+def solve(problem: Problem, ccx: Ccx, out_dir: Path, *, keep: bool = False) -> Solved | Refused:
+    """Solve ``problem`` with ``ccx`` in a scratch folder under ``out_dir`` that is removed after. With ``keep``, a
+    solve whose loads check also gives ccx's results file, which :func:`_read_back` has found to be this deck's."""
     scratch = Path(tempfile.mkdtemp(prefix=".solver-solve-", dir=out_dir))
     try:
         (scratch / f"{JOB}.inp").write_text(problem.text, encoding="ascii")
         refused = ccx.run(scratch)
         if refused is not None:
             return refused
-        return _read_back(problem, scratch)
+        solved = _read_back(problem, scratch)
+        if keep and isinstance(solved, Solved) and solved.mismatch is None:
+            return _with_results(problem, solved, scratch)
+        return solved
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _with_results(problem: Problem, solved: Solved, scratch: Path) -> Solved:
+    """``solved`` with the bytes of ccx's results file, read within the bound its reading used. The file is kept for
+    a picture only: when it can't be read again, ``solved`` is given as it is, without it, and what the solve judged
+    stands."""
+    try:
+        body = read_regular(str(scratch / f"{JOB}.frd"), problem.expected.cap, "ccx's .frd file")
+    except (InputError, OSError):
+        return solved
+    return Solved(solved.output, None, body)
 
 
 def _read_back(problem: Problem, scratch: Path) -> Solved | Refused:

@@ -247,6 +247,7 @@ from benchhand_core.kernel.document_stage import (
 )
 from benchhand_core.kernel.fea_stage import (
     FEA_OUT,
+    IMAGE_FAILED,
     SOLVER,
     SOLVER_DISTRIBUTION,
     FeaPart,
@@ -257,6 +258,7 @@ from benchhand_core.kernel.fea_stage import (
     solver_key,
     tools_changed_results,
 )
+from benchhand_core.kernel.field_image import FieldImage, caption_of, image_role, is_image_role
 from benchhand_core.kernel.keys import EnvironmentKeys, export_unkeyed, runtime_of
 from benchhand_core.kernel.motion_stage import MotionScene, Requests, low_fraction, motion_results
 from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
@@ -280,6 +282,7 @@ from benchhand_core.kernel.reuse import (
     analysis_unpinned,
     evicted,
     header_refusal,
+    image_roles,
     launch_mismatch,
     part_reuse,
     place,
@@ -452,6 +455,11 @@ class _Rows:
     it: the only bytes there that count."""
     cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
     """The solves of each part reused with load cases, from its entry."""
+    images: bool = False
+    """Whether the build plans a picture of each load case: a solver is present, its probe giving its tools' key."""
+    field_images: dict[str, FieldImage] = field(default_factory=dict)
+    """The picture of each load case the build holds, by its role ``analysis/<PN>/<case>.png``: drawn here, or a
+    reused part's entry's. They are for a person, shown in the report and read by no check."""
     solver_runtime: str | None = None
     """The solver provider's runtime key, which the solver's key of the build is made with."""
     solver_tools: str | None = None
@@ -655,7 +663,9 @@ def build_version(
     built.checks = registry.check_registry(materials)
     _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
     keyed_solver = _keyed_solver(solver, keys, built, record)
+    _plan_images(built, solver)  # a picture of each load case is asked for when a solver is present
     built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
+    _image_keys(built)
     unkeyed.extend(_keyed_plugins(built, registry.served(record.parts), plan, keys))
     built.findings.extend(unkeyed)
     if call.document is not None:
@@ -895,9 +905,18 @@ def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> N
         return None if entry is None else entry.mechanical
 
     files = JobFiles(lambda relative: make_new_job_folder(job, relative), _publisher(job))
-    done = analyse(solver, parts, mechanical, files=files, cancelled=call.cancelled, cached=built.cached)
+    done = analyse(
+        solver,
+        parts,
+        mechanical,
+        files=files,
+        cancelled=call.cancelled,
+        cached=built.cached,
+        images=built.images,
+    )
     built.fea = done.results
     _solver_ran(built, done.reports)
+    _publish_images(built, done)
     live = sorted(pn for pn in done.results if pn not in built.cached)
     if not live:
         return
@@ -986,10 +1005,21 @@ def _store_solved(
         cases = [case.id for case in record.parts[pn].load_case or []]
         found = [reports.get((pn, case)) for case in cases]
         whole = all(each is not None and each.status.value in _STORED_STATUSES for each in found)
-        if not whole or solver_key(built.solver_runtime, again) != document.solver:
+        drawn = {
+            role: _artifact(role, built.field_images[role])
+            for role in image_roles(document)
+            if role in built.field_images
+        }
+        if (
+            not whole
+            or len(drawn) != len(image_roles(document))
+            or solver_key(built.solver_runtime, again) != document.solver
+        ):
             continue
         _bind(built.parts[pn], document)
-        failed = stored(built.reuse.cache, document, files, made_by, [each for each in found if each])
+        failed = stored(
+            built.reuse.cache, document, {**files, **drawn}, made_by, [each for each in found if each]
+        )
         if failed is not None:
             built.findings.append(failed)
 
@@ -1002,6 +1032,57 @@ def _publisher(job: Job) -> Callable[[str, bytes], Path | Finding]:
             return error("build.path_refused", relative, f"{relative} already holds a file", subject=PROJECT)
 
     return publish
+
+
+def _plan_images(built: _Rows, solver: Solver | None) -> None:
+    """Ask for a picture of each load case of each made part when a solver is present, which is when its probe gave
+    the tools' key. Not one is planned here: the solver drawing is not the solver solving, so a picture is a
+    planned output only once it is verified (:func:`_image_outputs`). With no solver, none is asked."""
+    built.images = solver is not None and built.solver_tools is not None
+
+
+def _image_outputs(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The planned output of each picture the build holds, drawn and published here or a reused part's from its
+    entry, ``analysis/<PN>/<case>.png``: it stays in the plan through the measurement and the attach, so losing it
+    is ``output.missing``. A picture the provider couldn't draw, or that failed its checks, is none, with its warning
+    (``fea.image_failed``) in the findings."""
+    return tuple(PlannedOutput(role, role.split("/")[1]) for role in sorted(built.field_images))
+
+
+def _image_keys(built: _Rows) -> None:
+    """Have the keys of parts with load cases hold their pictures' roles when the build plans pictures."""
+    if built.reuse is not None:
+        built.reuse = replace(built.reuse, images=built.images)
+
+
+def _artifact(role: str, image: FieldImage) -> VerifiedArtifact:
+    """A picture as the part cache's entry holds it: its bytes, in a flat file named for its role."""
+    digest = hashlib.sha256(image.data).hexdigest()
+    name = role.replace("/", "__")
+    return VerifiedArtifact(name, "image/png", role, len(image.data), digest, image.data)
+
+
+def _publish_images(built: _Rows, done: Any) -> None:
+    """Publish the picture of each case solved here at its role, create-only, and keep it with its sha256 and size
+    as published bytes there; a case whose picture wasn't drawn, or can't be published, is a warning
+    (``fea.image_failed``) and its role is not planned: a build that solved attaches without it."""
+    for (pn, case), image in sorted(done.images.items()):
+        role = image_role(pn, case)
+        try:
+            written = publish_in_job(built.job, role, image.data)
+        except FileExistsError:
+            written = error("build.path_refused", role, f"{role} already holds a file", subject=pn)
+        if isinstance(written, Finding):
+            built.findings.append(
+                warning(IMAGE_FAILED, role, f"{role} isn't published: {written.message}"[:2000], subject=pn)
+            )
+            continue
+        built.field_images[role] = image
+        built.printed[role] = (hashlib.sha256(image.data).hexdigest(), len(image.data))
+    for (pn, case), why in sorted(done.image_errors.items()):
+        role = image_role(pn, case)
+        message = f"{role} has no picture: {why}"
+        built.findings.append(warning(IMAGE_FAILED, role, message[:2000], subject=pn))
 
 
 def _analysis_inputs(pn: str, files: Mapping[str, VerifiedArtifact], built: _Rows) -> None:
@@ -1213,7 +1294,11 @@ def _record_reused(
         built.reused_keys.setdefault(document.exporter.provider, set()).add(document.exporter.key)
     _analysis_inputs(pn, reused.files, built)
     measured = built.steps[pn][0]
-    printed = set(plugin_roles(document))
+    printed = {*plugin_roles(document), *image_roles(document)}
+    for role in image_roles(document):  # a picture of a reused part's case, which the report shows
+        said = caption_of(reused.files[role].data)
+        if said is not None:
+            built.field_images[role] = FieldImage(reused.files[role].data, said)
     for role, path in reused.paths.items():
         built.producers[path] = producer
         if role in printed:  # a planned output, measured with the plan: it counts as the bytes published here
@@ -1869,6 +1954,7 @@ def _finish(
     order of the parts asked."""
     job = built.job
     expected, plan, swept = checked
+    plan = (*plan, *_image_outputs(built))
     record, order = recorded
     if built.fea is not None:
         expected = expected.built(STRENGTH).built(STIFFNESS)
@@ -2109,7 +2195,9 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
     fea = _made_fea(built)
     checks = match(expected, [*swept, *_credited_process(built), *fea]).results
     source = _report_source(built)
-    inputs = DocumentInputs(built.scene, built.product_glb, checks, source, built.infill, _solves(fea))
+    inputs = DocumentInputs(
+        built.scene, built.product_glb, checks, source, built.infill, _solves(fea), built.field_images
+    )
     built.documents = publish_documents(built.job, inputs)
 
 
@@ -2316,7 +2404,7 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
 
 def _plugin_role(output: PlannedOutput) -> bool:
     """Whether ``output`` is a role the process plugins' run publishes: a plugin's own, or a shared one."""
-    return output.process is not None or output.role in SHARED_ROLES.values()
+    return output.process is not None or output.role in SHARED_ROLES.values() or is_image_role(output.role)
 
 
 def _process_published(built: _Rows) -> dict[str, tuple[str, int]]:

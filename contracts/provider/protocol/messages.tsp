@@ -28,6 +28,7 @@ union Method {
   "cad-app/document-export",
   "solver/solve",
   "solver/mesh",
+  "solver/render",
   "solver/density",
   "dynamics/hold",
   "collision/check",
