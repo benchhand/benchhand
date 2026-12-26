@@ -33,12 +33,13 @@ never on prose:
    other keyed part is reused. A part with a load case has no key on a host without gmsh and ccx, whose probe keys
    its solves, so it is built in every build;
 5. in every build: each built FDM part's `fdm.print_readback` passes, or is `unknown` with `readback.oracle_missing`
-   on a host without lib3mf, and a reused part's `fdm.*` results are `unknown` with `check.not_run` or
-   `not_applicable`, as its plugin isn't run (bhn-lykus); each joint's `joint_sweep` gives one result per side, a
-   fixed one `not_applicable`, and a pass only with its measured travel; each load case's `fea.strength` is never
-   `pass`, and with no gmsh and ccx on the host both `fea.*` results are `unknown` with `fea.solver_missing`, else
-   they are evidence of their outcome (tests/_fea_evidence.py); `cad.document`, whose FreeCAD document is M4's, is
-   never `pass`;
+   on a host without lib3mf, or with `readback.not_compared` for a part the caller names as one whose export mesh
+   can't vouch for its STEP (`check_m3`'s `unvouched`), and a reused part's `fdm.*` results are `unknown` with
+   `check.not_run` or `not_applicable`, as its plugin isn't run (bhn-lykus); each joint's `joint_sweep` gives one
+   result per side, a fixed one `not_applicable`, and a pass only with its measured travel; each load case's
+   `fea.strength` is never `pass`, and with no gmsh and ccx on the host both `fea.*` results are `unknown` with
+   `fea.solver_missing`, else they are evidence of their outcome (tests/_fea_evidence.py); `cad.document`, whose
+   FreeCAD document is M4's, is never `pass`;
 6. `flow.guide` after each build gives the stage it gave before, with a next action; end of input ends each server
    with exit status 0.
 """
@@ -53,6 +54,7 @@ import shutil
 import sys
 import time
 import tomllib
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -339,8 +341,10 @@ def run_m3(candidate: Candidate, root: Path, source: Path, edit: Consumed | None
 # The checks
 
 
-def check_m3(run: M3Run) -> None:
-    """Every check of the module docstring's steps."""
+def check_m3(run: M3Run, unvouched: Mapping[str, Collection[str]] | None = None) -> None:
+    """Every check of the module docstring's steps. `unvouched` names, by build, each built FDM part whose
+    readback must be `unknown` with `readback.not_compared` where lib3mf reads its files: the export's own mesh of
+    its STEP fails the bare reach, so no file of it can be told right or wrong (`print_readback.vouched`)."""
     names = {tool["name"] for tool in run.tools}
     assert M3_TOOLS <= names, sorted(M3_TOOLS - names)
     assert run.payload("project.open")
@@ -350,7 +354,7 @@ def check_m3(run: M3Run) -> None:
     for name in BUILDS:
         build = run.builds[name]
         _check_job(run, build)
-        _check_readback(run, build)
+        _check_readback(run, build, set((unvouched or {}).get(name, ())))
         _check_sweep(run, build)
         _check_analysis(run, build)
         assert build.results("cad.document")["project"]["status"] != "pass"
@@ -441,18 +445,20 @@ def check_reused_artifacts(first: Build, later: Build) -> None:
             assert (given[role]["sha256"], given[role]["size"]) == (each["sha256"], each["size"]), (pn, role)
 
 
-def _check_readback(run: M3Run, build: Build) -> None:
-    """Step 5: each built FDM part's print files read back. A part reused from the part cache isn't run through its
+def _check_readback(run: M3Run, build: Build, unvouched: set[str]) -> None:
+    """Step 5: each built FDM part's print files read back. A part in `unvouched` is `unknown` with
+    `readback.not_compared` where lib3mf is on the host. A part reused from the part cache isn't run through its
     plugin yet (bhn-lykus): each of its `fdm.*` results is `unknown` with `check.not_run`, or `not_applicable`, never a
     pass or a fail."""
     found = build.results("fdm.print_readback")
     fdm = sorted(pn for pn, process in run.facts.made.items() if process == "fdm")
     assert sorted(found) == fdm, found
     reused = {pn for pn, row in build.rows().items() if row["source"] == "reused"}
-    expected = ("unknown", "readback.oracle_missing") if lib3mf_missing() else ("pass", None)
+    assert unvouched <= set(found) - reused, (build.version, sorted(unvouched), sorted(reused))
     for pn, row in found.items():
         if pn in reused:
             continue
+        expected = _readback_outcome(pn in unvouched)
         assert (row["status"], row.get("reason")) == expected, (pn, row)
         assert sorted(row["report"]["files"]) == list(PRINT_FILES), (pn, row["report"])
     for row in build.checks:
@@ -461,6 +467,14 @@ def _check_readback(run: M3Run, build: Build) -> None:
                 "unknown",
                 "check.not_run",
             ), row
+
+
+def _readback_outcome(unvouched: bool) -> tuple[str, str | None]:
+    """The `fdm.print_readback` status and reason of a built part: `readback.oracle_missing` on a host without
+    lib3mf, which compares nothing; else `readback.not_compared` for an unvouched part, and a pass for any other."""
+    if lib3mf_missing():
+        return "unknown", "readback.oracle_missing"
+    return ("unknown", "readback.not_compared") if unvouched else ("pass", None)
 
 
 def _check_sweep(run: M3Run, build: Build) -> None:

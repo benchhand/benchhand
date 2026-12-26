@@ -29,6 +29,13 @@ from _rc_wheels import ROOT, UV
 LAMP_FDM_FEA = ROOT / "tests" / "fixtures" / "lamp-fdm-fea"
 SHADE_WALL = Consumed("LMP-0004", ("parameters",), "shade_wall", 2.5)
 """LMP-0004's shade wall, 2.4 mm in the fixture: a parameter its model reads, so its part key changes."""
+UNVOUCHED = {"C": ["LMP-0004"]}
+"""Build C's LMP-0004, at a 2.5 mm shade wall: OCCT's export mesh of its STEP, at the 0.05 mm deflection, lies
+0.156 mm from the STEP's shell, beyond the 0.155 mm bare reach, so the mesh can't vouch for the shell's reference
+and a correct file can't be told from a wrong one. Its `fdm.print_readback` is `unknown` with
+`readback.not_compared`, never a pass (`print_readback.vouched`, M3.20b). At 2.4 mm, in builds A and B, the mesh
+vouches and the files pass. A Linux arm64 host has no lib3mf, compares nothing, and gives `readback.oracle_missing`
+for every built part instead, so this shows only where lib3mf is (`_rc_m3._readback_outcome`)."""
 LAMP_ALL = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
 TRAVEL = {"quantity": "travel", "unit": "deg", "value": 45}
 """j-003's travel each side of nominal: the lamp head's 45 deg range, which nothing meets (M3.12b)."""
@@ -48,7 +55,7 @@ def test_the_installed_server_builds_a_saved_lamp_reuses_its_parts_and_misses_an
 
     run = run_m3(candidate, tmp_path / "user", LAMP_FDM_FEA, SHADE_WALL)
 
-    check_m3(run)
+    check_m3(run, UNVOUCHED)
     a, b, c = (run.builds[name] for name in ("A", "B", "C"))
     assert (a.version, b.version, c.version) == ("0.1.0", "0.1.1", "0.1.2")
     for build in (a, b, c):
