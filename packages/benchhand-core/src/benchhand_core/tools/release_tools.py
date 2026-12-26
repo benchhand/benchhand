@@ -1,0 +1,131 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``release.prepare`` and ``release.approve`` tool bodies (design-v8.7 §5 Release, steps 1 and 2; bead
+bhn-hdcaj.5, M4.5).
+
+``release.prepare`` returns the gate view and its digest (:func:`~benchhand_core.release.view.prepare`) and writes
+nothing. ``release.approve`` stores the user's approval with the exact ``manifest.json`` bytes
+(:func:`~benchhand_core.release.approve.approve`). Each runs at any flow stage: no release check reads the stage or a
+flow condition (design-v8.7 §5 Flow graph, O3). A refusal of the release, such as ``release.stale``,
+``release.blocked`` or ``waiver.on_fail``, is ``refused`` with the next step; a record that can't be read, a busy
+lock or a failed sync is ``error``."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.release.approve_schema import ReleaseApproveArguments
+from benchhand_contracts.models.release.prepare_schema import ReleasePrepareArguments
+
+from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
+from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.record.finding import error
+from benchhand_core.release.approve import Approval, Approved, approve
+from benchhand_core.release.view import RECORD_UNREADABLE, Prepared, prepare
+from benchhand_core.tools.write_replay import bound_project, stale_binding
+
+__all__ = ["NO_PROJECT", "release_approve_body", "release_prepare_body"]
+
+NO_PROJECT = "release.no_project"
+_NO_PROJECT = "the call names no open project, so there is no version to release"
+_REFUSED = "The release wasn't approved; the finding says why"
+_PREPARE_AGAIN = (
+    "Read the gate view again with release.prepare, show it to the user, and ask for their approval"
+)
+_ERRORS = frozenset(
+    {NO_PROJECT, RECORD_UNREADABLE, "storage.busy", "store.sync_failed", "project.stale_open"}
+)
+
+
+def _opened(call: CallState, session: ProjectSession | None = None) -> Opened | Finding:
+    root = call.context.project_root
+    opened = None if root is None else inspect_project(root)
+    if not isinstance(opened, Opened):
+        return error(NO_PROJECT, ".", _NO_PROJECT)
+    bound = None if session is None or root is None else bound_project(session, root)
+    stale = stale_binding(opened, bound)
+    return stale if stale is not None else opened
+
+
+def _failed(findings: Sequence[Finding], tool: str) -> Envelope:
+    if any(finding.code in _ERRORS for finding in findings):
+        return build(ResultParts(status=EnvelopeStatus.error, findings=list(findings)))
+    action = EnvelopeNextAction(tool="release.prepare", reason=_PREPARE_AGAIN, needs_user=True)
+    reason = _REFUSED if tool == "release.approve" else "The gate view wasn't formed; the finding says why"
+    return build(
+        ResultParts(
+            status=EnvelopeStatus.refused, findings=list(findings), reason=reason, next_actions=[action]
+        )
+    )
+
+
+def _ok(payload: dict[str, Any]) -> Envelope:
+    return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=[]))
+
+
+def _prepared(prepared: Prepared) -> dict[str, Any]:
+    return {
+        "view_sha256": prepared.view_sha256,
+        "view": prepared.view.model_dump(mode="json", by_alias=True, exclude_none=True),
+    }
+
+
+def release_prepare_body() -> ToolBody:
+    """The body of ``release.prepare``."""
+
+    def body(call: CallState) -> Envelope:
+        arguments = call.input
+        if not isinstance(arguments, ReleasePrepareArguments):
+            raise TypeError("release.prepare runs only on its validated arguments")
+        opened = _opened(call)
+        if isinstance(opened, Finding):
+            return _failed([opened], "release.prepare")
+        prepared = prepare(opened, arguments.version)
+        if isinstance(prepared, Finding):
+            return _failed([prepared], "release.prepare")
+        return _ok(_prepared(prepared))
+
+    return body
+
+
+def _approved(approved: Approved) -> dict[str, Any]:
+    return {
+        "version": approved.version,
+        "pending_ref": approved.ref,
+        "pending_commit": str(approved.commit),
+        "manifest_sha256": approved.manifest_sha256,
+        "approval": approved.approval.model_dump(mode="json", by_alias=True, exclude_none=True),
+    }
+
+
+def release_approve_body(session: ProjectSession | None = None) -> ToolBody:
+    """The body of ``release.approve``; a session's folder that holds another project or worktree than ``session``
+    bound is ``project.stale_open``."""
+
+    def body(call: CallState) -> Envelope:
+        arguments = call.input
+        if not isinstance(arguments, ReleaseApproveArguments):
+            raise TypeError("release.approve runs only on its validated arguments")
+        opened = _opened(call, session)
+        if isinstance(opened, Finding):
+            return _failed([opened], "release.approve")
+        approval = Approval(
+            version=arguments.version,
+            view_sha256=arguments.view_sha256,
+            by=arguments.by,
+            channel=arguments.channel.value,
+            quote=arguments.quote,
+            waivers=tuple(arguments.waivers or ()),
+        )
+        approved = approve(opened, approval)
+        if isinstance(approved, Finding):
+            return _failed([approved], "release.approve")
+        return _ok(_approved(approved))
+
+    return body

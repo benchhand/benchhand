@@ -209,6 +209,21 @@ def old_layout_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str |
     )
 
 
+NO_PROJECT = "release.no_project"
+
+
+def no_project_error(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    """``release.approve`` on the stampable seed, which holds design/, the prototype's layout (C-33): it finds no open
+    project, so it ends in ``release.no_project`` before it reads a version or writes anything, whatever the
+    ordering."""
+    got = None if envelope is None else (envelope.get("status"), finding_codes(envelope))
+    return (
+        None
+        if got == ("error", [NO_PROJECT])
+        else f"release.approve gave {got}, not an error with {NO_PROJECT}"
+    )
+
+
 SEEDS = {
     "recheck.stamp": WriteToolSeed(
         tool="recheck.stamp",
@@ -228,6 +243,13 @@ SEEDS = {
         save_path="design/requirements.yaml",
         conflict_codes=frozenset(),
         intended={ordering: old_layout_refusal for ordering in Ordering},
+    ),
+    "release.approve": WriteToolSeed(
+        tool="release.approve",
+        arguments=seed_arguments("release.approve"),
+        save_path="design/requirements.yaml",
+        conflict_codes=frozenset(),
+        intended={ordering: no_project_error for ordering in Ordering},
     ),
     "version.seal": WriteToolSeed(
         tool="version.seal",
@@ -250,8 +272,19 @@ every ordering, before it reads git or writes anything, and the editor's save st
 no call reaches a first init, so the scripted orderings can't observe the design's concurrent-init rule: one id,
 with a winner and a reuser that reads the winner's id. The real-git overlapping-init tests cover it, two threads
 on one folder with and without a ``benchhand.toml`` (``packages/benchhand-core/tests/project/test_open.py``), and
-the two-session cell, which runs the stdio server."""
+the two-session cell, which runs the stdio server.
+
+``release.approve`` finds no open project in the prototype's layout, so it ends in ``release.no_project`` in every
+ordering before it reads a version or writes anything, and the editor's save stays whole. Its approval of a saved
+version, with the manifest bytes, runs on a v8 project in ``packages/benchhand-core/tests/release``."""
 TWO_SESSION_SEEDS = {
+    "release.approve": WriteToolSeed(
+        tool="release.approve",
+        arguments=seed_arguments("release.approve"),
+        save_path="requirements.toml",
+        conflict_codes=frozenset(),
+        intended={},
+    ),
     "project.open": WriteToolSeed(
         tool="project.open",
         arguments={"init": True},
@@ -266,6 +299,7 @@ ordering's result."""
 WRITTEN = {
     "recheck.stamp": [".benchhand/recheck.json"],
     "project.open": [],
+    "release.approve": [],
 }
 """The files each write tool that runs writes through ``write_atomic`` on its seed, which the scripted orderings
 observe. A record transaction creates a new decision file by a link that replaces nothing, so that file is not among
@@ -274,9 +308,9 @@ LANDED = {Ordering.before: "before", Ordering.during: "write", Ordering.after: "
 """Where each scripted save lands for a tool that writes: ``during`` just before the call's write."""
 RUNNING_TOOLS = [tool for tool in WRITE_TOOLS if tool not in SEAL_BLOCKED]
 """The write tools whose scripted orderings run to a result today."""
-STATUS = {"project.open": "error"}
+STATUS = {"project.open": "error", "release.approve": "error"}
 """The envelope status of a scripted ordering's call, where it isn't ``ok``: ``project.open`` refuses the old
-layout."""
+layout, and ``release.approve`` finds no open project."""
 
 
 def landed_at(tool: str, ordering: Ordering) -> str:

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/release/approve.schema.json",
+  "title": "benchhand release.approve arguments, provisional",
+  "description": "Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused. waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "view_sha256",
+    "by",
+    "channel",
+    "quote"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version, by its name or its tag's",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "view_sha256": {
+      "description": "The digest of the gate view the user approved, as release.prepare returned it",
+      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+    },
+    "by": {
+      "description": "Who approved it, at most 200 characters",
+      "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalBy"
+    },
+    "channel": {
+      "description": "Where they approved it: chat or app",
+      "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalChannel"
+    },
+    "quote": {
+      "description": "The user's own words, at most 4000 characters",
+      "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalQuote"
+    },
+    "waivers": {
+      "description": "A waiver for each waivable (check, subject) of the view, with the person's reason",
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "view.schema.json#/$defs/ReleaseWaiver"
+      },
+      "default": []
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0",
+      "view_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "by": "Sjors",
+      "channel": "chat",
+      "quote": "Release 0.1.0 with those waivers",
+      "waivers": [
+        {
+          "check": "drift_accepted",
+          "subject": "project",
+          "reason": "First release of this design; no earlier build to drift from"
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ReleaseApprovePayload": {
+      "description": "What release.approve returns: the pending release it stored, its ref and commit, the sha256 of the manifest.json bytes it holds, and the stored approval",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "pending_ref",
+        "pending_commit",
+        "manifest_sha256",
+        "approval"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "pending_ref": {
+          "description": "<P>/release-pending/<version>",
+          "type": "string",
+          "minLength": 1
+        },
+        "pending_commit": {
+          "description": "The commit that holds approval.json and manifest.json",
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        },
+        "manifest_sha256": {
+          "description": "The sha256 of the stored manifest.json bytes",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "approval": {
+          "$ref": "../store/approval.schema.json"
+        }
+      }
+    }
+  }
+}

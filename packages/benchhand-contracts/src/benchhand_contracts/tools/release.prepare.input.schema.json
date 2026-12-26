@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/release.prepare.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/release/prepare.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand release.prepare arguments, provisional",
+  "description": "Provisional: the arguments of release.prepare (design-v8.7 §5 Release, step 1). version names a saved version of the open project, without its tag prefix or with it. The payload is ReleasePreparePayload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version, by its name or its tag's",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0"
+    }
+  ]
+}
