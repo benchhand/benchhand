@@ -91,6 +91,7 @@ from benchhand_core.kernel.build_stage import provider_of
 from benchhand_core.kernel.keys import (
     REUSE_UNKEYED,
     EnvironmentKeys,
+    InputCheck,
     Runtime,
     eligible,
     reuse_unkeyed,
@@ -125,6 +126,7 @@ from benchhand_core.project.store import Store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.environments.key import LaunchedEnvironment
+from benchhand_core.providers.findings import failure_finding
 from benchhand_core.providers.host import Preflight
 from benchhand_core.record.finding import error, info, warning
 from benchhand_core.storage.lock import StorageBusyError
@@ -207,6 +209,17 @@ class PartReuse:
     exporter_answer: Preflight | None = None
     """The accessor's answer ``exporter`` was computed from, the environment a reused part's print files are bound
     to; None when the build serves no FDM part or the accessor refused."""
+    inputs: InputCheck | None = None
+    """The host's input check, asked before each stage's reuse (:meth:`inputs_changed`); None for an accessor that
+    serves none."""
+
+    def inputs_changed(self, kernel: KernelName) -> Finding | None:
+        """The error of the refusal ``infra.provider.manifest_changed`` when a settings or manifest file the host
+        read changed since the build began, as a sent stage of ``kernel`` gets it from the host, else None. Preflight
+        checks the inputs once, at the build's start, so without this an edit made while an earlier stage ran would
+        let a later one reuse under the key given before it (bead bhn-fy5lh)."""
+        changed = None if self.inputs is None else self.inputs.check_inputs()
+        return None if changed is None else failure_finding(changed, provider_of(kernel), "kernel", "build")
 
     def document(
         self, source: Path, request: KernelPartRequest
@@ -291,7 +304,8 @@ def part_reuse(
         cache = PartCache.of(store, job.project_id)
     except ValueError:  # a project id no store folder can be named by
         return None, findings
-    return PartReuse(cache, runtimes, version, environments, solver), findings
+    inputs = keys if isinstance(keys, InputCheck) else None
+    return PartReuse(cache, runtimes, version, environments, solver, inputs=inputs), findings
 
 
 def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:

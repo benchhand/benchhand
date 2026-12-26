@@ -19,6 +19,7 @@ import json
 import shutil
 import site
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -257,12 +258,17 @@ def _unfilled_warmer(tmp_path: Path, builder: EnvironmentBuilder) -> Environment
     return EnvironmentWarmer(builder, request_of)
 
 
-def _build(
-    project: World, version: str, host: ProviderHost, report: ToolReport, parts: tuple[str, ...] | None
+def _build(  # noqa: PLR0913 - the project, version, host and report, then the parts and stage hook it varies
+    project: World,
+    version: str,
+    host: ProviderHost,
+    report: ToolReport,
+    parts: tuple[str, ...] | None,
+    cancelled: Callable[[], bool] = lambda: False,
 ) -> BuildDone:
     kernel = HostKernel(host, report, lambda: False)
     processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
-    call = BuildCall(version, new_ulid(), parts=parts, processes=processes)
+    call = BuildCall(version, new_ulid(), parts=parts, cancelled=cancelled, processes=processes)
     done = build_version(project.open(), kernel, call, host, HostSolver(kernel))
     assert isinstance(done, BuildDone), done
     return done
@@ -404,3 +410,60 @@ def test_after_the_start_warm_up_a_manifest_edited_in_place_refuses_a_cached_par
     assert not receipt.exists() or all(each["source"] != "reused" for each in _receipt_parts(edited))
     codes = {each.code for each in (*edited.errors, *edited.findings)}
     assert "infra.provider.manifest_changed" in codes, codes
+
+
+@pytest.mark.usefixtures("wheels")
+def test_a_manifest_edited_between_the_stages_of_a_part_only_build_refuses_the_later_stage_s_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds two environments with ``uv`` and runs two builds through two real hosts. PR-justified:
+    bead bhn-fy5lh, spec 010 FR-066. Preflight checks the provider inputs once, at the build's start, so a manifest
+    edited while an earlier stage runs must still refuse a later stage whose part hits the cache: else the part is
+    credited as reused under a key given for inputs the host no longer holds. The lamp builds LMP-0003 on build123d,
+    whose stage goes first, and LMP-0001 on cadquery; the cadquery manifest is edited in place once the first stage
+    ran, when the build asks whether it is cancelled before the second."""
+    uv = shutil.which("uv")
+    assert uv is not None, "the build tests need uv"
+    (tmp_path / "w").mkdir()
+    project: World = world(tmp_path / "w", lamp=True)
+    part = project.folder / "parts/LMP-0003/part.toml"
+    part.write_text(
+        part.read_text().replace('model = "model.py"', 'model = "model.py"\nkernel = "build123d"', 1)
+    )
+    version = saved(project.save("the lamp on two kernels")).version
+    locks = _entry_locks(tmp_path / "wheels")
+    builder = EnvironmentBuilder(uv, tmp_path / "cache")
+    wanted = ("LMP-0001", "LMP-0003")
+    asked: list[str] = []
+
+    def edit_before_the_second_stage() -> bool:
+        asked.append("stage")
+        if len(asked) == 2:
+            manifest = tmp_path / "user" / "kernel-cadquery" / "benchhand-provider.toml"
+            with manifest.open("a", encoding="utf-8") as stream:
+                stream.write("# edited in place\n")
+        return False
+
+    builds: list[BuildDone] = []
+    for hook in (lambda: False, edit_before_the_second_stage):
+        host = _host(tmp_path, project.folder, builder, monkeypatch, None, locks=locks, entry=True)
+        report = _report(tmp_path, project.folder)
+        try:
+            assert warm_runnable(host, report) is not None
+            assert host.wait_warm(120)
+            builds.append(_build(project, version, host, report, wanted, hook))
+        finally:
+            host.close()
+            report.freeze()
+    seeded, edited = builds
+
+    assert not seeded.failed, seeded.errors
+    assert len(asked) >= 2, asked  # the edit landed between the stages
+    states = {row["pn"]: row["state"] for row in edited.rows}
+    assert states == {"LMP-0003": "reused", "LMP-0001": "failed"}, edited.rows
+    receipt = edited.job.folder / "receipt.json"
+    assert not receipt.exists() or all(
+        each["source"] != "reused" for each in _receipt_parts(edited) if each["pn"] == "LMP-0001"
+    )
+    refused = {each.subject for each in edited.errors if each.code == "infra.provider.manifest_changed"}
+    assert refused == {"LMP-0001"}, edited.errors
