@@ -55,6 +55,7 @@ manifest that appears there later is picked up by a restart, as the server keeps
 
 from __future__ import annotations
 
+import importlib
 import sysconfig
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -383,6 +384,9 @@ class _Scan:
                 self.read(Source.SETTINGS, label, real, item.location, holder, lookup=lookup)
 
     def entry_points(self, roots: Sequence[Path]) -> None:
+        # importlib.metadata lists a folder once per modification time, which the file system rounds to a tick of a
+        # few milliseconds: a package installed within the tick of an earlier scan stays unseen without this
+        importlib.invalidate_caches()
         for point in sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=_entry_key):
             dist = point.dist.name if point.dist else "unknown"
             label = f"entry point {point.name} of {dist}"
