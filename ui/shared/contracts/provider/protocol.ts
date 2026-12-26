@@ -24,6 +24,7 @@ export type Method =
   | "cad-app/document-export"
   | "solver/solve"
   | "solver/mesh"
+  | "solver/render"
   | "solver/density"
   | "dynamics/hold"
   | "collision/check"
@@ -5852,6 +5853,10 @@ export interface SolverSolveInput {
    * The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound
    */
   excludeMm: number;
+  /**
+   * Absolute POSIX path.
+   */
+  results?: string;
 }
 /**
  * A total force in N, in the part's frame, spread over one group's faces as a uniform traction
@@ -5931,6 +5936,116 @@ export interface SolverZoneBand {
    * The largest von Mises stress in MPa at those nodes, from ccx's stresses at the nodes. Present only when `nodes` isn't 0
    */
   maxVonMisesMpa?: number;
+}
+/**
+ * What a `solver/render` request carries in `input`: the solve to draw, the core's own copy of ccx's results file of
+ * that solve, and what the picture says besides the field. `solve` is the very `SolverSolveInput` the solve was
+ * sent, less its `results`, so the provider reads the same mesh and group map, makes the same deck and checks the
+ * results file against it, as a solve does: a file of another mesh, material, load or increment, cut short or with a
+ * node twice, is refused with `invalid-params`. The host checks `input` against this definition before it sends the
+ * request, and refuses an `image` that isn't a plain path beneath the request's `outDir`. The provider refuses, with
+ * `invalid-params`, an `image` that names the request's mesh, group map or results file, or one that exists. It
+ * draws the von Mises stress at each node on the mesh moved by its displacement, scaled so that the largest move is a
+ * tenth of the bounding diagonal, and writes the PNG as an artifact of the role `image`. The picture says where the
+ * part bends, never by how much.
+ */
+export interface SolverRenderInput {
+  solve: SolverSolveInput1;
+  /**
+   * Absolute POSIX path.
+   */
+  results: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  resultsSha256: string;
+  /**
+   * Absolute POSIX path.
+   */
+  image: string;
+  /**
+   * The mesh level the picture is of, from 1, which it says
+   */
+  level: number;
+  /**
+   * Whether the study that this level ended converged, which the picture says as `converged` or `not converged`
+   */
+  converged: boolean;
+  /**
+   * The model's label (design-v8.7 §6, C-31), which the picture says in its own line
+   */
+  label: string;
+}
+/**
+ * The solve's request, which the results file answers, with no `results`
+ */
+export interface SolverSolveInput1 {
+  /**
+   * Absolute POSIX path.
+   */
+  mesh: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  meshSha256: string;
+  /**
+   * Absolute POSIX path.
+   */
+  groupMap: string;
+  material: SolverElasticMaterial;
+  /**
+   * The groups whose nodes are fixed in every direction. At least one, or the part is free to move
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  held: [SolverGroupId, ...SolverGroupId[]];
+  /**
+   * The forces of the load case, one per loaded group
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  forces: [SolverSolveForce, ...SolverSolveForce[]];
+  /**
+   * The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound
+   */
+  excludeMm: number;
+  /**
+   * Absolute POSIX path.
+   */
+  results?: string;
+}
+/**
+ * What a `solver/render` result carries in `output`: the figures and the lines the picture says, so that what is
+ * drawn is also data. The PNG itself holds the same lines in its `benchhand-caption` text chunk, a JSON array of
+ * strings. A render that can't draw, such as a host with no offscreen graphics, is `unknown` with a reason that
+ * names `fea.render_failed` and no `output`.
+ */
+export interface SolverRenderOutput {
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  solvedSha256: string;
+  /**
+   * The factor by which the displacement is drawn: the largest move is a tenth of the bounding diagonal, so a picture of a part that didn't move has the factor 1
+   */
+  scaleFactor: number;
+  /**
+   * The lines the picture says, top to bottom: the level, `converged` or `not converged`, the scale factor and the label
+   *
+   * @minItems 4
+   * @maxItems 4
+   */
+  caption: [string, string, string, string];
+  /**
+   * The picture's width in pixels
+   */
+  width: number;
+  /**
+   * The picture's height in pixels
+   */
+  height: number;
 }
 /**
  * What a `dynamics/hold` request carries in `input` (design-v8.8 M6.9a; O29 (c)): one motion case of the record,
@@ -6113,6 +6228,8 @@ export type SolverMeshParams = HookParamsBase;
 export type SolverMeshResult = HookResultBase;
 export type SolverDensityParams = HookParamsBase;
 export type SolverDensityResult = HookResultBase;
+export type SolverRenderParams = HookParamsBase;
+export type SolverRenderResult = HookResultBase;
 export type DynamicsHoldParams = HookParamsBase;
 export type DynamicsHoldResult = HookResultBase;
 export type CollisionCheckParams = HookParamsBase;

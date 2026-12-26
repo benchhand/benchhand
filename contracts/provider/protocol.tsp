@@ -23,6 +23,7 @@ import "./protocol/solver/hooks.tsp";
 import "./protocol/solver/mesh.tsp";
 import "./protocol/solver/density.tsp";
 import "./protocol/solver/solve.tsp";
+import "./protocol/solver/render.tsp";
 import "./protocol/dynamics/hooks.tsp";
 import "./protocol/dynamics/hold.tsp";
 import "./protocol/hooks.tsp";
@@ -47,6 +48,13 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "2.22.0",
+      note: """
+        `provider/protocol.schema.json` 2.22.0 adds the hook method `solver/render`, with `SolverRenderParams`, `SolverRenderResult`, `SolverRenderInput` and `SolverRenderOutput` (design-v8.8 §14 M6.8; bead `bhn-bn3w.9.23`): one PNG of the von Mises stress on the deformed mesh of a solve, with the mesh level, `converged` or `not converged`, the displacement scale factor and the model's label drawn in it, written as an artifact of the role `image`. It gives `SolverSolveInput` the optional `results`, where `solver/solve` writes ccx's results file as an artifact of the role `results`, which the render reads. The picture is for a person: no check reads it and it earns no credit. The schema of the hook bodies of the other hooks is unchanged and the wire protocol version stays 1.
+        Migration note: none: a request or result that 2.21.0 accepted still validates, and a provider that serves no `solver/render` gets no picture from a core that asks.
+        """,
+    },
     #{
       version: "2.21.0",
       note: """
@@ -265,7 +273,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.21.0")
+@extension("x-version", "2.22.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The size gate of a topology handoff's reply (design-v8.7 §6 Topology optimisation; M3.21).
+"""The size gate of a topology handoff's reply (design-v8.7 §6 Topology optimisation; M3.21), and of the results file a
+`solver/solve` keeps and the picture a `solver/render` draws (M6.8b).
 
 The core keeps the bytes of a `solver/mesh` and a `solver/density` reply's artifacts in memory: the mesh and the group
 map it copies for the density run, and the field it reads and publishes. Before the host copies any of them
@@ -30,6 +31,8 @@ SOLVER_REPLY_TOO_LARGE = "solver.reply_too_large"
 ROLE_CAPS: Final[Mapping[tuple[str, str], Mapping[str, int]]] = {
     ("solver", "mesh"): {"mesh": 64 * 1024**2, "group-map": 16 * 1024**2},
     ("solver", "density"): {"density-field": 64 * 1024**2},
+    ("solver", "solve"): {"results": 512 * 1024**2},
+    ("solver", "render"): {"image": 16 * 1024**2},
 }
 """The most bytes of each role a hook's reply may list, one artifact of each, by the hook: `topopt-scikit`'s own caps
 on the mesh (64 MiB) and the group map (16 MiB) it reads, and 64 MiB for the field. A reply's artifacts together,

@@ -19338,6 +19338,180 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverRenderInput",
+      "valid": [
+        {
+          "solve": {
+            "mesh": "/work/beam/out/BEAM-0001.msh",
+            "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "groupMap": "/work/beam/out/BEAM-0001.groups.json",
+            "material": {
+              "eMpa": 2000,
+              "nu": 0.35
+            },
+            "held": [
+              1
+            ],
+            "forces": [
+              {
+                "group": 2,
+                "forceN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ],
+            "excludeMm": 5
+          },
+          "results": "/work/beam/out/results.frd",
+          "resultsSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
+          "image": "/work/beam/out/tip.png",
+          "level": 3,
+          "converged": true,
+          "label": "homogeneous solid model; infill and orientation not modelled"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/solve",
+          "instance": {
+            "results": "/work/beam/out/results.frd",
+            "resultsSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
+            "image": "/work/beam/out/tip.png",
+            "level": 3,
+            "converged": true,
+            "label": "homogeneous solid model; infill and orientation not modelled"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "solve": {
+              "mesh": "/work/beam/out/BEAM-0001.msh",
+              "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+              "groupMap": "/work/beam/out/BEAM-0001.groups.json",
+              "material": {
+                "eMpa": 2000,
+                "nu": 0.35
+              },
+              "held": [
+                1
+              ],
+              "forces": [
+                {
+                  "group": 2,
+                  "forceN": [
+                    0,
+                    0,
+                    -10
+                  ]
+                }
+              ],
+              "excludeMm": 5
+            },
+            "results": "/work/beam/out/results.frd",
+            "resultsSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
+            "image": "/work/beam/out/tip.png",
+            "level": 3,
+            "converged": true,
+            "label": "homogeneous solid model; infill and orientation not modelled",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/solve",
+          "instance": {
+            "solve": [
+              "not-an-object"
+            ],
+            "results": "/work/beam/out/results.frd",
+            "resultsSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
+            "image": "/work/beam/out/tip.png",
+            "level": 3,
+            "converged": true,
+            "label": "homogeneous solid model; infill and orientation not modelled"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverRenderOutput",
+      "valid": [
+        {
+          "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
+          "scaleFactor": 5.04,
+          "caption": [
+            "mesh level 3",
+            "converged",
+            "displacement scale x5.04",
+            "homogeneous solid model; infill and orientation not modelled"
+          ],
+          "width": 800,
+          "height": 600
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/solvedSha256",
+          "instance": {
+            "scaleFactor": 5.04,
+            "caption": [
+              "mesh level 3",
+              "converged",
+              "displacement scale x5.04",
+              "homogeneous solid model; infill and orientation not modelled"
+            ],
+            "width": 800,
+            "height": 600
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "solvedSha256": "6d1f0c8a4e2b9d7f3a5c1e8b0d4f6a2c9e7b5d3f1a8c6e4b2d0f9a7c5e3b1d8f",
+            "scaleFactor": 5.04,
+            "caption": [
+              "mesh level 3",
+              "converged",
+              "displacement scale x5.04",
+              "homogeneous solid model; infill and orientation not modelled"
+            ],
+            "width": 800,
+            "height": 600,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/solvedSha256",
+          "instance": {
+            "solvedSha256": 12345,
+            "scaleFactor": 5.04,
+            "caption": [
+              "mesh level 3",
+              "converged",
+              "displacement scale x5.04",
+              "homogeneous solid model; infill and orientation not modelled"
+            ],
+            "width": 800,
+            "height": 600
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldInput",
       "valid": [
         {

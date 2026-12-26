@@ -7,7 +7,7 @@ SPDX-License-Identifier: MPL-2.0
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Build report</title>
 <style>
@@ -21,9 +21,11 @@ caption { caption-side: bottom; text-align: left; font-style: italic; padding-to
 <body>
 <main id="report"><p>This report needs JavaScript to show its data.</p></main>
 <script id="report-data" type="application/json">@@REPORT@@</script>
+<script id="report-images" type="application/json">@@IMAGES@@</script>
 <script>
 "use strict";
 const report = JSON.parse(document.getElementById("report-data").textContent);
+const images = JSON.parse(document.getElementById("report-images").textContent);
 const main = document.getElementById("report");
 
 function el(tag, text) {
@@ -77,6 +79,20 @@ function solve(s) {
   );
 }
 
+function picture(image) {
+  if (image === undefined) return;
+  const uri = images[image.path];
+  if (uri !== undefined) {
+    const node = el("img");
+    node.src = uri;
+    node.alt = image.caption.join("; ");
+    node.width = 800;
+    node.style.maxWidth = "100%";
+    main.appendChild(node);
+  }
+  add("p", "Picture: " + image.path + " (" + image.caption.join("; ") + "). For a person; no check reads it.");
+}
+
 function check(c) {
   return "Check " + c.check + ": " + c.status + (c.reason === undefined ? "" : " (" + c.reason + ")") + ". " + c.message;
 }
@@ -84,6 +100,7 @@ function check(c) {
 function analysis(a) {
   add("h3", a.part + " " + a.load_case);
   solve(a.solve);
+  picture(a.image);
   add("p", check(a.strength));
   add("p", check(a.stiffness));
 }

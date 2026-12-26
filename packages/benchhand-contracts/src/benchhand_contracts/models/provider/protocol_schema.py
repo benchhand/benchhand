@@ -2715,6 +2715,14 @@ class SolverDensityResult(RootModel[HookResultBase]):
     root: HookResultBase
 
 
+class SolverRenderParams(RootModel[HookParamsBase]):
+    root: HookParamsBase
+
+
+class SolverRenderResult(RootModel[HookResultBase]):
+    root: HookResultBase
+
+
 class SolverGroupId(RootModel[int]):
     root: Annotated[int, Field(ge=1, le=2147483647)]
     """
@@ -2979,6 +2987,40 @@ class SolverZoneBand(ContractModel):
     """
 
 
+class SolverRenderOutput(ContractModel):
+    """
+    What a `solver/render` result carries in `output`: the figures and the lines the picture says, so that what is
+    drawn is also data. The PNG itself holds the same lines in its `benchhand-caption` text chunk, a JSON array of
+    strings. A render that can't draw, such as a host with no offscreen graphics, is `unknown` with a reason that
+    names `fea.render_failed` and no `output`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    solved_sha256: Annotated[str, Field(alias="solvedSha256", pattern="^[0-9a-f]{64}$")]
+    """
+    The identity of the solve the picture is of: the `solvedSha256` of `solve`, worked out as `solver/solve` does
+    """
+    scale_factor: Annotated[float, Field(alias="scaleFactor", gt=0.0)]
+    """
+    The factor by which the displacement is drawn: the largest move is a tenth of the bounding diagonal, so a picture of a part that didn't move has the factor 1
+    """
+    caption: Annotated[list[str], Field(max_length=4, min_length=4)]
+    """
+    The lines the picture says, top to bottom: the level, `converged` or `not converged`, the scale factor and the label
+    """
+    width: Annotated[int, Field(ge=1)]
+    """
+    The picture's width in pixels
+    """
+    height: Annotated[int, Field(ge=1)]
+    """
+    The picture's height in pixels
+    """
+
+
 class DynamicsHoldParams(RootModel[HookParamsBase]):
     root: HookParamsBase
 
@@ -3236,6 +3278,7 @@ class Method(Enum):
     cad_app_document_export = "cad-app/document-export"
     solver_solve = "solver/solve"
     solver_mesh = "solver/mesh"
+    solver_render = "solver/render"
     solver_density = "solver/density"
     dynamics_hold = "dynamics/hold"
     collision_check = "collision/check"
@@ -4211,6 +4254,10 @@ class SolverSolveInput(ContractModel):
     """
     The distance in mm from the faces of the held and loaded groups within which a node's stress isn't read, so the stress singularity at a held face's edge is left out. Design-v8.7's default is 5. A curved second-order face is measured by flat triangles through points of its surface, each with a bound on how far it lies from the surface: a node is in the zone when it lies within `excludeMm` of one of those points, or within `excludeMm` less that bound of a triangle. So a node farther than `excludeMm` from every face is always outside the zone, and the zone falls short of the true one by at most twice the bound
     """
+    results: Annotated[str | None, Field(min_length=2, pattern="^/")] = None
+    """
+    Where the provider writes ccx's results file, the `.frd` of the solve, under `outDir`, as an artifact of the role `results`: one plain name with no folder, which isn't the request's `mesh` or `groupMap` and doesn't exist. Absent when the core wants no picture of the solve (`solver/render`, M6.8b). It is written only for a solve whose loads check, once its results were read and found to be of the deck; a solve that gives a `code` or no result writes none
+    """
 
 
 class SolverSolveOutput(ContractModel):
@@ -4273,6 +4320,54 @@ class SolverSolveOutput(ContractModel):
     bands: Annotated[list[SolverZoneBand] | None, Field(max_length=128, min_length=1)] = None
     """
     The band just outside the zone round each held and loaded group, one per group, the held groups first, each in the request's order. Present only beside `maxVonMisesMpa`, a rule the provider keeps and the core checks. The core reads them to tell whether a stress rises into a zone, where the part may carry a greater stress than any node it reads (design-v8.7 §6, C-06): a core that gets a stress without them gives it no strength credit
+    """
+
+
+class SolverRenderInput(ContractModel):
+    """
+    What a `solver/render` request carries in `input`: the solve to draw, the core's own copy of ccx's results file of
+    that solve, and what the picture says besides the field. `solve` is the very `SolverSolveInput` the solve was
+    sent, less its `results`, so the provider reads the same mesh and group map, makes the same deck and checks the
+    results file against it, as a solve does: a file of another mesh, material, load or increment, cut short or with a
+    node twice, is refused with `invalid-params`. The host checks `input` against this definition before it sends the
+    request, and refuses an `image` that isn't a plain path beneath the request's `outDir`. The provider refuses, with
+    `invalid-params`, an `image` that names the request's mesh, group map or results file, or one that exists. It
+    draws the von Mises stress at each node on the mesh moved by its displacement, scaled so that the largest move is a
+    tenth of the bounding diagonal, and writes the PNG as an artifact of the role `image`. The picture says where the
+    part bends, never by how much.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    solve: SolverSolveInput
+    """
+    The solve's request, which the results file answers, with no `results`
+    """
+    results: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    The core's copy of ccx's results file the solve kept, which the solve wrote at its `results` as an artifact of the role `results`
+    """
+    results_sha256: Annotated[str, Field(alias="resultsSha256", pattern="^[0-9a-f]{64}$")]
+    """
+    The digest of that copy
+    """
+    image: Annotated[str, Field(min_length=2, pattern="^/")]
+    """
+    Where the provider writes the PNG, under `outDir`. Its artifact role is `image`
+    """
+    level: Annotated[int, Field(ge=1, le=64)]
+    """
+    The mesh level the picture is of, from 1, which it says
+    """
+    converged: bool
+    """
+    Whether the study that this level ended converged, which the picture says as `converged` or `not converged`
+    """
+    label: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    The model's label (design-v8.7 §6, C-31), which the picture says in its own line
     """
 
 

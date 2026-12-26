@@ -88,6 +88,7 @@ from pydantic import BaseModel
 from benchhand_core.checks.outputs import PlannedOutput
 from benchhand_core.kernel import header
 from benchhand_core.kernel.build_stage import provider_of
+from benchhand_core.kernel.field_image import is_image_role
 from benchhand_core.kernel.keys import (
     REUSE_UNKEYED,
     EnvironmentKeys,
@@ -143,6 +144,7 @@ __all__ = [
     "bound_key",
     "evicted",
     "header_refusal",
+    "image_roles",
     "launch_mismatch",
     "model_unselected",
     "part_reuse",
@@ -197,6 +199,9 @@ class PartReuse:
     environments: Mapping[KernelName, Preflight] = field(default_factory=dict)
     solver: str | None = None
     """The environment key of the solver provider and its tools, for a part with load cases, or None."""
+    images: bool = False
+    """Whether the build draws a picture of each load case (M6.8b), so the key of a part with load cases holds their
+    roles and its entry holds the pictures."""
     plugins: Mapping[str, ProcessPlugin] = field(default_factory=dict)
     """The process plugin the build runs for each made part it serves, by part number, from the record it pinned."""
     planned: Sequence[PlannedOutput] = ()
@@ -224,6 +229,7 @@ class PartReuse:
             self.benchhand_version,
             (self.solver, self.exporter),
             (self.plugins.get(request.pn), self.planned),
+            self.images,
         )
         try:
             keyed = selected_key_document(source, request, given)
@@ -247,6 +253,7 @@ def _inputs(
     benchhand_version: str,
     providers: tuple[str | None, Runtime | None],
     process: tuple[ProcessPlugin | None, Sequence[PlannedOutput]] = (None, ()),
+    images: bool = False,
 ) -> KeyInputs:
     solver, exporter = providers
     plugin, planned = process
@@ -258,6 +265,7 @@ def _inputs(
         solver=solver,
         sheet=None,
         exporter=exporter,
+        images=images,
     )
 
 
@@ -454,7 +462,13 @@ def _model_bytes(path: Path) -> bytes:
 def plugin_roles(document: PartKeyDocument) -> tuple[str, ...]:
     """The roles of ``document``'s outputs the build's plan gives the part's process plugin, such as
     ``print/<PN>.3mf``: each a path in the build tree, where a reused part's file of it is published."""
-    return tuple(role for role in document.outputs if role not in _DESTINATIONS)
+    return tuple(role for role in document.outputs if role not in _DESTINATIONS and not is_image_role(role))
+
+
+def image_roles(document: PartKeyDocument) -> tuple[str, ...]:
+    """The roles of ``document``'s outputs that are pictures of the part's load cases, ``analysis/<PN>/<case>.png``:
+    paths in the build tree too, where a reused part's pictures are published."""
+    return tuple(role for role in document.outputs if is_image_role(role))
 
 
 def reused_paths(document: PartKeyDocument) -> dict[str, str] | None:
@@ -466,7 +480,7 @@ def reused_paths(document: PartKeyDocument) -> dict[str, str] | None:
     kernel = document.request.get("kernel")
     if not isinstance(outputs, Mapping) or not isinstance(kernel, str):
         return None
-    found: dict[str, str] = {role: role for role in plugin_roles(document)}
+    found: dict[str, str] = {role: role for role in (*plugin_roles(document), *image_roles(document))}
     for role in (*document.outputs, RECORD_ROLE):
         if role in found:
             continue
@@ -710,6 +724,7 @@ def bound_key(
         solver=recorded.solver,
         sheet=recorded.sheet,
         exporter=exporter,
+        images=bool(image_roles(recorded)),
     )
     try:
         document = key_document(source, request, given, digests=digests)

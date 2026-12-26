@@ -109,6 +109,10 @@ export type StrengthEligibility = {
   bands?: [AnalysisZoneBand, ...AnalysisZoneBand[]];
 };
 /**
+ * One line a picture says
+ */
+export type ReportImageLine = string;
+/**
  * made: the build makes it. orderable: a bought part with an order identity. to drawing: a bought part ordered against its own drawing. not orderable: a bought part that states unresolved sourcing, or has no order identity (design-v8.7 §2, C-10)
  */
 export type ReportSourcing = "made" | "orderable" | "to drawing" | "not orderable";
@@ -292,6 +296,7 @@ export interface ReportAnalysisCase {
    */
   load_case: string;
   solve?: AnalysisReport;
+  image?: ReportFieldImage;
   strength: CheckResult;
   stiffness: CheckResult1;
 }
@@ -379,6 +384,51 @@ export interface AnalysisZoneBand {
    * The largest von Mises stress in MPa at those nodes. Absent when the band holds no node
    */
   max_von_mises_mpa?: number;
+}
+/**
+ * The picture of the case the build drew, which is for a person and is read by no check; absent when the build drew none, such as with no solver
+ */
+export interface ReportFieldImage {
+  /**
+   * The picture's role in the build tree, analysis/<PN>/<case>.png
+   */
+  path: string;
+  /**
+   * The sha256 of the picture's bytes
+   */
+  sha256: string;
+  /**
+   * The lines the picture says, top to bottom: the mesh level, converged or not converged, the displacement scale factor and the model's label
+   *
+   * @minItems 1
+   * @maxItems 8
+   */
+  caption:
+    | [ReportImageLine]
+    | [ReportImageLine, ReportImageLine]
+    | [ReportImageLine, ReportImageLine, ReportImageLine]
+    | [ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine]
+    | [ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine]
+    | [ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine]
+    | [
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine
+      ]
+    | [
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine
+      ];
 }
 /**
  * The matched result of fea.strength on the case (design-v8.7 §2 Matching)
@@ -729,4 +779,49 @@ export interface FdmInfillCase {
    * The lowest infill whose scaled safety factor meets limit_min; absent when none does
    */
   infill_pct?: 15 | 25 | 40 | 60 | 100;
+}
+/**
+ * The von Mises picture of one load case at its finest mesh level (design-v8.8 §M6.8): where it is in the build tree, the sha256 of its bytes, and the lines it says. It is never evidence of a check
+ */
+export interface ReportFieldImage1 {
+  /**
+   * The picture's role in the build tree, analysis/<PN>/<case>.png
+   */
+  path: string;
+  /**
+   * The sha256 of the picture's bytes
+   */
+  sha256: string;
+  /**
+   * The lines the picture says, top to bottom: the mesh level, converged or not converged, the displacement scale factor and the model's label
+   *
+   * @minItems 1
+   * @maxItems 8
+   */
+  caption:
+    | [ReportImageLine]
+    | [ReportImageLine, ReportImageLine]
+    | [ReportImageLine, ReportImageLine, ReportImageLine]
+    | [ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine]
+    | [ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine]
+    | [ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine, ReportImageLine]
+    | [
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine
+      ]
+    | [
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine,
+        ReportImageLine
+      ];
 }

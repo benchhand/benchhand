@@ -79,6 +79,7 @@ from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
 from benchhand_core.checks.outputs import PlannedOutput
+from benchhand_core.kernel.field_image import image_role
 from benchhand_core.kernel.keys import Runtime, eligible
 from benchhand_core.machines.snapshot import read_snapshot
 from benchhand_core.middleware.digest import canonical_sha256, file_sha256
@@ -164,6 +165,9 @@ class KeyInputs:
     solver: str | None
     sheet: str | None
     exporter: Runtime | None
+    images: bool = False
+    """Whether the build draws a picture of each load case of a part the solver serves (M6.8b): the part's entry then
+    holds each one, at its role ``analysis/<PN>/<case>.png``."""
 
 
 @dataclass(frozen=True)
@@ -228,7 +232,7 @@ def selected_key_document(
             "files": staged_files(source, request.pn, digests),
             "part": consumed_part(part),
             "inputs": _bound_inputs(source, request),
-            "outputs": _roles(request, planned),
+            "outputs": _roles(request, (*planned, *_image_roles(request.pn, part, given))),
             "runtime_key": UNKEYED_RUNTIME if runtime_key is None else runtime_key,
             "processes": {} if plugin is None else {plugin.id: plugin.version},
             "benchhand_version": given.benchhand_version,
@@ -354,6 +358,13 @@ def _bound_inputs(source: Path, request: KernelPartRequest) -> dict[str, dict[st
             raise _NoKey(name)
         found[name] = {"name": path.name, "sha256": digest}
     return found
+
+
+def _image_roles(pn: str, part: PartFile, given: KeyInputs) -> tuple[str, ...]:
+    """The role of the picture of each load case of ``part``, when the build draws them and a solver serves it."""
+    if not given.images or given.solver is None:
+        return ()
+    return tuple(image_role(pn, case.id) for case in part.load_case or [])
 
 
 def _roles(request: KernelPartRequest, planned: tuple[str, ...]) -> list[str]:

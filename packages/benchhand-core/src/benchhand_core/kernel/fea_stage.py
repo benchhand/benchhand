@@ -58,6 +58,7 @@ from benchhand_provider import contract
 
 from benchhand_core.checks.fea import (
     DEFAULT_EXCLUDE_MM,
+    LABEL,
     MATERIAL_MISSING,
     Band,
     Level,
@@ -65,6 +66,12 @@ from benchhand_core.checks.fea import (
     level_sizes,
     results,
     unknown_results,
+)
+from benchhand_core.kernel.field_image import (
+    MAX_IMAGE_BYTES,
+    FieldImage,
+    caption_of,
+    says_what_was_asked,
 )
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.providers.calls import HookOutcome
@@ -84,6 +91,7 @@ __all__ = [
     "Analysed",
     "FeaPart",
     "HostSolver",
+    "IMAGE_FAILED",
     "JobFiles",
     "Solver",
     "analyse",
@@ -102,6 +110,10 @@ PROBE: Final = "probe"
 FEA_OUT: Final = "fea"
 MESH: Final = "solver/mesh"
 SOLVE: Final = "solver/solve"
+RENDER: Final = "solver/render"
+RESULTS_ROLE: Final = "results"
+IMAGE_ROLE: Final = "image"
+IMAGE_FAILED: Final = "fea.image_failed"
 ORDER: Final = 2
 SOLVER_MISSING: Final = "fea.solver_missing"
 SOLVER_FAILED: Final = "fea.solver_failed"
@@ -172,11 +184,15 @@ class FeaPart:
 @dataclass
 class Analysed:
     """What the stage gave: each case's check results, by part number, each report, by (part number, case id),
-    and whether a cancel stopped it."""
+    whether a cancel stopped it, and the pictures asked for, which no check reads."""
 
     results: dict[str, list[CheckResult]] = field(default_factory=dict)
     reports: dict[tuple[str, str], AnalysisReport] = field(default_factory=dict)
     cancelled: bool = False
+    images: dict[tuple[str, str], FieldImage] = field(default_factory=dict)
+    """The picture of each case solved here whose provider drew one (:func:`_draw`), by part number and case id."""
+    image_errors: dict[tuple[str, str], str] = field(default_factory=dict)
+    """Why a case solved here that was asked for a picture has none, by part number and case id."""
 
     def add(self, pn: str, found: Sequence[CheckResult]) -> None:
         self.results.setdefault(pn, []).extend(found)
@@ -266,9 +282,11 @@ def analyse(  # noqa: PLR0913 - the stage's own inputs, each keyword-only
     files: JobFiles,
     cancelled: Callable[[], bool],
     cached: Mapping[str, Sequence[AnalysisReport]] | None = None,
+    images: bool = False,
 ) -> Analysed:
     """Solve and judge every load case of ``parts``. ``mechanical`` gives a part's material data; ``cached`` the
-    reports a reused part's cache entry holds, by part number, which are judged with no solve."""
+    reports a reused part's cache entry holds, by part number, which are judged with no solve. With ``images``, each
+    case solved here that reached a report is also drawn at its finest level (:func:`_draw`)."""
     done = Analysed()
     for each in parts:
         material = mechanical(each.part)
@@ -278,15 +296,30 @@ def analyse(  # noqa: PLR0913 - the stage's own inputs, each keyword-only
                 _judge(done, _cached(reused, case), material)
                 continue
             try:
-                report = _case(solver, each, case, material, files, cancelled)
+                report, drawn = _case(solver, each, case, material, (files, cancelled), images)
             except _Cancelled:
                 done.cancelled = True
                 return done
-            if isinstance(report, AnalysisReport):
-                _judge(done, report, material)
-            else:
-                done.add(each.pn, report)
+            _record(done, (each.pn, case.id), (report, drawn), material)
     return done
+
+
+def _record(
+    done: Analysed,
+    key: tuple[str, str],
+    found: tuple[AnalysisReport | list[CheckResult], FieldImage | str | None],
+    material: MaterialMechanical | None,
+) -> None:
+    """Keep what one case solved here gave: its report judged, or its results, and its picture or why it has none."""
+    report, drawn = found
+    if isinstance(report, AnalysisReport):
+        _judge(done, report, material)
+    else:
+        done.add(key[0], report)
+    if isinstance(drawn, FieldImage):
+        done.images[key] = drawn
+    elif drawn is not None:
+        done.image_errors[key] = drawn
 
 
 def _cached(reports: Sequence[AnalysisReport], case: LoadCase) -> AnalysisReport:
@@ -309,27 +342,32 @@ def _case(  # noqa: PLR0913 - one case of one part, with the stage's ports
     part: FeaPart,
     case: LoadCase,
     material: MaterialMechanical | None,
-    files: JobFiles,
-    cancelled: Callable[[], bool],
-) -> AnalysisReport | list[CheckResult]:
-    """The report of one case, or both checks' results when it can't reach a solve."""
+    ports: tuple[JobFiles, Callable[[], bool]],
+    images: bool,
+) -> tuple[AnalysisReport | list[CheckResult], FieldImage | str | None]:
+    """The report of one case, or both checks' results when it can't reach a solve, and, when ``images`` asks for
+    one and the case reached a report, its picture or why it has none."""
+    files, cancelled = ports
     pn = part.pn
     if material is None or material.e_mpa is None or material.nu is None:
         why = "its material states no e_mpa and nu under [<id>.mechanical], which a solve needs"
-        return unknown_results(pn, case.id, MATERIAL_MISSING, why)
+        return unknown_results(pn, case.id, MATERIAL_MISSING, why), None
     if part.step is None or part.features is None or part.diagonal_mm is None:
         why = "its build gave no verified STEP, no features.json or no bounds, so its features resolve to no face"
-        return unknown_results(pn, case.id, FEATURE_UNKNOWN, why)
+        return unknown_results(pn, case.id, FEATURE_UNKNOWN, why), None
     exclude = case.exclude_mm if case.exclude_mm is not None else DEFAULT_EXCLUDE_MM
     study = Study(pn, case.id, exclude, _features(case), material.strength_mpa, [])
     try:
-        inputs = _inputs(part, f"{FEA_OUT}/{pn}/{case.id}/input", files)
-        solved = _levels(solver, study, (inputs, case, material, part.diagonal_mm), files, cancelled)
+        inputs = _inputs(part, f"{FEA_OUT}/{pn}/{case.id}/input", files, images)
+        solved, kept = _levels(solver, study, (inputs, case, material, part.diagonal_mm), files, cancelled)
     except _Stop as stop:
         if stop.code == SOLVER_MISSING:  # no solve ran, so there is no report (``solver/analysis``)
-            return unknown_results(pn, case.id, SOLVER_MISSING, str(stop))
-        return study.failed(stop.code)
-    return study.report(_loads(case, solved), solved["reactionN"])
+            return unknown_results(pn, case.id, SOLVER_MISSING, str(stop)), None
+        return study.failed(stop.code), None
+    report = study.report(_loads(case, solved), solved["reactionN"])
+    if not images:
+        return report, None
+    return report, _draw(solver, kept, (len(study.levels), report.status.value == "converged"), files)
 
 
 def _levels(
@@ -338,16 +376,17 @@ def _levels(
     of: tuple[_Inputs, LoadCase, MaterialMechanical, float],
     files: JobFiles,
     cancelled: Callable[[], bool],
-) -> Mapping[str, Any]:
-    """Solve ``study``'s levels, each appended, until it is done: the last solve's output, or ``_Stop``, also when
-    a level's gmsh or ccx isn't the first level's."""
+) -> tuple[Mapping[str, Any], _Kept | None]:
+    """Solve ``study``'s levels, each appended, until it is done: the last solve's output and what its picture is
+    drawn from, or ``_Stop``, also when a level's gmsh or ccx isn't the first level's."""
     inputs, case, material, diagonal = of
     solved: Mapping[str, Any] = {}
+    kept: _Kept | None = None
     tools: tuple[str, str] | None = None
     for number, size in enumerate(level_sizes(diagonal), 1):
         if cancelled():
             raise _Cancelled
-        level, solved, used = _level(
+        level, solved, used, kept = _level(
             solver, (inputs, case, material), (number, size, study.exclude_mm), files
         )
         if tools is not None and used != tools:
@@ -357,7 +396,20 @@ def _levels(
         study.levels.append(level)
         if study.done():
             break
-    return solved
+    return solved, kept
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """What a level's picture is drawn from: the solve's request as it was sent, less its ``results``, the core's
+    copy of ccx's results file it kept, with that copy's sha256, and the sha256 of the group map the solve read."""
+
+    request: Mapping[str, Any]
+    results: Path
+    results_sha256: str
+    group_map_sha256: str
+    folder: str
+    """The new folder below the job directory the level's picture is drawn in, ``fea/<PN>/<case>/<n>/image``."""
 
 
 def _groups(case: LoadCase) -> tuple[list[dict[str, Any]], list[int], list[dict[str, Any]]]:
@@ -382,9 +434,11 @@ class _Inputs:
     pn: str
     step: Path
     features: Path
+    images: bool = False
+    """Whether each level asks the solver to keep ccx's results file, which a picture is drawn from."""
 
 
-def _inputs(part: FeaPart, base: str, files: JobFiles) -> _Inputs:
+def _inputs(part: FeaPart, base: str, files: JobFiles, images: bool = False) -> _Inputs:
     """The case's own copies of the part's STEP and ``features.json``, published below ``base`` from the bytes the
     build verified, so no level meshes a file another writer replaced since."""
     assert part.step is not None and part.features is not None  # the caller refuses a part without them
@@ -395,7 +449,7 @@ def _inputs(part: FeaPart, base: str, files: JobFiles) -> _Inputs:
         if isinstance(published, Finding):
             raise _Stop(SOLVER_FAILED, published.message)
         paths.append(published)
-    return _Inputs(part.pn, paths[0], paths[1])
+    return _Inputs(part.pn, paths[0], paths[1], images)
 
 
 def _level(
@@ -403,9 +457,9 @@ def _level(
     of: tuple[_Inputs, LoadCase, MaterialMechanical],
     at: tuple[int, float, float],
     folders: JobFiles,
-) -> tuple[Level, Mapping[str, Any], tuple[str, str]]:
-    """Mesh and solve one level; the level's values, the solve's output and the gmsh and ccx versions that gave
-    them, or ``_Stop``."""
+) -> tuple[Level, Mapping[str, Any], tuple[str, str], _Kept | None]:
+    """Mesh and solve one level; the level's values, the solve's output, the gmsh and ccx versions that gave them
+    and, when the case is drawn, what its picture is drawn from, or ``_Stop``."""
     part, case, material = of
     number, size, exclude = at
     base = f"{FEA_OUT}/{part.pn}/{case.id}/{number}"
@@ -436,7 +490,8 @@ def _level(
         "forces": forces,
         "excludeMm": exclude,
     }
-    output, _ = _output(solver.call(SOLVE, solve_dir, solve_input), SOLVE, "SolverSolveOutput")
+    asked = {**solve_input, "results": str(solve_dir / "results.frd")} if part.images else solve_input
+    output, artifacts = _output(solver.call(SOLVE, solve_dir, asked), SOLVE, "SolverSolveOutput")
     if output.get("solvedSha256") != solved_sha256(solve_input, group_map[1]):
         why = (
             "its solvedSha256 isn't the identity of the mesh, group map, material, loads and zone it was sent"
@@ -460,7 +515,56 @@ def _level(
         mesh[1],
         _bands(output.get("bands"), groups),
     )
-    return level, output, (str(meshed[0]["gmshVersion"]), str(output["ccxVersion"]))
+    kept = _kept_results(artifacts, solve_input, group_map[1], (folders, base)) if part.images else None
+    return level, output, (str(meshed[0]["gmshVersion"]), str(output["ccxVersion"])), kept
+
+
+def _kept_results(
+    artifacts: Sequence[Any], request: Mapping[str, Any], group_map_sha256: str, into: tuple[JobFiles, str]
+) -> _Kept | None:
+    """The core's own copy of ccx's results file the solve listed, once, or None when it listed none or the copy
+    can't be published: a level with no results file has no picture, which is no stop of the study."""
+    found = [each for each in artifacts if each.role == RESULTS_ROLE]
+    if len(found) != 1:
+        return None
+    folders, base = into
+    published = folders.publish(f"{base}/copy/results.frd", found[0].data)
+    if isinstance(published, Finding):
+        return None
+    digest = hashlib.sha256(found[0].data).hexdigest()
+    return _Kept(request, published, digest, group_map_sha256, f"{base}/image")
+
+
+def _draw(solver: Solver, kept: _Kept | None, of: tuple[int, bool], folders: JobFiles) -> FieldImage | str:
+    """The picture of the finest level ``of[0]`` of a study that did or didn't converge, ``of[1]``, drawn from the
+    results file ``kept`` by ``solver/render``, or why there is none. It is a picture for a person: nothing it says
+    is read by a check. A reply that isn't a PNG that says what was asked, of the solve it was asked of, is none."""
+    if kept is None:
+        return "the solve kept no results file to draw"
+    level, converged = of
+    try:
+        out_dir = _folder(folders, kept.folder)
+        asked = {
+            "solve": dict(kept.request),
+            "results": str(kept.results),
+            "resultsSha256": kept.results_sha256,
+            "image": str(out_dir / "image.png"),
+            "level": level,
+            "converged": converged,
+            "label": LABEL,
+        }
+        raw, artifacts = _output(solver.call(RENDER, out_dir, asked), RENDER, "SolverRenderOutput")
+    except _Stop as stop:
+        return f"{IMAGE_FAILED}: {stop}"
+    found = [each for each in artifacts if each.role == IMAGE_ROLE]
+    if raw["solvedSha256"] != solved_sha256(kept.request, kept.group_map_sha256):
+        return f"{IMAGE_FAILED}: the picture is of another solve than the one it was asked of"
+    if len(found) != 1 or not 0 < len(found[0].data) <= MAX_IMAGE_BYTES:
+        return f"{IMAGE_FAILED}: the reply lists no one picture within its bound"
+    said = caption_of(found[0].data)
+    if said is None or said != tuple(raw["caption"]) or not says_what_was_asked(said, level, converged):
+        return f"{IMAGE_FAILED}: the picture doesn't say the level, the convergence and the label it was asked to"
+    return FieldImage(found[0].data, said)
 
 
 def _bands(
