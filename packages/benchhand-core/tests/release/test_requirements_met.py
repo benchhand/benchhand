@@ -169,3 +169,28 @@ verified_by = [{ check = "fea.strength", subject = "LMP-0001/pivot" }]
     assert again.checks[0].limit is not None
     assert again.checks[0].limit.unit.value == "dimensionless"
     assert again.checks[0].limit.min == 2
+
+
+def test_a_positive_minimum_in_um_no_float_factor_rounds_to_zero_fails_a_0_mm_displacement() -> None:
+    # 5e-324 um times 0.001 rounds to 0.0 as a float, so a float comparison passes 0 mm against it; the exact one
+    # of checks/motion doesn't (PR #1405 r1, P0).
+    text = """
+[REQ-005]
+text = "The arm deflects at its tip"
+priority = "must"
+quantity = "displacement"
+limit = { min = 5e-324, unit = "um" }
+verified_by = [{ check = "fea.stiffness", subject = "LMP-0001" }]
+"""
+    result = CheckResult(
+        milestone=CheckResultMilestone.build,
+        check="fea.stiffness",
+        subject="LMP-0001",
+        status=CheckResultStatus.pass_,
+        measured=CheckResultMeasured(quantity="displacement", value=0, unit=Units("mm")),
+        message="the tip moves 0 mm",
+    )
+    found = _judged(text, result)
+
+    assert (found.status, found.reason) == (CheckResultStatus.fail, "requirement.not_met")
+    assert found.measured is not None and found.measured.value == 0

@@ -33,7 +33,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.part_schema import PartFile
-from benchhand_contracts.models.release.view_schema import ReleaseView
+from benchhand_contracts.models.release.view_schema import ReleaseResult, ReleaseView
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from pydantic import ValidationError
@@ -61,7 +61,7 @@ from benchhand_core.project.store import Store
 from benchhand_core.project.tombstones import deleted_versions
 from benchhand_core.project.versions import VersionTag, read_manifest, saved_versions, tree_prefix
 from benchhand_core.record.finding import error
-from benchhand_core.release.checks import ReleaseFacts, release_checks, sort_pairs
+from benchhand_core.release.checks import ReleaseFacts, Sorted, release_checks, sort_pairs
 from benchhand_core.release.payload import (
     UNPLANNED_ENTRY,
     SourceUnreadable,
@@ -248,6 +248,26 @@ def _facts(store: Store, opened: Opened, pinned: Pinned, parts: Mapping[str, Par
     )
 
 
+def _judged(
+    store: Store, opened: Opened, pinned: Pinned, parts: Mapping[str, PartFile]
+) -> tuple[list[ReleaseResult], Sorted]:
+    """The release checks' results and the pairs they sort into. A record or check result that holds a value past
+    the gate view's bounds, such as a ``verified_by`` subject over 400 characters, is ``release.record_unreadable``
+    naming the field, never an internal error."""
+    version = pinned.tag.version
+    try:
+        results = release_checks(_facts(store, opened, pinned, parts))
+        return results, sort_pairs(results)
+    except ValidationError as invalid:
+        first = invalid.errors()[0]
+        where = ".".join(str(each) for each in first["loc"])
+        message = (
+            f"{version}: its record or check results hold a value the gate view can't carry, at "
+            f"{invalid.title} {where}: {first['msg']}"
+        )
+        raise _stop(RECORD_UNREADABLE, message[:4000], version) from None
+
+
 def _view(store: Store, opened: Opened, pinned: Pinned) -> ReleaseView:
     parts = _parts(pinned)
     assembly = committed_assembly(pinned.tree).model
@@ -263,8 +283,10 @@ def _view(store: Store, opened: Opened, pinned: Pinned) -> ReleaseView:
         raise _Stop(error(UNPLANNED_ENTRY, unplanned.role, message, subject=unplanned.entry)) from None
     except SourceUnreadable as unreadable:
         raise _stop(RECORD_UNREADABLE, f"{version}: {unreadable}", version) from None
-    results = release_checks(_facts(store, opened, pinned, parts))
-    pairs = sort_pairs(results)
+    except ValueError as unplannable:
+        message = f"{version}: its process outputs can't be planned ({unplannable})"
+        raise _stop(RECORD_UNREADABLE, message, version) from None
+    results, pairs = _judged(store, opened, pinned, parts)
     interfaces = load_committed(pinned.tree, INTERFACES_FILE, INTERFACES).model
     return ReleaseView(
         version=version,

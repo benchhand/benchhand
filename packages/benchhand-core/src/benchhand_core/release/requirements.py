@@ -9,8 +9,11 @@ A requirement is credited only by measurement: ``status = "met"`` is its author'
 ``must`` requirement gets one result, on its id:
 
 - *measured, not met* (``fail``, ``requirement.not_met``): a ``verified_by`` pair whose result is ``fail``, or a
-  pair whose measured value, converted to the limit's unit, lies outside the limit, whatever the other pairs hold
-  [C-09]. A 60 g part that passes its own ``mass_target_g = 60`` still fails a requirement of at most 50 g;
+  pair with a result whose measured value lies outside the limit, whatever that result's status and whatever the
+  other pairs hold [C-09]. A 60 g part that passes its own ``mass_target_g = 60`` still fails a requirement of at
+  most 50 g, and so does one whose ``mass_target`` is ``unknown`` for want of a tolerance. The value and the limit
+  are compared exactly, as fractions in the dimension's canonical unit, so no unit factor rounds a bound across
+  the value;
 - *measured, met* (``pass``): ``verified_by`` isn't empty, every pair is ``pass``, each establishes the
   requirement's ``quantity``, and for a scalar quantity every pair's value lies within the limit;
 - *unknown*, never a pass: no ``quantity``, or one no check establishes (``requirement.not_measured``, "asserted, not
@@ -21,14 +24,20 @@ A requirement is credited only by measurement: ``status = "met"`` is its author'
   bound (``requirement.bound_one_sided``) [C-16]; and a pair that is ``unknown``, ``warn`` or has no result, or
   passed without measuring the quantity (``requirement.pair_unknown``).
 
+Only build-milestone results count (:mod:`~benchhand_core.release.checks` passes no other). A pair with more than
+one result is judged by its worst: ``fail``, then ``unknown``, ``warn``, then ``pass``, so a ``pass`` followed by an
+``unknown`` earns no measured credit; every result's measured value is judged against the limit.
+
 A release waiver turns an unknown into *waived*, never *measured* (:mod:`benchhand_core.release.view`). A project with
 no ``must`` requirement gets one ``not_applicable`` result on ``project`` with ``requirement.no_must``, which the
 release registry declares, so the check is never an empty pass."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Literal
 
 from benchhand_contracts.models.process.check_result_schema import (
@@ -50,7 +59,7 @@ from benchhand_contracts.models.release.view_schema import (
     ReleaseResult,
     RequirementCredit,
 )
-from benchhand_contracts.quantity import unit_entry
+from benchhand_contracts.quantity import UnitEntry, unit_entry
 
 from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.project.checks.requirements import ESTABLISHES, SCALAR_DIMENSIONS, UPPER_BOUND_CHECKS
@@ -66,8 +75,11 @@ __all__ = [
     "UNIT_MISMATCH",
     "UNVERIFIED",
     "Results",
+    "by_pair",
+    "capped",
     "release_result",
     "requirements_met",
+    "worst",
 ]
 
 NOT_MET = "requirement.not_met"
@@ -89,12 +101,33 @@ _CHECK = ReleaseCheckId.requirements_met
 _FAIL = CheckResultStatus.fail
 _PASS = CheckResultStatus.pass_
 _UNKNOWN = CheckResultStatus.unknown
+_MESSAGE_MAX = 4000
+"""The longest message a release result or pair carries (``release/view``)."""
+_RANK: Mapping[CheckResultStatus | Literal["missing"], int] = {
+    CheckResultStatus.fail: 0,
+    MISSING: 1,
+    CheckResultStatus.unknown: 2,
+    CheckResultStatus.warn: 3,
+    CheckResultStatus.pass_: 4,
+    CheckResultStatus.not_applicable: 5,
+}
+
+
+def worst(results: Sequence[CheckResult]) -> CheckResult:
+    """The result of ``results`` that counts for their pair: the first of the worst status, ``fail`` first, then
+    ``unknown``, ``warn``, ``pass`` and ``not_applicable``."""
+    return min(results, key=lambda each: _RANK[each.status])
+
+
+def capped(message: str) -> str:
+    """``message``, cut to the length a release result or pair carries."""
+    return message[:_MESSAGE_MAX]
 
 
 @dataclass(frozen=True)
 class _Pair:
-    """One ``verified_by`` pair: its check and subject, the status its results give (``missing`` with none, ``fail``
-    when any of them fails), the first result's message and the value it measured."""
+    """One ``verified_by`` pair: its check and subject, the status, message and measured value of its worst result
+    (``missing`` with none), and the value each of its results measured, None for one that measured none."""
 
     check: str
     subject: str
@@ -102,6 +135,11 @@ class _Pair:
     message: str
     measured: CheckResultMeasured | None
     reasons: tuple[str, ...]
+    values: tuple[CheckResultMeasured | None, ...] = ()
+
+    def of(self, quantity: str) -> list[CheckResultMeasured]:
+        """The values its results measured of ``quantity``."""
+        return [each for each in self.values if each is not None and each.quantity == quantity]
 
     def shown(self) -> ReleasePair:
         return ReleasePair(
@@ -110,7 +148,7 @@ class _Pair:
             subject=self.subject,
             status=self.status,
             reasons=list(self.reasons),
-            message=self.message,
+            message=capped(self.message),
             measured=self.measured,
         )
 
@@ -119,10 +157,10 @@ def _pair(check: str, subject: str, results: Results) -> _Pair:
     found = results.get((check, subject), ())
     if not found:
         return _Pair(check, subject, MISSING, f"the build has no result of {check} on {subject}", None, ())
-    failing = next((each for each in found if each.status is _FAIL), None)
-    first = failing or found[0]
+    first = worst(found)
     reasons = tuple(dict.fromkeys(each.reason for each in found if each.reason))
-    return _Pair(check, subject, first.status, first.message, first.measured, reasons)
+    values = tuple(each.measured for each in found)
+    return _Pair(check, subject, first.status, first.message, first.measured, reasons, values)
 
 
 @dataclass(frozen=True)
@@ -151,9 +189,13 @@ def _limit_text(requirement: ProjectRequirement) -> str:
     return " and ".join(sides)
 
 
-def _canonical(value: float, unit: str) -> tuple[str, float] | None:
-    entry = unit_entry(unit)
-    return None if entry is None else (entry.dimension, value * entry.factor + entry.offset)
+def _canonical(value: float, unit: str) -> tuple[str, Fraction] | None:
+    """``value`` in ``unit`` as its dimension and an exact fraction in that dimension's canonical unit, as
+    ``checks/motion`` compares a limit; None for an unknown unit or a value that is no finite number."""
+    entry: UnitEntry | None = unit_entry(unit)
+    if entry is None or not math.isfinite(value):
+        return None
+    return entry.dimension, Fraction(value) * Fraction(entry.factor) + Fraction(entry.offset)
 
 
 @dataclass(frozen=True)
@@ -194,22 +236,20 @@ def _failed(
     """*measured, not met*: a failing pair, or a scalar pair whose value lies outside the limit."""
     for pair in pairs:
         if pair.status is _FAIL:
-            message = f"{req_id}: {pair.check} on {pair.subject} fails: {pair.message}"
+            message = capped(f"{req_id}: {pair.check} on {pair.subject} fails: {pair.message}")
             return _Verdict(_FAIL, NOT_MET, message, RequirementCredit.measured, pair.measured)
     quantity = requirement.quantity or ""
     if quantity not in SCALAR_DIMENSIONS or requirement.limit is None:
         return None
     for pair in pairs:
-        measured = pair.measured
-        if pair.status is not _PASS or measured is None or measured.quantity != quantity:
-            continue
-        judged = _judge(measured, requirement, upper_only=_upper_only(requirement, pair, parts))
-        if judged.outside:
-            message = (
-                f"{req_id}: {pair.check} on {pair.subject} measured {_number(measured.value)} "
-                f"{measured.unit.value}, against {_limit_text(requirement)}"
-            )
-            return _Verdict(_FAIL, NOT_MET, message, RequirementCredit.measured, measured)
+        upper_only = _upper_only(requirement, pair, parts)
+        for measured in pair.of(quantity):
+            if _judge(measured, requirement, upper_only=upper_only).outside:
+                message = (
+                    f"{req_id}: {pair.check} on {pair.subject} measured {_number(measured.value)} "
+                    f"{measured.unit.value}, against {_limit_text(requirement)}"
+                )
+                return _Verdict(_FAIL, NOT_MET, capped(message), RequirementCredit.measured, measured)
     return None
 
 
@@ -253,14 +293,16 @@ def _criterion(
     if limit is None:
         return _Verdict(_UNKNOWN, NO_LIMIT, f"{req_id}: {quantity} measured, criterion not assessed", credit)
     for pair in pairs:
-        measured = pair.measured
-        if measured is None or measured.quantity != quantity:
-            continue
         upper_only = _upper_only(requirement, pair, parts)
-        if _judge(measured, requirement, upper_only=upper_only).unit:
+        found = pair.of(quantity)
+        measured = next(
+            (each for each in found if _judge(each, requirement, upper_only=upper_only).unit), None
+        )
+        if measured is not None:
             message = f"{req_id}: {pair.subject}'s {quantity} in {measured.unit.value} can't be judged in {limit.unit.value}"
             return _Verdict(_UNKNOWN, UNIT_MISMATCH, message, credit, measured)
-        if upper_only and limit.min is not None:
+        if found and upper_only and limit.min is not None:
+            measured = found[0]
             message = (
                 f"{req_id}: {pair.check} reports only an upper bound of {pair.subject}'s {quantity}, so "
                 f"at least {_number(limit.min)} {limit.unit.value} can't be judged"
@@ -279,7 +321,7 @@ def _open_pair(requirement: ProjectRequirement, req_id: str, pairs: Sequence[_Pa
                 f"{req_id}: {pair.check} on {pair.subject} is {pair.status}, so {quantity} isn't established"
             )
             return _Verdict(_UNKNOWN, PAIR_UNKNOWN, message, credit)
-        if quantity in SCALAR_DIMENSIONS and (pair.measured is None or pair.measured.quantity != quantity):
+        if quantity in SCALAR_DIMENSIONS and len(pair.of(quantity)) != len(pair.values):
             message = f"{req_id}: {pair.check} on {pair.subject} passed without measuring {quantity}"
             return _Verdict(_UNKNOWN, PAIR_UNKNOWN, message, credit)
     return None
@@ -290,14 +332,14 @@ def _met(requirement: ProjectRequirement, req_id: str, pairs: Sequence[_Pair]) -
     measured = first.measured
     if measured is not None and requirement.limit is not None:
         found = ", ".join(
-            f"{_number(pair.measured.value)} {pair.measured.unit.value} on {pair.subject}"
+            f"{_number(each.value)} {each.unit.value} on {pair.subject}"
             for pair in pairs
-            if pair.measured is not None
+            for each in pair.of(measured.quantity)
         )
         message = f"{req_id}: measured, met: {found}, {_limit_text(requirement)}"
     else:
         message = f"{req_id}: measured, met: every verified_by pair passes"
-    return _Verdict(_PASS, None, message, RequirementCredit.measured, measured)
+    return _Verdict(_PASS, None, capped(message), RequirementCredit.measured, measured)
 
 
 def _verdict(

@@ -14,9 +14,13 @@ Each entry from the build is a row of the kept build's receipt, at the zip path 
 
 Any other role, such as ``report/report.json``, the product GLB the viewer inlines, or a part's own records, ships no
 entry. The entries the version's record makes a handover need are known before any build: the report, BOM, viewer,
-product STEP and lock, a STEP for each made part in the product tree, ``print/hints.json`` with an FDM part, and
-``assembly.html`` when the project has operations. One with no row in the receipt is a §10 entry with no planned
-role: ``release.prepare`` refuses with ``release.unplanned_entry`` naming it.
+product STEP and lock, a STEP for each made part in the product tree, ``print/hints.json`` with an FDM part,
+``assembly.html`` when the project has operations, and every output a made part's process plugin declares for it,
+such as an FDM part's ``print/<PN>.3mf`` and its other print files (§2 Required outputs). That plan comes from the
+version's record and the process plugins a build runs, independently of the build's receipt and its
+``outputs_present``, so a build whose receipt and checks both leave out a declared output can't stand for it. One
+with no row in the receipt is a §10 entry with no planned role: ``release.prepare`` refuses with
+``release.unplanned_entry`` naming it.
 
 The version's source is ``source/<path>`` for each path its manifest lists, with the manifest's sha256 and the size of
 the version tree's blob. A path that ``[source] no_redistribute`` matches ships no entry and is listed in
@@ -37,6 +41,9 @@ from benchhand_contracts.models.release.view_schema import MatesWith, PayloadEnt
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 
 from benchhand_core.checks.expected import made_parts
+from benchhand_core.kernel.reuse import BOUND_PLUGINS
+from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.process.run import plugin_outputs
 from benchhand_core.project.capture import glob_matches
 from benchhand_core.project.checks.links import part_of, placed_parts
 
@@ -122,13 +129,17 @@ def _entry_of(role: str, shipped: frozenset[str]) -> str | None:
 
 
 def _needed(
-    parts: Mapping[str, PartFile], assembly: AssemblyFile | None, shipped: Sequence[str]
+    parts: Mapping[str, PartFile],
+    assembly: AssemblyFile | None,
+    shipped: Sequence[str],
+    registry: ProcessRegistry,
 ) -> list[str]:
     needed = [*_ALWAYS, *(f"step/{pn}.step" for pn in shipped)]
     if any(part.process == "fdm" for _, part in made_parts(parts)):
         needed.append("print/hints.json")
     if assembly is not None and assembly.operation:
         needed.append("report/assembly.html")
+    needed.extend(output.role for output in plugin_outputs(registry, parts))
     return needed
 
 
@@ -174,14 +185,17 @@ def plan_payload(
     outputs: Iterable[Mapping[str, Any]],
     record: tuple[Mapping[str, PartFile], AssemblyFile | None],
     version: tuple[pygit2.Tree, VersionManifest],
+    *,
+    registry: ProcessRegistry = BOUND_PLUGINS,
 ) -> Payload:
     """The payload of a kept build's receipt ``outputs`` for the version's ``record`` (its parts and assembly) and
-    its ``version`` tree and manifest (the module's rules). Raises :class:`Unplanned` for a needed entry with no
-    row, and :class:`SourceUnreadable` for a listed source path the tree doesn't hold."""
+    its ``version`` tree and manifest (the module's rules), with the outputs ``registry``'s process plugins declare.
+    Raises :class:`Unplanned` for a needed entry with no row, :class:`SourceUnreadable` for a listed source path the
+    tree doesn't hold, and ``ValueError`` for a part whose plugin can't plan its outputs."""
     parts, assembly = record
     shipped = _shipped_parts(parts, assembly)
     rows = {row["role"]: row for row in outputs}
-    for role in _needed(parts, assembly, shipped):
+    for role in _needed(parts, assembly, shipped, registry):
         if role not in rows:
             raise Unplanned(_entry_of(role, frozenset(shipped)) or role, role)
     entries: list[PayloadEntry] = []

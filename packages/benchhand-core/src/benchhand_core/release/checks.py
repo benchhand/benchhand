@@ -9,10 +9,11 @@ The registry's six release checks always run, whatever ``flow.toml``'s ``[releas
 
 - ``save_checks`` covers every result of the version's save ``checks.json``;
 - ``build_checks`` covers every build result of the kept build's ``checks.json``, and each pair its receipt expected
-  that has no result, as ``missing``;
+  that has no build-milestone result, as ``missing``: a result of another milestone meets no expectation;
 - ``outputs_present`` is the build's own result, and ``fail`` with ``output.reuse_unbound`` when a receipt part row's
   key doesn't recompute from the version's source [O19];
-- ``requirements_met`` is one result per ``must`` requirement (:mod:`~benchhand_core.release.requirements`);
+- ``requirements_met`` is one result per ``must`` requirement (:mod:`~benchhand_core.release.requirements`), judged
+  on the build-milestone results alone;
 - ``drift_accepted`` is ``unknown`` with ``check.not_built``: kernel drift (M4.4) isn't built, so nothing assesses
   it, and the release waives it or waits;
 - ``machine_resolved`` is one result per process of a made part that has a machine kind: ``pass`` when the version
@@ -22,7 +23,8 @@ The registry's six release checks always run, whatever ``flow.toml``'s ``[releas
 
 A check the list leaves out is ``unknown`` with ``check.excluded``, and a waiver must name it besides the pairs it
 covers; one that would fail stays ``fail``, so leaving a check out never turns a failure into something a waiver can
-clear [C-09].
+clear [C-09]. An excluded requirement keeps its measured value and the pairs it covers as evidence, and loses its
+``measured`` credit: a waived unknown is never credited as measured.
 
 A result passes when every result it covers is ``pass`` or ``not_applicable``. A covered pair that is ``warn``,
 ``unknown`` or ``missing`` is *waivable*: a waiver must name its (check, subject). A pair with a ``fail`` is *failed*,
@@ -42,10 +44,15 @@ from benchhand_contracts.models.process.check_result_schema import (
 from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
-from benchhand_contracts.models.release.view_schema import ReleaseCheckId, ReleasePair, ReleaseResult
+from benchhand_contracts.models.release.view_schema import (
+    ReleaseCheckId,
+    ReleasePair,
+    ReleaseResult,
+    RequirementCredit,
+)
 
 from benchhand_core.checks.expected import made_parts, names
-from benchhand_core.release.requirements import by_pair, release_result, requirements_met
+from benchhand_core.release.requirements import by_pair, capped, release_result, requirements_met, worst
 
 __all__ = [
     "AGGREGATES",
@@ -76,14 +83,6 @@ AGGREGATES = frozenset({ReleaseCheckId.save_checks, ReleaseCheckId.build_checks}
 
 _PASSING = frozenset({CheckResultStatus.pass_, CheckResultStatus.not_applicable})
 _WAIVABLE = frozenset({CheckResultStatus.warn, CheckResultStatus.unknown, "missing"})
-_RANK = {
-    CheckResultStatus.fail: 0,
-    "missing": 1,
-    CheckResultStatus.unknown: 2,
-    CheckResultStatus.warn: 3,
-    CheckResultStatus.pass_: 4,
-    CheckResultStatus.not_applicable: 5,
-}
 
 
 @dataclass(frozen=True)
@@ -107,24 +106,26 @@ def _pairs(results: Iterable[CheckResult], milestone: CheckResultMilestone) -> l
     """One pair per (check, subject) of ``results``: the worst status of its results, a fail first."""
     found: list[ReleasePair] = []
     for (check, subject), group in by_pair(results).items():
-        worst = min(group, key=lambda each: _RANK[each.status])
+        counted = worst(group)
         reasons = list(dict.fromkeys(each.reason for each in group if each.reason))
         found.append(
             ReleasePair(
                 milestone=milestone,
                 check=check,
                 subject=subject,
-                status=worst.status,
+                status=counted.status,
                 reasons=reasons,
-                message=worst.message,
-                measured=worst.measured,
+                message=capped(counted.message),
+                measured=counted.measured,
             )
         )
     return found
 
 
 def _missing(check: str, subject: str) -> ReleasePair:
-    message = f"the build's receipt expected {check} on {subject}, and its checks.json has no result of it"
+    message = (
+        f"the build's receipt expected {check} on {subject}, and its checks.json has no build result of it"
+    )
     return ReleasePair(
         milestone=CheckResultMilestone.build,
         check=check,
@@ -161,12 +162,15 @@ def _save_checks(facts: ReleaseFacts) -> list[ReleaseResult]:
     return [_aggregate(ReleaseCheckId.save_checks, pairs, "save check pairs")]
 
 
+def _built(facts: ReleaseFacts) -> list[CheckResult]:
+    """The kept build's results of the build milestone, the only ones that meet its receipt's expectations or
+    credit a requirement."""
+    return [each for each in facts.build_results if each.milestone is CheckResultMilestone.build]
+
+
 def _build_checks(facts: ReleaseFacts) -> list[ReleaseResult]:
-    built = [each for each in facts.build_results if each.milestone is CheckResultMilestone.build]
-    pairs = _pairs(built, CheckResultMilestone.build)
-    have = {(pair.check, pair.subject) for pair in pairs} | {
-        (each.check, each.subject) for each in facts.build_results
-    }
+    pairs = _pairs(_built(facts), CheckResultMilestone.build)
+    have = {(pair.check, pair.subject) for pair in pairs}
     unmatched = {pair for pair in facts.expected if pair not in have and pair[0] not in _RELEASE_IDS}
     pairs.extend(_missing(*pair) for pair in sorted(unmatched))
     return [_aggregate(ReleaseCheckId.build_checks, pairs, "build check pairs")]
@@ -204,7 +208,7 @@ def _outputs_present(facts: ReleaseFacts) -> list[ReleaseResult]:
 
 
 def _requirements_met(facts: ReleaseFacts) -> list[ReleaseResult]:
-    return requirements_met(facts.requirements, by_pair(facts.build_results), facts.parts)
+    return requirements_met(facts.requirements, by_pair(_built(facts)), facts.parts)
 
 
 def _drift_accepted(facts: ReleaseFacts) -> list[ReleaseResult]:
@@ -276,16 +280,22 @@ def _listed(flow: FlowFile | None, check: ReleaseCheckId) -> bool:
 
 
 def _excluded(result: ReleaseResult) -> ReleaseResult:
-    """``result`` of a check its list leaves out: ``unknown`` with ``check.excluded``, unless it fails."""
+    """``result`` of a check its list leaves out: ``unknown`` with ``check.excluded``, unless it fails, and with no
+    ``measured`` credit."""
     if result.status is CheckResultStatus.fail:
         return result
     message = (
         f"flow.toml's [release] list leaves out {result.check.value}, so its {result.status.value} on "
         f"{result.subject} isn't credited: {result.message}"
     )
-    return result.model_copy(
-        update={"status": CheckResultStatus.unknown, "reason": CHECK_EXCLUDED, "message": message[:4000]}
-    )
+    update: dict[str, object] = {
+        "status": CheckResultStatus.unknown,
+        "reason": CHECK_EXCLUDED,
+        "message": capped(message),
+    }
+    if result.credit is RequirementCredit.measured:
+        update["credit"] = RequirementCredit.none
+    return result.model_copy(update=update)
 
 
 def release_checks(facts: ReleaseFacts) -> list[ReleaseResult]:
