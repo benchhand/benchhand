@@ -1441,6 +1441,30 @@ def test_a_build_row_that_breaks_its_state_rule_is_refused(row: dict[str, Any]) 
     assert violations(f"{BUILD}#/$defs/BuildPayload", payload)
 
 
+_PROJECT = "01JDQ5A1B2C3D4E5F6G7H8J9KM"
+_V = "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39"
+_BUILDS = f"refs/benchhand/{_PROJECT}/builds/{_V}"
+_FAILED = f"refs/benchhand/{_PROJECT}/build-failed/{_V}/01JDQ5A1B2C3D4E5F6G7H8J9KN"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "ref", "valid"),
+    [
+        ("attached", _BUILDS, True),
+        ("kept", _BUILDS, True),
+        ("failed", _FAILED, True),
+        ("attached", _FAILED, False),
+        ("kept", _FAILED, False),
+        ("failed", _BUILDS, False),
+    ],
+)
+def test_a_build_attach_s_outcome_is_bound_to_its_ref_family(outcome: str, ref: str, *, valid: bool) -> None:
+    """PR #1381 review r1 (P2): ``failed`` names a ``build-failed/`` ref, ``attached`` and ``kept`` the ``builds/``
+    ref, and the schema refuses any other pairing."""
+    attach = {"outcome": outcome, "ref": ref, "build_commit": "9" * 40}
+    assert (violations(f"{BUILD}#/$defs/BuildAttach", attach) == []) is valid
+
+
 @pytest.mark.parametrize(
     ("arguments", "valid"),
     [
@@ -1633,10 +1657,13 @@ def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
             _schema(f"{contract}.schema.json")["x-version"],
             _schema(f"{contract}.schema.json")["x-status"],
         ) == (
-            "0.3.0" if contract in ("model/build", "model/export", "model/inspect") else "0.2.0",
+            {"model/build": "0.4.0", "model/export": "0.3.0", "model/inspect": "0.3.0"}.get(
+                contract, "0.2.0"
+            ),
             "provisional",
         )
     assert "`model/build.schema.json` moves from 0.2.0 to 0.3.0" in doc
+    assert "`model/build.schema.json` moves from 0.3.0 to 0.4.0" in doc
     assert "`model/diff.schema.json` 0.1.0 also holds `DiffInput`" in doc
     assert (
         "`model/diff.schema.json` 0.2.0 lets `model.diff` compare a staged build as well as a sealed version"

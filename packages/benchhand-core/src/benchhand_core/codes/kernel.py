@@ -13,6 +13,9 @@ from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
     "build.assembly_incomplete": "a leaf of the assembly names a part this build has no verified STEP and GLB for, or the assembly places no part at all, so no assemble stage is sent and the build gets no receipt",
+    "build.attach_failed": "a build of every part couldn't be attached because a write of its objects, its large files or its ref failed, so no ref names it and the version stays queued for a retry",
+    "build.attach_kept": "a build's version already has a whole build under builds/<version-commit>, so that one is kept and this build is discarded",
+    "build.attach_stopped": "a build of every part was stopped after its commit gate and before its attach, as a service's close stops a job, so nothing names the build, the job fails and the version stays queued for the next open",
     "build.cancelled": "a build job's cancel was accepted before its receipt was published, so the job directory holds no receipt and the build gets no credit",
     "build.checks_too_large": "a build's checks.json, with each declared part mass it rests on, is past the bytes its evidence reader reads, such as a very long mass source across many parts, so it isn't published and the build has no receipt",
     "build.document_failed": "a build's cad-app/document-export call failed, or its reply isn't a pass with one verified document whose bytes are the ones its read-back tree was read from: a request the host couldn't send leaves the role output.missing, and one it sent fails the build, which gets no receipt",
@@ -26,6 +29,7 @@ CODES: Mapping[str, str] = {
     "build.input_unbound": "a part binds a model parameter to an input that its job doesn't stage below its source from the version's [build.inputs], so the part isn't sent",
     "build.job_unavailable": "a build runs only as a job, and the surface that was called runs no job service",
     "build.kernel_unknown": "a part builds on a kernel no kernel provider builds, so the part isn't sent",
+    "build.large_occupied": "a whole build's large output would go to <C>/large/<sha256>, and a file that isn't those bytes is there already, so it is left as it is, reported, and the build isn't attached",
     "build.link_skipped": "a version holds a link, which a job never materialises, so a model that opens it fails",
     "build.output_changed": "a build's published output is gone, or isn't the bytes the build measured or its kernel's verified reply gave, so the build gets no receipt",
     "build.part_not_built": "a build was cancelled or stopped before it asked a part's kernel, so the part has no output",
@@ -40,6 +44,7 @@ CODES: Mapping[str, str] = {
     "build.source_changed": "a staged file of a build job's source isn't the version's: an assembly file gone, new or other than the bytes the build read with its record, so no assemble stage is sent, materials.toml other than the manifest's bytes, so no part is asked, or a part's source changed while its kernel built it, so the part fails; the build gets no receipt",
     "build.version_unknown": "a build names a version this project's named saves didn't write, so no job is made",
     "build.viewer_refused": "the product GLB a build's assemble stage gave isn't a whole GLB 2.0 file, or its viewer page would pass the bound of a build output, so no viewer page is published and the build fails with no receipt",
+    "build.wrong_version": "a build's version tag no longer names the commit the build read, or builds/<version-commit> names a commit that isn't a whole build of that version, so nothing is attached and the ref is left as it is",
     "kernel.agreement_unknown": "the check of a part's GLB against its STEP read-back couldn't judge it, so the part passed with agreement unknown",
     "kernel.assembly_failed": "a model's product or scene file couldn't be written, or doesn't read back as its tree, so the assemble request wrote nothing",
     "kernel.coverage_unknown": "a kernel hook judged only part of a request, so its coverage is unknown and the result carries the reason",

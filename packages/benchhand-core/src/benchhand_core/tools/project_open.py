@@ -182,7 +182,7 @@ def _after_open(
     if opened.settings_write is not None:
         settings_written(opened.folder, opened.settings_write)
     if opened.queued:
-        runner.dispatch(call.context, opened.folder, opened.queued)
+        runner.dispatch(call.context, opened.folder, opened.queued_commits)
 
 
 def _unwatched(_folder: Path, _write: SettingsWrite) -> None:

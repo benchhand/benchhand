@@ -4,7 +4,7 @@
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -85,6 +85,10 @@
         "assembly": {
           "description": "The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it",
           "$ref": "#/$defs/BuildAssemblyState"
+        },
+        "attach": {
+          "description": "Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped",
+          "$ref": "#/$defs/BuildAttach"
         }
       },
       "examples": [
@@ -102,7 +106,12 @@
               "state": "built"
             }
           ],
-          "assembly": "built"
+          "assembly": "built",
+          "attach": {
+            "outcome": "attached",
+            "ref": "refs/benchhand/01KDG0A1B2C3D4E5F6G7H8J9K0/builds/3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "build_commit": "7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a9f8e"
+          }
         },
         {
           "job_id": "build-01JDQ5",
@@ -134,6 +143,63 @@
           ],
           "assembly": "not_run"
         }
+      ]
+    },
+    "BuildAttach": {
+      "description": "A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "ref",
+        "build_commit"
+      ],
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/BuildAttachOutcome"
+        },
+        "ref": {
+          "description": "The ref, such as refs/benchhand/<project-id>/builds/<version_commit>",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/(builds/[0-9a-f]{40}([0-9a-f]{24})?|build-failed/[0-9a-f]{40}([0-9a-f]{24})?/[0-9A-HJKMNP-TV-Z]{26})$"
+        },
+        "build_commit": {
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        }
+      },
+      "if": {
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "const": "failed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ref": {
+            "pattern": "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/build-failed/[0-9a-f]{40}([0-9a-f]{24})?/[0-9A-HJKMNP-TV-Z]{26}$"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "ref": {
+            "pattern": "^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/builds/[0-9a-f]{40}([0-9a-f]{24})?$"
+          }
+        }
+      }
+    },
+    "BuildAttachOutcome": {
+      "description": "What became of a build of every part at its attach",
+      "enum": [
+        "attached",
+        "kept",
+        "failed"
       ]
     },
     "BuildPartRow": {

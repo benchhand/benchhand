@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import pygit2
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
@@ -50,13 +51,15 @@ from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS, DeadlinePolicy, Deadlines
 from benchhand_core.providers.discovery import discover
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEnvironment
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.report import ReportRefusedError
 from benchhand_core.tools import model_build, thread_work
 from git_support import git
 from kernel.test_build_job import FakeKernel
-from kernel.test_build_reuse import KEYS, LAMP_PARTS, Accessor
+from kernel.test_build_reuse import KEYS, LAMP_PARTS, LINUX, Accessor
 from kernel.test_build_reuse import Kernel as RecordingKernel
+from launch_support import LOCKED, launch_in
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
@@ -81,6 +84,20 @@ SCENE_FILES = "assemble/models/assembly"
 KNUCKLE = "parts/LMP-0004/part.toml"
 PRINTS = tuple(f"print/{pn}.{fmt}" for pn in MADE for fmt in ("3mf", "stl"))
 """The FDM plugin's print files of the lamp's made parts, in the plan's order: the kernel exports each."""
+
+
+FREECAD = LaunchedEnvironment(EnvironmentKey("f" * 64), (), LINUX)
+"""The environment a faked FreeCAD document export is recorded as launched in."""
+
+
+@pytest.fixture(autouse=True)
+def locked(monkeypatch: pytest.MonkeyPatch) -> dict[str, LaunchedEnvironment]:
+    """Each fixture provider the host starts is launched as if in its ``LOCKED`` environment
+    (:func:`launch_support.launch_in`), so a build of every part is whole and attaches. A test clears the returned
+    map to launch them in none."""
+    environments = dict(LOCKED)
+    launch_in(monkeypatch, environments)
+    return environments
 
 
 @dataclass(frozen=True)
@@ -282,12 +299,15 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     # and nor has build123d's, which exports every FDM part's print files whatever kernel built it.
     codes = [(f["code"], f.get("subject")) for f in kept["findings"]]
     assert codes == [
-        ("build.environment_unlocked", "project"),  # a system provider runs in no environment the host built
         ("build.document_refused", "project"),  # a project at the root has no name for its document
-        ("output.missing", "project"),
         ("kernel.reuse_unkeyed", "kernel-cadquery"),
         ("kernel.reuse_unkeyed", "kernel-build123d"),
     ], codes
+    # Every planned output is there, the environment lock among them, so the job attached the build as the version's
+    # builds/<V> (design-v8.7 §5 Attach).
+    attached = payload["attach"]
+    assert attached["outcome"] == "attached", attached
+    assert attached["ref"].split("/")[3:] == ["builds", payload["version_commit"]]
     documents = ["report/report.json", "report/index.html", "report/report.pdf", "report/bom.csv"]
     job = server.job_dir(job_id)
     receipt = json.loads((job / "receipt.json").read_bytes())
@@ -300,6 +320,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ("viewer/index.html", "benchhand"),
         ("viewer/product.glb", PROVIDER),
         *((role, "benchhand") for role in documents),
+        ("env/lock.txt", "benchhand"),
         ("print/hints.json", "benchhand"),
         *((role, SWEEPER) for role in PRINTS),  # lib3mf and trimesh, which read them back, are build123d's
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
@@ -316,7 +337,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ).read_bytes() == f"ISO-10303-21;\nSTEP of {pn}\nEND-ISO-10303-21;\n".encode()
     checks = json.loads((job / "checks.json").read_bytes())["checks"]
     present = next(each for each in checks if each["check"] == "outputs_present")
-    assert present["report"]["missing"] == ["env/lock.txt"]
+    assert present["status"] == "pass", present
     fdm = {
         (each["check"], each["subject"]): each["status"]
         for each in checks
@@ -336,6 +357,50 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     }
     reported = {each["result"]["subject"]: each["result"] for each in report["sweeps"]}
     assert reported == swept  # the report holds the sweep's results, as checks.json does
+
+
+def _build_refs(server: Server) -> dict[str, str]:
+    """Every ``builds/`` and ``build-failed/`` ref of the server's repository, with the commit it names."""
+    repo = pygit2.Repository(str(server.folder))
+    return {
+        name: str(repo.references[name].target)
+        for name in repo.references
+        if name.startswith("refs/benchhand/") and name.split("/")[3] in ("builds", "build-failed")
+    }
+
+
+def test_a_build_recorded_as_failed_fails_its_job_and_the_same_key_builds_again_once_the_lock_is_there(
+    server: Server, locked: dict[str, Any]
+) -> None:
+    """PR #1381 review r1 (P0): with its providers launched in no environment the host built, a build of every part
+    has no ``env/lock.txt``, so attach records it under ``build-failed/<V>/<ulid>``. The job fails, and its result
+    keeps the payload with that attach and ``output.missing``; no ``builds/<V>`` is written. With the providers
+    launched in their environments again, the same call under the same key starts a new job, which attaches the
+    version's one ``builds/<V>``. Over 1 s: provider processes."""
+    arguments = {"version": server.version, "idempotency_key": "build:attach:retry"}
+    locked.clear()
+    job_id = server.build(arguments)
+
+    assert server.finished(job_id)["payload"]["status"] == "failed"
+    kept = server.call("jobs.result", {"job_id": job_id})["payload"]["result"]
+    assert kept["status"] == "error", kept
+    assert "output.missing" in _codes(kept), kept
+    failed = kept["payload"]["attach"]
+    assert failed["outcome"] == "failed", failed
+    assert _build_refs(server) == {failed["ref"]: failed["build_commit"]}
+
+    locked.update(LOCKED)
+    server.restart()  # the providers' processes start again, in their environments
+    again = server.build(arguments)
+
+    assert again != job_id
+    assert server.finished(again)["payload"]["status"] == "succeeded"
+    attached = server.call("jobs.result", {"job_id": again})["payload"]["result"]["payload"]["attach"]
+    assert attached["outcome"] == "attached", attached
+    assert _build_refs(server) == {
+        failed["ref"]: failed["build_commit"],
+        attached["ref"]: attached["build_commit"],
+    }
 
 
 def test_a_mount_the_lamp_declares_is_measured_through_the_real_provider_host(tmp_path: Path) -> None:
@@ -607,6 +672,7 @@ def test_a_part_that_isn_t_made_is_credited_only_while_its_step_in_the_kernel_s_
     step = server.job_dir(job_id) / "kernel" / "cadquery" / "parts" / "LMP-0003" / "part.step"
     receipt = json.loads((server.job_dir(job_id) / "receipt.json").read_bytes())
     assert [(row["role"], row["subject"]) for row in receipt["outputs"]] == [
+        ("env/lock.txt", "project"),
         ("kernel/cadquery/parts/LMP-0003/part.step", "LMP-0003"),
         ("kernel/cadquery/parts/LMP-0003/features.json", "LMP-0003"),
     ]
@@ -1186,6 +1252,15 @@ def test_a_lamp_fdm_build_s_bom_csv_is_its_report_s_roll_up_and_is_credited_only
     _never_credited(server, job_id, arguments)
 
 
+@dataclass
+class _LaunchedKernel(RecordingKernel):
+    """The in-process kernel with a launch record, as the host's kernel port keeps one: each provider in its
+    ``LOCKED`` environment, so the build publishes ``env/lock.txt``."""
+
+    def launched(self) -> dict[str, tuple[LaunchedEnvironment, ...]]:
+        return {name: (environment,) for name, environment in LOCKED.items()}
+
+
 def test_a_build_that_reuses_cached_parts_publishes_its_viewer_and_report_and_jobs_result_credits_it(
     tmp_path: Path, lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1198,7 +1273,7 @@ def test_a_build_that_reuses_cached_parts_publishes_its_viewer_and_report_and_jo
     host's launch of each provider faked to the environment those keys name, which the print files are stored
     under only when it is the one they were exported in."""
     real = model_build.build_version
-    kernel = RecordingKernel()
+    kernel = _LaunchedKernel()
     monkeypatch.setattr(build_stage.HostPartsKernel, "launch_key", lambda _self, name: KEYS.get(name))
     monkeypatch.setattr(
         model_build,
@@ -1280,6 +1355,16 @@ def _exporting(moved_mm: float) -> Callable[..., HookOutcome]:
     return export
 
 
+def export_documents(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A named project's FreeCAD document exported as :func:`_exporting` gives it, with no offset, by a ``freecad``
+    launched in ``FREECAD``, so its build is whole. The server's kernel must reply ``measured``."""
+    monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _exporting(0.0))
+    launched = assemble_stage.HostKernel.launched
+    monkeypatch.setattr(
+        assemble_stage.HostKernel, "launched", lambda kernel: {**launched(kernel), "freecad": (FREECAD,)}
+    )
+
+
 @pytest.fixture
 def named(tmp_path: Path) -> tuple[World, str]:
     """The lamp saved in the folder ``lamp-fdm`` of its repository, so its manifest records the name."""
@@ -1293,7 +1378,7 @@ def test_a_named_projects_build_publishes_its_credited_document_and_jobs_result_
     """The kernel's records measure each part's STEP, and the reply's tree is the expected one: the build succeeds,
     its receipt lists the FCStd with the producer ``freecad`` and the bytes published, and jobs.result credits it,
     rehashing it with the rest. Over 1 s: a provider process."""
-    monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _exporting(0.0))
+    export_documents(monkeypatch)
     server = make_server(tmp_path, *named, wrong="measured")
     try:
         job_id = server.build({"version": server.version, "idempotency_key": "build:document:credited"})
@@ -1351,7 +1436,8 @@ def test_a_leased_provider_that_doesnt_declare_the_export_hook_leaves_the_docume
 ) -> None:
     """PR #1237 review (P2): a request the lease never dispatched, as to a leased provider that doesn't declare the
     hook, is a request that wasn't sent: the warning ``build.document_failed``, the role ``output.missing``, and the
-    build succeeds with its receipt, which lists no FCStd. Over 1 s: a provider process."""
+    build has its receipt, which lists no FCStd. Its ``outputs_present`` fails, so attach records it under
+    ``build-failed/`` and the job fails with that payload (design-v8.7 §5 Attach). Over 1 s: a provider process."""
     monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _undeclared)
     server = make_server(tmp_path, *named, wrong="measured")
     try:
@@ -1361,7 +1447,8 @@ def test_a_leased_provider_that_doesnt_declare_the_export_hook_leaves_the_docume
     finally:
         server.close()
 
-    assert finished["payload"]["status"] == "succeeded", kept
+    assert finished["payload"]["status"] == "failed", kept
+    assert kept["payload"]["attach"]["outcome"] == "failed", kept
     (failed,) = [each for each in kept["findings"] if each["code"] == "build.document_failed"]
     assert failed["severity"] == "warning"
     assert "wasn't sent" in failed["message"]

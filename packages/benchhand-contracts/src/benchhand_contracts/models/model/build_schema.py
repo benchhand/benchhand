@@ -10,6 +10,16 @@ from benchhand_contracts.base import ContractModel
 from ..provider import protocol_schema
 
 
+class BuildAttachOutcome(Enum):
+    """
+    What became of a build of every part at its attach
+    """
+
+    attached = "attached"
+    kept = "kept"
+    failed = "failed"
+
+
 class BuildPartState(Enum):
     """
     A part's state at the end of a build
@@ -67,6 +77,33 @@ class BuildInput(ContractModel):
     ] = None
     """
     The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)
+    """
+
+
+class BuildAttach(ContractModel):
+    """
+    A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    outcome: BuildAttachOutcome
+    ref: Annotated[
+        str,
+        Field(
+            max_length=512,
+            min_length=1,
+            pattern="^refs/benchhand/[0-9A-HJKMNP-TV-Z]{26}/(builds/[0-9a-f]{40}([0-9a-f]{24})?|build-failed/[0-9a-f]{40}([0-9a-f]{24})?/[0-9A-HJKMNP-TV-Z]{26})$",
+        ),
+    ]
+    """
+    The ref, such as refs/benchhand/<project-id>/builds/<version_commit>
+    """
+    build_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    """
+    A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
     """
 
 
@@ -141,4 +178,8 @@ class BuildPayload(ContractModel):
     assembly: BuildAssemblyState
     """
     The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it
+    """
+    attach: BuildAttach | None = None
+    """
+    Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped
     """

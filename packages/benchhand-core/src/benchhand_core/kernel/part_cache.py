@@ -51,7 +51,8 @@ The pause points ``cache.reading(<pn>)``, ``cache.verifying(<pn>)``, ``cache.rec
 ``cache.rechecked(<pn>)``, ``cache.entry_written(<pn>)``, ``cache.conflict_pending(<pn>)`` and
 ``cache.renamed(<pn>)`` serve the fault tests (design-v8.7 §14, WB27, WB28 and WB30).
 
-Not here: large outputs in ``<C>/large/`` (decision 42 isn't on main, so every output is held in the entry), and
+Not here: large outputs in ``<C>/large/``, which only an attached build tree uses so far
+(:mod:`~benchhand_core.kernel.attach`), so every output of an entry is held in the entry, and
 the ``benchhand gc`` command that runs :func:`evict` over the whole cache."""
 
 from __future__ import annotations
