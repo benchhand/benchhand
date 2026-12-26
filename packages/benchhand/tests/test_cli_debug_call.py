@@ -28,10 +28,11 @@ from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import RunInputs
 from benchhand_core.tools import wiring
 from test_cli_exit_codes import _envelope
-from test_server_build import (  # noqa: F401 - `served` and `world` are fixtures
+from test_server_build import (  # noqa: F401 - `_locked`, `served` and `world` are fixtures
     Served,
     World,
     _initialised,
+    _locked,
     _ok,
     _save,
     _serve,
@@ -315,9 +316,11 @@ def lamp_build(
     world: World,  # noqa: F811 - the imported fixture
     served: list[Served],  # noqa: F811 - the imported fixture
     monkeypatch: pytest.MonkeyPatch,
+    _locked: None,  # noqa: PT019, F811 - the imported fixture: each fixture provider is launched in a built environment
 ) -> tuple[World, str]:
     """A lamp-fdm project with a saved version no build has built, and ``main()`` run in it with the kernel tools on:
-    the world and the version."""
+    the world and the version. A build on the fixture providers is whole (``env/lock.txt`` is written), so attach, which
+    fails a job on a missing required output, lets it complete."""
     _initialised(world, served)
     saver = _serve(world, world.lamp, served)
     _ok(saver.call("project.open", {}))
