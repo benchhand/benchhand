@@ -535,6 +535,10 @@ class BuildDone:
     """``built`` once the ``assemble`` stage published the product files, else ``not_run``."""
     attach: Mapping[str, str] | None = None
     """The ``model/build`` ``BuildAttach`` once :func:`~benchhand_core.kernel.attach.attach` ran, else None."""
+    planned: tuple[str, ...] = ()
+    """The role of each output the build planned before dispatch, in the plan's order: the roles its
+    ``outputs_present`` measured, each of which a whole build of the version holds
+    (:mod:`~benchhand_core.kernel.attach`)."""
 
     @property
     def failed(self) -> bool:
@@ -1855,7 +1859,10 @@ def _finish(
         or built.documents.error is not None
         or built.document_error is not None
     )
-    return BuildDone(job, call.job_id, rows, results, tuple(findings), errors, failed, built.assembly)
+    planned = tuple(each.role for each in plan)
+    return BuildDone(
+        job, call.job_id, rows, results, tuple(findings), errors, failed, built.assembly, planned=planned
+    )
 
 
 def _checks_bytes(job: Job, results: Sequence[CheckResult]) -> bytes:

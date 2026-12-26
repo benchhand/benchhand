@@ -22,6 +22,7 @@ import json
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -342,7 +343,7 @@ def test_a_build_an_open_started_before_attach_existed_is_never_replayed_and_the
     version = _save(first)
     with monkeypatch.context() as before:
         before.setattr(
-            model_build, "attach", lambda *_args, **_kwargs: None
+            model_build._Building, "_attach", lambda _self, done, _cancelled: (done, False)
         )  # a build with no attach, as before M4.3
         started = first.call("model.build", {"version": version, "idempotency_key": f"open-build:{version}"})
         legacy = started["job"]["jobId"]
@@ -354,9 +355,61 @@ def test_a_build_an_open_started_before_attach_existed_is_never_replayed_and_the
     _ok(second.call("project.open", {}))
     rows = [row for row in _builds(world.lamp) if row["jobId"] != legacy]
 
-    assert [row["idempotencyKey"] for row in rows] == [f"open-attach:{version}"]
+    assert [row["idempotencyKey"] for row in rows] == [f"open-attach:{_tagged(world.lamp, version)}"]
     assert _finished(second, rows[0]["jobId"])["status"] == "succeeded"
     assert len(_attached(world.lamp)) == 1
+
+
+def test_an_automatic_build_stopped_between_its_receipt_and_its_attach_never_succeeds_and_the_next_open_attaches(
+    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1381 delta review (P0): the build an open starts publishes its receipt, past its commit gate, and the
+    server closes before it attaches, so the close stops a settled job. That job never succeeds: the next server's
+    open finds the version queued and starts a new job under the same key, which attaches the build. Over 1 s:
+    three servers and a provider process."""
+    _initialised(world, served)
+    first = _serve(world, world.lamp, served)
+    _ok(first.call("project.open", {}))
+    version = _save(first)
+    first.end()
+    receipted = threading.Event()
+    build = model_build.build_version
+
+    def stopped(*args: Any, **kwargs: Any) -> Any:
+        done = build(*args, **kwargs)
+        receipted.set()
+        call = args[2]
+        deadline = time.monotonic() + WAIT_S
+        while not call.cancelled() and time.monotonic() < deadline:  # until the close stops the job
+            time.sleep(0.01)
+        return done
+
+    with monkeypatch.context() as paused:
+        paused.setattr(model_build, "build_version", stopped)
+        second = _serve(world, world.lamp, served)
+        _ok(second.call("project.open", {}))
+        assert receipted.wait(WAIT_S)
+        (row,) = _builds(world.lamp)
+        assert row["arguments"]["version"] == version
+        assert (world.lamp / ".benchhand" / "tmp" / f"job-{row['jobId']}" / "receipt.json").is_file()
+        second.end()
+    (stopped_row,) = _builds(world.lamp)
+    assert _attached(world.lamp) == []
+
+    third = _serve(world, world.lamp, served)
+    _ok(third.call("project.open", {}))
+    rows = [each for each in _builds(world.lamp) if each["jobId"] != row["jobId"]]
+
+    assert stopped_row["status"] != "succeeded", stopped_row
+    assert [each["idempotencyKey"] for each in rows] == [row["idempotencyKey"]]
+    assert _finished(third, rows[0]["jobId"])["status"] == "succeeded"
+    assert len(_attached(world.lamp)) == 1
+
+
+def _tagged(lamp: Path, version: str) -> str:
+    """The commit the version's tag names."""
+    repo = pygit2.Repository(str(lamp))
+    return str(repo.references[f"refs/tags/v{version}"].peel(pygit2.Commit).id)
 
 
 def _attached(lamp: Path) -> list[str]:

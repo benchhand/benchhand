@@ -29,7 +29,9 @@ went; a refused attach, such as ``build.wrong_version``, fails the job with that
 failed, under ``build-failed/``, fails the job too: its failure report keeps the payload with that ``attach`` and
 the findings that say why, such as ``output.missing``, so a build whose ``outputs_present`` isn't ``pass`` is never
 a succeeded job, and a call under the same key runs again. A build of some parts is never attached, and keeps the
-job's own status.
+job's own status. A build of every part that a stop of its job left unattached, as a service's close terminates a
+job past its commit gate, fails the job with ``build.attach_stopped``, so the next open's key starts it again
+rather than replay it.
 
 A run with no job service refuses the call with ``build.job_unavailable``; a run with no provider host builds
 nothing and the job fails each part with the host's own ``provider.unselected``."""
@@ -50,7 +52,8 @@ from benchhand_contracts.models.model.build_schema import BuildInput
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.jobs import Refused, Replayed, WorkLaunch, start_job
-from benchhand_core.kernel.attach import FAILED, attach
+from benchhand_core.jobs.paths import RECEIPT_FILE
+from benchhand_core.kernel.attach import ATTACH_STOPPED, FAILED, attach
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, build_version
 from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S
 from benchhand_core.kernel.fea_stage import HostSolver
@@ -124,7 +127,16 @@ class _Building:
             return done, False
         attached = attach(self._opened, done, cancelled=cancelled)
         if attached is None:
-            return done, False
+            if done.failed:
+                return done, False
+            # PR #1381 delta review (P0): a whole build the job was stopped before attaching, as a service's close
+            # terminates a settled job, is never a succeeded job that a key replays: the job fails
+            message = (
+                f"the job was stopped after {done.job.version} was built and before it was attached, so nothing "
+                "names the build and the version stays queued; build it again"
+            )
+            stopped = error(ATTACH_STOPPED, RECEIPT_FILE, message, subject=done.job.version)
+            return replace(done, errors=(*done.errors, stopped)), True
         if isinstance(attached, Finding):
             return replace(done, errors=(*done.errors, attached)), True
         findings = (*done.findings, *attached.findings)

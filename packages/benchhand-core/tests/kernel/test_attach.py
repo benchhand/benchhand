@@ -34,6 +34,7 @@ from benchhand_core.kernel import attach as attaching
 from benchhand_core.kernel.attach import (
     ATTACH_KEPT,
     ATTACHED,
+    EVIDENCE_MISSING,
     FAILED,
     FAILED_LOG,
     KEPT,
@@ -348,6 +349,60 @@ def test_a_receipt_replaced_after_the_credit_check_is_never_the_one_attached(
     assert failed.outcome == FAILED
     assert OUTPUT_CHANGED in {each.code for each in _log(project, failed.commit).findings}
     assert build_ref(project.open().project_id, commit) not in _project_refs(project)
+
+
+def test_a_receipt_that_dropped_the_lock_with_its_row_before_the_credit_check_is_never_attached(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1381 delta review (P0): ``env/lock.txt`` and its receipt row are removed after the build and before its
+    credit check, so every output the receipt lists is still its bytes. The checks still find the lock, which the
+    build planned, and the receipt no longer lists it: the build isn't whole, it is recorded as failed with
+    ``build.evidence_missing``, and no ``builds/<V>`` is written."""
+    project, version, commit = lamp
+    done = _build(project, version)
+    assert "env/lock.txt" in done.planned
+    folder = done.job.folder
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    receipt["outputs"] = [row for row in receipt["outputs"] if row["role"] != "env/lock.txt"]
+    (folder / "receipt.json").unlink()
+    (folder / "receipt.json").write_text(json.dumps(receipt))
+    (folder / "env" / "lock.txt").unlink()
+
+    failed = _attached(project, done)
+
+    assert failed.outcome == FAILED
+    assert EVIDENCE_MISSING in {each.code for each in _log(project, failed.commit).findings}
+    assert build_ref(project.open().project_id, commit) not in _project_refs(project)
+
+
+def test_a_build_ref_whose_outputs_present_passes_over_no_outputs_isn_t_a_whole_build_and_is_left_as_it_is(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """PR #1381 delta review (P0): ``builds/<V>`` names a commit of an unlocked build's receipt and the outputs it
+    lists, whose checks hold a schema-valid ``outputs_present`` that passes and found no output, and whose receipt
+    names those checks. It holds no ``env/lock.txt``, which every build plans, so a whole build retried is
+    ``build.wrong_version``, and the ref keeps what it names."""
+    project, version, commit = lamp
+    whole = json.loads((_build(project, version).job.folder / "checks.json").read_bytes())
+    (passing,) = [each for each in whole["checks"] if each["check"] == "outputs_present"]
+    passing["report"] = {"outputs": []}
+    files = _job_files(_build(project, version, Launching(environments={})))
+    assert "env/lock.txt" not in files
+    checks = json.loads(files["checks.json"])
+    checks["checks"] = [passing if each["check"] == "outputs_present" else each for each in checks["checks"]]
+    files["checks.json"] = json.dumps(checks).encode()
+    receipt = json.loads(files["receipt.json"])
+    receipt["checks_sha256"] = hashlib.sha256(files["checks.json"]).hexdigest()
+    files["receipt.json"] = json.dumps(receipt).encode()
+    forged = _forged(project, files, commit)
+    name = build_ref(project.open().project_id, commit)
+    pygit2.Repository(str(project.root)).references.create(name, forged)
+
+    outcome = attach(project.open(), _build(project, version))
+
+    assert isinstance(outcome, Finding) and outcome.code == WRONG_VERSION, outcome
+    assert "env/lock.txt" in outcome.message
+    assert _project_refs(project) == {name: str(forged)}
 
 
 def test_a_part_that_failed_is_recorded_as_failed_with_the_part_s_error(

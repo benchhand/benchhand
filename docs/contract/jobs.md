@@ -297,10 +297,11 @@ A `model.build` of every part attaches its build when it ends (`kernel/attach.py
 - `attached` or `kept`: the job succeeds, and the payload's `attach` names `builds/<V>`.
 - `failed`, a build recorded under `build-failed/<V>/<ulid>`: the job fails. Its failure report keeps the payload with that `attach` and the findings that say why, such as `output.missing`, followed by `chain.job.not_succeeded`. A failed job's key starts a fresh run, so the same call under the same key builds again.
 - A refused attach, such as `build.wrong_version` or `build.large_occupied`: the job fails with that error, and the payload carries no `attach`.
+- No attach, because the job was stopped after its commit gate and before the attach, as a server's close stops a running job: the job fails with `build.attach_stopped`, and the next open starts it again under the same key.
 
 A build of every part whose `outputs_present` isn't `pass` is therefore never a succeeded job. Nothing credits it: neither `jobs.result` nor a same-key replay, nor M3.8's build facts, which read only a succeeded build. A flow condition over `build` that M3.8 read as `fail` for such a build now reads `unknown`, with `flow.condition_unmet`. A build of some parts is never attached and keeps its own status.
 
-The build that Open starts for a queued version is keyed `open-attach:<version>` (`benchhand/server/jobs_port.py`, `BUILD_KEY_PREFIX`). Before M4.3 the key was `open-build:<version>`, and a build under it succeeded with no attach. A new key means an open never replays such a job for a version that is still queued, since that version has no `builds/<V>`. It starts a build that attaches instead. The old rows keep their key and are pruned as any final row is.
+The build that Open starts for a queued version is keyed `open-attach:<commit>`, where `<commit>` is the commit the version's tag names (`benchhand/server/jobs_port.py`, `BUILD_KEY_PREFIX`). The key has a fixed length, so every valid version name fits the key's bound. A tag moved to another commit gets a new key, so the open never replays the old commit's build. Before M4.3 the key was `open-build:<version>`, and a build under it succeeded with no attach. A new key means an open never replays such a job for a version that is still queued, since that version has no `builds/<V>`. It starts a build that attaches instead. The old rows keep their key and are pruned as any final row is.
 
 
 ### The finaliser seam (`bhn-dpom`, `bhn-mol-zg6.3`, `bhn-zjg6`, `bhn-3rzy`)

@@ -15,6 +15,7 @@ CODES: Mapping[str, str] = {
     "build.assembly_incomplete": "a leaf of the assembly names a part this build has no verified STEP and GLB for, or the assembly places no part at all, so no assemble stage is sent and the build gets no receipt",
     "build.attach_failed": "a build of every part couldn't be attached because a write of its objects, its large files or its ref failed, so no ref names it and the version stays queued for a retry",
     "build.attach_kept": "a build's version already has a whole build under builds/<version-commit>, so that one is kept and this build is discarded",
+    "build.attach_stopped": "a build of every part was stopped after its commit gate and before its attach, as a service's close stops a job, so nothing names the build, the job fails and the version stays queued for the next open",
     "build.cancelled": "a build job's cancel was accepted before its receipt was published, so the job directory holds no receipt and the build gets no credit",
     "build.document_failed": "a build's cad-app/document-export call failed, or its reply isn't a pass with one verified document whose bytes are the ones its read-back tree was read from: a request the host couldn't send leaves the role output.missing, and one it sent fails the build, which gets no receipt",
     "build.document_mismatch": "a build's FreeCAD document reads back as another tree than the one its version's scene and the kernel's measured solids give, so it isn't published, its role is output.missing and the build fails with no receipt",

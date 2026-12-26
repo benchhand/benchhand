@@ -159,7 +159,7 @@ def project_open_body(
             return held
         opened, binding = held
         if opened.queued:
-            runner.dispatch(call.context, opened.folder, opened.queued)
+            runner.dispatch(call.context, opened.folder, opened.queued_commits)
         return _payload(binding, opened, read_only=read_only)
 
     return body

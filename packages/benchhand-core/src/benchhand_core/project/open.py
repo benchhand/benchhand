@@ -88,7 +88,7 @@ import contextlib
 import os
 import tomllib
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -188,6 +188,8 @@ class Opened:
     queued: tuple[str, ...] = ()
     """Open step 5: the versions with neither a build nor a failed build, which the server builds
     (:func:`~benchhand_core.project.build_queue.build_queue`)."""
+    queued_commits: Mapping[str, str] = field(default_factory=dict)
+    """The commit the tag of each version of ``queued`` names, by the version's name."""
 
 
 @dataclass(frozen=True)
@@ -846,7 +848,8 @@ def _open_locked(
         created_repo=opening.created_repo,
         initialised=project_id != examined.project_id,
         findings=(*findings, *(() if pending is None else (pending,)), *recovered, *edited),
-        queued=queued,
+        queued=tuple(queued),
+        queued_commits=queued,
     )
 
 

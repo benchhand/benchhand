@@ -17,13 +17,16 @@ receipt bytes it checked). Then, under the project's store lock:
    nothing is written.
 2. **The ref is there already**, direct or symbolic: it is judged before any file of this build is installed. A
    whole build of V (:func:`attached_build`) is kept, B2 runs on it again, since the run that created it may have
-   died before its own, and this build is discarded: outcome ``kept``. Anything else is ``build.wrong_version``, and
+   died before its own, and this build is discarded: outcome ``kept``. Whole means it holds every output this
+   build planned (``BuildDone.planned``). Anything else is ``build.wrong_version``, and
    the ref and the files it names are left as they are: a missing large file is never filled in by a retry.
 3. ``receipt.json``, ``checks.json`` and every output the receipt lists are read once more from the job directory,
    with no link followed. The receipt must be the very bytes the credit check read, and the rest is held to it: the
    checks to its ``checks_sha256``, each output to its row's sha256 and size, the receipt to this job, project and
    version commit. A file that changed since is ``build.output_changed``, and the build is recorded as failed
-   instead.
+   instead. The checks' one ``outputs_present`` must pass and find every output the build planned, each a row of
+   the receipt: a receipt that dropped a planned output with its row is ``build.evidence_missing``, recorded as
+   failed too.
 4. **Large outputs.** An output of :data:`LARGE_BYTES` or more is installed as ``<C>/large/<sha256>``: a synced
    temp file linked into place, never renamed over an entry. One already there with those bytes is kept; any other
    entry there is ``build.large_occupied``, left as it is, and nothing is attached. ``<C>/large/`` is synced before
@@ -50,8 +53,9 @@ the next open queues V again; once it exists, B1 has synced every object it name
 
 :func:`attached_build` reads ``<P>/builds/<V>`` back and checks it whole. The ref must be direct, and the one commit
 it names is the one checked and returned. That commit's only parent is V. It holds a receipt of this project that
-names V, and the checks its receipt names: a ``store/checks`` document of V whose one ``outputs_present`` passes
-and found only outputs the receipt lists. Its tree holds exactly the receipt, the checks and each output the
+names V, and the checks its receipt names: a ``store/checks`` document of V whose one ``outputs_present`` passes,
+found only outputs the receipt lists, and found ``env/lock.txt``, which every build of every part plans, and each
+role of the plan the caller gives. Its tree holds exactly the receipt, the checks and each output the
 receipt lists at its role: a blob with its sha256 and size, or a pointer of at most a fixed size, read strictly
 against its schema, whose ``<C>/large/`` file has them. A ``<C>/large/`` file that is missing is reported, never a
 reason to delete anything."""
@@ -63,7 +67,7 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -74,6 +78,7 @@ from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from benchhand_contracts.models.store.large_pointer_schema import LargePointer
 from pydantic import ValidationError
 
+from benchhand_core.checks.outputs import ENV_LOCK_ROLE
 from benchhand_core.jobs.paths import RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_evidence import credited_receipt
 from benchhand_core.kernel.build_job import BUILD_CANCELLED, CHECKS_FILE, BuildDone
@@ -93,7 +98,9 @@ from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 __all__ = [
     "ATTACH_FAILED",
     "ATTACH_KEPT",
+    "ATTACH_STOPPED",
     "ATTACHED",
+    "EVIDENCE_MISSING",
     "FAILED",
     "FAILED_LOG",
     "KEPT",
@@ -117,8 +124,10 @@ FAILED_LOG: Final = "build-failed.json"
 WRONG_VERSION: Final = "build.wrong_version"
 ATTACH_KEPT: Final = "build.attach_kept"
 ATTACH_FAILED: Final = "build.attach_failed"
+ATTACH_STOPPED: Final = "build.attach_stopped"
 SYNC_FAILED: Final = "store.sync_failed"
 OUTPUT_CHANGED: Final = "build.output_changed"
+EVIDENCE_MISSING: Final = "build.evidence_missing"
 LARGE_OCCUPIED: Final = "build.large_occupied"
 ATTACHED: Final = "attached"
 KEPT: Final = "kept"
@@ -162,6 +171,10 @@ class AttachedBuild:
 
 class _Changed(Exception):
     """A file of the job directory isn't what the receipt lists any more."""
+
+
+class _Incomplete(Exception):
+    """The job's checks don't find every output the build planned, each of them a row of its receipt."""
 
 
 class _Occupied(Exception):
@@ -233,7 +246,7 @@ def _not_whole(opened: Opened, done: BuildDone) -> list[Finding] | str:
     its credit check read, which the locked copy must hold."""
     if done.failed:
         return list(done.errors) or [
-            error("build.evidence_missing", RECEIPT_FILE, "the build failed and named no error")
+            error(EVIDENCE_MISSING, RECEIPT_FILE, "the build failed and named no error")
         ]
     present = [each for each in done.checks if each.check == "outputs_present"]
     if len(present) != 1 or present[0].status is not CheckResultStatus.pass_:
@@ -253,13 +266,15 @@ def _attach_locked(
     if isinstance(checked, str):
         name = build_ref(opened.project_id, job.version_commit)
         if _ref_there(store.repo, name):  # judged before any file of this build is installed
-            return _compare(store, opened, job, name)
+            return _compare(store, opened, job, name, done.planned)
         try:
-            return _attach_whole(store, opened, job, checked)
+            return _attach_whole(store, opened, job, (checked, done.planned))
         except _Occupied as occupied:
             return error(LARGE_OCCUPIED, RECEIPT_FILE, str(occupied), subject=job.version)
         except _Changed as changed:
             checked = [error(OUTPUT_CHANGED, RECEIPT_FILE, str(changed))]
+        except _Incomplete as incomplete:
+            checked = [error(EVIDENCE_MISSING, RECEIPT_FILE, str(incomplete))]
     return _record_failed(store, opened, done, checked)
 
 
@@ -285,11 +300,16 @@ def _version_moved(opened: Opened, job: Job) -> Finding | None:
 # A whole build
 
 
-def _attach_whole(store: Store, opened: Opened, job: Job, receipt_sha256: str) -> Attached | Finding:
+def _attach_whole(
+    store: Store, opened: Opened, job: Job, held: tuple[str, Collection[str]]
+) -> Attached | Finding:
+    """Attach the job's build: ``held`` is the sha256 of the receipt bytes its credit check read and the role of
+    each output it planned."""
     repo = store.repo
     tree = _Tree()
+    receipt_sha256, planned = held
     with _job_folder(job) as folder:
-        receipt = _held_receipt(repo, folder, job, tree, receipt_sha256)
+        receipt = _held_receipt(repo, folder, job, tree, (receipt_sha256, planned))
         with _large_folder(store, opened.project_id) as large:
             assert large is not None  # made when missing
             for row in receipt["outputs"]:
@@ -300,7 +320,7 @@ def _attach_whole(store: Store, opened: Opened, job: Job, receipt_sha256: str) -
     try:
         _publish(store, name, commit, tree.written)
     except pygit2.AlreadyExistsError:
-        return _compare(store, opened, job, name)
+        return _compare(store, opened, job, name, planned)
     return Attached(ATTACHED, name, commit)
 
 
@@ -316,11 +336,14 @@ def _job_folder(job: Job) -> Iterator[int]:
 
 
 def _held_receipt(
-    repo: pygit2.Repository, folder: int, job: Job, tree: _Tree, receipt_sha256: str
+    repo: pygit2.Repository, folder: int, job: Job, tree: _Tree, held: tuple[str, Collection[str]]
 ) -> Mapping[str, Any]:
-    """The job's receipt, read once more, which must be the very bytes the credit check read, ``receipt_sha256``,
+    """The job's receipt, read once more, which must be the very bytes the credit check read, ``held``'s sha256,
     and held to this job, project and version commit, with its checks held to its ``checks_sha256``; both are added
-    to ``tree``."""
+    to ``tree``. The checks' one ``outputs_present`` must pass and find every output of the plan, ``held``'s roles,
+    each a row of the receipt, else :class:`_Incomplete`: a receipt that dropped a planned output with its row
+    isn't a whole build (PR #1381 delta review, P0)."""
+    receipt_sha256, planned = held
     data = _read(folder, RECEIPT_FILE, RECEIPT_MAX_BYTES)
     if hashlib.sha256(data).hexdigest() != receipt_sha256:
         raise _Changed("the job's receipt isn't the receipt the build's credit check read")
@@ -334,6 +357,10 @@ def _held_receipt(
     checks = _read(folder, CHECKS_FILE, RECEIPT_MAX_BYTES)
     if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
         raise _Changed("the job's checks.json isn't the bytes its receipt names")
+    try:
+        _check_present(_checks_of(checks, job.version_commit), receipt["outputs"], planned)
+    except _Invalid as invalid:
+        raise _Incomplete(f"the build isn't whole: {invalid}") from None
     tree.add(repo, RECEIPT_FILE, data)
     tree.add(repo, CHECKS_FILE, checks)
     return receipt
@@ -450,10 +477,13 @@ def _copy(source: int, out: int | None, size: int) -> tuple[str, int]:
     return digest.hexdigest(), copied
 
 
-def _compare(store: Store, opened: Opened, job: Job, name: str) -> Attached | Finding:
-    """The build already at ``name``: kept when it is a whole build of the job's version, else
-    ``build.wrong_version``, and the ref and its files are left as they are; this build is discarded either way."""
-    found = attached_build(store, opened.project_id, job.version_commit)
+def _compare(
+    store: Store, opened: Opened, job: Job, name: str, planned: Collection[str]
+) -> Attached | Finding:
+    """The build already at ``name``: kept when it is a whole build of the job's version that holds every output
+    of this build's plan, ``planned``, else ``build.wrong_version``, and the ref and its files are left as they
+    are; this build is discarded either way."""
+    found = attached_build(store, opened.project_id, job.version_commit, planned=planned)
     if isinstance(found, Finding):
         message = f"{name} isn't a whole build of {job.version}: {found.message}"
         return error(WRONG_VERSION, RECEIPT_FILE, message, subject=job.version)
@@ -548,17 +578,23 @@ def _publish(store: Store, name: str, commit: pygit2.Oid, written: Sequence[pygi
 # Reading an attached build
 
 
-def attached_build(store: Store, project_id: str, version_commit: pygit2.Oid) -> AttachedBuild | Finding:
+def attached_build(
+    store: Store, project_id: str, version_commit: pygit2.Oid, *, planned: Collection[str] = ()
+) -> AttachedBuild | Finding:
     """The whole build ``<P>/builds/<version_commit>`` names (the module's rules), else ``build.wrong_version``
-    saying what isn't whole; an absent ref included. Nothing is written."""
+    saying what isn't whole; an absent ref included. Its ``outputs_present`` must find ``env/lock.txt``, which
+    every build of every part plans, and each role of ``planned``, the plan of a build of the version. Nothing is
+    written."""
     try:
-        return _attached(store, project_id, version_commit)
+        return _attached(store, project_id, version_commit, planned)
     except _Invalid as invalid:
         message = f"the build of {version_commit} isn't whole: {invalid}"
         return error(WRONG_VERSION, RECEIPT_FILE, message, subject=str(version_commit))
 
 
-def _attached(store: Store, project_id: str, version_commit: pygit2.Oid) -> AttachedBuild:
+def _attached(
+    store: Store, project_id: str, version_commit: pygit2.Oid, planned: Collection[str]
+) -> AttachedBuild:
     repo = store.repo
     reference = repo.references.get(build_ref(project_id, version_commit))
     if reference is None:
@@ -571,7 +607,7 @@ def _attached(store: Store, project_id: str, version_commit: pygit2.Oid) -> Atta
         raise _Invalid(f"its ref names {target}, no commit")
     if commit.parent_ids != [version_commit]:
         raise _Invalid("its parent isn't the version commit")
-    receipt = _committed_receipt(repo, commit.tree, project_id, version_commit)
+    receipt = _committed_receipt(repo, commit.tree, (project_id, version_commit), planned)
     _check_inventory(repo, commit.tree, receipt["outputs"])
     with _large_folder(store, project_id, create=False) as large:
         outputs = {
@@ -581,8 +617,9 @@ def _attached(store: Store, project_id: str, version_commit: pygit2.Oid) -> Atta
 
 
 def _committed_receipt(
-    repo: pygit2.Repository, tree: pygit2.Tree, project_id: str, version_commit: pygit2.Oid
+    repo: pygit2.Repository, tree: pygit2.Tree, of: tuple[str, pygit2.Oid], planned: Collection[str]
 ) -> Mapping[str, Any]:
+    project_id, version_commit = of
     data = _blob(repo, tree, RECEIPT_FILE, RECEIPT_MAX_BYTES).data
     try:
         receipt = _receipt_of(data)
@@ -593,7 +630,7 @@ def _committed_receipt(
     checks = _blob(repo, tree, CHECKS_FILE, RECEIPT_MAX_BYTES).data
     if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
         raise _Invalid("its checks.json isn't the bytes its receipt names")
-    _check_present(_checks_of(checks, version_commit), receipt["outputs"])
+    _check_present(_checks_of(checks, version_commit), receipt["outputs"], planned)
     return receipt
 
 
@@ -610,8 +647,12 @@ def _checks_of(data: bytes, version_commit: pygit2.Oid) -> Mapping[str, Any]:
     return checks
 
 
-def _check_present(checks: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
-    """The build's one ``outputs_present`` must pass, and each output it found must be the receipt's row."""
+def _check_present(
+    checks: Mapping[str, Any], rows: Sequence[Mapping[str, Any]], planned: Collection[str]
+) -> None:
+    """The build's one ``outputs_present`` must pass, each output it found must be the receipt's row, and it must
+    find ``env/lock.txt`` and each role of ``planned``: a pass that finds fewer outputs than the plan holds is no
+    evidence of a whole build (PR #1381 delta review, P0)."""
     present = [each for each in checks["checks"] if each["check"] == "outputs_present"]
     if len(present) != 1 or present[0]["status"] != CheckResultStatus.pass_.value:
         raise _Invalid("its outputs_present isn't pass")
@@ -622,6 +663,9 @@ def _check_present(checks: Mapping[str, Any], rows: Sequence[Mapping[str, Any]])
         for each in found
     ):
         raise _Invalid("its outputs_present found outputs its receipt doesn't list")
+    missing = sorted({ENV_LOCK_ROLE, *planned} - {each["role"] for each in found})
+    if missing:
+        raise _Invalid(f"its outputs_present doesn't find the planned output {missing[0]}")
 
 
 def _check_inventory(repo: pygit2.Repository, tree: pygit2.Tree, rows: Sequence[Mapping[str, Any]]) -> None:
