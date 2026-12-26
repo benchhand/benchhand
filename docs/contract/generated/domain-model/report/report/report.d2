@@ -18,6 +18,7 @@ direction: right
     "sweeps": "ReportSweep[]" { constraint: "req" }
     "mounts": "ReportMount[]" { constraint: "req" }
     "infill": "ReportInfill[]" { constraint: "req" }
+    "steps": "ReportStep[]" { constraint: "req" }
   }
   "report_report__ReportIdentity": {
     class: owned
@@ -94,6 +95,25 @@ direction: right
     "part": "ProjectPartNumber" { constraint: "req" }
     "suggestion": "FdmInfillSuggestion" { constraint: "req" }
   }
+  "report_report__ReportStep": {
+    class: owned
+    label: "ReportStep  «type»"
+    shape: sql_table
+    "id": "ProjectEntityId" { constraint: "req" }
+    "kind": "ProjectOperationKind" { constraint: "req" }
+    "part": "ProjectPartRef or ProjectEntityId or ProjectUnitPlacementRef" { constraint: "req" }
+    "into": "ProjectPartRef"
+    "interface": "ProjectInterfaceId"
+    "direction": "ProjectVec3"
+    "sub_build": "ProjectEntityId"
+    "instructions": "nonblank_text[1..*]"
+    "duration": "quantity_fact"
+    "fixture": "text"
+    "orientation": "ProjectVec3"
+    "cure": "ProjectCure"
+    "installs": "ReportInstancePath[]" { constraint: "req" }
+    "removes": "ReportInstancePath[]" { constraint: "req" }
+  }
 }
 "stub__process_check_result": {
   class: stub
@@ -105,10 +125,20 @@ direction: right
   label: "FdmInfillSuggestion\n(process/fdm)"
   link: "../../process/fdm/fdminfillsuggestion.svg"
 }
+"stub__project_assembly__ProjectCure": {
+  class: stub
+  label: "ProjectCure\n(project/assembly)"
+  link: "../../project/assembly/projectoperation.svg"
+}
 "stub__project_part__PartFurnishedRange": {
   class: stub
   label: "PartFurnishedRange\n(project/part)"
   link: "../../project/part/part.svg"
+}
+"stub__record_common__quantity_fact": {
+  class: stub
+  label: "quantity_fact\n(record/common)"
+  link: "../../record/common/fact.svg"
 }
 "stub__solver_analysis": {
   class: stub
@@ -130,3 +160,6 @@ direction: right
 "aggregate__report_report"."report_report"."mounts" -> "aggregate__report_report"."report_report__ReportMount": "mounts [0..*]" { class: composition }
 "aggregate__report_report"."report_report__ReportInfill"."suggestion" -> "stub__process_fdm__FdmInfillSuggestion": "suggestion [1]" { class: association }
 "aggregate__report_report"."report_report"."infill" -> "aggregate__report_report"."report_report__ReportInfill": "infill [0..*]" { class: composition }
+"aggregate__report_report"."report_report__ReportStep"."duration" -> "stub__record_common__quantity_fact": "duration [0..1]" { class: association }
+"aggregate__report_report"."report_report__ReportStep"."cure" -> "stub__project_assembly__ProjectCure": "cure [0..1]" { class: association }
+"aggregate__report_report"."report_report"."steps" -> "aggregate__report_report"."report_report__ReportStep": "steps [0..*]" { class: composition }

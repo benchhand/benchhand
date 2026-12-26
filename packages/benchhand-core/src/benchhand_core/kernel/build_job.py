@@ -196,11 +196,13 @@ from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
     ENV_LOCK_ROLE,
+    GUIDE_ROLE,
     OUTPUT_MISSING,
     SHARED_ROLES,
     Measured,
     PlannedOutput,
     changed_since,
+    has_operations,
     measure,
     outputs_present,
 )
@@ -525,12 +527,7 @@ class _Rows:
         """True while the documents count: the assembly is credited, every part built or reused, and every file
         of both documents is published with no error."""
         rows = self.rows.values()
-        return (
-            self.assembly == "built"
-            and self.documents.error is None
-            and set(self.documents.published) == set(DOCUMENT_ROLES)
-            and all(row["state"] in DONE for row in rows)
-        )
+        return self.assembly == "built" and self.documents.whole and all(row["state"] in DONE for row in rows)
 
     @property
     def assembly(self) -> str:
@@ -654,7 +651,8 @@ def build_version(
     record, flow, interfaces = _record(pinned)
     registry = _registry_of(call)
     materials = resolved_materials(registry, record.parts, _materials_of(pinned))
-    plan = planned_outputs(registry, record.parts)  # every output is planned before any stage is sent
+    # every output is planned before any stage is sent, the build guide among them for a project with steps
+    plan = planned_outputs(registry, record.parts, guide=has_operations(record.assembly))
     made = frozenset(pn for pn, _ in made_parts(record.parts))
     launches = kernel if isinstance(kernel, Launches) else None
     built = _Rows(
@@ -2385,7 +2383,7 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
     verified = {role: sha256 for role, sha256 in (*built.steps.values(), *built.features.values())}
     verified |= built.assembled
     published = dict(built.documents.published) if built.documents_credited else {}
-    documents: set[str] = {*DOCUMENT_ROLES, ENV_LOCK_ROLE}
+    documents: set[str] = {*DOCUMENT_ROLES, GUIDE_ROLE, ENV_LOCK_ROLE}
     if built.document_role is not None:
         documents.add(built.document_role)
         if built.document_credited and built.fcstd is not None:

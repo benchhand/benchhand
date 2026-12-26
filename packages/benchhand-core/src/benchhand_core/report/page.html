@@ -144,6 +144,17 @@ for (const i of report.infill) {
     add("p", "Load case " + c.load_case + ", " + c.requirement + ": solid safety factor " + c.solid_safety_factor + ", limit at least " + c.limit_min + ", lowest infill " + pct + " (" + s.label + ")");
   }
 }
+add("h2", "Assembly steps");
+if (report.steps.length === 0) add("p", "None: the project has no assembly operations.");
+else table(
+  ["Step", "Id", "Kind", "Part", "Into", "Interface", "Direction", "Sub-build", "Instructions"],
+  report.steps.map((s, i) => [
+    i + 1, s.id, s.kind, s.part, s.into, s.interface,
+    s.direction === undefined ? undefined : "[" + s.direction.join(", ") + "]",
+    s.sub_build, s.instructions === undefined ? "" : s.instructions.join(" "),
+  ]),
+  "The build guide, assembly.html, sets out each step with its hold fields and the parts it puts in place.",
+);
 add("h2", "Motion sweeps");
 if (report.sweeps.length === 0) add("p", "Not assessed: the record has no joint to sweep.");
 for (const w of report.sweeps) {

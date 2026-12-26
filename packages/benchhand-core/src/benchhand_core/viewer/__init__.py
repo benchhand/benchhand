@@ -6,15 +6,22 @@
 
 ``write_viewer`` puts ``viewer/product.glb`` and ``viewer/index.html`` into a build tree. The page holds three.js and
 the GLB inline, so it opens from a ``file://`` path, whatever the path holds, and makes no request: its content
-security policy allows none. The script is ``viewer.js``, bundled from ``ui/viewer`` by ``task viewer``."""
+security policy allows none. The script is ``viewer.js``, bundled from ``ui/viewer`` by ``task viewer``.
+
+A build with assembly steps passes them, as its report holds them (M4.10). The page holds them as JSON, ``<``
+escaped so no step can end its script, and its step control shows the scene at each step: the occurrences the
+steps up to it put in place, on top of those no step moves."""
 
 from __future__ import annotations
 
 import base64
 import json
 import re
+from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
+
+from benchhand_contracts.models.report.report_schema import ReportStep
 
 from benchhand_core.storage.atomic import write_atomic
 
@@ -29,7 +36,7 @@ _GLB_BIN_CHUNK = b"BIN\0"
 _GLB_HEADER, _GLB_CHUNK_HEADER = 12, 8
 _GLTF_VERSION = re.compile(r"2\.[0-9]+")
 """The glTF asset versions the page's loader reads: 2.0 and any later minor version of 2."""
-_GLB_SLOT, _SCRIPT_SLOT = "@@GLB@@", "@@SCRIPT@@"
+_GLB_SLOT, _STEPS_SLOT, _SCRIPT_SLOT = "@@GLB@@", "@@STEPS@@", "@@SCRIPT@@"
 
 
 class ViewerError(ValueError):
@@ -130,29 +137,46 @@ def _check_buffer(document: dict[str, object], chunks: list[tuple[bytes, memoryv
         )
 
 
-def viewer_size(glb: bytes) -> int:
-    """The size in bytes of the ``viewer/index.html`` that :func:`render_viewer` gives for ``glb``, worked out
-    without rendering it: the page's text, the script, and the GLB in base64."""
+def _parts() -> tuple[str, str, str, str]:
+    """The page's text around its three slots: before the GLB, between it and the steps, between them and the
+    script, and after the script."""
     head, _, rest = _asset("page.html").partition(_GLB_SLOT)
-    middle, _, tail = rest.partition(_SCRIPT_SLOT)
-    text = len((head + middle + _asset("viewer.js") + tail).encode("utf-8"))
-    return text + 4 * ((len(glb) + 2) // 3)
+    middle, _, rest = rest.partition(_STEPS_SLOT)
+    after, _, tail = rest.partition(_SCRIPT_SLOT)
+    return head, middle, after, tail
 
 
-def render_viewer(glb: bytes) -> str:
-    """The text of ``viewer/index.html`` for the product GLB ``glb``. ``ViewerError`` when it isn't a whole GLB 2.0."""
+def _steps(steps: Sequence[ReportStep]) -> str:
+    """The steps as the page's JSON, with ``<`` escaped, which JSON reads back as the same character."""
+    if not steps:
+        return ""
+    found = [each.model_dump(mode="json", by_alias=True, exclude_none=True) for each in steps]
+    return json.dumps(found, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+
+
+def viewer_size(glb: bytes, steps: Sequence[ReportStep] = ()) -> int:
+    """The size in bytes of the ``viewer/index.html`` that :func:`render_viewer` gives for ``glb`` and ``steps``,
+    worked out without rendering it: the page's text, the steps, the script, and the GLB in base64."""
+    text = "".join((*_parts(), _steps(steps), _asset("viewer.js")))
+    return len(text.encode("utf-8")) + 4 * ((len(glb) + 2) // 3)
+
+
+def render_viewer(glb: bytes, steps: Sequence[ReportStep] = ()) -> str:
+    """The text of ``viewer/index.html`` for the product GLB ``glb`` and the build's assembly ``steps``.
+    ``ViewerError`` when ``glb`` isn't a whole GLB 2.0."""
     _check_glb(glb)
-    head, _, rest = _asset("page.html").partition(_GLB_SLOT)
-    middle, _, tail = rest.partition(_SCRIPT_SLOT)
-    return head + base64.b64encode(glb).decode("ascii") + middle + _asset("viewer.js") + tail
+    head, middle, after, tail = _parts()
+    encoded = base64.b64encode(glb).decode("ascii")
+    return head + encoded + middle + _steps(steps) + after + _asset("viewer.js") + tail
 
 
-def write_viewer(build_root: Path, glb: bytes) -> None:
-    """Write ``viewer/product.glb`` and ``viewer/index.html`` under ``build_root``. The GLB is checked and the page
+def write_viewer(build_root: Path, glb: bytes, steps: Sequence[ReportStep] = ()) -> None:
+    """Write ``viewer/product.glb`` and ``viewer/index.html``, with the build's assembly ``steps``, under
+    ``build_root``. The GLB is checked and the page
     rendered before anything is written, so a bad GLB leaves the tree, an earlier viewer included, as it was. Each
     file goes to a temporary name and is renamed over its target; the page's temporary file is complete before the
     GLB is replaced, so a failed write of the page leaves the GLB alone."""
-    page = render_viewer(glb).encode("utf-8")
+    page = render_viewer(glb, steps).encode("utf-8")
     (build_root / "viewer").mkdir(parents=True, exist_ok=True)
     write_atomic(
         build_root / INDEX_PATH, page, before_replace=lambda: write_atomic(build_root / GLB_PATH, glb)

@@ -10,10 +10,12 @@
 // matched result of each FEA check, each value with its model label [C-31], and the statement that safety is not
 // assessed [O28].
 // The sweep section (M3.12) holds the matched result of joint_sweep on each side of each joint. The mount section
-// (M4.22) holds the matched result of mount on each fixed joint that declares one. Later beads add the
-// requirement results and the assembly steps (M4.10).
+// (M4.22) holds the matched result of mount on each fixed joint that declares one. The steps section (M4.10) holds
+// each assembly operation in sequence, which report/assembly.html, the build guide, sets out. Later beads add the
+// requirement results.
 
 import "@typespec/json-schema";
+import "../project/assembly.tsp";
 import "../project/part.tsp";
 import "../project/shared.tsp";
 import "../process/check-result.tsp";
@@ -28,6 +30,13 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.6.0",
+      note: """
+        `report/report.schema.json` (version `0.6.0`) is provisional. It adds the required `steps`: one `ReportStep` per assembly operation (M4.10, design-v8.7 §§2, 10, O13), in the assembly sequence, each `assembly/<sub>.toml` in name order and then `assembly.toml`. Each holds the operation's `id`, `kind`, `part`, and its `into`, `interface`, `direction`, `sub_build`, `instructions` and hold fields (`duration`, `fixture`, `orientation`, `cure`) as the record states them, with `installs` and `removes`: the instance paths of the scene's part occurrences the step puts in place and takes out. It is empty when the project has no operations, and then the build plans no `report/assembly.html`.
+        Migration note: none, because nothing reads a stored report back: each build writes its own.
+        """,
+    },
     #{
       version: "0.5.0",
       note: """
@@ -77,7 +86,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("https://benchhand.dev/contracts/report/report.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -107,6 +116,9 @@ model BuildReport {
 
   /** The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one */
   infill: ReportInfill[];
+
+  /** Each assembly operation in the assembly sequence, each assembly/<sub>.toml in name order and then assembly.toml (design-v8.7 §§2, 10, O13): what the build guide, report/assembly.html, sets out and the viewer steps through. It is empty when the project has no operations */
+  steps: ReportStep[];
 }
 
 /** The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none */
@@ -259,6 +271,59 @@ model ReportMount {
   result: Process.CheckResult.CheckResult;
 }
 
+/** One assembly operation as the build guide sets it out: the record's fields a reader assembles by, as the assembly states them, and the part occurrences the step puts in place and takes out of the scene */
+model ReportStep {
+  id: Project.Shared.ProjectEntityId;
+  kind: Project.Assembly.ProjectOperationKind;
+
+  /** The part the step moves or works on, or the sub-build's unit it installs, as the record names it */
+  part:
+    | Project.Assembly.ProjectPartRef
+    | Project.Shared.ProjectEntityId
+    | Project.Assembly.ProjectUnitPlacementRef;
+
+  /** The part that receives `part`, as the record names it */
+  into?: Project.Assembly.ProjectPartRef;
+
+  /** The interface the step makes */
+  `interface`?: Project.Interfaces.ProjectInterfaceId;
+
+  /** The direction `part` travels to its installed pose, in the receiving part's model frame */
+  direction?: Project.Shared.ProjectVec3;
+
+  /** The sub-build unit the step belongs to: the id of the subassembly the unit builds; absent for the main build */
+  sub_build?: Project.Shared.ProjectEntityId;
+
+  /** The record's written guidance for the step, in order; absent when it gives none */
+  @minItems(1)
+  instructions?: Records.Common.nonblank_text[];
+
+  /** hold: how long the part stays in its fixture, a time */
+  @extension("x-dimension", "time")
+  duration?: Records.Common.quantity_fact;
+
+  /** hold or bench: what holds the part */
+  fixture?: Records.Common.text;
+
+  /** hold or bench: the part's up direction while it is held, in its own model frame */
+  orientation?: Project.Shared.ProjectVec3;
+
+  /** hold: the cure time and temperature of the adhesive or potting */
+  cure?: Project.Assembly.ProjectCure;
+
+  /** The instance path of each part occurrence of the scene the step puts in place, as the product GLB names its occurrences: the step's part, or every part of the unit it installs, for a joining, close, place or bench step; empty for any other kind. Sorted, each once */
+  @uniqueItems
+  installs: ReportInstancePath[];
+
+  /** The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once */
+  @uniqueItems
+  removes: ReportInstancePath[];
+}
+
+/** A part occurrence's instance path in the scene: the ids of the occurrences that place it, outermost first, joined by / */
+@pattern("^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$")
+scalar ReportInstancePath extends string;
+
 /** The side of a joint's nominal that a sweep covers */
 union ReportSweepSide {
   "low",
@@ -327,6 +392,21 @@ union ReportSweepSide {
       }
     ],
     infill: #[],
+    steps: #[
+      #{
+        id: "heat_set_base_bushing",
+        kind: "heat_set",
+        part: "LMP-0008",
+        into: "LMP-0001",
+        `interface`: "IF-001",
+        direction: #[0, 0, -1],
+        instructions: #[
+          "Press the bushing in with the iron at the insert's temperature until it sits flush"
+        ],
+        installs: #["base-bushing"],
+        removes: #[],
+      }
+    ],
     mounts: #[
       #{
         joint: "j-007",
