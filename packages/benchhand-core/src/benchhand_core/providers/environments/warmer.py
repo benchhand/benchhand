@@ -80,6 +80,11 @@ PrepareOf = Callable[[DiscoveredProvider, BuildRequest, threading.Event], BuildR
 the preparation a normal launch does, which may build wheels and so runs on the job's worker thread, under its
 cancel and the builder's time limits, never under the warmer's lock."""
 
+FillOf = Callable[[DiscoveredProvider, BuildRequest], BuildRequest]
+"""The request a preflight resolves, given the provider and the request ``RequestOf`` gave: the part of a launch's
+preparation that builds, installs and downloads nothing, such as an installed release's placeholder pins given the
+wheelhouse's wheels, so the key it resolves is the key of the environment the launch builds."""
+
 
 @dataclass(frozen=True)
 class EnvironmentState:
@@ -295,11 +300,16 @@ class EnvironmentWarmer:
     # ---- the preflight
 
     def resolve(
-        self, provider: DiscoveredProvider, *, cancel: threading.Event | None = None
+        self,
+        provider: DiscoveredProvider,
+        *,
+        cancel: threading.Event | None = None,
+        fill: FillOf | None = None,
     ) -> ResolvedBuild | None:
         """The resolved build of ``provider``'s environment, or None for a provider whose kind builds none here.
         It resolves a locked request on the caller's thread, under the builder's time limit, and builds, installs,
-        downloads and compiles nothing, so the key is known before the environment exists. A request with no lock
+        downloads and compiles nothing, so the key is known before the environment exists. ``fill`` gives the
+        locked request the lock a launch builds from, when that takes no build. A request with no lock
         is refused: only the pool, under its bound, runs the resolution that would give its key. Raises
         ``ProviderFailure``: the job's ``provider-environment-failed``, which a close also gives."""
         with self._lock:
@@ -313,6 +323,8 @@ class EnvironmentWarmer:
                 f"{provider.name} has no lock, so its environment key is known only once its build resolves it",
                 state="finished",
             )
+        if fill is not None:
+            request = fill(provider, request)
         return self._builder.resolve(request, cancel=cancel)
 
     # ---- a lease's wait

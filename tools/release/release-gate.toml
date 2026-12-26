@@ -85,24 +85,33 @@ cut = "bhn-bn3w.8"
 
 [[candidate]]
 n = 9
-summary = ""
-acceptance = ""
-cut = "bhn-vbr7"
+summary = "docs/phases/phase-3.md"
+acceptance = "acceptance-rc9"
+# The M3 gate (design-v8.7 §14): M3's build flow on a copy of the same private gate-test record, run by the lead from
+# the release tooling's wheels with BENCHHAND_GATE_TEST naming the record's folder; without it the scenario fails.
+owner_scenario = "gate-m3"
+cut = "bhn-2hx1"
 
 [[candidate]]
 n = 10
 summary = ""
 acceptance = ""
-cut = "bhn-fq6s"
+cut = "bhn-bn3w.10"
 
 [[candidate]]
 n = 11
 summary = ""
 acceptance = ""
-cut = "bhn-2hx1"
+cut = "bhn-bn3w.11"
 
 [[candidate]]
 n = 12
+summary = ""
+acceptance = ""
+cut = "bhn-bn3w.12"
+
+[[candidate]]
+n = 13
 summary = ""
 acceptance = ""
 cut = "bhn-bn3w.3"
@@ -138,6 +147,11 @@ title = "rc.6 acceptance: the installed wheels save lamp-fdm twice, diff, restor
 run = ["uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"]
 
 [[command]]
+id = "acceptance-rc9"
+title = "rc.9 acceptance: the installed wheels save lamp-fdm-fea, build it as a job, reuse its parts and miss an edited one over benchhand mcp"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc9", "-p", "no:cacheprovider"]
+
+[[command]]
 id = "acceptance-eval-smoke"
 title = "eval smoke: the simple suite and the fuzz corpus replay"
 run = ["uv", "run", "--locked", "pytest", "-m", "eval_smoke", "-p", "no:xdist", "-p", "no:randomly", "-p", "no:cacheprovider", "--refuse-skips"]
@@ -154,3 +168,8 @@ run = ["uv", "run", "--locked", "pytest", "-m", "m1_gate", "-p", "no:cacheprovid
 id = "gate-m2"
 title = "M2 gate: the installed wheels save, diff, restore and replay a copy of the owner's gate-test record (BENCHHAND_GATE_TEST)"
 run = ["uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovider"]
+
+[[scenario]]
+id = "gate-m3"
+title = "M3 gate: the installed wheels build a copy of the owner's gate-test record, reuse its parts and miss an edited one (BENCHHAND_GATE_TEST)"
+run = ["uv", "run", "--locked", "pytest", "-m", "m3_gate", "-p", "no:cacheprovider"]

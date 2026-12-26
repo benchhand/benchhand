@@ -276,17 +276,19 @@ from benchhand_core.kernel.process_stage import (
 from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
+    Placement,
     Reused,
     analysis_unpinned,
     evicted,
     header_refusal,
     launch_mismatch,
     part_reuse,
-    place,
+    placement,
     plugin_roles,
     print_exporter,
     process_unpinned,
     producer_of,
+    publish,
     source_changed,
     stored,
 )
@@ -1070,13 +1072,17 @@ def _run_stage(kernel: PartsKernel, name: KernelName, stage: KernelBuildPartsInp
         for pn in pns:
             built.fail(pn, out_dir.code, out_dir.message)
         return
-    documents = _reused(name, out_dir, stage, built)
-    missed = [each for each in stage.parts if each.pn not in built.rows]
+    documents, hits = _reused(name, out_dir, stage, built)
+    missed = [each for each in stage.parts if each.pn not in built.rows and each.pn not in hits]
     if missed:
         for each in missed:
             _cross(f"dispatched({each.pn})")
         asked = stage.model_copy(update={"parts": missed, "workers": min(stage.workers, len(missed))})
         _ask_stage(kernel, name, (out_dir, asked), built, documents)
+    for (
+        hit
+    ) in hits.values():  # after the stage, whose outDir the host refuses to find any file in it didn't list
+        _publish_hit((name, out_dir), hit, built)
 
 
 @dataclass(frozen=True)
@@ -1090,11 +1096,23 @@ class _Staged:
     keyed: bool
 
 
+@dataclass(frozen=True)
+class _Hit:
+    """A part whose part-cache entry verified, with the key document it was looked up by and where its files go.
+    They are published once the part's kernel stage has run (M3.R, bead bhn-ni4ib.27): the provider host refuses a
+    stage whose outDir holds a file its result doesn't list, so a reused part's files placed there before the stage
+    failed every part built beside it."""
+
+    pn: str
+    document: PartKeyDocument
+    placed: Placement
+
+
 def _reused(
     name: KernelName, out_dir: Path, stage: KernelBuildPartsInput, built: _Rows
-) -> dict[str, _Staged]:
-    """Reuse each part of ``stage`` whose key's part-cache entry verifies, its files published where its request
-    names them, and give the request and key document of each other part with a key, which its build is stored
+) -> tuple[dict[str, _Staged], dict[str, _Hit]]:
+    """The parts of ``stage`` whose key's part-cache entry verifies, each with where its files go, published once
+    the stage has run, and the request and key document of each other part with a key, which its build is stored
     under. A part whose inline header the provider's environment doesn't satisfy is refused, hit or miss, keyed or
     not; one whose staged ``part.toml`` selects another model than its request sends is built with no key, as
     pinned. The header is read once the staged source's snapshot is taken, so a save between the two refuses the
@@ -1105,8 +1123,9 @@ def _reused(
     (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`): the header and source checks never depend on cache
     eligibility."""
     documents: dict[str, _Staged] = {}
+    hits: dict[str, _Hit] = {}
     if built.reuse is None:
-        return documents
+        return documents, hits
     for request in stage.parts:
         found = _staged_document(request, built)
         if found is not None and found[1]:
@@ -1118,9 +1137,12 @@ def _reused(
         if found is None:
             continue
         document, keyed = found
-        if not keyed or not _reuse_one((name, out_dir), request, document, built):
+        placed = _hit_of(request, document, built) if keyed else None
+        if placed is None:
             documents[request.pn] = _Staged(request, document, keyed=keyed)
-    return documents
+        else:
+            hits[request.pn] = _Hit(request.pn, document, placed)
+    return documents, hits
 
 
 def _staged_document(request: KernelPartRequest, built: _Rows) -> tuple[PartKeyDocument, bool] | None:
@@ -1161,31 +1183,32 @@ def _unpinned_key(document: PartKeyDocument, built: _Rows) -> Finding | None:
     )
 
 
-def _reuse_one(
-    stage: tuple[KernelName, Path], request: KernelPartRequest, document: PartKeyDocument, built: _Rows
-) -> bool:
-    """Reuse the part of ``request`` from its verified entry: True once it is reused or failed, False when it
-    missed and is built."""
+def _hit_of(request: KernelPartRequest, document: PartKeyDocument, built: _Rows) -> Placement | None:
+    """Where the files of the part of ``request`` go from its verified entry, or None when it missed and is
+    built."""
     assert built.reuse is not None  # the caller reuses only with a cache
-    name, out_dir = stage
     found = lookup(built.reuse.cache, document)
     if not isinstance(found, Hit):
         if found.finding is not None:
             built.findings.append(found.finding)
-        return False
+        return None
     if document.solver is not None:
         solves = _solves_of(found, document)
         if solves is None:
-            return False
+            return None
         built.cached[request.pn] = solves
-    placed = place(built.job, out_dir, request, found)
-    if isinstance(placed, Reused):
-        _record_reused(request.pn, (name, out_dir, placed), document, built)
-        return True
-    if isinstance(placed, Finding):
-        built.fail(request.pn, placed.code, placed.message)
-        return True
-    return False
+    return placement(built.job, request, found)
+
+
+def _publish_hit(stage: tuple[KernelName, Path], hit: _Hit, built: _Rows) -> None:
+    """Publish the files of ``hit`` and record its part reused, or fail it with the finding of a write the job's
+    folder refused."""
+    name, out_dir = stage
+    published = publish(built.job, out_dir, hit.placed)
+    if isinstance(published, Finding):
+        built.fail(hit.pn, published.code, published.message)
+        return
+    _record_reused(hit.pn, (name, out_dir, published), hit.document, built)
 
 
 def _record_reused(

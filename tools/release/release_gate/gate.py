@@ -50,6 +50,7 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
     "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
+    "acceptance-rc9": ("uv", "run", "--locked", "pytest", "-m", "rc9", "-p", "no:cacheprovider"),
     # The acceptance of every candidate from rc.10 on (spec 017): one stable selector, the simple suite and the corpus
     # replay. The fuzz targets run serially, so no xdist and no random order, and `--refuse-skips` fails a selection
     # with a skip in it, as `task eval-smoke` does.
@@ -66,6 +67,7 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
 TRUSTED_SCENARIOS: dict[str, tuple[str, ...]] = {
     "gate-m1": ("uv", "run", "--locked", "pytest", "-m", "m1_gate", "-p", "no:cacheprovider"),
     "gate-m2": ("uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovider"),
+    "gate-m3": ("uv", "run", "--locked", "pytest", "-m", "m3_gate", "-p", "no:cacheprovider"),
 }
 
 REQUIRED_PASSES: dict[str, tuple[str, ...]] = {}
